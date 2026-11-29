@@ -30,7 +30,7 @@ import { approvalOutcomes, isSimpleNoise, quietRunIds } from "../lib/quiet.ts";
 import { useReadMarker } from "../lib/readMarker.ts";
 import { sessionHref, triggerHref, useLocation } from "../lib/route.ts";
 import { nestedLiveCalls, scriptCards } from "../lib/script.ts";
-import { useChatPanels } from "../lib/sidePanels.ts";
+import { type KnowledgeQuickViewTarget, useChatPanels } from "../lib/sidePanels.ts";
 import { useTrace } from "../lib/useTrace.ts";
 import type { PendingMessage } from "../state/session.ts";
 import { continuable, isRunning } from "../state/session.ts";
@@ -50,6 +50,7 @@ import type { ForkAt } from "./full/ForkDialog.tsx";
 import { ForkDialog } from "./full/ForkDialog.tsx";
 import { Inspector } from "./full/Inspector.tsx";
 import { Icon } from "./Icon.tsx";
+import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow } from "./MemoryCards.tsx";
 import type { FullHandlers, MemoryHandlers } from "./MessageItem.tsx";
@@ -85,6 +86,10 @@ interface Props {
   onUnauthorized: () => void;
   /** Open the chat at this message: scroll to it and highlight it briefly (a link from the Memory page). */
   focusMessageId?: string | null | undefined;
+  /** Rises whenever any Knowledge page changes on the server. */
+  knowledgeRev?: number | undefined;
+  /** Called synchronously when the Knowledge quick-view panel opens or closes. */
+  onKnowledgeOpenChange?: ((open: boolean) => void) | undefined;
 }
 
 const BOTTOM_SLACK = 80;
@@ -139,6 +144,8 @@ export function ChatView({
   onBrowserStarted,
   onUnauthorized,
   focusMessageId,
+  knowledgeRev,
+  onKnowledgeOpenChange,
 }: Props) {
   const { state, dispatch, status, loadEarlier, loadingEarlier } = useSessionStream(api, sessionId, onUnauthorized);
   const [continuing, setContinuing] = useState(false);
@@ -179,6 +186,7 @@ export function ChatView({
   const menuPick = useRef<(() => void) | null>(null);
   const browserId = useId();
   const panelId = useId();
+  const knowledgeId = useId();
   const unfinishedId = useId();
 
   const removedCb = useRef(onRemoved);
@@ -202,6 +210,32 @@ export function ChatView({
     toggleExpanded,
     wide,
   } = panels;
+  const knowledgeOpenCb = useRef(onKnowledgeOpenChange);
+  knowledgeOpenCb.current = onKnowledgeOpenChange;
+  const openKnowledge = useCallback(
+    (pageId: string, anchor: string | null = null) => {
+      panels.openKnowledge(pageId, anchor);
+      knowledgeOpenCb.current?.(true);
+    },
+    [panels.openKnowledge],
+  );
+  const closeKnowledge = useCallback(() => {
+    panels.closeKnowledge();
+    knowledgeOpenCb.current?.(false);
+  }, [panels.closeKnowledge]);
+  useLayoutEffect(() => {
+    knowledgeOpenCb.current?.(!!panels.knowledge);
+  }, [panels.knowledge]);
+  useEffect(() => () => knowledgeOpenCb.current?.(false), []);
+
+  const [keptKnowledge, setKeptKnowledge] = useState<KnowledgeQuickViewTarget | null>(null);
+  if (panels.knowledge && keptKnowledge !== panels.knowledge) setKeptKnowledge(panels.knowledge);
+  const canAnimateClose = wide && !prefersReducedMotion() && panels.side.kind === "none";
+  const shownKnowledge = panels.knowledge ?? (canAnimateClose ? keptKnowledge : null);
+  const knowledgeClosing = !panels.knowledge && shownKnowledge !== null;
+  useLayoutEffect(() => {
+    if (!panels.knowledge && keptKnowledge && !canAnimateClose) setKeptKnowledge(null);
+  }, [panels.knowledge, keptKnowledge, canAnimateClose]);
   // When the agent starts the browser while you watch this chat, show it and give it the room. A window that already
   // existed when the chat loaded is left as you had it.
   const hasBrowser = !!session?.browser;
@@ -778,11 +812,11 @@ export function ChatView({
   );
 
   return (
-    <section className="chat relative flex min-h-0 flex-1 flex-col" aria-label="Chat">
+    <section className="chat relative flex min-h-0 flex-1 flex-col md:has-[>.knowledge-panel]:grid" aria-label="Chat">
       <header
         className="chat-header flex min-h-16 items-center gap-3 border-b bg-background px-6 pb-2 pt-[calc(0.5rem+var(--safe-t))] max-md:gap-1 max-md:px-3"
         hidden={focusView}
-        inert={!wide && !!inspect}
+        inert={!wide && (!!inspect || !!panels.knowledge)}
       >
         <Tip label="Back to chats">
           <Button
@@ -987,7 +1021,7 @@ export function ChatView({
           className="chat-main relative flex min-h-0 min-w-0 flex-1 flex-col"
           data-enter="fade"
           hidden={focusView}
-          inert={!wide && !!inspect}
+          inert={!wide && (!!inspect || !!panels.knowledge)}
         >
           {missing && !state.ready ? (
             <div className="empty grid flex-1 place-content-center justify-items-center gap-3.5 p-6 text-center text-muted-foreground [&_p]:m-0">
@@ -1096,6 +1130,7 @@ export function ChatView({
                               onOpenBrowser={panels.showBrowser}
                               onEndTakeover={endTakeover}
                               memory={memory}
+                              onOpenPage={openKnowledge}
                               latest={g.message.id === latestReplyId}
                             />
                             {stepRuns
@@ -1245,6 +1280,18 @@ export function ChatView({
           />
         )}
       </div>
+      {shownKnowledge && session && (
+        <KnowledgeQuickView
+          id={knowledgeId}
+          api={api}
+          target={shownKnowledge}
+          rev={knowledgeRev}
+          closing={knowledgeClosing}
+          onOpenPage={openKnowledge}
+          onClose={closeKnowledge}
+          onCloseEnd={() => setKeptKnowledge(null)}
+        />
+      )}
       {focusView && session && (
         <FloatingAssistant
           onOpenChange={setFloatOpen}

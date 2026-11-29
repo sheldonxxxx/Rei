@@ -324,6 +324,8 @@ interface ItemProps {
   approvalAgentName?: string | undefined;
   /** Memory chips and the suggestions under a report. Omit to show the chips read-only. */
   memory?: MemoryHandlers;
+  /** Opens a Knowledge page in quick view from a link in the message. */
+  onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
   /** The newest reply in the chat: its actions stay visible where others show on hover. */
   latest?: boolean;
 }
@@ -342,6 +344,7 @@ export function MessageItem({
   onOpenBrowser,
   onEndTakeover,
   memory,
+  onOpenPage,
   latest,
 }: ItemProps) {
   // Both kinds this component can need, called before any branch: an arrival is decided once, at mount.
@@ -396,7 +399,7 @@ export function MessageItem({
     );
   }
   if (message.role === "trigger" && message.trigger) {
-    if (!message.runId) return <TriggerLine trigger={message.trigger} />;
+    if (!message.runId) return <TriggerLine trigger={message.trigger} onOpenPage={onOpenPage} />;
     if (!full) return null;
     return (
       <li className="msg msg-trigger text-sm text-muted-foreground" data-msg-id={message.id} data-enter={fade}>
@@ -414,7 +417,14 @@ export function MessageItem({
   // A slim line in both modes: the home agent's own reply carries the answer (or it stays quiet), and the result
   // expands from the line.
   if (message.role === "report" && message.report)
-    return <ReportItem sessionId={message.sessionId} report={message.report} agentName={memory?.agentName} />;
+    return (
+      <ReportItem
+        sessionId={message.sessionId}
+        report={message.report}
+        agentName={memory?.agentName}
+        onOpenPage={onOpenPage}
+      />
+    );
   if (message.role === "user" && message.from) {
     // Written by another session's agent (a brief or a follow-up), so it isn't shown as your own bubble.
     return (
@@ -427,7 +437,7 @@ export function MessageItem({
                 {message.from.title}
               </a>
             </p>
-            <Markdown text={message.text} />
+            <Markdown text={message.text} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
           </CardContent>
         </Card>
       </li>
@@ -443,6 +453,7 @@ export function MessageItem({
       full={full}
       latest={latest}
       waitingForApproval={waitingForApproval}
+      onOpenPage={onOpenPage}
     />
   );
 }
@@ -451,7 +462,13 @@ export function MessageItem({
  * A trigger's line in the home chat: a notify message, a report, a failure or a self-pause. Plain text; it starts no run.
  * A notify is a small centred pill; the others are one left-aligned box, whatever the text length: the name and "Open run" on top, the text below.
  */
-function TriggerLine({ trigger: t }: { trigger: NonNullable<Message["trigger"]> }) {
+function TriggerLine({
+  trigger: t,
+  onOpenPage,
+}: {
+  trigger: NonNullable<Message["trigger"]>;
+  onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
+}) {
   const fade = useArrival("fade");
   const icon = (
     <span
@@ -493,7 +510,11 @@ function TriggerLine({ trigger: t }: { trigger: NonNullable<Message["trigger"]> 
           )}
         </p>
         <div className="trigger-text m-0 min-w-0">
-          {t.kind === "report" ? <Markdown text={t.text} /> : <p className="m-0 whitespace-pre-wrap">{t.text}</p>}
+          {t.kind === "report" ? (
+            <Markdown text={t.text} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
+          ) : (
+            <p className="m-0 whitespace-pre-wrap">{t.text}</p>
+          )}
         </div>
       </div>
     </li>
@@ -746,7 +767,7 @@ function UserItem({
   );
 }
 
-function AssistantItem({ message, onBranch, full, latest, waitingForApproval }: ItemProps) {
+function AssistantItem({ message, onBranch, full, latest, waitingForApproval, onOpenPage }: ItemProps) {
   const [branching, setBranching] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [embeddedPreview, setEmbeddedPreview] = useState<Attachment | null>(null);
@@ -813,6 +834,7 @@ function AssistantItem({ message, onBranch, full, latest, waitingForApproval }: 
           },
         }
       : {}),
+    ...(onOpenPage ? { openPage: onOpenPage } : {}),
   };
   return (
     <li
@@ -926,10 +948,12 @@ function ReportItem({
   report,
   agentName,
   sessionId,
+  onOpenPage,
 }: {
   sessionId: string;
   report: SessionReport;
   agentName: MemoryHandlers["agentName"];
+  onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
 }) {
   const { icon, verb } = OUTCOME[report.outcome];
   const bodyId = useId();
@@ -971,7 +995,7 @@ function ReportItem({
         </div>
         {summary && expanded && (
           <div id={bodyId} className="report-body mt-2 text-[15px] text-foreground/80 [&_.md]:text-inherit">
-            <Markdown text={summary} />
+            <Markdown text={summary} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
             {report.resultChars !== undefined && report.resultChars > report.summary.length && (
               <p className="report-cut m-0 mt-1 text-xs text-muted-foreground">
                 Showing the start of the result. Open the session for the rest.

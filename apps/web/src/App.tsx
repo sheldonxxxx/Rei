@@ -124,13 +124,19 @@ export function Main({
   } = useRoute();
   const wide = useMediaQuery("(min-width: 768px)");
   const [sidebarFolded, setSidebarFolded] = useStoredFlag(SIDEBAR_KEY);
+  const [sidebarHiddenForPanel, setSidebarHiddenForPanel] = useState(false);
   // On a phone the sidebar is a screen of its own, so folding it away only means something on wide screens.
   const sidebarCollapsed = wide && sidebarFolded;
   const focusSidebarToggle = useRef(false);
   const toggleSidebar = useCallback(() => {
     focusSidebarToggle.current = true;
+    if (sidebarHiddenForPanel) {
+      setSidebarHiddenForPanel(false);
+      setSidebarFolded(false);
+      return;
+    }
     setSidebarFolded((c) => !c);
-  }, [setSidebarFolded]);
+  }, [sidebarHiddenForPanel, setSidebarFolded]);
   const [full, setFull] = useStoredFlag(FULL_MODE_KEY);
   const fullMode = useMemo(() => ({ full, setFull: (next: boolean) => setFull(next) }), [full, setFull]);
   // Reloaded when Settings closes, where connectors are added, renamed and removed.
@@ -162,6 +168,8 @@ export function Main({
   const behindId =
     sessionId ??
     (settings && lastChat.current && !global.removedSessionIds?.includes(lastChat.current) ? lastChat.current : null);
+  const sidebarHidden = wide && !background && !library && !knowledge && !!behindId && sidebarHiddenForPanel;
+  const sidebarState = sidebarHidden ? "hidden" : sidebarCollapsed ? "collapsed" : "open";
   const closeSettings = useCallback(() => go(behindId), [go, behindId]);
   // The sidebar's chat list follows this agent.
   const activeAgentId = selectActiveAgentId(global, behindId);
@@ -231,13 +239,13 @@ export function Main({
 
   // The button that was pressed goes away with the fold (or comes back with the unfold): keep focus on its counterpart.
   useEffect(() => {
-    if (!focusSidebarToggle.current) return;
+    if (sidebarHidden || !focusSidebarToggle.current) return;
     focusSidebarToggle.current = false;
     // preventScroll: the sidebar is still sliding open, and focusing its button would scroll the clipped nav sideways.
     document
       .querySelector<HTMLElement>(sidebarCollapsed ? "[data-sidebar-show]" : "[data-sidebar-hide]")
       ?.focus({ preventScroll: true });
-  }, [sidebarCollapsed]);
+  }, [sidebarCollapsed, sidebarHidden]);
 
   /** "Ask about this page": a new chat whose first message mentions the page; the agent reads its latest version. */
   async function askAboutPage(page: { id: string; title: string }, question: string, agentId: string) {
@@ -370,9 +378,9 @@ export function Main({
           }}
         >
           <div
-            className="app grid h-dvh grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)]"
+            className="app grid h-dvh grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)] md:data-[sidebar=hidden]:grid-cols-[0px_minmax(0,1fr)]"
             data-view={library || knowledge || background || behindId ? "chat" : "list"}
-            data-sidebar={sidebarCollapsed ? "collapsed" : "open"}
+            data-sidebar={sidebarState}
           >
             <div
               className="toast-host pointer-events-none fixed inset-x-0 top-[calc(0.75rem+var(--safe-t))] z-60 flex justify-center px-4"
@@ -407,6 +415,7 @@ export function Main({
               onSearch={() => setSearchOpen(true)}
               onNewAgent={() => setNewAgentOpen(true)}
               collapsed={sidebarCollapsed}
+              hidden={sidebarHidden}
               onCollapse={toggleSidebar}
             />
             <div className="main relative flex min-h-0 min-w-0 flex-col bg-background">
@@ -452,6 +461,8 @@ export function Main({
                   onBrowserStarted={() => setSidebarFolded(true)}
                   onUnauthorized={onUnauthorized}
                   focusMessageId={messageId}
+                  knowledgeRev={pageRev.knowledge}
+                  onKnowledgeOpenChange={setSidebarHiddenForPanel}
                 />
               ) : (
                 <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center">

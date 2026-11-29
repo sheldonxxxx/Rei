@@ -54,6 +54,8 @@ interface Props {
   onNewAgent?: () => void;
   /** Wide screens: the sidebar is folded away (the main area takes its width). Ignored on a phone, where the sidebar is its own screen. */
   collapsed?: boolean;
+  /** Wide screens: temporarily slid out to 0px while an auxiliary side panel (e.g., Knowledge quick view) is open. */
+  hidden?: boolean;
   onCollapse?: () => void;
 }
 
@@ -83,6 +85,7 @@ export function Sidebar({
   onSearch,
   onNewAgent,
   collapsed = false,
+  hidden = false,
   onCollapse,
 }: Props) {
   const activeAgentId = activeProp === undefined ? selectActiveAgentId(global, selectedId) : activeProp;
@@ -252,6 +255,7 @@ export function Sidebar({
     return (
       <SidebarRail
         onExpand={onCollapse}
+        hidden={hidden}
         libraryOpen={libraryOpen}
         knowledgeOpen={knowledgeOpen}
         backgroundOpen={backgroundOpen}
@@ -264,8 +268,13 @@ export function Sidebar({
 
   return (
     <nav
-      className="sidebar flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar pt-[var(--safe-t)] text-sidebar-foreground max-md:border-r-0 md:min-w-0 md:overflow-hidden md:[&>*:not(a)]:min-w-[calc(var(--navigation-width)-1px)]"
+      className={cn(
+        "sidebar flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar pt-[var(--safe-t)] text-sidebar-foreground max-md:border-r-0 md:min-w-0 md:overflow-hidden md:[&>*:not(a)]:min-w-[calc(var(--navigation-width)-1px)]",
+        hidden && "md:border-r-0",
+      )}
       aria-label="Chats"
+      aria-hidden={hidden || undefined}
+      inert={hidden}
     >
       <div className="sidebar-head flex min-h-16 items-center gap-1 px-3.5 py-3">
         <div className="mr-auto">
@@ -314,7 +323,7 @@ export function Sidebar({
         </Button>
       </div>
       <a
-        className={cn("sidebar-library", ROW_CLASS, "mx-2.5 mb-1 w-auto")}
+        className={cn("sidebar-library", ROW_CLASS, "mx-2.5 mb-1 w-auto whitespace-nowrap")}
         href="/library"
         aria-current={libraryOpen ? "page" : undefined}
       >
@@ -322,7 +331,7 @@ export function Sidebar({
         Library
       </a>
       <a
-        className={cn("sidebar-knowledge", ROW_CLASS, "mx-2.5 mb-1 w-auto")}
+        className={cn("sidebar-knowledge", ROW_CLASS, "mx-2.5 mb-1 w-auto whitespace-nowrap")}
         href="/knowledge"
         aria-current={knowledgeOpen ? "page" : undefined}
       >
@@ -330,7 +339,7 @@ export function Sidebar({
         Knowledge
       </a>
       <a
-        className={cn(ROW_CLASS, "mx-2.5 mb-1 w-auto")}
+        className={cn(ROW_CLASS, "mx-2.5 mb-1 w-auto whitespace-nowrap")}
         href="/background"
         aria-current={backgroundOpen ? "page" : undefined}
       >
@@ -595,6 +604,7 @@ export function Sidebar({
 /** Wide screens, minimized: a narrow strip down the left edge with the expand button and the four icons that matter most. */
 function SidebarRail({
   onExpand,
+  hidden,
   libraryOpen,
   knowledgeOpen,
   backgroundOpen,
@@ -603,6 +613,7 @@ function SidebarRail({
   selectedId,
 }: {
   onExpand: () => void;
+  hidden: boolean;
   libraryOpen: boolean;
   knowledgeOpen: boolean;
   backgroundOpen: boolean;
@@ -612,41 +623,48 @@ function SidebarRail({
 }) {
   return (
     <nav
-      className="sidebar sidebar-rail flex min-h-0 flex-col items-center gap-1 border-r border-sidebar-border bg-sidebar px-2 pb-[calc(0.75rem+var(--safe-b))] pt-[calc(0.75rem+var(--safe-t))] text-sidebar-foreground"
+      className={cn(
+        "sidebar sidebar-rail flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:min-w-0 md:overflow-hidden",
+        hidden && "md:border-r-0",
+      )}
       aria-label="Chats"
+      aria-hidden={hidden || undefined}
+      inert={hidden}
     >
-      <Tip side="right" label="Expand sidebar" shortcut={SIDEBAR_SHORTCUT}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="sidebar-expand text-muted-foreground"
-          aria-label="Expand sidebar"
-          aria-keyshortcuts="Control+\ Meta+\"
-          data-sidebar-show
-          onClick={onExpand}
-        >
-          <Icon name="sidebar" />
-        </Button>
-      </Tip>
-      <div className="mt-3 flex flex-col items-center gap-1">
-        <RailLink href="/library" label="Library" icon="library" current={libraryOpen} />
-        <RailLink href="/knowledge" label="Knowledge" icon="knowledge" current={knowledgeOpen} />
-        <RailLink href="/background" label="Background Activity" icon="activity" current={backgroundOpen} />
-        {agents.map((a) => (
-          <Tip key={a.id} side="right" label={a.name}>
-            <a
-              href={`/s/${encodeURIComponent(a.homeSessionId)}`}
-              aria-label={a.name}
-              aria-current={selectedId === a.homeSessionId ? "page" : undefined}
-              className="sidebar-rail-agent grid size-8 place-items-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
-            >
-              <Avatar value={a.avatar} size={24} />
-            </a>
-          </Tip>
-        ))}
-      </div>
-      <div className="mt-auto">
-        <RailLink href={SETTINGS_PATH} label="Settings" icon="settings" current={settingsOpen} />
+      <div className="flex min-h-0 min-w-14 flex-1 flex-col items-center gap-1 px-2 pb-[calc(0.75rem+var(--safe-b))] pt-[calc(0.75rem+var(--safe-t))]">
+        <Tip side="right" label="Expand sidebar" shortcut={SIDEBAR_SHORTCUT}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="sidebar-expand text-muted-foreground"
+            aria-label="Expand sidebar"
+            aria-keyshortcuts="Control+\ Meta+\"
+            data-sidebar-show
+            onClick={onExpand}
+          >
+            <Icon name="sidebar" />
+          </Button>
+        </Tip>
+        <div className="mt-3 flex flex-col items-center gap-1">
+          <RailLink href="/library" label="Library" icon="library" current={libraryOpen} />
+          <RailLink href="/knowledge" label="Knowledge" icon="knowledge" current={knowledgeOpen} />
+          <RailLink href="/background" label="Background Activity" icon="activity" current={backgroundOpen} />
+          {agents.map((a) => (
+            <Tip key={a.id} side="right" label={a.name}>
+              <a
+                href={`/s/${encodeURIComponent(a.homeSessionId)}`}
+                aria-label={a.name}
+                aria-current={selectedId === a.homeSessionId ? "page" : undefined}
+                className="sidebar-rail-agent grid size-8 place-items-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
+              >
+                <Avatar value={a.avatar} size={24} />
+              </a>
+            </Tip>
+          ))}
+        </div>
+        <div className="mt-auto">
+          <RailLink href={SETTINGS_PATH} label="Settings" icon="settings" current={settingsOpen} />
+        </div>
       </div>
     </nav>
   );

@@ -12,13 +12,21 @@ describe("side panels", () => {
     expect(s).toEqual({ kind: "browser", autoStart: 0 });
     s = reduce(s, { type: "inspect", focus });
     expect(s).toEqual({ kind: "inspector", focus });
+    s = reduce(s, { type: "open-knowledge", target: { nonce: 2, pageId: "p1", anchor: "plan" } });
+    expect(s).toEqual({ kind: "knowledge", target: { nonce: 2, pageId: "p1", anchor: "plan" } });
     s = reduce(s, { type: "toggle-sessions" });
     expect(s).toEqual({ kind: "sessions" });
   });
 
-  it("toggling the open panel closes it", () => {
+  it("toggling or closing a panel resets to none", () => {
     expect(reduce({ kind: "sessions" }, { type: "toggle-sessions" })).toEqual(none);
     expect(reduce({ kind: "browser", autoStart: 2 }, { type: "toggle-browser" })).toEqual(none);
+    expect(
+      reduce(
+        { kind: "knowledge", target: { nonce: 1, pageId: "p1", anchor: null } },
+        { type: "close", panel: "knowledge" },
+      ),
+    ).toEqual(none);
   });
 
   it("take-over raises autoStart only while the browser stays open", () => {

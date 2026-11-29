@@ -5,6 +5,12 @@ where the user reads them and sometimes edits them. It sits above chat history, 
 beside Memory, the compact layer that is always in the prompt. Vocabulary is in `GLOSSARY.md`. The decisions are in
 `docs/adr/0001` (pages live in SQLite) and `docs/adr/0002`.
 
+## Quick view from chat
+
+Select a Knowledge page link in an assistant reply to preview the page. On desktop, chat and the preview each take half
+the screen, with their headers at the top. On a phone, the preview opens full-screen. Use **Open in Knowledge** to go to
+the full page. A section link takes you to that section in both views.
+
 ## Storage and migration
 
 Pages, revisions, links, write-idempotency records and both search indexes live in the main SQLite database. The tables
