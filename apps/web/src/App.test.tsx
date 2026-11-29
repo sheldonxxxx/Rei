@@ -1092,4 +1092,112 @@ describe("Knowledge view", () => {
     await screen.findByRole("region", { name: "Recently updated" });
     expect(currentRoute()).toBe("/knowledge");
   });
+
+  it("opens Knowledge quick view from a reply, hides the sidebar without changing folded preference, and restores on close or Open in Knowledge", async () => {
+    media(true);
+    localStorage.setItem("rei:sidebar-folded", "0");
+    const getKnowledgePage = vi.fn().mockResolvedValue({
+      page: {
+        metadata: { tags: [] },
+        id: "pg_1",
+        parentId: null,
+        title: "Trip Plan",
+        description: "",
+        revision: 1,
+        locked: false,
+        pinned: false,
+        inbox: false,
+        external: false,
+        createdBy: { kind: "agent", id: "a1", name: "Dot" },
+        createdAt: 1000,
+        updatedBy: { kind: "agent", id: "a1", name: "Dot" },
+        updatedAt: 2000,
+        activityAt: 2000,
+        trashedAt: null,
+      },
+      body: "Pack light.",
+      ancestors: [],
+      children: [],
+      backlinks: [],
+      files: [],
+      revisions: [],
+    });
+    const api = withConnectors({
+      getKnowledgePage,
+      knowledgeTags: vi.fn().mockResolvedValue({ tags: [] }),
+      knowledgeTree: vi.fn().mockResolvedValue({ pages: [] }),
+    });
+    render(<Main api={api} onUnauthorized={() => {}} onLoggedOut={() => {}} />);
+    act(() => {
+      stream("/api/stream").emit(
+        {
+          type: "snapshot",
+          cursor: "1",
+          agents: [agent],
+          defaultAgentId: "a1",
+          companion: { agentId: "a1", homeSessionId: "" },
+          sessions,
+          approvals: [],
+          takeovers: [],
+        } satisfies GlobalEvent,
+        "1",
+      );
+      stream("/api/sessions/s2/stream").emit(
+        {
+          type: "snapshot",
+          cursor: "1",
+          session: sessions[1],
+          messages: [
+            message({ id: "m1", role: "assistant", status: "complete", text: "Check [Trip Plan](page:pg_1)." }),
+          ],
+          runs: [],
+        },
+        "1",
+      );
+    });
+
+    const app = () => document.querySelector(".app") as HTMLElement;
+    const nav = () => document.querySelector("nav.sidebar") as HTMLElement;
+    expect(app().dataset.sidebar).toBe("open");
+
+    fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
+    expect(currentRoute()).toBe("/s/s2");
+    expect(app().dataset.sidebar).toBe("hidden");
+    expect(nav().getAttribute("aria-hidden")).toBe("true");
+    expect(nav().hasAttribute("inert")).toBe(true);
+    expect(localStorage.getItem("rei:sidebar-folded")).toBe("0");
+
+    const panel = screen.getByRole("complementary", { name: "Knowledge" });
+    expect(await within(panel).findByText("Pack light.")).toBeTruthy();
+
+    // Closing restores the open sidebar.
+    fireEvent.click(within(panel).getByRole("button", { name: "Close quick view" }));
+    expect(app().dataset.sidebar).toBe("open");
+    expect(nav().hasAttribute("inert")).toBe(false);
+
+    // If the sidebar was collapsed, opening quick view hides it and closing restores "collapsed".
+    fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+    expect(app().dataset.sidebar).toBe("collapsed");
+    fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
+    expect(app().dataset.sidebar).toBe("hidden");
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "Knowledge" })).getByRole("button", {
+        name: "Close quick view",
+      }),
+    );
+    expect(app().dataset.sidebar).toBe("collapsed");
+
+    // Reopen and test Ctrl+\ while hidden brings the full sidebar back, and Open in Knowledge navigates.
+    fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
+    expect(app().dataset.sidebar).toBe("hidden");
+    fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
+    expect(app().dataset.sidebar).toBe("open");
+
+    // Clicking Open in Knowledge navigates to the Knowledge route and restores sidebar.
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "Knowledge" })).getByRole("link", { name: "Open in Knowledge" }),
+    );
+    expect(currentRoute()).toBe("/knowledge/pg_1");
+    expect(app().dataset.sidebar).toBe("open");
+  });
 });

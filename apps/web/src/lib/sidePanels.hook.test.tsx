@@ -99,5 +99,26 @@ describe("useChatPanels", () => {
     act(() => result.current.toggleBrowser());
     act(() => result.current.closeBrowser());
     expect(document.activeElement).toBe(browserBtn);
+
+    const pageLink = document.body.appendChild(document.createElement("a"));
+    pageLink.href = "/knowledge/p1";
+    pageLink.focus();
+    act(() => result.current.openKnowledge("p1", "sec"));
+    expect(result.current.knowledge).toMatchObject({ pageId: "p1", anchor: "sec" });
+    const firstNonce = result.current.knowledge!.nonce;
+
+    const panel = document.body.appendChild(document.createElement("aside"));
+    panel.className = "knowledge-panel";
+    const innerLink = panel.appendChild(document.createElement("a"));
+    innerLink.href = "/knowledge/p2";
+    innerLink.focus();
+    act(() => result.current.openKnowledge("p2", null));
+    expect(result.current.knowledge).toMatchObject({ pageId: "p2", anchor: null });
+    expect(result.current.knowledge!.nonce).toBeGreaterThan(firstNonce);
+
+    document.body.focus();
+    act(() => result.current.closeKnowledge());
+    expect(result.current.knowledge).toBeNull();
+    expect(document.activeElement).toBe(pageLink);
   });
 });

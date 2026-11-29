@@ -1517,3 +1517,62 @@ describe("ChatView: the Conversation View", () => {
     expect(FakeEventSource.last).not.toBe(first);
   });
 });
+
+describe("ChatView: knowledge quick view", () => {
+  it("opens quick view from a page link in a reply without navigating, notifies the host, and closes cleanly", async () => {
+    const onKnowledgeOpenChange = vi.fn();
+    const getKnowledgePage = vi.fn().mockResolvedValue({
+      page: {
+        metadata: { tags: ["ops"] },
+        id: "pg_1",
+        parentId: null,
+        title: "Runbook",
+        description: "On-call steps",
+        revision: 1,
+        locked: false,
+        pinned: false,
+        inbox: false,
+        external: false,
+        createdBy: { kind: "agent", id: "a1", name: "Dot" },
+        createdAt: 1000,
+        updatedBy: { kind: "agent", id: "a1", name: "Dot" },
+        updatedAt: 2000,
+        activityAt: 2000,
+        trashedAt: null,
+      },
+      body: "## Escalation\n\nPage the lead.",
+      ancestors: [],
+      children: [],
+      backlinks: [],
+      files: [],
+      revisions: [],
+    });
+
+    const es = setup({ getKnowledgePage }, { onKnowledgeOpenChange });
+    open(es, session(), [
+      message({
+        id: "a1",
+        role: "assistant",
+        status: "complete",
+        text: "See [Runbook](page:pg_1#escalation).",
+      }),
+    ]);
+
+    const link = screen.getByRole("link", { name: "Runbook" });
+    link.focus();
+    fireEvent.click(link);
+
+    expect(onKnowledgeOpenChange).toHaveBeenCalledWith(true);
+    expect(getKnowledgePage).toHaveBeenCalledWith("pg_1");
+    const panel = screen.getByRole("complementary", { name: "Knowledge" });
+    expect(within(panel).getByRole("link", { name: "Open in Knowledge" }).getAttribute("href")).toBe(
+      "/knowledge/pg_1#escalation",
+    );
+    expect(await within(panel).findByText("Page the lead.")).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close quick view" }));
+    expect(onKnowledgeOpenChange).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByRole("complementary", { name: "Knowledge" })).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+});

@@ -24,6 +24,8 @@ export interface MarkdownRefs {
   onTask?: (index: number, done: boolean) => void;
   /** Opens a Library file (a preview); without it, file links go to the Library. */
   openFile?: (fileId: string, versionId: string | null) => void;
+  /** Opens a Knowledge page (quick view); without it, page links go to Knowledge. */
+  openPage?: (pageId: string, anchor: string | null) => void;
 }
 
 /** The element id of a section's heading on a Knowledge page; the address's fragment is the bare slug. */
@@ -41,6 +43,7 @@ export function Markdown({
   refs,
   headingShift = 2,
   sectionsOf,
+  sectionLinks = true,
 }: {
   text: string;
   streaming?: boolean;
@@ -48,13 +51,14 @@ export function Markdown({
   refs?: MarkdownRefs;
   headingShift?: number;
   sectionsOf?: string;
+  sectionLinks?: boolean;
 }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const last = blocks.at(-1);
   const notes = inlineCitations && last?.t === "footnotes" ? last.items : [];
   // Footnote anchors must be unique on a screen that shows many messages.
   const uid = useId().replace(/\W/g, "");
-  const render = renderer(refs ?? {}, headingShift, sectionsOf, uid, notes);
+  const render = renderer(refs ?? {}, headingShift, sectionsOf, sectionLinks, uid, notes);
   return <div className={`md${streaming ? " streaming" : ""}`}>{render.blocks(blocks)}</div>;
 }
 
@@ -89,6 +93,7 @@ function renderer(
   refs: MarkdownRefs,
   headingShift: number,
   sectionsOf: string | undefined,
+  sectionLinks: boolean,
   uid: string,
   inlineNotes: Footnote[],
 ) {
@@ -189,7 +194,7 @@ function renderer(
         return (
           <Tag key={key} id={slug ? sectionElementId(slug) : undefined} className={`md-h md-h${b.level}`}>
             {inlines(b.children, chips)}
-            {slug && (
+            {slug && sectionLinks && (
               <span className="md-h-link">
                 <CopyButton
                   text={`[${inlineText(b.children).replace(/[[\]\\]/g, "\\$&")}](page:${sectionsOf}#${slug})`}
@@ -413,6 +418,16 @@ function renderer(
               className="md-ref"
               href={`/knowledge/${encodeURIComponent(node.pageId)}${node.anchor ? `#${encodeURIComponent(node.anchor)}` : ""}`}
               title={title ?? undefined}
+              onClick={
+                refs.openPage
+                  ? (e) => {
+                      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                        return;
+                      e.preventDefault();
+                      refs.openPage!(node.pageId, node.anchor ?? null);
+                    }
+                  : undefined
+              }
             >
               <Icon name="file" size={14} />
               {label}

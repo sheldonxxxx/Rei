@@ -69,6 +69,37 @@ describe("section links", () => {
     expect(screen.getByRole("heading", { name: "Plan" }).id).toBe("");
     expect(screen.queryByRole("button", { name: "Copy section link" })).toBeNull();
   });
+
+  it("intercepts plain left-clicks on page links when openPage is provided, and preserves modifier clicks", () => {
+    const openPage = vi.fn();
+    render(<Markdown text={"[w2](page:pg_1#第二週-進度) [top](page:pg_1)"} refs={{ openPage }} />);
+    const w2 = screen.getByRole("link", { name: "w2" });
+    const top = screen.getByRole("link", { name: "top" });
+
+    const plainEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    w2.dispatchEvent(plainEvent);
+    expect(plainEvent.defaultPrevented).toBe(true);
+    expect(openPage).toHaveBeenCalledWith("pg_1", "第二週-進度");
+
+    const topEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+    top.dispatchEvent(topEvent);
+    expect(topEvent.defaultPrevented).toBe(true);
+    expect(openPage).toHaveBeenLastCalledWith("pg_1", null);
+
+    openPage.mockClear();
+    for (const mod of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }]) {
+      const modEvent = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...mod });
+      w2.dispatchEvent(modEvent);
+      expect(modEvent.defaultPrevented).toBe(false);
+    }
+    expect(openPage).not.toHaveBeenCalled();
+  });
+
+  it("keeps heading ids without copy buttons when sectionLinks is false", () => {
+    render(<Markdown text={"## Plan"} headingShift={2} sectionsOf="pg_1" sectionLinks={false} />);
+    expect(screen.getByRole("heading", { name: "Plan" }).id).toBe("section-plan");
+    expect(screen.queryByRole("button", { name: "Copy section link" })).toBeNull();
+  });
 });
 
 describe("footnotes", () => {
