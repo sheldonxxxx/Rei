@@ -229,3 +229,78 @@ describe("connector changes in an open conversation", () => {
     expect(index(s, id)).toBe(before);
   });
 });
+
+describe("connector discovery that fails while something else is starting", () => {
+  // A connector the gateway still reports connected but whose tools cannot be read: what a tree opened during a stack
+  // restart sees. The session must get its tools back on its own, and the operator must be able to see both the
+  // failure and the recovery in the service log.
+  async function failing() {
+    const gw = new FakeMcpGateway();
+    gw.add("con_notes", "Notes", structuredClone(NOTES));
+    gw.toolsUnavailable.add("con_notes");
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const s = server;
+    const id = await chat(s);
+    // Opens the tree with the connector failing to list.
+    await callTool(s, id, "search_capabilities", { query: "zzqx" });
+    return { gw, s, id, trees: s.host.plane.adapter.trees, directory: s.host.plane.connectorTools };
+  }
+  const logHas = (s: TestServer, event: string) => s.logs.some((line) => line.includes(`"event":"${event}"`));
+
+  it("logs the failure without the error's text", async () => {
+    const { s } = await failing();
+    const line = s.logs.find((l) => l.includes('"event":"connector.tools_unavailable"'));
+    expect(line).toBeDefined();
+    expect(JSON.parse(line!)).toMatchObject({
+      level: "warn",
+      connectorId: "con_notes",
+      connectorName: "Notes",
+      errorCode: "mcp_error",
+    });
+    expect(line!).not.toContain("It did not answer.");
+  });
+
+  it("retries discovery and registers the tools without a restart", async () => {
+    const { gw, s, id, trees, directory } = await failing();
+    expect(offered(s, id).has("notes__search_notes")).toBe(false);
+    expect(await registered(s, id)).toContain("- Notes — its tools could not be listed");
+    expect(directory.needsRetry()).toBe(true);
+
+    gw.toolsUnavailable.delete("con_notes");
+    s.clock.advance(60_000);
+    await trees.retryConnectors();
+    expect(directory.needsRetry()).toBe(false);
+    expect(await registered(s, id)).toContain("- Notes (2 tools)");
+    await callTool(s, id, "search_capabilities", { load: ["notes__search_notes"] });
+    expect(offered(s, id).has("notes__search_notes")).toBe(true);
+    expect(logHas(s, "connectors.recovered")).toBe(true);
+  });
+
+  it("re-registers an open tree when another refresh completes the directory", async () => {
+    const { gw, s, id, directory } = await failing();
+    gw.toolsUnavailable.delete("con_notes");
+    // Another tree opening refreshes the shared directory; this tree's registration must follow it, with no retry due.
+    await directory.refresh();
+    expect(directory.needsRetry()).toBe(false);
+    await callTool(s, id, "search_capabilities", { load: ["notes__search_notes"] });
+    expect(offered(s, id).has("notes__search_notes")).toBe(true);
+  });
+
+  it("makes at most one attempt a minute, and none after everything reads", async () => {
+    const { gw, s, trees, directory } = await failing();
+    const listings = () => gw.requests.filter((r) => r.path === "/mcp/connectors/con_notes/tools").length;
+    await trees.retryConnectors();
+    const attempted = listings();
+    await trees.retryConnectors();
+    expect(listings()).toBe(attempted);
+
+    gw.toolsUnavailable.delete("con_notes");
+    s.clock.advance(60_000);
+    await trees.retryConnectors();
+    expect(directory.needsRetry()).toBe(false);
+    const recovered = listings();
+    s.clock.advance(60_000);
+    await trees.retryConnectors();
+    expect(listings()).toBe(recovered);
+  });
+});

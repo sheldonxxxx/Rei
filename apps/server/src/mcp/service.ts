@@ -17,7 +17,7 @@ import type { AppStore } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import { sha256Hex } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 
 /** What a grant of an MCP call is made of: connector "mcp", operation "call", destination `<connector id>.<tool>`. */
 export const MCP_GRANT_CONNECTOR = "mcp";
@@ -521,15 +521,25 @@ export class McpService {
 
   // ---- the agent ---------------------------------------------------------------------------------------------------
 
-  /** Every connector, and the tools of the connected ones (a connector whose list fails has none). */
-  async connectorTools(): Promise<{ connectors: Connector[]; tools: Map<string, McpToolInfo[]>; reachable: boolean }> {
+  /**
+   * Every connector, and the tools of the connected ones. A connector whose list fails has none this time and is named
+   * in `failed`, so the caller can retry it: a discovery that raced a restart must not cost the session its tools.
+   */
+  async connectorTools(): Promise<{
+    connectors: Connector[];
+    tools: Map<string, McpToolInfo[]>;
+    reachable: boolean;
+    failed: { id: string; name: string }[];
+  }> {
     const tools = new Map<string, McpToolInfo[]>();
-    if (!this.#d.gatewayUrl) return { connectors: [], tools, reachable: true };
+    const failed: { id: string; name: string }[] = [];
+    if (!this.#d.gatewayUrl) return { connectors: [], tools, reachable: true, failed };
     let all: Connector[];
     try {
       all = await this.list();
-    } catch {
-      return { connectors: [], tools, reachable: false };
+    } catch (error) {
+      this.#d.log.warn("connector.list_unavailable", { ...classifyError(error) });
+      return { connectors: [], tools, reachable: false, failed };
     }
     await Promise.all(
       all
@@ -537,12 +547,18 @@ export class McpService {
         .map(async (c) => {
           try {
             tools.set(c.id, (await this.#toolList(c.id, false, c)).tools);
-          } catch {
-            /* left without tools; the index says so */
+          } catch (error) {
+            failed.push({ id: c.id, name: c.name });
+            this.#d.log.warn("connector.tools_unavailable", {
+              connectorId: c.id,
+              connectorName: c.name,
+              ...classifyError(error),
+            });
           }
         }),
     );
-    return { connectors: all, tools, reachable: true };
+    failed.sort((a, b) => a.id.localeCompare(b.id));
+    return { connectors: all, tools, reachable: true, failed };
   }
 
   /** The connector a model named (its id, or its name in any case) and the tool, with the class the call is decided as. */

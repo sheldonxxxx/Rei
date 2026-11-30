@@ -29,6 +29,8 @@ export class FakeMcpGateway {
   requests: { method: string; path: string; body: any }[] = [];
   down = false;
   toolsDown = new Set<string>();
+  /** Tool listing fails while the connector still reports connected, as when discovery raced a restart. */
+  toolsUnavailable = new Set<string>();
   /** What a call answers: a result, or an HTTP error. */
   callReply: (c: McpCallSeen) => { status?: number; json: unknown } = () => ({
     json: { isError: false, text: "ok", structured: null, truncated: false } satisfies McpCallResult,
@@ -99,6 +101,7 @@ export class FakeMcpGateway {
             });
       if (m[2] === "/tools") {
         if (c.status === "needs_auth") return err(409, "needs_auth", "Sign in again.");
+        if (this.toolsUnavailable.has(id)) return err(502, "mcp_error", "It did not answer.");
         if (this.toolsDown.has(id)) {
           Object.assign(c, { status: "error", error: "It did not answer." });
           return err(502, "mcp_error", "It did not answer.");

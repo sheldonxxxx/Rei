@@ -108,15 +108,28 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
   /** Every name this process has listed, with its connector, so a name that is gone can say why. */
   readonly #listed = new Map<string, { connectorId: string; connectorName: string }>();
   readonly #trees = new Map<string, Map<string, ConnectorToolEntry>>();
+  /** What the last refresh could not read (connector ids, or `gateway`); a retry may complete it. */
+  #unavailable: string[] = [];
+  /** The definitions the directory holds, so a change not caused by a connector's own edit still reaches the trees. */
+  #signature = "[]";
+  /** Told when a refresh changes what the directory holds (a connector's tools appeared or went). */
+  readonly #listeners = new Set<() => void>();
 
   constructor(deps: ConnectorToolDirectoryDeps) {
     this.#d = deps;
   }
 
-  /** Reads the connectors and their tools again. When the gateway does not answer, what was known stays. */
-  async refresh(): Promise<void> {
+  /**
+   * Reads the connectors and their tools again. When the gateway does not answer, what was known stays. The returned
+   * `unavailable` names what could not be read this time (empty when the refresh was complete), so the caller can
+   * retry.
+   */
+  async refresh(): Promise<{ unavailable: string[] }> {
     const listed = await this.#d.mcp.connectorTools();
-    if (!listed.reachable) return;
+    if (!listed.reachable) {
+      this.#unavailable = ["gateway"];
+      return { unavailable: this.#unavailable };
+    }
     const connectors = [...listed.connectors].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
     const entries = new Map<string, ConnectorToolEntry>();
     for (const c of connectors) {
@@ -139,6 +152,38 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
     }
     this.#connectors = connectors;
     this.#entries = entries;
+    const signature = canonicalJson([...entries].map(([name, entry]) => [name, entry.tool]));
+    this.#unavailable = listed.failed.map((c) => c.id);
+    if (signature !== this.#signature) {
+      this.#signature = signature;
+      for (const listener of this.#listeners) {
+        try {
+          listener();
+        } catch {
+          /* a listener's failure must not fail the refresh */
+        }
+      }
+    }
+    return { unavailable: this.#unavailable };
+  }
+
+  /**
+   * Calls `listener` when a refresh changes the directory's entries, so trees that registered an incomplete set (a
+   * connector was still starting) re-register as soon as another refresh completes it. Returns the unsubscribe function.
+   */
+  onChange(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Whether the last refresh left something unread, so another attempt may register more tools. */
+  needsRetry(): boolean {
+    return this.#unavailable.length > 0;
+  }
+
+  /** What the last refresh knew, for logs: how many connectors and tools it holds. */
+  snapshot(): { connectors: number; tools: number } {
+    return { connectors: this.#connectors.length, tools: this.#entries.size };
   }
 
   #slug(c: Connector): string {
