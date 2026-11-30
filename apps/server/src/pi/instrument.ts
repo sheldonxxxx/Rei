@@ -2,7 +2,7 @@ import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi
 import type { Models } from "@earendil-works/pi-ai/models";
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import type { UsagePurpose } from "@rei/protocol";
+import { OPENCODE_GO_BASE_URL, type UsagePurpose } from "@rei/protocol";
 import { offeredTools } from "../trace-tools.ts";
 import { usageEvidenceFromEvent } from "../usage/accounting.ts";
 import {
@@ -138,6 +138,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
       model: {
         id: string;
         provider: string;
+        baseUrl?: string;
         contextWindow?: number;
         api?: string;
         compat?: { supportsMidConvoSystemMessages?: boolean };
@@ -233,6 +234,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
           gatewayUrl: deps.gatewayUrl,
           step,
           providerId: model.provider,
+          ...(model.baseUrl === OPENCODE_GO_BASE_URL ? { opencodeSession: step.sessionId ?? step.id } : {}),
           ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         });
       }

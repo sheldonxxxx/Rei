@@ -105,11 +105,39 @@ describe("ProvidersPage", () => {
     await waitFor(() => expect(api.saveProvider).toHaveBeenCalledWith(expect.objectContaining({ api: "responses" })));
   });
 
-  it("offers OpenAI and custom OpenAI-compatible connections", async () => {
+  it("offers OpenAI, OpenCode Go and custom OpenAI-compatible connections", async () => {
     render(<ProvidersPage api={makeApi() as never} />);
     const selector = await screen.findByLabelText("Provider");
     expect(selector.textContent).toContain("OpenAI");
+    expect(selector.textContent).toContain("OpenCode Go");
     expect(selector.textContent).toContain("Custom OpenAI-compatible endpoint");
+  });
+
+  it("saves OpenCode Go as a fixed endpoint that requires its API key", async () => {
+    const api = makeApi([]);
+    render(<ProvidersPage api={api as never} />);
+    await screen.findByText("No providers connected yet.");
+    fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "opencode-go" } });
+    const url = screen.getByLabelText("Base URL") as HTMLInputElement;
+    expect(url.value).toBe("https://opencode.ai/inference/go/openai/v1");
+    expect(url.readOnly).toBe(true);
+    const key = screen.getByLabelText("OpenCode Go API key");
+    expect((key as HTMLInputElement).required).toBe(true);
+    fireEvent.change(key, { target: { value: "go-test-key" } });
+    fireEvent.change(screen.getByLabelText("Model IDs"), { target: { value: "gpt-5" } });
+    fireEvent.keyDown(screen.getByLabelText("Model IDs"), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+
+    await waitFor(() =>
+      expect(api.saveProvider).toHaveBeenCalledWith({
+        name: "OpenCode Go",
+        kind: "openai-compatible",
+        apiKey: "go-test-key",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
+        api: "chat",
+        models: ["gpt-5"],
+      }),
+    );
   });
 
   it("explains how to return the OAuth callback before opening ChatGPT", async () => {

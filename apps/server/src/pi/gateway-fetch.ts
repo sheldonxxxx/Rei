@@ -47,6 +47,8 @@ export interface GatewayFetchOptions {
   gatewayUrl: string;
   step: StepHandle;
   providerId?: string;
+  /** OpenCode Go routes and caches by this header; the gateway passes it through. */
+  opencodeSession?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -68,6 +70,11 @@ export function createGatewayFetch(options: GatewayFetchOptions): typeof fetch {
     headers.set(STEP_ID_HEADER, step.id);
     headers.set(UPSTREAM_HEADER, original);
     if (options.providerId) headers.set(PROVIDER_HEADER, options.providerId);
+    if (options.opencodeSession) {
+      headers.set("x-opencode-session", options.opencodeSession);
+      // OpenCode Go asks clients to identify themselves instead of sending a generic HTTP-library user agent.
+      headers.set("user-agent", "rei");
+    }
 
     const ac = new AbortController();
     const callerSignal = init?.signal ?? undefined;

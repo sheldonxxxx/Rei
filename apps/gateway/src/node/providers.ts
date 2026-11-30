@@ -2,11 +2,12 @@ import { createHash, createPublicKey, randomBytes, verify as verifySignature } f
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
-import type {
-  ModelLimits,
-  ProviderConnection,
-  SaveProviderConnectionRequest,
-  ScanProviderModelsRequest,
+import {
+  type ModelLimits,
+  OPENCODE_GO_BASE_URL,
+  type ProviderConnection,
+  type SaveProviderConnectionRequest,
+  type ScanProviderModelsRequest,
 } from "@rei/protocol";
 import type { ProviderManager } from "../core/types.ts";
 import type { UpstreamRule } from "../core/upstream.ts";
@@ -52,8 +53,10 @@ function reportedLimits(entry: Record<string, unknown>): ModelLimits | undefined
     }
     return undefined;
   };
-  const contextWindow = pick(CONTEXT_FIELDS);
-  const maxTokens = pick(OUTPUT_FIELDS);
+  // OpenCode Go (and OpenAI-style catalogs) nest limits as `limit: { context, output }`.
+  const nested = entry.limit && typeof entry.limit === "object" ? (entry.limit as Record<string, unknown>) : undefined;
+  const contextWindow = whole(nested?.context) ?? pick(CONTEXT_FIELDS);
+  const maxTokens = whole(nested?.output) ?? pick(OUTPUT_FIELDS);
   if (contextWindow === undefined && maxTokens === undefined) return undefined;
   return {
     ...(contextWindow !== undefined ? { contextWindow } : {}),
@@ -250,12 +253,16 @@ export class FileProviderManager implements ProviderManager {
     }
     const entries = data && typeof data === "object" && "data" in data ? data.data : undefined;
     if (!Array.isArray(entries)) throw new Error("The endpoint must return an OpenAI-compatible model list.");
+    // OpenCode Go lists decision and embedding models beside its chat models; only chat models belong in a connection.
+    const chatOnly = baseUrl === OPENCODE_GO_BASE_URL;
     const modelInfo: Record<string, ModelLimits> = {};
     const models = [
       ...new Set(
         entries.flatMap((entry: unknown) => {
           const id = entry && typeof entry === "object" && "id" in entry ? entry.id : undefined;
           if (typeof id !== "string" || !id.trim() || id.length > 100 || /[\r\n\0]/.test(id)) return [];
+          const type = (entry as { type?: unknown }).type;
+          if (chatOnly && typeof type === "string" && type !== "chat") return [];
           const limits = reportedLimits(entry as Record<string, unknown>);
           if (limits) modelInfo[id.trim()] = limits;
           return [id.trim()];

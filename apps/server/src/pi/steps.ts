@@ -16,6 +16,8 @@ export class StepHandle {
   readonly id: string;
   readonly startedAt: number;
   readonly deadlines: Deadlines;
+  /** The chat this call belongs to; OpenCode Go uses it to route and cache a conversation consistently. */
+  readonly sessionId: string | undefined;
   /** Set by the gateway fetch when it cut the call off. */
   deadline: DeadlineKind | undefined;
   /** Set by the gateway fetch when the gateway could not be reached. */
@@ -30,11 +32,18 @@ export class StepHandle {
   totalStartedAt: number | undefined;
   #recorder: StepRecorder;
 
-  constructor(recorder: StepRecorder, id: string, startedAt: number, deadlines: Deadlines) {
+  constructor(
+    recorder: StepRecorder,
+    id: string,
+    startedAt: number,
+    deadlines: Deadlines,
+    sessionId?: string | undefined,
+  ) {
     this.#recorder = recorder;
     this.id = id;
     this.startedAt = startedAt;
     this.deadlines = deadlines;
+    this.sessionId = sessionId;
   }
 
   /** Stores the exact payload pi-ai hands to the provider, before the request leaves. */
@@ -130,7 +139,7 @@ export class StepRecorder {
       model: info.model,
       purpose: info.purpose,
     });
-    return new StepHandle(this, id, now, info.deadlines);
+    return new StepHandle(this, id, now, info.deadlines, info.sessionId);
   }
 
   async capture(stepId: string, payload: unknown): Promise<void> {
