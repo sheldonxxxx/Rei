@@ -1,7 +1,7 @@
 import type { Trigger } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { TriggerFields } from "../src/triggers/spec.ts";
-import { approve, pending, tool, waitPending } from "./helpers/approvals.ts";
+import { approve, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, say, settled } from "./helpers/sessions.ts";
 import { toolResults } from "./helpers/web.ts";
@@ -134,6 +134,7 @@ describe("event triggers: the agent's tools", () => {
   it("create_trigger shows a card with the start in words and no run times, and creates it when approved", async () => {
     await start();
     const id = await chat(server!);
+    await setProfile(server!, id, "strict");
     await say(server!, id, tool("create_trigger", draft));
     const [a] = await waitPending(server!, id, 1);
     expect(a!.preview).toMatchObject({
@@ -179,6 +180,7 @@ describe("event triggers: the agent's tools", () => {
     await start();
     const t = make({ start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } } });
     const id = await chat(server!);
+    await setProfile(server!, id, "strict");
     await say(
       server!,
       id,

@@ -16,7 +16,7 @@ import { liveSurface, surfaceDirectives } from "./faux-surfaces.ts";
  *   [empty]    an empty reply
  *   [md]       a markdown sample (headings, lists, code, a table), for working on the PWA
  *   /demo ui, /demo form, /demo ui bad, /demo live  surface scenarios (see faux-surfaces.ts)
- *   /demo trigger  calls create_trigger for a daily 09:00 prompt trigger named "Morning check" (the card to approve);
+ *   /demo trigger  calls create_trigger for a daily 09:00 prompt trigger named "Morning check" (shows a card in Strict);
  *              /demo skill: calls save_skill with a small sample skill (its card)
  *   /demo codemode  calls the codemode tool with a script that loops over two list_sessions calls and prints one line
  *              (needs Code mode on, in Settings > Runtime > Tools, and a home chat, where list_sessions is offered)

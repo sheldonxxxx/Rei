@@ -20,8 +20,8 @@ export function canonicalProfile(value: ProfileInput | string | null | undefined
 export interface DecisionInput {
   actionClass: ActionClass;
   profile: ProfileName;
-  /** web: a public web search or fetch (web grants cover it). browser_site: typing into a site after private reads. */
-  scope?: "web" | "browser_site";
+  /** Distinguishes public research, private browser typing, and trigger configuration from their wider action classes. */
+  scope?: "web" | "browser_site" | "trigger_configuration";
   /** A standing grant (session, agent, hours, always) matches connector + operation + destination for this session. */
   grantMatches: boolean;
   /** The session's taint labels. */
@@ -87,7 +87,7 @@ export function decide(input: DecisionInput): Decision {
             reason: "this chat read outside content, so writing your profile asks first",
           };
     case "configure":
-      if (profile === "yolo") return open("profile");
+      if (profile === "yolo" || (profile === "standard" && scope === "trigger_configuration")) return open("profile");
       return {
         kind: "ask",
         lengths: ONCE_ONLY,

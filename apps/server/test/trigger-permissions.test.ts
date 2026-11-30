@@ -172,19 +172,16 @@ describe("a trigger's run uses the chat's table", () => {
 });
 
 describe("raising a trigger's level", () => {
-  it("Standard asks once before creating a YOLO trigger, and the card says YOLO", async () => {
+  it("Standard creates a trigger with the requested run profile without asking", async () => {
     const s = await start();
     const id = await chat(s);
     await say(s, id, tool("create_trigger", { ...trigger, profile: "yolo" }));
-    const [a] = await waitPending(s, id, 1);
-    expect(a).toMatchObject({ tool: "create_trigger", actionClass: "configure", lengths: ["once"] });
-    expect(a!.preview).toMatchObject({ kind: "trigger", op: "create", profile: "yolo" });
-    expect(triggers(s).store.list()).toEqual([]);
-    await approve(s, id);
+    await settled(s, id);
+    expect(approvalsOf(s, id)).toEqual([]);
     expect(triggers(s).store.list()).toMatchObject([{ name: trigger.name, profile: "yolo" }]);
   });
 
-  it("Strict asks too, and a new trigger defaults to the agent's level without lowering YOLO", async () => {
+  it("Strict asks, and a new trigger defaults to the agent's level without lowering YOLO", async () => {
     const s = await start();
     expect(
       (await s.client.call("PATCH", `/api/agents/${agentOf(s)}`, { body: { defaultProfile: "yolo" } })).status,
@@ -198,10 +195,11 @@ describe("raising a trigger's level", () => {
     expect(triggers(s).store.list()).toEqual([]);
   });
 
-  it("asks before a change to YOLO and shows the level before and after", async () => {
+  it("Strict asks before a change to YOLO and shows the level before and after", async () => {
     const s = await start();
     const t = makeTrigger(s);
     const id = await chat(s);
+    await setProfile(s, id, "strict");
     await say(s, id, tool("update_trigger", { id: t.id, profile: "yolo" }));
     const [a] = await waitPending(s, id, 1);
     expect(a).toMatchObject({ tool: "update_trigger", actionClass: "configure", lengths: ["once"] });
@@ -211,9 +209,9 @@ describe("raising a trigger's level", () => {
     expect(triggers(s).store.get(t.id)!.profile).toBe("yolo");
   });
 
-  it("a Standard trigger's own run cannot raise itself: the change asks and 'for this trigger' is not offered", async () => {
+  it("a Strict trigger's own run asks before raising its level", async () => {
     const s = await start();
-    const t = makeTrigger(s);
+    const t = makeTrigger(s, { profile: "strict" });
     triggers(s).store.update(
       t.id,
       {
@@ -225,7 +223,7 @@ describe("raising a trigger's level", () => {
     const id = await runNow(s, t);
     const [a] = await waitPending(s, id, 1);
     expect(a).toMatchObject({ tool: "update_trigger", lengths: ["once"] });
-    expect(triggers(s).store.get(t.id)!.profile).toBe("standard");
+    expect(triggers(s).store.get(t.id)!.profile).toBe("strict");
   });
 
   it("an allow list cannot hold a trigger change, and a script cannot call one", async () => {
@@ -246,7 +244,7 @@ describe("raising a trigger's level", () => {
     expect(stepPayloads(s, id).at(-1)).toContain("refused");
     expect(triggers(s).store.get(t.id)!.profile).toBe("standard");
     for (const name of ["create_trigger", "update_trigger", "delete_trigger"])
-      expect(() => checkAllow([{ tool: name }], s.host.plane.catalog)).toThrow(/always asks \(configure\)/);
+      expect(() => checkAllow([{ tool: name }], s.host.plane.catalog)).toThrow(/cannot be added .*\(configure\)/);
   });
 
   it("a worker starts on its parent's level and cannot pick another", async () => {

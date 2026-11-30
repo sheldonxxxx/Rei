@@ -31,8 +31,8 @@ export const PROFILE_LABEL: Record<ProfileName, string> = {
 /** One line per permission profile (from the protocol's own descriptions). */
 export const PROFILE_HELP: Record<ProfileName, string> = {
   strict: "Asks before web research and actions outside the sandbox.",
-  standard: "Researches, makes reversible edits, and updates memory automatically.",
-  yolo: "Runs built-in actions automatically, including sends, trigger changes and irreversible actions. Logins still need you.",
+  standard: "Researches, makes reversible edits, manages triggers, and updates memory automatically.",
+  yolo: "Runs built-in actions automatically, including sends and irreversible actions. Logins still need you.",
 };
 export const PROFILES: ProfileName[] = ["strict", "standard", "yolo"];
 

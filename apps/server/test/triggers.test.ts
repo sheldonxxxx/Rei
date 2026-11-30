@@ -676,26 +676,30 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     action: { kind: "prompt", prompt: "Check my notes." },
   };
 
-  it("creates, edits, and deletes a trigger automatically in YOLO", async () => {
-    server = await startSignedIn();
-    const id = await chat(server);
-    await setProfile(server, id, "yolo");
-    await say(server, id, tool("create_trigger", draft));
-    await settled(server, id, 1);
-    const [made] = T().store.list();
-    expect(made).toMatchObject({ name: draft.name, profile: "standard" });
-    await say(server, id, tool("update_trigger", { id: made!.id, name: "Evening check" }));
-    await settled(server, id, 2);
-    expect(T().store.list()[0]!.name).toBe("Evening check");
-    await say(server, id, tool("delete_trigger", { id: made!.id }));
-    await settled(server, id, 3);
-    expect(T().store.list()).toEqual([]);
-    expect(await pending(server)).toEqual([]);
-  });
+  it.each(["standard", "yolo"] as const)(
+    "creates, edits, and deletes a trigger automatically in %s",
+    async (profile) => {
+      server = await startSignedIn();
+      const id = await chat(server);
+      await setProfile(server, id, profile);
+      await say(server, id, tool("create_trigger", draft));
+      await settled(server, id, 1);
+      const [made] = T().store.list();
+      expect(made).toMatchObject({ name: draft.name, profile: "standard" });
+      await say(server, id, tool("update_trigger", { id: made!.id, name: "Evening check" }));
+      await settled(server, id, 2);
+      expect(T().store.list()[0]!.name).toBe("Evening check");
+      await say(server, id, tool("delete_trigger", { id: made!.id }));
+      await settled(server, id, 3);
+      expect(T().store.list()).toEqual([]);
+      expect(await pending(server)).toEqual([]);
+    },
+  );
 
-  it("asks in Standard, once only, with a card; creates the trigger when approved", async () => {
+  it("asks in Strict, once only, with a card; creates the trigger when approved", async () => {
     server = await startSignedIn();
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(server, id, tool("create_trigger", draft));
     const [a] = await waitPending(server, id, 1);
     expect(a).toMatchObject({ tool: "create_trigger", actionClass: "configure", lengths: ["once"] });
@@ -743,6 +747,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     plane().store.updateAgentSettings(target.id, { defaultProfile: "strict" });
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     const delegated = tool("create_trigger", { ...draft, agentId: target.id });
     expect(plane().store.getAgent(agent())!.canCreateTriggersForOtherAgents).toBe(false);
     await say(server, id, delegated);
@@ -781,6 +786,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     server = await startSignedIn();
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: true });
     await say(server, id, tool("create_trigger", { ...draft, agentId: target.id }));
     await waitPending(server, id, 1);
@@ -820,6 +826,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     server = await startSignedIn();
     const made = make({ name: "Old name" });
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(server, id, tool("update_trigger", { id: made.id, name: "New name", report: "always" }));
     const [a] = await waitPending(server, id, 1);
     expect(a).toMatchObject({ actionClass: "configure", lengths: ["once"] });
@@ -898,6 +905,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     permit(true);
     const { other, theirs } = otherAgents();
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(server, id, tool("list_triggers"));
     await settled(server, id, 1);
     const listed = toolResults(server, id).at(-1)!.text;
@@ -947,6 +955,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
       plane().skills.setAgents(skill.id, [owner]);
     }
     const id = await chat(server);
+    await setProfile(server, id, "strict");
 
     await say(server, id, tool("update_trigger", { id: theirs.id, action: { kind: "skill", skill: "mine-only" } }));
     await settled(server, id, 1);
@@ -969,6 +978,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     permit(true);
     const { theirs } = otherAgents();
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(server, id, tool(name, { id: theirs.id, ...args }));
     await waitPending(server, id, 1);
     permit(false);
@@ -1160,6 +1170,7 @@ describe("the edit log names the agent", () => {
   it("create, change, pause, resume and delete by the agent are logged with author agent; the page's edits stay user", async () => {
     server = await startSignedIn();
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(server, id, tool("create_trigger", draft));
     await waitPending(server, id, 1);
     await approve(server, id);
@@ -1378,6 +1389,7 @@ describe("catch-up and overlap", () => {
   it("the agent can set them in create_trigger, and the card shows them", async () => {
     server = await startSignedIn();
     const id = await chat(server);
+    await setProfile(server, id, "strict");
     await say(
       server,
       id,

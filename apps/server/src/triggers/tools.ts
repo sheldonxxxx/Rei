@@ -1,6 +1,6 @@
 // The "triggers" extension: create, change, delete and list triggers, and its prompt section; the "trigger_run"
-// extension: report() and the section for a trigger's own run. create/update/delete are `configure` calls: they show a card at every level but YOLO. An invalid
-// draft is refused in the policy's preview step (before any card) and checked again when the approved call runs.
+// extension: report() and the section for a trigger's own run. Create, edit and delete show a card in Strict.
+// An invalid draft is refused in the policy's preview step and checked again when the call runs.
 
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { Extension } from "@earendil-works/pi-durable";
@@ -42,7 +42,7 @@ export const TRIGGERS_NOTE = [
   '- Report and chat list: triggers cover two use cases. By default, `report` is "never" and `hideInList` is false — use this for user-facing triggers (such as a daily report or digest) whose runs appear in the chat list for the user to open and read directly. For background periodic checks or alerts that should report back to the home chat, set `report` to "always" (every run) or "on_change" (only when the run calls report()); those default to `hideInList: true` so their sessions stay hidden from the chat list while the user reads results in the home chat. Override `hideInList` explicitly if needed (for example `report: "never"` with `hideInList: true` for silent housekeeping).',
   "- `allow`: what a run may do without asking, beyond its permission profile. One entry per tool; for a tool that sends, also the fixed destination. Irreversible actions always ask. Leave it empty unless the user asks.",
   "- When the time, the days or the job are unclear, ask first instead of guessing; their time zone and your profile fill other gaps.",
-  "- create_trigger shows the user a card of exactly what would be set up and creates nothing until they approve. Draft it completely, then tell them in one sentence to look at the card. If a call comes back as not done with a reason, correct what it names and call again.",
+  "- If a trigger change needs approval, tell the user to review the card. If it succeeds, confirm what changed. If a call comes back as not done with a reason, correct what it names and call again.",
   "- To create, change, pause or delete another agent's triggers, the owner must enable that permission for you in Agent Settings. list_triggers then shows the other agents and their triggers. To create one, pass the target agent's ID as agentId; leave it out for your own. A changed trigger stays with the agent that runs it.",
   "- Pause or resume with update_trigger and `paused`.",
 ].join("\n");
@@ -265,6 +265,7 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
     extra: Partial<ToolPolicy> = {},
   ): ToolPolicy => ({
     actionClass: "configure",
+    triggerConfiguration: true,
     connector: TRIGGERS_CONNECTOR,
     operation,
     summary,
