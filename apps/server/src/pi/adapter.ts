@@ -272,6 +272,9 @@ export class PiAdapter implements SessionHost {
       this.#timers.push(timer);
     };
     every(this.#o.tickMs, async () => {
+      // Before the idle close: a tree whose connector discovery failed at open gets its tools back while it is still
+      // open, without waiting for a restart or a connector change.
+      await this.#trees.retryConnectors();
       await this.#trees.closeIdle(this.#o.idleCloseMs);
       for (const treeId of this.#store.dueTrees(this.#clock.now()))
         await this.#trees.open(treeId).catch(() => undefined);

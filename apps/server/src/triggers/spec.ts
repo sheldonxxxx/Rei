@@ -72,7 +72,7 @@ export function specContext(
   };
 }
 
-/** Classes an allow entry can never cover: they always ask or are a takeover. */
+/** Classes an allow entry can never cover. */
 export const NEVER_ALLOWED = ["irreversible", "credentials", "configure"] as const;
 
 const text = (value: unknown, what: string, max: number): string => {
@@ -168,7 +168,7 @@ export function checkAllow(value: unknown, catalog: ToolCatalog): TriggerAllow[]
     if (!policy)
       throw new Invalid(`"${tool}" is not a tool you can allow. The tools are: ${catalog.names().sort().join(", ")}.`);
     if ((NEVER_ALLOWED as readonly string[]).includes(policy.actionClass))
-      throw new Invalid(`"${tool}" always asks (${policy.actionClass}), so it cannot be allowed in advance.`);
+      throw new Invalid(`"${tool}" cannot be added to a trigger's allow list (${policy.actionClass}).`);
     if (
       destination !== undefined &&
       destination !== null &&
@@ -295,7 +295,7 @@ export function applyPatch(
         ),
       );
       if (kept.length !== wanted.length)
-        throw new Invalid("The allow list can only be shortened here; an agent proposes new entries on a card.");
+        throw new Invalid("The allow list can only be shortened here. Ask your agent to add entries.");
       next.allow = kept;
     } else {
       next.allow = checkAllow(patch.allow, ctx.catalog);

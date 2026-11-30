@@ -12,7 +12,7 @@ The same three levels and the same table apply to every kind of session: a chat,
 | Type into a website from a chat that has read private data | Ask | Ask | Automatic |
 | Send or publish through a built-in tool that declares a send | Ask | Ask | Automatic |
 | Edit memory | Ask after reading outside content | Automatic | Automatic |
-| Create, edit, or delete a trigger | Ask once | Ask once | Automatic |
+| Create, edit, or delete a trigger | Ask once | Automatic | Automatic |
 | Run a built-in action classified as irreversible | Ask once | Ask once | Automatic |
 | Call a connector | Connector policy | Connector policy | Connector policy |
 | Enter a password or verification code | User takeover | User takeover | User takeover |
@@ -31,7 +31,7 @@ Connector calls use **Always Ask**, **Read-only**, **Read and write** (reads and
 
 Worker chats start with their parent's level, including YOLO, and cannot choose another. Each worker has its own chat-scoped grants.
 
-A trigger's runs use the level saved with the trigger (**Permissions for its runs** on the Triggers page), and the table above decides each call. A Standard trigger that read private data can still search and fetch public pages without asking, as a Standard chat can. A new trigger starts on its agent's default level, including YOLO. Creating or changing a trigger asks once in Strict and Standard, so an agent cannot put a trigger on YOLO, or raise one to YOLO, without your approval. The card shows the level the runs will have and, for a change, the level before. Under chat YOLO the change applies at once.
+A trigger's runs use the level saved with the trigger (**Permissions for its runs** on the Triggers page), and the table above decides each call. A Standard trigger that read private data can still search and fetch public pages without asking, as a Standard chat can. A new trigger defaults to the target agent's level. Standard and YOLO apply trigger changes immediately, including changes to the level for future runs. Strict asks once and shows the chosen level on the card, along with the previous level when editing.
 
 Two things stay specific to triggers:
 
