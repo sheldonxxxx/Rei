@@ -106,6 +106,7 @@ Every other path answers `404` on this listener.
 
 - **`openai`** goes to `https://api.openai.com/v1/`. With a ChatGPT sign-in (not an API key) only the Responses API works, and it insists on a particular shape: `input` must be a list, `stream` must be `true` and `store` must be `false`. Chat Completions is refused by OpenAI for a subscription.
 - **A custom provider** saved in Rei goes to its saved base URL. Name it by its id or by its name, both shown in Rei under **Settings → Providers**. A name is matched in any case, with a space written as `_`; an id always wins, and a name that two providers share answers `400 ambiguous_provider` (use the id).
+- **An OpenCode Go connection** needs `x-opencode-session` on chat calls. If the caller sends none, the gateway adds a per-call id so Go does not refuse the call with `400 MissingSessionID`. Send your own stable id per conversation to keep Go's routing and prompt cache warm across calls.
 - **Any other provider** needs `x-rei-upstream` set to the full upstream URL, which must be on the gateway's allowlist. Without it the answer is `400 missing_upstream`.
 
 An OpenAI SDK works with the gateway as its base URL and the caller token as its API key:

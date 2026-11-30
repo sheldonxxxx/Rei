@@ -26,7 +26,7 @@ import type { Freshness, SearchQuery } from "./search/service.ts";
 import { createSearchService, PROVIDER_IDS } from "./search/service.ts";
 import type { GatewayDeps } from "./types.ts";
 import { TokenError } from "./types.ts";
-import { checkUpstream, downstreamResponseHeaders, upstreamRequestHeaders } from "./upstream.ts";
+import { checkUpstream, downstreamResponseHeaders, isOpenCodeGo, upstreamRequestHeaders } from "./upstream.ts";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
@@ -261,11 +261,17 @@ export function createGatewayApps(deps: GatewayDeps): {
     const detach = () => req.signal.removeEventListener("abort", onClientAbort);
 
     const connectTimer = setTimeout(() => abort("connect"), connectMs);
+    const upstreamHeaders = upstreamRequestHeaders(req.headers, bearer);
+    // Go rejects a chat call without a session id. The control plane sends its chat id; a pipeline or script that does
+    // not gets a per-call id here, so the call is routed instead of refused. A caller's own id is left untouched.
+    if (isOpenCodeGo(target) && !upstreamHeaders.has("x-opencode-session")) {
+      upstreamHeaders.set("x-opencode-session", `ses_${crypto.randomUUID().replace(/-/g, "")}`);
+    }
     let up: Response;
     try {
       up = await fetchFn(target, {
         method,
-        headers: upstreamRequestHeaders(req.headers, bearer),
+        headers: upstreamHeaders,
         ...(body ? { body } : {}),
         signal: ac.signal,
         redirect: "manual",

@@ -20,7 +20,8 @@ export const PROVIDER_HEADER = "x-rei-provider-id";
 /**
  * OpenCode Go's OpenAI-compatible base URL (docs: opencode.ai/docs/console/go). Go serves the same coding models
  * through Console, so Rei treats it as a preset for a custom Chat Completions endpoint with a fixed URL.
- * Requests must also carry `x-opencode-session`, which the control plane adds for this endpoint (see gateway-fetch).
+ * Requests must also carry `x-opencode-session`. The control plane sends its chat id; the gateway fills in a per-call
+ * id for any other caller that sends none (see gateway-fetch and the gateway's proxy).
  */
 export const OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1";
 

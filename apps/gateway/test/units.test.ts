@@ -10,6 +10,7 @@ import {
   checkUpstream,
   DEFAULT_UPSTREAMS,
   downstreamResponseHeaders,
+  isOpenCodeGo,
   parseUpstreamRules,
   upstreamRequestHeaders,
 } from "../src/core/upstream.ts";
@@ -73,6 +74,14 @@ describe("headers", () => {
     expect([...out.keys()].sort()).toEqual(["accept-encoding", "authorization", "content-type", "openai-beta"]);
     expect(out.get("authorization")).toBe("Bearer REAL");
     expect(out.get("accept-encoding")).toBe("identity");
+  });
+  it("tells OpenCode Go's endpoints apart from other upstreams", () => {
+    expect(isOpenCodeGo(new URL("https://opencode.ai/inference/go/openai/v1/chat/completions"))).toBe(true);
+    expect(isOpenCodeGo(new URL("https://opencode.ai/inference/go/openai/v1/responses"))).toBe(true);
+    expect(isOpenCodeGo(new URL("https://opencode.ai/inference/go/v1/models"))).toBe(true);
+    expect(isOpenCodeGo(new URL("https://opencode.ai/console/go"))).toBe(false);
+    expect(isOpenCodeGo(new URL("https://example.com/inference/go/openai/v1/chat/completions"))).toBe(false);
+    expect(isOpenCodeGo(new URL("https://opencode.ai/inference/pay/openai/v1/chat/completions"))).toBe(false);
   });
   it("drops hop-by-hop and secret-bearing headers on the way down", () => {
     const redactor = createRedactor();
