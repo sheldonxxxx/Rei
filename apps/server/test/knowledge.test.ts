@@ -24,6 +24,27 @@ const talk = async (id: string, text: string) => {
 const lastPayload = (id: string): string => stepPayloads(server!, id).at(-1)!;
 
 describe("Knowledge pages", () => {
+  it("previews Markdown source with the save format and validation without creating a page", async () => {
+    await start();
+    const before = k().tree();
+    const preview = await server!.client.post("/api/knowledge/preview-source", {
+      sourceMarkdown: '---\ntitle: "Field notes"\ndescription: Draft only\ntags: [travel]\n---\n## Plans\n',
+    });
+    expect(preview.status).toBe(200);
+    expect(preview.body).toEqual({
+      title: "Field notes",
+      description: "Draft only",
+      metadata: { tags: ["travel"] },
+      body: "## Plans\n",
+    });
+    const invalid = await server!.client.post("/api/knowledge/preview-source", {
+      sourceMarkdown: "---\ntitle: [List]\n---\n",
+    });
+    expect(invalid.status).toBe(400);
+    expect(invalid.body.error).toMatchObject({ code: "type" });
+    expect(k().tree()).toEqual(before);
+  });
+
   it("creates Inbox once, nests pages, and orders every listing by subtree activity", async () => {
     await start();
     const inbox = k().ensureInbox();

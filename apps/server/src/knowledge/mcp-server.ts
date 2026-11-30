@@ -145,7 +145,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
       description:
         "List allowed Knowledge root folders or the child pages under an allowed page, with ids, descriptions, child counts, and timestamps.",
       schema: BrowseSchema,
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       execute: (args, { scope }) => {
         const depth = typeof args.depth === "number" ? args.depth : 1;
         const limit = typeof args.limit === "number" ? args.limit : 30;
@@ -201,7 +201,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
       description:
         "Read an allowed Knowledge page (or one section) within maxTokens, returning its scoped path, revision, tags, outline, text, and child pages.",
       schema: ReadSchema,
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       execute: (args, { scope }) => {
         const pageId = String(args.pageId);
         if (!scope.allowedPageIds.has(pageId)) return errText(inaccessible(pageId));
@@ -229,7 +229,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
       description:
         "Search allowed Knowledge pages by keyword and meaning. Returns scoped paths, sections, snippets, and page IDs.",
       schema: SearchSchema,
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
       execute: async (args, { scope }) => {
         const under = typeof args.under === "string" ? args.under : undefined;
         if (under !== undefined && !scope.allowedPageIds.has(under)) return errText(inaccessible(under));
