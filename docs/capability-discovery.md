@@ -37,6 +37,8 @@ Adding, removing, refreshing or signing in to a connector, enabling or disabling
 - A tool that comes back is offered again without a new search.
 - An approval left pending on a removed or changed tool settles without running, with the reason in the tool result.
 
+A discovery that fails does not cost the conversation its tools for good. If the gateway does not answer, or a connector that reports itself connected cannot list its tools (the stack restarted under the tree, or the connector's own server was still starting), the tree registers the connectors that did read and the server retries discovery at most once a minute while a tree is open. When the missing tools arrive, every open tree is re-registered in place, exactly as for a connector change, so the session heals without a restart. Two service-log events say what happened: `connector.tools_unavailable` (warn, with the connector id, name and the error's code) and `connector.list_unavailable` (warn, when the gateway itself cannot be reached), then `connectors.recovered` (info, with the connector and tool counts) once discovery is whole again.
+
 ## In the Trace (detail mode)
 
 - **A `search_capabilities` step** has a Discovery panel. It shows the query, the ranked candidates with the share of query terms each matched and its score, and what was loaded and why (its group matched, it ranked for the query, or it was named in `load`). It also lists the "also relevant" tools, any directory returned, and the suggested skills.

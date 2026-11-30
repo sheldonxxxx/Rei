@@ -103,6 +103,8 @@ import { createUntrustedOutputExtension } from "./untrusted-output.ts";
 export const context = BACKGROUND_CONTEXT;
 /** Global events after which the connector tools an agent may use can differ. */
 const CONNECTOR_EVENTS = new Set(["plugins.changed", "agent.upserted", "agent.removed"]);
+/** The least gap between two discovery retries while a connector or the gateway could not be read. */
+const CONNECTOR_RETRY_MS = 60_000;
 
 export interface TreeSettings {
   retry: { enabled: boolean; maxRetries: number; baseDelayMs: number; maxAgentDelayMs: number };
@@ -286,6 +288,9 @@ export class TreeManager {
   }
   #syncing: Promise<void> | undefined;
   #syncAgain = false;
+  /** Set while the last connector discovery was incomplete, so one recovery is logged and retries stop when it clears. */
+  #connectorsIncomplete = false;
+  #connectorRetryAt = 0;
   #idleHomeCheck: Promise<void> | undefined;
   // The ledger and the attempt are durable in Pi. Keep only a scheduling hint so closed trees stay closed until due.
   readonly #idleHome = new Map<
@@ -301,6 +306,8 @@ export class TreeManager {
     this.#d = deps;
     if (deps.mcp) {
       deps.mcp.service.onChange(() => void this.syncConnectors());
+      // A refresh that completes a discovery another tree started (its open) must reach this tree's registration too.
+      deps.mcp.directory.onChange(() => this.#syncOpenTrees());
       deps.store.events.subscribe(GLOBAL_STREAM, (event) => {
         if (CONNECTOR_EVENTS.has(event.type)) void this.syncConnectors();
       });
@@ -363,7 +370,8 @@ export class TreeManager {
     this.#syncing = (async () => {
       do {
         this.#syncAgain = false;
-        await mcp.directory.refresh();
+        const { unavailable } = await mcp.directory.refresh();
+        this.#noteConnectorDiscovery(unavailable);
         for (const [treeId, sync] of this.#connectorSlots) if (this.#ready.has(treeId)) sync();
       } while (this.#syncAgain);
     })()
@@ -374,6 +382,35 @@ export class TreeManager {
         this.#syncing = undefined;
       });
     return this.#syncing;
+  }
+
+  /**
+   * Retries connector discovery after a failure, so a connector that was down when its tree opened (a restart raced
+   * it, or the gateway was not up yet) comes back without a restart. Nothing happens while every connector reads.
+   */
+  async retryConnectors(): Promise<void> {
+    const mcp = this.#d.mcp;
+    if (!mcp || this.#connectorSlots.size === 0 || !mcp.directory.needsRetry()) return;
+    const now = this.#d.clock.now();
+    if (now - this.#connectorRetryAt < CONNECTOR_RETRY_MS) return;
+    this.#connectorRetryAt = now;
+    await this.syncConnectors();
+  }
+
+  /** Re-registers every open tree from what the directory holds now; a tree whose entries match is left alone. */
+  #syncOpenTrees(): void {
+    for (const [treeId, sync] of this.#connectorSlots) if (this.#ready.has(treeId)) sync();
+  }
+
+  /** Logs an incomplete discovery once and its recovery once, so an operator can see a connector come back. */
+  #noteConnectorDiscovery(unavailable: string[]): void {
+    if (unavailable.length > 0) {
+      this.#connectorsIncomplete = true;
+      return;
+    }
+    if (!this.#connectorsIncomplete) return;
+    this.#connectorsIncomplete = false;
+    this.#d.log.info("connectors.recovered", this.#d.mcp?.directory.snapshot() ?? {});
   }
 
   /** Makes every open tree match the Code mode setting. Nothing changes in a tree whose state already matches. */

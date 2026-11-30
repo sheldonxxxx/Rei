@@ -35,6 +35,8 @@ export interface ToolPolicy {
   approvalOnce?: { reason: string; allowStandard?: boolean };
   /** Plugin configuration uses its own approval preview and permissions. */
   pluginConfiguration?: boolean;
+  /** Trigger configuration is automatic in Standard and YOLO. */
+  triggerConfiguration?: boolean;
   /** Public research grants cover these calls only. */
   webResearch?: (args: JsonObject) => boolean;
   /** Private browser typing can be approved for a site in this chat. */
@@ -319,13 +321,20 @@ export function evaluateTool(
     sessionId: session.id,
   };
   const web = tool.webResearch?.(args) === true;
+  const scope = web
+    ? "web"
+    : browserInput
+      ? "browser_site"
+      : tool.triggerConfiguration
+        ? "trigger_configuration"
+        : undefined;
   const found = approvals.findGrant({ ...key, agentId: session.agent_id });
   const grant =
     (found && grantValid(found) ? found : undefined) ?? (web ? approvals.findWebGrant(session.id) : undefined);
   const normal = decide({
     actionClass,
     profile,
-    ...(web ? { scope: "web" } : browserInput ? { scope: "browser_site" } : {}),
+    scope,
     grantMatches: grant !== undefined,
     taint,
   });

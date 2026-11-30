@@ -349,14 +349,13 @@ async function fixtureMain() {
 
     const draft = {
       name: "Disposable trigger",
-      schedule: { kind: "interval", everyMinutes: 1440, timeZone: "UTC" },
+      start: { kind: "schedule", schedule: { kind: "interval", everyMinutes: 1440, timeZone: "UTC" } },
       action: { kind: "prompt", prompt: callText("read", "trigger-allow") },
       allow: [{ tool: toolName("read"), destination: connector.id + ".read" }],
       report: "never",
     };
     const maker = await send(directive("create_trigger", draft));
-    maker.approval = await until(async () => (await pending(maker.id))[0], "trigger creation approval");
-    await decide(maker);
+    assert.deepEqual(await pending(maker.id), []);
     const trigger = await until(
       async () => (await ok("GET", "/api/triggers")).triggers.find((t) => t.name === draft.name),
       "created trigger",

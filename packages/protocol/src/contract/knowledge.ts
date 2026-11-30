@@ -153,6 +153,14 @@ export const KnowledgeSearchQuerySchema = obj({
 });
 export const KnowledgeSearchResponseSchema = obj({ hits: arr(KnowledgeSearchHitSchema) });
 export const KnowledgeFileUsageResponseSchema = obj({ pages: arr(obj({ id: str(), title: str(), path: str() })) });
+export const previewKnowledgeSourceRoute = defineRoute({
+  method: "POST",
+  path: "/api/knowledge/preview-source",
+  tag: "knowledge",
+  summary: "Validate and preview a Markdown draft with its YAML frontmatter.",
+  body: obj({ sourceMarkdown: str() }),
+  response: obj({ title: str(), description: str(), body: str(), metadata: KnowledgeMetadataSchema }),
+});
 export const CreateKnowledgePageRequestSchema = obj({
   metadata: opt(KnowledgeMetadataInputSchema),
   sourceMarkdown: opt(str()),
@@ -525,6 +533,7 @@ export const knowledgeRoutes = [
   knowledgeTrashRoute,
   knowledgeSearchRoute,
   knowledgeFileUsageRoute,
+  previewKnowledgeSourceRoute,
   createKnowledgePageRoute,
   knowledgePageRoute,
   knowledgeRevisionRoute,

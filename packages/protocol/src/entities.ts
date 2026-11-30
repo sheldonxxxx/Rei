@@ -87,7 +87,7 @@ export type ActionClass =
 /**
  * One set of levels for every kind of session (a chat, a worker, a trigger's run):
  * - strict: ask for outside reads and effects
- * - standard (default): allow routine research, reversible writes and memory edits
+ * - standard (default): allow routine research, reversible writes, trigger changes and memory edits
  * - yolo: allow built-in actions automatically except credential entry, which uses takeover
  */
 export type ProfileName = "strict" | "standard" | "yolo";

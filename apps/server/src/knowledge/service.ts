@@ -194,6 +194,9 @@ function validated<T>(run: () => T): T {
     ]);
   }
 }
+export function previewKnowledgeSource(sourceMarkdown: string) {
+  return validated(() => parseKnowledgeSource(sourceMarkdown));
+}
 function inputFields(input: KnowledgeInput): KnowledgeInput {
   return validated(() => {
     if (input.sourceMarkdown === undefined) return input;

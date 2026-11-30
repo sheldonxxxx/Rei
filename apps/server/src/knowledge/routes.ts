@@ -13,6 +13,7 @@ import {
   knowledgeTrashRoute,
   knowledgeTreeRoute,
   patchKnowledgePageRoute,
+  previewKnowledgeSourceRoute,
   purgeKnowledgePageRoute,
   restoreKnowledgePageRoute,
   restoreKnowledgeRevisionRoute,
@@ -25,7 +26,7 @@ import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
 import { badRequest, HttpError } from "../util/errors.ts";
 import { findSection, sectionText } from "./markdown.ts";
-import { KnowledgeConflict, type KnowledgeService } from "./service.ts";
+import { KnowledgeConflict, type KnowledgeService, previewKnowledgeSource } from "./service.ts";
 
 const USER = { actor: "user" } as const;
 
@@ -68,6 +69,7 @@ export function knowledgeRoutes(app: Hono, deps: AppDeps, contract: ContractOpti
       .map((p) => ({ id: p.id, title: p.title, path: knowledge().path(p.id) })),
   }));
 
+  mountRoute(app, previewKnowledgeSourceRoute, contract, (_c, { body }) => previewKnowledgeSource(body.sourceMarkdown));
   mountRoute(app, createKnowledgePageRoute, contract, (_c, { body }) => {
     const page = knowledge().create({ ...body, parentId: body.parentId ?? null }, USER);
     return knowledge().detail(page.id);

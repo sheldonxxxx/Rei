@@ -24,7 +24,7 @@ export const DEMO_TRIP = {
         { title: "More", child: "moreCol" },
       ],
     },
-    { id: "pricesCol", component: "Column", children: ["prices", "chart"] },
+    { id: "pricesCol", component: "Column", children: ["prices", "chart", "expenses"] },
     {
       id: "prices",
       component: "Table",
@@ -51,6 +51,15 @@ export const DEMO_TRIP = {
         { name: "Low", values: [9, 10, 8, 7, 9] },
       ],
       unit: "°C",
+    },
+    {
+      id: "expenses",
+      component: "Chart",
+      variant: "pie",
+      title: "Trip budget",
+      labels: ["Hotel", "Travel", "Food"],
+      series: [{ name: "Budget", values: [18000, 12000, 6000] }],
+      unit: "JPY",
     },
     { id: "planCol", component: "Column", children: ["timeline", "map"] },
     {
