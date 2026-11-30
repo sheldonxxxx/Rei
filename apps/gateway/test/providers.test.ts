@@ -164,6 +164,25 @@ describe("gateway provider settings", () => {
     expect(stored.modelInfo).toEqual({ sized: { contextWindow: 8192 } });
   });
 
+  it("reads OpenCode Go's nested limits and keeps only its chat models", async () => {
+    const baseUrl = "https://opencode.ai/inference/go/openai/v1";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        object: "list",
+        data: [
+          { id: "chat-model", type: "chat", limit: { context: 200000, output: 32000 } },
+          { id: "aux-model", type: "decision", limit: { context: 400000, output: 128000 } },
+          { id: "embed-model", type: "embedding", limit: { context: 8192, output: 8192 } },
+          { id: "no-limits", type: "chat" },
+        ],
+      }),
+    );
+    expect(await providers.scanModels({ baseUrl })).toEqual({
+      models: ["chat-model", "no-limits"],
+      modelInfo: { "chat-model": { contextWindow: 200000, maxTokens: 32000 } },
+    });
+  });
+
   it("rejects unsafe scan URLs and hides upstream authentication error bodies", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("secret-detail", { status: 401 }));
     for (const baseUrl of [

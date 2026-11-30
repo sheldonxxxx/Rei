@@ -4,6 +4,17 @@
 // baseUrl is https://api.openai.com/v1 for both an API key and a Sign in with ChatGPT token (the OAuth grant's resource is
 // https://api.openai.com/v1, dist/auth/oauth/openai-chatgpt.js). GATEWAY_ALLOWED_UPSTREAMS can add explicit endpoint rules.
 
+import { OPENCODE_GO_BASE_URL } from "@rei/protocol";
+
+const OPENCODE_GO = new URL(OPENCODE_GO_BASE_URL);
+/** `/inference/go/`, the prefix shared by Go's OpenAI, decision and embedding APIs. */
+const OPENCODE_GO_PREFIX = OPENCODE_GO.pathname.replace(/\/openai\/v1\/?$/, "/");
+
+/** Whether a URL is one of OpenCode Go's endpoints, which reject chat calls without `x-opencode-session`. */
+export function isOpenCodeGo(url: URL): boolean {
+  return url.origin === OPENCODE_GO.origin && `${url.pathname}/`.startsWith(OPENCODE_GO_PREFIX);
+}
+
 export interface UpstreamRule {
   protocol: "https:" | "http:";
   /** Exact hostname, lower case. */

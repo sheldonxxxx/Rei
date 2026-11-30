@@ -1,4 +1,5 @@
 import type { CustomEndpointApi, ModelLimits, ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
+import { OPENCODE_GO_BASE_URL } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
@@ -24,6 +25,10 @@ type ProviderApi = Pick<
   | "cancelOpenAiOAuth"
 >;
 type Kind = SaveProviderConnectionRequest["kind"];
+/** The picker also offers OpenCode Go, a preset for a fixed OpenAI-compatible endpoint. */
+type ProviderChoice = Kind | "opencode-go";
+const isOpenCodeGo = (row: ProviderConnection) =>
+  row.kind === "openai-compatible" && row.baseUrl === OPENCODE_GO_BASE_URL;
 
 /** Model provider credentials are written directly to the policy gateway and never returned to the browser. */
 export function ProvidersPage({
@@ -38,7 +43,9 @@ export function ProvidersPage({
   onChanged?: () => void;
 }) {
   const [rows, setRows] = useState<ProviderConnection[]>([]);
-  const [kind, setKind] = useState<Kind>("openai");
+  const [choice, setChoice] = useState<ProviderChoice>("openai");
+  const kind: Kind = choice === "opencode-go" ? "openai-compatible" : choice;
+  const go = choice === "opencode-go";
   const [editingId, setEditingId] = useState<string | null>(null);
   const [originalAuth, setOriginalAuth] = useState<"api_key" | "oauth" | null>(null);
   const [name, setName] = useState("OpenAI");
@@ -86,14 +93,14 @@ export function ProvidersPage({
     };
   }, [api]);
 
-  const choose = (next: Kind) => {
+  const choose = (next: ProviderChoice) => {
     setEditingId(null);
     setOriginalAuth(null);
-    setKind(next);
+    setChoice(next);
     setAuth(next === "openai" ? "oauth" : "api_key");
-    setName(next === "openai" ? "OpenAI" : "My endpoint");
+    setName(next === "openai" ? "OpenAI" : next === "opencode-go" ? "OpenCode Go" : "My endpoint");
     setApiKey("");
-    setBaseUrl("");
+    setBaseUrl(next === "opencode-go" ? OPENCODE_GO_BASE_URL : "");
     setEndpointApi("chat");
     setModels([]);
     setModelInfo(undefined);
@@ -101,7 +108,7 @@ export function ProvidersPage({
   const edit = (row: ProviderConnection) => {
     setEditingId(row.id);
     setOriginalAuth(row.auth);
-    setKind(row.kind);
+    setChoice(isOpenCodeGo(row) ? "opencode-go" : row.kind);
     setName(row.name);
     setAuth(row.auth);
     setBaseUrl(row.baseUrl ?? "");
@@ -139,7 +146,7 @@ export function ProvidersPage({
         );
       }
       setApiKey("");
-      setBaseUrl("");
+      setBaseUrl(go ? OPENCODE_GO_BASE_URL : "");
       setEndpointApi("chat");
       setModels([]);
       setModelInfo(undefined);
@@ -209,9 +216,11 @@ export function ProvidersPage({
             <div className="min-w-24 flex-1">
               <p className="m-0 truncate text-sm font-medium">{row.name}</p>
               <p className="m-0 mt-1 text-xs text-muted-foreground">
-                {row.kind === "openai-compatible"
-                  ? row.baseUrl
-                  : `OpenAI · ${row.auth === "oauth" ? "ChatGPT" : "API key"}`}
+                {isOpenCodeGo(row)
+                  ? "OpenCode Go · opencode.ai"
+                  : row.kind === "openai-compatible"
+                    ? row.baseUrl
+                    : `OpenAI · ${row.auth === "oauth" ? "ChatGPT" : "API key"}`}
               </p>
             </div>
             <span
@@ -246,11 +255,12 @@ export function ProvidersPage({
             <Label htmlFor="provider-kind">Provider</Label>
             <NativeSelect
               id="provider-kind"
-              value={kind}
+              value={choice}
               disabled={busy || !!editingId}
-              onChange={(e) => choose(e.target.value as Kind)}
+              onChange={(e) => choose(e.target.value as ProviderChoice)}
             >
               <option value="openai">OpenAI</option>
+              <option value="opencode-go">OpenCode Go</option>
               <option value="openai-compatible">Custom OpenAI-compatible endpoint</option>
             </NativeSelect>
           </Field>
@@ -276,7 +286,9 @@ export function ProvidersPage({
           <p className="m-0 text-xs text-muted-foreground">
             {kind === "openai"
               ? "Use an OpenAI API key or sign in with your ChatGPT subscription."
-              : "Enter your endpoint URL and API key, if required."}
+              : go
+                ? "Paste your OpenCode Go API key. Rei uses Go's fixed Chat Completions endpoint."
+                : "Enter your endpoint URL and API key, if required."}
           </p>
           {kind === "openai" && (
             <Field className="gap-2">
@@ -346,41 +358,48 @@ export function ProvidersPage({
                   value={baseUrl}
                   placeholder="https://api.example.com/v1"
                   required
+                  readOnly={go}
                   disabled={busy}
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />
                 <FieldDescription>
-                  HTTPS endpoints are supported. HTTP supports localhost and host.docker.internal for local servers.
+                  {go
+                    ? "OpenCode Go's fixed Chat Completions endpoint."
+                    : "HTTPS endpoints are supported. HTTP supports localhost and host.docker.internal for local servers."}
                 </FieldDescription>
               </Field>
-              <Field className="gap-2">
-                <Label htmlFor="provider-api">API</Label>
-                <NativeSelect
-                  id="provider-api"
-                  value={endpointApi}
-                  disabled={busy}
-                  onChange={(e) => setEndpointApi(e.target.value as CustomEndpointApi)}
-                >
-                  <option value="chat">Chat Completions</option>
-                  <option value="responses">Responses</option>
-                </NativeSelect>
-                <FieldDescription>
-                  Most OpenAI-compatible servers use Chat Completions. Choose Responses only if the endpoint supports
-                  the Responses API at /responses.
-                </FieldDescription>
-              </Field>
+              {!go && (
+                <Field className="gap-2">
+                  <Label htmlFor="provider-api">API</Label>
+                  <NativeSelect
+                    id="provider-api"
+                    value={endpointApi}
+                    disabled={busy}
+                    onChange={(e) => setEndpointApi(e.target.value as CustomEndpointApi)}
+                  >
+                    <option value="chat">Chat Completions</option>
+                    <option value="responses">Responses</option>
+                  </NativeSelect>
+                  <FieldDescription>
+                    Most OpenAI-compatible servers use Chat Completions. Choose Responses only if the endpoint supports
+                    the Responses API at /responses.
+                  </FieldDescription>
+                </Field>
+              )}
             </>
           )}
           {!(kind === "openai" && auth === "oauth") && (
             <Field className="gap-2">
-              <Label htmlFor="provider-key">{kind === "openai" ? "OpenAI API key" : "API key (optional)"}</Label>
+              <Label htmlFor="provider-key">
+                {kind === "openai" ? "OpenAI API key" : go ? "OpenCode Go API key" : "API key (optional)"}
+              </Label>
               <Input
                 id="provider-key"
                 type="password"
                 autoComplete="new-password"
                 value={apiKey}
                 disabled={busy}
-                required={kind !== "openai-compatible" && (!editingId || originalAuth !== "api_key")}
+                required={(kind !== "openai-compatible" || go) && (!editingId || originalAuth !== "api_key")}
                 onChange={(e) => setApiKey(e.target.value)}
               />
               {editingId && originalAuth === "api_key" && (
