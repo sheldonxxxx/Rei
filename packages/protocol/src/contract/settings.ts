@@ -562,7 +562,7 @@ export const SaveProviderConnectionRequestSchema = obj({
 });
 true satisfies Same<Static<typeof SaveProviderConnectionRequestSchema>, SaveProviderConnectionRequest>;
 
-const SearchProviderSchema = oneOf(["brave", "tavily", "searxng", "exa", "exa-api", "codex-subscription"]);
+const SearchProviderSchema = oneOf(["brave", "tavily", "searxng", "exa", "exa-api", "codex-subscription", "tinyfish"]);
 export const WebSearchSetupStatusSchema = obj({
   providers: arr(obj({ id: SearchProviderSchema, configured: bool() })),
 });
@@ -587,7 +587,9 @@ export const SaveSearchSetupSettingsSchema = obj({
   providerStatus: opt(
     arr(obj({ id: SearchProviderSchema, configured: bool(), limitedUntil: nullable(int()), lastError: opt(str()) })),
   ),
-  apiKeys: opt(obj({ brave: opt(str()), tavily: opt(str()), searxng: opt(str()), exa: opt(str()) })),
+  apiKeys: opt(
+    obj({ brave: opt(str()), tavily: opt(str()), searxng: opt(str()), exa: opt(str()), tinyfish: opt(str()) }),
+  ),
 });
 true satisfies Same<Static<typeof SaveSearchSetupSettingsSchema>, SaveSearchSetupSettings>;
 

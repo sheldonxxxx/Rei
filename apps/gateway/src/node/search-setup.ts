@@ -59,13 +59,11 @@ export class SearchSetup {
     let providerOrder = input.providerOrder
       ? migrateExa(input.providerOrder, input.exaAuth)
       : [...new Set([...enabled, ...(this.config.providerOrder ?? SEARCH_PROVIDER_IDS)])];
-    // Older clients submit all five original rows.
+    // Older clients submit the original rows: before the Exa split, and before TinyFish existed. Restore only those rows,
+    // never a provider the client should have known about.
     const missing = SEARCH_PROVIDER_IDS.filter((id) => !providerOrder.includes(id));
-    if (
-      providerOrder.length === SEARCH_PROVIDER_IDS.length - 1 &&
-      missing.length === 1 &&
-      (missing[0] === "exa-api" || (missing[0] === "exa" && input.exaAuth === "api_key"))
-    ) {
+    const allowedMissing = new Set<SearchProviderId>(["tinyfish", input.exaAuth === "api_key" ? "exa" : "exa-api"]);
+    if (missing.length && missing.every((id) => allowedMissing.has(id))) {
       providerOrder = [...providerOrder, ...missing];
     }
     if (

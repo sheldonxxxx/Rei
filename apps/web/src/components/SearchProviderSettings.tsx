@@ -19,6 +19,7 @@ const names: Record<SearchProviderId, string> = {
   brave: "Brave",
   tavily: "Tavily",
   searxng: "SearXNG",
+  tinyfish: "TinyFish",
 };
 export function SearchProviderSettings({ api, onSaved }: { api: Api; onSaved: () => void }) {
   const [settings, setSettings] = useState<SearchSetupSettings | null>(null);

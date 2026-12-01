@@ -1,5 +1,5 @@
-// A gateway with web search wired to one fake search upstream (loopback). The fake plays Brave, Tavily, SearXNG and Exa's
-// MCP endpoint, told apart by method and path, and records what each one received.
+// A gateway with web search wired to one fake search upstream (loopback). The fake plays Brave, Tavily, TinyFish, SearXNG
+// and Exa's MCP endpoint, told apart by method and path, and records what each one received.
 
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -37,7 +37,7 @@ export type FakeSearchHandler = (req: FakeSearchRequest) => FakeSearchReply | Pr
 
 export interface SearchRigOptions {
   providers?: ProviderId[];
-  keys?: Partial<Record<"brave" | "tavily" | "exa" | "searxng", string>>;
+  keys?: Partial<Record<"brave" | "tavily" | "exa" | "searxng" | "tinyfish", string>>;
   /** Give SearXNG a URL (the fake's); default true. */
   searxng?: boolean;
   /** What follows the fake's origin in the SearXNG URL (an instance under a path prefix, with or without a trailing slash). */
@@ -50,15 +50,17 @@ export interface SearchRigOptions {
 const whichProvider = (method: string, path: string): ProviderId | null =>
   path.startsWith("/res/v1/web/search")
     ? "brave"
-    : path.startsWith("/mcp")
-      ? "exa"
-      : path.startsWith("/search")
-        ? method === "POST"
-          ? "tavily"
-          : "searxng"
-        : /^\/searx\/search/.test(path)
-          ? "searxng"
-          : null;
+    : path.startsWith("/?")
+      ? "tinyfish"
+      : path.startsWith("/mcp")
+        ? "exa"
+        : path.startsWith("/search")
+          ? method === "POST"
+            ? "tavily"
+            : "searxng"
+          : /^\/searx\/search/.test(path)
+            ? "searxng"
+            : null;
 
 export async function startSearchRig(options: SearchRigOptions = {}) {
   const dir = mkdtempSync(join(tmpdir(), "gateway-search-test-"));
@@ -125,6 +127,7 @@ export async function startSearchRig(options: SearchRigOptions = {}) {
       exa: fakeUrl,
       "exa-api": fakeUrl,
       searxng: fakeUrl + (options.searxngPath ?? ""),
+      tinyfish: fakeUrl,
     },
     ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
   };

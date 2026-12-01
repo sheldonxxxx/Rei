@@ -1287,6 +1287,7 @@
     <string name="settings_search_exa_api">Exa (API key)</string>
     <string name="settings_search_brave">Brave</string>
     <string name="settings_search_tavily">Tavily</string>
+    <string name="settings_search_tinyfish">TinyFish</string>
     <string name="settings_search_searxng">SearXNG</string>
     <string name="settings_search_rate_limited">Rate limited</string>
     <string name="settings_search_last_failed">Last attempt failed</string>

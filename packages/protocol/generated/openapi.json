@@ -23837,7 +23837,8 @@
                           "searxng",
                           "exa",
                           "exa-api",
-                          "codex-subscription"
+                          "codex-subscription",
+                          "tinyfish"
                         ]
                       }
                     },
@@ -23862,7 +23863,8 @@
                           "searxng",
                           "exa",
                           "exa-api",
-                          "codex-subscription"
+                          "codex-subscription",
+                          "tinyfish"
                         ]
                       }
                     },
@@ -23878,7 +23880,8 @@
                               "searxng",
                               "exa",
                               "exa-api",
-                              "codex-subscription"
+                              "codex-subscription",
+                              "tinyfish"
                             ]
                           },
                           "configured": {
@@ -24012,7 +24015,8 @@
                           "searxng",
                           "exa",
                           "exa-api",
-                          "codex-subscription"
+                          "codex-subscription",
+                          "tinyfish"
                         ]
                       }
                     },
@@ -24037,7 +24041,8 @@
                           "searxng",
                           "exa",
                           "exa-api",
-                          "codex-subscription"
+                          "codex-subscription",
+                          "tinyfish"
                         ]
                       }
                     },
@@ -24053,7 +24058,8 @@
                               "searxng",
                               "exa",
                               "exa-api",
-                              "codex-subscription"
+                              "codex-subscription",
+                              "tinyfish"
                             ]
                           },
                           "configured": {
@@ -24179,7 +24185,8 @@
                         "searxng",
                         "exa",
                         "exa-api",
-                        "codex-subscription"
+                        "codex-subscription",
+                        "tinyfish"
                       ]
                     }
                   },
@@ -24204,7 +24211,8 @@
                         "searxng",
                         "exa",
                         "exa-api",
-                        "codex-subscription"
+                        "codex-subscription",
+                        "tinyfish"
                       ]
                     }
                   },
@@ -24220,7 +24228,8 @@
                             "searxng",
                             "exa",
                             "exa-api",
-                            "codex-subscription"
+                            "codex-subscription",
+                            "tinyfish"
                           ]
                         },
                         "configured": {
@@ -24261,6 +24270,9 @@
                         "type": "string"
                       },
                       "exa": {
+                        "type": "string"
+                      },
+                      "tinyfish": {
                         "type": "string"
                       }
                     },
@@ -24304,7 +24316,8 @@
                               "searxng",
                               "exa",
                               "exa-api",
-                              "codex-subscription"
+                              "codex-subscription",
+                              "tinyfish"
                             ]
                           },
                           "configured": {

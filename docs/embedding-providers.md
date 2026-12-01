@@ -34,4 +34,4 @@ The server sends inference through authenticated gateway routes. Only `/embeddin
 
 ## Web search
 
-Configure **Settings → Providers → Web search** in the web app; the CLI and `containers/.secrets/` have no search settings. Choose keyless Exa, Exa with an API key, Brave, Tavily, an external SearXNG instance, or Off. Existing provider combinations can be retained with **Keep current providers**. Keys are write-only and blank input retains the saved key. SearXNG requires its URL and optionally authentication. Changes apply immediately and persist in the gateway.
+Configure **Settings → Providers → Web search** in the web app; the CLI and `containers/.secrets/` have no search settings. Choose keyless Exa, Exa with an API key, Brave, Tavily, TinyFish, an external SearXNG instance, or Off. Existing provider combinations can be retained with **Keep current providers**. Keys are write-only and blank input retains the saved key. SearXNG requires its URL and optionally authentication. Changes apply immediately and persist in the gateway.

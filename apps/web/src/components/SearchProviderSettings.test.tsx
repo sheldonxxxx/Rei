@@ -26,7 +26,7 @@ function setup(patch: Partial<SearchSetupSettings> = {}) {
 it("lists every provider, preserves enabled choices and keeps unconfigured rows configurable", async () => {
   setup();
   const list = await screen.findByRole("list", { name: "Search providers in priority order" });
-  expect(within(list).getAllByRole("listitem")).toHaveLength(6);
+  expect(within(list).getAllByRole("listitem")).toHaveLength(7);
   expect(screen.getByRole("switch", { name: "Enable ChatGPT / Codex" }).getAttribute("aria-checked")).toBe("true");
   expect(screen.getByRole("switch", { name: "Enable Exa (keyless)" }).getAttribute("aria-checked")).toBe("false");
   expect(within(screen.getByRole("listitem", { name: "Brave" })).getByText("Needs setup")).toBeTruthy();
@@ -45,7 +45,7 @@ it("saves fallback order, switches and write-only configuration together without
     expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
         providers: ["exa", "codex-subscription"],
-        providerOrder: ["exa", "codex-subscription", "exa-api", "brave", "tavily", "searxng"],
+        providerOrder: ["exa", "codex-subscription", "exa-api", "brave", "tavily", "searxng", "tinyfish"],
         apiKeys: { brave: "test-brave-key" },
         codexModel: "gpt-6-luna",
       }),
@@ -66,7 +66,7 @@ it("supports drag reordering and keyboard movement, including disabled rows", as
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith(
       expect.objectContaining({
-        providerOrder: ["codex-subscription", "searxng", "exa", "exa-api", "brave", "tavily"],
+        providerOrder: ["codex-subscription", "searxng", "exa", "exa-api", "brave", "tavily", "tinyfish"],
         providers: ["codex-subscription"],
       }),
     ),

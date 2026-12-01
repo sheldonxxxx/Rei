@@ -7,6 +7,7 @@ import { PROVIDER_IDS, ProviderError } from "./common.ts";
 import { exa } from "./exa.ts";
 import { parseSearxngAuth, searxng } from "./searxng.ts";
 import { tavily } from "./tavily.ts";
+import { tinyfish } from "./tinyfish.ts";
 
 export type { Freshness, ProviderId, SearchQuery, SearchResult } from "./common.ts";
 export { PROVIDER_IDS } from "./common.ts";
@@ -17,9 +18,10 @@ const PROVIDERS: Record<Exclude<ProviderId, "codex-subscription">, SearchProvide
   searxng,
   exa,
   "exa-api": exa,
+  tinyfish,
 };
 export const DEFAULT_PROVIDER_ORDER: readonly ProviderId[] = ["exa"];
-export type KeyName = "brave" | "tavily" | "exa" | "searxng";
+export type KeyName = "brave" | "tavily" | "exa" | "searxng" | "tinyfish";
 export interface SearchDeps {
   providers: readonly ProviderId[];
   providerOrder?: readonly ProviderId[];

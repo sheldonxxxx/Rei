@@ -1,0 +1,29 @@
+{
+  "query": "node 24 release",
+  "results": [
+    {
+      "position": 1,
+      "site_name": "nodejs.org",
+      "title": "Node.js 24 is here",
+      "snippet": "V8 13.6 &amp; npm 11 <b>features</b>.",
+      "url": "https://nodejs.org/en/blog/release/v24.0.0",
+      "date": "2025-05-06"
+    },
+    {
+      "position": 2,
+      "site_name": "github.com",
+      "title": "Changelog",
+      "snippet": "Notable changes per release.",
+      "url": "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md"
+    },
+    {
+      "position": 3,
+      "site_name": "example.com",
+      "title": "Beyond the requested count",
+      "snippet": "This row should be dropped.",
+      "url": "https://example.com/dropped"
+    }
+  ],
+  "total_results": 3,
+  "page": 0
+}
