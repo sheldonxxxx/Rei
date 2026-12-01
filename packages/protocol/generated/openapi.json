@@ -5793,7 +5793,8 @@
           "method": {
             "enum": [
               "http",
-              "render"
+              "render",
+              "tinyfish"
             ]
           },
           "cache": {
@@ -23254,6 +23255,322 @@
           }
         ],
         "x-rei-protocol": 1
+      }
+    },
+    "/api/providers/fetch-settings": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "The web fetch providers in the order they are tried, without credentials.",
+        "description": "Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "reader",
+                          "tinyfish"
+                        ]
+                      }
+                    },
+                    "providerOrder": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "reader",
+                          "tinyfish"
+                        ]
+                      }
+                    },
+                    "providerStatus": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "enum": [
+                              "reader",
+                              "tinyfish"
+                            ]
+                          },
+                          "configured": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "configured"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "providers",
+                    "providerOrder",
+                    "providerStatus"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1
+      },
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Save the web fetch fallback order and enabled providers. A blank key keeps the current credential.",
+        "description": "Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "reader",
+                          "tinyfish"
+                        ]
+                      }
+                    },
+                    "providerOrder": {
+                      "type": "array",
+                      "items": {
+                        "enum": [
+                          "reader",
+                          "tinyfish"
+                        ]
+                      }
+                    },
+                    "providerStatus": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "enum": [
+                              "reader",
+                              "tinyfish"
+                            ]
+                          },
+                          "configured": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "configured"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "providers",
+                    "providerOrder",
+                    "providerStatus"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "providers": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "reader",
+                        "tinyfish"
+                      ]
+                    }
+                  },
+                  "providerOrder": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "reader",
+                        "tinyfish"
+                      ]
+                    }
+                  },
+                  "apiKey": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "providers",
+                  "providerOrder"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
       }
     },
     "/api/providers/openai/oauth": {

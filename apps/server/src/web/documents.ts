@@ -94,7 +94,7 @@ const fromRow = (r: Row): WebDocument => ({
   ...(r.note !== null ? { note: r.note } : {}),
   quality: r.quality as PageQuality,
   extractor: r.extractor as ReadExtractor,
-  method: r.method === "render" ? "render" : "http",
+  method: r.method === "render" || r.method === "tinyfish" ? r.method : "http",
   sections: JSON.parse(r.sections_json) as Section[],
   contentHash: r.content_hash,
   fetchedAt: r.fetched_at,

@@ -559,6 +559,7 @@ const MODE_LABEL: Record<NonNullable<WebFetchDetails["mode"]>, string> = {
 const METHOD_LABEL: Record<WebFetchDetails["method"], string> = {
   http: "HTTP",
   render: "Rendered in the browser",
+  tinyfish: "TinyFish",
 };
 const RENDER_SKIPPED: Record<NonNullable<NonNullable<WebFetchDetails["render"]>["skipped"]>, string> = {
   off: "Not rendered: disabled by the reader request",

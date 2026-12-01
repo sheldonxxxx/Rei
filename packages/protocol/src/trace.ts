@@ -169,7 +169,7 @@ export type WebFetchDetails = {
    * "http": fetched through the egress proxy (or read from a copy that was). "render": read from the page as the browser
    * rendered it in a context of its own (or from a copy that was), because it showed nothing without JavaScript.
    */
-  method: "http" | "render";
+  method: import("./read.ts").ReadMethod;
   /** "hit": the agent's stored copy; "miss": fetched now; "refresh": fetched again on request. */
   cache: "hit" | "miss" | "refresh";
   /** What the result showed: an outline, the whole page, passages for a query, a section, or a raw slice. */

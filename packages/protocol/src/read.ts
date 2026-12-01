@@ -36,6 +36,23 @@ export type ReadLocalNetworks = "all" | "none" | string[];
 /** The engines that render, and the order they are tried in (READER_ENGINES). */
 export type ReadEngine = "moli" | "chromium";
 
+export const FETCH_PROVIDER_IDS = ["reader", "tinyfish"] as const;
+export type FetchProviderId = (typeof FETCH_PROVIDER_IDS)[number];
+export type ReadMethod = "http" | "render" | "tinyfish";
+
+export interface FetchProviderSelection {
+  providers: FetchProviderId[];
+  providerOrder: FetchProviderId[];
+}
+
+export interface FetchSetupSettings extends FetchProviderSelection {
+  providerStatus: { id: FetchProviderId; configured: boolean }[];
+}
+
+export interface SaveFetchSetupSettings extends FetchProviderSelection {
+  apiKey?: string;
+}
+
 export interface ReadRequest {
   /** http or https, ports 80 and 443 only, at most 2,000 characters. */
   url: string;
@@ -80,7 +97,7 @@ export interface ReadRenderDetails {
 
 /** Everything the app's Fetch section shows about how a page was read. */
 export interface ReadDetails {
-  method: "http" | "render";
+  method: ReadMethod;
   /** The last response, when one was read. */
   status?: number;
   bytes?: number;
@@ -101,7 +118,7 @@ export interface ReadPage {
   /** "success" or "low_quality": the other qualities are failures. */
   quality: "success" | "low_quality";
   extractor: ReadExtractor;
-  method: "http" | "render";
+  method: ReadMethod;
   /** SHA-256 of `text`, hex. */
   contentHash: string;
   /** The reader's own note about where the text came from when it is not the page as shown. */

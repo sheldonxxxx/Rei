@@ -121,6 +121,37 @@ describe("what the model is told", () => {
   });
 });
 
+it("keeps the TinyFish provider and section offsets on a stored page", async () => {
+  const { s } = await start();
+  const url = "https://app.example/";
+  const text = "# Trails\n\nThe ridge trail opens at dawn.";
+  s.search.read = async () => ({
+    status: 200,
+    json: {
+      outcome: "page",
+      finalUrl: url,
+      title: "Trail guide",
+      text,
+      sections: [{ id: "trails", level: 1, heading: "Trails", path: ["Trails"], start: 0, end: text.length }],
+      quality: "success",
+      extractor: "text",
+      method: "tinyfish",
+      details: { method: "tinyfish", redirects: 0, durationMs: 52 },
+    },
+  });
+  const id = await chat(s);
+  const first = await callTool(s, id, "web_fetch", { url });
+  expect(first.last?.text).toContain("The ridge trail opens at dawn.");
+  const stored = await callTool(s, id, "web_fetch", { url, section: "trails" });
+  expect(stored.last?.text).toContain("The ridge trail opens at dawn.");
+  expect(stored.last?.isError).toBe(false);
+  expect(s.search.reads).toHaveLength(1);
+  expect(fetchDetails(s, id)).toMatchObject([
+    { method: "tinyfish", cache: "miss" },
+    { method: "tinyfish", cache: "hit", mode: "section" },
+  ]);
+});
+
 describe("rendering through the reader", () => {
   it("renders an app shell, keeps it as rendered, and records how", async () => {
     const { s, engine } = await start({});

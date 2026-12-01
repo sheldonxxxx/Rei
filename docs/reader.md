@@ -1,6 +1,6 @@
 # The shared web reader
 
-One service reads web pages for everything on this machine: it fetches a URL, follows redirects within the hosts the caller allowed, and returns the page as Markdown with its sections. Rei's `web_fetch` is its first caller: it keeps no fetch, extraction or browser code of its own (see "How Rei calls it" below). The decisions behind it are in [ADR 0020](adr/0020-web-reading-is-a-shared-service.md). How a model sees a page is in [web-reading.md](web-reading.md).
+One service reads web pages for everything on this machine: it fetches a URL, follows redirects within the hosts the caller allowed, and returns the page as Markdown with its sections. Rei's `web_fetch` uses it by default. The gateway can also send public URLs to TinyFish when enabled in Rei's settings. The decisions behind it are in [ADR 0020](adr/0020-web-reading-is-a-shared-service.md). How a model sees a page is in [web-reading.md](web-reading.md).
 
 ## Where it runs
 
@@ -30,9 +30,13 @@ The answer has `outcome: "page" | "redirect" | "failed"`. A `redirect` carries t
 
 ## How Rei calls it
 
-`web_fetch` calls `/read` through the gateway with Rei's own token (`REI_STANDIN`, which holds `read-local`). It always sends `render: "force"` to go directly to Moli (with the configured engine fallback). It sends `allowHosts` from its own policy, turns the agent's network setting into `localNetworks`, and handles `redirect` answers itself: check the new host with the agent's policy, add it to `allowHosts`, call again with fewer hops. It shows the reader's `details` (engine, fallback, slot wait, time) in the step's Fetch section. Nothing Rei-specific lives in the reader: another caller with a `read` token gets the same behavior.
+`web_fetch` calls `/read` through the gateway with Rei's own token (`REI_STANDIN`, which holds `read-local`). For the built-in reader, it sends `render: "force"` to go directly to Moli (with the configured engine fallback). It sends `allowHosts` from its own policy, turns the agent's network setting into `localNetworks`, and handles `redirect` answers itself: check the new host with the agent's policy, add it to `allowHosts`, call again with fewer hops. It shows the reader's `details` (engine, fallback, slot wait, time) in the step's Fetch section.
 
-Log fields in Rei's control plane for a read: `web.fetch` (debug) and `web.fetch_failed` (info) carry `host`, `redirects`, `quality`, `extractor`, `method` (`http` or `render`), `sections`, `durationMs` and, on a failure, `renderReason`. They never carry the URL or the text. The reader's own lines are listed below; the `stepId` is the same on both sides.
+Under **Settings → Providers → Web fetch**, enable and reorder the built-in reader and TinyFish. The gateway tries enabled, configured providers in order until one reads the page. The built-in reader is the only provider enabled by default. TinyFish accepts its own fetch credential or reuses the saved TinyFish search key. Keys stay in the gateway. Turning both providers off stops new reads, and stored copies remain available.
+
+The gateway sends TinyFish approved public URLs after checking local DNS. TinyFish follows redirects on its service. Rei accepts the returned content only when the final host matches the requested host, and can fall back to the built-in reader to apply the normal redirect policy. Local URLs use the built-in reader. Other gateway callers continue to use the built-in reader. See the [TinyFetch API reference](https://docs.tinyfish.ai/tinyfetch/reference).
+
+Log fields in Rei's control plane for a read: `web.fetch` (debug) and `web.fetch_failed` (info) carry `host`, `redirects`, `quality`, `extractor`, `method` (`http`, `render` or `tinyfish`), `sections`, `durationMs` and, on a failure, `renderReason`. They never carry the URL or the text. The reader's own lines are listed below; the `stepId` is the same on both sides.
 
 ## Rendering
 

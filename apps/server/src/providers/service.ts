@@ -109,6 +109,14 @@ export class ProviderService {
   ): Promise<import("@rei/protocol").SearchSetupSettings> {
     return this.#call("POST", "/setup/search", input);
   }
+  async fetchSettings(): Promise<import("@rei/protocol").FetchSetupSettings> {
+    return this.#call("GET", "/setup/fetch");
+  }
+  async saveFetchSettings(
+    input: import("@rei/protocol").SaveFetchSetupSettings,
+  ): Promise<import("@rei/protocol").FetchSetupSettings> {
+    return this.#call("POST", "/setup/fetch", input);
+  }
   async searchStatus(): Promise<WebSearchSetupStatus> {
     const status = await this.#call<GatewayStatus>("GET", "/status");
     return { providers: status.search.providers.map(({ id, configured }) => ({ id, configured })) };

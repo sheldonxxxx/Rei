@@ -6,6 +6,8 @@
 !packages/protocol/src
 !packages/logging/package.json
 !packages/logging/src
+!packages/network/package.json
+!packages/network/src
 !apps/gateway/package.json
 !apps/gateway/src
 !apps/server/package.json

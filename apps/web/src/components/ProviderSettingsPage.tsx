@@ -3,12 +3,13 @@ import type { Api } from "../api/client.ts";
 import { navigate, settingsHref } from "../lib/route.ts";
 import { CodexImagesSettings } from "./CodexImagesSettings.tsx";
 import { EmbeddingSettings } from "./EmbeddingSettings.tsx";
+import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
 
 export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | null }) {
-  const selected = tab === "embedding" || tab === "search" || tab === "images" ? tab : "chat";
+  const selected = tab === "embedding" || tab === "search" || tab === "fetch" || tab === "images" ? tab : "chat";
   return (
     <PageShell title="Providers">
       <Tabs
@@ -18,10 +19,14 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
         }}
         className="min-w-0 gap-5"
       >
-        <TabsList aria-label="Provider types" className="max-w-full">
+        <TabsList
+          aria-label="Provider types"
+          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+        >
           <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="embedding">Embeddings</TabsTrigger>
           <TabsTrigger value="search">Web search</TabsTrigger>
+          <TabsTrigger value="fetch">Web fetch</TabsTrigger>
           <TabsTrigger value="images">Images</TabsTrigger>
         </TabsList>
         <TabsContent value="chat">
@@ -36,6 +41,9 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
         </TabsContent>
         <TabsContent value="search">
           <SetupServices api={api} kind="search" onSaved={() => {}} />
+        </TabsContent>
+        <TabsContent value="fetch">
+          <FetchProviderSettings api={api} />
         </TabsContent>
         <TabsContent value="images">
           <CodexImagesSettings api={api} />

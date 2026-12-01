@@ -5,8 +5,8 @@ import type { ReadDetails, ReadLocalNetworks, ReadPage, ReadRequest, ReadRespons
 import type { CachedPage } from "./cache.ts";
 import { type PageQuality, WebError } from "./types.ts";
 
-/** One read, from the first byte to the last: the reader's fetch (15 s), a wait for a slot (30 s) and two renders (20 s each). */
-export const READ_TIMEOUT_MS = 120_000;
+/** The gateway's reader deadline plus time for a TinyFish fallback. Covers all hops of the call. */
+export const READ_TIMEOUT_MS = 150_000;
 export const MAX_REDIRECTS = 5;
 export const MAX_URL_CHARS = 2_000;
 const STEP_ID_HEADER = "x-rei-step-id";
@@ -74,9 +74,11 @@ export class ReadFailed extends WebError {
 
 /** The gateway's own answers to POST /read, in words for the model. */
 function gatewayMessage(status: number, code: string | undefined): string {
+  if (code === "fetch_off") return "Web fetch is off in Providers settings.";
   if (status === 401) return "Web reading is not available: the gateway did not accept Rei's credential.";
   if (code === "caller_concurrency" || status === 429)
     return "Too many pages are being read at once; try again shortly.";
+  if (code === "fetch_unconfigured") return "Configure an enabled web fetch provider in Providers settings.";
   if (code === "read_unavailable" || status === 502 || status === 503)
     return "Web reading is not available right now: the page reader did not answer.";
   if (status === 403) return "Web reading is turned off for this installation.";

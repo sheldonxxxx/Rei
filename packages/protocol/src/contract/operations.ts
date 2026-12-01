@@ -611,7 +611,7 @@ true satisfies Same<Static<typeof StepSummarySchema>, StepSummary>;
 export const WebFetchDetailsSchema = named(
   "WebFetchDetails",
   obj({
-    method: oneOf(["http", "render"]),
+    method: oneOf(["http", "render", "tinyfish"]),
     cache: oneOf(["hit", "miss", "refresh"]),
     mode: opt(oneOf(["overview", "whole", "query", "section", "offset"])),
     host: str(),
