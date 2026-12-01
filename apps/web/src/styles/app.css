@@ -1,4 +1,22 @@
 /* App-wide identities and behaviors; page and control styling lives with the components. */
+
+/* The shell is exactly what the viewer can see, and it clips its panes so nothing inside can make the page
+   scroll. --app-height follows Safari's visual viewport; 100dvh is the fallback before that first runs. */
+.app {
+  height: var(--app-height, 100dvh);
+  max-height: 100%;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+
+/* Auth screens can be taller than a short window: they scroll inside the locked shell, and the card's auto
+   margin centres it only while it fits, so its top stays reachable. */
+.auth {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .avatar {
   display: inline-grid;
   place-items: center;

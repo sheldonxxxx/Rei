@@ -3,10 +3,14 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { navigate, redirectHashRoute } from "./lib/route.ts";
 import { ThemeProvider } from "./lib/theme.tsx";
+import { followVisibleViewport } from "./lib/viewport.ts";
 import "./index.css";
 
 // An old hash link ("/#/s/<id>") becomes its path ("/s/<id>") before anything reads the address.
 redirectHashRoute();
+
+// Safari's dynamic viewport can lag behind the window; the app shell follows what is actually on screen.
+followVisibleViewport();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
