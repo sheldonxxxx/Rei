@@ -378,7 +378,7 @@ export function Main({
           }}
         >
           <div
-            className="app grid h-dvh grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)] md:data-[sidebar=hidden]:grid-cols-[0px_minmax(0,1fr)]"
+            className="app grid grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)] md:data-[sidebar=hidden]:grid-cols-[0px_minmax(0,1fr)]"
             data-view={library || knowledge || background || behindId ? "chat" : "list"}
             data-sidebar={sidebarState}
           >

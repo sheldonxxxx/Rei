@@ -181,7 +181,17 @@
     height: 100%;
     margin: 0;
   }
+  /* The app owns the window: the document itself never scrolls, only the panes inside it do. Safari can add
+     empty space below the document (a collapsing toolbar or an on-screen keyboard); a fixed body keeps that
+     space out of reach instead of letting one drag move the whole app. */
+  html,
   body {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  body {
+    position: fixed;
+    inset: 0;
     @apply bg-background text-foreground font-sans;
     font-size: 16px;
     line-height: 1.5;

@@ -128,7 +128,7 @@ export function AuthCard({
 }) {
   return (
     <main className="auth grid min-h-full place-items-center bg-background px-4 pt-[calc(2rem+var(--safe-t))] pb-[calc(2rem+var(--safe-b))]">
-      <Card className="auth-card flex w-full max-w-sm flex-col gap-5 p-8 ring-border max-sm:p-6 [&_form]:flex [&_form]:flex-col [&_form]:gap-4 [&_h1]:text-3xl [&_h1]:font-semibold [&_h1]:tracking-tight">
+      <Card className="auth-card m-auto flex w-full max-w-sm flex-col gap-5 p-8 ring-border max-sm:p-6 [&_form]:flex [&_form]:flex-col [&_form]:gap-4 [&_h1]:text-3xl [&_h1]:font-semibold [&_h1]:tracking-tight">
         <ReiWordmark />
         {step && <p className="step m-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{step}</p>}
         <h1>{title}</h1>
