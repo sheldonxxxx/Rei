@@ -78,6 +78,7 @@ Machine-specific details of a maintainer's setup (hosts, paths, other services) 
 
 Follow [the development workflow](docs/workflow.md). In short:
 
+- Do every change in its own git worktree off up-to-date `origin/main` (`git worktree add ../rei-<topic> -b type/topic origin/main`), not in the shared checkout, whose branch and uncommitted work stay untouched. Build, test and commit in the worktree, and remove it (`git worktree remove <path>`) once the pull request is merged.
 - Never commit to `main`; GitHub rejects direct pushes. Work on a short-lived `type/topic` branch, one topic per pull request.
 - Write Conventional Commits, run `npm run verify` before every push, and open a pull request that fills in the template (problem, resulting behavior, validation commands and results, the checks you could not run).
 - The pull request title becomes the squash commit on `main`, so it must be a Conventional Commit header; the required `pr-title` check rejects anything else.
