@@ -5,15 +5,19 @@ import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,8 +34,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
@@ -82,21 +87,52 @@ private val thumbnailTypes = setOf("png", "jpg", "jpeg", "gif", "webp", "avif")
  * one touch target that opens the viewer; it carries no per-item actions (those live in the viewer's top bar).
  */
 @Composable
-fun FileCard(file: LibraryFile, api: ReiApi?, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+fun FileCard(
+    file: LibraryFile,
+    api: ReiApi?,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    listView: Boolean = false,
+    selected: Boolean? = null,
+    enabled: Boolean = true,
+    onLongPress: (() -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val date = remember(file.updatedAt) { shortDate(context, file.updatedAt) }
+    val selectLabel = stringResource(R.string.library_select_files)
     Surface(
-        onClick = onOpen,
-        modifier = modifier.fillMaxWidth().semantics { role = Role.Button },
+        modifier = modifier.fillMaxWidth().clip(ReiShapes.Card).combinedClickable(
+            enabled = enabled,
+            role = if (selected == null) Role.Button else Role.Checkbox,
+            onClick = onOpen,
+            onLongClick = onLongPress,
+            onLongClickLabel = selectLabel.takeIf { onLongPress != null },
+        ).semantics { if (selected != null) toggleableState = ToggleableState(selected) },
         shape = ReiShapes.Card,
-        color = ReiTheme.colors.card,
-        border = BorderStroke(1.dp, colors.outlineVariant),
+        color = if (selected == true) colors.secondaryContainer else ReiTheme.colors.card,
+        border = BorderStroke(1.dp, if (selected == true) colors.primary else colors.outlineVariant),
     ) {
-        Column {
+        if (listView) {
+            Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(fileIcon(file.name, file.current.mediaType), null, Modifier.size(24.dp), tint = colors.onSurfaceVariant)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    FileCardText(file, date)
+                }
+                if (file.favorite) Icon(ReiIcons.Star, stringResource(R.string.library_file_favorite),
+                    Modifier.size(16.dp), tint = colors.tertiary)
+                if (selected != null) Checkbox(selected, onCheckedChange = null)
+            }
+        } else Column {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(colors.surfaceContainerLow), contentAlignment = Alignment.Center) {
                 FileThumbnail(file, api)
-                if (file.favorite) {
+                if (selected != null) {
+                    Box(Modifier.align(Alignment.TopEnd).padding(8.dp).clip(ReiShapes.Pill)
+                        .background(ReiTheme.colors.card).padding(5.dp)) {
+                        Checkbox(selected, onCheckedChange = null)
+                    }
+                } else if (file.favorite) {
                     Icon(
                         ReiIcons.Star,
                         contentDescription = stringResource(R.string.library_file_favorite),
@@ -112,17 +148,22 @@ fun FileCard(file: LibraryFile, api: ReiApi?, onOpen: () -> Unit, modifier: Modi
                 }
             }
             Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(file.name, style = MaterialTheme.typography.titleSmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${fileBytes(file.current.size)} · $date",
-                    style = MaterialTheme.typography.bodySmall.tabular(),
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                FileCardText(file, date, minLines = 2)
             }
         }
     }
+}
+
+@Composable
+private fun FileCardText(file: LibraryFile, date: String, minLines: Int = 1) {
+    Text(file.name, style = MaterialTheme.typography.titleSmall, minLines = minLines, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(
+        "${fileBytes(file.current.size)} · $date",
+        style = MaterialTheme.typography.bodySmall.tabular(),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable

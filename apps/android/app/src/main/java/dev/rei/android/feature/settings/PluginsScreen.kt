@@ -147,9 +147,17 @@ fun PluginDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onEdit: (Str
     var history by remember { mutableStateOf<PluginDetailData?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     val data = loaded.value
+    val exporter = rememberPackageExport(api, "plugins", id)
 
     fun act(block: suspend () -> Unit) = writes.run(loaded::reload, block)
-    SubScreen(data?.row?.name ?: stringResource(R.string.settings_plugins_single), onBack, busy = writes.busy || loaded.loading, error = writes.error ?: loaded.error, onRetry = loaded::reload) {
+    SubScreen(data?.row?.name ?: stringResource(R.string.settings_plugins_single), onBack,
+        busy = writes.busy || loaded.loading || exporter.busy, error = writes.error ?: loaded.error, onRetry = loaded::reload,
+        actions = {
+            if (data != null) PackageExportMenu(api, exporter, PackageExportRequest("plugins", id, data.row.name),
+                stringResource(R.string.settings_export_plugin))
+        },
+    ) {
+        PackageExportStatus(api, exporter)
         if (data != null) {
             val row = data.row
             SettingsGroup {

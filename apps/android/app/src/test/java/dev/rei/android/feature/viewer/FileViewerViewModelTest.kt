@@ -99,8 +99,8 @@ class FileViewerViewModelTest {
             val recreated = FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers)
             val notices = mutableListOf<WorkspaceNotice>()
             val events = mutableListOf<ViewerEvent>()
-            val collectNotices = launch { workspace.notices.collect { notices += it } }
-            val collectEvents = launch { recreated.events.collect { events += it } }
+            val collectNotices = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { workspace.notices.collect { notices += it } }
+            val collectEvents = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { recreated.events.collect { events += it } }
 
             val out = ByteArrayOutputStream()
             recreated.completeDownload { out }

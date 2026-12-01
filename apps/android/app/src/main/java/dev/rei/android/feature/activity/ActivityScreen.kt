@@ -78,6 +78,7 @@ class ActivityActions(
     val onDecide: suspend (ReiApproval, Boolean, String, Int?) -> ReiApproval,
     val onOpenChat: (String) -> Unit,
     val onDismissError: () -> Unit,
+    val onManageTriggers: () -> Unit,
 )
 
 /** Background Activity: Needs you, Running and Done, over [ActivityStore]. */
@@ -86,6 +87,7 @@ fun ActivityScreen(
     store: ActivityStore,
     onDecide: suspend (ReiApproval, Boolean, String, Int?) -> ReiApproval,
     onOpenChat: (String) -> Unit,
+    onManageTriggers: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by store.state.collectAsStateWithLifecycle()
@@ -105,6 +107,7 @@ fun ActivityScreen(
             onDecide = onDecide,
             onOpenChat = onOpenChat,
             onDismissError = store::dismissError,
+            onManageTriggers = onManageTriggers,
         ),
         modifier = modifier,
     )
@@ -135,6 +138,9 @@ fun ActivityContent(state: ActivityUiState, actions: ActivityActions, modifier: 
                             Modifier.fillMaxWidth().semantics { heading() },
                             style = MaterialTheme.typography.headlineMedium,
                         )
+                        OutlinedButton(onClick = actions.onManageTriggers) {
+                            Text(stringResource(R.string.activity_manage_triggers))
+                        }
                         Segments(segment, { segment = it }, state.feed)
                         state.error?.asString()?.let { StatusBanner(it, kind = StatusKind.Error, actionLabel = stringResource(R.string.common_retry), onAction = actions.onRefresh) }
                     }
@@ -412,6 +418,7 @@ private fun ActivityContentPreview() = ReiScreenPreviewSurface {
             onDecide = { _, _, _, _ -> sampleApproval },
             onOpenChat = {},
             onDismissError = {},
+            onManageTriggers = {},
         ),
     )
 }

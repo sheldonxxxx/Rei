@@ -1,10 +1,21 @@
 package dev.rei.android.feature
 
 import android.content.Context
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -17,6 +28,8 @@ import dev.rei.android.data.KnowledgeNode
 import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.LibraryDetail
 import dev.rei.android.data.LibraryFile
+import dev.rei.android.data.LibraryQuery
+import dev.rei.android.data.LibraryTab
 import dev.rei.android.data.LibraryVersion
 import dev.rei.android.feature.knowledge.KnowledgeContent
 import dev.rei.android.feature.knowledge.KnowledgePageContent
@@ -24,6 +37,8 @@ import dev.rei.android.feature.knowledge.KnowledgeUiState
 import dev.rei.android.feature.knowledge.PageDraft
 import dev.rei.android.feature.knowledge.PageUiState
 import dev.rei.android.feature.library.LibraryContent
+import dev.rei.android.feature.library.LibraryAction
+import dev.rei.android.feature.library.LibraryCommands
 import dev.rei.android.feature.library.LibraryUiState
 import dev.rei.android.feature.viewer.FileViewerContent
 import dev.rei.android.feature.viewer.ViewerContent
@@ -33,6 +48,7 @@ import dev.rei.android.shell.DrawerMode
 import dev.rei.android.shell.LocalShell
 import dev.rei.android.shell.ShellController
 import dev.rei.android.ui.theme.ReiTheme
+import dev.rei.android.ui.components.markdown.ReiMarkdown
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -91,6 +107,39 @@ class WorkspaceScreensTest {
             }
         }
         compose.onNodeWithText(str(R.string.library_empty_default_title)).assertExists()
+    }
+
+    @Test
+    fun theLibraryConfirmsTheNumberOfFilesToPermanentlyDelete() {
+        val trashed = listOf(file.copy(trashedAt = 1L), file.copy(id = "f2", name = "notes.pdf", trashedAt = 1L))
+        val actions = mutableListOf<LibraryAction>()
+        compose.setContent {
+            Shell {
+                var state by remember { mutableStateOf(LibraryUiState(
+                    loaded = true, query = LibraryQuery(tab = LibraryTab.Trash), files = trashed,
+                )) }
+                LibraryContent(
+                    state, null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                    commands = LibraryCommands(
+                        openFolder = {}, setListView = {},
+                        startSelection = { state = state.copy(selecting = true) },
+                        toggleSelection = { state = state.copy(selected = state.selected + it) },
+                        finishSelection = { state = state.copy(selecting = false, selected = emptyList()) },
+                        applySelection = { action, _ -> actions += action },
+                        saveFolder = { _, _, _ -> }, clearFolderError = {}, dismissBatchResult = {},
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText(str(R.string.library_select_files)).assertIsEnabled().performClick()
+        compose.onNodeWithText("report.pdf").performClick()
+        compose.onNodeWithText("notes.pdf").performClick()
+        compose.onNodeWithText(str(R.string.library_selected_count, 2)).assertExists()
+        compose.onNodeWithText(str(R.string.library_delete_files)).performClick()
+        compose.onNodeWithText(context.resources.getQuantityString(R.plurals.library_delete_count, 2, 2)).assertExists()
+        compose.onNodeWithText(str(R.string.common_cancel)).performClick()
+        compose.onNodeWithText(str(R.string.library_selected_count, 2)).assertExists()
+        compose.runOnIdle { assertEquals(emptyList<LibraryAction>(), actions) }
     }
 
     @Test
@@ -193,11 +242,28 @@ class WorkspaceScreensTest {
     @Test
     fun aPageReadsFirstAndEditsOnDemand() {
         var edits = 0
-        pageContent(PageUiState(pageId = "p1", page = page, loading = false), onEdit = { edits++ })
+        pageContent(PageUiState(pageId = "p1", page = page.copy(locked = true), loading = false), onEdit = { edits++ })
         compose.onNodeWithText("Trip plan").assertExists()
-        compose.onNodeWithContentDescription(str(R.string.common_edit)).performClick()
+        compose.onNodeWithText(str(R.string.knowledge_page_edit)).performClick()
         assertEquals(1, edits)
         compose.onNodeWithContentDescription(str(R.string.knowledge_page_more_options)).assertExists()
+    }
+
+    @Test
+    fun anAnchoredKnowledgeReaderScrollsToTheRequestedHeading() {
+        compose.setContent {
+            Shell {
+                Column(Modifier.height(180.dp).verticalScroll(rememberScrollState())) {
+                    ReiMarkdown(
+                        "Introduction\n\n" + "An earlier paragraph.\n\n".repeat(24) + "## Packing checklist\n\nBring a map.",
+                        api = null,
+                        sectionAnchor = "packing-checklist",
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Packing checklist").assertIsDisplayed()
+        compose.onNodeWithText("Bring a map.").assertIsDisplayed()
     }
 
     @Test

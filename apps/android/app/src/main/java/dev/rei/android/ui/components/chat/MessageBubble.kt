@@ -67,6 +67,7 @@ fun UserBubble(
     highlighted: Boolean = false,
     onOpenAttachment: (AttachmentRef) -> Unit = {},
     onShowVersions: () -> Unit = {},
+    steering: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
@@ -105,8 +106,9 @@ fun UserBubble(
         }
         if (message.status == "aborted") {
             Text(stringResource(R.string.chat_msg_cancelled), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
-        } else if (message.status == "pending") {
-            Text(stringResource(R.string.chat_msg_queued), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
+        } else if (message.status == "pending" || steering) {
+            Text(stringResource(if (steering) R.string.chat_msg_steering else R.string.chat_msg_queued),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
         }
     }
 }
@@ -121,6 +123,7 @@ fun PendingBubble(
     onRetry: () -> Unit,
     onDiscard: () -> Unit,
     modifier: Modifier = Modifier,
+    whenBusy: dev.rei.android.data.BusySendMode? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -144,7 +147,11 @@ fun PendingBubble(
                 TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_retry)) }
             }
         } else {
-            Text(stringResource(R.string.chat_msg_sending), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text(stringResource(when (whenBusy) {
+                dev.rei.android.data.BusySendMode.Steer -> R.string.chat_msg_steering
+                dev.rei.android.data.BusySendMode.Queue -> R.string.chat_msg_queued
+                null -> R.string.chat_msg_sending
+            }), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
 }
@@ -299,7 +306,7 @@ fun ThinkingLine(agentName: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun AttachmentLabel(label: String, onClick: (() -> Unit)?) {
+internal fun AttachmentLabel(label: String, onClick: (() -> Unit)?) {
     Surface(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
@@ -326,7 +333,7 @@ private fun BubbleBox(alignment: Alignment.Horizontal, fraction: Float, content:
 
 /** 1 while a bubble is the target of a notification or search hit, easing back to 0. */
 @Composable
-private fun rememberFlash(highlighted: Boolean): Float {
+internal fun rememberFlash(highlighted: Boolean): Float {
     val scale = LocalMotionScale.current
     val flash by animateFloatAsState(
         if (highlighted) 1f else 0f,

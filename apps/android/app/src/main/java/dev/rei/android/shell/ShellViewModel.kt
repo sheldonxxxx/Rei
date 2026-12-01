@@ -27,7 +27,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -77,7 +76,9 @@ class ShellViewModel(
     private var searchJob: Job? = null
 
     val themePreference: StateFlow<ThemePreference> = themeStore.preference
-    val search: StateFlow<SearchUiState> = searchState.asStateFlow()
+    val search: StateFlow<SearchUiState> = combine(searchState, catalog.state) { search, catalog ->
+        search.copy(hits = search.hits.filterNot { it.sessionId in catalog.removedSessionIds })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), searchState.value)
 
     /** Background Activity's data: here so the drawer badge counts everything in "Needs you" before the page is opened. */
     val activity = ActivityStore(viewModelScope, session, catalog)

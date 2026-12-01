@@ -197,7 +197,7 @@ internal class BrowserViewModel(
         }
     }
 
-    fun endTakeover(action: String, note: String) {
+    fun endTakeover(action: String, note: String, onSuccess: () -> Unit = {}) {
         val api = session.currentApi ?: return
         val takeover = state.takeover ?: return
         act(api) {
@@ -207,6 +207,7 @@ internal class BrowserViewModel(
             })
             state.takeover = null
             ending = false
+            onSuccess()
         }
     }
 

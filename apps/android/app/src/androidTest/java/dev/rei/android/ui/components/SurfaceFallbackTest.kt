@@ -1,5 +1,7 @@
 package dev.rei.android.ui.components
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -7,6 +9,7 @@ import dev.rei.android.data.ReiApi
 import dev.rei.android.ui.components.chat.InlineSurface
 import dev.rei.android.ui.theme.ReiTheme
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Rule
@@ -34,6 +37,65 @@ class SurfaceFallbackTest {
             }
         }
         compose.onNodeWithText("First step").assertIsDisplayed()
+    }
+
+    @Test
+    fun drawsNestedHorizontalRows() {
+        compose.setContent {
+            ReiTheme {
+                InlineSurface(
+                    api,
+                    "ses1",
+                    surface(
+                        """[
+                          {"id":"root","component":"Row","children":["inner"]},
+                          {"id":"inner","component":"Row","children":["text"]},
+                          {"id":"text","component":"Text","text":"Nested row"}
+                        ]""",
+                        "{}",
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("Nested row").assertIsDisplayed()
+    }
+
+    @Test
+    fun drawsScrollableMarkdownAndTablesInsideARow() {
+        compose.setContent {
+            ReiTheme {
+                InlineSurface(
+                    api,
+                    "ses1",
+                    surface(
+                        """[
+                          {"id":"root","component":"Row","children":["group"]},
+                          {"id":"group","component":"Column","children":["code","table"]},
+                          {"id":"code","component":"Text","text":"~~~\ncode in row\n~~~"},
+                          {"id":"table","component":"Table","columns":[{"key":"name","label":"Name"}],"rows":[{"name":"Visible cell"}]}
+                        ]""",
+                        "{}",
+                    ),
+                )
+            }
+        }
+        compose.onNodeWithText("code in row", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Visible cell").assertIsDisplayed()
+    }
+
+    @Test
+    fun malformedComponentsLeaveTheFallbackAndNearbyContentVisible() {
+        val malformed = JsonObject(surface("""[null]""", "{}") + ("title" to JsonArray(emptyList())))
+        compose.setContent {
+            ReiTheme {
+                Column {
+                    InlineSurface(api, "ses1", malformed)
+                    Text("Next message")
+                }
+            }
+        }
+        compose.onNodeWithText("Plan: three steps").assertIsDisplayed()
+        compose.onNodeWithText("Next message").assertIsDisplayed()
     }
 
     @Test

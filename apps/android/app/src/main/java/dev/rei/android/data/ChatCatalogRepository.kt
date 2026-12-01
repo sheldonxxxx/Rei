@@ -6,6 +6,7 @@ import dev.rei.android.MessageTarget
 import dev.rei.android.NotificationTarget
 import dev.rei.android.chatDraftKey
 import dev.rei.android.di.AppDispatchers
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -27,7 +28,19 @@ data class ChatCatalogState(
     val takeoverSessionIds: Set<String> = emptySet(),
     val loading: Boolean = false,
     val error: String? = null,
-)
+    val removedSessionIds: Set<String> = emptySet(),
+    val homeReplacements: Map<String, String> = emptyMap(),
+    val homeClearPending: Set<String> = emptySet(),
+) {
+    internal fun availableChatId(id: String): String? {
+        var next = id
+        while (next in homeReplacements) next = homeReplacements.getValue(next)
+        return next.takeUnless { it in removedSessionIds }
+    }
+
+    internal fun withCurrentHome(agent: ChatAgent): ChatAgent =
+        agent.copy(homeSessionId = availableChatId(agent.homeSessionId) ?: agent.homeSessionId)
+}
 
 /**
  * Owns the signed-in agent and chat catalog. Catalog paging/refresh uses a dedicated [loadJob] so user actions
@@ -81,43 +94,47 @@ class ChatCatalogRepository(
                     ?.takeIf { id -> event.agents.any { it.id == id } } ?: event.defaultAgentId
                 mutableState.update {
                     it.copy(
-                        sessions = event.sessions,
-                        agents = event.agents,
+                        sessions = event.sessions.filterNot { item -> item.id in it.removedSessionIds },
+                        agents = event.agents.map(it::withCurrentHome),
                         selectedAgentId = selected,
                         nextCursor = null,
                         historyLoaded = true,
-                        waitingApprovals = event.approvals,
-                        takeoverSessionIds = event.takeoverSessionIds,
+                        waitingApprovals = event.approvals.filterNot { approval -> approval.sessionId in it.removedSessionIds },
+                        takeoverSessionIds = event.takeoverSessionIds - it.removedSessionIds,
                     )
                 }
                 if (!hasOpenedInitialChat) {
                     val saved = preferences.getString(lastKey(api), null)
                     hasOpenedInitialChat = true
-                    val home = event.agents.firstOrNull { it.id == selected }?.homeSessionId ?: event.homeSessionId
-                    val initial = current.sessionId ?: saved ?: home
+                    val home = current.agents.firstOrNull { it.id == selected }?.homeSessionId ?: event.homeSessionId
+                    val initial = current.sessionId ?: saved?.let(current::availableChatId) ?: home
                     if (initial.isNotBlank()) openChat(initial)
                 }
             }
-            is GlobalEvent.Upserted -> mutableState.update { state ->
-                state.copy(sessions = listOf(event.session) + state.sessions.filter { it.id != event.session.id })
-            }
+            is GlobalEvent.Upserted -> upsertSession(event.session)
             is GlobalEvent.ApprovalUpserted -> mutableState.update { state ->
                 val others = state.waitingApprovals.filterNot { it.id == event.approval.id }
-                state.copy(waitingApprovals = if (event.approval.status == "pending") others + event.approval else others)
+                val waiting = event.approval.status == "pending" && event.approval.sessionId !in state.removedSessionIds
+                state.copy(waitingApprovals = if (waiting) others + event.approval else others)
             }
             is GlobalEvent.TakeoverUpserted -> mutableState.update { state ->
                 state.copy(
-                    takeoverSessionIds = if (event.open) state.takeoverSessionIds + event.sessionId
+                    takeoverSessionIds = if (event.open && event.sessionId !in state.removedSessionIds) state.takeoverSessionIds + event.sessionId
                     else state.takeoverSessionIds - event.sessionId,
                 )
             }
             is GlobalEvent.Removed -> {
-                mutableState.update { state -> state.copy(sessions = state.sessions.filter { it.id != event.id }) }
-                if (current.sessionId == event.id) closeChat()
+                val home = current.sessions.firstOrNull { it.id == event.id && it.origin == "home" }
+                val replacement = home?.let { previous ->
+                    current.agents.firstOrNull { it.id == previous.agentId }?.homeSessionId
+                        ?.takeIf { it.isNotBlank() && it != event.id && event.id !in current.homeClearPending }
+                        ?.let { HomeReplacement(previous, it) }
+                }
+                retireSessions(api, setOf(event.id), replacement)
             }
             is GlobalEvent.AgentUpdated -> mutableState.update { state ->
                 val others = state.agents.filterNot { it.id == event.agent.id }
-                state.copy(agents = (others + event.agent).sortedBy { it.name.lowercase() })
+                state.copy(agents = (others + state.withCurrentHome(event.agent)).sortedBy { it.name.lowercase() })
             }
             is GlobalEvent.AgentRemoved -> {
                 val available = current.agents.filterNot { it.id == event.id }
@@ -142,7 +159,8 @@ class ChatCatalogRepository(
                 if (current.selectedAgentId != agent || session.currentApi !== api) return@launch
                 mutableState.update {
                     it.copy(
-                        sessions = (it.sessions + page.sessions).distinctBy(Session::id),
+                        sessions = (it.sessions + page.sessions).distinctBy(Session::id)
+                            .filterNot { item -> item.id in it.removedSessionIds },
                         nextCursor = page.nextCursor,
                         historyLoaded = true,
                     )
@@ -171,7 +189,8 @@ class ChatCatalogRepository(
                         session.origin == "home" || (agent != null && session.agentId != agent)
                     }
                     it.copy(
-                        sessions = (unaffected + page.sessions).distinctBy(Session::id),
+                        sessions = (unaffected + page.sessions).distinctBy(Session::id)
+                            .filterNot { item -> item.id in it.removedSessionIds },
                         nextCursor = page.nextCursor,
                         historyLoaded = true,
                     )
@@ -202,14 +221,16 @@ class ChatCatalogRepository(
 
     fun openHistoryHit(hit: HistoryHit) {
         openChat(hit.sessionId)
-        session.setMessageTarget(MessageTarget(hit.sessionId, hit.messageId))
+        if (current.sessionId == hit.sessionId) session.setMessageTarget(MessageTarget(hit.sessionId, hit.messageId))
     }
 
     fun openNotification(target: NotificationTarget) {
         if (target.sessionId.isBlank()) return
         hasOpenedInitialChat = true
         openChat(target.sessionId)
-        session.setMessageTarget(target.messageId?.let { MessageTarget(target.sessionId, it) })
+        if (current.sessionId == target.sessionId) {
+            session.setMessageTarget(target.messageId?.let { MessageTarget(target.sessionId, it) })
+        }
     }
 
     fun renameChat(id: String, title: String) = launchMutation { api ->
@@ -222,21 +243,101 @@ class ChatCatalogRepository(
 
     fun deleteChat(id: String, deleteForks: Boolean) = launchMutation { api ->
         api.deleteChat(id, deleteForks)
-        if (current.sessionId == id) closeChat()
-        val key = chatDraftKey(api.serverUrl, id)
-        preferences.edit {
-            remove(key).remove("$key:attachments").remove("$key:request").remove("$key:request:text")
-                .remove("$key:request:attachments")
+        if (session.currentApi === api) retireSessions(api, setOf(id))
+    }
+
+    /** Hold the open Home in place until DELETE identifies its replacement, even if removal reaches SSE first. */
+    internal suspend fun clearHomeChat(home: Session, forks: Set<String>): String {
+        check(home.origin == "home")
+        val api = session.currentApi ?: throw IOException("not_connected")
+        check(home.id !in current.homeClearPending)
+        mutableState.update { it.copy(homeClearPending = it.homeClearPending + home.id) }
+        try {
+            var acknowledged = false
+            val fresh = try {
+                val returned = api.clearHomeChat(home.id, deleteForks = forks.isNotEmpty())
+                acknowledged = true
+                returned ?: currentServerHome(api, home) ?: throw IOException("missing_home_replacement")
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                // A lost response can leave a successful clear on the server. Resolve by reading the agent.
+                if (failure is ReiApiException && failure.status in setOf(401, 426)) throw failure
+                val recovered = try {
+                    currentServerHome(api, home)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                recovered ?: throw failure
+            }
+            check(session.currentApi === api)
+            val replacement = current.availableChatId(fresh) ?: fresh
+            val removed = if (acknowledged) forks + home.id else setOf(home.id)
+            retireSessions(api, removed, HomeReplacement(home, replacement))
+            return replacement
+        } finally {
+            if (session.currentApi === api) mutableState.update { it.copy(homeClearPending = it.homeClearPending - home.id) }
         }
-        mutableState.update { state -> state.copy(sessions = state.sessions.filterNot { it.id == id }) }
+    }
+
+    private suspend fun currentServerHome(api: ReiApi, home: Session): String? =
+        current.agents.firstOrNull { it.id == home.agentId }?.homeSessionId
+            ?.takeIf { home.id in current.removedSessionIds && it.isNotBlank() && it != home.id }
+            ?: api.request("GET", listOf("api", "agents")).objects("agents").map { it.chatAgent() }
+                .firstOrNull { it.id == home.agentId }?.homeSessionId?.takeIf { it.isNotBlank() && it != home.id }
+
+    private data class HomeReplacement(val old: Session, val freshId: String)
+
+    private fun retireSessions(api: ReiApi, ids: Set<String>, replacement: HomeReplacement? = null) {
+        val open = current.sessionId
+        val next = when {
+            open == replacement?.old?.id && replacement != null -> replacement.freshId
+            open in ids && open !in current.homeClearPending -> null
+            else -> open
+        }
+        preferences.edit {
+            for (id in ids) {
+                val key = chatDraftKey(api.serverUrl, id)
+                remove(key).remove("$key:attachments").remove("$key:request").remove("$key:request:text")
+                    .remove("$key:request:attachments")
+                    .remove("$key:skills").remove("$key:mentions").remove("$key:request:skills")
+                    .remove("$key:request:mentions").remove("$key:request:mode")
+            }
+            if (next != open) {
+                if (next == null) remove(lastKey(api)) else putString(lastKey(api), next)
+            }
+        }
+        mutableState.update { state ->
+            state.copy(
+                sessions = state.sessions.filterNot { it.id in ids },
+                agents = if (replacement == null) state.agents else state.agents.map { agent ->
+                    if (agent.id == replacement.old.agentId) agent.copy(homeSessionId = replacement.freshId) else agent
+                },
+                sessionId = next,
+                removedSessionIds = state.removedSessionIds + ids,
+                homeReplacements = if (replacement == null) state.homeReplacements else
+                    state.homeReplacements + (replacement.old.id to replacement.freshId),
+                waitingApprovals = state.waitingApprovals.filterNot { it.sessionId in ids },
+                takeoverSessionIds = state.takeoverSessionIds - ids,
+            )
+        }
     }
 
     fun openChat(id: String) {
         val api = session.currentApi ?: return
-        if (current.sessionId == id) return
-        preferences.edit { putString(lastKey(api), id) }
-        current.sessions.firstOrNull { it.id == id }?.agentId?.let { rememberAgent(api, it) }
-        mutableState.update { it.copy(sessionId = id, error = null) }
+        val available = current.availableChatId(id) ?: return
+        if (current.sessionId == available) return
+        preferences.edit { putString(lastKey(api), available) }
+        current.sessions.firstOrNull { it.id == available }?.agentId?.let { rememberAgent(api, it) }
+        mutableState.update { it.copy(sessionId = available, error = null) }
+    }
+
+    internal fun closeUnavailableChat(id: String): Boolean {
+        if (current.sessionId != id || id in current.homeClearPending || id in current.removedSessionIds) return false
+        closeChat()
+        return true
     }
 
     fun closeChat() {
@@ -247,7 +348,8 @@ class ChatCatalogRepository(
 
     private fun upsertSession(session: Session) {
         mutableState.update { state ->
-            state.copy(sessions = (listOf(session) + state.sessions).distinctBy(Session::id))
+            if (session.id in state.removedSessionIds) state
+            else state.copy(sessions = (listOf(session) + state.sessions).distinctBy(Session::id))
         }
     }
 

@@ -12,6 +12,7 @@ import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -22,15 +23,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
 import androidx.window.core.layout.WindowSizeClass
 import dev.rei.android.BrowserScreen
 import dev.rei.android.ReiUiState
 import dev.rei.android.data.ReiApi
 import dev.rei.android.di.AppContainer
+import dev.rei.android.feature.agents.AgentSettingsScreen
 import dev.rei.android.feature.activity.ActivityScreen
 import dev.rei.android.feature.chat.ChatScreen
 import dev.rei.android.feature.chat.ChatViewModel
@@ -55,6 +60,8 @@ import dev.rei.android.feature.settings.PermissionsScreen
 import dev.rei.android.feature.settings.PluginDetailScreen
 import dev.rei.android.feature.settings.PluginEditScreen
 import dev.rei.android.feature.settings.PluginsScreen
+import dev.rei.android.feature.settings.BackupsScreen
+import dev.rei.android.feature.settings.KnowledgeMcpScreen
 import dev.rei.android.feature.settings.ProviderEditorScreen
 import dev.rei.android.feature.settings.ProviderSection
 import dev.rei.android.feature.settings.ProvidersScreen
@@ -66,6 +73,8 @@ import dev.rei.android.feature.settings.SettingsPage
 import dev.rei.android.feature.settings.SkillDetailScreen
 import dev.rei.android.feature.settings.SkillsScreen
 import dev.rei.android.feature.settings.TriggerDetail
+import dev.rei.android.feature.settings.TriggerAgentFilter
+import dev.rei.android.feature.settings.TriggerEditorScreen
 import dev.rei.android.feature.settings.TriggersScreen
 import dev.rei.android.feature.settings.TwoFactorScreen
 import dev.rei.android.feature.settings.UsageScreen
@@ -106,6 +115,10 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
     val scale = env.motionScale
     val density = LocalDensity.current.density
     val expanded = currentWindowAdaptiveInfo().windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
+    val currentEntry by nav.currentBackStackEntryAsState()
+    fun openAgentSettings(id: String) = nav.navigate(AgentSettingsRoute(id)) { launchSingleTop = true }
+    fun openTrigger(id: String) = nav.navigate(SettingsTriggerDetailRoute(id)) { launchSingleTop = true }
+    fun openLinkedChat(id: String) = nav.navigate(LinkedChatRoute(id)) { launchSingleTop = true }
     NavHost(
         navController = nav,
         startDestination = ChatRoute,
@@ -127,6 +140,69 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 onOpenBrowser = {
                     env.state.sessionId?.let { id -> nav.navigate(BrowserRoute(id)) { launchSingleTop = true } }
                 },
+                onOpenAgentSettings = ::openAgentSettings,
+                onOpenTrigger = ::openTrigger,
+                onOpenRun = { id -> if (id != env.state.sessionId) openLinkedChat(id) },
+            )
+        }
+        composable<LinkedChatRoute> { entry ->
+            val id = entry.toRoute<LinkedChatRoute>().sessionId
+            val catalog by env.container.chatCatalogRepository.state.collectAsStateWithLifecycle()
+            val available = catalog.availableChatId(id)
+            val active = currentEntry == entry
+            if (available != id && id !in catalog.homeClearPending) {
+                LaunchedEffect(active, available) {
+                    if (active) {
+                        if (available == null) nav.popBackStack()
+                        else nav.navigate(LinkedChatRoute(available)) {
+                            popUpTo(LinkedChatRoute(id)) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+                return@composable
+            }
+            val chat: ChatViewModel = viewModel(factory = ChatViewModel.factory(env.container, linkedSessionId = id))
+            val next by chat.linkedChatTarget.collectAsStateWithLifecycle()
+            LaunchedEffect(active, next) {
+                if (active) next?.let {
+                    chat.consumeLinkedChatTarget(it)
+                    if (it != id) openLinkedChat(it)
+                }
+            }
+            ChatScreen(
+                api = env.api,
+                sessionId = id,
+                historyLoaded = true,
+                chat = chat,
+                active = active,
+                onOpenBrowser = { nav.navigate(BrowserRoute(id)) { launchSingleTop = true } },
+                onOpenAgentSettings = ::openAgentSettings,
+                onOpenTrigger = ::openTrigger,
+                onOpenRun = { if (it != id) openLinkedChat(it) },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable<AgentSettingsRoute> { entry ->
+            val id = entry.toRoute<AgentSettingsRoute>().agentId
+            AgentSettingsScreen(
+                api = env.api,
+                agentId = id,
+                currentAgent = env.state.agents.firstOrNull { it.id == id },
+                onBack = { nav.popBackStack() },
+                onOpenTriggers = { name -> nav.navigate(AgentTriggersRoute(id, name)) { launchSingleTop = true } },
+            )
+        }
+        composable<AgentTriggersRoute> { entry ->
+            val route = entry.toRoute<AgentTriggersRoute>()
+            TriggersScreen(
+                api = env.api,
+                events = env.container.sessionRepository.globalEvents,
+                initialAgent = TriggerAgentFilter(route.agentId,
+                    env.state.agents.firstOrNull { it.id == route.agentId }?.name ?: route.agentName),
+                onOpenTrigger = ::openTrigger,
+                onNewTrigger = { agentId -> nav.navigate(SettingsTriggerEditorRoute(agentId = agentId)) { launchSingleTop = true } },
+                onBack = { nav.popBackStack() },
             )
         }
         composable<LibraryRoute> {
@@ -135,6 +211,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
         }
         composable<KnowledgeRoute> {
             val opener = LocalWorkspaceOpener.current
+            val shell = LocalShell.current
             if (expanded) {
                 val navigator = rememberListDetailPaneScaffoldNavigator<String>()
                 val scope = rememberCoroutineScope()
@@ -171,6 +248,9 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                                         onDirtyChanged = env.onKnowledgeDirtyChanged,
                                         showBack = !bothExpanded,
                                         viewModelKey = contentKey,
+                                        agents = env.state.agents,
+                                        activeAgentId = env.state.selectedAgentId,
+                                        onOpenAskedChat = { env.shell.openChat(it); shell.showChat() },
                                     )
                                 }
                             } else {
@@ -192,13 +272,19 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
         composable<KnowledgePageRoute> { entry ->
             val route = entry.toRoute<KnowledgePageRoute>()
             val opener = LocalWorkspaceOpener.current
+            val shell = LocalShell.current
             KnowledgePageScreen(
                 container = env.container,
                 api = env.api,
                 target = route.target,
+                anchor = route.anchor,
+                parentId = route.parentId,
                 onOpenPage = { nextId -> opener?.openPage(nextId) },
                 onClose = { nav.popBackStack() },
                 onDirtyChanged = env.onKnowledgeDirtyChanged,
+                agents = env.state.agents,
+                activeAgentId = env.state.selectedAgentId,
+                onOpenAskedChat = { env.shell.openChat(it); shell.showChat() },
             )
         }
         composable<FileViewerRoute> { entry ->
@@ -213,7 +299,9 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
         }
         composable<BrowserRoute> { entry ->
             val route = entry.toRoute<BrowserRoute>()
-            BrowserScreen(env.container, route.sessionId, onBack = { nav.popBackStack() })
+            BrowserScreen(env.container, route.sessionId, onBack = {
+                if (nav.currentBackStackEntry == entry) nav.popBackStack()
+            })
         }
         composable<ActivityRoute> {
             val shell = LocalShell.current
@@ -221,6 +309,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 store = env.shell.activity,
                 onDecide = env.shell.activity::decideApproval,
                 onOpenChat = { env.shell.openChat(it); shell.showChat() },
+                onManageTriggers = { nav.navigate(SettingsDetailRoute(SettingsPage.Triggers)) { launchSingleTop = true } },
             )
         }
         composable<SearchRoute> {
@@ -365,7 +454,45 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
         }
         composable<SettingsTriggerDetailRoute> { entry ->
             val id = entry.toRoute<SettingsTriggerDetailRoute>().triggerId
-            TriggerDetail(env.api, id) { nav.popBackStack() }
+            TriggerDetail(
+                api = env.api,
+                id = id,
+                agentName = { agentId -> env.state.agents.firstOrNull { it.id == agentId }?.name },
+                events = env.container.sessionRepository.globalEvents,
+                onBack = { nav.popBackStack() },
+                onOpenSession = ::openLinkedChat,
+                onEdit = { nav.navigate(SettingsTriggerEditorRoute(triggerId = id)) { launchSingleTop = true } },
+                onDeleted = {
+                    val previous = nav.previousBackStackEntry
+                    val fromTriggerList = previous?.destination?.hasRoute<AgentTriggersRoute>() == true ||
+                        (previous?.destination?.hasRoute<SettingsDetailRoute>() == true &&
+                            previous.toRoute<SettingsDetailRoute>().page == SettingsPage.Triggers)
+                    if (fromTriggerList || previous?.destination?.hasRoute<SettingsRoute>() == true) {
+                        nav.popBackStack()
+                    } else {
+                        nav.navigate(SettingsDetailRoute(SettingsPage.Triggers)) {
+                            popUpTo<SettingsTriggerDetailRoute> { inclusive = true }
+                        }
+                    }
+                },
+            )
+        }
+        composable<SettingsTriggerEditorRoute> { entry ->
+            val route = entry.toRoute<SettingsTriggerEditorRoute>()
+            TriggerEditorScreen(
+                api = env.api,
+                triggerId = route.triggerId,
+                agents = env.state.agents,
+                preferredAgentId = route.agentId,
+                onBack = { nav.popBackStack() },
+                onSaved = { id ->
+                    if (route.triggerId != null) nav.popBackStack() else {
+                        nav.navigate(SettingsTriggerDetailRoute(id)) {
+                            popUpTo<SettingsTriggerEditorRoute> { inclusive = true }
+                        }
+                    }
+                },
+            )
         }
     }
 }
@@ -395,10 +522,14 @@ private fun SettingsDetailContent(
         )
         SettingsPage.Triggers -> TriggersScreen(
             api = env.api,
+            events = env.container.sessionRepository.globalEvents,
             onOpenTrigger = { id -> nav.navigate(SettingsTriggerDetailRoute(id)) { launchSingleTop = true } },
+            onNewTrigger = { agentId -> nav.navigate(SettingsTriggerEditorRoute(agentId = agentId)) { launchSingleTop = true } },
             onBack = onBack,
         )
         SettingsPage.Usage -> UsageScreen(env.api, onBack)
+        SettingsPage.Backups -> BackupsScreen(env.api, onBack)
+        SettingsPage.KnowledgeMcp -> KnowledgeMcpScreen(env.api, onBack)
         SettingsPage.Permissions -> PermissionsScreen(
             api = env.api,
             onOpenSandbox = { nav.navigate(SettingsSandboxNetworkRoute) { launchSingleTop = true } },

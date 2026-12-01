@@ -1,5 +1,6 @@
 package dev.rei.android.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -66,7 +67,23 @@ fun UsageScreen(api: ReiApi, onBack: () -> Unit) {
     val initial = remember { defaultRange(System.currentTimeMillis()) }
     var from by rememberSaveable { mutableStateOf(initial.first) }
     var to by rememberSaveable { mutableStateOf(initial.second) }
+    var outside by rememberSaveable { mutableStateOf(false) }
+    var caller by rememberSaveable { mutableStateOf("") }
     val problem = if (period == "custom") rangeProblem(from, to) else null
+    BackHandler(outside) { outside = false }
+    val dates: @Composable () -> Unit = {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            UsagePeriods.forEach { (value, labelRes) -> FilterChip(period == value, { period = value }, { Text(stringResource(labelRes)) }) }
+        }
+        if (period == "custom") {
+            RangePicker(from, to, { from = it }, { to = it })
+            if (problem != null) StatusBanner(problem.asString(), kind = StatusKind.Attention)
+        }
+    }
+    if (outside) {
+        CallerUsageScreen(api, caller, { caller = it }, usageQuery(period, from, to), problem == null, dates, onBack = { outside = false })
+        return
+    }
     val agents = rememberResource("usage.agents", api) {
         suspendRunCatching { api.request("GET", listOf("api", "agents")).objects("agents").associate { it.string("id") to it.string("name") } }.getOrDefault(emptyMap())
     }
@@ -75,13 +92,11 @@ fun UsageScreen(api: ReiApi, onBack: () -> Unit) {
         else usageData(api.request("GET", listOf("api", "usage"), query = usageQuery(period, from, to)), agents.value.orEmpty())
     }
     SubScreen(stringResource(R.string.settings_page_usage), onBack, busy = usage.loading, error = usage.error, onRetry = usage::reload) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            UsagePeriods.forEach { (value, labelRes) -> FilterChip(period == value, { period = value }, { Text(stringResource(labelRes)) }) }
+        SettingsGroup {
+            SettingsRow(stringResource(R.string.settings_usage_outside_callers), icon = ReiIcons.Usage,
+                onClick = { outside = true }, trailing = { SettingsChevron() })
         }
-        if (period == "custom") {
-            RangePicker(from, to, { from = it }, { to = it })
-            if (problem != null) StatusBanner(problem.asString(), kind = StatusKind.Attention)
-        }
+        dates()
         val data = usage.value
         when {
             problem != null -> Unit
@@ -162,7 +177,7 @@ private fun Headline(totals: UsageTotals) {
 
 /** Figures in two columns of equal cards. */
 @Composable
-private fun StatPairs(stats: List<Pair<String, String>>) {
+internal fun StatPairs(stats: List<Pair<String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         stats.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +210,7 @@ private fun Bar(fraction: Float, modifier: Modifier = Modifier) {
 
 /** One breakdown as a card: each row names what it covers, its tokens processed, a bar against the largest row, and the detail. */
 @Composable
-private fun Breakdown(title: String, rows: List<UsageRow>, cacheHit: Boolean) {
+internal fun Breakdown(title: String, rows: List<UsageRow>, cacheHit: Boolean) {
     if (rows.isEmpty()) return
     val bars = shares(rows)
     SettingsGroup(title = title) {

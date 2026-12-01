@@ -111,6 +111,12 @@ class ConnectorsTest {
         assertEquals(UiText.Resource(R.string.settings_conn_status_error_msg, "boom"), statusText(connector().copy(status = "error", error = "boom")))
     }
 
+    @Test fun `refresh is available for a connection error and sign-in is needed for authentication`() {
+        assertTrue(connector().canRefreshTools())
+        assertTrue(connector().copy(status = "error").canRefreshTools())
+        assertFalse(connector().copy(status = "needs_auth").canRefreshTools())
+    }
+
     @Test fun `a connector reads from the server's json`() {
         val json = buildJsonObject {
             put("id", "c1"); put("name", "Notion"); put("url", "https://mcp.notion.com/mcp"); put("status", "connected")

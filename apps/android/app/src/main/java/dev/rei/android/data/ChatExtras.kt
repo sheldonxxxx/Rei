@@ -134,7 +134,13 @@ suspend fun ReiApi.updateAgentSettings(agentId: String, model: String? = null, c
         if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
     }).obj("agent").chatAgent()
 
-data class ContextUsage(val maxTokens: Long?, val usedTokens: Long?, val updatedAt: Long?) {
+data class ContextUsageRow(val label: String, val tokens: Long, val details: List<ContextUsageRow> = emptyList())
+
+data class ContextUsage(
+    val maxTokens: Long?, val usedTokens: Long?, val updatedAt: Long?,
+    val inputTokens: Long? = null, val outputTokens: Long? = null, val cachedTokens: Long? = null,
+    val categories: List<ContextUsageRow> = emptyList(), val opaque: Boolean = false,
+) {
     /** 0–100, or null when the model call hasn't reported yet. */
     val percent: Int? get() = if (maxTokens != null && maxTokens > 0 && usedTokens != null) ((usedTokens * 100) / maxTokens).toInt() else null
 }
@@ -144,13 +150,22 @@ suspend fun ReiApi.contextUsage(sessionId: String): ContextUsage {
     val body = request("GET", listOf("api", "sessions", sessionId, "context"))
     val input = body.optionalString("inputTokens")?.toLongOrNull()
     val output = body.optionalString("outputTokens")?.toLongOrNull()
+    val breakdown = body["breakdown"] as? JsonObject
+    fun JsonObject.row(details: List<ContextUsageRow> = emptyList()) =
+        ContextUsageRow(string("label"), optionalString("estimatedTokens")?.toLongOrNull() ?: 0, details)
     return ContextUsage(
         maxTokens = body.optionalString("maxTokens")?.toLongOrNull(),
         usedTokens = if (input != null && output != null) input + output else null,
         updatedAt = body.optionalString("updatedAt")?.toLongOrNull(),
+        inputTokens = input,
+        outputTokens = output,
+        cachedTokens = body.optionalString("cachedTokens")?.toLongOrNull(),
+        categories = breakdown?.objects("categories").orEmpty().map { it.row(it.objects("details").map { entry -> entry.row() }) },
+        opaque = breakdown?.optionalString("hasOpaqueContent") == "true",
     )
 }
 
+@kotlinx.serialization.Serializable
 data class SkillOption(val id: String, val name: String, val description: String, val version: Int)
 
 /** `GET /api/sessions/:id/skills`: what `/` offers in the composer. */

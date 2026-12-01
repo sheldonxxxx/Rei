@@ -1,13 +1,19 @@
 package dev.rei.android.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
@@ -25,18 +31,32 @@ fun ConfirmDialog(
     onDismiss: () -> Unit,
     destructive: Boolean = false,
     dismissLabel: String? = null,
+    busy: Boolean = false,
+    error: String? = null,
+    confirmEnabled: Boolean = true,
+    content: (@Composable () -> Unit)? = null,
 ) {
     val resolvedDismiss = dismissLabel ?: stringResource(R.string.common_cancel)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         shape = ReiShapes.Dialog,
         containerColor = ReiTheme.colors.card,
         title = { Text(title) },
-        text = { Text(text) },
-        dismissButton = { TextButton(onDismiss) { Text(resolvedDismiss) } },
+        text = {
+            Column(
+                modifier = if (content != null) Modifier.verticalScroll(rememberScrollState()) else Modifier,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text)
+                content?.invoke()
+                if (error != null) StatusBanner(error, kind = StatusKind.Error)
+            }
+        },
+        dismissButton = { TextButton(onDismiss, enabled = !busy) { Text(resolvedDismiss) } },
         confirmButton = {
             TextButton(
                 onClick = onConfirm,
+                enabled = !busy && confirmEnabled,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     containerColor = Color.Transparent,

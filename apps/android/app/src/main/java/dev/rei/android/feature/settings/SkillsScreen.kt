@@ -164,7 +164,16 @@ fun SkillDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onOpenPlugin:
     var text by rememberSaveable { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
     val data = loaded.value
-    SubScreen(data?.skill?.name ?: stringResource(R.string.settings_skills_single), onBack, busy = writes.busy || loaded.loading, error = writes.error ?: loaded.error, onRetry = loaded::reload) {
+    val exporter = rememberPackageExport(api, "skills", id)
+    SubScreen(data?.skill?.name ?: stringResource(R.string.settings_skills_single), onBack,
+        busy = writes.busy || loaded.loading || exporter.busy, error = writes.error ?: loaded.error, onRetry = loaded::reload,
+        actions = {
+            if (data != null && !loaded.loading) PackageExportMenu(api, exporter,
+                PackageExportRequest("skills", id, data.skill.name, skillVersion = data.version),
+                stringResource(R.string.settings_export_skill))
+        },
+    ) {
+        PackageExportStatus(api, exporter)
         if (missing) EmptyState(ReiIcons.Sparkle, stringResource(R.string.settings_skills_missing))
         if (data != null) {
             val skill = data.skill

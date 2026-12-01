@@ -5,15 +5,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
 import androidx.test.core.app.ApplicationProvider
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
+import dev.rei.android.data.BusySendMode
+import dev.rei.android.data.MessageMention
+import dev.rei.android.data.SkillOption
+import dev.rei.android.feature.chat.ContextChoice
+import dev.rei.android.feature.chat.ContextKind
 import dev.rei.android.ui.components.chat.Composer
 import dev.rei.android.ui.components.chat.ComposerState
 import dev.rei.android.ui.theme.ReiTheme
@@ -38,7 +47,14 @@ class ComposerTest {
     private var model = 0
     private var removed: AttachmentRef? = null
 
-    private fun show(initial: ComposerState = ComposerState(agentName = "Rei"), hostState: (ComposerState) -> ComposerState = { it }) {
+    private fun show(
+        initial: ComposerState = ComposerState(agentName = "Rei"),
+        hostState: (ComposerState) -> ComposerState = { it },
+        onBusySend: ((BusySendMode) -> Unit)? = null,
+        references: List<ContextChoice> = emptyList(),
+        onContextSelect: ((ContextChoice, String, Int, Int) -> Unit)? = null,
+        selectedSkills: List<SkillOption> = emptyList(),
+    ) {
         compose.setContent {
             ReiTheme {
                 var state by androidx.compose.runtime.remember { mutableStateOf(initial) }
@@ -51,6 +67,10 @@ class ComposerTest {
                     onRemoveAttachment = { removed = it },
                     onModel = { model++ },
                     onEffort = {},
+                    onBusySend = onBusySend,
+                    references = references,
+                    onContextSelect = onContextSelect,
+                    selectedSkills = selectedSkills,
                 )
             }
         }
@@ -71,6 +91,37 @@ class ComposerTest {
         compose.onNodeWithContentDescription(str(R.string.composer_stop)).assertIsEnabled().performClick()
         assertEquals(1, stopped)
         assertEquals(0, sent)
+    }
+
+    @Test
+    fun aBusyReplyNamesTheConfiguredActionAndOffersAnAlternative() {
+        val modes = mutableListOf<BusySendMode>()
+        show(ComposerState(draft = "Keep this draft", running = true, busySendMode = BusySendMode.Queue), onBusySend = { modes += it })
+        compose.onNodeWithText(str(R.string.composer_queue_reply)).performClick()
+        compose.onNodeWithContentDescription(str(R.string.composer_send_options)).performClick()
+        compose.onNodeWithText(str(R.string.composer_steer_reply)).performClick()
+        compose.onNodeWithContentDescription(str(R.string.composer_stop)).performClick()
+        compose.onNodeWithText("Keep this draft").assertExists()
+        assertEquals(listOf(BusySendMode.Queue, BusySendMode.Steer), modes)
+        assertEquals(1, stopped)
+    }
+
+    @Test
+    fun tabCompletesTheReferenceAtTheCaret() {
+        val packing = ContextChoice(ContextKind.Knowledge, "page", "Packing list")
+        var selected: Pair<ContextChoice, IntRange>? = null
+        show(references = listOf(packing), onContextSelect = { choice, _, start, end -> selected = choice to (start until end) })
+        val input = compose.onNodeWithContentDescription(str(R.string.composer_placeholder_generic))
+        input.performTextInput("Read @pac")
+        compose.onNodeWithText("Packing list").assertExists()
+        input.performKeyInput { pressKey(Key.Tab) }
+        compose.runOnIdle { assertEquals(packing to (5 until 9), selected) }
+    }
+
+    @Test
+    fun theContextMeterIncludesItsThreshold() {
+        show(ComposerState(contextPercent = 70))
+        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 70)).assertExists()
     }
 
     @Test
@@ -103,6 +154,18 @@ class ComposerTest {
         compose.onNodeWithText("notes.txt").assertExists()
         compose.onNodeWithContentDescription(str(R.string.composer_remove_target, "notes.txt")).performClick()
         assertTrue(removed == file)
+    }
+
+    @Test
+    fun mixedReferencesKeepRemovalControlsOnScreen() {
+        val file = AttachmentRef("f", "v", "fixture-packing.txt", 12)
+        val page = MessageMention("page", "page", "Packing list", 0, 13)
+        val skill = SkillOption("skill", "fixture-checklist", "", 1)
+        show(ComposerState(draft = "@Packing list", attachments = listOf(file), mentions = listOf(page)),
+            selectedSkills = listOf(skill))
+        for (label in listOf(file.name, "/${skill.name}", page.label)) {
+            compose.onNodeWithContentDescription(str(R.string.composer_remove_target, label)).assertIsDisplayed()
+        }
     }
 
     @Test

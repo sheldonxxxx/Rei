@@ -61,14 +61,19 @@ internal class TranscriptFollow(private val list: LazyListState, following: Bool
         following = true
     }
 
+    /** Keeps the current item in place while the reader visits a linked screen. */
+    fun pause() {
+        resumeAtEnd = false
+        following = false
+    }
+
     /**
      * Expanding a trace lets go of the end so the steps open downward below the summary instead of pulling it upward;
      * collapsing it again resumes following if the list lands back at the end without scrolling away.
      */
     fun onTraceToggle(open: Boolean) {
         if (open) {
-            resumeAtEnd = false
-            following = false
+            pause()
         } else if (!following) {
             if (!list.canScrollForward) following = true else resumeAtEnd = true
         }

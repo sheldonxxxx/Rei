@@ -86,27 +86,7 @@ fun ReiTopBar(
                         }
                     }
                 },
-                navigationIcon = {
-                    when {
-                        onBack != null -> ReiIconButton(ReiIcons.Back, stringResource(R.string.common_back), onBack)
-                        shell.showsMenuButton -> Box(contentAlignment = Alignment.TopEnd) {
-                            ReiIconButton(
-                                ReiIcons.Menu,
-                                if (shell.attentionCount > 0) stringResource(R.string.drawer_open_nav_attention, shell.attentionCount)
-                                else stringResource(R.string.drawer_open_nav),
-                                shell::openDrawer,
-                            )
-                            if (shell.attentionCount > 0) {
-                                Box(
-                                    Modifier
-                                        .padding(top = 10.dp, end = 10.dp)
-                                        .size(8.dp)
-                                        .background(MaterialTheme.colorScheme.tertiary, CircleShape),
-                                )
-                            }
-                        }
-                    }
-                },
+                navigationIcon = { ReiTopBarNavigation(onBack) },
                 actions = actions,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -116,6 +96,31 @@ fun ReiTopBar(
             if (scrolled) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         UpdateBanner(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    }
+}
+
+/** Keep the same navigation affordances in compact and custom app bars. */
+@Composable
+internal fun ReiTopBarNavigation(onBack: (() -> Unit)?) {
+    val shell = LocalShell.current
+    when {
+        onBack != null -> ReiIconButton(ReiIcons.Back, stringResource(R.string.common_back), onBack)
+        shell.showsMenuButton -> Box(contentAlignment = Alignment.TopEnd) {
+            ReiIconButton(
+                ReiIcons.Menu,
+                if (shell.attentionCount > 0) stringResource(R.string.drawer_open_nav_attention, shell.attentionCount)
+                else stringResource(R.string.drawer_open_nav),
+                shell::openDrawer,
+            )
+            if (shell.attentionCount > 0) {
+                Box(
+                    Modifier
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.tertiary, CircleShape),
+                )
+            }
+        }
     }
 }
 

@@ -5,8 +5,13 @@ import dev.rei.android.data.ReiApproval
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.RunFailure
 import dev.rei.android.data.RunTrace
+import dev.rei.android.data.Session
+import dev.rei.android.data.SessionDetail
 import dev.rei.android.data.TraceStep
+import dev.rei.android.data.TriggerMessage
+import dev.rei.android.data.WorkerReport
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,6 +40,64 @@ class TranscriptTest {
     fun activityFollowsItsTriggerAndPrecedesTheReply() {
         val items = buildTranscript(listOf(user("u1"), reply("a1", "r1")), listOf(run("r1", "u1")), null, false)
         assertEquals(listOf("u1", "run:r1", "a1"), keys(items))
+    }
+
+    @Test
+    fun homeResultsUseStableMessageKeysInReadingOrder() {
+        val events = TriggerMessage.Kind.entries.map { kind ->
+            Message(kind.name, "trigger", "Update", "complete", trigger = TriggerMessage(kind, "t1", "Weather", null, "Update"))
+        }
+        val messages = listOf(user("u1")) + events + reply("a1")
+        for (detail in listOf(false, true)) {
+            val items = buildTranscript(messages, emptyList(), null, false, showDetails = detail)
+            assertEquals(listOf("u1", "Notify", "Report", "Failed", "Paused", "a1"), keys(items))
+            assertTrue(items.filterIsInstance<TranscriptItem.Trigger>().none { it.startsReply })
+        }
+    }
+
+    @Test
+    fun aLiveTriggerUpdateWinsOverTheSameItemInAnOlderPage() {
+        val previous = TriggerMessage(TriggerMessage.Kind.Report, "t1", "Weather", null, "Earlier forecast")
+        val saved = Message("event", "trigger", previous.text, "complete", trigger = previous)
+        val updated = saved.copy(trigger = previous.copy(text = "Updated forecast", sessionId = "source"))
+        val session = Session(id = "home", agentId = "agent", title = "Home", preview = "", origin = "home", status = "idle", unread = 0)
+        val state = ChatUiState(older = listOf(saved), detail = SessionDetail(session, listOf(updated), null, false))
+        val card = buildTranscript(state.messages, emptyList(), null, false).single() as TranscriptItem.Trigger
+        assertEquals("event", card.key)
+        assertEquals("Updated forecast", card.trigger.text)
+        assertEquals("source", card.trigger.sessionId)
+    }
+
+    @Test
+    fun aBackgroundInputGetsOnlyTheDetailRowWhileItsActivityAndReplyStayInOrder() {
+        val payload = TriggerMessage(TriggerMessage.Kind.Report, "t1", "Weather", "source", "Raw input")
+        val input = Message("event", "trigger", "Raw input", "complete", runId = "r1", trigger = payload)
+        val messages = listOf(user("u1"), input, reply("a1", "r1"))
+        val runs = listOf(run("r1", "event"))
+        assertEquals(listOf("u1", "run:r1", "a1"), keys(buildTranscript(messages, runs, null, false)))
+        val detail = buildTranscript(messages, runs, null, false, showDetails = true)
+        assertEquals(listOf("u1", "event", "run:r1", "a1"), keys(detail))
+        val row = detail.filterIsInstance<TranscriptItem.Trigger>().single()
+        assertTrue(row.startsReply)
+        assertEquals("source", row.trigger.sessionId)
+    }
+
+    @Test
+    fun workerOutcomesKeepTheirOrderAndAreSeparateFromTheHomeAgentReplyInBothModes() {
+        val complete = WorkerReport("Find train times", WorkerReport.Outcome.Completed, "Three trains", "worker")
+        val failed = WorkerReport("Check fares", WorkerReport.Outcome.Failed, "Prices unavailable")
+        val messages = listOf(
+            user("ask"),
+            Message("complete", "report", "Status", "complete", runId = "reaction", report = complete),
+            reply("reaction-reply", "reaction"),
+            Message("failed", "report", "Status", "complete", report = failed),
+        )
+        for (detail in listOf(false, true)) {
+            val transcript = buildTranscript(messages, listOf(run("reaction", "complete")), null, false, showDetails = detail)
+            assertEquals(listOf("ask", "complete", "run:reaction", "reaction-reply", "failed"), keys(transcript))
+            assertEquals(listOf(complete, failed), transcript.filterIsInstance<TranscriptItem.Report>().map { it.report })
+            assertNull(transcript.filterIsInstance<TranscriptItem.Reply>().single().retryOf)
+        }
     }
 
     @Test

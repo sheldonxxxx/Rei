@@ -1,5 +1,6 @@
 package dev.rei.android.feature.library
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -38,10 +39,12 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -49,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.rei.android.R
 import dev.rei.android.data.LibraryFile
+import dev.rei.android.data.LibraryFolder
 import dev.rei.android.data.LibrarySort
 import dev.rei.android.data.LibraryTab
 import dev.rei.android.data.LibraryVersion
@@ -56,9 +60,11 @@ import dev.rei.android.data.ReiApi
 import dev.rei.android.di.AppContainer
 import dev.rei.android.shell.ReiTopBar
 import dev.rei.android.ui.components.EmptyState
+import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.components.ReiScreenPreviewSurface
 import dev.rei.android.ui.components.ReiSheet
+import dev.rei.android.ui.components.SettingsRow
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.components.workspace.ActiveFilter
@@ -91,8 +97,14 @@ fun LibraryScreen(container: AppContainer, api: ReiApi, onOpen: (LibraryFile) ->
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val defaultAttachmentName = stringResource(R.string.upload_default_name)
+    var uploadFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        vm.upload(context.contentResolver, uris, defaultAttachmentName)
+        vm.upload(context.contentResolver, uris, defaultAttachmentName, uploadFolderId)
+        uploadFolderId = null
+    }
+    val commands = remember(vm) {
+        LibraryCommands(vm::openFolder, vm::setListView, vm::startSelection, vm::toggleSelection,
+            vm::finishSelection, vm::applySelection, vm::saveFolder, vm::clearFolderError, vm::dismissBatchResult)
     }
     LibraryContent(
         state = state,
@@ -107,16 +119,20 @@ fun LibraryScreen(container: AppContainer, api: ReiApi, onOpen: (LibraryFile) ->
         onRefresh = { vm.refresh() },
         onLoadMore = vm::loadMore,
         onRetry = vm::retry,
-        onUpload = { picker.launch(arrayOf("*/*")) },
+        onUpload = {
+            uploadFolderId = state.query.folderId
+            picker.launch(arrayOf("*/*"))
+        },
         onDismissError = vm::dismissError,
         modifier = modifier,
+        commands = commands,
     )
 }
 
 /** Stateless Library: everything it shows comes from [state], so it previews and tests without a view model. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryContent(
+internal fun LibraryContent(
     state: LibraryUiState,
     api: ReiApi?,
     onText: (String) -> Unit,
@@ -132,12 +148,23 @@ fun LibraryContent(
     onUpload: () -> Unit,
     onDismissError: () -> Unit,
     modifier: Modifier = Modifier,
+    commands: LibraryCommands? = null,
 ) {
     val gridState = rememberLazyGridState()
     var sheet by remember { mutableStateOf(false) }
+    var actionSheet by rememberSaveable { mutableStateOf<String?>(null) }
+    var folderName by rememberSaveable { mutableStateOf("") }
     val scrolled by remember { derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0 } }
     val context = LocalContext.current
     val query = state.query
+    val folders = remember(state.folders) { state.folders.associateBy { it.id } }
+    val path = remember(folders, query.folderId) { folders.folderPath(query.folderId) }
+    val children = remember(state.folders, query.folderId) { state.folders.filter { it.parentId == query.folderId } }
+    val selectedIds = remember(state.selected) { state.selected.mapTo(HashSet()) { it.id } }
+    LaunchedEffect(query.folderId, state.listView) { gridState.scrollToItem(0) }
+    BackHandler(commands != null && (state.selecting || query.folderId != null)) {
+        if (state.selecting) commands?.finishSelection() else commands?.openFolder(path.lastOrNull()?.parentId)
+    }
     val filters = buildList {
         if (query.tab != LibraryTab.All) add(ActiveFilter(stringResource(query.tab.labelRes)) { onTab(LibraryTab.All) })
         FilterTypes.firstOrNull { it.first == query.type }?.let { add(ActiveFilter(stringResource(it.second)) { onType("") }) }
@@ -150,17 +177,37 @@ fun LibraryContent(
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             ReiTopBar("", scrolledTitle = stringResource(R.string.library_title), scrolled = scrolled)
+            if (state.selecting && commands != null) {
+                LibrarySelectionBar(state, commands.finishSelection) { action ->
+                    when (action) {
+                        LibraryAction.Move -> actionSheet = "move"
+                        LibraryAction.Delete -> actionSheet = "delete"
+                        else -> commands.applySelection(action, null)
+                    }
+                }
+            }
+            state.batchResult?.let { result ->
+                val failed = result.failed > 0
+                val summary = if (failed) stringResource(R.string.library_batch_partial, result.succeeded, result.failed)
+                else pluralStringResource(R.plurals.library_batch_updated, result.succeeded, result.succeeded)
+                StatusBanner(
+                    listOfNotNull(summary, result.firstError?.asString(context)).joinToString("\n"),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    kind = if (failed) StatusKind.Error else StatusKind.Info,
+                    actionLabel = stringResource(R.string.common_dismiss), onAction = { commands?.dismissBatchResult?.invoke() },
+                )
+            }
             PullToRefreshBox(isRefreshing = state.refreshing, onRefresh = onRefresh, modifier = Modifier.weight(1f)) {
-                MotionRegion(key = Triple(query.tab, query.type, query.origin), ready = state.loaded) {
+                MotionRegion(key = query, ready = state.loaded) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(156.dp),
+                        columns = if (state.listView) GridCells.Fixed(1) else GridCells.Adaptive(156.dp),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                        if (!state.selecting) item(key = "header", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 WorkspaceHeader(
                                     title = stringResource(R.string.library_title),
@@ -170,6 +217,20 @@ fun LibraryContent(
                                     onFilter = { sheet = true },
                                     filters = filters,
                                 )
+                                if (commands != null) {
+                                    LibraryBreadcrumbs(path, commands.openFolder)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        if (query.tab != LibraryTab.Trash) TextButton({
+                                            commands.clearFolderError()
+                                            folderName = ""
+                                            actionSheet = "create"
+                                        }) { Text(stringResource(R.string.library_folder_new)) }
+                                        TextButton({ commands.startSelection(null) }, enabled = state.files.isNotEmpty()) {
+                                            Text(stringResource(R.string.library_select_files))
+                                        }
+                                        TextButton({ actionSheet = "view" }) { Text(stringResource(R.string.library_view_options)) }
+                                    }
+                                }
                                 state.upload?.let { upload ->
                                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         StatusBanner(stringResource(R.string.library_uploading, upload.name, upload.index, upload.total))
@@ -186,15 +247,27 @@ fun LibraryContent(
                                 }
                             }
                         }
+                        if (!state.selecting && commands != null) {
+                            items(children, key = { "folder-${it.id}" }, span = { GridItemSpan(maxLineSpan) },
+                                contentType = { "folder" }) { folder ->
+                                SettingsRow(folder.name, icon = ReiIcons.Folder, onClick = { commands.openFolder(folder.id) })
+                            }
+                        }
                         if (!state.loaded) {
                             item(key = "loading", span = { GridItemSpan(maxLineSpan) }, contentType = "loading") {
                                 Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
                             }
-                        } else if (state.files.isEmpty()) {
+                        } else if (state.files.isEmpty() && (children.isEmpty() || query.filtered || query.tab != LibraryTab.All || state.loadFailed)) {
                             item(key = "empty", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") { LibraryEmpty(state, onResetFilters, onRetry, onUpload) }
                         }
                         items(state.files, key = { "file-${it.id}" }, contentType = { "file" }) { file ->
-                            FileCard(file, api, onOpen = { onOpen(file) }, modifier = Modifier.arrive(ReiEnter.Fade))
+                            val open: () -> Unit = {
+                                if (state.selecting) commands?.toggleSelection?.invoke(file) else onOpen(file)
+                            }
+                            FileCard(file, api, onOpen = open, modifier = Modifier.arrive(ReiEnter.Fade),
+                                listView = state.listView, selected = (file.id in selectedIds).takeIf { state.selecting },
+                                enabled = !state.batchRunning,
+                                onLongPress = if (!state.selecting && commands != null) ({ commands.startSelection(file) }) else null)
                         }
                         if (state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {
@@ -205,7 +278,7 @@ fun LibraryContent(
                 }
             }
         }
-        if (query.tab != LibraryTab.Trash) {
+        if (query.tab != LibraryTab.Trash && !state.selecting && state.upload == null) {
             ReiFab(stringResource(R.string.library_upload_btn), ReiIcons.Upload, onUpload, expanded = gridState.fabExpanded(), modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp))
         }
     }
@@ -218,6 +291,35 @@ fun LibraryContent(
             onSort = onSort,
             onReset = onResetFilters,
             onDismiss = { sheet = false },
+        )
+    }
+    if (commands != null) when (actionSheet) {
+        "view" -> LibraryViewOptions(state.listView, state.folder != null && query.tab != LibraryTab.Trash,
+            onView = { commands.setListView(it); actionSheet = null },
+            onRename = {
+                commands.clearFolderError()
+                folderName = state.folder?.name.orEmpty()
+                actionSheet = "rename"
+            }, onClose = { actionSheet = null })
+        "create", "rename" -> {
+            val rename = actionSheet == "rename"
+            LibraryFolderEditor(rename, folderName, { folderName = it }, state.savingFolder, state.folderError?.asString(context),
+                onSave = {
+                    if (!rename || state.folder != null) commands.saveFolder(folderName, state.folder.takeIf { rename }) { actionSheet = null }
+                },
+                onClose = { actionSheet = null })
+        }
+        "move" -> if (state.selected.isNotEmpty()) LibraryMovePicker(
+            state.folders, onMove = { actionSheet = null; commands.applySelection(LibraryAction.Move, it) },
+            onClose = { actionSheet = null },
+        )
+        "delete" -> if (state.selected.isNotEmpty()) ConfirmDialog(
+            title = pluralStringResource(R.plurals.library_delete_count, state.selected.size, state.selected.size),
+            text = stringResource(R.string.library_delete_explanation),
+            confirmLabel = stringResource(R.string.library_delete_files),
+            onConfirm = { actionSheet = null; commands.applySelection(LibraryAction.Delete, null) },
+            onDismiss = { actionSheet = null },
+            destructive = true,
         )
     }
 }
@@ -235,7 +337,8 @@ private fun LibraryEmpty(state: LibraryUiState, onReset: () -> Unit, onRetry: ()
         }
         query.tab == LibraryTab.Trash -> EmptyState(ReiIcons.Trash, stringResource(R.string.library_empty_trash_title), body = stringResource(R.string.library_empty_trash_body))
         query.tab == LibraryTab.Favorites -> EmptyState(ReiIcons.Star, stringResource(R.string.library_empty_favorites_title), body = stringResource(R.string.library_empty_favorites_body))
-        else -> EmptyState(ReiIcons.Library, stringResource(R.string.library_empty_default_title), body = stringResource(R.string.library_empty_default_body)) {
+        else -> EmptyState(ReiIcons.Library, stringResource(R.string.library_empty_default_title),
+            body = stringResource(if (state.folder != null) R.string.library_folder_empty else R.string.library_empty_default_body)) {
             OutlinedButton(onUpload) { Text(stringResource(R.string.library_upload_files)) }
         }
     }

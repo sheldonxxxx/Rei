@@ -100,6 +100,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
@@ -128,6 +129,13 @@ import org.commonmark.node.StrongEmphasis
 import org.commonmark.node.Text as MarkdownText
 import org.commonmark.node.ThematicBreak
 import java.time.LocalDate
+import java.net.URLDecoder
+import java.util.Locale
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
 
 private val citationDefinition = Regex("^ {0,3}\\[\\^([^]\\s]+)]\\s*:\\s*(.*)$")
 private val citationUse = Regex("\\[\\^([^]\\s]+)]")
@@ -214,7 +222,7 @@ internal fun parseReference(url: String): Reference? {
  * Text is not selectable here: a long press belongs to the message sheet, whose "Select text" opens the whole message.
  */
 @Composable
-fun ReiMarkdown(text: String, api: ReiApi?, modifier: Modifier = Modifier, caret: Boolean = false) {
+fun ReiMarkdown(text: String, api: ReiApi?, modifier: Modifier = Modifier, caret: Boolean = false, sectionAnchor: String? = null) {
     val context = LocalContext.current
     val opener = LocalWorkspaceOpener.current
     val document = remember(text) { markdownWithCitations(text) }
@@ -223,13 +231,38 @@ fun ReiMarkdown(text: String, api: ReiApi?, modifier: Modifier = Modifier, caret
     val citationNumbers = remember(document) { document.citations.keys.withIndex().associate { (i, label) -> label to i + 1 } }
     fun open(url: String) {
         when (val target = linkTarget(url)) {
-            is LinkTarget.Page -> opener?.openPage(target.id)
+            is LinkTarget.Page -> opener?.openPage(target.id, target.anchor)
             is LinkTarget.File -> opener?.openFile(target.id, target.versionId)
             is LinkTarget.External -> openExternalLink(context, target.url)
             LinkTarget.Ignored -> Unit
         }
     }
-    val env = MarkdownEnv(api, citationNumbers, ::open, { note = it }, if (caret) lastTextBlock(root) else null, streaming = caret)
+    val section = remember(root, sectionAnchor) {
+        sectionAnchor?.let { anchor ->
+            val headings = children(root).filterIsInstance<Heading>().toList()
+            headings.getOrNull(findKnowledgeHeading(headings.map(::inlinePlain), anchor))
+        }
+    }
+    val sectionModifier = if (section != null) {
+        val requester = remember { BringIntoViewRequester() }
+        val sectionTextSpace = with(LocalDensity.current) { 180.dp.toPx() }
+        var bounds by remember(section) { mutableStateOf<Rect?>(null) }
+        var visited by rememberSaveable(sectionAnchor) { mutableStateOf(false) }
+        val target = bounds
+        LaunchedEffect(target, section) {
+            if (target != null && !visited) {
+                requester.bringIntoView(target)
+                visited = true
+            }
+        }
+        Modifier.bringIntoViewRequester(requester).onGloballyPositioned {
+            bounds = Rect(0f, 0f, it.size.width.toFloat(), it.size.height + sectionTextSpace)
+        }
+    } else Modifier
+    val env = MarkdownEnv(
+        api, citationNumbers, ::open, { note = it }, if (caret) lastTextBlock(root) else null, streaming = caret,
+        section = section, sectionModifier = sectionModifier,
+    )
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MarkdownBlocks(root, env)
         val unused = document.citations.keys.filter { label -> !document.body.contains("[^$label]") }
@@ -266,18 +299,20 @@ private data class MarkdownEnv(
     val chips: Boolean = false,
     /** The first paragraph of a ticked task, drawn struck through and muted. */
     val struck: Node? = null,
+    val section: Node? = null,
+    val sectionModifier: Modifier = Modifier,
 )
 
 /** Where a tapped link goes: a Knowledge page or Library file in the app, an outside address in a Custom Tab, or nowhere. */
 internal sealed interface LinkTarget {
-    data class Page(val id: String) : LinkTarget
+    data class Page(val id: String, val anchor: String? = null) : LinkTarget
     data class File(val id: String, val versionId: String?) : LinkTarget
     data class External(val url: String) : LinkTarget
     data object Ignored : LinkTarget
 }
 
 internal fun linkTarget(url: String): LinkTarget = when (val reference = parseReference(url)) {
-    is Reference.Page -> LinkTarget.Page(reference.id)
+    is Reference.Page -> LinkTarget.Page(reference.id, reference.fragment.ifEmpty { null })
     is Reference.File -> LinkTarget.File(reference.id, reference.version.ifEmpty { null })
     null -> if (isExternalMarkdownLink(url)) LinkTarget.External(url) else LinkTarget.Ignored
 }
@@ -669,7 +704,8 @@ private fun InlineMarkdown(
     if (rendered.isNotEmpty()) Text(
         rendered,
         (if (align != null) Modifier.fillMaxWidth() else Modifier)
-            .then(if (heading in 1..6) Modifier.semantics { heading() } else Modifier),
+            .then(if (heading in 1..6) Modifier.semantics { heading() } else Modifier)
+            .then(if (env.section === parent) env.sectionModifier else Modifier),
         textAlign = align,
         fontWeight = if (bold) FontWeight.SemiBold else null,
         style = when {
@@ -756,6 +792,27 @@ suspend fun loadPicture(api: ReiApi, destination: String, maxDimension: Int): Im
     }
 }
 
+/** The shared bounded image decoder also handles the fixed tile host; it never attaches chat credentials. */
+internal suspend fun loadMapTile(client: OkHttpClient, zoom: Int, x: Int, y: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+    val request = Request.Builder().url("https://tile.openstreetmap.org/$zoom/$x/$y.png")
+        .header("User-Agent", "Rei-Android (dev.rei.android)").build()
+    try {
+        fetchBitmap(client, request, 256)
+    } catch (failure: CancellationException) {
+        throw failure
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private var mapTileHttp: OkHttpClient? = null
+
+@Synchronized
+internal fun mapTileClient(context: android.content.Context): OkHttpClient =
+    mapTileHttp ?: imageHttp.newBuilder()
+        .cache(Cache(java.io.File(context.cacheDir, "osm-tiles"), 12L * 1024 * 1024))
+        .build().also { mapTileHttp = it }
+
 /** Downloads [request] with [client] (capped at 8 MiB) and decodes it no larger than [maxDimension] pixels. Null when it cannot be shown. */
 private fun fetchBitmap(client: OkHttpClient, request: Request, maxDimension: Int): ImageBitmap? =
     client.newCall(request).execute().use { response ->
@@ -808,5 +865,22 @@ private fun inlinePlain(node: Node): String = children(node).joinToString("") {
         is MarkdownText -> it.literal
         is Code -> it.literal
         else -> inlinePlain(it)
+    }
+}
+
+internal fun findKnowledgeHeading(headings: List<String>, anchor: String): Int {
+    val decoded = runCatching { URLDecoder.decode(anchor.replace("+", "%2B"), "UTF-8") }.getOrDefault(anchor)
+        .removePrefix("#").lowercase(Locale.ROOT)
+    if (decoded.isEmpty()) return -1
+    val taken = HashSet<String>()
+    val suffixes = HashMap<String, Int>()
+    return headings.indexOfFirst { heading ->
+        val base = heading.trim().lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\p{Pc} -]"), "").replace(' ', '-')
+        var slug = base
+        var suffix = suffixes[base] ?: 0
+        while (!taken.add(slug)) slug = "$base-${++suffix}"
+        suffixes[base] = suffix
+        slug == decoded
     }
 }

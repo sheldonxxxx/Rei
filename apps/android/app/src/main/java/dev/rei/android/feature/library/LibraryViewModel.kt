@@ -12,13 +12,20 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.rei.android.R
 import dev.rei.android.data.LibraryFile
+import dev.rei.android.data.LibraryFolder
 import dev.rei.android.data.LibraryQuery
 import dev.rei.android.data.LibrarySort
 import dev.rei.android.data.LibraryTab
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.WorkspaceRepository
 import dev.rei.android.data.listLibrary
+import dev.rei.android.data.moveLibraryFile
+import dev.rei.android.data.purgeLibraryFile
+import dev.rei.android.data.saveLibraryFolder
+import dev.rei.android.data.setFileFavorite
+import dev.rei.android.data.setFileTrashed
 import dev.rei.android.data.uploadBody
 import dev.rei.android.di.AppContainer
 import dev.rei.android.di.AppDispatchers
@@ -30,7 +37,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -40,6 +46,10 @@ import kotlinx.coroutines.withContext
 
 /** An upload in flight: [index] of [total], the file's [name]. */
 data class UploadProgress(val index: Int, val total: Int, val name: String)
+
+enum class LibraryAction { Move, Favorite, Unfavorite, Trash, Restore, Delete }
+
+data class LibraryBatchResult(val succeeded: Int, val failed: Int, val firstError: UiText?)
 
 @Immutable
 data class LibraryUiState(
@@ -56,13 +66,25 @@ data class LibraryUiState(
     val error: UiText? = null,
     val upload: UploadProgress? = null,
     val uploadError: List<UiText> = emptyList(),
-)
+    val folders: List<LibraryFolder> = emptyList(),
+    val listView: Boolean = false,
+    val selecting: Boolean = false,
+    val selected: List<LibraryFile> = emptyList(),
+    val batchRunning: Boolean = false,
+    val batchResult: LibraryBatchResult? = null,
+    val savingFolder: Boolean = false,
+    val folderError: UiText? = null,
+) {
+    val folder get() = folders.firstOrNull { it.id == query.folderId }
+}
 
 private const val KeyText = "library_text"
 private const val KeyTab = "library_tab"
 private const val KeyType = "library_type"
 private const val KeyOrigin = "library_origin"
 private const val KeySort = "library_sort"
+private const val KeyFolder = "library_folder"
+private const val KeyListView = "library_list_view"
 
 /** Paging, search, filters, upload and refresh for the Library list. The opened file is the viewer's business. */
 @OptIn(FlowPreview::class)
@@ -79,9 +101,11 @@ class LibraryViewModel(
         origin = savedStateHandle.get<String>(KeyOrigin).orEmpty(),
         sort = savedStateHandle.get<String>(KeySort)?.let { name -> LibrarySort.entries.firstOrNull { it.name == name } } ?: LibrarySort.Recent,
         tab = savedStateHandle.get<String>(KeyTab)?.let { name -> LibraryTab.entries.firstOrNull { it.name == name } } ?: LibraryTab.All,
+        folderId = savedStateHandle[KeyFolder],
     )
 
-    private val mutable = MutableStateFlow(LibraryUiState(searchText = initialText, query = initialFacets))
+    private val mutable = MutableStateFlow(LibraryUiState(searchText = initialText, query = initialFacets,
+        listView = savedStateHandle[KeyListView] ?: false))
     val state: StateFlow<LibraryUiState> = mutable.asStateFlow()
     private val text = MutableStateFlow(initialText)
     private val facets = MutableStateFlow(initialFacets)
@@ -93,10 +117,18 @@ class LibraryViewModel(
         viewModelScope.launch {
             combine(session.api, text.debounce(250).distinctUntilChanged(), facets) { api, text, facets ->
                 api to facets.copy(text = text)
-            }.collectLatest { (api, query) ->
+            }.collect { (api, query) ->
+                load?.cancel()
+                more?.cancel()
+                val sourceChanged = this@LibraryViewModel.api != api
                 this@LibraryViewModel.api = api
-                mutable.update { it.copy(query = query) }
-                if (api != null) reload(api, query, refreshing = false)
+                mutable.update {
+                    if (sourceChanged || query != it.query) it.copy(query = query, files = emptyList(), loaded = false,
+                        nextCursor = null, loadingMore = false, selecting = false, selected = emptyList(),
+                        batchResult = null, folders = if (sourceChanged) emptyList() else it.folders)
+                    else it
+                }
+                if (api != null) load = viewModelScope.launch { reload(api, query, refreshing = false) }
             }
         }
         viewModelScope.launch { workspace.filesChanged.collect { refresh(quiet = true) } }
@@ -106,6 +138,18 @@ class LibraryViewModel(
         savedStateHandle[KeyText] = value
         mutable.update { it.copy(searchText = value) }
         text.value = value
+    }
+
+    fun openFolder(id: String?) {
+        if (state.value.batchRunning) return
+        savedStateHandle[KeyFolder] = id
+        setText("")
+        facets.update { it.copy(folderId = id) }
+    }
+
+    fun setListView(value: Boolean) {
+        savedStateHandle[KeyListView] = value
+        mutable.update { it.copy(listView = value) }
     }
 
     fun setTab(tab: LibraryTab) {
@@ -150,7 +194,8 @@ class LibraryViewModel(
         mutable.update { it.copy(refreshing = refreshing, loadingMore = false, error = null, loadFailed = false) }
         try {
             val page = api.listLibrary(query)
-            mutable.update { it.copy(files = page.files, nextCursor = page.nextCursor, loaded = true, refreshing = false) }
+            if (query.folderId != null && page.folders.none { it.id == query.folderId }) openFolder(null)
+            mutable.update { it.copy(files = page.files, folders = page.folders, nextCursor = page.nextCursor, loaded = true, refreshing = false) }
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -169,7 +214,7 @@ class LibraryViewModel(
         val api = api ?: return
         val current = mutable.value
         val cursor = current.nextCursor ?: return
-        if (current.loadingMore || current.refreshing || more?.isActive == true) return
+        if (!current.loaded || current.loadingMore || current.refreshing || more?.isActive == true || load?.isActive == true) return
         mutable.update { it.copy(loadingMore = true) }
         more = viewModelScope.launch {
             try {
@@ -191,10 +236,96 @@ class LibraryViewModel(
 
     fun dismissError() = mutable.update { it.copy(error = null, uploadError = emptyList()) }
 
-    /** Uploads the picked documents one after another; each failure is reported and the rest still go. */
-    fun upload(resolver: ContentResolver, uris: List<Uri>, defaultFilename: String = "attachment") {
+    fun startSelection(file: LibraryFile? = null) {
+        mutable.update { it.copy(selecting = true, selected = file?.let(::listOf).orEmpty(), batchResult = null) }
+    }
+
+    fun toggleSelection(file: LibraryFile) {
+        mutable.update {
+            if (it.batchRunning) it
+            else it.copy(
+                selected = if (it.selected.any { selected -> selected.id == file.id })
+                    it.selected.filterNot { selected -> selected.id == file.id } else it.selected + file,
+                batchResult = null,
+            )
+        }
+    }
+
+    fun finishSelection() {
+        if (!state.value.batchRunning) mutable.update {
+            it.copy(selecting = false, selected = emptyList(), batchResult = null)
+        }
+    }
+
+    fun dismissBatchResult() = mutable.update { it.copy(batchResult = null) }
+
+    fun applySelection(action: LibraryAction, destination: String? = null) {
         val api = api ?: return
-        if (uris.isEmpty()) return
+        val current = state.value
+        if (current.batchRunning || current.selected.isEmpty()) return
+        val inTrash = action == LibraryAction.Delete || action == LibraryAction.Restore
+        if (current.selected.any { it.trashed != inTrash }) return
+        mutable.update { it.copy(batchRunning = true, batchResult = null) }
+        viewModelScope.launch {
+            val failures = mutableListOf<LibraryFile>()
+            var firstError: UiText? = null
+            for (file in current.selected) {
+                try {
+                    when (action) {
+                        LibraryAction.Move -> api.moveLibraryFile(file.id, destination)
+                        LibraryAction.Favorite, LibraryAction.Unfavorite -> api.setFileFavorite(file.id, action == LibraryAction.Favorite)
+                        LibraryAction.Trash, LibraryAction.Restore -> api.setFileTrashed(file.id, action == LibraryAction.Trash)
+                        LibraryAction.Delete -> api.purgeLibraryFile(file.id)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // A lost successful purge response may be followed by a 404 when the user retries.
+                    if (action == LibraryAction.Delete && failure is ReiApiException && failure.status == 404) continue
+                    failures += file
+                    if (firstError == null) firstError = UiText.Resource(
+                        R.string.library_batch_item_failed, file.name, failure.asUiText(UiText.Resource(R.string.library_batch_failed)),
+                    )
+                }
+            }
+            mutable.update {
+                it.copy(batchRunning = false, selected = failures, selecting = failures.isNotEmpty(),
+                    batchResult = LibraryBatchResult(current.selected.size - failures.size, failures.size, firstError))
+            }
+            workspace.notifyFilesChanged()
+        }
+    }
+
+    fun clearFolderError() = mutable.update { it.copy(folderError = null) }
+
+    fun saveFolder(name: String, rename: LibraryFolder?, onSaved: () -> Unit) {
+        val api = api ?: return
+        val current = state.value
+        if (current.savingFolder || name.isBlank()) return
+        val parent = if (rename == null) current.query.folderId else rename.parentId
+        mutable.update { it.copy(savingFolder = true, folderError = null) }
+        viewModelScope.launch {
+            try {
+                val folder = api.saveLibraryFolder(name.trim(), parent, rename?.id)
+                mutable.update { it.copy(folders = it.folders.filterNot { previous -> previous.id == folder.id } + folder) }
+                onSaved()
+                if (rename == null) openFolder(folder.id) else refresh(quiet = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                mutable.update { it.copy(folderError = failure.asUiText(UiText.Resource(R.string.library_folder_failed))) }
+            } finally {
+                mutable.update { it.copy(savingFolder = false) }
+            }
+        }
+    }
+
+    /** Uploads the picked documents one after another; each failure is reported and the rest still go. */
+    fun upload(resolver: ContentResolver, uris: List<Uri>, defaultFilename: String, folderId: String?) {
+        val api = api ?: return
+        if (uris.isEmpty() || state.value.upload != null) return
+        val folder = folderId?.let { mapOf("folder" to it) }.orEmpty()
+        mutable.update { it.copy(upload = UploadProgress(1, uris.size, defaultFilename), uploadError = emptyList()) }
         viewModelScope.launch {
             val problems = mutableListOf<UiText>()
             uris.forEachIndexed { index, uri ->
@@ -202,7 +333,7 @@ class LibraryViewModel(
                     val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri, defaultFilename) }
                     mutable.update { it.copy(upload = UploadProgress(index + 1, uris.size, name), uploadError = emptyList()) }
                     try {
-                        api.uploadFile(listOf("api", "files"), name, body)
+                        api.uploadFile(listOf("api", "files"), name, body, query = folder)
                     } catch (failure: CancellationException) {
                         throw failure
                     } catch (failure: Exception) {
@@ -219,7 +350,7 @@ class LibraryViewModel(
                 }
             }
             mutable.update { it.copy(upload = null, uploadError = problems) }
-            refresh(quiet = true)
+            workspace.notifyFilesChanged()
         }
     }
 

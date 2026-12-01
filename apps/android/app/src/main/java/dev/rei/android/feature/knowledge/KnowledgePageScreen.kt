@@ -1,6 +1,8 @@
 package dev.rei.android.feature.knowledge
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,9 +50,12 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.rei.android.R
 import dev.rei.android.data.KnowledgePageData
+import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ReiApi
 import dev.rei.android.di.AppContainer
 import dev.rei.android.shell.ReiTopBar
@@ -58,6 +63,8 @@ import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiTextField
+import dev.rei.android.ui.components.LocalWorkspaceOpener
+import dev.rei.android.ui.components.SettingsSwitchRow
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.components.markdown.ReiMarkdown
@@ -67,7 +74,7 @@ import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.tabular
 
 /**
- * One Knowledge page: the read view first, an editor behind the Edit icon. [target] is a page id or [NewPageTarget];
+ * One Knowledge page: the read view first, an editor behind Edit. [target] is a page id or [NewPageTarget];
  * [onOpenPage] follows a breadcrumb or sub-page link; [onClose] leaves the screen.
  */
 @Composable
@@ -81,11 +88,23 @@ fun KnowledgePageScreen(
     onDirtyChanged: (Boolean) -> Unit = {},
     showBack: Boolean = true,
     viewModelKey: String = target,
+    anchor: String? = null,
+    parentId: String? = null,
+    agents: List<ChatAgent> = emptyList(),
+    activeAgentId: String? = null,
+    onOpenAskedChat: ((String) -> Unit)? = null,
 ) {
-    val vm: KnowledgePageViewModel = viewModel(key = viewModelKey, factory = KnowledgePageViewModel.factory(target, container))
+    val vm: KnowledgePageViewModel = viewModel(key = viewModelKey, factory = KnowledgePageViewModel.factory(target, container, parentId))
     val state by vm.state.collectAsStateWithLifecycle()
+    val opener = LocalWorkspaceOpener.current
+    val resolver = LocalContext.current.contentResolver
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        vm.saveDownload(resolver, uri)
+    }
+    val download = rememberKnowledgeWrite()
     var discard by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var action by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(vm) {
         vm.events.collect { event ->
@@ -96,9 +115,11 @@ fun KnowledgePageScreen(
     }
     LaunchedEffect(state.dirty) { onDirtyChanged(state.dirty) }
     DisposableEffect(Unit) { onDispose { onDirtyChanged(false) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshRead() }
 
     fun back() {
         when {
+            state.saving || state.convertingSource -> Unit
             state.editing && state.dirty -> discard = true
             state.editing && !state.isNew -> vm.cancelEdit()
             else -> onClose()
@@ -125,10 +146,44 @@ fun KnowledgePageScreen(
         onRetry = vm::retry,
         onOpenPage = onOpenPage,
         onFavorite = vm::togglePinned,
-        onTrash = vm::trash,
+        onTrash = { action = "trash" },
         onRestore = vm::restore,
         modifier = modifier,
+        anchor = anchor,
+        onLocked = vm::setLocked,
+        onSubpage = { state.pageId?.let { opener?.newPage(it) } },
+        onMove = { action = "move" },
+        onHistory = { action = "history" },
+        onDownload = { state.pageId?.let { id -> download.run { picker.launch(vm.prepareDownload(id)) } } },
+        onEditSource = vm::editSource,
+        onEditForm = vm::editForm,
+        onSource = vm::setSource,
+        onPreview = { action = "preview" },
+        downloadError = download.error?.asString(),
+        downloading = download.busy,
+        isSubpage = parentId != null,
+        onAsk = onOpenAskedChat?.let { { action = "ask" } },
     )
+    val page = state.page
+    when (action) {
+        "ask" -> if (page != null && onOpenAskedChat != null) AskKnowledgeSheet(
+            api, page, agents, activeAgentId, vm,
+            onOpened = { id -> action = null; onOpenAskedChat(id) }, onClose = { action = null },
+        )
+        "move" -> if (page != null) MoveKnowledgePage(api, page, { vm.movePage(page.id, it) }, { action = null })
+        "history" -> if (page != null) KnowledgeHistory(
+            api, page, { revision, base -> vm.restoreRevision(page.id, revision, base) }, { action = null },
+        )
+        "preview" -> PreviewKnowledgeDraft(api, state.draft, state.source) { action = null }
+        "trash" -> if (page != null) ConfirmDialog(
+            title = stringResource(R.string.knowledge_page_move_to_trash),
+            text = stringResource(R.string.knowledge_trash_page_scope, page.title),
+            confirmLabel = stringResource(R.string.knowledge_page_move_to_trash),
+            onConfirm = { action = null; vm.trash() },
+            onDismiss = { action = null },
+            destructive = true,
+        )
+    }
     if (discard) {
         ConfirmDialog(
             title = stringResource(R.string.knowledge_page_discard_title),
@@ -164,12 +219,30 @@ fun KnowledgePageContent(
     onTrash: () -> Unit,
     onRestore: () -> Unit,
     modifier: Modifier = Modifier,
+    anchor: String? = null,
+    onLocked: ((Boolean) -> Unit)? = null,
+    onSubpage: (() -> Unit)? = null,
+    onMove: (() -> Unit)? = null,
+    onHistory: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onEditSource: (() -> Unit)? = null,
+    onEditForm: (() -> Unit)? = null,
+    onSource: (String) -> Unit = {},
+    onPreview: (() -> Unit)? = null,
+    downloadError: String? = null,
+    downloading: Boolean = false,
+    isSubpage: Boolean = false,
+    onAsk: (() -> Unit)? = null,
 ) {
     val page = state.page
     Column(modifier.fillMaxSize()) {
         if (state.editing) {
             ReiTopBar(
-                title = stringResource(if (state.isNew) R.string.knowledge_new_page else R.string.knowledge_page_edit_title),
+                title = stringResource(when {
+                    !state.isNew -> R.string.knowledge_page_edit_title
+                    isSubpage -> R.string.knowledge_add_subpage
+                    else -> R.string.knowledge_new_page
+                }),
                 onBack = onBack,
                 actions = {
                     Button(onSave, enabled = state.canSave, modifier = Modifier.padding(end = 8.dp)) {
@@ -182,18 +255,38 @@ fun KnowledgePageContent(
                 title = "",
                 onBack = onBack,
                 actions = {
-                    ReiIconButton(ReiIcons.Edit, stringResource(R.string.knowledge_page_edit), onEdit, enabled = page != null && !page.locked && !page.trashed)
+                    TextButton(onEdit, enabled = page != null && !page.trashed && !state.updatingPage) {
+                        Text(stringResource(R.string.knowledge_page_edit))
+                    }
                     ReiIconButton(ReiIcons.MoreVertical, stringResource(R.string.knowledge_page_more_options), { onMenu(true) }, enabled = page != null)
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
                         if (page != null) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(if (page.pinned) R.string.knowledge_page_favorite_remove else R.string.knowledge_page_favorite_add)) },
-                                leadingIcon = { Icon(ReiIcons.Star, null) },
-                                onClick = { onMenu(false); onFavorite() },
+                            if (!page.trashed && onSubpage != null) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.knowledge_add_subpage)) }, leadingIcon = { Icon(ReiIcons.Plus, null) },
+                                onClick = { onMenu(false); onSubpage() },
                             )
+                            if (!page.trashed && !page.inbox && onMove != null) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.knowledge_move_to)) }, leadingIcon = { Icon(ReiIcons.Folder, null) },
+                                onClick = { onMenu(false); onMove() },
+                            )
+                            if (onHistory != null) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.knowledge_history)) }, leadingIcon = { Icon(ReiIcons.History, null) },
+                                onClick = { onMenu(false); onHistory() },
+                            )
+                            if (onDownload != null) DropdownMenuItem(
+                                text = { Text(stringResource(R.string.knowledge_download_markdown)) }, leadingIcon = { Icon(ReiIcons.Download, null) },
+                                enabled = !downloading, onClick = { onMenu(false); onDownload() },
+                            )
+                            if (!page.trashed) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(if (page.pinned) R.string.knowledge_page_favorite_remove else R.string.knowledge_page_favorite_add)) },
+                                    leadingIcon = { Icon(ReiIcons.Star, null) },
+                                    onClick = { onMenu(false); onFavorite() },
+                                )
+                            }
                             if (page.trashed) {
                                 DropdownMenuItem(text = { Text(stringResource(R.string.knowledge_restore)) }, leadingIcon = { Icon(ReiIcons.Undo, null) }, onClick = { onMenu(false); onRestore() })
-                            } else {
+                            } else if (!page.inbox) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.knowledge_page_move_to_trash), color = MaterialTheme.colorScheme.error) },
                                     leadingIcon = { Icon(ReiIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
@@ -205,19 +298,31 @@ fun KnowledgePageContent(
                 },
             )
         }
+        if (downloading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (downloadError != null) StatusBanner(
+            downloadError, Modifier.padding(horizontal = 16.dp), kind = StatusKind.Error,
+            actionLabel = onDownload?.let { stringResource(R.string.common_try_again) }, onAction = onDownload,
+        )
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
             state.error != null -> EmptyState(ReiIcons.Alert, stringResource(R.string.knowledge_page_open_failed_title), body = state.error.asString()) {
                 OutlinedButton(onRetry) { Text(stringResource(R.string.common_try_again)) }
             }
-            state.editing -> PageEditor(state, onTitle, onDescription, onBody, onTagEntry, onCommitTag, onRemoveTag, onReload)
-            page != null -> PageReader(page, api, onOpenPage, onRestore)
+            state.editing -> PageEditor(
+                state, onTitle, onDescription, onBody, onTagEntry, onCommitTag, onRemoveTag, onReload,
+                onEditSource, onEditForm, onSource, onPreview,
+            )
+            page != null -> PageReader(page, api, onOpenPage, onRestore, anchor, onLocked, state.updatingPage, onAsk)
         }
     }
 }
 
 @Composable
-private fun PageReader(page: KnowledgePageData, api: ReiApi?, onOpenPage: (String) -> Unit, onRestore: () -> Unit) {
+private fun PageReader(
+    page: KnowledgePageData, api: ReiApi?, onOpenPage: (String) -> Unit, onRestore: () -> Unit,
+    anchor: String?, onLocked: ((Boolean) -> Unit)?, updating: Boolean,
+    onAsk: (() -> Unit)?,
+) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val updated = remember(page.updatedAt) { relative(context, page.updatedAt) }
@@ -227,7 +332,6 @@ private fun PageReader(page: KnowledgePageData, api: ReiApi?, onOpenPage: (Strin
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
         if (page.trashed) StatusBanner(stringResource(R.string.knowledge_page_in_trash), actionLabel = stringResource(R.string.knowledge_restore), onAction = onRestore)
-        if (page.locked) StatusBanner(stringResource(R.string.knowledge_page_locked_banner))
         if (page.ancestors.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 page.ancestors.forEachIndexed { index, ancestor ->
@@ -246,6 +350,9 @@ private fun PageReader(page: KnowledgePageData, api: ReiApi?, onOpenPage: (Strin
             }
         }
         Text(page.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
+        if (onAsk != null && !page.trashed) OutlinedButton(onAsk) {
+            Text(stringResource(R.string.knowledge_ask))
+        }
         if (page.description.isNotBlank()) Text(page.description, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
         if (page.tags.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -265,9 +372,16 @@ private fun PageReader(page: KnowledgePageData, api: ReiApi?, onOpenPage: (Strin
             style = MaterialTheme.typography.labelSmall.tabular(),
             color = colors.onSurfaceVariant,
         )
+        if (!page.trashed && onLocked != null) SettingsSwitchRow(
+            title = stringResource(R.string.knowledge_lock_for_agents),
+            checked = page.locked,
+            onCheckedChange = onLocked,
+            summary = stringResource(R.string.knowledge_lock_explanation),
+            enabled = !updating,
+        )
         HorizontalDivider(color = colors.outlineVariant)
         if (page.body.isBlank()) Text(stringResource(R.string.knowledge_page_empty_body), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-        else if (api != null) ReiMarkdown(page.body, api)
+        else if (api != null) ReiMarkdown(page.body, api, sectionAnchor = anchor)
         if (page.children.isNotEmpty()) {
             HorizontalDivider(color = colors.outlineVariant)
             Text(stringResource(R.string.knowledge_page_subpages), style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
@@ -297,11 +411,17 @@ private fun PageEditor(
     onCommitTag: () -> Unit,
     onRemoveTag: (String) -> Unit,
     onReload: () -> Unit,
+    onEditSource: (() -> Unit)?,
+    onEditForm: (() -> Unit)?,
+    onSource: (String) -> Unit,
+    onPreview: (() -> Unit)?,
 ) {
     val draft = state.draft
+    val scroll = rememberScrollState()
+    LaunchedEffect(state.saveError) { if (state.saveError != null) scroll.scrollTo(0) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.widthIn(max = 760.dp).fillMaxSize().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
         state.saveError?.asString()?.let { message ->
@@ -316,10 +436,31 @@ private fun PageEditor(
                 StatusBanner(message, kind = StatusKind.Error)
             }
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.source == null && onEditSource != null) TextButton(onEditSource, enabled = !state.saving) {
+                Text(stringResource(R.string.knowledge_edit_source))
+            }
+            if (state.source != null && onEditForm != null) TextButton(onEditForm, enabled = !state.saving && !state.convertingSource) {
+                Text(stringResource(R.string.knowledge_edit_form))
+            }
+            if (onPreview != null) TextButton(onPreview, enabled = !state.saving && !state.convertingSource) {
+                Text(stringResource(R.string.knowledge_preview))
+            }
+        }
+        val source = state.source
+        if (source != null) {
+            ReiTextField(
+                source, onSource, stringResource(R.string.knowledge_markdown_source),
+                singleLine = false, minLines = 12, enabled = !state.saving && !state.convertingSource,
+                supportingText = stringResource(R.string.knowledge_markdown_source_help),
+            )
+            return@Column
+        }
         ReiTextField(
             draft.title,
             onTitle,
             stringResource(R.string.knowledge_page_field_title),
+            enabled = !state.saving,
             error = if (draft.title.isBlank() && state.dirty) stringResource(R.string.knowledge_page_title_required) else null,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
         )
@@ -327,6 +468,7 @@ private fun PageEditor(
             draft.description,
             onDescription,
             stringResource(R.string.knowledge_page_field_description),
+            enabled = !state.saving,
             singleLine = false,
             minLines = 2,
             maxLines = 4,
@@ -337,6 +479,7 @@ private fun PageEditor(
             draft.body,
             onBody,
             stringResource(R.string.knowledge_page_field_body),
+            enabled = !state.saving,
             singleLine = false,
             minLines = 10,
             supportingText = stringResource(R.string.knowledge_page_body_hint),

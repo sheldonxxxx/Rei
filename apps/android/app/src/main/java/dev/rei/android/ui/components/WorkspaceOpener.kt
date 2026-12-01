@@ -11,10 +11,10 @@ interface WorkspaceOpener {
     /** Opens the file viewer. [versionId] pins a version (a chat attachment); null opens the current one. */
     fun openFile(fileId: String, versionId: String? = null)
 
-    fun openPage(pageId: String)
+    fun openPage(pageId: String, anchor: String? = null)
 
     /** Opens an empty page editor (the Knowledge list's "New page"). */
-    fun newPage() {}
+    fun newPage(parentId: String? = null) {}
 }
 
 val LocalWorkspaceOpener = staticCompositionLocalOf<WorkspaceOpener?> { null }
