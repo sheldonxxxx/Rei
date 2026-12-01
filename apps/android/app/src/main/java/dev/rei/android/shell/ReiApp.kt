@@ -96,6 +96,7 @@ internal fun ReiApp(
     val current = Destination.fromNavDestination(entry?.destination)
     val width = currentWindowAdaptiveInfo().windowSizeClass
     val mode = when {
+        entry?.destination?.hasRoute<BrowserRoute>() == true -> DrawerMode.Hidden
         width.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND) -> DrawerMode.Permanent
         width.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND) -> DrawerMode.Dismissible
         else -> DrawerMode.Modal
@@ -122,20 +123,18 @@ internal fun ReiApp(
                 nav.navigate(FileViewerRoute(fileId, versionId))
             }
 
-            override fun openPage(pageId: String) {
+            override fun openPage(pageId: String, anchor: String?) {
                 val top = nav.currentBackStackEntry
-                if (top?.destination?.hasRoute<KnowledgePageRoute>() == true &&
-                    top.toRoute<KnowledgePageRoute>().target == pageId
-                ) return
-                nav.navigate(KnowledgePageRoute(pageId))
+                val route = KnowledgePageRoute(pageId, anchor)
+                if (top?.destination?.hasRoute<KnowledgePageRoute>() == true && top.toRoute<KnowledgePageRoute>() == route) return
+                nav.navigate(route)
             }
 
-            override fun newPage() {
+            override fun newPage(parentId: String?) {
                 val top = nav.currentBackStackEntry
-                if (top?.destination?.hasRoute<KnowledgePageRoute>() == true &&
-                    top.toRoute<KnowledgePageRoute>().target == NewPageTarget
-                ) return
-                nav.navigate(KnowledgePageRoute(NewPageTarget))
+                val route = KnowledgePageRoute(NewPageTarget, parentId = parentId)
+                if (top?.destination?.hasRoute<KnowledgePageRoute>() == true && top.toRoute<KnowledgePageRoute>() == route) return
+                nav.navigate(route)
             }
         }
     }
@@ -284,6 +283,7 @@ internal fun ReiApp(
         LocalSnackbarClearance provides { snackbarBottomClearance = it },
     ) {
         when (mode) {
+            DrawerMode.Hidden -> body(env, mode)
             DrawerMode.Modal -> ModalNavigationDrawer(
                 drawerContent = {
                     ModalDrawerSheet(

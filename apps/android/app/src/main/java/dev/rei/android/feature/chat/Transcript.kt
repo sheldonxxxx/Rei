@@ -5,6 +5,8 @@ import dev.rei.android.data.Message
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.RunFailure
 import dev.rei.android.data.RunTrace
+import dev.rei.android.data.TriggerMessage
+import dev.rei.android.data.WorkerReport
 import dev.rei.android.ui.UiText
 
 /** One thing in the transcript, in reading order. [key] is stable across updates so the list never jumps. */
@@ -30,6 +32,14 @@ sealed interface TranscriptItem {
 
     data class Takeover(val message: Message) : TranscriptItem {
         override val key get() = message.id
+    }
+
+    data class Trigger(val id: String, val trigger: TriggerMessage, val startsReply: Boolean) : TranscriptItem {
+        override val key get() = id
+    }
+
+    data class Report(val id: String, val report: WorkerReport) : TranscriptItem {
+        override val key get() = id
     }
 
     data class Notice(val id: String, val text: UiText) : TranscriptItem {
@@ -67,6 +77,7 @@ fun buildTranscript(
     pending: PendingSend?,
     busy: Boolean,
     failure: RunFailure? = null,
+    showDetails: Boolean = false,
 ): List<TranscriptItem> {
     val ordered = liftApprovals(messages)
     val runsByTrigger = runs.filter { it.triggerMessageId != null && it.steps.isNotEmpty() }.groupBy { it.triggerMessageId }
@@ -81,6 +92,18 @@ fun buildTranscript(
             message.role == "user" -> {
                 lastUser = message
                 items += TranscriptItem.User(message)
+                runsByTrigger[message.id]?.forEach { items += TranscriptItem.Activity(it) }
+            }
+            message.role == "trigger" -> {
+                val startsReply = message.runId != null
+                if (message.trigger != null && (!startsReply || showDetails)) {
+                    items += TranscriptItem.Trigger(message.id, message.trigger, startsReply)
+                }
+                runsByTrigger[message.id]?.forEach { items += TranscriptItem.Activity(it) }
+            }
+            message.role == "report" -> {
+                if (message.runId != null) lastUser = null
+                message.report?.let { items += TranscriptItem.Report(message.id, it) }
                 runsByTrigger[message.id]?.forEach { items += TranscriptItem.Activity(it) }
             }
             message.role == "assistant" -> if (message.isWorthShowing()) {
@@ -104,7 +127,7 @@ fun buildTranscript(
     val awaitingApproval = ordered.any { it.approval?.status == "pending" }
     // Not while an approval waits: nothing is "thinking" then, the run is waiting for you.
     if (busy && pending == null && !awaitingApproval && items.lastOrNull().let {
-            it is TranscriptItem.User || it == null || it is TranscriptItem.Approval
+            it is TranscriptItem.User || it is TranscriptItem.Report || it == null || it is TranscriptItem.Approval
         }
     ) items += TranscriptItem.Thinking
     if (failure != null) {

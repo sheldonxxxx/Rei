@@ -63,7 +63,8 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
                         it.hasRoute<SettingsConnectorDetailRoute>() ||
                         it.hasRoute<SettingsMemoryHistoryRoute>() ||
                         it.hasRoute<SettingsSkillDetailRoute>() ||
-                        it.hasRoute<SettingsTriggerDetailRoute>()
+                        it.hasRoute<SettingsTriggerDetailRoute>() || it.hasRoute<SettingsTriggerEditorRoute>() ||
+                        it.hasRoute<AgentTriggersRoute>()
                 } -> Settings
                 else -> Chat
             }
@@ -74,9 +75,12 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
 // ---- Type-safe NavHost routes ----------------------------------------------------------------------------------------
 
 @Serializable data object ChatRoute
+@Serializable data class LinkedChatRoute(val sessionId: String)
+@Serializable data class AgentSettingsRoute(val agentId: String)
+@Serializable data class AgentTriggersRoute(val agentId: String, val agentName: String)
 @Serializable data object LibraryRoute
 @Serializable data object KnowledgeRoute
-@Serializable data class KnowledgePageRoute(val target: String)
+@Serializable data class KnowledgePageRoute(val target: String, val anchor: String? = null, val parentId: String? = null)
 @Serializable data class FileViewerRoute(val fileId: String, val versionId: String? = null)
 @Serializable data class BrowserRoute(val sessionId: String)
 @Serializable data object ActivityRoute
@@ -93,9 +97,10 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
 @Serializable data class SettingsMemoryHistoryRoute(val lineId: String)
 @Serializable data class SettingsSkillDetailRoute(val skillId: String)
 @Serializable data class SettingsTriggerDetailRoute(val triggerId: String)
+@Serializable data class SettingsTriggerEditorRoute(val triggerId: String? = null, val agentId: String? = null)
 
-/** Phone: modal drawer. Medium: dismissible. Expanded: permanent at 272dp. */
-enum class DrawerMode { Modal, Dismissible, Permanent }
+/** Phone: modal drawer. Medium: dismissible. Expanded: permanent at 272dp. Browser: hidden. */
+enum class DrawerMode { Modal, Dismissible, Permanent, Hidden }
 
 /**
  * The shell as destinations see it (`LocalShell.current`): which destination is showing, how the drawer behaves, and the
@@ -136,8 +141,7 @@ class ShellController(
         this.onNewChat = onNewChat
     }
 
-    /** A permanent drawer needs no menu button. */
-    val showsMenuButton: Boolean get() = drawerMode != DrawerMode.Permanent
+    val showsMenuButton: Boolean get() = drawerMode == DrawerMode.Modal || drawerMode == DrawerMode.Dismissible
 
     fun openDrawer() = onOpenDrawer()
 

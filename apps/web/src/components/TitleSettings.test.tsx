@@ -34,6 +34,18 @@ describe("TitleSettings", () => {
     expect(select().value).toBe("");
   });
 
+  it("shows a connection-scoped default by its provider name", async () => {
+    const model = "671dbe61-644/deepseek-v4.1-flash";
+    setup(settings({ default: model }), {
+      getModels: vi.fn().mockResolvedValue({
+        default: model,
+        models: [model],
+        labels: { [model]: "opencode/deepseek-v4.1-flash" },
+      }),
+    });
+    expect(await screen.findByRole("option", { name: "Default (opencode/deepseek-v4.1-flash)" })).toBeTruthy();
+  });
+
   it("picking a model saves it; Default goes back to null; Off turns titles off", async () => {
     const api = setup();
     await screen.findByRole("option", { name: "gpt-5.6-sol" });

@@ -3,6 +3,7 @@ package dev.rei.android.feature.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,6 +83,11 @@ import dev.rei.android.ui.components.EmptyState
 import dev.rei.android.ui.components.LocalNotices
 import dev.rei.android.ui.components.LocalSnackbarClearance
 import dev.rei.android.ui.components.LocalWorkspaceOpener
+import dev.rei.android.ui.components.WorkspaceOpener
+import dev.rei.android.ui.components.ReiSheet
+import dev.rei.android.feature.knowledge.KnowledgePreview
+import dev.rei.android.feature.settings.rememberResource
+import androidx.compose.foundation.layout.BoxWithConstraints
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.components.ReiScreenPreviewSurface
@@ -90,6 +96,7 @@ import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.components.copyToClipboard
 import dev.rei.android.ui.components.ApprovalCard
+import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
 import dev.rei.android.ui.components.chat.AssistantBubble
 import dev.rei.android.ui.components.chat.AttachmentSheet
 import dev.rei.android.ui.components.chat.Composer
@@ -109,9 +116,11 @@ import dev.rei.android.ui.components.chat.ReplyActions
 import dev.rei.android.ui.components.chat.SelectTextSheet
 import dev.rei.android.ui.components.chat.SkillSheet
 import dev.rei.android.ui.components.chat.TakeoverCard
+import dev.rei.android.ui.components.chat.TriggerCard
 import dev.rei.android.ui.components.chat.ThinkingLine
 import dev.rei.android.ui.components.chat.ToolActivityRow
 import dev.rei.android.ui.components.chat.UserBubble
+import dev.rei.android.ui.components.chat.WorkerReportCard
 import dev.rei.android.ui.components.chat.effortLabel
 import dev.rei.android.ui.components.markdown.LocalPictureOpener
 import dev.rei.android.ui.components.markdown.PictureSource
@@ -138,14 +147,20 @@ fun ChatScreen(
     chat: ChatViewModel,
     active: Boolean,
     onOpenBrowser: () -> Unit,
+    onOpenTrigger: (String) -> Unit,
+    onOpenRun: (String) -> Unit,
+    onOpenAgentSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
 ) {
     if (sessionId == null) {
         val shell = LocalShell.current
         ChatEmptyContent(historyLoaded = historyLoaded, onNewChat = shell::newChat, modifier = modifier)
         return
     }
-    key(sessionId) { Conversation(api, sessionId, chat, active, onOpenBrowser, modifier.fillMaxSize()) }
+    key(sessionId) {
+        Conversation(api, sessionId, chat, active, onOpenBrowser, onOpenTrigger, onOpenRun, onOpenAgentSettings, onBack, modifier.fillMaxSize())
+    }
 }
 
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
@@ -156,9 +171,14 @@ private fun Conversation(
     chat: ChatViewModel,
     active: Boolean,
     onOpenBrowser: () -> Unit,
+    onOpenTrigger: (String) -> Unit,
+    onOpenRun: (String) -> Unit,
+    onOpenAgentSettings: (String) -> Unit,
+    onBack: (() -> Unit)?,
     modifier: Modifier,
 ) {
     val state by chat.state.collectAsStateWithLifecycle()
+    val homeClear by chat.clearHomePrompt.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val shell = LocalShell.current
     val opener = LocalWorkspaceOpener.current
@@ -173,9 +193,23 @@ private fun Conversation(
 
     LaunchedEffect(active) { chat.setVisible(active) }
     DisposableEffect(Unit) { onDispose { chat.setVisible(false) } }
+    homeClear?.takeIf { it.home.id == sessionId && active }?.let {
+        ClearHomeDialog(it, chat::retryHomeClearScope, chat::confirmClearHome, chat::dismissClearHome)
+    }
 
-    val items = remember(state.messages, state.runs, state.pending, state.busy, state.detail?.failure) {
-        buildTranscript(state.messages, state.runs, state.pending, state.busy, state.detail?.failure)
+    if (state.unavailable) {
+        Column(modifier) {
+            ReiTopBar(title = stringResource(R.string.chat_title), onBack = onBack)
+            EmptyState(ReiIcons.Alert, stringResource(R.string.chat_err_gone))
+        }
+        return
+    }
+
+    val items = remember(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails) {
+        buildTranscript(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails)
+    }
+    val submittedSurfaces = remember(state.messages) {
+        state.messages.filter { it.role == "user" }.mapNotNull { it.surfaceAction }.toSet()
     }
     val outcomes = remember(state.messages) { state.messages.mapNotNull { it.approval }.associate { it.id to it.status } }
 
@@ -184,8 +218,13 @@ private fun Conversation(
     var selecting by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Message?>(null) }
     var inspect by remember { mutableStateOf<InspectTarget?>(null) }
+    var previewPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewAnchor by rememberSaveable { mutableStateOf<String?>(null) }
     var image by remember { mutableStateOf<PictureSource?>(null) }
     var attach by remember { mutableStateOf(false) }
+    var addContext by rememberSaveable { mutableStateOf(false) }
+    var mentionQueryOpen by remember { mutableStateOf(false) }
+    var showUsage by rememberSaveable { mutableStateOf(false) }
     var library by remember { mutableStateOf(false) }
     var skills by remember { mutableStateOf(false) }
     var modelSheet by remember { mutableStateOf(false) }
@@ -193,9 +232,35 @@ private fun Conversation(
     var permissionsSheet by remember { mutableStateOf(false) }
     var confirmRetry by remember { mutableStateOf<Message?>(null) }
     var confirmFork by remember { mutableStateOf<Message?>(null) }
+    val contextAgentId = state.agent?.id ?: state.session?.agentId
+    val composerContext = if ((addContext || mentionQueryOpen) && contextAgentId != null) {
+        rememberResource("composer.context", Triple(api, contextAgentId, sessionId)) {
+            api.composerContext(contextAgentId, sessionId)
+        }
+    } else null
+    val contextData = composerContext?.value
+    val searchError = composerContext?.error?.asString()
+    LaunchedEffect(addContext || mentionQueryOpen, contextAgentId) {
+        if (contextData != null && composerContext?.loading == false) composerContext.reload()
+    }
+    LaunchedEffect(active, state.busy, state.ready) {
+        if (active && state.ready) chat.refreshBusySendMode()
+    }
 
     // ---- scrolling -----------------------------------------------------------------------------------------------
     val follow = rememberTranscriptFollow(listState, items.size)
+    val chatOpener = remember(opener, follow) {
+        opener?.let { outer ->
+            object : WorkspaceOpener by outer {
+                override fun openPage(pageId: String, anchor: String?) {
+                    follow.pause()
+                    inspect = null
+                    previewAnchor = anchor
+                    previewPage = pageId
+                }
+            }
+        }
+    }
     val atEnd by remember { derivedStateOf { listState.layoutInfo.isAtEnd() } }
     // While following, the end counts as on screen even in the frame before the list has caught up with new text.
     val seesLatest = follow.following || atEnd
@@ -230,8 +295,18 @@ private fun Conversation(
             follow.resume()
         }
     }
+    val emptyPageCursor = state.olderPageCursor.takeIf { state.sessionId == sessionId && items.isEmpty() }
+    val recoveredCursors = remember(sessionId) { mutableSetOf<String>() }
+    LaunchedEffect(sessionId, emptyPageCursor) {
+        if (emptyPageCursor != null && recoveredCursors.add(emptyPageCursor)) chat.loadOlder()
+    }
     LaunchedEffect(listState) {
-        snapshotFlow { listState.layoutInfo.let { it.visibleItemsInfo.firstOrNull()?.index to it.totalItemsCount } }.collect { (first, total) ->
+        snapshotFlow {
+            listState.layoutInfo.let { layout ->
+                val first = layout.visibleItemsInfo.firstOrNull()?.index?.takeIf { currentItems.isNotEmpty() }
+                first to layout.totalItemsCount
+            }
+        }.collect { (first, total) ->
             if (first != null && total > 0 && first <= 2) {
                 if (current.olderAvailable) chat.loadOlder() else if (current.traceOlder != null) chat.loadOlderActivity()
             }
@@ -277,12 +352,21 @@ private fun Conversation(
                 scrolled = scrolled,
                 chat = chat,
                 onInspect = { inspect = InspectTarget() },
+                onContextUsage = { showUsage = true },
                 onOpenBrowser = onOpenBrowser,
+                onOpenAgentSettings = { id ->
+                    follow.pause()
+                    onOpenAgentSettings(id)
+                },
+                onBack = onBack,
             )
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = ReadingColumn).fillMaxSize()) {
                     MotionRegion(key = sessionId, ready = state.ready) {
-                        CompositionLocalProvider(LocalPictureOpener provides { image = it }) {
+                        CompositionLocalProvider(
+                            LocalPictureOpener provides { image = it },
+                            LocalSubmittedSurfaceActions provides submittedSurfaces,
+                        ) {
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize().nestedScroll(dismissKeyboardOnDrag),
@@ -290,10 +374,28 @@ private fun Conversation(
                                 // Top-aligned like web so expanding a trace always opens downward below its summary.
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                if (items.isEmpty() && state.olderAvailable) {
+                                    item(key = "earlier-messages") {
+                                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            if (state.loadingOlder) {
+                                                Text(
+                                                    stringResource(R.string.chat_loading_earlier),
+                                                    Modifier.padding(12.dp),
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                            } else {
+                                                TextButton(onClick = chat::loadOlder) {
+                                                    Text(stringResource(R.string.chat_load_earlier))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                                 items(items, key = { it.key }, contentType = { it::class }) { item ->
                                     TranscriptRow(
                                         item = item,
                                         state = state,
+                                        active = active,
                                         api = api,
                                         sessionId = sessionId,
                                         agentName = agentName,
@@ -304,7 +406,9 @@ private fun Conversation(
                                         onInspectStep = { run, step -> inspect = InspectTarget(runId = run, stepId = step) },
                                         onCopy = ::copy,
                                         onOpenBrowser = onOpenBrowser,
-                                        onOpenPage = { opener?.openPage(it) },
+                                        onOpenTrigger = { follow.pause(); onOpenTrigger(it) },
+                                        onOpenRun = { follow.pause(); onOpenRun(it) },
+                                        onOpenPage = { chatOpener?.openPage(it) },
                                         onTraceToggle = follow::onTraceToggle,
                                     )
                                 }
@@ -375,9 +479,14 @@ private fun Conversation(
                         profile = state.profile,
                         contextPercent = state.usage?.percent,
                         enabled = state.ready,
+                        mentions = state.mentions,
+                        draftCursor = state.draftCursor,
+                        busySendMode = state.busySendMode,
+                        referenceError = state.referenceError,
                     ),
                     onDraftChange = chat::editDraft,
-                    onSend = chat::send,
+                    onSend = { chat.send() },
+                    onBusySend = { chat.send(it) },
                     onStop = chat::stop,
                     onAttach = { attach = true },
                     onRemoveAttachment = chat::removeAttachment,
@@ -389,6 +498,14 @@ private fun Conversation(
                     selectedSkills = state.selectedSkills,
                     onSelectSkill = chat::selectSkill,
                     onLoadSkills = chat::loadSkills,
+                    references = contextData?.choices.orEmpty(),
+                    contextLoading = composerContext?.loading == true,
+                    contextError = searchError ?: stringResource(R.string.composer_context_some_unavailable)
+                        .takeIf { contextData?.unavailable?.isNotEmpty() == true },
+                    onContextRetry = { composerContext?.reload() },
+                    onMentionQuery = { mentionQueryOpen = it },
+                    onContextSelect = { choice, draft, start, end -> chat.addContext(choice, draft, start, end) },
+                    onRemoveContext = chat::removeContext,
                     onJumpToApproval = {
                         val pendingId = state.messages.firstOrNull { it.approval?.status == "pending" }?.id
                         if (pendingId != null) chat.focusMessage(pendingId)
@@ -398,39 +515,55 @@ private fun Conversation(
         }
     }
 
-    if (expanded) {
-        val navigator = rememberSupportingPaneScaffoldNavigator()
-        LaunchedEffect(inspect) {
-            if (inspect != null) navigator.navigateTo(SupportingPaneScaffoldRole.Supporting)
-            else if (navigator.canNavigateBack()) navigator.navigateBack()
+    BoxWithConstraints(modifier) {
+        val previewInPane = expanded && maxWidth >= 800.dp
+        val showSupporting = inspect != null || (previewInPane && previewPage != null)
+        val preview: @Composable (Boolean) -> Unit = { sheet ->
+            previewPage?.let { id ->
+                KnowledgePreview(api, id, previewAnchor, onOpen = {
+                    previewPage = null
+                    opener?.openPage(id, previewAnchor)
+                }, onClose = { previewPage = null }, modifier = Modifier.fillMaxWidth(), sheet = sheet)
+            }
         }
-        BackHandler(enabled = inspect != null) { inspect = null }
-        SupportingPaneScaffold(
-            directive = navigator.scaffoldDirective,
-            value = navigator.scaffoldValue,
-            modifier = modifier,
-            mainPane = {
-                AnimatedPane {
-                    chatContent(Modifier.fillMaxSize())
+        CompositionLocalProvider(LocalWorkspaceOpener provides chatOpener) {
+            if (expanded) {
+                val navigator = rememberSupportingPaneScaffoldNavigator()
+                LaunchedEffect(showSupporting) {
+                    if (showSupporting) navigator.navigateTo(SupportingPaneScaffoldRole.Supporting)
+                    else if (navigator.canNavigateBack()) navigator.navigateBack()
                 }
-            },
-            supportingPane = {
-                AnimatedPane {
-                    inspect?.let { target ->
-                        InspectPane(
-                            api = api,
-                            runs = state.runs,
-                            target = target,
-                            onDismiss = { inspect = null },
-                            approvalMessages = approvalMessages,
-                            onOpenApproval = chat::focusMessage,
-                        )
-                    }
-                }
-            },
-        )
-    } else {
-        chatContent(modifier)
+                BackHandler(enabled = showSupporting) { inspect = null; previewPage = null }
+                SupportingPaneScaffold(
+                    directive = navigator.scaffoldDirective,
+                    value = navigator.scaffoldValue,
+                    modifier = Modifier.fillMaxSize(),
+                    mainPane = {
+                        AnimatedPane {
+                            chatContent(Modifier.fillMaxSize())
+                        }
+                    },
+                    supportingPane = {
+                        AnimatedPane {
+                            if (previewInPane && previewPage != null) preview(false)
+                            inspect?.let { target ->
+                                InspectPane(
+                                    api = api,
+                                    runs = state.runs,
+                                    target = target,
+                                    onDismiss = { inspect = null },
+                                    approvalMessages = approvalMessages,
+                                    onOpenApproval = chat::focusMessage,
+                                )
+                            }
+                        }
+                    },
+                )
+            } else {
+                chatContent(Modifier.fillMaxSize())
+            }
+        }
+        if (!previewInPane && previewPage != null) ReiSheet(onDismiss = { previewPage = null }) { preview(true) }
     }
 
     LaunchedEffect(messageSheet, state.messages) {
@@ -504,10 +637,19 @@ private fun Conversation(
             onPhotos = { attach = false; pickers.photos() },
             onLibrary = { attach = false; library = true },
             onSlashCommands = { attach = false; skills = true; chat.loadSkills() },
+            onContext = { attach = false; addContext = true },
             attachmentsFull = state.attachments.size >= AttachmentRef.MaxCount,
         )
     }
     if (library) LibraryAttachmentSheet(api, onDismiss = { library = false }, onSelect = { chat.addAttachment(it); library = false })
+    if (addContext) ContextPicker(
+        choices = contextData?.choices.orEmpty(), unavailable = contextData?.unavailable.orEmpty(),
+        loading = composerContext?.loading != false, error = searchError,
+        onRetry = { composerContext?.reload() },
+        onChoose = { chat.addContext(it); addContext = false },
+        onClose = { addContext = false },
+    )
+    if (showUsage) ChatContextUsageSheet(api, sessionId) { showUsage = false }
     if (skills) SkillSheet(state.skills, loaded = state.skillsLoaded, onDismiss = { skills = false }, onSelect = { chat.selectSkill(it); skills = false })
     if (modelSheet) {
         val catalog = state.models
@@ -536,6 +678,7 @@ private fun Conversation(
 private fun TranscriptRow(
     item: TranscriptItem,
     state: ChatUiState,
+    active: Boolean,
     api: ReiApi,
     sessionId: String,
     agentName: String,
@@ -546,6 +689,8 @@ private fun TranscriptRow(
     onInspectStep: (run: String, step: String) -> Unit,
     onCopy: (String) -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenTrigger: (String) -> Unit,
+    onOpenRun: (String) -> Unit,
     onOpenPage: (String) -> Unit,
     onTraceToggle: (Boolean) -> Unit,
 ) {
@@ -557,6 +702,7 @@ private fun TranscriptRow(
             highlighted = state.focus == item.message.id,
             onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
             onShowVersions = { onLongPress(item.message) },
+            steering = item.message.requestId in state.steeringRequests,
         )
         is TranscriptItem.Reply -> {
             val message = item.message
@@ -590,6 +736,23 @@ private fun TranscriptRow(
             ApprovalCard(approval = approval, onDecide = { approve, length, hours -> chat.decide(approval, approve, length, hours) }, agentName = agentName)
         }
         is TranscriptItem.Takeover -> item.message.takeover?.let { TakeoverCard(it, agentName, onOpen = onOpenBrowser) }
+        is TranscriptItem.Trigger -> TriggerCard(
+            trigger = item.trigger,
+            startsReply = item.startsReply,
+            api = api,
+            onOpenTrigger = onOpenTrigger,
+            onOpenRun = onOpenRun,
+            highlighted = state.focus == item.id,
+            active = active,
+        )
+        is TranscriptItem.Report -> WorkerReportCard(
+            report = item.report,
+            api = api,
+            onOpenSession = onOpenRun,
+            onOpenFile = { opener?.openFile(it.fileId, it.versionId) },
+            onDisclosureChanged = onTraceToggle,
+            highlighted = state.focus == item.id,
+        )
         is TranscriptItem.Notice -> NoticeLine(item.text.asString())
         is TranscriptItem.Pending -> PendingBubble(
             text = item.send.text,
@@ -598,6 +761,7 @@ private fun TranscriptRow(
             error = item.send.error?.asString(),
             onRetry = chat::retrySend,
             onDiscard = chat::discardPending,
+            whenBusy = item.send.whenBusy,
         )
         is TranscriptItem.Continue -> ContinueRun(item.error, onContinue = chat::continueRun)
         TranscriptItem.Thinking -> ThinkingLine(agentName)
@@ -610,21 +774,20 @@ private fun ChatTopBar(
     scrolled: Boolean,
     chat: ChatViewModel,
     onInspect: () -> Unit,
+    onContextUsage: () -> Unit,
     onOpenBrowser: () -> Unit,
+    onOpenAgentSettings: (String) -> Unit,
+    onBack: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf("") }
     val session = state.detail?.session ?: state.session
-    // The agent's home chat is the agent itself: it cannot be renamed, pinned or deleted.
-    val manageable = session != null && session.origin != "home"
-    ReiTopBar(
-        title = state.title.ifBlank { stringResource(R.string.chat_title) },
-        subtitle = state.agent?.name?.takeUnless { it.equals(state.title, ignoreCase = true) },
-        scrolled = scrolled,
-        leading = state.agent?.let { agent -> { AgentAvatar(agent.avatar, size = 36.dp, working = state.busy) } },
-        actions = {
+    val home = session?.origin == "home"
+    val manageable = session != null && !home
+    val actions: @Composable RowScope.() -> Unit = {
+        Box {
             ReiIconButton(ReiIcons.MoreVertical, stringResource(R.string.chat_options), { menu = true })
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (manageable && session != null) {
@@ -656,6 +819,11 @@ private fun ChatTopBar(
                     leadingIcon = { Icon(ReiIcons.Eye, null) },
                     onClick = { menu = false; onInspect() },
                 )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_context_usage)) },
+                    leadingIcon = { Icon(ReiIcons.Usage, contentDescription = null) },
+                    onClick = { menu = false; onContextUsage() },
+                )
                 if (session?.hasBrowser == true) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.chat_live_browser)) },
@@ -663,16 +831,42 @@ private fun ChatTopBar(
                         onClick = { menu = false; onOpenBrowser() },
                     )
                 }
-                if (manageable) {
+                if (session != null) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) },
+                        text = {
+                            Text(
+                                stringResource(if (home) R.string.chat_clear_home else R.string.common_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        },
                         leadingIcon = { Icon(ReiIcons.Trash, null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = { menu = false; deleting = true },
+                        onClick = { menu = false; if (home) chat.openClearHome() else deleting = true },
                     )
                 }
             }
-        },
-    )
+        }
+    }
+    val agent = state.agent?.takeIf { it.id == session?.agentId }
+    if (home) {
+        HomeChatTopBar(
+            name = agent?.name ?: state.title.ifBlank { stringResource(R.string.chat_title) },
+            avatar = agent?.avatar,
+            working = state.busy,
+            scrolled = scrolled,
+            onBack = onBack,
+            onOpenSettings = agent?.let { { onOpenAgentSettings(it.id) } },
+            actions = actions,
+        )
+    } else {
+        ReiTopBar(
+            title = state.title.ifBlank { stringResource(R.string.chat_title) },
+            subtitle = state.agent?.name?.takeUnless { it.equals(state.title, ignoreCase = true) },
+            scrolled = scrolled,
+            onBack = onBack,
+            leading = state.agent?.let { { AgentAvatar(it.avatar, size = 36.dp, working = state.busy) } },
+            actions = actions,
+        )
+    }
     if (renaming) {
         AlertDialog(
             onDismissRequest = { renaming = false },

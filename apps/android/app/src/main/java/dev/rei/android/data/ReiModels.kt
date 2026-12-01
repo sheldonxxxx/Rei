@@ -41,6 +41,7 @@ data class Session(
     val takeoverPending: Boolean = false,
     /** The chat's permission level; a missing or legacy `relaxed` value reads as Standard. */
     val profile: ChatProfile = ChatProfile.Standard,
+    val forkedFromSessionId: String? = null,
 )
 
 data class Message(
@@ -64,7 +65,40 @@ data class Message(
     /** An internal message the chat never shows. */
     val internal: Boolean = false,
     val takeover: TakeoverInfo? = null,
+    val trigger: TriggerMessage? = null,
+    val report: WorkerReport? = null,
+    val surfaceAction: Pair<String, String>? = null,
 )
+
+/** A scheduled or event-driven reminder, result, or problem posted in Home chat. */
+data class TriggerMessage(
+    val kind: Kind,
+    val triggerId: String,
+    val name: String,
+    val sessionId: String?,
+    val text: String,
+) {
+    enum class Kind { Notify, Report, Failed, Paused }
+}
+
+/** The result delivered to the conversation that started a worker. */
+data class WorkerReport(
+    val title: String,
+    val outcome: Outcome,
+    val summary: String,
+    val sessionId: String? = null,
+    val resultChars: Int? = null,
+    val files: List<ReportFile> = emptyList(),
+    val memorySuggestions: List<ReportMemorySuggestion> = emptyList(),
+) {
+    enum class Outcome { Completed, Failed, Cancelled }
+}
+
+data class ReportFile(val name: String, val reference: AttachmentRef?, val unavailable: String?)
+
+data class ReportMemorySuggestion(val operation: Operation, val profile: Boolean, val current: String?, val text: String?) {
+    enum class Operation { Add, Replace, Remove }
+}
 
 /** A failure as the server words it: [message] is plain language, [code] is stable. */
 data class ReplyError(val code: String?, val message: String)
@@ -209,6 +243,7 @@ internal fun JsonObject.session() = Session(
     hasBrowser = (this["browser"] as? JsonObject) != null,
     takeoverPending = ((this["browser"] as? JsonObject)?.get("takeover") as? JsonObject)?.optionalString("status") == "pending",
     profile = ChatProfile.fromWire(optionalString("profile")),
+    forkedFromSessionId = (get("forkedFrom") as? JsonObject)?.optionalString("sessionId"),
 )
 
 internal fun JsonObject.message() = Message(
@@ -223,7 +258,7 @@ internal fun JsonObject.message() = Message(
     parts = objects("parts").mapNotNull { part ->
         when (part.string("type")) {
             "text" -> MessagePart.Text(part.string("text"))
-            "surface" -> MessagePart.Surface(part.obj("surface"))
+            "surface" -> (part["surface"] as? JsonObject)?.let(MessagePart::Surface)
             else -> null
         }
     },
@@ -242,7 +277,61 @@ internal fun JsonObject.message() = Message(
     takeover = (get("takeover") as? JsonObject)?.let { t ->
         TakeoverInfo(t.string("id"), t.string("status"), t.optionalString("reason"), t.optionalString("title"), t.optionalString("url"))
     },
+    trigger = (get("trigger") as? JsonObject)?.triggerMessage(),
+    report = (get("report") as? JsonObject)?.workerReport(),
+    surfaceAction = (get("surfaceAction") as? JsonObject)?.let { action ->
+        val surface = action.optionalString("surfaceId")
+        val component = action.optionalString("componentId")
+        if (surface != null && component != null) surface to component else null
+    },
 )
+
+private fun JsonObject.workerReport(): WorkerReport? {
+    val outcome = when (optionalString("outcome")) {
+        "completed" -> WorkerReport.Outcome.Completed
+        "failed" -> WorkerReport.Outcome.Failed
+        "cancelled" -> WorkerReport.Outcome.Cancelled
+        else -> return null
+    }
+    return WorkerReport(
+        title = optionalString("title").orEmpty(),
+        outcome = outcome,
+        summary = optionalString("summary").orEmpty(),
+        sessionId = optionalString("sessionId")?.takeIf(String::isNotBlank),
+        resultChars = optionalString("resultChars")?.toIntOrNull(),
+        files = objects("files").map { file ->
+            val name = file.string("name")
+            val unavailable = file.optionalString("unavailable")
+            val reference = if (unavailable == null && file.optionalString("fileId") != null && file.optionalString("versionId") != null) {
+                AttachmentRef.fromJson(file)
+            } else null
+            ReportFile(name, reference, unavailable)
+        },
+        memorySuggestions = objects("memorySuggestions").mapNotNull { suggestion ->
+            val operation = when (suggestion.optionalString("op")) {
+                "add" -> ReportMemorySuggestion.Operation.Add
+                "replace" -> ReportMemorySuggestion.Operation.Replace
+                "remove" -> ReportMemorySuggestion.Operation.Remove
+                else -> return@mapNotNull null
+            }
+            ReportMemorySuggestion(operation, suggestion.optionalString("doc") == "profile", suggestion.optionalString("current"), suggestion.optionalString("text"))
+        },
+    )
+}
+
+private fun JsonObject.triggerMessage(): TriggerMessage? {
+    val kind = when (optionalString("kind")) {
+        "notify" -> TriggerMessage.Kind.Notify
+        "report" -> TriggerMessage.Kind.Report
+        "failed" -> TriggerMessage.Kind.Failed
+        "paused" -> TriggerMessage.Kind.Paused
+        else -> return null
+    }
+    val id = optionalString("triggerId")?.takeIf(String::isNotBlank) ?: return null
+    val name = optionalString("triggerName") ?: return null
+    val text = optionalString("text") ?: return null
+    return TriggerMessage(kind, id, name, optionalString("sessionId"), text)
+}
 
 internal fun JsonObject.replyError() = ReplyError(optionalString("code"), optionalString("message").orEmpty())
 

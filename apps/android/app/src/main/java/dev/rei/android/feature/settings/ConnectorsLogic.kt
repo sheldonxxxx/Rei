@@ -79,6 +79,8 @@ internal fun statusText(c: Connector): UiText =
     if (c.status == "error" && c.error != null) UiText.Resource(R.string.settings_conn_status_error_msg, c.error)
     else statusWord(c.status)
 
+internal fun Connector.canRefreshTools() = status == "connected" || status == "error"
+
 internal fun toolCountText(count: Long?): UiText = when (count) {
     null -> UiText.Resource(R.string.settings_conn_tools_unlisted)
     else -> UiText.Plural(R.plurals.settings_conn_tools_count, count.toInt(), count)

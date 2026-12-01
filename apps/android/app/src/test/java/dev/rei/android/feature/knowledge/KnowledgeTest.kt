@@ -21,6 +21,20 @@ class KnowledgeTest {
     private val tree = listOf(node("a", children = 2), node("a1", "a", children = 1), node("a1x", "a1"), node("a2", "a", pinned = true), node("b"))
 
     @Test
+    fun movingAPageKeepsItsOwnSubtreeOutOfTheDestinationList() {
+        assertEquals(listOf("a", "a2", "b"), knowledgeMoveTargets(tree, "a1").map { it.node.id })
+    }
+
+    @Test
+    fun sourceEditsCountAsUnsavedAndAreKeptForServerValidation() {
+        val draft = PageDraft("T", "D", "B", listOf("a"))
+        val editing = PageUiState(pageId = "p", page = page(), loading = false, editing = true, draft = draft, source = draft.toSource())
+        assertFalse(editing.dirty)
+        assertTrue(editing.copy(source = "invalid YAML").dirty)
+        assertTrue(editing.copy(source = "invalid YAML").canSave)
+    }
+
+    @Test
     fun closedParentsHideTheirChildren() {
         val rows = knowledgeRows(KnowledgeTab.All, tree, emptyList(), emptySet())
         assertEquals(listOf("a", "b"), rows.map { it.node.id })

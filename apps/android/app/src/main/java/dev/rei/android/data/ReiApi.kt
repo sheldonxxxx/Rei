@@ -43,6 +43,7 @@ import okhttp3.WebSocketListener
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
+import okio.BufferedSink
 
 class ReiApiException(
     val status: Int,
@@ -165,6 +166,8 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         text: String,
         attachments: List<AttachmentRef> = emptyList(),
         skills: List<SkillOption> = emptyList(),
+        mentions: List<MessageMention> = emptyList(),
+        whenBusy: BusySendMode? = null,
     ) {
         val body = buildJsonObject {
             put("requestId", requestId)
@@ -176,6 +179,8 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                 }
             }))
             if (skills.isNotEmpty()) put("selectedSkills", skillsJson(skills))
+            if (mentions.isNotEmpty()) put("mentions", mentionsJson(mentions))
+            if (whenBusy != null) put("whenBusy", whenBusy.wire)
         }
         for (attempt in 0..3) {
             try {
@@ -327,11 +332,19 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         path: List<String>,
         body: JsonObject? = null,
         query: Map<String, String> = emptyMap(),
+        oneShot: Boolean = false,
     ): JsonObject {
-        val payload = body ?: if (method in bodyMethods) JsonObject(emptyMap()) else null
+        val payload = (body ?: if (method in bodyMethods) JsonObject(emptyMap()) else null)
+            ?.toString()?.toRequestBody(jsonMediaType)
+        val requestBody = if (oneShot && payload != null) object : RequestBody() {
+            override fun contentType() = payload.contentType()
+            override fun contentLength() = payload.contentLength()
+            override fun writeTo(sink: BufferedSink) = payload.writeTo(sink)
+            override fun isOneShot() = true
+        } else payload
         val request = authenticatedRequest(path, query)
             .header("Accept", "application/json")
-            .method(method, payload?.toString()?.toRequestBody(jsonMediaType))
+            .method(method, requestBody)
             .build()
         return execute(request)
     }

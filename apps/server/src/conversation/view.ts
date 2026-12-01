@@ -22,9 +22,9 @@ import { detailOf, SurfacesDoc, type SurfacesState } from "../surfaces/model.ts"
 import { badRequest, notFound } from "../util/errors.ts";
 import type { Logger } from "../util/log.ts";
 import { activeVersion, type BranchRow, chainOf, versionsByCut } from "./branches.ts";
-import { type InputData, isInputData } from "./ledger.ts";
+import { INPUT_KIND, type InputData, isInputData } from "./ledger.ts";
 import type { RunRow } from "./runs.ts";
-import { buildView, type OverlayRow, type ViewModel } from "./view-model.ts";
+import { buildView, type OverlayRow, REPORT_KIND, type ViewModel } from "./view-model.ts";
 
 const context = BACKGROUND_CONTEXT;
 
@@ -59,6 +59,19 @@ const continues = (entry: EntryRecord): boolean => {
     entry.kind === "pi.assistant" || role === "assistant" || role === "toolResult" || entry.kind === "pi.toolResult"
   );
 };
+
+const startsTurn = (entry: EntryRecord): boolean =>
+  entry.kind === "pi.user" || ((entry.kind === INPUT_KIND || entry.kind === REPORT_KIND) && isInputData(entry.data));
+
+/** Internal entries can sit between a turn's input and its reply, including at the edge of a page. */
+function startsWithinReply(descending: readonly EntryRecord[]): boolean {
+  for (let i = descending.length - 1; i >= 0; i--) {
+    const entry = descending[i]!;
+    if (startsTurn(entry)) return false;
+    if (continues(entry)) return true;
+  }
+  return false;
+}
 
 /** `e:<id>` (or a bare entry id) as an entry id. */
 function entryOf(cursor: string): number {
@@ -185,11 +198,7 @@ export class ViewService {
     let before: EntryRecord | undefined = desc.length > limit ? desc[limit] : undefined;
     desc = desc.slice(0, limit);
     // Widen to the input a top reply belongs to (bounded, so a huge tool loop cannot make a page unbounded).
-    for (
-      let extra = 0;
-      before !== undefined && desc.length > 0 && continues(desc.at(-1)!) && extra < 2_000;
-      extra += 50
-    ) {
+    for (let extra = 0; before !== undefined && startsWithinReply(desc) && extra < 2_000; extra += 50) {
       const more = await ts.conv.entries(
         { order: "descending", maxEntryId: Number(before.id) as never },
         51,
@@ -197,9 +206,11 @@ export class ViewService {
         context,
       );
       const got = more.items.slice(0, 50);
-      before = more.items.length > 50 ? more.items[50] : undefined;
-      desc.push(...got);
-      if (got.length === 0) break;
+      const inputIndex = got.findIndex(startsTurn);
+      const take = inputIndex < 0 ? got.length : inputIndex + 1;
+      before = more.items[take];
+      desc.push(...got.slice(0, take));
+      if (inputIndex >= 0 || take === 0) break;
     }
     const entries = desc.reverse();
     const { live, inbox, surfaces } = await ts.conv.commit(

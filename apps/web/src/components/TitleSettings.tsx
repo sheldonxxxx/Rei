@@ -77,7 +77,9 @@ export function TitleSettings({ api }: { api: TitleApi }) {
         >
           <option value={OFF}>Off: use the first message</option>
           <option value={DEFAULT} disabled={!settings || !options.includes(settings.default)}>
-            {settings && options.includes(settings.default) ? `Default (${settings.default})` : "Default unavailable"}
+            {settings && options.includes(settings.default)
+              ? `Default (${catalog?.labels?.[settings.default] ?? settings.default})`
+              : "Default unavailable"}
           </option>
           {settings?.model && !options.includes(settings.model) && (
             <option value={settings.model} disabled>

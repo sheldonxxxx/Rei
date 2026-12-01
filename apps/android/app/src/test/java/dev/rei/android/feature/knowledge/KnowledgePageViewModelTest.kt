@@ -96,8 +96,8 @@ class KnowledgePageViewModelTest {
 
             val notices = mutableListOf<WorkspaceNotice>()
             val events = mutableListOf<PageEvent>()
-            val collectNotices = launch { workspace.notices.collect { notices += it } }
-            val collectEvents = launch { recreated.events.collect { events += it } }
+            val collectNotices = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { workspace.notices.collect { notices += it } }
+            val collectEvents = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { recreated.events.collect { events += it } }
 
             recreated.trash()
             withTimeout(5_000) {

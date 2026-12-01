@@ -64,7 +64,9 @@ fun TakeoverCard(takeover: TakeoverInfo, agentName: String, onOpen: () -> Unit, 
             (takeover.title ?: takeover.url)?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onTertiaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Button(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.browser_open)) }
+            Button(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.chat_takeover_open))
+            }
         }
     }
 }

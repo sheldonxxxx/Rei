@@ -113,7 +113,7 @@ describe("ProvidersPage", () => {
     expect(selector.textContent).toContain("Custom OpenAI-compatible endpoint");
   });
 
-  it("saves OpenCode Go as a fixed endpoint that requires its API key", async () => {
+  it("saves OpenCode Go as a fixed endpoint that requires its key and lets you choose the API", async () => {
     const api = makeApi([]);
     render(<ProvidersPage api={api as never} />);
     await screen.findByText("No providers connected yet.");
@@ -121,6 +121,9 @@ describe("ProvidersPage", () => {
     const url = screen.getByLabelText("Base URL") as HTMLInputElement;
     expect(url.value).toBe("https://opencode.ai/inference/go/openai/v1");
     expect(url.readOnly).toBe(true);
+    const apiSelect = screen.getByLabelText("API") as HTMLSelectElement;
+    expect(apiSelect.value).toBe("chat");
+    fireEvent.change(apiSelect, { target: { value: "responses" } });
     const key = screen.getByLabelText("OpenCode Go API key");
     expect((key as HTMLInputElement).required).toBe(true);
     fireEvent.change(key, { target: { value: "go-test-key" } });
@@ -134,7 +137,7 @@ describe("ProvidersPage", () => {
         kind: "openai-compatible",
         apiKey: "go-test-key",
         baseUrl: "https://opencode.ai/inference/go/openai/v1",
-        api: "chat",
+        api: "responses",
         models: ["gpt-5"],
       }),
     );

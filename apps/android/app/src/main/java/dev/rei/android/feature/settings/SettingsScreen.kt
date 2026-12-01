@@ -78,6 +78,8 @@ enum class SettingsPage(@StringRes val titleRes: Int) {
     Runtime(R.string.settings_page_runtime),
     Providers(R.string.settings_page_providers),
     Connectors(R.string.settings_page_connectors),
+    KnowledgeMcp(R.string.settings_page_knowledge_mcp),
+    Backups(R.string.settings_page_backups),
     Skills(R.string.settings_page_skills),
     Plugins(R.string.settings_page_plugins),
 }
@@ -187,7 +189,8 @@ internal fun SettingsIndexContent(
                     SettingsRow(stringResource(R.string.settings_page_general), icon = ReiIcons.Settings, summary = stringResource(R.string.settings_general_summary), onClick = { onOpen(SettingsPage.General) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_memory), icon = ReiIcons.Memory, summary = stringResource(R.string.settings_memory_summary), onClick = { onOpen(SettingsPage.Memory) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_triggers), icon = ReiIcons.Clock, summary = stringResource(R.string.settings_triggers_summary), onClick = { onOpen(SettingsPage.Triggers) }, dividerBelow = true, trailing = { SettingsChevron() })
-                    SettingsRow(stringResource(R.string.settings_page_usage), icon = ReiIcons.Usage, summary = stringResource(R.string.settings_usage_summary), onClick = { onOpen(SettingsPage.Usage) }, trailing = { SettingsChevron() })
+                    SettingsRow(stringResource(R.string.settings_page_usage), icon = ReiIcons.Usage, summary = stringResource(R.string.settings_usage_summary), onClick = { onOpen(SettingsPage.Usage) }, dividerBelow = true, trailing = { SettingsChevron() })
+                    SettingsRow(stringResource(R.string.settings_page_backups), icon = ReiIcons.Folder, summary = stringResource(R.string.settings_backup_summary), onClick = { onOpen(SettingsPage.Backups) }, trailing = { SettingsChevron() })
                 }
                 SettingsGroup(title = stringResource(R.string.settings_group_models_providers)) {
                     SettingsRow(stringResource(R.string.settings_page_models), icon = ReiIcons.Brain, summary = stringResource(R.string.settings_models_summary), onClick = { onOpen(SettingsPage.Models) }, dividerBelow = true, trailing = { SettingsChevron() })
@@ -197,6 +200,7 @@ internal fun SettingsIndexContent(
                 SettingsGroup(title = stringResource(R.string.settings_group_capabilities)) {
                     SettingsRow(stringResource(R.string.settings_page_permissions), icon = ReiIcons.Shield, summary = stringResource(R.string.settings_permissions_summary), onClick = { onOpen(SettingsPage.Permissions) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_connectors), icon = ReiIcons.Branch, summary = stringResource(R.string.settings_connectors_summary), onClick = { onOpen(SettingsPage.Connectors) }, dividerBelow = true, trailing = { SettingsChevron() })
+                    SettingsRow(stringResource(R.string.settings_page_knowledge_mcp), icon = ReiIcons.Key, summary = stringResource(R.string.settings_mcp_summary), onClick = { onOpen(SettingsPage.KnowledgeMcp) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_skills), icon = ReiIcons.Sparkle, summary = stringResource(R.string.settings_skills_summary), onClick = { onOpen(SettingsPage.Skills) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_plugins), icon = ReiIcons.Puzzle, summary = stringResource(R.string.settings_plugins_summary), onClick = { onOpen(SettingsPage.Plugins) }, trailing = { SettingsChevron() })
                 }

@@ -64,20 +64,7 @@ fun NewAgentSheet(container: AppContainer, onDismiss: () -> Unit, onCreated: (Ch
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ReiTextField(state.name, vm::setName, stringResource(R.string.agents_name_label), enabled = !state.busy)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.agents_pick_bot), style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AgentBotChoices.forEach { (value, labelRes) ->
-                        FilterChip(
-                            selected = state.bot == value,
-                            onClick = { vm.selectBot(value) },
-                            label = { Text(stringResource(labelRes)) },
-                            enabled = !state.busy,
-                            leadingIcon = { AgentAvatar(value, size = 24.dp) },
-                        )
-                    }
-                }
-            }
+            AgentBotPicker(state.bot, enabled = !state.busy, onSelect = vm::selectBot)
             ReiTextField(
                 state.emoji,
                 vm::setEmoji,
@@ -96,6 +83,25 @@ fun NewAgentSheet(container: AppContainer, onDismiss: () -> Unit, onCreated: (Ch
             }
             OutlinedButton(::dismiss, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !state.busy, shape = ReiShapes.Pill) {
                 Text(stringResource(R.string.common_cancel))
+            }
+        }
+    }
+}
+
+/** Shared avatar choices for new and existing agents. */
+@Composable
+internal fun AgentBotPicker(selected: String?, enabled: Boolean, onSelect: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.agents_pick_bot), style = MaterialTheme.typography.labelMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AgentBotChoices.forEach { (value, labelRes) ->
+                FilterChip(
+                    selected = selected == value,
+                    onClick = { onSelect(value) },
+                    label = { Text(stringResource(labelRes)) },
+                    enabled = enabled,
+                    leadingIcon = { AgentAvatar(value, size = 24.dp) },
+                )
             }
         }
     }

@@ -21,6 +21,11 @@ import dev.rei.android.ui.UiText
 import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
+import dev.rei.android.data.BusySendMode
+import dev.rei.android.data.MessageMention
+import dev.rei.android.data.busySendMode
+import dev.rei.android.data.editMentions
+import dev.rei.android.data.updateMentions
 import dev.rei.android.data.ContextUsage
 import dev.rei.android.data.Message
 import dev.rei.android.data.ModelCatalog
@@ -34,6 +39,7 @@ import dev.rei.android.data.SessionEvent
 import dev.rei.android.data.SkillOption
 import dev.rei.android.data.continueRun
 import dev.rei.android.data.contextUsage
+import dev.rei.android.data.homeChatScope
 import dev.rei.android.data.models
 import dev.rei.android.data.sessionSkills
 import dev.rei.android.data.switchVersion
@@ -52,6 +58,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -72,6 +79,8 @@ data class PendingSend(
     /** The send did not reach Rei: shown under the message with Retry. */
     val failed: Boolean = false,
     val error: UiText? = null,
+    val mentions: List<MessageMention> = emptyList(),
+    val whenBusy: BusySendMode? = null,
 )
 
 @Immutable
@@ -91,6 +100,11 @@ data class ChatUiState(
     val draft: String = "",
     /** Changes when the draft is replaced from outside the composer (see `ComposerState.draftEpoch`). */
     val draftEpoch: Int = 0,
+    val draftCursor: Int? = null,
+    val mentions: List<MessageMention> = emptyList(),
+    val busySendMode: BusySendMode = BusySendMode.Steer,
+    val steeringRequests: Set<String> = emptySet(),
+    val referenceError: UiText? = null,
     val attachments: List<AttachmentRef> = emptyList(),
     val selectedSkills: List<SkillOption> = emptyList(),
     val skills: List<SkillOption> = emptyList(),
@@ -102,6 +116,8 @@ data class ChatUiState(
     /** The stream dropped and is being re-established. */
     val reconnecting: Boolean = false,
     val streamError: UiText? = null,
+    /** A linked conversation may disappear while its Home chat is still in the back stack. */
+    val unavailable: Boolean = false,
     /** A one-off message for a snackbar (something an action could not do). */
     val notice: UiText? = null,
     val showDetails: Boolean = false,
@@ -120,9 +136,12 @@ data class ChatUiState(
 
     /** Older messages first, then the live view. */
     val messages: List<Message> by lazy(LazyThreadSafetyMode.NONE) {
-        (older + detail?.messages.orEmpty()).distinctBy(Message::id).filterNot(Message::internal)
+        val live = detail?.messages.orEmpty()
+        val latestById = live.associateBy(Message::id)
+        (older.map { latestById[it.id] ?: it } + live).distinctBy(Message::id).filterNot(Message::internal)
     }
-    val olderAvailable: Boolean get() = (if (olderLoaded) olderCursor else detail?.before) != null
+    val olderPageCursor: String? get() = if (olderLoaded) olderCursor else detail?.before
+    val olderAvailable: Boolean get() = olderPageCursor != null
     val busy: Boolean get() = detail?.busy == true
     val ready: Boolean get() = detail != null
     val title: String get() = (detail?.session ?: session)?.title.orEmpty()
@@ -141,9 +160,14 @@ class ChatViewModel(
     private val local: SharedPreferences,
     private val details: ShowDetailsStore,
     private val dispatchers: AppDispatchers = AppDispatchers(),
+    private val linkedSessionId: String? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatUiState(showDetails = details.enabled.value))
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
+    private val requestedLinkedChat = MutableStateFlow<String?>(null)
+    val linkedChatTarget: StateFlow<String?> = requestedLinkedChat.asStateFlow()
+    private val homeClearPrompt = MutableStateFlow<HomeClearPrompt?>(null)
+    internal val clearHomePrompt = homeClearPrompt.asStateFlow()
 
     private val visible = MutableStateFlow(false)
     private val retryTick = MutableStateFlow(0)
@@ -174,7 +198,9 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            val subjects = combine(session.api, catalog.state.map { it.sessionId }.distinctUntilChanged()) { api, id ->
+            val selectedChat = if (linkedSessionId == null) catalog.state.map { it.sessionId }.distinctUntilChanged()
+            else flowOf(linkedSessionId)
+            val subjects = combine(session.api, selectedChat) { api, id ->
                 Subject(api, id)
             }.distinctUntilChanged()
             var opened: Subject? = null
@@ -197,8 +223,7 @@ class ChatViewModel(
                     throw failure
                 } catch (failure: Exception) {
                     if (failure is ReiApiException && failure.status == 404) {
-                        catalog.closeChat()
-                        mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_err_gone)) }
+                        unavailableChat(id)
                     } else if (failure is ReiApiException && failure.status in setOf(401, 426)) {
                         session.reportFailure(failure)
                     } else {
@@ -217,6 +242,10 @@ class ChatViewModel(
 
     fun retryStream() { retryTick.value += 1 }
 
+    fun consumeLinkedChatTarget(id: String) {
+        requestedLinkedChat.compareAndSet(id, null)
+    }
+
     /** The end of the transcript is on screen: the read marker may move. */
     fun setAtBottom(value: Boolean) {
         atBottom.value = value
@@ -225,6 +254,7 @@ class ChatViewModel(
 
     private fun open(subject: Subject) {
         lastRead = null
+        homeClearPrompt.value = null
         val api = subject.api
         val id = subject.id
         val shell = catalog.state.value
@@ -246,10 +276,15 @@ class ChatViewModel(
             draft = typed,
             draftEpoch = current.draftEpoch + 1,
             attachments = loadAttachments(key),
+            selectedSkills = readList<SkillOption>("$key:skills"),
+            mentions = readList<MessageMention>("$key:mentions"),
             pending = request?.let {
                 PendingSend(
                     it, local.getString("$key:request:text", "").orEmpty(), loadAttachments("$key:request"),
                     failed = true, error = UiText.Resource(R.string.chat_err_send_pending),
+                    skills = readList<SkillOption>("$key:request:skills"),
+                    mentions = readList<MessageMention>("$key:request:mentions"),
+                    whenBusy = BusySendMode.entries.firstOrNull { mode -> mode.wire == local.getString("$key:request:mode", null) },
                 )
             },
         )
@@ -299,16 +334,31 @@ class ChatViewModel(
             .collect { event ->
                 if (current.sessionId != id) return@collect
                 when (event) {
-                    SessionEvent.Removed -> catalog.closeChat()
+                    SessionEvent.Removed -> unavailableChat(id)
                     is SessionEvent.Updated -> {
                         val detail = event.detail
-                        mutableState.update { it.copy(detail = detail, session = detail.session, streamError = null, reconnecting = false) }
+                        val agent = catalog.state.value.agents.firstOrNull { it.id == detail.session.agentId }
+                        mutableState.update {
+                            it.copy(detail = detail, session = detail.session, agent = agent ?: it.agent, streamError = null,
+                                reconnecting = false, steeringRequests = if (detail.busy) it.steeringRequests else emptySet())
+                        }
                         reconcile(api, id, detail)
                         markLatestRead()
                         resolveTarget(api, id)
                     }
                 }
             }
+    }
+
+    private fun unavailableChat(id: String) {
+        if (current.sessionId != id || homeClearPrompt.value?.clearing == true) return
+        if (linkedSessionId == null) {
+            if (catalog.closeUnavailableChat(id)) {
+                mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_err_gone)) }
+            }
+        } else {
+            mutableState.update { it.copy(unavailable = true, reconnecting = false) }
+        }
     }
 
     private suspend fun refreshTrace(api: ReiApi, id: String) {
@@ -371,8 +421,11 @@ class ChatViewModel(
     private fun markLatestRead() {
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
-        if (!atBottom.value) return
-        val latest = current.detail?.messages?.lastOrNull { it.role == "assistant" && it.createdAt > 0 } ?: return
+        if (!visible.value || !atBottom.value) return
+        val latest = current.detail?.messages?.lastOrNull {
+            it.createdAt > 0 && !it.internal &&
+                (it.role == "assistant" || it.role == "trigger" && it.trigger != null && it.runId == null)
+        } ?: return
         // The time too: a Continue writes into the same reply, which is then newer and unread again.
         val key = "${latest.id}:${latest.createdAt}"
         if (key == lastRead) return
@@ -433,7 +486,7 @@ class ChatViewModel(
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
         if (current.loadingOlder) return
-        val cursor = (if (current.olderLoaded) current.olderCursor else current.detail?.before) ?: return
+        val cursor = current.olderPageCursor ?: return
         mutableState.update { it.copy(loadingOlder = true) }
         viewModelScope.launch {
             try {
@@ -445,9 +498,9 @@ class ChatViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                fail(failure)
+                if (current.sessionId == id) fail(failure)
             } finally {
-                mutableState.update { it.copy(loadingOlder = false) }
+                mutableState.update { if (it.sessionId == id) it.copy(loadingOlder = false) else it }
             }
         }
     }
@@ -455,17 +508,79 @@ class ChatViewModel(
     // ---- composing and sending ---------------------------------------------------------------------------------
 
     fun editDraft(text: String) {
+        if (text == typed) return
+        val mentions = updateMentions(typed, text, current.mentions)
+        persistComposerText(text, mentions)
+        mutableState.update { it.copy(mentions = mentions, referenceError = null) }
+    }
+
+    private fun persistComposerText(text: String, mentions: List<MessageMention>) {
         typed = text
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
-        local.edit { putString(chatDraftKey(api.serverUrl, id), text) }
+        val key = chatDraftKey(api.serverUrl, id)
+        local.edit {
+            putString(key, text)
+            putString("$key:mentions", Json.encodeToString(mentions))
+        }
+    }
+
+    internal fun addContext(choice: ContextChoice, draft: String? = null, start: Int? = null, end: Int? = null) {
+        if (!choice.available) return
+        if (draft != null) editDraft(draft)
+        val from = start ?: typed.length
+        val to = end ?: from
+        if (from !in 0..typed.length || to !in from..typed.length) return
+        val label = choice.title.trim().replace(Regex("\\s+"), " ").take(240)
+        if (label.isBlank()) return
+        val prefix = if (from > 0 && !typed[from - 1].isWhitespace()) " " else ""
+        val token = "@$label"
+        val inserted = "$prefix$token "
+        val mentionStart = from + prefix.length
+        val shifted = editMentions(current.mentions, from, to, inserted.length)
+        replaceComposerText(
+            typed.replaceRange(from, to, inserted),
+            (shifted + MessageMention(choice.kind.wire, choice.id, label, mentionStart, mentionStart + token.length)).sortedBy { it.start },
+            from + inserted.length,
+        )
+    }
+
+    internal fun removeContext(mention: MessageMention, draft: String) {
+        editDraft(draft)
+        if (mention !in current.mentions) return
+        val end = mention.end + if (typed.getOrNull(mention.end) == ' ') 1 else 0
+        replaceComposerText(typed.removeRange(mention.start, end), editMentions(current.mentions, mention.start, end, 0), mention.start)
+    }
+
+    private fun replaceComposerText(text: String, mentions: List<MessageMention> = emptyList(), cursor: Int? = null) {
+        persistComposerText(text, mentions)
+        mutableState.update {
+            it.copy(draft = text, draftEpoch = it.draftEpoch + 1, draftCursor = cursor, mentions = mentions, referenceError = null)
+        }
+    }
+
+    private inline fun <reified T> readList(key: String): List<T> =
+        local.getString(key, null)?.let { runCatching { Json.decodeFromString<List<T>>(it) }.getOrNull() }.orEmpty()
+
+    internal fun refreshBusySendMode() {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        viewModelScope.launch {
+            try {
+                val mode = api.busySendMode()
+                mutableState.update { if (it.sessionId == id) it.copy(busySendMode = mode) else it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the last loaded setting through temporary outages.
+            }
+        }
     }
 
     /** An unsent message goes back to the composer (unless you have already typed something new). */
     private fun restoreDraft(text: String) {
         if (typed.isBlank()) typed = text
-        editDraft(typed)
-        mutableState.update { it.copy(draft = typed, draftEpoch = it.draftEpoch + 1) }
+        replaceComposerText(typed, current.mentions)
     }
 
     fun addAttachment(attachment: AttachmentRef) {
@@ -515,11 +630,19 @@ class ChatViewModel(
         }
     }
 
-    fun selectSkill(skill: SkillOption) = mutableState.update {
-        if (it.selectedSkills.any { s -> s.id == skill.id }) it else it.copy(selectedSkills = it.selectedSkills + skill)
+    fun selectSkill(skill: SkillOption) {
+        val selected = current.selectedSkills
+        if (selected.none { it.id == skill.id }) updateSkills(selected + skill)
     }
 
-    fun removeSkill(skill: SkillOption) = mutableState.update { it.copy(selectedSkills = it.selectedSkills - skill) }
+    fun removeSkill(skill: SkillOption) = updateSkills(current.selectedSkills - skill)
+
+    private fun updateSkills(skills: List<SkillOption>) {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        local.edit { putString("${chatDraftKey(api.serverUrl, id)}:skills", Json.encodeToString(skills)) }
+        mutableState.update { it.copy(selectedSkills = skills) }
+    }
 
     fun compact(instructions: String? = null) {
         val api = session.currentApi ?: return
@@ -543,13 +666,15 @@ class ChatViewModel(
         }
     }
 
-    fun send() {
+    fun send(whenBusy: BusySendMode? = null) {
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
         val text = typed.trim()
+        val offset = typed.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val mentions = current.mentions.map { it.at(-offset) }
         val attachments = current.attachments
         if ((text.isEmpty() && attachments.isEmpty()) || current.pending != null || current.uploading) return
-        if (attachments.isEmpty() && current.selectedSkills.isEmpty()) {
+        if (attachments.isEmpty() && current.selectedSkills.isEmpty() && mentions.isEmpty()) {
             val compactMatch = Regex("^/compact(?:\\s+([\\s\\S]*))?$", RegexOption.IGNORE_CASE).matchEntire(text)
             if (compactMatch != null) {
                 compact(compactMatch.groupValues[1].trim().ifEmpty { null })
@@ -558,13 +683,21 @@ class ChatViewModel(
         }
         val key = chatDraftKey(api.serverUrl, id)
         val request = UUID.randomUUID().toString()
-        val send = PendingSend(request, text, attachments, current.selectedSkills)
+        val mode = (whenBusy ?: current.busySendMode).takeIf { current.busy }
+        val send = PendingSend(request, text, attachments, current.selectedSkills, mentions = mentions, whenBusy = mode)
         // Saved before the call, so an interrupted send can be checked and retried with the same request id.
         local.edit().putString("$key:request", request).putString("$key:request:text", text)
             .putString("$key:request:attachments", attachmentsJson(attachments))
-            .remove(key).remove("$key:attachments").apply()
+            .putString("$key:request:skills", Json.encodeToString(send.skills))
+            .putString("$key:request:mentions", Json.encodeToString(mentions))
+            .putString("$key:request:mode", mode?.wire)
+            .remove(key).remove("$key:attachments").remove("$key:skills").remove("$key:mentions").apply()
         typed = ""
-        mutableState.update { it.copy(pending = send, draft = "", draftEpoch = it.draftEpoch + 1, attachments = emptyList(), selectedSkills = emptyList()) }
+        mutableState.update {
+            it.copy(pending = send, draft = "", draftEpoch = it.draftEpoch + 1, draftCursor = null,
+                attachments = emptyList(), selectedSkills = emptyList(), mentions = emptyList(), referenceError = null,
+                steeringRequests = if (mode == BusySendMode.Steer) it.steeringRequests + request else it.steeringRequests)
+        }
         deliver(api, id, send)
     }
 
@@ -595,26 +728,29 @@ class ChatViewModel(
         val id = current.sessionId ?: return
         val send = current.pending ?: return
         clearPending(api, id, send.requestId)
-        restoreDraft(send.text)
-        mutableState.update { it.copy(attachments = send.attachments) }
+        restoreSend(send)
     }
 
     private fun deliver(api: ReiApi, id: String, send: PendingSend) {
         mutableState.update { it.copy(sending = true) }
         viewModelScope.launch {
             try {
-                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills)
+                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills, send.mentions, send.whenBusy)
                 clearPersisted(api, id, send.requestId)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: ReiApiException) {
                 if (failure.status in setOf(401, 426)) {
                     session.reportFailure(failure)
-                } else if (failure.status in 400..499 && failure.status != 408) {
+                } else if (failure.status in 400..499 && failure.status != 408 && current.sessionId == id) {
                     // Rei refused it: back to the composer with the reason.
                     clearPending(api, id, send.requestId)
-                    restoreDraft(send.text)
-                    mutableState.update { it.copy(attachments = send.attachments, notice = failure.message?.let(UiText::Literal)) }
+                    restoreSend(send)
+                    mutableState.update {
+                        if (failure.code == "bad_mention") it.copy(referenceError = UiText.Resource(
+                            R.string.composer_reference_send_error, reason(failure)))
+                        else it.copy(notice = reason(failure))
+                    }
                 } else {
                     markFailed(id, send.requestId, UiText.Resource(R.string.chat_err_not_sent_reason, reason(failure)))
                 }
@@ -632,6 +768,15 @@ class ChatViewModel(
         }
     }
 
+    private fun restoreSend(send: PendingSend) {
+        val prefix = if (typed.isBlank()) send.text else "${send.text}\n"
+        val next = if (typed.isBlank()) send.text else prefix + typed
+        replaceComposerText(next, send.mentions + current.mentions.map { it.at(prefix.length) })
+        updateAttachments((send.attachments + current.attachments).distinctBy { it.versionId })
+        updateSkills((send.skills + current.selectedSkills).distinctBy { it.id })
+        mutableState.update { it.copy(steeringRequests = it.steeringRequests - send.requestId) }
+    }
+
     private fun reconcile(api: ReiApi, id: String, detail: SessionDetail) {
         val pending = current.pending ?: return
         if (detail.messages.any { it.requestId == pending.requestId }) clearPending(api, id, pending.requestId)
@@ -640,7 +785,10 @@ class ChatViewModel(
     private fun clearPersisted(api: ReiApi, id: String, request: String) {
         val key = chatDraftKey(api.serverUrl, id)
         if (local.getString("$key:request", null) != request) return
-        local.edit { remove("$key:request").remove("$key:request:text").remove("$key:request:attachments") }
+        local.edit {
+            remove("$key:request").remove("$key:request:text").remove("$key:request:attachments")
+            remove("$key:request:skills").remove("$key:request:mentions").remove("$key:request:mode")
+        }
     }
 
     private fun clearPending(api: ReiApi, id: String, request: String) {
@@ -672,15 +820,19 @@ class ChatViewModel(
     /** Edit a message you wrote: the chat rewinds to just before it and the new text runs there, as a new version. */
     fun edit(message: Message, text: String) = act { api, id ->
         val session = api.editMessage(id, message.id, text)
-        if (session.id != id) catalog.openChat(session.id)
+        if (session.id != id) openChat(session.id)
     }
 
     /** Run your message again from the same point. */
     fun retry(message: Message) = edit(message, message.text)
 
-    fun fork(message: Message) = act { api, id -> catalog.openChat(api.forkSession(id, message.id).id) }
+    fun fork(message: Message) = act { api, id -> openChat(api.forkSession(id, message.id).id) }
 
     fun switchVersion(message: Message, next: Boolean) = act { api, id -> api.switchVersion(id, message.id, next) }
+
+    private fun openChat(id: String) {
+        if (linkedSessionId == null) catalog.openChat(id) else requestedLinkedChat.value = id
+    }
 
     private fun act(block: suspend (ReiApi, String) -> Unit) {
         val api = session.currentApi ?: return
@@ -780,6 +932,62 @@ class ChatViewModel(
 
     fun delete() { current.sessionId?.let { catalog.deleteChat(it, deleteForks = false) } }
 
+    internal fun openClearHome() {
+        val home = (current.detail?.session ?: current.session)?.takeIf { it.origin == "home" } ?: return
+        val name = current.agent?.takeIf { it.id == home.agentId }?.name ?: home.title
+        val prompt = HomeClearPrompt(home, name)
+        homeClearPrompt.value = prompt
+        loadHomeClearScope(prompt)
+    }
+
+    internal fun retryHomeClearScope() {
+        val failed = homeClearPrompt.value?.takeIf { !it.loading && it.scope == null } ?: return
+        val retry = failed.copy(loading = true, error = null)
+        homeClearPrompt.value = retry
+        loadHomeClearScope(retry)
+    }
+
+    private fun loadHomeClearScope(prompt: HomeClearPrompt) {
+        val api = session.currentApi ?: return
+        viewModelScope.launch {
+            try {
+                val scope = api.homeChatScope(prompt.home.id)
+                homeClearPrompt.compareAndSet(prompt, prompt.copy(scope = scope, loading = false))
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                reportClearFailure(prompt, failure)
+            }
+        }
+    }
+
+    internal fun confirmClearHome(withBranches: Boolean) {
+        val prompt = homeClearPrompt.value?.takeIf {
+            !it.clearing && it.scope != null && current.sessionId == it.home.id
+        } ?: return
+        val pending = prompt.copy(clearing = true, error = null)
+        homeClearPrompt.value = pending
+        viewModelScope.launch {
+            try {
+                catalog.clearHomeChat(prompt.home, if (withBranches) prompt.scope?.forks.orEmpty() else emptySet())
+                homeClearPrompt.compareAndSet(pending, null)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                reportClearFailure(pending, failure)
+            }
+        }
+    }
+
+    internal fun dismissClearHome() {
+        if (homeClearPrompt.value?.clearing != true) homeClearPrompt.value = null
+    }
+
+    private fun reportClearFailure(prompt: HomeClearPrompt, failure: Exception) {
+        if (failure is ReiApiException && failure.status in setOf(401, 426)) session.reportFailure(failure)
+        homeClearPrompt.compareAndSet(prompt, prompt.copy(loading = false, clearing = false, error = reason(failure)))
+    }
+
     fun consumeNotice() = mutableState.update { it.copy(notice = null) }
 
     fun showNotice(message: String) = mutableState.update { it.copy(notice = UiText.Literal(message)) }
@@ -802,7 +1010,7 @@ class ChatViewModel(
     private fun attachmentsJson(attachments: List<AttachmentRef>) = JsonArray(attachments.map { it.toJson() }).toString()
 
     companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+        fun factory(container: AppContainer, linkedSessionId: String? = null): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatViewModel(
                     session = container.sessionRepository,
@@ -810,6 +1018,7 @@ class ChatViewModel(
                     local = container.chatPreferences,
                     details = container.showDetailsStore,
                     dispatchers = container.dispatchers,
+                    linkedSessionId = linkedSessionId,
                 )
             }
         }

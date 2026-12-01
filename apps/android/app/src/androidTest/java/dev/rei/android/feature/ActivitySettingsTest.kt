@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,6 +41,7 @@ import dev.rei.android.ui.theme.ReiTheme
 import dev.rei.android.ui.theme.ThemePreference
 import dev.rei.android.update.UpdateState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +76,7 @@ class ActivitySettingsTest {
     private var retried: String? = null
     private var undone: String? = null
     private var opened: String? = null
+    private var openedTriggers = false
 
     @Composable
     private fun Shell(content: @Composable () -> Unit) = ReiTheme {
@@ -89,6 +92,7 @@ class ActivitySettingsTest {
                         onRefresh = {}, onRetry = { retried = it.key }, onUndo = { undone = it.id },
                         onDecide = { a, approve, _, _ -> a.copy(status = if (approve) "approved" else "denied") },
                         onOpenChat = { opened = it }, onDismissError = {},
+                        onManageTriggers = { openedTriggers = true },
                     ),
                 )
             }
@@ -102,6 +106,13 @@ class ActivitySettingsTest {
         compose.onNodeWithContentDescription(str(R.string.activity_segment_cd_count, str(R.string.activity_segment_running), 1)).assertExists()
         compose.onNodeWithContentDescription(str(R.string.activity_segment_cd_count, str(R.string.activity_segment_done), 1)).assertExists()
         compose.onNodeWithText(str(R.string.approval_needed)).assertExists()
+    }
+
+    @Test
+    fun manageTriggersIsVisibleFromBackgroundActivity() {
+        showActivity()
+        compose.onNodeWithText(str(R.string.activity_manage_triggers)).assertIsDisplayed().performClick()
+        assertTrue(openedTriggers)
     }
 
     @Test

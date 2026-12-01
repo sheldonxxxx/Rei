@@ -65,6 +65,7 @@ fun AttachmentSheet(
     onLibrary: () -> Unit,
     onSlashCommands: () -> Unit,
     attachmentsFull: Boolean = false,
+    onContext: (() -> Unit)? = null,
 ) {
     val fileLimitSummary = if (attachmentsFull) stringResource(R.string.composer_attach_limit, AttachmentRef.MaxCount) else null
     val rowAlpha = Modifier.alpha(if (attachmentsFull) 0.5f else 1f)
@@ -73,6 +74,7 @@ fun AttachmentSheet(
         SettingsRow(stringResource(R.string.composer_attach_photos), modifier = rowAlpha, icon = ReiIcons.Image, summary = fileLimitSummary, onClick = if (attachmentsFull) null else onPhotos)
         SettingsRow(stringResource(R.string.composer_attach_library), modifier = rowAlpha, icon = ReiIcons.Library, summary = fileLimitSummary, onClick = if (attachmentsFull) null else onLibrary)
         SettingsRow(stringResource(R.string.composer_attach_skills), icon = ReiIcons.Terminal, onClick = onSlashCommands, summary = stringResource(R.string.composer_attach_skills_summary))
+        if (onContext != null) SettingsRow(stringResource(R.string.composer_add_context), icon = ReiIcons.Chat, onClick = onContext)
     }
 }
 
@@ -248,10 +250,11 @@ private fun PermissionChoice(level: ChatProfile, selected: Boolean, enabled: Boo
     }
 }
 
-/** "off" reads "Off", "xhigh" reads "Extra high". */
+/** Render the wire value used when the model inherits its reasoning effort. */
 @Composable
 fun effortLabel(level: String): String = when (level) {
     "xhigh" -> stringResource(R.string.composer_effort_extra_high)
+    "off", "" -> stringResource(R.string.composer_effort_default)
     else -> level.replaceFirstChar(Char::uppercase)
 }
 

@@ -217,7 +217,7 @@ export function ProvidersPage({
               <p className="m-0 truncate text-sm font-medium">{row.name}</p>
               <p className="m-0 mt-1 text-xs text-muted-foreground">
                 {isOpenCodeGo(row)
-                  ? "OpenCode Go · opencode.ai"
+                  ? `OpenCode Go · opencode.ai · ${row.api === "responses" ? "Responses" : "Chat Completions"}`
                   : row.kind === "openai-compatible"
                     ? row.baseUrl
                     : `OpenAI · ${row.auth === "oauth" ? "ChatGPT" : "API key"}`}
@@ -287,7 +287,7 @@ export function ProvidersPage({
             {kind === "openai"
               ? "Use an OpenAI API key or sign in with your ChatGPT subscription."
               : go
-                ? "Paste your OpenCode Go API key. Rei uses Go's fixed Chat Completions endpoint."
+                ? "Paste your OpenCode Go API key, then choose the API your models use. Go serves both at its fixed base URL."
                 : "Enter your endpoint URL and API key, if required."}
           </p>
           {kind === "openai" && (
@@ -364,28 +364,27 @@ export function ProvidersPage({
                 />
                 <FieldDescription>
                   {go
-                    ? "OpenCode Go's fixed Chat Completions endpoint."
+                    ? "OpenCode Go's fixed endpoint. Requests go to /chat/completions or /responses."
                     : "HTTPS endpoints are supported. HTTP supports localhost and host.docker.internal for local servers."}
                 </FieldDescription>
               </Field>
-              {!go && (
-                <Field className="gap-2">
-                  <Label htmlFor="provider-api">API</Label>
-                  <NativeSelect
-                    id="provider-api"
-                    value={endpointApi}
-                    disabled={busy}
-                    onChange={(e) => setEndpointApi(e.target.value as CustomEndpointApi)}
-                  >
-                    <option value="chat">Chat Completions</option>
-                    <option value="responses">Responses</option>
-                  </NativeSelect>
-                  <FieldDescription>
-                    Most OpenAI-compatible servers use Chat Completions. Choose Responses only if the endpoint supports
-                    the Responses API at /responses.
-                  </FieldDescription>
-                </Field>
-              )}
+              <Field className="gap-2">
+                <Label htmlFor="provider-api">API</Label>
+                <NativeSelect
+                  id="provider-api"
+                  value={endpointApi}
+                  disabled={busy}
+                  onChange={(e) => setEndpointApi(e.target.value as CustomEndpointApi)}
+                >
+                  <option value="chat">Chat Completions</option>
+                  <option value="responses">Responses</option>
+                </NativeSelect>
+                <FieldDescription>
+                  {go
+                    ? "Go’s open models such as deepseek-v4.1-flash use Chat Completions; its GPT models use Responses."
+                    : "Most OpenAI-compatible servers use Chat Completions. Choose Responses only if the endpoint supports the Responses API at /responses."}
+                </FieldDescription>
+              </Field>
             </>
           )}
           {!(kind === "openai" && auth === "oauth") && (

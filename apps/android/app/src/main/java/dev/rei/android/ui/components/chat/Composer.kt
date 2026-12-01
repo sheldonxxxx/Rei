@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,6 +24,9 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -40,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,27 +63,51 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.ChatProfile
+import dev.rei.android.data.BusySendMode
+import dev.rei.android.data.MessageMention
 import dev.rei.android.data.SkillOption
+import dev.rei.android.feature.chat.ContextChoice
+import dev.rei.android.feature.chat.matchingContext
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviewSurface
 import dev.rei.android.ui.components.ReiPreviews
+import dev.rei.android.ui.components.StatusBanner
+import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 
 internal data class SlashMatch(val start: Int, val end: Int, val query: String)
+
+internal fun parseMentionQuery(text: String, cursor: Int, mentions: List<MessageMention>): SlashMatch? {
+    if (cursor !in 1..text.length) return null
+    val start = text.lastIndexOf('@', cursor - 1)
+    if (start < 0 || start > 0 && !text[start - 1].isWhitespace() ||
+        mentions.any { start >= it.start && start < it.end }) return null
+    val query = text.substring(start + 1, cursor)
+    return if ('\n' in query || query.length > 240) null else SlashMatch(start, cursor, query)
+}
+
+internal fun BusySendMode.actionLabel(): Int =
+    if (this == BusySendMode.Steer) R.string.composer_steer_reply else R.string.composer_queue_reply
 
 internal fun parseSlashQuery(text: String, cursor: Int): SlashMatch? {
     var lead = 0
@@ -114,6 +143,10 @@ data class ComposerState(
     /** Context use, 0–100, once the model has reported; shown only when it is getting full. */
     val contextPercent: Int? = null,
     val enabled: Boolean = true,
+    val mentions: List<MessageMention> = emptyList(),
+    val draftCursor: Int? = null,
+    val busySendMode: BusySendMode = BusySendMode.Steer,
+    val referenceError: UiText? = null,
 ) {
     val hasContent: Boolean get() = draft.isNotBlank() || attachments.isNotEmpty()
     val canSend: Boolean get() = enabled && hasContent && !uploading && !sending && !waitingForAnswer
@@ -150,6 +183,14 @@ fun Composer(
     onSelectSkill: ((SkillOption) -> Unit)? = null,
     onLoadSkills: (() -> Unit)? = null,
     onJumpToApproval: (() -> Unit)? = null,
+    references: List<ContextChoice> = emptyList(),
+    contextLoading: Boolean = false,
+    contextError: String? = null,
+    onContextRetry: () -> Unit = {},
+    onMentionQuery: (Boolean) -> Unit = {},
+    onContextSelect: ((ContextChoice, String, Int, Int) -> Unit)? = null,
+    onRemoveContext: ((MessageMention, String) -> Unit)? = null,
+    onBusySend: ((BusySendMode) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -157,6 +198,7 @@ fun Composer(
     var appliedEpoch by rememberSaveable { mutableIntStateOf(state.draftEpoch) }
     val latestDraft by rememberUpdatedState(state.draft)
     val latestOnDraftChange by rememberUpdatedState(onDraftChange)
+    var sendOptions by remember { mutableStateOf(false) }
 
     // The field owns what you type; the draft is taken back from outside only when its epoch advances,
     // so rotation/recreation restores rememberTextFieldState without wiping live edits.
@@ -164,7 +206,10 @@ fun Composer(
         if (state.draftEpoch != appliedEpoch) {
             appliedEpoch = state.draftEpoch
             if (state.draft != textState.text.toString()) {
-                textState.setTextAndPlaceCursorAtEnd(state.draft)
+                textState.edit {
+                    replace(0, length, state.draft)
+                    selection = TextRange(state.draftCursor?.coerceIn(0, length) ?: length)
+                }
             }
         }
     }
@@ -192,8 +237,27 @@ fun Composer(
                 (q.isEmpty() || skill.name.contains(q, ignoreCase = true) || skill.description.contains(q, ignoreCase = true))
         }
     }
+    val mentionMatch = if (onContextSelect == null || !state.enabled || state.waitingForAnswer) null
+    else parseMentionQuery(textState.text.toString(), textState.selection.end, state.mentions)
+    var dismissed by remember { mutableStateOf<SlashMatch?>(null) }
+    val picker = mentionMatch?.takeUnless { it == dismissed }
+    LaunchedEffect(picker != null) { onMentionQuery(picker != null) }
+    val matches = remember(picker, references) {
+        if (picker == null) emptyList() else references.matchingContext(picker.query.trim())
+            .filter { it.available }.sortedBy { !it.title.startsWith(picker.query.trim(), true) }.take(8)
+    }
+    var highlighted by remember(picker, matches) { mutableIntStateOf(0) }
+    fun chooseContext(choice: ContextChoice) {
+        val match = picker ?: return
+        onContextSelect?.invoke(choice, textState.text.toString(), match.start, match.end)
+    }
+    fun sendNow(mode: BusySendMode? = null) {
+        onDraftChange(textState.text.toString())
+        if (mode == null) onSend() else onBusySend?.invoke(mode)
+    }
 
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.referenceError?.let { StatusBanner(it.asString(), kind = StatusKind.Error) }
         if (state.waitingForAnswer) {
             Surface(
                 onClick = { onJumpToApproval?.invoke() },
@@ -216,7 +280,32 @@ fun Composer(
             }
         }
         val match = slashMatch
-        if (match != null && (showCompact || matchingSkills.isNotEmpty())) {
+        if (picker != null && (matches.isNotEmpty() || contextLoading || contextError != null || picker.query.isBlank())) {
+            Surface(
+                shape = ReiShapes.Card, color = ReiTheme.colors.card, border = BorderStroke(1.dp, colors.outlineVariant),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (contextError != null) StatusBanner(
+                        contextError, kind = StatusKind.Error, actionLabel = stringResource(R.string.common_try_again), onAction = onContextRetry,
+                    )
+                    if (contextLoading || (matches.isEmpty() && contextError == null)) Text(
+                        stringResource(if (contextLoading) R.string.composer_context_loading else R.string.composer_no_context),
+                        Modifier.padding(12.dp),
+                    )
+                    matches.forEachIndexed { index, choice ->
+                        Surface(color = if (index == highlighted) colors.surfaceContainerHigh else ReiTheme.colors.card) {
+                            SlashPopupRow(
+                                command = choice.title,
+                                summary = stringResource(choice.kind.label),
+                                onClick = { chooseContext(choice) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (picker == null && match != null && (showCompact || matchingSkills.isNotEmpty())) {
             Surface(
                 shape = ReiShapes.Card,
                 color = ReiTheme.colors.card,
@@ -253,14 +342,28 @@ fun Composer(
                 }
             }
         }
-        if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.uploading) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.uploading) {
+            FlowRow(
+                Modifier.fillMaxWidth().heightIn(max = 112.dp).verticalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 state.attachments.forEach { file ->
                     RemovableChip(ReiIcons.File, file.name, stringResource(R.string.composer_remove_target, file.name), { onRemoveAttachment(file) })
                 }
                 selectedSkills.forEach { skill ->
                     val command = "/${skill.name}"
                     RemovableChip(ReiIcons.Sparkle, command, stringResource(R.string.composer_remove_target, command), { onRemoveSkill?.invoke(skill) })
+                }
+                state.mentions.forEach { mention ->
+                    val icon = when (mention.kind) {
+                        "page" -> ReiIcons.Page
+                        "connector" -> ReiIcons.Globe
+                        else -> ReiIcons.Chat
+                    }
+                    RemovableChip(icon, mention.label, stringResource(R.string.composer_remove_target, mention.label)) {
+                        onRemoveContext?.invoke(mention, textState.text.toString())
+                    }
                 }
                 if (state.uploading) {
                     Text(stringResource(R.string.composer_uploading), Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
@@ -288,7 +391,19 @@ fun Composer(
                     val messageDesc = stringResource(R.string.composer_placeholder_generic)
                     BasicTextField(
                         state = textState,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = messageDesc },
+                        modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                            if (picker == null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.Escape -> { dismissed = picker; true }
+                                Key.DirectionDown, Key.DirectionUp -> if (matches.isEmpty()) false else {
+                                    val delta = if (event.key == Key.DirectionDown) 1 else -1
+                                    highlighted = (highlighted + delta + matches.size) % matches.size
+                                    true
+                                }
+                                Key.Tab, Key.Enter -> matches.getOrNull(highlighted)?.let { chooseContext(it); true } ?: false
+                                else -> false
+                            }
+                        }.semantics { contentDescription = messageDesc },
                         enabled = state.enabled && !state.waitingForAnswer,
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
@@ -303,9 +418,28 @@ fun Composer(
                         enabled = if (send) state.copy(draft = textState.text.toString()).canSend else !state.stopping,
                         onClick = {
                             haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            if (send) onSend() else onStop()
+                            if (send) sendNow() else onStop()
                         },
                     )
+                }
+            }
+        }
+        if (state.running && onBusySend != null) {
+            val enabled = state.copy(draft = textState.text.toString()).canSend
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button({ sendNow(state.busySendMode) }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(state.busySendMode.actionLabel()))
+                }
+                Box {
+                    ReiIconButton(ReiIcons.MoreVertical, stringResource(R.string.composer_send_options),
+                        { sendOptions = true }, enabled = enabled)
+                    DropdownMenu(sendOptions, onDismissRequest = { sendOptions = false }) {
+                        val other = state.busySendMode.alternative
+                        DropdownMenuItem(
+                            text = { Text(stringResource(other.actionLabel())) },
+                            onClick = { sendOptions = false; sendNow(other) },
+                        )
+                    }
                 }
             }
         }
@@ -342,7 +476,9 @@ fun Composer(
                 ) {
                     state.modelLabel?.let { QuietChip(stringResource(R.string.composer_model_desc, it), it, onModel) }
                     state.effortLabel?.let {
-                        QuietChip(stringResource(R.string.composer_effort_desc, it), stringResource(R.string.composer_effort_chip, it), onEffort)
+                        val label = if (it == stringResource(R.string.composer_effort_default)) it
+                        else stringResource(R.string.composer_effort_chip, it)
+                        QuietChip(stringResource(R.string.composer_effort_desc, it), label, onEffort)
                     }
                     state.profile?.let {
                         val profileLabel = stringResource(it.labelRes)

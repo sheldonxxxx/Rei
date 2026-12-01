@@ -13,6 +13,7 @@ data class ChatAgent(
     val model: String? = null,
     /** `off` keeps the provider's default behavior. */
     val thinkingLevel: String = "off",
+    val defaultProfile: ChatProfile = ChatProfile.Standard,
 )
 
 data class HistoryHit(
@@ -27,6 +28,7 @@ internal fun JsonObject.chatAgent() =
     ChatAgent(
         string("id"), string("name"), string("homeSessionId"), optionalString("avatar").orEmpty(),
         optionalString("model"), optionalString("thinkingLevel") ?: "off",
+        ChatProfile.fromWire(optionalString("defaultProfile")),
     )
 
 internal suspend fun ReiApi.searchHistory(query: String, agentId: String?): List<HistoryHit> {
@@ -54,4 +56,23 @@ internal suspend fun ReiApi.updateChat(id: String, title: String? = null, pinned
 internal suspend fun ReiApi.deleteChat(id: String, deleteForks: Boolean = false) {
     val query = if (deleteForks) mapOf("withForks" to "1") else emptyMap()
     request("DELETE", listOf("api", "sessions", id), query = query)
+}
+
+internal suspend fun ReiApi.clearHomeChat(id: String, deleteForks: Boolean): String? {
+    val query = buildMap {
+        put("clearHome", "1")
+        if (deleteForks) put("withForks", "1")
+    }
+    return request("DELETE", listOf("api", "sessions", id), query = query)
+        .optionalString("homeSessionId")?.takeIf { it.isNotBlank() && it != id }
+}
+
+internal data class HomeChatScope(val forks: Set<String>, val hasSpawned: Boolean)
+
+internal suspend fun ReiApi.homeChatScope(id: String): HomeChatScope {
+    val related = request("GET", listOf("api", "sessions", id, "related")).objects("sessions").map { it.session() }
+    return HomeChatScope(
+        forks = related.mapNotNull { if (it.forkedFromSessionId != null) it.id else null }.toSet(),
+        hasSpawned = related.any { it.origin == "spawned" && it.parentId == id },
+    )
 }

@@ -26,7 +26,9 @@ import dev.rei.android.ui.components.SettingsGroup
 import dev.rei.android.ui.components.SettingsRow
 import dev.rei.android.ui.components.SettingsSwitchRow
 import dev.rei.android.ui.components.StatusBanner
+import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.icons.ReiIcons
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -122,13 +124,15 @@ private fun ConnectorList(api: ReiApi, onBack: () -> Unit, onOpen: (String) -> U
 @Composable
 fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> Unit) {
     val writes = rememberWrites()
-    val loaded = rememberResource("connectors.detail", id) {
+    val loaded = rememberResource("connectors.detail", api to id) {
         connectorList(api.request("GET", listOf("api", "connectors"))).firstOrNull { it.id == id }
     }
     var connector by remember(loaded.value) { mutableStateOf(loaded.value) }
-    var tools by remember { mutableStateOf<List<ConnectorTool>?>(null) }
-    var toolsError by remember { mutableStateOf<UiText?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
+    var tools by remember(api, id) { mutableStateOf<List<ConnectorTool>?>(null) }
+    var toolsError by remember(api, id) { mutableStateOf<UiText?>(null) }
+    var loadingTools by remember(api, id) { mutableStateOf(false) }
+    var refreshing by remember(api, id) { mutableStateOf(false) }
+    var toolsRefreshed by remember(api, id) { mutableStateOf(false) }
     var name by remember(connector?.name) { mutableStateOf(connector?.name.orEmpty()) }
     var token by remember { mutableStateOf("") }
     var tokenHeader by remember(connector?.tokenHeader) { mutableStateOf(connector?.tokenHeader.orEmpty()) }
@@ -138,21 +142,37 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
     val current = connector
 
     suspend fun loadTools(refresh: Boolean) {
+        loadingTools = true
         refreshing = refresh
+        toolsError = null
+        if (refresh) toolsRefreshed = false
         try {
-            val body = api.request("GET", listOf("api", "connectors", id, "tools"), query = if (refresh) mapOf("refresh" to "1") else emptyMap())
-            tools = toolList(body)
-            toolsError = null
-        } catch (failure: ReiApiException) {
-            tools = null
-            toolsError = if (failure.code == "needs_auth") UiText.Resource(R.string.settings_conn_needs_auth_tools) else settingsError(failure)
+            try {
+                val body = api.request("GET", listOf("api", "connectors", id, "tools"), query = if (refresh) mapOf("refresh" to "1") else emptyMap())
+                tools = toolList(body)
+                toolsRefreshed = refresh
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                tools = null
+                toolsError = if (failure is ReiApiException && failure.code == "needs_auth") {
+                    connector = connector?.copy(status = "needs_auth", error = null)
+                    UiText.Resource(R.string.settings_conn_needs_auth_tools)
+                } else settingsError(failure)
+            }
+            // The gateway updates the connection state when it lists tools, including after a failed refresh.
+            if (refresh) {
+                val latest = connectorList(api.request("GET", listOf("api", "connectors"))).firstOrNull { it.id == id }
+                loaded.set(latest)
+                connector = latest
+            }
         } finally {
+            loadingTools = false
             refreshing = false
         }
     }
-    LaunchedEffect(current?.id, current?.status) {
-        if (current?.status == "connected") loadTools(false)
-        else toolsError = if (current?.status == "needs_auth") UiText.Resource(R.string.settings_conn_needs_auth_tools) else null
+    LaunchedEffect(api, current?.id, current?.status) {
+        if (current?.status == "connected" && tools == null && toolsError == null) loadTools(false)
     }
 
     fun patch(body: JsonObject, then: () -> Unit = {}) = writes.run(then) {
@@ -174,6 +194,17 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                         } ?: stringResource(R.string.settings_conn_standalone),
                     ).joinToString("\n"),
                 )
+                if (current.canRefreshTools()) {
+                    FormButton(
+                        stringResource(if (refreshing) R.string.settings_conn_refreshing_tools else R.string.settings_conn_refresh_tools),
+                        primary = false,
+                        enabled = !writes.busy && !loadingTools,
+                        onClick = { writes.run { loadTools(true) } },
+                    )
+                }
+                toolsError?.asString()?.takeUnless { current.status == "error" && it == current.error }
+                    ?.let { StatusBanner(it, kind = StatusKind.Error) }
+                if (toolsRefreshed) StatusBanner(stringResource(R.string.settings_conn_tools_refreshed))
             }
             FormGroup(title = stringResource(R.string.settings_triggers_name_label)) {
                 ReiTextField(name, { name = it.take(80) }, stringResource(R.string.settings_conn_name_label), enabled = !writes.busy)
@@ -183,6 +214,9 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             }
             if (current.status == "needs_auth" && current.auth != "token") {
                 ConnectorSignIn(api, id, busy = writes.busy) { signedIn ->
+                    tools = null
+                    toolsError = null
+                    toolsRefreshed = false
                     connector = signedIn
                     notice = UiText.Resource(R.string.settings_conn_signed_in_notice, signedIn.name)
                     loaded.reload()
@@ -217,7 +251,6 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             }
             SettingsGroup(title = stringResource(R.string.settings_conn_tools_group)) {
                 SettingsRow(stringResource(R.string.settings_conn_tools_disclaimer))
-                toolsError?.let { SettingsRow(it.asString(), destructive = true) }
                 val list = tools
                 if (list != null && list.isEmpty()) SettingsRow(stringResource(R.string.settings_conn_tools_empty))
                 list?.forEachIndexed { index, tool ->
@@ -245,11 +278,8 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                     }
                 }
             }
-            FormGroup {
-                FormButton(stringResource(R.string.settings_conn_refresh_tools), primary = false, enabled = !writes.busy && !refreshing && current.status == "connected", onClick = {
-                    writes.run { loadTools(true) }
-                })
-                if (canRemove) FormButton(stringResource(R.string.settings_conn_remove_btn), primary = false, enabled = !writes.busy, onClick = { confirmRemove = true })
+            if (canRemove) FormGroup {
+                FormButton(stringResource(R.string.settings_conn_remove_btn), primary = false, enabled = !writes.busy, onClick = { confirmRemove = true })
             }
         }
     }

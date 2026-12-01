@@ -433,7 +433,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                   : !options.length
                     ? "No models available"
                     : defaultAvailable
-                      ? `Default (${catalog.default})`
+                      ? `Default (${catalog.labels?.[catalog.default] ?? catalog.default})`
                       : "Default unavailable"}
               </option>
               {choice && !options.includes(choice) && options.length > 0 && (

@@ -204,7 +204,7 @@ class AccessibilityLayoutTest {
             }
         }
         compose.onNodeWithText(str(R.string.chat_takeover_prompt, "Rei")).assertIsDisplayed()
-        compose.onNodeWithText(str(R.string.browser_open)).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithText(str(R.string.chat_takeover_open)).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         compose.onNodeWithContentDescription(str(R.string.composer_send))
             .assert(SemanticsMatcher("non-empty bounds") { it.boundsInRoot.height > 0f && it.boundsInRoot.width > 0f })
             .assertIsDisplayed()

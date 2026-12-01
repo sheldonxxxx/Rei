@@ -9,6 +9,7 @@ import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.WorkspaceRepository
 import dev.rei.android.di.AppDispatchers
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -108,6 +110,66 @@ class LibraryViewModelTest {
             }
             assertTrue(fetchCount.get() > beforeSignal)
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun aPartialMoveKeepsOnlyFailedFilesSelectedForRetry() = runBlocking {
+        val moves = ConcurrentLinkedQueue<Pair<String, String>>()
+        val attempts = AtomicInteger()
+        fun file(id: String) = """{"id":"$id","name":"$id.txt","origin":"upload","createdAt":1,"updatedAt":2,
+            "current":{"fileId":"$id","versionId":"v$id","number":1,"name":"$id.txt","mediaType":"text/plain","size":4,"createdAt":1}}"""
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (val path = request.requestUrl?.encodedPath) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files" -> MockResponse().setBody(
+                        """{"files":[${file("one")},${file("two")}],"nextCursor":null,
+                            "folders":[{"id":"root","name":"Trips","parentId":null},{"id":"camp","name":"Camp","parentId":"root"}]}""",
+                    )
+                    "/api/files/one", "/api/files/two" -> {
+                        moves += path to request.body.readUtf8()
+                        if (path.endsWith("/two") && attempts.incrementAndGet() == 1) MockResponse().setResponseCode(409)
+                            .setBody("""{"error":{"code":"fixture_conflict","message":"Try the second file again"}}""")
+                        else MockResponse().setBody("""{"file":{}}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            try {
+                val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
+                val workspace = WorkspaceRepository(scope, { session.currentApi })
+                session.restore()
+                withTimeout(5_000) { session.state.first { it.signedIn } }
+
+                val savedState = SavedStateHandle()
+                val vm = LibraryViewModel(session, workspace, savedState, dispatchers)
+                withTimeout(5_000) { vm.state.first { it.loaded } }
+                withContext(mainThread) { vm.openFolder("root"); vm.setListView(true) }
+                val inFolder = withTimeout(5_000) { vm.state.first { it.loaded && it.query.folderId == "root" } }
+                assertEquals(listOf("Trips", "Camp"), inFolder.folders.associateBy { it.id }.folderPath("camp").map { it.name })
+                assertTrue(inFolder.listView)
+                assertTrue(vm.state.value.query.toParameters()["folder"] == "root")
+                withContext(mainThread) {
+                    vm.startSelection(inFolder.files.first())
+                    vm.toggleSelection(inFolder.files.last())
+                    vm.applySelection(LibraryAction.Move, "camp")
+                }
+                val partial = withTimeout(5_000) { vm.state.first { it.batchResult?.failed == 1 } }
+                assertEquals(1, partial.batchResult?.succeeded)
+                assertEquals(listOf("two"), partial.selected.map { it.id })
+
+                withContext(mainThread) { vm.applySelection(LibraryAction.Move, "camp") }
+                val complete = withTimeout(5_000) { vm.state.first { it.batchResult?.failed == 0 } }
+                assertTrue(complete.selected.isEmpty())
+                assertEquals(listOf("/api/files/one", "/api/files/two", "/api/files/two"), moves.map { it.first })
+                assertEquals(setOf("""{"folderId":"camp"}"""), moves.map { it.second }.toSet())
+            } finally {
+                scope.cancel()
+            }
         }
     }
 }

@@ -4,9 +4,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LinkTargetTest {
+    @org.junit.Test
+    fun duplicateUnicodeHeadingsResolveLikeKnowledgeOnWeb() {
+        val headings = listOf("日本語", "Release notes", "Release notes", "Release notes-1", "Release notes")
+        assertEquals(0, findKnowledgeHeading(headings, "%E6%97%A5%E6%9C%AC%E8%AA%9E"))
+        assertEquals(2, findKnowledgeHeading(headings, "Release-notes-1"))
+        assertEquals(3, findKnowledgeHeading(headings, "release-notes-1-1"))
+        assertEquals(4, findKnowledgeHeading(headings, "release-notes-2"))
+        assertEquals(-1, findKnowledgeHeading(headings, "removed-heading"))
+    }
     @Test fun `a page reference opens the page`() {
         assertEquals(LinkTarget.Page("p1"), linkTarget("page:p1"))
-        assertEquals(LinkTarget.Page("p1"), linkTarget("page:p1#intro"))
+        assertEquals(LinkTarget.Page("p1", "intro"), linkTarget("page:p1#intro"))
     }
 
     @Test fun `a file reference opens the file at its version when it has one`() {

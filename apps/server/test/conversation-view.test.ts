@@ -1,6 +1,8 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { SessionEvent } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { DEFAULT_WINDOW } from "../src/conversation/view.ts";
 import { buildView } from "../src/conversation/view-model.ts";
 import { viewSseResponse } from "../src/http/sse.ts";
 import { tool } from "./helpers/approvals.ts";
@@ -15,6 +17,57 @@ afterEach(async () => {
 });
 
 describe("the Conversation View over HTTP", () => {
+  it("keeps the request and completed reply together when the window starts on an internal system entry", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    const { store, adapter } = server.host.plane;
+    const tree = await adapter.trees.open(store.getSessionRow(id)!.tree_id);
+    const conv = tree.session(id)!.conv;
+    const requestText = "Check the report for consistency.";
+    const replyText = "The report is consistent.";
+
+    await conv.commit(async (tx) => {
+      await tx.appendEntry(conv.id, {
+        kind: "rei.input",
+        data: { runId: "run-audit", role: "user", text: requestText, at: 1 },
+      });
+      for (let index = 0; index < DEFAULT_WINDOW + 6; index++) {
+        await tx.appendEntry(conv.id, { kind: "pi.system", data: { index } });
+      }
+      await tx.appendEntry(conv.id, {
+        kind: "pi.assistant",
+        model: [
+          {
+            role: "assistant",
+            content: [{ type: "text", text: replyText }],
+            api: "import",
+            provider: "import",
+            model: "test",
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "stop",
+            timestamp: 2,
+          },
+        ],
+      });
+    }, BACKGROUND_CONTEXT);
+
+    const result = await server.client.get(`/api/sessions/${id}`);
+    expect(result.status).toBe(200);
+    expect(result.body.messages.map((message: { role: string; text: string }) => [message.role, message.text])).toEqual(
+      [
+        ["user", requestText],
+        ["assistant", replyText],
+      ],
+    );
+  });
+
   it("keeps a memory card with its source turn when the latest window moves past it", async () => {
     server = await startSignedIn();
     const id = await chat(server);

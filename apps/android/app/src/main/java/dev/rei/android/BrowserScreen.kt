@@ -24,6 +24,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,7 +54,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -78,33 +81,42 @@ fun BrowserScreen(container: AppContainer, sessionId: String, onBack: () -> Unit
     var liveView by remember { mutableStateOf<RemoteViewport?>(null) }
     var dragging by rememberSaveable { mutableStateOf(false) }
     var editAddress by rememberSaveable { mutableStateOf(false) }
+    val controlAction: @Composable () -> Unit = {
+        Button(
+            onClick = if (state.control) vm::requestReturnControl else vm::takeOver,
+            enabled = !vm.busy,
+            modifier = Modifier.padding(start = 4.dp, end = 8.dp).heightIn(min = 48.dp),
+        ) {
+            Text(stringResource(if (state.control) R.string.browser_return_control else R.string.browser_take_over))
+        }
+    }
 
     Column(modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ReiIconButton(ReiIcons.Close, stringResource(R.string.browser_close), onBack)
-            Column(Modifier.weight(1f)) {
-                Text(state.title.ifBlank { stringResource(R.string.browser_title) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (state.url.isNotBlank()) {
-                    Text(
-                        state.url,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val hasControlAction = state.control || state.ready
+            val stackAction = maxWidth < (320 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+            Column {
+                Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ReiIconButton(ReiIcons.Close, stringResource(R.string.browser_close), onBack)
+                    Column(Modifier.weight(1f)) {
+                        Text(state.title.ifBlank { stringResource(R.string.browser_title) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (state.url.isNotBlank()) {
+                            Text(
+                                state.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (hasControlAction && !stackAction) controlAction()
                 }
-            }
-            when {
-                state.control -> Button(
-                    onClick = vm::requestReturnControl,
-                    enabled = !vm.busy,
-                    modifier = Modifier.padding(start = 4.dp, end = 8.dp).heightIn(min = 48.dp),
-                ) { Text(stringResource(R.string.browser_return_control)) }
-                state.ready -> Button(
-                    onClick = vm::takeOver,
-                    enabled = !vm.busy,
-                    modifier = Modifier.padding(start = 4.dp, end = 8.dp).heightIn(min = 48.dp),
-                ) { Text(stringResource(R.string.browser_take_over)) }
+                if (hasControlAction && stackAction) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+                        controlAction()
+                    }
+                }
             }
         }
 
@@ -137,7 +149,7 @@ fun BrowserScreen(container: AppContainer, sessionId: String, onBack: () -> Unit
             }
         }
 
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds(), contentAlignment = Alignment.Center) {
             AndroidView(
                 factory = { RemoteViewport(it).also { view -> liveView = view } },
                 modifier = Modifier.fillMaxSize(),
@@ -204,8 +216,13 @@ fun BrowserScreen(container: AppContainer, sessionId: String, onBack: () -> Unit
             title = { Text(stringResource(if (pending) R.string.browser_decline_takeover else R.string.browser_return_control)) },
             text = { ReiTextField(note, { note = it.take(500) }, stringResource(R.string.browser_note_optional), singleLine = false, minLines = 2) },
             confirmButton = {
-                Button(onClick = { vm.endTakeover(if (pending) "cancel" else "done", note) }, enabled = !vm.busy) {
-                    Text(stringResource(if (pending) R.string.browser_decline else R.string.common_done))
+                Button(
+                    onClick = {
+                        if (pending) vm.endTakeover("cancel", note) else vm.endTakeover("done", note, onBack)
+                    },
+                    enabled = !vm.busy,
+                ) {
+                    Text(stringResource(if (pending) R.string.browser_decline else R.string.browser_return_control))
                 }
             },
             dismissButton = {

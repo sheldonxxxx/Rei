@@ -6,10 +6,13 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -175,6 +178,110 @@ class ChatCatalogRepositoryTest {
             assertFalse(resetState.historyLoaded)
             assertTrue(prefs.data.isEmpty())
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun clearingHomeWaitsForTheReplacementAndIgnoresDelayedCatalogEvents() = runBlocking {
+        val deleteStarted = AtomicBoolean(false)
+        val releaseDelete = CountDownLatch(1)
+        val replayStale = AtomicBoolean(false)
+        val attempts = AtomicInteger()
+        val old = sessionJson("home", "Old Home").replace("\"user\"", "\"home\"")
+        val fresh = sessionJson("fresh", "Fresh Home").replace("\"user\"", "\"home\"")
+        val fork = sessionJson("fork", "Branch").dropLast(1) + ""","forkedFrom":{"sessionId":"home"}}"""
+        val separate = sessionJson("separate", "Separate")
+        fun agent(homeId: String) = """{"id":"a1","name":"Planner","homeSessionId":"$homeId"}"""
+        fun snapshot(homeId: String, sessions: String) =
+            """{"defaultAgentId":"a1","agents":[${agent(homeId)}],"sessions":[$sessions]}"""
+        fun event(name: String, json: String) = "id: 1\nevent: $name\ndata: $json\n\n"
+
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/agents" -> MockResponse().setBody("""{"agents":[${agent("home")}]}""")
+                    "/api/stream" -> {
+                        val body = when {
+                            replayStale.get() -> event("snapshot", snapshot("home", "$old,$fork,$separate,$fresh")) +
+                                event("agent.upserted", """{"agent":${agent("home")}}""") +
+                                event("session.upserted", """{"session":$old}""") +
+                                event("session.upserted", """{"session":$fork}""") +
+                                event("session.upserted", """{"session":${sessionJson("separate", "Separate", pinned = true)}}""")
+                            deleteStarted.get() -> event("agent.upserted", """{"agent":${agent("fresh")}}""") +
+                                event("session.upserted", """{"session":$fresh}""") +
+                                event("session.removed", """{"sessionId":"home"}""")
+                            else -> event("snapshot", snapshot("home", "$old,$fork,$separate"))
+                        }
+                        MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body)
+                    }
+                    "/api/sessions/home" -> {
+                        if (request.method != "DELETE" || request.requestUrl?.queryParameter("clearHome") != "1") {
+                            MockResponse().setResponseCode(400)
+                        } else if (attempts.incrementAndGet() == 1) {
+                            MockResponse().setResponseCode(503).setBody("""{"error":{"code":"unavailable","message":"Retry."}}""")
+                        } else if (request.requestUrl?.queryParameter("withForks") != "1") {
+                            MockResponse().setResponseCode(400)
+                        } else {
+                            deleteStarted.set(true)
+                            releaseDelete.await(8, TimeUnit.SECONDS)
+                            MockResponse().setBody("""{"ok":true,"homeSessionId":"fresh"}""")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val preferences = InMemoryPreferences()
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
+            val catalog = ChatCatalogRepository(scope, session, preferences, dispatchers)
+            try {
+                session.restore()
+                withTimeout(5_000) { session.state.first { it.signedIn } }
+                withContext(mainThread) { session.foreground(true) }
+                val initial = withTimeout(5_000) { catalog.state.first { it.sessionId == "home" } }
+                val home = initial.sessions.first { it.id == "home" }
+                preferences.edit().putString("draft:$url:home", "Home draft")
+                    .putString("draft:$url:fork", "Branch draft").putString("draft:$url:separate", "Separate draft").apply()
+                val failure = withContext(mainThread) {
+                    runCatching { catalog.clearHomeChat(home, emptySet()) }.exceptionOrNull()
+                }
+                assertEquals(503, (failure as? ReiApiException)?.status)
+                assertEquals("home", catalog.state.value.sessionId)
+                assertEquals("Home draft", preferences.getString("draft:$url:home", null))
+
+                val clearing = async(mainThread) { catalog.clearHomeChat(home, setOf("fork")) }
+                val pending = withTimeout(5_000) { catalog.state.first { "home" in it.removedSessionIds } }
+                assertEquals("home", pending.sessionId)
+                assertFalse(withContext(mainThread) { catalog.closeUnavailableChat("home") })
+                releaseDelete.countDown()
+                assertEquals("fresh", withTimeout(5_000) { clearing.await() })
+
+                replayStale.set(true)
+                val settled = withTimeout(5_000) {
+                    catalog.state.first { state -> state.sessions.any { it.id == "separate" && it.pinned } }
+                }
+                assertEquals("fresh", settled.sessionId)
+                assertEquals("fresh", settled.agents.single().homeSessionId)
+                assertEquals(setOf("fresh", "separate"), settled.sessions.map(Session::id).toSet())
+                assertEquals("fresh", preferences.getString("last:$url", null))
+                assertNull(preferences.getString("draft:$url:home", null))
+                assertNull(preferences.getString("draft:$url:fork", null))
+                assertEquals("Separate draft", preferences.getString("draft:$url:separate", null))
+
+                withContext(mainThread) {
+                    catalog.openChat("separate")
+                    catalog.openChat("fork")
+                    assertEquals("separate", catalog.state.value.sessionId)
+                    catalog.selectAgent(initial.agents.single())
+                    assertEquals("fresh", catalog.state.value.sessionId)
+                }
+            } finally {
+                releaseDelete.countDown()
+                scope.cancel()
+            }
         }
     }
 }
