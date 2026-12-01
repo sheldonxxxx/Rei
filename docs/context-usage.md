@@ -4,7 +4,7 @@ The composer has a compact input and a right-aligned toolbar below it: model and
 
 Hover or keyboard focus on the circular gauge shows used tokens / maximum context and the used percentage. Click opens a breakdown of input, cached input (a subset of input), latest output, remaining capacity and the model's configured context window. Escape and outside presses dismiss the breakdown. The ring uses warning colour from 75% and destructive colour from 90%.
 
-`GET /api/sessions/:id/context` returns the most recent completed chat or agent-task model call for a visible session. Steps store numeric context fields. Instrumentation records the runtime model's configured context window and reuses the validated provider-usage normalization, including cache writes in inclusive input. Usage is input plus output from that single call, never a sum across calls. Title and memory calls are excluded.
+`GET /api/sessions/:id/context` returns the most recent completed chat or agent-task model call for a visible session. Steps store numeric context fields. Instrumentation records the runtime model's configured context window and reuses the validated provider-usage normalization for the Responses and Chat Completions APIs, including cache writes in inclusive input. Usage is input plus output from that single call, never a sum across calls. Title and memory calls are excluded.
 
 The display is a snapshot, not a tokenizer prediction: it excludes unsent drafts and subsequent tool results, and uses the model configuration at the recorded call. Missing provider reports and unreported totals remain unavailable; reported counts are never fabricated. The gauge refreshes on chat/run changes and polls every three seconds while a run is active.
 

@@ -22,8 +22,33 @@ export interface UsageEvidence {
 }
 const object = (v: unknown): Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+/** Cache-read tokens in every placement pi-ai's Chat Completions parser accepts: OpenAI, DeepSeek and Kimi. */
+const completionCacheRead = (u: Record<string, unknown>): number | null =>
+  tokenCount(object(u.prompt_tokens_details).cached_tokens) ??
+  tokenCount(u.prompt_cache_hit_tokens) ??
+  tokenCount(u.cached_tokens);
+const completionReasoning = (u: Record<string, unknown>): number | null =>
+  tokenCount(object(u.completion_tokens_details).reasoning_tokens) ?? tokenCount(u.reasoning_tokens);
+/** A Chat Completions usage chunk, or Moonshot's `choices[0].usage` fallback. Absent usage keeps the evidence unknown. */
+function completionEvidence(event: unknown): UsageEvidence | null | undefined {
+  const e = object(event);
+  const choice = Array.isArray(e.choices) ? object(e.choices[0]) : {};
+  const u = Object.keys(object(e.usage)).length ? object(e.usage) : object(choice.usage);
+  if (!Object.keys(u).length) return undefined;
+  const input = tokenCount(u.prompt_tokens);
+  // No prompt count is not a zero-token call: leave it unknown rather than validating Pi's default zero.
+  if (input === null) return null;
+  return {
+    input,
+    // Pi stores cache reads and writes separately and defaults absent fields to zero; mirror that here.
+    cached: completionCacheRead(u) ?? 0,
+    output: tokenCount(u.completion_tokens),
+    reasoning: completionReasoning(u) ?? 0,
+  };
+}
 /** Pi's read-only provider-event observer: retain numeric usage fields only, never event text. */
-export function usageEvidenceFromEvent(event: unknown): UsageEvidence | null | undefined {
+export function usageEvidenceFromEvent(event: unknown, api?: string): UsageEvidence | null | undefined {
+  if (api === "openai-completions") return completionEvidence(event);
   const e = object(event);
   if (!["response.completed", "response.done", "response.incomplete", "response.failed"].includes(String(e.type)))
     return undefined;
@@ -41,14 +66,22 @@ export const tokenCount = (v: unknown): number | null =>
 const sum = (...v: (number | null)[]): number | null =>
   v.every((n) => n !== null) ? tokenCount(v.reduce<number>((a, b) => a + b!, 0)) : null;
 
-/** Pi 1.4.0 openai-responses-shared subtracts cacheRead AND cacheWrite from inclusive input_tokens.
- * Only that currently supported API is trusted. Unknown APIs remain unreported until their semantics are verified.
- * The raw numeric evidence masks absent fields that Pi otherwise changes into zero, and cross-checks inclusive input.
- * Failed/aborted calls retain reliable partial reports; synthetic failures without evidence are unknown, never zero.
+/** Pi 1.4.0 subtracts cacheRead AND cacheWrite from the provider's inclusive prompt/input count on both the
+ * Responses APIs (openai-responses-shared) and Chat Completions (openai-completions). Either way the evidence
+ * must recombine to the provider's own inclusive number. Other APIs remain unreported until their semantics are
+ * verified. The raw numeric evidence masks absent fields that Pi otherwise changes into zero, and cross-checks
+ * inclusive input. Failed/aborted calls retain reliable partial reports; synthetic failures without evidence are
+ * unknown, never zero.
  */
 export function normalizeUsage(message: AssistantMessage | undefined, evidence?: UsageEvidence | null): TokenReport {
   const empty = Object.fromEntries(USAGE_METRICS.map((m) => [m, null])) as TokenReport;
-  if (!message?.usage || (message.api !== "openai-responses" && message.api !== "openai-codex-responses") || !evidence)
+  if (
+    !message?.usage ||
+    (message.api !== "openai-responses" &&
+      message.api !== "openai-codex-responses" &&
+      message.api !== "openai-completions") ||
+    !evidence
+  )
     return empty;
   const u = message.usage;
   const inclusive = sum(tokenCount(u.input), tokenCount(u.cacheRead), tokenCount(u.cacheWrite));

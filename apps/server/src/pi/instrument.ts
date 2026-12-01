@@ -207,7 +207,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
       const callOptions: Record<string, any> = {
         ...options,
         onProviderStreamEvent: async (event: unknown, m: unknown) => {
-          const evidence = usageEvidenceFromEvent(event);
+          const evidence = usageEvidenceFromEvent(event, (m as { api?: string } | undefined)?.api);
           if (evidence !== undefined) step.usageEvidence = evidence;
           await callerOnProviderEvent?.(event, m);
         },

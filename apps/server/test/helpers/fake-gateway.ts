@@ -1,5 +1,6 @@
-// A fake gateway for the offline tests: speaks the OpenAI Responses SSE format on 127.0.0.1, checks the stand-in
-// bearer, and keeps every request (headers + raw body) so tests can compare bytes.
+// A fake gateway for the offline tests: speaks the OpenAI Responses SSE format on 127.0.0.1, or Chat Completions
+// when a script asks for it, checks the stand-in bearer, and keeps every request (headers + raw body) so tests can
+// compare bytes.
 import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import type { FakeMcpGateway } from "./fake-mcp.ts";
@@ -16,6 +17,7 @@ export interface Seen {
 
 export type Behavior =
   | { kind: "text"; text: string; chunkDelayMs?: number; usage?: unknown }
+  | { kind: "chat"; text: string; usage?: unknown }
   | { kind: "stall_first" } // headers go out, then nothing
   | { kind: "stall_mid"; text: string } // one delta, then nothing
   | { kind: "hang_headers" } // never answer at all
@@ -98,6 +100,33 @@ export async function startFakeGateway(options: FakeGatewayOptions) {
       }
       if (b.kind === "hang_headers") return;
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+      if (b.kind === "chat") {
+        const model = (rec.json as { model?: string })?.model ?? "m";
+        const chunk = (choices: unknown[], usage?: unknown) =>
+          res.write(
+            `data: ${JSON.stringify({
+              id: `chatcmpl_${rec.n}`,
+              object: "chat.completion.chunk",
+              created: Math.floor(Date.now() / 1000),
+              model,
+              choices,
+              ...(usage !== undefined ? { usage } : {}),
+            })}\n\n`,
+          );
+        chunk([{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }]);
+        for (const p of b.text.match(/.{1,12}/gs) ?? [b.text])
+          chunk([{ index: 0, delta: { content: p }, finish_reason: null }]);
+        chunk([{ index: 0, delta: {}, finish_reason: "stop" }]);
+        // OpenAI sends the report in a final chunk with no choices, so Pi's parser sees it during the stream.
+        chunk(
+          [],
+          b.usage === undefined
+            ? { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18, prompt_tokens_details: { cached_tokens: 0 } }
+            : b.usage,
+        );
+        res.end("data: [DONE]\n\n");
+        return;
+      }
       const id = `resp_${rec.n}`;
       const base = {
         id,

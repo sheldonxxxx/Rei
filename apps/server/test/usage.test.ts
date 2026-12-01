@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { ProviderConnection } from "@rei/protocol";
 import { USAGE_METRICS, USAGE_PURPOSES, type UsagePurpose, type UsageResponse } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseUsage } from "../../gateway/src/core/meter.ts";
@@ -31,6 +32,14 @@ const raw = {
   output_tokens_details: { reasoning_tokens: 50 },
 };
 const evidence = usageEvidenceFromEvent({ type: "response.completed", response: { usage: raw } })!;
+const chatRaw = {
+  prompt_tokens: 1000,
+  completion_tokens: 150,
+  total_tokens: 1150,
+  prompt_tokens_details: { cached_tokens: 600 },
+  completion_tokens_details: { reasoning_tokens: 50 },
+};
+const chatEvidence = usageEvidenceFromEvent({ choices: [], usage: chatRaw }, "openai-completions")!;
 function message(usage: Partial<AssistantMessage["usage"]> = {}): AssistantMessage {
   return {
     role: "assistant",
@@ -52,6 +61,10 @@ function message(usage: Partial<AssistantMessage["usage"]> = {}): AssistantMessa
     },
   };
 }
+const chatMessage = (usage: Partial<AssistantMessage["usage"]> = {}): AssistantMessage => ({
+  ...message(usage),
+  api: "openai-completions",
+});
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), "rei-usage-"));
   const path = join(dir, "app.sqlite");
@@ -510,6 +523,33 @@ describe("Pi usage normalization", () => {
     expect(normalizeUsage({ ...message(), api: "faux" }, evidence).inputTotal).toBeNull();
     expect(usageEvidenceFromEvent({ type: "response.completed", response: {} })).toBeNull();
   });
+  it("normalizes Chat Completions usage from its own chunks, including provider field variants", () => {
+    expect(normalizeUsage(chatMessage(), chatEvidence)).toMatchObject({
+      inputTotal: 1000,
+      inputCached: 600,
+      inputUncached: 400,
+      outputTotal: 150,
+      totalProcessed: 1150,
+      reasoningOutput: 50,
+    });
+    // DeepSeek and Kimi place the cache hit outside prompt_tokens_details.
+    const deepseek = usageEvidenceFromEvent(
+      { usage: { prompt_tokens: 1000, completion_tokens: 150, prompt_cache_hit_tokens: 600, reasoning_tokens: 50 } },
+      "openai-completions",
+    );
+    expect(normalizeUsage(chatMessage(), deepseek)).toMatchObject({
+      inputTotal: 1000,
+      inputCached: 600,
+      outputTotal: 150,
+      reasoningOutput: 50,
+    });
+    // Moonshot reports on the choice instead of the chunk.
+    const moonshot = usageEvidenceFromEvent({ choices: [{ usage: chatRaw }] }, "openai-completions");
+    expect(normalizeUsage(chatMessage(), moonshot).inputTotal).toBe(1000);
+    // A report without prompt_tokens, or no usage at all, is unknown rather than a zero-token call.
+    expect(usageEvidenceFromEvent({ usage: { completion_tokens: 1 } }, "openai-completions")).toBeNull();
+    expect(usageEvidenceFromEvent({ choices: [{ delta: {} }] }, "openai-completions")).toBeUndefined();
+  });
 });
 
 let server: TestServer | undefined;
@@ -643,6 +683,60 @@ describe("Usage API and real Pi instrumentation", () => {
       expect(usage.summary.tokens.totalProcessed).toBe(1150);
       expect(new Set(gateway.seen.map((r) => r.headers["x-rei-step-id"])).size).toBe(1);
       expect(gateway.seen[0]!.headers["x-rei-step-id"]).toBeTruthy();
+    } finally {
+      f.close();
+    }
+  });
+
+  it("records context tokens for a Chat Completions connection", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: () => ({ kind: "chat", text: "ok", usage: chatRaw }),
+    });
+    const f = fixture();
+    try {
+      const endpoint: ProviderConnection = {
+        id: "chat-one",
+        name: "Chat endpoint",
+        kind: "openai-compatible",
+        auth: "api_key",
+        connected: true,
+        baseUrl: "https://llm.example/v1",
+        models: ["model-a"],
+        modelInfo: { "model-a": { contextWindow: 1_000_000 } },
+      };
+      const runtime = await createModelRuntime({
+        mode: "gateway",
+        standin: { read: async () => STANDIN },
+        providerConnections: [endpoint],
+      });
+      const models = instrumentModels(runtime.models, {
+        recorder: f.recorder,
+        gatewayUrl: gateway.url,
+        resolveCall: () => ({
+          sessionId: undefined,
+          runId: "run-chat",
+          purpose: "chat",
+          deadlines: DEFAULT_DEADLINES,
+        }),
+      });
+      const reply = await models.completeSimple(models.getModel("chat-one", "model-a")!, {
+        messages: [{ role: "user", content: "Hi", timestamp: activation }],
+      });
+      expect(reply.stopReason).toBe("stop");
+      expect(gateway.seen[0]!.path).toBe("/v1/chat/completions");
+      expect(
+        f.db.get(
+          "SELECT context_window, context_input, context_cached, context_output FROM steps WHERE type = 'llm.call'",
+        ),
+      ).toEqual({ context_window: 1_000_000, context_input: 1000, context_cached: 600, context_output: 150 });
+      expect(f.read().summary.tokens).toMatchObject({
+        inputTotal: 1000,
+        inputCached: 600,
+        inputUncached: 400,
+        outputTotal: 150,
+        totalProcessed: 1150,
+      });
     } finally {
       f.close();
     }
