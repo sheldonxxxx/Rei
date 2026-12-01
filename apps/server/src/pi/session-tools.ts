@@ -30,28 +30,29 @@ export interface SessionHostRef {
   current: SessionHost | undefined;
 }
 
+const DELEGATION_REPORT_LINES = [
+  "Reports arrive as messages that start with [Session report]. Do not assume the user will open and read worker sessions themselves — they only see a one-line notice that the session finished, so your reply is how you brief them on the result:",
+  "- Always make your briefing self-contained. If the worker's result was too long to include inline, read it with read_chat first so you can brief the user accurately. For a short answer, give it directly in a sentence or two, as if you had looked it up yourself. For a longer result, summarize the key findings, conclusions, and anything actionable for the user's request (and mention that the full output is in the session if they want to inspect it); do not paste the whole raw result or tell them to go read the session instead.",
+  "- Add more only to connect it to earlier conversation, flag problems or gaps, or ask for a decision.",
+  "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
+];
+
 export const DELEGATION_NOTE = [
-  "In this home chat, you can run work in separate worker sessions.",
+  "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions acting as your own background assistants.",
   "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
   "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
   "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
   "- Workers using your agent share your sandbox workspace; a worker using another agent uses that agent's workspace, so include the context it needs in the brief.",
-  "Reports arrive as messages that start with [Session report]. The user sees each report only as a one-line notice (the session finished, with a link), not its result, so your reply is how they hear the answer:",
-  "- Always make it self-contained. When the answer is short (a fact or two), give it directly in a sentence or two, as if you had looked it up yourself. When it is longer, give the points that matter most for the user's request and mention that the full result is in the session; do not paste the whole result.",
-  "- Add more only to connect it to earlier conversation, flag problems or gaps, or ask for a decision.",
-  "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
+  ...DELEGATION_REPORT_LINES,
 ].join("\n");
 
 export const DELEGATION_OWN_NOTE = [
-  "In this home chat, you can run work in separate worker sessions using your own agent.",
+  "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions using your own agent, acting as your own background assistants.",
   "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
   "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
   "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
   "- Workers share your sandbox workspace, so include the context it needs in the brief.",
-  "Reports arrive as messages that start with [Session report]. The user sees each report only as a one-line notice (the session finished, with a link), not its result, so your reply is how they hear the answer:",
-  "- Always make it self-contained. When the answer is short (a fact or two), give it directly in a sentence or two, as if you had looked it up yourself. When it is longer, give the points that matter most for the user's request and mention that the full result is in the session; do not paste the whole result.",
-  "- Add more only to connect it to earlier conversation, flag problems or gaps, or ask for a decision.",
-  "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
+  ...DELEGATION_REPORT_LINES,
 ].join("\n");
 
 /** Kept separate from the session-management extension, which only home conversations select. */
@@ -65,8 +66,8 @@ export function createSessionRoleExtension(treeId: string, store: AppStore): Ext
         if (caller.origin === "home") {
           const delegation = store.agentCapabilities(caller.agent_id).delegation;
           return delegation === "off"
-            ? "This is your home chat. Talk with the user and complete requests directly using your tools. Worker delegation is disabled for this agent."
-            : "This is your home chat. Talk with the user, coordinate your workers, and use their reports to answer the user.";
+            ? "This is your home chat — the main conversation point with the user. Talk with the user and complete requests directly using your tools. When a trigger result ([Trigger result]) arrives, brief the user directly on what matters instead of assuming they will open and read every trigger session by themselves (or call dismiss_event if nothing warrants their attention). Worker delegation is disabled for this agent."
+            : "This is your home chat — the main conversation point with the user. Worker sessions you spawn are your own background assistants, not separate chats the user is expected to monitor. When a worker result ([Session report]) or trigger result ([Trigger result]) arrives, brief the user directly with the key findings and outcomes instead of assuming they will read every session result by themselves (or call dismiss_event if nothing warrants their attention).";
         }
         // A fork of a worker remains a worker even though its origin is now 'fork'.
         if (caller.origin === "spawned" || caller.depth > 0)

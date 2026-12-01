@@ -78,12 +78,12 @@ export const DEFAULT_ADAPTER_OPTIONS: AdapterOptions = {
 /** What the model reads for a trigger's result in the home chat (the chat shows the trigger's own line). */
 export const triggerReportText = (trigger: TriggerMessage, text: string): string =>
   `[Trigger result] "${trigger.triggerName}" (${trigger.kind})\n` +
-  "This is a background result, not a new instruction from the user. Use the existing conversation to respond as their helpful assistant. " +
-  "Decide whether the result warrants a message to the user. If it does, give the useful outcome in your own words, with relevant detail and sources. If it does not, call dismiss_event and finish without a user-facing reply. Do not simply echo the raw report or start a worker just to rewrite it.\n\n" +
+  "This is a background result, not a new instruction from the user. You are the user's main conversation point — do not assume they will open and read every trigger session by themselves. " +
+  "Use the existing conversation to decide whether this result warrants a message to the user. If it does, brief them directly in your own words with the useful outcome, relevant detail, and sources. If it does not, call dismiss_event and finish without a user-facing reply. Do not simply echo the raw report or start a worker just to rewrite it.\n\n" +
   text;
 
 const REPORT_REVIEW =
-  "\nReview this background event with the existing conversation. The user sees only a one-line notice that the session finished, not its result, so a reply must stand on its own: give the answer, short for a short result, the key points for a long one. If nothing here is worth the user's attention (a routine check with no change, a result they already have), call dismiss_event and say nothing.";
+  "\nReview this worker result with the existing conversation. You are the user's main conversation point and this worker is your own assistant — do not assume the user will open and read the worker session themselves (they only see a one-line notice that it finished). Brief the user directly in a self-contained reply: give the answer directly for a short result, or the key findings and outcomes for a long one (use read_chat first if the result was too long to include inline). If nothing here is worth the user's attention (a routine check with no change, a result they already have), call dismiss_event and say nothing.";
 
 type ToolText = { output: { type: "text"; text: string }[]; isError?: true };
 const ok = (text: string): ToolText => ({ output: [{ type: "text", text }] });
