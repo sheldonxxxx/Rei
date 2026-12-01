@@ -4,4 +4,4 @@ import type { ReadSection } from "@rei/protocol";
 export type Section = ReadSection;
 
 /** The id of the text before the first heading. */
-export const TOP_SECTION = "top";
+export { TOP_SECTION } from "@rei/protocol";

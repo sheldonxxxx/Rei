@@ -22,6 +22,7 @@ import { loadConfig, resolveStandin } from "./node/config.ts";
 import { FileCredentialStore } from "./node/credstore.ts";
 import { modelsReader } from "./node/modelsfile.ts";
 import { FileProviderManager } from "./node/providers.ts";
+import { isPublicReadHost } from "./node/public-read-host.ts";
 import { SearchSetup } from "./node/search-setup.ts";
 import { FileSecretStore } from "./node/secretstore.ts";
 import { subscriptionSearch } from "./node/subscription-search.ts";
@@ -92,6 +93,7 @@ const apps = createGatewayApps({
     ? { fcm: createFcmSender(await readFcmAccount(config.fcmServiceAccount), fetch, Date.now) }
     : {}),
   search: searchSetup.config,
+  isPublicReadHost,
 });
 
 const recoverConnectors = () => {

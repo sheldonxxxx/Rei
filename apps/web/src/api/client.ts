@@ -276,6 +276,9 @@ export function createApi(options: ApiOptions = {}) {
     updateModelSettings: (req: UpdateModelSettingsRequest) =>
       request<ModelSettingsResponse>("PUT", "/api/settings/models", req),
     getProviders: () => request<ProviderConnectionsResponse>("GET", "/api/providers"),
+    getFetchSetup: () => request<import("@rei/protocol").FetchSetupSettings>("GET", "/api/providers/fetch-settings"),
+    saveFetchSetup: (req: import("@rei/protocol").SaveFetchSetupSettings) =>
+      post<import("@rei/protocol").FetchSetupSettings>("/api/providers/fetch-settings", req),
     getSearchSetup: () => request<import("@rei/protocol").SearchSetupSettings>("GET", "/api/providers/search-settings"),
     saveSearchSetup: (req: import("@rei/protocol").SaveSearchSetupSettings) =>
       post<import("@rei/protocol").SearchSetupSettings>("/api/providers/search-settings", req),

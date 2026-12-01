@@ -3,7 +3,7 @@
 // only, so this also runs in a Worker.
 
 import type { CallerBudget, GatewayCaller, GatewayCallerScope } from "@rei/protocol";
-import { b64u, HttpError } from "./http.ts";
+import { b64u, HttpError, sha256Hex } from "./http.ts";
 import type { Redactor } from "./redact.ts";
 import { constantTimeEqual } from "./redact.ts";
 import type { SecretStore } from "./secrets.ts";
@@ -134,11 +134,6 @@ interface StoredCaller {
   createdAt: number;
   rotatedAt: number | null;
   revokedAt: number | null;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-  return [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 function sameHex(a: string, b: string): boolean {

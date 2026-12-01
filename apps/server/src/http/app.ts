@@ -60,6 +60,7 @@ import {
   endTakeoverRoute,
   eventSourcesRoute,
   exportSkillRoute,
+  fetchSettingsRoute,
   filePreview,
   firstTimeSetupRoute,
   forgetBackupRepositoryRoute,
@@ -137,6 +138,7 @@ import {
   type SignedInResponse,
   sandboxNetworkRoute,
   saveEmbeddingSetupRoute,
+  saveFetchSettingsRoute,
   saveMemorySetupRoute,
   saveProviderRoute,
   saveSearchSettingsRoute,
@@ -988,6 +990,10 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, searchSettingsRoute, contract, () => providers("Search settings").searchSettings());
   mountRoute(app, saveSearchSettingsRoute, contract, (_c, { body }) =>
     providers("Search settings").saveSearchSettings(body),
+  );
+  mountRoute(app, fetchSettingsRoute, contract, () => providers("Web fetch settings").fetchSettings());
+  mountRoute(app, saveFetchSettingsRoute, contract, (_c, { body }) =>
+    providers("Web fetch settings").saveFetchSettings(body),
   );
   mountRoute(app, scanProviderModelsRoute, contract, (_c, { body }) => providers().scanModels(body));
   // Re-reads one custom endpoint's limits and saves them with its models unchanged; the user's own overrides are not touched.

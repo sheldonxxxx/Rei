@@ -43,6 +43,7 @@ export * from "./memory.ts";
 export * from "./network.ts";
 export * from "./plugins.ts";
 export * from "./read.ts";
+export { sectionsOf, slug as sectionSlug, TOP_SECTION } from "./read-sections.ts";
 export * from "./skills.ts";
 export * from "./slug.ts";
 export * from "./stream.ts";

@@ -1,5 +1,5 @@
 // What web_fetch read from a page, and how a slice of it is shown to the model. Where pages are kept: documents.ts.
-import type { ReadExtractor } from "@rei/protocol";
+import type { ReadExtractor, ReadMethod } from "@rei/protocol";
 import { fenceWithId, originOf } from "./fence.ts";
 import type { Section } from "./sections.ts";
 import type { PageQuality } from "./types.ts";
@@ -16,7 +16,7 @@ export interface CachedPage {
   /** Ours, not the page's: where the text came from when it is not the page as shown. Told before the fence. */
   note?: string;
   /** "render": read from the page as the browser rendered it (ADR 0017); unset: fetched over HTTP. */
-  method?: "http" | "render";
+  method?: ReadMethod;
 }
 
 export const SLICE_CHARS = 20_000;

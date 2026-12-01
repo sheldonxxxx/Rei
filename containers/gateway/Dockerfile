@@ -13,6 +13,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/protocol/package.json packages/protocol/
 COPY packages/logging/package.json packages/logging/
+COPY packages/network/package.json packages/network/
 COPY apps/gateway/package.json apps/gateway/
 COPY apps/server/package.json apps/server/
 COPY apps/egress/package.json apps/egress/
@@ -35,6 +36,8 @@ COPY packages/protocol/package.json ./packages/protocol/package.json
 COPY packages/protocol/src ./packages/protocol/src
 COPY packages/logging/package.json ./packages/logging/package.json
 COPY packages/logging/src ./packages/logging/src
+COPY packages/network/package.json ./packages/network/package.json
+COPY packages/network/src ./packages/network/src
 COPY apps/gateway/package.json ./apps/gateway/package.json
 COPY --chown=1100:1100 apps/gateway/src ./apps/gateway/src
 WORKDIR /app/apps/gateway

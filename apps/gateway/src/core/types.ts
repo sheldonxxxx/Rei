@@ -107,6 +107,8 @@ export interface GatewayDeps {
   search?: SearchDeps;
   /** The shared reader (POST /read is handed to it, with the caller's id). Without it the endpoint answers 503 read_unavailable. */
   reader?: { url: string; timeoutMs?: number };
+  /** Check the local resolution before sending a hostname to an external fetch provider. */
+  isPublicReadHost?(host: string, signal: AbortSignal): Promise<boolean>;
   /** What `GET /backup` returns: the gateway's own state as files. Without it the endpoint answers 503 backup_unavailable. */
   backup?: () => Promise<import("./backup.ts").GatewayBackup>;
   /** Where MCP connectors and the VAPID key are kept. Without it /mcp/* and /notify/* answer 503. */

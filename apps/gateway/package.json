@@ -13,6 +13,7 @@
   "dependencies": {
     "@rei/protocol": "*",
     "@rei/logging": "*",
+    "@rei/network": "*",
     "@earendil-works/pi-ai": "1.6.0",
     "@hono/node-server": "2.1.11",
     "@modelcontextprotocol/client": "2.4.0",

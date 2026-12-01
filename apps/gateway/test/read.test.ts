@@ -14,6 +14,10 @@ import { SqliteCallLog } from "../src/node/calllog.ts";
 import { parseReaderUrl } from "../src/node/config.ts";
 
 const REI = "rei-token-0123456789abcdef";
+const FETCH_ORIGIN = "https://api.fetch.tinyfish.ai";
+const READER = "http://reader:8790/read";
+const FETCH_KEY = "fixture-fetch-credential";
+const SEARCH_KEY = "fixture-search-credential";
 
 function memorySecrets(): SecretStore {
   const data = new Map<string, unknown>();
@@ -40,7 +44,12 @@ interface Seen {
   body: string;
 }
 
-function world(reader: ((seen: Seen) => Response | Promise<Response>) | null) {
+type Upstream = (seen: Seen) => Response | Promise<Response>;
+
+function world(
+  reader: Upstream | null,
+  options: { tinyfish?: Upstream; searchKey?: string; secrets?: SecretStore } = {},
+) {
   const seen: Seen[] = [];
   const calls = new SqliteCallLog(join(tmp, "calls.sqlite"));
   const logs: string[] = [];
@@ -53,7 +62,9 @@ function world(reader: ((seen: Seen) => Response | Promise<Response>) | null) {
     upstreams: DEFAULT_UPSTREAMS,
     redactor: createRedactor(),
     log: createLogger({ service: "gateway", level: "debug", write: (line) => void logs.push(line) }),
-    secrets: memorySecrets(),
+    secrets: options.secrets ?? memorySecrets(),
+    isPublicReadHost: async (host) => host === "example.com",
+    search: { providers: [], keys: async () => options.searchKey ?? null },
     ...(reader ? { reader: { url: "http://reader:8790" } } : {}),
     fetch: (async (input: string | URL | Request, init?: RequestInit) => {
       const entry = {
@@ -62,8 +73,9 @@ function world(reader: ((seen: Seen) => Response | Promise<Response>) | null) {
         body: String(init?.body ?? ""),
       };
       seen.push(entry);
-      if (!reader) throw new Error("no reader");
-      return reader(entry);
+      const upstream = entry.url === FETCH_ORIGIN ? options.tinyfish : reader;
+      if (!upstream) throw new Error("unavailable upstream");
+      return upstream(entry);
     }) as typeof fetch,
   });
   const read = (app: "internal" | "shared", o: { token?: string; body?: unknown; headers?: Record<string, string> }) =>
@@ -82,7 +94,13 @@ function world(reader: ((seen: Seen) => Response | Promise<Response>) | null) {
     return (await res.json()) as GatewayCallerCreated;
   };
   const code = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
-  return { read, create, code, seen, calls, logs };
+  const settings = (body?: unknown, app: "internal" | "shared" = "internal", token = REI) =>
+    apps[app].request("http://gateway/setup/fetch", {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  return { read, create, code, settings, seen, calls, logs };
 }
 
 const page = () => Response.json({ outcome: "failed", message: "x", details: { method: "http", redirects: 0 } });
@@ -218,6 +236,144 @@ describe("POST /read", () => {
     const res = await w.read("internal", {});
     expect(res.status).toBe(400);
     expect(w.calls.recent(1)[0]!.error).toEqual({ code: "http_400" });
+  });
+});
+
+describe("Rei web fetch providers", () => {
+  const order = { providers: ["reader", "tinyfish"], providerOrder: ["tinyfish", "reader"] };
+  const cloudPage = (finalUrl = "https://example.com/") =>
+    Response.json({
+      results: [
+        {
+          url: "https://example.com/",
+          final_url: finalUrl,
+          title: "Example",
+          text: "# Overview\r\n\r\nExample page body.",
+        },
+      ],
+      errors: [],
+    });
+
+  it("defaults to the built-in reader, persists the order and a write-only key, and stops after the first success", async () => {
+    const secrets = memorySecrets();
+    const first = world(page, { secrets, tinyfish: () => cloudPage() });
+    expect(await (await first.settings()).json()).toEqual({
+      providers: ["reader"],
+      providerOrder: ["reader", "tinyfish"],
+      providerStatus: [
+        { id: "reader", configured: true },
+        { id: "tinyfish", configured: false },
+      ],
+    });
+    await first.read("internal", {});
+    expect(first.seen.map(({ url }) => url)).toEqual([READER]);
+    const saved = await first.settings({ ...order, apiKey: FETCH_KEY });
+    expect(await saved.json()).toEqual({
+      providers: ["tinyfish", "reader"],
+      providerOrder: ["tinyfish", "reader"],
+      providerStatus: [
+        { id: "reader", configured: true },
+        { id: "tinyfish", configured: true },
+      ],
+    });
+
+    const restarted = world(page, { secrets, tinyfish: () => cloudPage() });
+    expect(await (await restarted.settings({ ...order, apiKey: "" })).json()).toMatchObject({
+      providers: ["tinyfish", "reader"],
+    });
+    const result = await restarted.read("internal", {});
+    expect(await result.json()).toMatchObject({
+      outcome: "page",
+      finalUrl: "https://example.com/",
+      title: "Example",
+      text: "# Overview\n\nExample page body.",
+      sections: [{ id: "overview", start: 0, end: 30 }],
+      method: "tinyfish",
+    });
+    expect(restarted.seen.map(({ url }) => url)).toEqual([FETCH_ORIGIN]);
+    expect(restarted.seen[0]?.headers["x-api-key"]).toBe(FETCH_KEY);
+    expect(JSON.parse(restarted.seen[0]!.body)).toMatchObject({
+      urls: ["https://example.com/"],
+      format: "markdown",
+      ttl: 0,
+    });
+    expect(restarted.logs.join("\n")).not.toContain(FETCH_KEY);
+    expect(restarted.logs.join("\n")).not.toContain("example.com");
+  });
+
+  it("uses the saved search key and falls back in either order when a provider cannot read a page", async () => {
+    const primaryCloud = world(page, {
+      searchKey: SEARCH_KEY,
+      tinyfish: () => Response.json({ results: [], errors: [{ url: "https://example.com/", error: "timeout" }] }),
+    });
+    expect((await primaryCloud.settings(order)).status).toBe(200);
+    expect(await (await primaryCloud.read("internal", {})).json()).toMatchObject({ outcome: "failed", message: "x" });
+    expect(primaryCloud.seen.map(({ url }) => url)).toEqual([FETCH_ORIGIN, READER]);
+    expect(primaryCloud.seen[0]?.headers["x-api-key"]).toBe(SEARCH_KEY);
+
+    const primaryReader = world(page, { searchKey: SEARCH_KEY, tinyfish: () => cloudPage() });
+    expect((await primaryReader.settings({ ...order, providerOrder: ["reader", "tinyfish"] })).status).toBe(200);
+    expect(await (await primaryReader.read("internal", {})).json()).toMatchObject({
+      outcome: "page",
+      method: "tinyfish",
+    });
+    expect(primaryReader.seen.map(({ url }) => url)).toEqual([READER, FETCH_ORIGIN]);
+  });
+
+  it("keeps private and unapproved starts away from TinyFish and lets the built-in reader handle new redirect hosts", async () => {
+    const w = world(() => Response.json({ outcome: "redirect", location: "https://external.example/", hops: 1 }), {
+      searchKey: SEARCH_KEY,
+      tinyfish: () => cloudPage("https://external.example/"),
+    });
+    await w.settings(order);
+    expect(await (await w.read("internal", {})).json()).toEqual({
+      outcome: "redirect",
+      location: "https://external.example/",
+      hops: 1,
+    });
+    expect(w.seen.map(({ url }) => url)).toEqual([FETCH_ORIGIN, READER]);
+    for (const [host, allowed] of [
+      ["192.168.1.1", "192.168.1.1"],
+      ["vault.example.com", "vault.example.com"],
+      ["example.com", "another.example.com"],
+    ] as const) {
+      await w.read("internal", { body: { url: `https://${host}/`, allowHosts: [allowed], localNetworks: "all" } });
+    }
+    expect(w.seen.slice(2).map(({ url }) => url)).toEqual([READER, READER, READER]);
+  });
+
+  it("skips unconfigured providers, honors Off, and keeps shared callers on the built-in reader", async () => {
+    const w = world(page, { tinyfish: () => cloudPage() });
+    await w.settings(order);
+    await w.read("internal", {});
+    expect(w.seen.map(({ url }) => url)).toEqual([READER]);
+    const outside = await w.create("outside");
+    expect((await w.settings(undefined, "shared", outside.token)).status).toBe(404);
+    expect((await w.settings(undefined, "internal", outside.token)).status).toBe(403);
+    expect((await w.settings({ ...order, providers: [], apiKey: FETCH_KEY })).status).toBe(200);
+    const off = await w.read("internal", {});
+    expect(off.status).toBe(503);
+    expect(await w.code(off)).toBe("fetch_off");
+    expect(w.seen).toHaveLength(1);
+    expect((await w.read("shared", { token: outside.token })).status).toBe(200);
+    expect(w.seen.map(({ url }) => url)).toEqual([READER, READER]);
+  });
+
+  it("rejects invalid provider selections and credentials without changing saved settings", async () => {
+    const w = world(page);
+    for (const patch of [
+      { providers: ["unknown"] },
+      { providers: ["reader", "reader"] },
+      { providerOrder: ["reader", "reader"] },
+      { providerOrder: ["reader"] },
+      { apiKey: "invalid key" },
+    ]) {
+      expect((await w.settings({ ...order, ...patch })).status).toBe(400);
+    }
+    expect(await (await w.settings()).json()).toMatchObject({
+      providers: ["reader"],
+      providerOrder: ["reader", "tinyfish"],
+    });
   });
 });
 

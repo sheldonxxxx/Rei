@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { capFor, createBudgets, refusalResponse } from "./budget.ts";
 import type { Caller } from "./callers.ts";
-import { CallerRegistry, scopeFor } from "./callers.ts";
+import { CallerRegistry, REI_CALLER_ID, scopeFor } from "./callers.ts";
 import { MAX_IMAGE_REQUEST_BYTES, renderCodexImage } from "./codex-images.ts";
 import { embeddingHandler, embeddingTarget } from "./embedding.ts";
 import { errorResponse, HttpError, readJsonObject } from "./http.ts";
@@ -21,6 +21,7 @@ import { createConnectorService } from "./mcp/connectors.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 import { classifyUpstreamError, SseMeter, usageFromJson } from "./meter.ts";
 import { registerNotifyRoutes } from "./notify/routes.ts";
+import { createFetchSetup, readWithTinyFish } from "./read-providers.ts";
 import { redactingLogger } from "./redact.ts";
 import type { Freshness, SearchQuery } from "./search/service.ts";
 import { createSearchService, PROVIDER_IDS } from "./search/service.ts";
@@ -97,6 +98,11 @@ export function createGatewayApps(deps: GatewayDeps): {
   const search = deps.search
     ? createSearchService(deps.search, { fetch: fetchFn, now, addSecret: (...secrets) => redactor.add(...secrets) })
     : null;
+
+  const searchDeps = deps.search;
+  const fetchSetup = deps.secrets
+    ? createFetchSetup(deps.secrets, Boolean(deps.reader), searchDeps && (() => searchDeps.keys("tinyfish")))
+    : undefined;
 
   function finish(record: GatewayCallRecord, method: string): void {
     // Codes only: an error's message (which can quote an upstream or a connector) is not stored (ADR 0003).
@@ -543,12 +549,12 @@ export function createGatewayApps(deps: GatewayDeps): {
   }
 
   /**
-   * POST /read: one read of one page, done by the shared reader. The gateway checks the token, the `read` scope, the
+   * POST /read: one read of one page. Rei uses its configured providers; outside callers use the shared reader. The gateway checks the token, the `read` scope, the
    * caller's budget and (for a read that may reach the local network) the `read-local` scope, records the call, and hands
    * the body to the reader with the caller's id and its own id for the call. The reader holds no secrets and trusts both
    * headers because only the gateway can reach it. The URL is not logged or stored here: the reader keeps it (decision 7).
    */
-  async function handleRead(req: Request, caller: Caller): Promise<Response> {
+  async function handleRead(req: Request, caller: Caller, internal: boolean): Promise<Response> {
     const startedAt = now();
     const t0 = performance.now();
     const stepId = clean(req.headers.get(STEP_ID_HEADER));
@@ -574,44 +580,86 @@ export function createGatewayApps(deps: GatewayDeps): {
           'This caller may not read local-network pages: send localNetworks "none", or ask for the read-local scope.',
       });
     }
-    if (!deps.reader)
+    const config = internal && caller.id === REI_CALLER_ID ? await fetchSetup?.config(true) : undefined;
+    if (config?.settings.providers.length === 0)
+      return errorResponse(503, { code: "fetch_off", message: "Web fetch is off in Providers settings." });
+    const reader = deps.reader;
+    const isPublicHost = deps.isPublicReadHost;
+    const providers = (config?.settings.providers ?? ["reader"]).filter((id) =>
+      id === "reader" ? Boolean(reader) : Boolean(config?.key && isPublicHost),
+    );
+    if (!providers.length) {
+      if (config?.settings.providers.includes("tinyfish"))
+        return errorResponse(503, {
+          code: "fetch_unconfigured",
+          message: "No enabled web fetch provider is configured.",
+        });
       return errorResponse(503, {
         code: "read_unavailable",
         message: "Page reading is not configured on the gateway.",
       });
+    }
     const admission = budgets.admit(caller, "read");
     if (!admission.ok) {
       log.info("budget.refused", { ...who, code: admission.code });
       return refusalResponse(admission);
     }
     const readId = crypto.randomUUID();
-    let status = 502;
-    let payload: string | undefined;
-    let headers: Record<string, string> = { "content-type": "application/json" };
-    try {
-      const upstream = await fetchFn(`${deps.reader.url}/read`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          [READ_CALLER_HEADER]: caller.id,
-          [READ_ID_HEADER]: readId,
-          ...(stepId ? { [STEP_ID_HEADER]: stepId } : {}),
-        },
-        body: text,
-        signal: AbortSignal.any([req.signal, AbortSignal.timeout(deps.reader.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS)]),
-      });
-      const buffer = await upstream.text();
-      if (buffer.length <= READ_RESPONSE_MAX && /json/i.test(upstream.headers.get("content-type") ?? "")) {
-        status = upstream.status;
-        payload = buffer;
-        const retryAfter = upstream.headers.get("retry-after");
-        if (retryAfter) headers = { ...headers, "retry-after": retryAfter };
+    type Attempt = { status: number; payload?: string; retryAfter?: string; retry: boolean };
+    const readLocally = async (target: NonNullable<typeof reader>): Promise<Attempt> => {
+      try {
+        const upstream = await fetchFn(`${target.url}/read`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            [READ_CALLER_HEADER]: caller.id,
+            [READ_ID_HEADER]: readId,
+            ...(stepId ? { [STEP_ID_HEADER]: stepId } : {}),
+          },
+          body: text,
+          signal: AbortSignal.any([req.signal, AbortSignal.timeout(target.timeoutMs ?? DEFAULT_READ_TIMEOUT_MS)]),
+        });
+        const payload = await upstream.text();
+        if (payload.length <= READ_RESPONSE_MAX && /json/i.test(upstream.headers.get("content-type") ?? "")) {
+          const retryAfter = upstream.headers.get("retry-after");
+          const retry =
+            upstream.status >= 500 ||
+            upstream.status === 429 ||
+            (providers.length > 1 &&
+              upstream.ok &&
+              (JSON.parse(payload) as { outcome?: unknown } | null)?.outcome === "failed");
+          return { status: upstream.status, payload, ...(retryAfter ? { retryAfter } : {}), retry };
+        }
+      } catch (cause) {
+        log.warn("read.upstream_failed", { ...who, stepId, ...classifyError(cause) });
       }
-    } catch (cause) {
-      log.warn("read.upstream_failed", { ...who, stepId, ...classifyError(cause) });
+      return { status: 502, retry: true };
+    };
+    let result: Attempt = { status: 502, retry: true };
+    let readerFailure: Attempt | undefined;
+    try {
+      for (const id of providers) {
+        if (req.signal.aborted) break;
+        if (id === "reader" && reader) {
+          result = await readLocally(reader);
+          readerFailure = result;
+        } else if (id === "tinyfish" && config?.key && isPublicHost) {
+          const answer = await readWithTinyFish(body, config.key, { fetch: fetchFn, isPublicHost, signal: req.signal });
+          const payload = JSON.stringify(answer);
+          result =
+            payload.length <= READ_RESPONSE_MAX
+              ? { status: 200, payload, retry: answer.outcome === "failed" }
+              : { status: 502, retry: true };
+        }
+        log.debug("read.attempt", { ...who, stepId, fetchProvider: id, status: result.status, failed: result.retry });
+        if (!result.retry) break;
+      }
+      // A reader's diagnosis is more specific than a failed cloud fallback for the same page.
+      if (result.retry && readerFailure?.payload) result = readerFailure;
     } finally {
       admission.release();
     }
+    const { status, payload, retryAfter } = result;
     const totalMs = Math.round(performance.now() - t0);
     const error = status >= 400 ? { code: status === 502 && !payload ? "read_unavailable" : `http_${status}` } : null;
     finish(
@@ -630,7 +678,14 @@ export function createGatewayApps(deps: GatewayDeps): {
       "POST",
     );
     if (!payload) return errorResponse(502, { code: "read_unavailable", message: "The page reader did not answer." });
-    return new Response(payload, { status, headers: { ...headers, "x-rei-read-id": readId } });
+    return new Response(payload, {
+      status,
+      headers: {
+        "content-type": "application/json",
+        "x-rei-read-id": readId,
+        ...(retryAfter ? { "retry-after": retryAfter } : {}),
+      },
+    });
   }
 
   const bearerOf = (c: Context): string => {
@@ -690,9 +745,9 @@ export function createGatewayApps(deps: GatewayDeps): {
   };
 
   /** What an outside caller may use. Mounted on both apps with the same handlers, so they share every counter. */
-  const mountShared = (app: Hono): void => {
+  const mountShared = (app: Hono, internal = false): void => {
     app.post("/search", (c) => handleSearch(c.req.raw, callerOf(c.req.raw)));
-    app.post("/read", (c) => handleRead(c.req.raw, callerOf(c.req.raw)));
+    app.post("/read", (c) => handleRead(c.req.raw, callerOf(c.req.raw), internal));
     app.all("/embedding/*", (c) => handleEmbedding(c.req.raw, callerOf(c.req.raw)));
     app.all("/v1/*", (c) => handleProxy(c.req.raw, callerOf(c.req.raw)));
   };
@@ -817,6 +872,10 @@ export function createGatewayApps(deps: GatewayDeps): {
     };
     return c.json(status);
   });
+  if (fetchSetup) {
+    app.get("/setup/fetch", async (c) => c.json(await fetchSetup.read()));
+    app.post("/setup/fetch", async (c) => c.json(await fetchSetup.save(await readJsonObject(c.req.raw))));
+  }
   app.get("/setup/search", async (c) => {
     if (!deps.setupSearch)
       return c.json({ error: { code: "unavailable", message: "Search settings unavailable." } }, 503);
@@ -1030,7 +1089,7 @@ export function createGatewayApps(deps: GatewayDeps): {
     log.info("callers.revoked", { caller: caller.id });
     return c.json({ caller });
   });
-  mountShared(app);
+  mountShared(app, true);
   app.post("/setup/embedding/detect", async (c) => {
     const body = await readJsonObject(c.req.raw);
     if (

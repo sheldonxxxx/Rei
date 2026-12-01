@@ -1,6 +1,7 @@
 // Settings, models, model providers and embedding (issue 15), and the agents' own settings. Request and response types
 // still live in ../api.ts and ../gateway.ts as interfaces; each schema here is checked against its interface at compile
 // time.
+
 import {
   arr,
   bool,
@@ -60,6 +61,8 @@ import type {
   WebSearchSetupStatus,
 } from "../gateway.ts";
 import { SANDBOX_NETWORK_MODES, type SandboxNetworkSettings, type UpdateSandboxNetworkRequest } from "../network.ts";
+import type { FetchSetupSettings, SaveFetchSetupSettings } from "../read.ts";
+import { FETCH_PROVIDER_IDS } from "../read.ts";
 import { THINKING_LEVELS } from "../thinking.ts";
 import { OkSchema } from "./auth.ts";
 import { defineRoute } from "./define.ts";
@@ -562,6 +565,19 @@ export const SaveProviderConnectionRequestSchema = obj({
 });
 true satisfies Same<Static<typeof SaveProviderConnectionRequestSchema>, SaveProviderConnectionRequest>;
 
+const FetchProviderSchema = oneOf(FETCH_PROVIDER_IDS);
+const FetchSelectionFields = {
+  providers: arr(FetchProviderSchema),
+  providerOrder: arr(FetchProviderSchema),
+};
+const FetchSetupSettingsSchema = obj({
+  ...FetchSelectionFields,
+  providerStatus: arr(obj({ id: FetchProviderSchema, configured: bool() })),
+});
+true satisfies Same<Static<typeof FetchSetupSettingsSchema>, FetchSetupSettings>;
+const SaveFetchSetupSettingsSchema = obj({ ...FetchSelectionFields, apiKey: opt(str()) });
+true satisfies Same<Static<typeof SaveFetchSetupSettingsSchema>, SaveFetchSetupSettings>;
+
 const SearchProviderSchema = oneOf(["brave", "tavily", "searxng", "exa", "exa-api", "codex-subscription", "tinyfish"]);
 export const WebSearchSetupStatusSchema = obj({
   providers: arr(obj({ id: SearchProviderSchema, configured: bool() })),
@@ -681,6 +697,23 @@ export const saveSearchSettingsRoute = defineRoute({
   description: gateway,
   body: SaveSearchSetupSettingsSchema,
   response: SearchSetupSettingsSchema,
+});
+export const fetchSettingsRoute = defineRoute({
+  method: "GET",
+  path: "/api/providers/fetch-settings",
+  tag: "providers",
+  summary: "The web fetch providers in the order they are tried, without credentials.",
+  description: gateway,
+  response: FetchSetupSettingsSchema,
+});
+export const saveFetchSettingsRoute = defineRoute({
+  method: "POST",
+  path: "/api/providers/fetch-settings",
+  tag: "providers",
+  summary: "Save the web fetch fallback order and enabled providers. A blank key keeps the current credential.",
+  description: gateway,
+  body: SaveFetchSetupSettingsSchema,
+  response: FetchSetupSettingsSchema,
 });
 export const openAiOAuthStartRoute = defineRoute({
   method: "POST",
@@ -843,6 +876,8 @@ export const settingsRoutes = [
   searchStatusRoute,
   searchSettingsRoute,
   saveSearchSettingsRoute,
+  fetchSettingsRoute,
+  saveFetchSettingsRoute,
   openAiOAuthStartRoute,
   openAiOAuthStatusRoute,
   openAiOAuthCallbackRoute,
