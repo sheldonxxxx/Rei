@@ -147,6 +147,30 @@ it("keeps mode='model' as a compact dialog without section nav", () => {
   expect(screen.getByRole("heading", { name: "Model settings" })).toBeTruthy();
 });
 
+it("shows a connection-scoped default by its provider name", async () => {
+  const model = "671dbe61-644/deepseek-v4.1-flash";
+  render(
+    <AgentSettingsDialog
+      mode="model"
+      agent={agent()}
+      api={
+        {
+          getModels: vi.fn().mockResolvedValue({
+            default: model,
+            models: [model],
+            labels: { [model]: "opencode/deepseek-v4.1-flash" },
+          }),
+        } as unknown as Api
+      }
+      onClose={() => {}}
+      onChangeLook={() => {}}
+    />,
+  );
+  expect(await screen.findByRole("option", { name: "Default (opencode/deepseek-v4.1-flash)" })).toBeTruthy();
+  // The value keeps the routing id; only the text is friendly.
+  expect((screen.getByRole("option", { name: "opencode/deepseek-v4.1-flash" }) as HTMLOptionElement).value).toBe(model);
+});
+
 it("restores all connectors and preserves an existing list on load failure", async () => {
   const update = setup(["notes", "removed"], true);
   goSection("Connectors");
