@@ -122,16 +122,25 @@ class ProvidersTest {
 
     @Test
     fun searchOrderFillsInBothExaModes() {
-        assertEquals(listOf("brave", "codex-subscription", "exa", "exa-api", "tavily", "searxng"), searchOrder(listOf("brave", "bogus")))
+        assertEquals(
+            listOf("brave", "codex-subscription", "exa", "exa-api", "tavily", "searxng", "tinyfish"),
+            searchOrder(listOf("brave", "bogus")),
+        )
     }
 
     @Test
     fun movingRowsReordersProviders() {
-        val order = listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng")
-        assertEquals(listOf("exa", "codex-subscription", "exa-api", "brave", "tavily", "searxng"), moveSearch(order, "codex-subscription", 1))
-        assertEquals(listOf("codex-subscription", "exa", "brave", "exa-api", "tavily", "searxng"), moveSearch(order, "exa-api", 1))
+        val order = listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng", "tinyfish")
+        assertEquals(
+            listOf("exa", "codex-subscription", "exa-api", "brave", "tavily", "searxng", "tinyfish"),
+            moveSearch(order, "codex-subscription", 1),
+        )
+        assertEquals(
+            listOf("codex-subscription", "exa", "brave", "exa-api", "tavily", "searxng", "tinyfish"),
+            moveSearch(order, "exa-api", 1),
+        )
         assertEquals(order, moveSearch(order, "codex-subscription", -1))
-        assertEquals(order, moveSearch(order, "searxng", 1))
+        assertEquals(order, moveSearch(order, "tinyfish", 1))
     }
 
     @Test
@@ -161,7 +170,7 @@ class ProvidersTest {
 
     @Test
     fun firstReadySkipsUnconfiguredAndLimited() {
-        val form = SearchForm(listOf("exa", "brave"), listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng"), "", DefaultSearchModel)
+        val form = SearchForm(listOf("exa", "brave"), listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng", "tinyfish"), "", DefaultSearchModel)
         val statuses = listOf(SearchStatus("exa", true, 2_000, null), SearchStatus("brave", true, null, null))
         assertEquals("brave", firstReady(form, statuses, now = 1_000))
         assertEquals("exa", firstReady(form, statuses, now = 3_000))

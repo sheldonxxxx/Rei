@@ -44,7 +44,7 @@ Rei is my version — built for myself, around how I work, with no roadmap beyon
 - **Readable, editable memory.** A compact profile, per-agent notes and searchable chat history (keyword plus optional [embeddings](docs/embedding-providers.md)), with undo.
 - **Knowledge pages and file Library.** Long-lived Markdown pages for research, plans and decisions, alongside versioned files with in-browser previews for PDF, Office and Markdown.
 - **Scheduled and event triggers.** Run prompts or skills on a schedule or when another service sends a [signed event](docs/events.md), and deliver reports back to chat.
-- **MCP connectors, web search and push.** Connect external tools over MCP, configure fallback web search (keyless Exa, Brave, Tavily, external SearXNG or ChatGPT subscription search) and receive self-hosted push notifications.
+- **MCP connectors, web search and push.** Connect external tools over MCP, configure fallback web search (keyless Exa, Brave, Tavily, TinyFish, external SearXNG or ChatGPT subscription search) and receive self-hosted push notifications.
 - **Bring your own model.** Connect a ChatGPT sign-in, any OpenAI-compatible endpoint or local models on Apple Silicon through oMLX.
 - **Built-in backups.** Automated daily local backups without stopping the stack, with one-command restore ([backups](docs/backup-user.md)).
 

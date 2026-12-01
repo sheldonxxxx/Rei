@@ -12,6 +12,7 @@ import { type SearchRig, startSearchRig } from "./search-rig.ts";
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
 const BRAVE = fixture("brave-search.json");
 const TAVILY = fixture("tavily-search.json");
+const TINYFISH = fixture("tinyfish-search.json");
 const SEARXNG = fixture("searxng-search.json");
 /** The probe's SSE replies carry id 3; a client picks its own, and the reply must echo it. */
 const exaReply = (name: string, req: FakeSearchRequest) =>
@@ -20,6 +21,7 @@ const SSE = { "content-type": "text/event-stream" };
 const KEYS = {
   brave: "brave-key-AAAA1111BBBB2222",
   tavily: "tvly-key-CCCC3333DDDD4444",
+  tinyfish: "tf-key-GGGG7777HHHH8888",
   exa: "exa-key-EEEE5555FFFF6666",
 };
 
@@ -82,6 +84,32 @@ describe("providers: request and mapping", () => {
       topic: "general",
       time_range: "month",
     });
+  });
+
+  it("tinyfish: GET query and recency window, X-API-Key, date mapped, count applied", async () => {
+    rig = await startSearchRig({ providers: ["tinyfish"], keys: KEYS });
+    rig.on("tinyfish", { body: TINYFISH });
+    const out = await okJson(await rig.search({ query: "node 24 release", count: 2, freshness: "week" }));
+    expect(out.provider).toBe("tinyfish");
+    expect(out.results).toEqual([
+      {
+        title: "Node.js 24 is here",
+        url: "https://nodejs.org/en/blog/release/v24.0.0",
+        snippet: "V8 13.6 & npm 11 features.",
+        published: "2025-05-06",
+      },
+      {
+        title: "Changelog",
+        url: "https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md",
+        snippet: "Notable changes per release.",
+      },
+    ]);
+    const req = rig.forProvider("tinyfish")[0]!;
+    const url = new URL(req.path, "http://x");
+    expect(url.pathname).toBe("/");
+    expect(url.searchParams.get("query")).toBe("node 24 release");
+    expect(url.searchParams.get("recency_minutes")).toBe("10080");
+    expect(req.headers["x-api-key"]).toBe(KEYS.tinyfish);
   });
 
   it("searxng (real response): format=json, time_range, content as snippet, publishedDate, count applied", async () => {
@@ -295,6 +323,16 @@ describe("order, fallback and rate-limit memory", () => {
     const mixed = await rig.search({ query: "q" });
     expect(mixed.status).toBe(503);
     expect((await errJson(mixed)).code).toBe("search_unavailable");
+  });
+
+  it("tinyfish 402 (no credits) is a rate limit remembered for an hour", async () => {
+    rig = await startSearchRig({ providers: ["tinyfish"], keys: KEYS });
+    rig.on("tinyfish", { status: 402 });
+    expect((await rig.search({ query: "q" })).status).toBe(429);
+    const status = (await (await fetch(`${rig.base}/status`)).json()) as GatewayStatus;
+    expect(status.search?.providers).toEqual([
+      { id: "tinyfish", configured: true, limitedUntil: rig.clock.t + 3_600_000, lastError: "search_rate_limited" },
+    ]);
   });
 
   it("503 search_unavailable with nothing configured, and when search is not wired at all", async () => {

@@ -54,7 +54,7 @@ Clone the repository on the machine where Docker runs, then from its root:
 
 Setup guides you through checking your computer and preparing Rei. It uses Clack in a supported terminal, keeps successful technical checks and build logs out of the way, and shows guidance when something needs attention. At the end, open the printed address to create your account. Run `./rei` without a command to list the commands.
 
-Models, Memory (embeddings), web search and passwords are configured in the web app after setup. Included web search works without extra keys. Brave, Tavily, an external SearXNG and every provider key are set in **Settings → Providers → Web search**, never from the CLI or a file.
+Models, Memory (embeddings), web search and passwords are configured in the web app after setup. Included web search works without extra keys. Brave, Tavily, TinyFish, an external SearXNG and every provider key are set in **Settings → Providers → Web search**, never from the CLI or a file.
 
 For a plain text interface, use `./rei setup --basic`. The basic interface is also used automatically for limited terminals (`TERM=dumb`), CI, non-interactive or JSON commands, or when Clack has not been installed yet. Run `npm ci` to install the guided interface. `--non-interactive` never asks questions. See `./rei setup --help` for command-specific options.
 
@@ -323,7 +323,7 @@ Numeric control-plane environment settings must be non-negative safe integers; b
 
 ### Web search defaults
 
-Rei uses keyless Exa by default and does not bundle SearXNG. In the web app, enable and order **Exa (keyless)** and **Exa (API key)** independently. Keyless mode ignores any saved Exa credential; the API-key option keeps the credential in the gateway and reuses it when the field is blank. Brave, Tavily, and explicitly configured external SearXNG remain optional.
+Rei uses keyless Exa by default and does not bundle SearXNG. In the web app, enable and order **Exa (keyless)** and **Exa (API key)** independently. Keyless mode ignores any saved Exa credential; the API-key option keeps the credential in the gateway and reuses it when the field is blank. Brave, Tavily, TinyFish, and explicitly configured external SearXNG remain optional.
 
 Existing saved bundled SearXNG defaults migrate to keyless Exa. The retired container and its networks are removed on a normal Compose redeploy with `--remove-orphans`; existing application volumes and secrets are preserved.
 

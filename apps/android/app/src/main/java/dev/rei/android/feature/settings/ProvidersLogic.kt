@@ -239,7 +239,7 @@ internal fun embeddingBody(form: EmbeddingForm): JsonObject? {
 
 // ---- web search -----------------------------------------------------------------------------------------------------
 
-internal val SearchProviderIds = listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng")
+internal val SearchProviderIds = listOf("codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng", "tinyfish")
 internal const val DefaultSearchModel = "gpt-6-luna"
 internal const val ExaApiRow = "exa-api"
 
@@ -250,6 +250,7 @@ internal fun searchName(option: String): UiText = UiText.Resource(
         ExaApiRow -> R.string.settings_search_exa_api
         "brave" -> R.string.settings_search_brave
         "tavily" -> R.string.settings_search_tavily
+        "tinyfish" -> R.string.settings_search_tinyfish
         else -> R.string.settings_search_searxng
     },
 )

@@ -408,7 +408,15 @@ export interface WebPushSendRequest {
 /** `gone` means the push service said 404 or 410: the subscription must be dropped. `status` is 0 when the service was unreachable. */
 export type WebPushSendResponse = { ok: true } | { ok: false; gone: boolean; status: number; retryAfterMs?: number };
 
-export const SEARCH_PROVIDER_IDS = ["codex-subscription", "exa", "exa-api", "brave", "tavily", "searxng"] as const;
+export const SEARCH_PROVIDER_IDS = [
+  "codex-subscription",
+  "exa",
+  "exa-api",
+  "brave",
+  "tavily",
+  "searxng",
+  "tinyfish",
+] as const;
 export type SearchProviderId = (typeof SEARCH_PROVIDER_IDS)[number];
 export interface SearchProviderReadiness {
   id: SearchProviderId;
@@ -438,7 +446,7 @@ export interface SearchSetupSettings {
   providerStatus?: SearchProviderReadiness[];
 }
 export interface SaveSearchSetupSettings extends SearchSetupSettings {
-  apiKeys?: Partial<Record<"brave" | "tavily" | "searxng" | "exa", string>>;
+  apiKeys?: Partial<Record<"brave" | "tavily" | "searxng" | "exa" | "tinyfish", string>>;
 }
 export interface MemorySetupSettings {
   enabled: boolean;

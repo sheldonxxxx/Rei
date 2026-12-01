@@ -137,7 +137,7 @@ it("migrates the retired bundled defaults to keyless Exa and retains paid keys f
     const migrated = await SearchSetup.load(secrets, { providers: ["exa"], keys: async () => null });
     expect(await migrated.read()).toMatchObject({
       providers: ["brave", "exa-api"],
-      providerOrder: ["tavily", "brave", "exa-api", "searxng", "codex-subscription", "exa"],
+      providerOrder: ["tavily", "brave", "exa-api", "searxng", "codex-subscription", "exa", "tinyfish"],
     });
     await setup.save({ ...legacy, providers: ["exa"], apiKeys: {} });
     expect(setup.config.providers).toEqual(["exa-api"]);
@@ -164,7 +164,7 @@ it("migrates enabled order, persists disabled positions and never enables a conf
     }));
     const setup = await SearchSetup.load(secrets, defaults);
     expect((await setup.read()).providerOrder?.[0]).toBe("codex-subscription");
-    const order = ["brave", "exa-api", "codex-subscription", "searxng", "exa", "tavily"] as const;
+    const order = ["brave", "exa-api", "codex-subscription", "searxng", "exa", "tavily", "tinyfish"] as const;
     await setup.save({
       providers: ["codex-subscription", "exa", "exa-api"],
       providerOrder: [...order],

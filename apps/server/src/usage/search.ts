@@ -14,6 +14,7 @@ const NAMES: Record<string, string> = {
   brave: "Brave",
   tavily: "Tavily",
   searxng: "SearXNG",
+  tinyfish: "TinyFish",
 };
 export const searchProviderName = (provider: string): string => NAMES[provider] ?? provider;
 const day = (n: number) => new Date(n).toISOString().slice(0, 10);

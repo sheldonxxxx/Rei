@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { SEARCH_PROVIDER_IDS } from "@rei/protocol";
 import { expect, it, vi } from "vitest";
 import type { SearchDeps } from "../src/core/search/service.ts";
 import { createSearchService } from "../src/core/search/service.ts";
@@ -105,7 +106,7 @@ it("snapshots order for an in-flight query and reports disabled providers only i
   });
   expect(await r.service.run(query, new AbortController().signal)).toMatchObject({ ok: true, provider: "brave" });
   expect(await r.service.status()).toEqual([]);
-  expect(await r.service.status(true)).toHaveLength(6);
+  expect(await r.service.status(true)).toHaveLength(SEARCH_PROVIDER_IDS.length);
   expect(await r.service.run(query, new AbortController().signal)).toMatchObject({
     ok: false,
     code: "search_unavailable",
