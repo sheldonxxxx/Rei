@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_WINDOW } from "../src/conversation/view.ts";
 import { buildView } from "../src/conversation/view-model.ts";
 import { viewSseResponse } from "../src/http/sse.ts";
+import type { SurfacesState } from "../src/surfaces/model.ts";
 import { tool } from "./helpers/approvals.ts";
 import { SseReader, until, ViewReader } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
@@ -203,6 +204,103 @@ describe("the Conversation View over HTTP", () => {
 });
 
 describe("the view model", () => {
+  it("keeps the prose a reply wrote before a tool call with the answer after it", () => {
+    const assistant = (id: number, text: string, stopReason: "toolUse" | "stop") =>
+      ({
+        id,
+        conversationId: "c",
+        kind: "pi.assistant",
+        model: [{ role: "assistant", content: [{ type: "text", text }], stopReason, timestamp: id }],
+      }) as unknown as EntryRecord;
+    const entries = [
+      {
+        id: 1,
+        conversationId: "c",
+        kind: "rei.input",
+        data: { runId: "run_a", role: "user", text: "Explain it", at: 1 },
+      },
+      assistant(2, "The first half.", "toolUse"),
+      assistant(3, "The answer.", "stop"),
+    ] as unknown as EntryRecord[];
+    const view = buildView({
+      sessionId: "ses_1",
+      origin: "user",
+      entries,
+      before: undefined,
+      live: undefined,
+      inbox: undefined,
+      runs: new Map(),
+      order: [],
+      queued: new Map(),
+      files: new Map(),
+      overlays: [],
+      newest: true,
+    });
+    expect(view.items.map((i) => [i.role, i.text])).toEqual([
+      ["user", "Explain it"],
+      ["assistant", "The first half.\n\nThe answer."],
+    ]);
+  });
+
+  it("puts a surface between the prose written before it and the answer after it", () => {
+    const assistant = (id: number, text: string, stopReason: "toolUse" | "stop") =>
+      ({
+        id,
+        conversationId: "c",
+        kind: "pi.assistant",
+        model: [{ role: "assistant", content: [{ type: "text", text }], stopReason, timestamp: id }],
+      }) as unknown as EntryRecord;
+    const entries = [
+      {
+        id: 1,
+        conversationId: "c",
+        kind: "rei.input",
+        data: { runId: "run_a", role: "user", text: "Show it", at: 1 },
+      },
+      assistant(2, "Here is the table:", "toolUse"),
+      assistant(3, "It scores well.", "stop"),
+    ] as unknown as EntryRecord[];
+    const surface = {
+      surfaceId: "srf_1",
+      sessionId: "ses_1",
+      runId: "run_a",
+      title: "Scores",
+      catalogId: "rei/catalog/1",
+      createdAt: 3,
+      updatedAt: 3,
+      revision: 1,
+      components: [],
+      dataModel: {},
+      fallback: "Scores fallback",
+      base: null,
+      revisions: [],
+      actions: [],
+    } as unknown as SurfacesState["surfaces"][string];
+    const view = buildView({
+      sessionId: "ses_1",
+      origin: "user",
+      entries,
+      before: undefined,
+      live: undefined,
+      inbox: undefined,
+      runs: new Map(),
+      order: [],
+      queued: new Map(),
+      files: new Map(),
+      overlays: [],
+      surfaces: { surfaces: { srf_1: surface }, order: ["srf_1"], failures: [], byCall: {}, byRequest: {} },
+      newest: true,
+    });
+    const reply = view.items.find((i) => i.role === "assistant")!;
+    expect(reply.text).toBe("Here is the table:\n\nIt scores well.");
+    expect(reply.parts?.map((p) => p.type)).toEqual(["text", "surface", "text"]);
+    expect(reply.parts?.map((p) => (p.type === "text" ? p.text : p.surface.title))).toEqual([
+      "Here is the table:",
+      "Scores",
+      "It scores well.",
+    ]);
+  });
+
   it("shows Pi's compaction and reset entries as their own items", () => {
     const entries = [
       { id: 1, conversationId: "c", kind: "pi.compaction", data: { summary: "x" } },
