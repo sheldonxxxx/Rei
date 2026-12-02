@@ -330,6 +330,26 @@ describe("MessageItem: surfaces, actions, edit and Full mode", () => {
       ...over,
     });
 
+  it("draws the text around a surface, not only its last text part", () => {
+    render(
+      <ul>
+        <MessageItem
+          message={reply({
+            text: "Before the table.\n\nAfter the table.",
+            parts: [
+              { type: "text", text: "Before the table." },
+              surfacePart([{ id: "root", component: "Text", text: "In the middle" }], { fallback: "In the middle" }),
+              { type: "text", text: "After the table." },
+            ],
+          })}
+        />
+      </ul>,
+    );
+    expect(screen.getByText("Before the table.")).toBeTruthy();
+    expect(screen.getByText("In the middle")).toBeTruthy();
+    expect(screen.getByText("After the table.")).toBeTruthy();
+  });
+
   it("draws a reply's parts, and copies each surface's fallback plus the text", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

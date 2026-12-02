@@ -17,24 +17,28 @@ export const replyText = (text: string, parts: readonly MessagePart[] | undefine
   parts ? partsText(parts) : text;
 
 /**
- * The parts of a reply: the surfaces the given runs made, in creation order, then the answer text. Undefined when the
- * runs made none.
+ * The parts of a reply: the prose written before its tool calls, the surfaces the given runs made in creation order,
+ * then the answer text. Undefined when there is neither a lead nor a surface.
  */
 export function surfaceParts(
   state: SurfacesState | undefined,
   runIds: readonly string[],
   viewerSessionId: string,
   text: string,
+  lead = "",
 ): MessagePart[] | undefined {
-  if (!state) return undefined;
   const runs = new Set(runIds);
-  const ids = state.order.filter((id) => {
-    const record = state.surfaces[id];
-    return record !== undefined && runs.has(record.runId);
-  });
-  if (ids.length === 0) return undefined;
+  const ids = state
+    ? state.order.filter((id) => {
+        const record = state.surfaces[id];
+        return record !== undefined && runs.has(record.runId);
+      })
+    : [];
+  const before = lead.trim() === "" ? "" : lead;
+  if (ids.length === 0 && before === "") return undefined;
   return [
-    ...ids.map((id) => ({ type: "surface" as const, surface: toSurface(state.surfaces[id]!, viewerSessionId) })),
+    ...(before !== "" ? [{ type: "text" as const, text: before }] : []),
+    ...ids.map((id) => ({ type: "surface" as const, surface: toSurface(state!.surfaces[id]!, viewerSessionId) })),
     ...(text !== "" ? [{ type: "text" as const, text }] : []),
   ];
 }

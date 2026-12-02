@@ -93,9 +93,24 @@ const timestampOf = (entry: EntryRecord): number | undefined => {
   return typeof ts === "number" ? ts : undefined;
 };
 
+/** Joins two pieces of a reply with one blank line, keeping either side when the other is empty. */
+const joinReplyText = (lead: string, answer: string): string => {
+  const before = lead.trimEnd();
+  const after = answer.trimStart();
+  if (before === "") return answer;
+  if (after === "") return lead;
+  return `${before}\n\n${after}`;
+};
+
 interface Reply {
   runId: string;
+  /** The answer written after the turn's last tool call. */
   text: string;
+  /**
+   * Text written before tool calls in this turn. A tool call ends one generation and starts another, so the model's
+   * prose before it lives in an earlier assistant entry; keep it and show it above the surfaces and the answer.
+   */
+  lead: string;
   /** Text of an aborted generation, shown only when the run was cancelled (a crashed stream's partial is not). */
   abortedText?: string;
   errorText?: string;
@@ -174,6 +189,13 @@ function inputItem(sessionId: string, data: InputData, run: RunRow | undefined, 
   return item;
 }
 
+interface ShownReply {
+  item: ChatItem;
+  /** The answer without the lead, so parts can put surfaces between the two. */
+  answer: string;
+  lead: string;
+}
+
 function replyItem(
   sessionId: string,
   origin: string,
@@ -184,9 +206,9 @@ function replyItem(
   live: LiveState | undefined,
   liveRunId: string | null,
   steeredOver = false,
-): ChatItem | undefined {
+): ShownReply | undefined {
   const status = run?.status ?? "completed";
-  let text = reply.text;
+  let answer = reply.text;
   let itemStatus: ChatItem["status"];
   let error: ChatItem["error"];
   let entryId = reply.entryId;
@@ -200,27 +222,27 @@ function replyItem(
     // The in-flight generation's committed partial (Pi stores it shortly after; a host crash can lose it).
     if (liveRunId === reply.runId && live?.generation?.message) {
       const partial = textOf(live.generation.message as unknown as AssistantMessage);
-      if (partial !== "" || text === "") text = partial;
+      if (partial !== "" || answer === "") answer = partial;
     }
     entryId = undefined;
   } else if (status === "cancelled") {
     itemStatus = "aborted";
-    if (reply.abortedText !== undefined && reply.abortedText !== "") text = reply.abortedText;
+    if (reply.abortedText !== undefined && reply.abortedText !== "") answer = reply.abortedText;
     entryId = undefined;
   } else if (status === "failed") {
     itemStatus = "error";
-    if (reply.errorText !== undefined && reply.errorText !== "") text = reply.errorText;
+    if (reply.errorText !== undefined && reply.errorText !== "") answer = reply.errorText;
     error = run?.error_code ? { code: run.error_code, message: run.error_message ?? "" } : undefined;
     entryId = undefined;
   } else return undefined; // queued: no reply yet
   const eventRun = origin === "home" && (inputRole === "trigger" || inputRole === "report");
   const internal = run?.silent === 1 || (eventRun && status === "running");
-  return {
+  const item: ChatItem = {
     id: replyItemId(reply.runId),
     sessionId,
     role: "assistant",
     runId: reply.runId,
-    text,
+    text: joinReplyText(reply.lead, answer),
     status: itemStatus,
     ...(internal ? { internal: true } : {}),
     ...(files?.length ? { attachments: files } : {}),
@@ -229,6 +251,7 @@ function replyItem(
     ...(itemStatus === "complete" && reply.thinking ? { thinking: reply.thinking } : {}),
     createdAt: reply.createdAt,
   };
+  return { item, answer, lead: reply.lead };
 }
 
 function overlayItem(row: OverlayRow): ChatItem {
@@ -369,7 +392,7 @@ export function buildView(input: ViewInputs): ViewModel {
         if (current === undefined || message?.role !== "assistant") break;
         let reply = replies.get(current);
         if (!reply) {
-          reply = { runId: current, text: "", createdAt: timestampOf(entry) ?? 0 };
+          reply = { runId: current, text: "", lead: "", createdAt: timestampOf(entry) ?? 0 };
           replies.set(current, reply);
         }
         const text = textOf(message);
@@ -390,7 +413,8 @@ export function buildView(input: ViewInputs): ViewModel {
             reply.errorText = text;
             break;
           default:
-            reply.text = text;
+            // A tool call ends this generation: its prose opens the reply, and the next generation answers it.
+            reply.lead = joinReplyText(reply.lead, text);
         }
         break;
       }
@@ -527,7 +551,7 @@ export function buildView(input: ViewInputs): ViewModel {
     // A queued input withdrawn by Cancel never ran: it has no reply.
     const withdrawn = item.status === "aborted" || wasWithdrawn(run);
     if (!reply && run && run.status !== "queued" && !withdrawn)
-      reply = { runId: key, text: "", createdAt: run.started_at };
+      reply = { runId: key, text: "", lead: "", createdAt: run.started_at };
     if (!reply) continue;
     const continuer = continuedBy.get(key);
     const shown = replyItem(
@@ -542,16 +566,29 @@ export function buildView(input: ViewInputs): ViewModel {
       !continuer && steeredOver.has(key),
     );
     if (!shown) continue;
-    if (!run) shown.runId = null;
+    const replyView = shown.item;
+    if (!run) replyView.runId = null;
     // A continued reply is as new as the run that last wrote it, so reading it moves the read marker past that run.
-    if (continuer) shown.createdAt = Math.max(shown.createdAt, continuer.started_at);
-    // A surface sits in the reply of its run (or a continue of it), before the answer text written after its call.
-    const parts = surfaceParts(input.surfaces, [key, ...(continuesOf.get(key) ?? [])], sessionId, shown.text);
-    if (parts) shown.parts = parts;
+    if (continuer) replyView.createdAt = Math.max(replyView.createdAt, continuer.started_at);
+    // A surface sits in the reply of its run (or a continue of it), between the lead and the answer written after its call.
+    const parts = surfaceParts(
+      input.surfaces,
+      [key, ...(continuesOf.get(key) ?? [])],
+      sessionId,
+      shown.answer,
+      shown.lead,
+    );
+    if (parts) replyView.parts = parts;
     // A reply a steer joined before it wrote anything (only tool calls) shows nothing of its own.
-    if (steeredOver.has(key) && shown.status === "complete" && shown.text === "" && !shown.parts && !shown.attachments)
+    if (
+      steeredOver.has(key) &&
+      replyView.status === "complete" &&
+      replyView.text === "" &&
+      !replyView.parts &&
+      !replyView.attachments
+    )
       continue;
-    out.push(shown);
+    out.push(replyView);
   }
 
   // Cards follow their run's last item. A memory card belongs only in the page that shows its source turn.
