@@ -146,6 +146,29 @@ describe("the scheduler", () => {
     expect(runsOf(t.id)).toEqual([]);
   });
 
+  it("completes and reports both triggers when they are due on the same tick", async () => {
+    server = await startSignedIn();
+    const first = make({ action: { kind: "prompt", prompt: reportTo("First briefing") } });
+    const second = make({ action: { kind: "prompt", prompt: reportTo("Second briefing") } });
+    expect(first.nextRunAt).toBe(second.nextRunAt);
+
+    fireAt(first);
+
+    const runs = await Promise.all([finished(first.id), finished(second.id)]);
+    expect(runs.map(({ status, reason }) => ({ status, reason }))).toEqual([
+      { status: "succeeded", reason: null },
+      { status: "succeeded", reason: null },
+    ]);
+    const notes = await homeLines();
+    for (const [trigger, summary] of [
+      [first, "First briefing"],
+      [second, "Second briefing"],
+    ] as const) {
+      expect(T().store.row(trigger.id)?.failures).toBe(0);
+      expect(notes.filter((note) => note.triggerId === trigger.id)).toMatchObject([{ kind: "report", text: summary }]);
+    }
+  });
+
   it("catches up once: many missed times make one run, for the latest", async () => {
     server = await startSignedIn();
     const t = make();
