@@ -1776,6 +1776,9 @@ export class AppStore {
   outboxRow(requestId: string): OutboxRow | undefined {
     return this.db.get<OutboxRow>("SELECT * FROM outbox WHERE request_id = ?", requestId);
   }
+  hasPendingAdmission(requestId: string): boolean {
+    return this.outboxRow(`admit:${requestId}`)?.state === "pending";
+  }
   /**
    * Writes a notification to the outbox, once per `dedupe` key, in the caller's transaction (so it exists exactly when
    * the thing it announces does). Title and body are plain text; the body is cut to 200 characters.

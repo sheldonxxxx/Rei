@@ -229,6 +229,8 @@ export class TriggerRunner {
     );
     const last = row?.id && row.status ? { ...row, id: row.id, status: row.status } : undefined;
     if (!last) {
+      // The scheduler can finalize in the same tick that queued the input, before it appears in the run registry.
+      if (app.hasPendingAdmission(`trigger:${run.id}`)) return;
       this.#fail(run, trigger, "The run never started.", false);
       return;
     }
