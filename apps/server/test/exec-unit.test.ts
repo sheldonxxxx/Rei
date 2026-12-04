@@ -351,6 +351,8 @@ describe("the sandbox tools", () => {
     expect(sandboxNote("/workspace/tr_1", "block")).toBe(sandboxNote("/workspace/tr_1"));
     expect(sandboxNote("/workspace/tr_1", "whitelist")).toContain("can reach only whitelisted sites");
     expect(sandboxNote("/workspace/tr_1", "any")).toContain("without approval");
+    for (const mode of ["block", "whitelist", "any"] as const)
+      expect(sandboxNote("/workspace/tr_1", mode)).not.toMatch(/proxy/i);
   });
 
   it("caps and defaults the timeout", () => {
@@ -359,7 +361,7 @@ describe("the sandbox tools", () => {
     expect(effectiveTimeout(Number.NaN)).toBeNaN();
   });
 
-  it("passes the effective timeout and the proxy variables to the environment", async () => {
+  it("passes the effective timeout, the run's token and the proxy variables to the environment", async () => {
     const h = harness({ proxy: "egress:3128" });
     await h.call({ command: "true" });
     await h.call({ command: "true", timeout: 5000 });
@@ -368,6 +370,7 @@ describe("the sandbox tools", () => {
     expect(env.HTTPS_PROXY).toMatch(/^http:\/\/run:run_000000000000000000000001\.[A-Za-z0-9_-]{43}@egress:3128$/);
     expect(env.https_proxy).toBe(env.HTTPS_PROXY);
     expect(env.HTTP_PROXY).toBe(env.HTTPS_PROXY);
+    expect(env.HTTPS_PROXY).toBe(`http://run:${env.REI_EGRESS_TOKEN}@egress:3128`);
     expect(env.NO_PROXY).toBe("localhost,127.0.0.1");
     expect(env.GIT_TERMINAL_PROMPT).toBe("0");
   });

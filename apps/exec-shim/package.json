@@ -1,0 +1,15 @@
+{
+  "name": "@rei/exec-shim",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "start": "node src/main.ts",
+    "test": "vitest run --project exec-shim"
+  },
+  "dependencies": {
+    "@rei/logging": "*"
+  }
+}

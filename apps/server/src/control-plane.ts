@@ -97,7 +97,7 @@ export interface ExecConfig {
   root?: string;
   /** The unix socket the egress proxy asks for decisions on; unset: no listener. */
   egressSocket?: string;
-  /** `host:port` of the egress proxy as the sandbox reaches it (`REI_EGRESS_PROXY`); unset: bash gets no proxy variables, so no network, and web_fetch is unavailable. */
+  /** `host:port` of the egress proxy as the sandbox reaches it (`REI_EGRESS_PROXY`); unset: bash gets no run token and no proxy variables, so no network, and web_fetch is unavailable. */
   egressProxy?: string;
 }
 

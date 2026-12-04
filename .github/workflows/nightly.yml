@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/refs"
-          for name in control gateway reader egress exec browser; do
+          for name in control gateway reader egress exec exec-shim browser; do
             context=. file="containers/$name/Dockerfile"
             if [ "$name" = browser ]; then context=containers/browser; fi
             ref="$IMAGES/rei-$name:$VERSION"

@@ -16,6 +16,9 @@
     "apps/egress": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
+    "apps/exec-shim": {
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
     "apps/gateway": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },

@@ -132,7 +132,7 @@ Do this once, in this order. `<owner>` is the account or organization that owns 
 
 4. **Push the first release tag** as described above (and approve it twice if you set required reviewers).
 
-5. **Make each package public.** New packages on GitHub's registry start **private**, even in a public repository, so nobody else can pull them until you change that. After the first run, open **your profile → Packages** (or `https://github.com/orgs/<owner>/packages` for an organization) and for each of `rei-control`, `rei-gateway`, `rei-reader`, `rei-egress`, `rei-exec` and `rei-browser`: open it, then **Package settings → Danger Zone → Change visibility → Public**. Check from a machine that is not signed in to the registry:
+5. **Make each package public.** New packages on GitHub's registry start **private**, even in a public repository, so nobody else can pull them until you change that. After the first run, open **your profile → Packages** (or `https://github.com/orgs/<owner>/packages` for an organization) and for each of `rei-control`, `rei-gateway`, `rei-reader`, `rei-egress`, `rei-exec`, `rei-exec-shim` and `rei-browser`: open it, then **Package settings → Danger Zone → Change visibility → Public**. Check from a machine that is not signed in to the registry:
 
    ```sh
    docker logout ghcr.io

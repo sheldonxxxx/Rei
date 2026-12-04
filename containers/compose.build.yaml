@@ -24,6 +24,9 @@ services:
   exec-keys:
     image: "${REI_PROJECT:-rei}/exec:dev"
     build: { context: .., dockerfile: containers/exec/Dockerfile }
+  exec-shim:
+    image: "${REI_PROJECT:-rei}/exec-shim:dev"
+    build: { context: .., dockerfile: containers/exec-shim/Dockerfile }
   egress:
     image: "${REI_PROJECT:-rei}/egress:dev"
     build: { context: .., dockerfile: containers/egress/Dockerfile }

@@ -1,6 +1,6 @@
 # Sandbox network
 
-Each agent has a sandbox network mode for connections made by sandbox commands. The egress proxy handles these connections on ports 80 and 443.
+Each agent has a sandbox network mode for connections made by sandbox commands. The egress proxy handles these connections on ports 80 and 443. Programs need no proxy settings: a direct connection reaches the same proxy and the same decision as one made through `HTTP_PROXY` (see [How sandbox traffic reaches the proxy](#how-sandbox-traffic-reaches-the-proxy)).
 
 | Mode | Sandbox command access |
 | --- | --- |
@@ -46,13 +46,28 @@ Storage: the list is a JSON array under the `sandbox_whitelist` key of the `meta
 - **Whitelist:** **Settings → Permissions → Sandbox network**.
 - **API:** `PATCH /api/agents/:id` takes `networkMode`. `GET /api/settings/sandbox-network` returns `{ whitelist, defaults }`. `PUT /api/settings/sandbox-network` takes `{ whitelist: string[] }` to replace the list, or `{ reset: true }` to restore the defaults. A bad list answers `400 bad_request`.
 
-The agent tells the model which mode applies in its sandbox note, so a refused command is reported to the user rather than retried.
+The agent tells the model which mode applies, and which ports, in its sandbox note, so a refused command is reported to the user rather than retried. The note does not mention a proxy: programs reach the network without being configured.
 
 ## How a decision is made
 
 1. The proxy sends the destination hostname and port to the control plane before resolving the name.
 2. The control plane returns allow or deny. An allow includes the scope of local-network addresses the destination may reach.
 3. After an allow, the proxy resolves the name and checks each resolved address against that scope and the reserved-address rules.
+
+## How sandbox traffic reaches the proxy
+
+The sandbox (`exec`) is on `exec-net`, which has no route out. Its traffic reaches the egress proxy in one of two ways, and both end at the same decision ([ADR 0025](adr/0025-sandbox-traffic-reaches-egress-without-proxy-settings.md)):
+
+- **Directly.** The `exec-shim` service shares the sandbox's network and process namespaces. It answers the sandbox's DNS: every outside name gets an address from `198.18.0.0/15`, and the same name keeps its address, so `getent hosts pypi.org` shows a `198.18.x.x` address. No query is forwarded anywhere; the proxy resolves the real name only after the policy allows it. A connection on port 80 or 443 to such an address, or to any other outside IPv4 address, is delivered to the shim, which opens `CONNECT <name or address>:<port>` to the proxy with the run's token and relays the bytes. Programs that ignore proxy settings (aiohttp, Go programs with their own transport, most WebSocket clients, `git` and anything started with its own environment) therefore work as the agent's mode allows.
+- **Through the proxy variables.** bash still sets `HTTP_PROXY`, `HTTPS_PROXY` (with the run's token) and `NODE_USE_ENV_PROXY`, and programs that honour them use them.
+
+What follows from this:
+
+- The run is identified by `REI_EGRESS_TOKEN`, which bash sets for each command and every child process inherits. A process started with an emptied environment (`env -i`) has no token, so its connections are closed without reaching the proxy.
+- Only ports 80 and 443 are accepted. Any other port to an outside address is refused at once, and UDP (QUIC) gets port-unreachable, so HTTP/3 clients fall back to TCP.
+- A literal IPv4 address is decided as the proxy decides any IP address: Any allows it, Whitelist only when an address entry covers it, Block never. The stack's own networks, loopback and other special addresses are refused in every mode. IPv6 has no route, and AAAA queries answer empty.
+- The stack's own service names do not resolve in the sandbox, except `egress`, the proxy itself.
+- While the shim restarts (under a second), names do not resolve and direct connections fail.
 
 ## Migration
 

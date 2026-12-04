@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 
 const script = fileURLToPath(new URL("../../scripts/cli-package.mjs", import.meta.url));
 const temp = mkdtempSync(join(tmpdir(), "rei-cli-package-"));
-const IMAGES = ["control", "gateway", "reader", "egress", "exec", "browser"];
+const IMAGES = ["control", "gateway", "reader", "egress", "exec", "exec-shim", "browser"];
 const digest = (i) => `sha256:${String(i).repeat(64)}`;
 
 afterAll(() => rmSync(temp, { recursive: true, force: true }));
@@ -53,7 +53,7 @@ describe("the rei-ai package", { timeout: 60_000 }, () => {
     const compose = readFileSync(join(out, "assets/compose.yaml"), "utf8");
     const dodai = readFileSync(join(out, "assets/compose.dodai.yaml"), "utf8");
     const lines = `${compose}\n${dodai}`.split("\n").filter((l) => /^\s*image: \$\{REI_IMAGES/.test(l));
-    expect(lines.length).toBe(7); // edge shares the control image
+    expect(lines.length).toBe(8); // edge shares the control image
     for (const [i, image] of IMAGES.entries())
       expect(`${compose}\n${dodai}`).toContain(
         `image: \${REI_IMAGES:-ghcr.io/someone}/rei-${image}:1.2.3@${digest(i + 1)}`,

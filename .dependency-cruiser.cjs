@@ -28,7 +28,7 @@ module.exports = {
       from: { path: "^packages/protocol/src/" },
       to: { path: "^apps/" },
     },
-    ...["server", "gateway", "web", "egress", "cli"].map((app) => ({
+    ...["server", "gateway", "web", "egress", "exec-shim", "cli"].map((app) => ({
       name: `${app}-workspace-boundary`,
       severity: "error",
       from: { path: `^apps/${app}/src/` },

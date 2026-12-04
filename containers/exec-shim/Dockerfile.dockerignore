@@ -1,0 +1,7 @@
+# Only what the image copies in.
+**
+!packages/logging/package.json
+!packages/logging/src
+!apps/exec-shim/package.json
+!apps/exec-shim/src
+!containers/exec-shim/start.sh

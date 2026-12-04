@@ -1,4 +1,5 @@
 // The sandbox wiring, by containers/smoke-exec.sh and smoke-browser.sh (they print PASS/FAIL lines only, never a key).
+// smoke-exec.sh also covers the exec shim (ADR 0025): its DNS, its privileges and the direct path to the egress proxy.
 import { join } from "node:path";
 import type { Ctx } from "../ctx.ts";
 import { ps } from "../ctx.ts";
@@ -20,9 +21,14 @@ async function smoke(ctx: Ctx, script: string, needs: string[]): Promise<CheckRe
       `${script} did not run (${firstLine(r.stderr, 100) || `exit ${r.code}`})`,
       `run containers/${script} by hand to see why`,
     );
+  const shim =
+    script === "smoke-exec.sh" &&
+    failed.some((f) => /shim|fake address|resolves|REI_EGRESS_TOKEN|direct connection|literal/.test(f));
   return fail(
     `${failed.length} of ${passed + failed.length} failed: ${failed.join("; ")}`,
-    `run containers/${script} for the details; ./rei setup recreates a stack with missing network names`,
+    shim
+      ? `see ${ctx.compose.command("logs exec-shim")}; run containers/${script} for the details`
+      : `run containers/${script} for the details; ./rei setup recreates a stack with missing network names`,
   );
 }
 

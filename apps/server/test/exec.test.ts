@@ -62,14 +62,16 @@ describe("sandbox tools", () => {
     expect(s.spy.execCalls.map((c) => c.timeout)).toEqual([120, 30, 600]);
   });
 
-  it("sets the git prompt switch, and the proxy variables only while a run is going", async () => {
+  it("sets the git prompt switch, and the run's token and the proxy variables only while a run is going", async () => {
     const s = await start();
     const id = await chat(s);
     const treeId = workspaceOf(s, id);
     await run(
       s,
       id,
-      bash(`echo "$HTTPS_PROXY" > proxy.txt; echo "$NO_PROXY $GIT_TERMINAL_PROMPT" > other.txt; sleep 1`),
+      bash(
+        `echo "$HTTPS_PROXY" > proxy.txt; echo "$REI_EGRESS_TOKEN" > token.txt; echo "$NO_PROXY $GIT_TERMINAL_PROMPT" > other.txt; sleep 1`,
+      ),
     );
     const call = s.spy.execCalls.at(-1)!;
     expect(Object.keys(call.env ?? {}).sort()).toEqual([
@@ -78,6 +80,7 @@ describe("sandbox tools", () => {
       "HTTP_PROXY",
       "NODE_USE_ENV_PROXY",
       "NO_PROXY",
+      "REI_EGRESS_TOKEN",
       "http_proxy",
       "https_proxy",
       "no_proxy",
@@ -85,6 +88,8 @@ describe("sandbox tools", () => {
     const proxy = readFileSync(join(s.root, treeId, "proxy.txt"), "utf8").trim();
     expect(proxy).toMatch(/^http:\/\/run:run_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}@egress:3128$/);
     expect(proxy).toContain(`run:${s.host.plane.store.runs.forSession(id).at(-1)!.id}.`);
+    const token = readFileSync(join(s.root, treeId, "token.txt"), "utf8").trim();
+    expect(proxy).toBe(`http://run:${token}@egress:3128`);
     expect(readFileSync(join(s.root, treeId, "other.txt"), "utf8").trim()).toBe("localhost,127.0.0.1 0");
   });
 
