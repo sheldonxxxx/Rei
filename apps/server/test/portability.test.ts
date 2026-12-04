@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // The control plane must be portable to Cloudflare Workers (D29/D31): outside src/node (and the Node entry point),
-// only Web APIs, Hono and the Pi / protocol packages (and pure-JS parsers: linkedom, yaml, fflate) may be used.
+// only Web APIs, Hono, the Pi / protocol packages, and portable dependencies such as pure-JS parsers may be used.
 // js-tiktoken joins that list for the token counting in pi/home-context.ts and usage/context-breakdown.ts, for the two
 // entry points named in TIKTOKEN_ENTRIES below. Scope of that allowance, stated exactly: the last test here reads the
 // files reachable through relative imports from those two entry points in the installed package and finds no node:
@@ -50,6 +50,7 @@ describe("Workers-safety", () => {
       spec === "@mozilla/readability" ||
       spec === "yaml" ||
       spec === "fflate" ||
+      spec === "marked" ||
       // The SDK root contains the Web Standard server and supplies a workerd shim. Keep Node adapters excluded.
       spec === "@modelcontextprotocol/server" ||
       TIKTOKEN_ENTRIES.includes(spec);
@@ -91,6 +92,13 @@ describe("Workers-safety", () => {
   it("limits the Pi storage opener (the one place Pi's SQLite binding is chosen) to src/node", () => {
     const text = readFileSync(join(SRC, "node", "pi-storage.ts"), "utf8");
     expect(text).toMatch(/node:sqlite|openStorage|sqlite/i);
+  });
+
+  it("uses a standalone, Node-free Marked ESM bundle for push previews", () => {
+    const bundle = readFileSync(new URL(import.meta.resolve("marked")), "utf8");
+    expect(bundle).not.toMatch(
+      /\bfrom\s*["']|\bimport\s*[(\x22\x27]|\brequire\(|\b(?:Buffer|process)\.|__dirname|__filename/,
+    );
   });
 
   it("keeps the js-tiktoken allowance honest: the files those entry points reach stay free of Node", () => {

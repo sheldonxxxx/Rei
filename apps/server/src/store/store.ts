@@ -44,6 +44,7 @@ import {
 } from "../conversation/runs.ts";
 import type { Db } from "../db/db.ts";
 import { type SuggestionRow, suggestionsLine, toSuggestion } from "../memory/rows.ts";
+import { replyPreview } from "../notify/preview.ts";
 import { canonicalProfile } from "../policy/decision.ts";
 import { replyText } from "../surfaces/text.ts";
 import type { Clock } from "../util/clock.ts";
@@ -1789,6 +1790,7 @@ export class AppStore {
     messageId?: string;
     title: string;
     body: string;
+    bodyIsMarkdown?: boolean;
     dedupe: string;
   }): void {
     const flat = (t: string, max: number) => {
@@ -1800,7 +1802,7 @@ export class AppStore {
       sessionId: input.sessionId,
       ...(input.messageId ? { messageId: input.messageId } : {}),
       title: flat(input.title, 80),
-      body: flat(input.body, 200),
+      body: flat(input.bodyIsMarkdown ? replyPreview(input.body) : input.body, 200),
       path: input.sessionId ? `#/s/${input.sessionId}` : "#/",
     };
     const session = this.getSessionRowAny(input.sessionId);
@@ -2080,6 +2082,7 @@ export class AppStore {
           messageId: replyItemId(run.id),
           title: trigger.triggerName,
           body,
+          bodyIsMarkdown: true,
           dedupe: `${run.request_id}:reply`,
         });
       }
@@ -2090,6 +2093,7 @@ export class AppStore {
           messageId: replyItemId(run.id),
           title: input.report.title,
           body,
+          bodyIsMarkdown: true,
           dedupe: `${run.request_id}:reply`,
         });
       // A reply you asked for, in a chat of yours or a scheduled task that does not report to the home chat, is told like
@@ -2109,6 +2113,7 @@ export class AppStore {
             messageId: replyItemId(run.id),
             title: trigger?.name ?? session.title,
             body,
+            bodyIsMarkdown: true,
             dedupe: `${run.request_id}${SEEN_SUFFIX}`,
           });
       }

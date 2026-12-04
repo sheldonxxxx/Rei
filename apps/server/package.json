@@ -26,6 +26,7 @@
     "fflate": "0.8.3",
     "hono": "4.13.20",
     "js-tiktoken": "1.0.21",
+    "marked": "16.4.2",
     "playwright-core": "1.65.1",
     "ws": "8.23.0",
     "yaml": "2.9.1"
