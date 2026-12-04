@@ -71,6 +71,14 @@ describe("notification events", () => {
     // Long bodies are cut.
     store.queueNotify({ ...input, dedupe: "k3", body: "x".repeat(500) });
     expect(rows(server)[1]!.payload.body.length).toBe(200);
+
+    store.queueNotify({
+      ...input,
+      dedupe: "k4",
+      bodyIsMarkdown: true,
+      body: `## Status\n\n- **[Report](https://example.com/${"path".repeat(100)})**\n  - *Reviewed*\n\n`,
+    });
+    expect(rows(server)[2]!.payload.body).toBe("Status Report Reviewed");
   });
 
   it("approval: when an approval becomes pending, once", async () => {
@@ -349,6 +357,37 @@ const state = (s: TestServer, id: string) =>
   s.host.plane.store.db.get<{ state: string }>("SELECT state FROM outbox WHERE request_id = ?", id)?.state;
 
 describe("Firebase delivery", () => {
+  it("sends a readable preview of a Markdown chat reply to Android", async () => {
+    const gw = new FakeNotifyGateway();
+    server = await startSignedIn({
+      gatewayUrl: "http://gateway.test",
+      fetchImpl: gw.fetch,
+      config: { mode: "faux", fcmEnabled: true },
+    });
+    const channel = await server.client.post("/api/devices/current/channels", {
+      kind: "fcm",
+      token: "test-android-token",
+    });
+    expect(channel.status).toBe(200);
+    const id = await chat(server);
+    const sent = await say(server, id, "[md]");
+    expect(sent.status).toBe(200);
+    const push = await until(() => gw.sent("/notify/fcm/send")[0]?.body, 10_000, "the chat reply push to Android");
+    expect(push).toMatchObject({
+      token: "test-android-token",
+      data: {
+        sessionId: id,
+        event: "session_done",
+        body: expect.stringContaining(
+          "Pi Durable sessions and how a reply is made. How a turn runs The PWA posts your message with a requestId.",
+        ),
+      },
+    });
+    expect(push.data.body).not.toMatch(/[#*`]|\b1\./);
+    const history = await detail(server, id);
+    expect(history.messages.find((item) => item.role === "assistant")?.text).toContain("**Pi Durable**");
+  });
+
   it("registers and rotates the Android channel, redacts previews, and retires an unregistered token", async () => {
     const gw = new FakeNotifyGateway();
     server = await startSignedIn({
