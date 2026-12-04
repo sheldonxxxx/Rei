@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [control, gateway, reader, egress, exec, browser]
+        image: [control, gateway, reader, egress, exec, exec-shim, browser]
         target: [amd64, arm64]
         include:
           - { target: amd64, runner: ubuntu-24.04, platform: linux/amd64 }
@@ -194,7 +194,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [control, gateway, reader, egress, exec, browser]
+        image: [control, gateway, reader, egress, exec, exec-shim, browser]
     env:
       REPOSITORY_OWNER: ${{ github.repository_owner }}
       IMAGE_NAME: ${{ matrix.image }}

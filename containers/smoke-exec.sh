@@ -2,8 +2,9 @@
 # Checks the sandbox wiring on the running stack (run it on the machine where docker runs, from any directory):
 #   containers/smoke-exec.sh
 # The control plane can ssh into exec with its mounted key and the pinned host key; the sandbox is locked down; exec cannot
-# reach the control plane, the gateway or the internet directly, and the egress proxy answers there. Prints PASS/FAIL
-# lines only, never a key or a token. Exit status 1 if anything failed. REI_ENV_DIR, REI_PROJECT and REI_NET pick
+# reach the control plane or the gateway, and its only way out is the egress proxy: through the proxy variables, or
+# directly through the exec shim (ADR 0025), which runs as its own uid with three capabilities and hands every connection
+# to the proxy with the run's token. Prints PASS/FAIL lines only, never a key or a token. Exit status 1 if anything failed. REI_ENV_DIR, REI_PROJECT and REI_NET pick
 # the stack the way ./rei does (stack-env.sh).
 set -uo pipefail
 source "$(dirname "$0")/stack-env.sh"
@@ -27,8 +28,8 @@ control_ssh() {
   ' sh "$1" 2>&1
 }
 
-running=$("${compose[@]}" ps --status running --services 2>/dev/null | grep -cE '^(control|exec|egress)$')
-report "control, exec and egress are running" "$([[ $running == 3 ]] && echo ok)"
+running=$("${compose[@]}" ps --status running --services 2>/dev/null | grep -cE '^(control|exec|exec-shim|egress)$')
+report "control, exec, exec-shim and egress are running" "$([[ $running == 4 ]] && echo ok)"
 
 out=$(control_ssh 'echo "$(id -un):$(id -u)"')
 report "control reaches exec over ssh as agent (uid 1000) with the pinned host key" "$([[ $out == "agent:1000" ]] && echo ok)"
@@ -54,11 +55,33 @@ report "/tmp is noexec" "$([[ $out == blocked ]] && echo ok)"
 out=$(control_ssh 'grep -E "^(Cap(Eff|Bnd)):" /proc/self/status | tr -d "\t" | tr "\n" " "')
 report "exec has no capabilities" "$([[ $out == "CapEff:0000000000000000 CapBnd:0000000000000000 " ]] && echo ok)"
 
-# No direct way out: every one of these must fail from inside exec (name does not resolve, no route, or refused).
-for destination in control:8787 gateway:8780 $net.235.2:8780 $net.234.2:8781 $net.231.10:8787 example.com:443 1.1.1.1:443; do
+# No way into the stack: every one of these must fail from inside exec (the name does not resolve, or the port is not 80
+# or 443 and the connection is refused).
+for destination in control:8787 gateway:8780 $net.235.2:8780 $net.234.2:8781 $net.231.10:8787 1.1.1.1:22; do
   out=$(control_ssh "timeout 6 bash -c 'exec 3<>/dev/tcp/${destination%:*}/${destination#*:}' >/dev/null 2>&1 && echo reached || echo blocked")
   report "exec cannot reach $destination directly" "$([[ $out == blocked ]] && echo ok)"
 done
+
+# The exec shim: outside names get fake addresses, the proxy's own name its real one, other stack names none.
+out=$(control_ssh 'getent ahostsv4 example.com | head -n 1 | cut -d" " -f1')
+report "an outside name resolves to a fake address in 198.18.0.0/15 ($out)" "$([[ $out == 198.1[89].* ]] && echo ok)"
+out=$(control_ssh 'getent ahostsv4 egress | head -n 1 | cut -d" " -f1')
+report "egress resolves to its real address ($out)" "$([[ -n $out && $out != 198.1[89].* ]] && echo ok)"
+out=$(control_ssh 'getent hosts control >/dev/null && echo resolved || echo none')
+report "a stack service name does not resolve in the sandbox" "$([[ $out == none ]] && echo ok)"
+# It runs as its own uid with exactly SYS_PTRACE, DAC_READ_SEARCH and NET_BIND_SERVICE in every set, and the agent cannot
+# signal it.
+out=$(control_ssh 'p=$(pgrep -u 10053 -f exec-shim | head -n 1); [ -n "$p" ] || exit; grep -E "^(Uid|Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):" /proc/$p/status | tr -s "\t" " " | tr "\n" " "; kill -0 "$p" 2>/dev/null && echo signalled || echo protected')
+report "the shim is uid 10053 with only its three capabilities and no-new-privileges, out of the agent's reach" \
+  "$([[ $out == "Uid: 10053 10053 10053 10053 CapInh: 0000000000080404 CapPrm: 0000000000080404 CapEff: 0000000000080404 CapBnd: 0000000000080404 CapAmb: 0000000000080404 NoNewPrivs: 1 protected" ]] && echo ok)"
+# A program without the run's token is cut off by the shim; with a token the proxy does not know, the shim hands it over and
+# the proxy refuses it (403, passed on to a plain-HTTP client), so the whole path to the control plane's decision works.
+out=$(control_ssh "env -u REI_EGRESS_TOKEN curl -s -o /dev/null -m 8 -w '%{http_code}' http://example.com/")
+report "a direct connection without REI_EGRESS_TOKEN is closed by the shim" "$([[ $out == 000 ]] && echo ok)"
+out=$(control_ssh "REI_EGRESS_TOKEN=not-a-token curl -s -o /dev/null -m 8 -w '%{http_code}' http://example.com/")
+report "a direct connection reaches the proxy, which refuses (403) a token the control plane does not know" "$([[ $out == 403 ]] && echo ok)"
+out=$(control_ssh "REI_EGRESS_TOKEN=not-a-token curl -s -o /dev/null -m 8 -w '%{http_code}' http://1.1.1.1/")
+report "a literal outside address takes the same path (403 for an unknown token)" "$([[ $out == 403 ]] && echo ok)"
 
 # The proxy is the way out, and it asks for credentials, then the control plane (a made-up token is not a running task).
 out=$(control_ssh "curl -s -o /dev/null -m 8 -w '%{http_code}' -x http://egress:3128 http://example.com/")

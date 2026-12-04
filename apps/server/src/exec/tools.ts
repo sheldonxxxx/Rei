@@ -1,6 +1,7 @@
 // The sandbox tools: Pi Durable's read, write, edit and bash, running in the exec backend, each declared in the
-// tool catalog like every other tool. bash adds the proxy variables (carrying the run's token), a timeout and an outer
-// deadline, and tells the model about network access it was refused.
+// tool catalog like every other tool. bash adds the run's egress token (REI_EGRESS_TOKEN, read by the exec shim from the
+// connecting process, ADR 0025) and the proxy variables carrying the same token, a timeout and an outer deadline, and
+// tells the model about network access it was refused.
 
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
@@ -32,7 +33,7 @@ export interface ExecToolsDeps {
   backend: Pick<ExecBackend, "cwd" | "ready" | "reset">;
   egress: EgressService;
   catalog: ToolCatalog;
-  /** `host:port` of the egress proxy as the sandbox reaches it; unset: no proxy variables, so no network. */
+  /** `host:port` of the egress proxy as the sandbox reaches it; unset: no token and no proxy variables, so no network. */
   proxy?: string | undefined;
   /** Test hook: the outer deadline margin. */
   deadlineMarginS?: number;
@@ -55,8 +56,8 @@ const BASH_PARAMETERS = obj({
 const NETWORK_NOTE: Record<SandboxNetworkMode, string> = {
   block: "Sandbox programs cannot access the network in Block mode.",
   whitelist:
-    "Sandbox programs can reach only whitelisted sites through the proxy configured in bash, on ports 80 and 443. A local-network hostname requires both a name entry and an address entry.",
-  any: "Sandbox programs can reach any site on ports 80 and 443 through the proxy configured in bash, including your local network, without approval.",
+    "Sandbox programs can reach only whitelisted sites, on ports 80 and 443. A local-network hostname requires both a name entry and an address entry.",
+  any: "Sandbox programs can reach any site on ports 80 and 443, including your local network, without approval.",
 };
 
 export function sandboxNote(cwd: string, mode: SandboxNetworkMode = "block"): string {
@@ -134,7 +135,11 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       execution.env.GIT_TERMINAL_PROMPT = "0";
       const run = runningRun(api.conversationId);
       if (!deps.proxy || !run) return;
-      const url = `http://run:${await egress.issue(run.id)}@${deps.proxy}`;
+      const token = await egress.issue(run.id);
+      // The shim finds the run of a direct connection from this variable, which every child process inherits.
+      execution.env.REI_EGRESS_TOKEN = token;
+      // Programs that honour the proxy variables use them instead; both paths end at the same egress decision.
+      const url = `http://run:${token}@${deps.proxy}`;
       for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) execution.env[name] = url;
       execution.env.NO_PROXY = "localhost,127.0.0.1";
       execution.env.no_proxy = "localhost,127.0.0.1";

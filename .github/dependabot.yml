@@ -38,6 +38,7 @@ updates:
       - /containers/control
       - /containers/egress
       - /containers/exec
+      - /containers/exec-shim
       - /containers/gateway
       - /containers/reader
     schedule:

@@ -25,6 +25,7 @@ export const SERVICES = [
   "egress",
   "exec",
   "exec-keys",
+  "exec-shim",
   "garage",
   "gateway",
   "qdrant",
@@ -41,6 +42,8 @@ const NETWORKS: Record<string, string[]> = {
   edge: ["front", "internal"],
   egress: ["egress-out", "exec-net", "browser-net"],
   exec: ["exec-net"],
+  // In exec's network namespace (network_mode: service:exec), so no network of its own.
+  "exec-shim": [],
   gateway: ["egress", "gateway-admin", "gateway-shared", "reader-internal"],
   reader: ["reader-egress", "reader-internal"],
   searxng: ["search-net", "search-out"],

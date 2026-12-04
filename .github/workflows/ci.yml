@@ -171,6 +171,7 @@ jobs:
           - { image: reader, context: ".", file: containers/reader/Dockerfile }
           - { image: egress, context: ".", file: containers/egress/Dockerfile }
           - { image: exec, context: ".", file: containers/exec/Dockerfile }
+          - { image: exec-shim, context: ".", file: containers/exec-shim/Dockerfile }
           - { image: browser, context: containers/browser, file: containers/browser/Dockerfile }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

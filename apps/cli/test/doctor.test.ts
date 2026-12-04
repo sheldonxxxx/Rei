@@ -132,6 +132,18 @@ describe("doctor", () => {
     expect(rig.out.text).toMatch(/FAIL {1}sandbox +2 of 3 failed: \/tmp is noexec; exec has no capabilities/);
   });
 
+  it("the sandbox smoke: a failing exec shim check points at the shim's logs", async () => {
+    const { rig, code } = await diagnose({
+      smoke: {
+        code: 1,
+        stdout: "PASS  a\nFAIL  an outside name resolves to a fake address in 198.18.0.0/15 ()\n\n1 check(s) failed\n",
+      },
+    });
+    expect(code).toBe(1);
+    expect(rig.out.text).toMatch(/FAIL {1}sandbox +1 of 2 failed: an outside name resolves to a fake address/);
+    expect(rig.out.text).toContain("logs exec-shim");
+  });
+
   it("the browser smoke runs with the browser service, and a stack without it skips it", async () => {
     const withBrowser = await diagnose({
       smoke: { code: 1, stdout: "PASS  a\nFAIL  the browser cannot reach 1.1.1.1:443 directly\n" },

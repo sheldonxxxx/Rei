@@ -1,0 +1,80 @@
+# The ADR 0025 spike: the hardened sandbox, the exec shim built from this checkout, the real egress proxy image and a
+# stand-in for the control plane's decide socket, as its own compose project on its own networks. run.sh drives it.
+name: rei-spike-egress
+
+services:
+  # As in containers/compose.yaml (read-only, no capabilities, no-new-privileges), but sleeping instead of sshd: the
+  # checks run through docker exec as uid 1000, which joins the same namespaces a bash command does.
+  exec:
+    image: rei/exec:dev
+    # pid 1 exits on SIGTERM, as sshd does, so run.sh can crash the container the way a command killing sshd would.
+    command: ["sh", "-c", "trap 'exit 143' TERM; sleep infinity & wait"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 512
+    tmpfs:
+      - /home/agent:rw,nosuid,nodev,exec,uid=1000,gid=1000,mode=0700,size=512m
+      - /tmp:rw,nosuid,nodev,noexec,size=256m
+    volumes:
+      - ./:/spike:ro
+      - spike-bin:/opt/spike:ro
+    networks: [exec-net]
+    depends_on:
+      bin: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  exec-shim:
+    image: rei-spike-egress/exec-shim:dev
+    build: { context: ../.., dockerfile: containers/exec-shim/Dockerfile }
+    network_mode: service:exec
+    pid: service:exec
+    read_only: true
+    cap_drop: [ALL]
+    # NET_ADMIN for the routes and DNS rule, SETUID/SETGID/SETPCAP for the drop; only the last three are kept after it.
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, SYS_PTRACE, DAC_READ_SEARCH, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      REI_LOG_LEVEL: debug
+    depends_on: [exec, egress]
+    restart: unless-stopped
+
+  egress:
+    image: rei/egress:dev
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      REI_LOG_LEVEL: debug
+      # As in containers/compose.yaml: the stack's fixed subnets are refused (only internal's is needed here).
+      EGRESS_REFUSE_CIDRS: "10.89.231.0/24"
+    volumes: [egress-sock:/run/egress]
+    networks: [exec-net, egress-out]
+    depends_on: [decide]
+    restart: unless-stopped
+
+  # Stands in for the control plane's /egress/decide on the unix socket (same image, for the socket directory's owner).
+  decide:
+    image: rei/egress:dev
+    command: ["node", "/spike/decide.mjs"]
+    read_only: true
+    cap_drop: [ALL]
+    volumes: [egress-sock:/run/egress, ./:/spike:ro]
+    network_mode: none
+
+  # A static Go client (pure-Go resolver, no proxy), copied into a volume the sandbox mounts read-only.
+  bin:
+    image: rei-spike-egress/goclient:dev
+    build: { context: ., dockerfile: Dockerfile.go }
+    volumes: [spike-bin:/out]
+    network_mode: none
+    restart: "no"
+
+networks:
+  exec-net: { internal: true }
+  egress-out: {}
+
+volumes:
+  egress-sock: {}
+  spike-bin: {}

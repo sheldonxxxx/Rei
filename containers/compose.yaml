@@ -41,6 +41,7 @@
 #   front      edge. The published port.
 #   exec-net   control, exec, egress. No route out. The agent's shell runs in exec; its only way out is the proxy, which
 #              asks the control plane (over a unix socket in the egress-sock volume, never on a network) for every host.
+#              exec-shim, in exec's namespaces, carries programs that ignore the proxy settings to the same proxy.
 #   egress-out egress. The internet, for hosts the user has allowed.
 #   browser-net control, browser, egress. No route out. The agent computer's Chromium; its only way out is the egress
 #              proxy's browser listener (EGRESS_BROWSER_LISTEN, <net>.232.3:3129), which asks the control plane for every
@@ -57,8 +58,8 @@
 # the same machine sets REI_PROJECT, REI_NET and REI_PUBLISH in its own .env (docs/installation.md, "A second stack on one
 # machine"); the defaults are the first stack's.
 #
-# Service logs: REI_LOG_LEVEL (debug, info, warn, error; default info) sets all three Rei services; REI_CONTROL_LOG_LEVEL,
-# REI_GATEWAY_LOG_LEVEL and REI_EGRESS_LOG_LEVEL override one. debug adds events (every request, call and allowed host),
+# Service logs: REI_LOG_LEVEL (debug, info, warn, error; default info) sets all Rei services; REI_CONTROL_LOG_LEVEL,
+# REI_GATEWAY_LOG_LEVEL, REI_EGRESS_LOG_LEVEL and REI_EXEC_SHIM_LOG_LEVEL override one. debug adds events (every request, call and allowed host),
 # never content: the lines carry ids, counts and codes at every level (docs/adr/0003).
 name: rei
 
@@ -220,6 +221,31 @@ services:
       - exec-client:/client
     network_mode: none
     restart: "no"
+
+  # The sandbox's direct way to the egress proxy (ADR 0025, docs/sandbox-network.md), so programs need no proxy settings.
+  # It shares exec's network and process namespaces: it answers the sandbox's DNS with fake addresses (198.18.0.0/15) and
+  # turns a connection on 80 or 443 to any outside IPv4 address into an authenticated CONNECT to egress:3128 with the
+  # connecting process's run token (REI_EGRESS_TOKEN); it decides nothing itself. At every start it routes outside
+  # addresses to itself and steers the sandbox's DNS as root (NET_ADMIN), then drops for good to its own uid, 10053, keeping
+  # only SYS_PTRACE, DAC_READ_SEARCH (to read another uid's /proc/<pid>/fd and environ) and NET_BIND_SERVICE; SETUID, SETGID
+  # and SETPCAP are for that drop (containers/exec-shim/start.sh), and it refuses to run holding anything more. Sharing exec's
+  # process namespace, it dies whenever exec does, and its restart policy brings it back into exec's new namespaces with
+  # the routes and DNS rule set up again.
+  exec-shim:
+    logging: *logging
+    image: ${REI_IMAGES:-ghcr.io/sheldonxxxx}/rei-exec-shim:${REI_VERSION:-dev}
+    network_mode: service:exec
+    pid: service:exec
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, SYS_PTRACE, DAC_READ_SEARCH, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    environment:
+      REI_LOG_LEVEL: ${REI_EXEC_SHIM_LOG_LEVEL:-${REI_LOG_LEVEL:-info}}
+    depends_on: [exec, egress]
+    restart: unless-stopped
 
   # The sandbox's only way out. No dependencies, no secrets; asks the control plane per destination host.
   egress:

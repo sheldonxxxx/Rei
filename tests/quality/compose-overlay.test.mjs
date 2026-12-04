@@ -10,7 +10,7 @@ import { parse } from "yaml";
 
 const containers = fileURLToPath(new URL("../../containers/", import.meta.url));
 const read = (name) => parse(readFileSync(join(containers, name), "utf8"), { merge: true });
-const REI_IMAGE = /^\$\{REI_IMAGES:-ghcr\.io\/sheldonxxxx\}\/rei-([a-z]+):\$\{REI_VERSION:-dev\}$/;
+const REI_IMAGE = /^\$\{REI_IMAGES:-ghcr\.io\/sheldonxxxx\}\/rei-([a-z-]+):\$\{REI_VERSION:-dev\}$/;
 
 const projects = [
   { base: "compose.yaml", overlay: "compose.build.yaml" },

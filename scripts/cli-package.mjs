@@ -27,7 +27,7 @@ import { ASSET_FILES } from "../apps/cli/src/asset-files.ts";
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const CLI = join(ROOT, "apps/cli");
-const IMAGE_LINE = /^(\s*image:\s*)\$\{REI_IMAGES:-([^}]+)\}\/rei-([a-z]+):\$\{REI_VERSION:-dev\}\s*$/;
+const IMAGE_LINE = /^(\s*image:\s*)\$\{REI_IMAGES:-([^}]+)\}\/rei-([a-z-]+):\$\{REI_VERSION:-dev\}\s*$/;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 const fail = (message) => {
@@ -60,7 +60,7 @@ function readRefs(dir) {
     for (const line of readFileSync(join(dir, String(file)), "utf8").split("\n")) {
       if (!line.trim()) continue;
       const [name, ref, digest] = line.trim().split("|");
-      const match = /^(.+)\/rei-([a-z]+):(.+)$/.exec(ref ?? "");
+      const match = /^(.+)\/rei-([a-z-]+):(.+)$/.exec(ref ?? "");
       if (!match || match[2] !== name || !/^sha256:[0-9a-f]{64}$/.test(digest ?? ""))
         fail(`unexpected image ref in ${file}: ${line}`);
       if (match[3] !== version) fail(`${name} was pushed as ${match[3]}, but the package is ${version}`);
@@ -132,7 +132,7 @@ for (const asset of ASSET_FILES) {
   writeFileSync(target, text);
   chmodSync(target, asset.mode);
 }
-const expected = ["browser", "control", "egress", "exec", "gateway", "reader"];
+const expected = ["browser", "control", "egress", "exec", "exec-shim", "gateway", "reader"];
 if ([...seen].sort().join() !== expected.join()) fail(`the compose files name images ${[...seen].sort().join(", ")}`);
 for (const name of refs.keys()) if (!seen.has(name)) fail(`a digest for rei-${name}, which no compose file uses`);
 
