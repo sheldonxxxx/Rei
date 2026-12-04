@@ -78,29 +78,38 @@ describe("Composer", () => {
     expect(onSend).toHaveBeenCalledWith("queued text", { attachments: [attachment] });
   });
 
-  it("sends with the setting's default on Enter and the other on Alt+Enter while a reply runs", () => {
+  it("steers with Enter and queues with Command+Enter when steering is the default", () => {
     const { onSend, input } = setup({ running: true, whenBusy: "steer" });
     fireEvent.change(input, { target: { value: "use pnpm" } });
-    expect(screen.getByText("Enter steers the reply · Alt+Enter queues it for after")).toBeTruthy();
+    expect(screen.getByText("Enter to steer · ⌘+Enter or Ctrl+Enter to queue")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSend).toHaveBeenLastCalledWith("use pnpm");
     fireEvent.change(input, { target: { value: "then the tests" } });
-    fireEvent.keyDown(input, { key: "Enter", altKey: true });
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(onSend).toHaveBeenLastCalledWith("then the tests", undefined, undefined, { whenBusy: "queue" });
   });
 
-  it("steers on Alt+Enter when the setting queues, and ignores Alt when idle", () => {
-    const busy = setup({ running: true, whenBusy: "queue" });
-    fireEvent.change(busy.input, { target: { value: "stop, wrong file" } });
-    expect(screen.getByText("Enter queues it for after the reply · Alt+Enter steers the reply")).toBeTruthy();
-    fireEvent.keyDown(busy.input, { key: "Enter", altKey: true });
-    expect(busy.onSend).toHaveBeenLastCalledWith("stop, wrong file", undefined, undefined, { whenBusy: "steer" });
-    cleanup();
-    const idle = setup({ running: false, whenBusy: "queue" });
-    fireEvent.change(idle.input, { target: { value: "hello" } });
-    expect(screen.queryByText(/Alt\+Enter/)).toBeNull();
-    fireEvent.keyDown(idle.input, { key: "Enter", altKey: true });
-    expect(idle.onSend).toHaveBeenLastCalledWith("hello");
+  it("steers with Ctrl+Enter when queueing is the default", () => {
+    const { onSend, input } = setup({ running: true, whenBusy: "queue" });
+    fireEvent.change(input, { target: { value: "stop, wrong file" } });
+    expect(screen.getByText("Enter to queue · ⌘+Enter or Ctrl+Enter to steer")).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+    expect(onSend).toHaveBeenCalledWith("stop, wrong file", undefined, undefined, { whenBusy: "steer" });
+  });
+
+  it("sends normally with Command+Enter while idle", () => {
+    const { onSend, input } = setup({ whenBusy: "queue" });
+    fireEvent.change(input, { target: { value: "hello" } });
+    expect(screen.queryByText(/Ctrl\+Enter/)).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    expect(onSend).toHaveBeenCalledWith("hello");
+  });
+
+  it("keeps the draft on Option+Enter while a reply runs", () => {
+    const { onSend, input } = setup({ running: true });
+    fireEvent.change(input, { target: { value: "keep typing" } });
+    fireEvent.keyDown(input, { key: "Enter", altKey: true });
+    expect(onSend).not.toHaveBeenCalled();
   });
 });
 

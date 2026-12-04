@@ -1,6 +1,8 @@
 import type { MessageMention } from "@rei/protocol";
 import { ATTACHMENT_MAX_BYTES, MESSAGE_MAX_ATTACHMENT_BYTES, MESSAGE_MAX_ATTACHMENTS } from "@rei/protocol";
 
+export const SEND_OVERRIDE_SHORTCUT = "⌘+Enter or Ctrl+Enter";
+
 export const LARGE_PASTE_CHARS = 4_000;
 export const isLargePaste = (text: string) => Array.from(text).length > LARGE_PASTE_CHARS;
 export function pastedFileName(date: Date, existing: readonly string[]): string {
