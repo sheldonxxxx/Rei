@@ -15,6 +15,7 @@ import { Switch } from "@/components/primitives/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { SEND_OVERRIDE_SHORTCUT } from "../lib/composer.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
@@ -154,8 +155,7 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
     {
       tab: "runs",
       title: "Messages during a reply",
-      blurb:
-        "On, a message you send while a reply is running joins it after its current step, so the agent can change course. Off, it waits and gets its own reply. Alt+Enter does the other for one message.",
+      blurb: `On, a message you send while a reply is running joins it after its current step, so the agent can change course. Off, it waits and gets its own reply. ${SEND_OVERRIDE_SHORTCUT} switches the behavior for one message.`,
       switches: [{ flag: "steer", label: "Steer the running reply" }],
       fields: [],
     },

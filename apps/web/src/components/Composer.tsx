@@ -35,6 +35,7 @@ import {
   parseSlashAction,
   pastedFileName,
   replaceDraft,
+  SEND_OVERRIDE_SHORTCUT,
   slashQuery,
 } from "../lib/composer.ts";
 import { type DraftFile, type DraftSkill, loadComposerDraft, saveComposerDraft } from "../lib/composerDraft.ts";
@@ -68,7 +69,7 @@ interface Props {
     requestId?: string,
     options?: { whenBusy?: SendWhenBusy },
   ) => void | Promise<void>;
-  /** What a message sent while a reply runs does by default (Settings > Behavior); Alt+Enter does the other. */
+  /** What a message sent while a reply runs does by default (Settings > Runtime > Runs). */
   whenBusy?: SendWhenBusy;
   /** Runs `/compact`: resolves once the server accepted it, rejects with the reason (the draft is kept then). */
   onCompact?: (instructions: string | undefined, requestId: string) => Promise<void>;
@@ -694,7 +695,7 @@ export function Composer({
       setActive(next);
       return true;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
       const choice = choices[active];
       // Nothing to pick in the `/` list (a path, an unknown command): Enter sends the text as it is.
       // The same holds for an `@` word that matches nothing (`// @options: {}` in code): it was never a mention.
@@ -734,10 +735,10 @@ export function Composer({
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
       e.preventDefault();
-      // Alt+Enter while a reply runs: the other of steer and queue, for this message only.
-      void send(e.altKey && running ? (whenBusy === "steer" ? "queue" : "steer") : undefined);
+      const useAlternate = running && (e.metaKey || e.ctrlKey);
+      void send(useAlternate ? (whenBusy === "steer" ? "queue" : "steer") : undefined);
     }
   }
 
@@ -1114,8 +1115,8 @@ export function Composer({
         {running && !empty && !sendReason && (
           <p className="composer-busy-hint mx-3 mt-1.5 text-xs text-muted-foreground">
             {whenBusy === "steer"
-              ? "Enter steers the reply · Alt+Enter queues it for after"
-              : "Enter queues it for after the reply · Alt+Enter steers the reply"}
+              ? `Enter to steer · ${SEND_OVERRIDE_SHORTCUT} to queue`
+              : `Enter to queue · ${SEND_OVERRIDE_SHORTCUT} to steer`}
           </p>
         )}
         {running && hasQueuedMessages && (
