@@ -9,13 +9,13 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@file-viewer/capability-pptx-charts": "3.3.5",
-    "@file-viewer/core": "3.3.5",
-    "@file-viewer/renderer-pdf": "3.3.5",
-    "@file-viewer/renderer-presentation": "3.3.5",
-    "@file-viewer/renderer-spreadsheet": "3.3.5",
-    "@file-viewer/renderer-word": "3.3.5",
-    "@file-viewer/vite-plugin": "3.3.5",
+    "@file-viewer/capability-pptx-charts": "3.3.7",
+    "@file-viewer/core": "3.3.7",
+    "@file-viewer/renderer-pdf": "3.3.7",
+    "@file-viewer/renderer-presentation": "3.3.7",
+    "@file-viewer/renderer-spreadsheet": "3.3.7",
+    "@file-viewer/renderer-word": "3.3.7",
+    "@file-viewer/vite-plugin": "3.3.7",
     "@rei/protocol": "*",
     "@simplewebauthn/browser": "14.0.0",
     "@tailwindcss/vite": "4.3.5",
@@ -23,9 +23,9 @@
     "cn": "0.5.2",
     "fflate": "0.8.3",
     "highlight.js": "11.12.0",
-    "lucide-react": "1.77.0",
+    "lucide-react": "1.84.0",
     "masonic": "4.1.0",
-    "mermaid": "12.3.0",
+    "mermaid": "12.4.0",
     "qrcode": "1.5.4",
     "radix-ui": "1.8.1",
     "react": "19.3.1",
@@ -38,11 +38,11 @@
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.13",
     "@types/qrcode": "1.5.6",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
     "happy-dom": "21.0.4",
-    "vite": "8.3.8"
+    "vite": "8.4.0"
   },
   "version": "0.2.0"
 }
