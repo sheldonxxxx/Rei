@@ -66,8 +66,8 @@ export interface AdmitInput {
   triggerRunId?: string;
   /** A second key the input claims (a form's submit-once key); a repeat with it is refused with 409. */
   onceKey?: string;
-  /** Never the chat's first message for its title, even in an empty conversation (a rewind of the first message). */
-  keepTitle?: boolean;
+  /** Preserve the title on admission. A retry of the original opening message can still generate a title. */
+  openingRewind?: "keep" | "retry";
   /**
    * What the input does if a run is going: `steer` joins it after its current tool round, `queue` (default) starts the
    * next run. Steering is available for your own chat messages and explicit messages from a session's parent.
@@ -190,7 +190,7 @@ export class ConversationCommands {
         ...(input.triggerRunId ? { triggerRunId: input.triggerRunId } : {}),
       });
       const firstUser =
-        !input.keepTitle &&
+        input.openingRewind !== "keep" &&
         input.role === "user" &&
         !Object.values(ts.sync.ledger.byId).some((r) => r.role === "user" && r.kind === "input");
       const steer = steers(input, row.origin, row.parent_session_id);
@@ -253,7 +253,7 @@ export class ConversationCommands {
             role: input.role,
             text: input.text,
             ...(input.attachments ? { attachments: input.attachments } : {}),
-            firstUser,
+            firstUser: firstUser && input.openingRewind === undefined,
           });
           return { runId, messageId: userItemId(runId), created: true };
         }
@@ -300,7 +300,7 @@ export class ConversationCommands {
         role: input.role,
         text: input.text,
         ...(input.attachments ? { attachments: input.attachments } : {}),
-        firstUser,
+        firstUser: firstUser && input.openingRewind === undefined,
       });
       return { runId, messageId: userItemId(runId), created: true };
     };

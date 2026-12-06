@@ -380,7 +380,7 @@ export class PiAdapter implements SessionHost {
       requestId: string;
       text: string;
       selectedSkills?: SelectedSkill[];
-      keepTitle?: boolean;
+      openingRewind?: "keep" | "retry";
       /** Overrides Settings > Behavior `chat.whenBusy` for this message. */
       whenBusy?: SendWhenBusy;
     },
@@ -397,7 +397,7 @@ export class PiAdapter implements SessionHost {
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(input.selectedSkills?.length ? { selectedSkills: input.selectedSkills } : {}),
-        ...(input.keepTitle ? { keepTitle: true } : {}),
+        ...(input.openingRewind ? { openingRewind: input.openingRewind } : {}),
         whenBusy: input.whenBusy ?? behaviorSettings(this.#store, CONFIGLESS).chat.whenBusy,
       },
       lockedTree,
@@ -589,6 +589,8 @@ export class PiAdapter implements SessionHost {
       const ts = tree.session(sessionId);
       if (!ts || !this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
       this.#refuseBusy(sessionId);
+      const retried = original.text === text;
+      const retryOpeningTitle = retried && original.runId && ts.sync.ledger.byId[original.runId]?.firstUser;
       const active = String(ts.conv.id);
       const rows = this.#store.branchesOf(sessionId);
       let conv: Conversation;
@@ -633,8 +635,8 @@ export class PiAdapter implements SessionHost {
             ...(original.attachments ? { attachments: original.attachments } : {}),
             ...(mentions ? { mentions } : {}),
             ...(skills?.length ? { selectedSkills: skills } : {}),
-            // The chat keeps its title when its first message is rewound.
-            ...(first ? { keepTitle: true } : {}),
+            // Keep the displayed title until a successful retry can replace the first-message placeholder.
+            ...(first ? { openingRewind: retryOpeningTitle ? "retry" : "keep" } : {}),
           },
           tree,
         );
@@ -647,7 +649,7 @@ export class PiAdapter implements SessionHost {
         throw error;
       }
       await this.#afterSwap(sessionId);
-      this.#log.info("session.rewound", { sessionId, first, retried: original.text === text });
+      this.#log.info("session.rewound", { sessionId, first, retried });
       return { session: this.#store.getSession(sessionId)!, messageId: sent.messageId, runId: sent.runId };
     });
   }

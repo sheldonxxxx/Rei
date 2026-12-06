@@ -12,6 +12,8 @@ You can send while a reply is still running. By default your message **steers** 
 
 If you need to change a message, use **Edit** or **Retry**. Rei opens the revised conversation as a branch so you can return to the original. You can also branch from an assistant reply.
 
+A new chat starts with a title based on your opening message. When automatic titles are enabled, Rei generates a title after the reply completes. If you stop that reply, a successful **Retry** of the opening message can still generate a title while the chat shows the original placeholder.
+
 To bring in chats you had in ChatGPT, run `./rei import chatgpt <export-folder> --agent <agent-id>` with an unzipped ChatGPT data export. Each chat arrives with its title, dates and star, and you can carry on in it. See [Importing past conversations](importing.md).
 
 ## Choose how much to see
