@@ -1207,6 +1207,14 @@ ALTER TABLE agents_v20 RENAME TO agents;
  * Opens the current fresh schema. A database from OLDEST_UPGRADABLE on is upgraded in place (18 and 19: see
  * renameNetworkModes); an older or newer one is refused with the way back, and is never migrated or reset automatically.
  */
+const WORKER_ASSIGNMENTS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS worker_assignments (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  revision_id TEXT NOT NULL,
+  home_message_id TEXT
+);
+`;
+
 export function initializeDatabase(db: Db, now: () => number = () => Date.now()): boolean {
   return db.transaction(() => {
     const version = db.get<{ user_version: number }>("PRAGMA user_version")!.user_version;
@@ -1241,6 +1249,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       db.exec(BACKUP_SCHEMA);
       db.exec(NOTIFY_DEVICE_SCHEMA);
       db.exec(KNOWLEDGE_MCP_SCHEMA);
+      db.exec(WORKER_ASSIGNMENTS_SCHEMA);
       if (
         !db
           .all<{ name: string }>("PRAGMA table_info(agents)")
@@ -1278,6 +1287,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
     db.exec(BACKUP_SCHEMA);
     db.exec(NOTIFY_DEVICE_SCHEMA);
     db.exec(KNOWLEDGE_MCP_SCHEMA);
+    db.exec(WORKER_ASSIGNMENTS_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return true;
   });

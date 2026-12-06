@@ -142,6 +142,30 @@ describe("steering a running reply", () => {
     expect(d.messages[2]?.text).toContain("Echo: change course");
   });
 
+  it("reports only the answer to the newest accepted worker update after two steers", async () => {
+    server = await startExecServer();
+    const s = server;
+    const home = homeChat(s);
+    const { adapter, store } = s.host.plane;
+    const caller = store.getSessionRow(home)!;
+    await adapter.startSession({ caller, callId: "draft", brief: SLOW });
+    const [child] = await childrenOf(s, home);
+    await toolRunning(s, child!.id);
+    await adapter.messageSession({ caller, callId: "length", sessionId: child!.id, text: "Make it shorter" });
+    await adapter.messageSession({ caller, callId: "units", sessionId: child!.id, text: "Use metric units" });
+    const worker = await settled(s, child!.id, 3);
+    expect(worker.messages.filter((m) => m.steer)).toHaveLength(2);
+    const reply = worker.messages.filter((m) => m.role === "assistant").at(-1);
+    const main = await settled(s, home);
+    const reports = main.messages.filter((m) => m.report);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.report).toMatchObject({
+      resultId: reply?.id,
+      summary: expect.stringContaining("Use metric units"),
+    });
+    expect(main.messages.filter((m) => m.role === "assistant" && !m.internal)).toHaveLength(1);
+  });
+
   it("withdraws a waiting steer on Stop, like a queued message", async () => {
     server = await startExecServer();
     const s = server;

@@ -517,6 +517,7 @@
     <string name="chat_report_cancelled">%1$s was cancelled</string>
     <string name="chat_report_show_result">Show result</string>
     <string name="chat_report_hide_result">Hide result</string>
+    <string name="chat_report_open_result">Open worker result</string>
     <string name="chat_report_open_session">Open session</string>
     <string name="chat_report_truncated">Showing the start of the result.</string>
     <string name="chat_report_truncated_open">Showing the start of the result. Open the session for the rest.</string>

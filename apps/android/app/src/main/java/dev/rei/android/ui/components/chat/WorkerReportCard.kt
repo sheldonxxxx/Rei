@@ -41,6 +41,7 @@ internal fun WorkerReportCard(
     onOpenFile: (AttachmentRef) -> Unit,
     onDisclosureChanged: (Boolean) -> Unit,
     highlighted: Boolean = false,
+    assetsOnly: Boolean = false,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var memoryExpanded by rememberSaveable { mutableStateOf(false) }
@@ -54,6 +55,15 @@ internal fun WorkerReportCard(
     }
     val hasSummary = report.summary.isNotBlank()
     val source = report.sessionId
+    if (assetsOnly) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            WorkerReportAssets(report, onOpenFile, memoryExpanded) {
+                memoryExpanded = !memoryExpanded
+                onDisclosureChanged(memoryExpanded)
+            }
+        }
+        return
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = ReiShapes.Card,
@@ -97,29 +107,39 @@ internal fun WorkerReportCard(
                     Text(stringResource(notice), style = typography.bodySmall, color = colors.onSurfaceVariant)
                 }
             }
-            report.files.forEach { file ->
-                AttachmentLabel(file.name, file.reference?.let { reference -> { onOpenFile(reference) } })
-                file.unavailable?.let { Text(it, style = typography.bodySmall, color = colors.onSurfaceVariant) }
-            }
-            if (report.memorySuggestions.isNotEmpty()) {
-                TextButton(
-                    onClick = {
-                        memoryExpanded = !memoryExpanded
-                        onDisclosureChanged(expanded || memoryExpanded)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    val count = report.memorySuggestions.size
-                    val label = if (memoryExpanded) R.plurals.chat_report_hide_memory else R.plurals.chat_report_show_memory
-                    Text(pluralStringResource(label, count, count))
-                }
-                if (memoryExpanded) report.memorySuggestions.forEach { suggestion ->
-                    ReportMemoryEdit(suggestion)
-                }
+            WorkerReportAssets(report, onOpenFile, memoryExpanded) {
+                memoryExpanded = !memoryExpanded
+                onDisclosureChanged(expanded || memoryExpanded)
             }
         }
     }
 }
+
+@Composable
+private fun WorkerReportAssets(
+    report: WorkerReport,
+    onOpenFile: (AttachmentRef) -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val typography = MaterialTheme.typography
+    val colors = MaterialTheme.colorScheme
+    report.files.forEach { file ->
+        AttachmentLabel(file.name, file.reference?.let { reference -> { onOpenFile(reference) } })
+        file.unavailable?.let { Text(it, style = typography.bodySmall, color = colors.onSurfaceVariant) }
+    }
+    if (report.memorySuggestions.isNotEmpty()) {
+        TextButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) {
+            val count = report.memorySuggestions.size
+            val label = if (expanded) R.plurals.chat_report_hide_memory else R.plurals.chat_report_show_memory
+            Text(pluralStringResource(label, count, count))
+        }
+        if (expanded) report.memorySuggestions.forEach { suggestion ->
+            ReportMemoryEdit(suggestion)
+        }
+    }
+}
+
 
 @Composable
 private fun ReportMemoryEdit(suggestion: ReportMemorySuggestion) {

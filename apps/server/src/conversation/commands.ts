@@ -63,6 +63,7 @@ export interface AdmitInput {
   trigger?: TriggerMessage;
   report?: SessionReport;
   assignedBy?: string;
+  homeMessageId?: string;
   triggerRunId?: string;
   /** A second key the input claims (a form's submit-once key); a repeat with it is refused with 409. */
   onceKey?: string;
@@ -214,6 +215,10 @@ export class ConversationCommands {
         kind: "input",
         role: input.role,
         direct: ctx.direct,
+        ...(input.homeMessageId ? { homeMessageId: input.homeMessageId } : {}),
+        ...(input.report?.revisionId
+          ? { workerResult: { sessionId: input.report.sessionId, revisionId: input.report.revisionId } }
+          : {}),
         ...(input.assignedBy ? { assignedBy: input.assignedBy } : {}),
         ...(ctx.triggerRunId ? { triggerRunId: ctx.triggerRunId } : {}),
         createdAt: now,
@@ -271,6 +276,7 @@ export class ConversationCommands {
         typeof content === "string" ? content : content.map((p) => (p.type === "text" ? p.text : "")).join("");
       record.inputDigest = inputDigest(digestText);
       await trees.prepareCall(tree, ts);
+      if (input.report && !store.isCurrentWorkerResult(input.report)) throw new AdmissionDeferred();
       const admitted = await ts.conv.commit(async (tx) => {
         const ledger = await tx.doc(CommandsDoc, ts.conv.id);
         const prior = ledger.byRequest[input.requestId];

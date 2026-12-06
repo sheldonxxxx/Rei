@@ -403,6 +403,7 @@ export const SessionReportSchema = named(
   obj({
     files: opt(arr(AttachmentSchema)),
     sessionId: id(),
+    revisionId: opt(id()),
     title: str(),
     outcome: oneOf(["completed", "failed", "cancelled"]),
     summary: str(),
@@ -482,6 +483,7 @@ export const RunSchema = named(
     id: id(),
     sessionId: id(),
     status: oneOf(["queued", "running", "completed", "failed", "cancelled"]),
+    dismissed: opt(bool()),
     error: opt(ErrorInfoSchema),
     startedAt: at(),
     endedAt: nullable(at()),

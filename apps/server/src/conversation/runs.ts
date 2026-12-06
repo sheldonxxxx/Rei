@@ -61,6 +61,7 @@ export const toRun = (r: RunRow): Run => ({
   id: r.id,
   sessionId: r.session_id,
   status: r.status,
+  ...(r.silent ? { dismissed: true } : {}),
   ...(r.error_code ? { error: { code: r.error_code, message: r.error_message ?? "" } } : {}),
   startedAt: r.started_at,
   endedAt: r.ended_at,
@@ -205,7 +206,7 @@ export function inputAnsweredBy(runs: Iterable<RunRow>, continued: RunRow): RunR
 
 /**
  * The chat that assigned the work a Continue would take up again: the assignment of the newest failed runs. A failed
- * run reports to nobody, so the Continue run carries the assignment and reports when it completes.
+ * run can be continued, so the Continue run carries the assignment and reports when it completes.
  */
 export function unfinishedAssignment(runs: readonly RunRow[]): string | undefined {
   for (let i = runs.length - 1; i >= 0 && runs[i]!.status === "failed"; i--) {

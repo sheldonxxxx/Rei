@@ -11,7 +11,7 @@ import { linkify } from "../lib/linkify.ts";
 import { imageEmbeds } from "../lib/markdown.ts";
 import { useArrival } from "../lib/motion.tsx";
 import { isApprovalEcho } from "../lib/policy.ts";
-import { triggerHref } from "../lib/route.ts";
+import { sessionHref, triggerHref } from "../lib/route.ts";
 import type { PendingMessage } from "../state/session.ts";
 import type { DecideFn } from "./ApprovalCard.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
@@ -272,7 +272,6 @@ export function MessageAttachments({
   );
 }
 
-const sessionHref = (id: string) => `/s/${encodeURIComponent(id)}`;
 const knowledgeHref = (id: string) => `/knowledge/${encodeURIComponent(id)}`;
 
 /** An inline error under a message, and a quiet note ("Stopped"). */
@@ -308,6 +307,8 @@ interface ItemProps {
       ) => Promise<void>)
     | undefined;
   full?: FullHandlers | undefined;
+  hideWorkerCard?: boolean | undefined;
+  workerResult?: SessionReport | undefined;
   /** Branch in new chat: resolves once the new chat is open; rejects with the error to show. Omit to hide the button. */
   onBranch?: (messageId: string) => Promise<void>;
   onVersion?: (messageId: string, to: "prev" | "next") => Promise<void>;
@@ -334,6 +335,8 @@ export function MessageItem({
   message,
   onEdit,
   full,
+  hideWorkerCard,
+  workerResult,
   onBranch,
   onVersion,
   onUseAsDraft,
@@ -414,17 +417,18 @@ export function MessageItem({
       </li>
     );
   }
-  // A slim line in both modes: the home agent's own reply carries the answer (or it stays quiet), and the result
-  // expands from the line.
-  if (message.role === "report" && message.report)
+  if (message.role === "report" && message.report) {
+    const report = message.report;
+    if (hideWorkerCard)
+      return report.files?.length || report.memorySuggestions?.length ? (
+        <li className="msg msg-report-assets">
+          <ReportAssets report={report} sessionId={message.sessionId} agentName={memory?.agentName} />
+        </li>
+      ) : null;
     return (
-      <ReportItem
-        sessionId={message.sessionId}
-        report={message.report}
-        agentName={memory?.agentName}
-        onOpenPage={onOpenPage}
-      />
+      <ReportItem sessionId={message.sessionId} report={report} agentName={memory?.agentName} onOpenPage={onOpenPage} />
     );
+  }
   if (message.role === "user" && message.from) {
     // Written by another session's agent (a brief or a follow-up), so it isn't shown as your own bubble.
     return (
@@ -451,6 +455,7 @@ export function MessageItem({
       message={message}
       onBranch={onBranch}
       full={full}
+      workerResult={workerResult}
       latest={latest}
       waitingForApproval={waitingForApproval}
       onOpenPage={onOpenPage}
@@ -767,7 +772,7 @@ function UserItem({
   );
 }
 
-function AssistantItem({ message, onBranch, full, latest, waitingForApproval, onOpenPage }: ItemProps) {
+function AssistantItem({ message, onBranch, full, latest, waitingForApproval, onOpenPage, workerResult }: ItemProps) {
   const [branching, setBranching] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [embeddedPreview, setEmbeddedPreview] = useState<Attachment | null>(null);
@@ -868,6 +873,14 @@ function AssistantItem({ message, onBranch, full, latest, waitingForApproval, on
         </div>
       ) : null}
       <MessageAttachments sessionId={message.sessionId} attachments={message.attachments} hidden={embedded} />
+      {workerResult && done && (
+        <a
+          className="mt-2 inline-block text-xs text-muted-foreground underline"
+          href={sessionHref(workerResult.sessionId, workerResult.resultId)}
+        >
+          {workerResult.resultId ? "Open worker result" : "Open worker session"}
+        </a>
+      )}
       {message.status === "aborted" && <p className={NOTE}>Stopped</p>}
       {message.status === "error" && (
         <p className={NOTE_ERROR} role="note">
@@ -987,7 +1000,7 @@ function ReportItem({
             </Button>
           )}
           <Button asChild variant="ghost" size="xs" className="card-link text-muted-foreground">
-            <a href={sessionHref(report.sessionId)} className="no-underline">
+            <a href={sessionHref(report.sessionId, report.resultId)} className="no-underline">
               Open session
               <Icon name="external" size={14} />
             </a>
@@ -1003,12 +1016,28 @@ function ReportItem({
             )}
           </div>
         )}
-        <MessageAttachments sessionId={sessionId} attachments={report.files} />
-        {report.memorySuggestions && report.memorySuggestions.length > 0 && (
-          <MemorySuggestions suggestions={report.memorySuggestions} agentName={agentName} />
-        )}
+        <ReportAssets report={report} sessionId={sessionId} agentName={agentName} />
       </article>
     </li>
+  );
+}
+
+function ReportAssets({
+  report,
+  sessionId,
+  agentName,
+}: {
+  report: SessionReport;
+  sessionId: string;
+  agentName: MemoryHandlers["agentName"];
+}) {
+  return (
+    <>
+      <MessageAttachments sessionId={sessionId} attachments={report.files} />
+      {!!report.memorySuggestions?.length && (
+        <MemorySuggestions suggestions={report.memorySuggestions} agentName={agentName} />
+      )}
+    </>
   );
 }
 
