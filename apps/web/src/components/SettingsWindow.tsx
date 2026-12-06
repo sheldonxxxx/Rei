@@ -13,6 +13,7 @@ import {
 import { Field, FieldContent, FieldDescription, FieldTitle } from "@/components/primitives/field.tsx";
 import { Sheet, SheetContent, SheetTitle } from "@/components/primitives/sheet.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
 import type { Api } from "../api/client.ts";
 import { useFullMode } from "../lib/fullMode.tsx";
@@ -263,6 +264,12 @@ function SettingsWindowBody({
       <BackupSettingsPage api={api} />
     ) : null;
 
+  const onEscapeKeyDown = (event: KeyboardEvent) => {
+    if (event.target instanceof HTMLInputElement && event.target.type === "search" && event.target.value !== "") {
+      event.preventDefault();
+    }
+  };
+
   const shell = wide ? (
     <Dialog open onOpenChange={(open) => !open && requestClose()}>
       <DialogContent
@@ -271,6 +278,7 @@ function SettingsWindowBody({
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={focusContents}
+        onEscapeKeyDown={onEscapeKeyDown}
         onClickCapture={guardLinks}
         className="settings grid h-[min(46rem,88dvh)] grid-cols-[12rem_minmax(0,1fr)] gap-0 overflow-hidden p-0 md:max-w-[min(60rem,92vw)]"
       >
@@ -307,6 +315,7 @@ function SettingsWindowBody({
         aria-modal="true"
         aria-describedby={undefined}
         onOpenAutoFocus={focusContents}
+        onEscapeKeyDown={onEscapeKeyDown}
         onClickCapture={guardLinks}
         className="settings sheet inset-0 h-dvh w-full border-0 pt-[var(--safe-t)] data-[side=bottom]:h-dvh"
       >
@@ -416,40 +425,57 @@ function GeneralSettings({
   const { full, setFull } = useFullMode();
   const labelId = useId();
   const helpId = useId();
+  const [tab, setTab] = useState<"appearance" | "assistant" | "account">("appearance");
   return (
-    <PageShell title="General" className="[&>.page-col]:gap-0 [&>.page-col>*+*]:border-t">
-      <AppearanceSettings />
-      <Field
-        orientation="horizontal"
-        className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t items-center justify-between border-t py-5"
-      >
-        <FieldContent className="setting-text min-w-0">
-          <FieldTitle id={labelId} className="setting-label text-sm font-medium">
-            Show details
-          </FieldTitle>
-          <FieldDescription id={helpId}>Steps, Inspect and Fork</FieldDescription>
-        </FieldContent>
-        <Switch checked={full} aria-labelledby={labelId} aria-describedby={helpId} onCheckedChange={setFull} />
-      </Field>
-      <PasskeySettings api={api} />
-      <AccountSecurity api={api} />
-      <DevicesSettings api={api} onLogout={onLogout} />
-      <CompanionSetting api={api} agents={agents} companion={companion} />
-      <TimeZoneSetting api={api} />
-      <TitleSettings api={api} />
-      <Field className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t border-t py-5">
-        <Button type="button" variant="outline" className="w-fit" onClick={onLogout}>
-          <Icon name="logout" size={18} />
-          Log out
-        </Button>
-      </Field>
+    <PageShell title="General">
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+        <TabsList
+          aria-label="General settings"
+          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+        >
+          <TabsTrigger value="appearance">Appearance</TabsTrigger>
+          <TabsTrigger value="assistant">Assistant</TabsTrigger>
+          <TabsTrigger value="account">Account</TabsTrigger>
+        </TabsList>
+        <TabsContent value="appearance" className="flex min-w-0 flex-col">
+          <AppearanceSettings />
+          <Field
+            orientation="horizontal"
+            className="setting-row min-w-0 items-center justify-between gap-5 border-t py-5"
+          >
+            <FieldContent className="setting-text min-w-0">
+              <FieldTitle id={labelId} className="setting-label text-sm font-medium">
+                Show details
+              </FieldTitle>
+              <FieldDescription id={helpId}>Steps, Inspect and Fork</FieldDescription>
+            </FieldContent>
+            <Switch checked={full} aria-labelledby={labelId} aria-describedby={helpId} onCheckedChange={setFull} />
+          </Field>
+        </TabsContent>
+        <TabsContent value="assistant" className="flex min-w-0 flex-col">
+          <CompanionSetting api={api} agents={agents} companion={companion} />
+          <TimeZoneSetting api={api} />
+          <TitleSettings api={api} />
+        </TabsContent>
+        <TabsContent value="account" className="flex min-w-0 flex-col">
+          <PasskeySettings api={api} />
+          <AccountSecurity api={api} />
+          <DevicesSettings api={api} onLogout={onLogout} />
+          <div className="flex border-t py-5">
+            <Button type="button" variant="outline" className="w-fit" onClick={onLogout}>
+              <Icon name="logout" size={18} />
+              Log out
+            </Button>
+          </div>
+        </TabsContent>
+      </Tabs>
     </PageShell>
   );
 }
 
 function NotificationsPage({ api }: { api: Api }) {
   return (
-    <PageShell title="Notifications" className="[&>.page-col]:gap-0 [&>.page-col>*+*]:border-t">
+    <PageShell title="Notifications">
       <NotificationSettings api={api} />
     </PageShell>
   );

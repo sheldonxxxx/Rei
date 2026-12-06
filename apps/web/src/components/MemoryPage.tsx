@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Empty, EmptyDescription } from "@/components/primitives/empty.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { describeMemoryError } from "../api/client.ts";
@@ -35,6 +36,7 @@ export function MemoryPage({ api, agents, rev }: Props) {
   const [data, setData] = useState<MemoryResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [index, setIndex] = useState<IndexStatus | null>(null);
+  const [tab, setTab] = useState<"profile" | "review" | "search">("profile");
 
   const load = useCallback(() => {
     api.getMemory().then(
@@ -60,10 +62,6 @@ export function MemoryPage({ api, agents, rev }: Props) {
 
   return (
     <PageShell title="Memory" className="memory-page">
-      <MemoryExtractionSettings api={api} />
-      <a className="text-sm underline underline-offset-4" href="/background?kind=memory.review">
-        View review history
-      </a>
       {error && (
         <div
           role="alert"
@@ -75,41 +73,60 @@ export function MemoryPage({ api, agents, rev }: Props) {
           </Button>
         </div>
       )}
-      {!data && !error && <span className="spinner" role="status" aria-label="Loading" />}
-      {data && (
-        <>
-          <DocSection
-            api={api}
-            title="About you"
-            sub="Shared by every assistant."
-            doc="profile"
-            lines={data.profile}
-            budget={{ used: data.userUsedTokens, limit: data.userTokenBudget }}
-            budgetLabel="User Memory"
-            onChanged={load}
-          />
-          {data.agents.map((a) => {
-            const agent = agents.find((x) => x.id === a.agentId);
-            const name = agent?.name ?? "Agent";
-            return (
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+        <TabsList
+          aria-label="Memory settings"
+          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+        >
+          <TabsTrigger value="profile">Profile</TabsTrigger>
+          <TabsTrigger value="review">Review</TabsTrigger>
+          <TabsTrigger value="search">Search</TabsTrigger>
+        </TabsList>
+        <TabsContent value="profile" className="flex min-w-0 flex-col gap-6">
+          {!data && !error && <span className="spinner" role="status" aria-label="Loading" />}
+          {data && (
+            <>
               <DocSection
-                key={a.agentId}
                 api={api}
-                title={`${name}'s notes`}
-                sub={`How ${name} should work with you. Only ${name} sees these.`}
-                avatar={agent?.avatar}
-                doc="agent"
-                agentId={a.agentId}
-                lines={a.lines}
-                budget={{ used: a.usedTokens, limit: a.tokenBudget }}
+                title="About you"
+                sub="Shared by every assistant."
+                doc="profile"
+                lines={data.profile}
+                budget={{ used: data.userUsedTokens, limit: data.userTokenBudget }}
+                budgetLabel="User Memory"
                 onChanged={load}
               />
-            );
-          })}
-        </>
-      )}
-
-      <SearchIndexSection api={api} index={index} onIndex={setIndex} />
+              {data.agents.map((a) => {
+                const agent = agents.find((x) => x.id === a.agentId);
+                const name = agent?.name ?? "Agent";
+                return (
+                  <DocSection
+                    key={a.agentId}
+                    api={api}
+                    title={`${name}'s notes`}
+                    sub={`How ${name} should work with you. Only ${name} sees these.`}
+                    avatar={agent?.avatar}
+                    doc="agent"
+                    agentId={a.agentId}
+                    lines={a.lines}
+                    budget={{ used: a.usedTokens, limit: a.tokenBudget }}
+                    onChanged={load}
+                  />
+                );
+              })}
+            </>
+          )}
+        </TabsContent>
+        <TabsContent value="review" className="flex min-w-0 flex-col gap-4">
+          <MemoryExtractionSettings api={api} />
+          <a className="text-sm underline underline-offset-4" href="/background?kind=memory.review">
+            View review history
+          </a>
+        </TabsContent>
+        <TabsContent value="search" className="flex min-w-0 flex-col">
+          <SearchIndexSection api={api} index={index} onIndex={setIndex} />
+        </TabsContent>
+      </Tabs>
     </PageShell>
   );
 }

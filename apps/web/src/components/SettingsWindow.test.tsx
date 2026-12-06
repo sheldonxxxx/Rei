@@ -1,7 +1,7 @@
 import type { ContextSettings } from "@rei/protocol";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { currentRoute } from "../lib/route.ts";
+import { currentRoute, type SettingsRoute } from "../lib/route.ts";
 import { SettingsWindow } from "./SettingsWindow.tsx";
 
 const compaction = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000, backgroundTokens: 32768 };
@@ -22,7 +22,7 @@ const behavior = {
   ceilings: { maxModelCalls: 500, maxRunMinutes: 1440, maxRetries: 10 },
 };
 
-function setup(onClose = vi.fn()) {
+function setup(onClose = vi.fn(), route: SettingsRoute = { section: "runtime", id: null }) {
   const api = {
     getModelSettings: vi.fn().mockResolvedValue({
       standard: { model: "local/chat", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
@@ -31,6 +31,14 @@ function setup(onClose = vi.fn()) {
     updateContextSettings: vi.fn().mockResolvedValue(initial),
     getBehaviorSettings: vi.fn().mockResolvedValue(behavior),
     updateBehaviorSettings: vi.fn().mockResolvedValue(behavior),
+    getTimeZone: vi.fn().mockResolvedValue({ timeZone: "Asia/Macau" }),
+    getTitleSettings: vi.fn().mockResolvedValue({ enabled: false, model: null, default: "" }),
+    getModels: vi.fn().mockResolvedValue({ default: "", models: [], labels: {} }),
+    listPasskeys: vi.fn().mockResolvedValue({ passkeys: [] }),
+    getAuthState: vi
+      .fn()
+      .mockResolvedValue({ totpEnabled: false, setupRequired: false, signedIn: true, passkeys: true }),
+    getDevices: vi.fn().mockResolvedValue({ devices: [] }),
   };
   render(
     <SettingsWindow
@@ -38,7 +46,7 @@ function setup(onClose = vi.fn()) {
       agents={[]}
       companion={null}
       sessions={[]}
-      route={{ section: "runtime", id: null }}
+      route={route}
       wide
       memoryRev={0 as never}
       pageRev={{} as never}
@@ -154,5 +162,20 @@ describe("SettingsWindow leaving with unsaved changes", () => {
     fireEvent.change(screen.getByLabelText("Token name"), { target: { value: "Unsaved token" } });
     fireEvent.click(closeButton());
     expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
+  });
+});
+
+describe("Settings tabs", () => {
+  it("groups General into Appearance, Assistant and Account", async () => {
+    setup(vi.fn(), { section: "general", id: null });
+    expect(await screen.findByRole("tab", { name: "Appearance", selected: true })).toBeTruthy();
+    expect(screen.getByText("Mode")).toBeTruthy();
+    expect(screen.queryByText("Time zone")).toBeNull();
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Assistant" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByText("Time zone")).toBeTruthy();
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Account" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("region", { name: "Passkeys" })).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
@@ -43,6 +44,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [limitChoice, setLimitChoice] = useState<string | null>(null);
+  const [tab, setTab] = useState<"defaults" | "limits">("defaults");
   const [drafts, setDrafts] = useState<Record<string, LimitDraft>>({});
   // Ids of the custom endpoints; only those can be scanned for limits.
   const [customConnections, setCustomConnections] = useState<Set<string>>(new Set());
@@ -202,165 +204,180 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
       {!settings && !error && <p className="m-0 text-sm text-muted-foreground">Loading model settings…</p>}
       {settings && (
         <form className="grid max-w-2xl gap-6" onSubmit={(event) => void save(event)}>
-          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-defaults-heading">
-            <h2 id="model-defaults-heading" className="m-0 text-sm font-medium">
-              Default models
-            </h2>
-            {!modelOptions.length && (
-              <FieldDescription>
-                {embedded
-                  ? "Connect a provider above to choose models."
-                  : "Configure a provider in Settings → Providers to choose models."}
-              </FieldDescription>
-            )}
-            <Field className="gap-2">
-              <Label htmlFor="model-standard">Agent chats</Label>
-              <NativeSelect
-                id="model-standard"
-                value={settings.standard.model}
-                disabled={busy || !modelOptions.length}
-                onChange={(event) => updateModel("standard", event.target.value)}
-              >
-                {!modelOptions.includes(settings.standard.model) && (
-                  <option value={settings.standard.model} disabled>
-                    {modelOptions.length ? "Current model unavailable" : "No models available"}
-                  </option>
+          <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+            <TabsList aria-label="Model settings" className="max-w-full group-data-horizontal/tabs:h-auto">
+              <TabsTrigger value="defaults">Defaults</TabsTrigger>
+              <TabsTrigger value="limits">Limits</TabsTrigger>
+            </TabsList>
+            <TabsContent value="defaults">
+              <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-defaults-heading">
+                <h2 id="model-defaults-heading" className="m-0 text-sm font-medium">
+                  Default models
+                </h2>
+                {!modelOptions.length && (
+                  <FieldDescription>
+                    {embedded
+                      ? "Connect a provider above to choose models."
+                      : "Configure a provider in Settings → Providers to choose models."}
+                  </FieldDescription>
                 )}
-                {modelOptions.map((model) => (
-                  <option key={model} value={model}>
-                    {labelFor(model)}
-                  </option>
-                ))}
-              </NativeSelect>
-              <FieldDescription>Default model for new agent</FieldDescription>
-            </Field>
-            <Field className="gap-2">
-              <Label htmlFor="model-fast">Background tasks</Label>
-              <NativeSelect
-                id="model-fast"
-                value={settings.fast.model}
-                disabled={busy || !modelOptions.length}
-                onChange={(event) => updateModel("fast", event.target.value)}
-              >
-                {!modelOptions.includes(settings.fast.model) && (
-                  <option value={settings.fast.model} disabled>
-                    {modelOptions.length ? "Current model unavailable" : "No models available"}
-                  </option>
-                )}
-                {modelOptions.map((model) => (
-                  <option key={model} value={model}>
-                    {labelFor(model)}
-                  </option>
-                ))}
-              </NativeSelect>
-              <FieldDescription>Used for agent design and as the default chat title model.</FieldDescription>
-            </Field>
-          </section>
-          {limitModel && (
-            <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-limits-heading">
-              <h2 id="model-limits-heading" className="m-0 text-sm font-medium">
-                Model limits
-              </h2>
-              <FieldDescription>
-                The context window and output limit come from the provider when it reports them. Enter a value to
-                override it; an empty field uses the reported or built-in value.
-              </FieldDescription>
-              <Field className="gap-2">
-                <Label htmlFor="limit-model">Model</Label>
-                <NativeSelect
-                  id="limit-model"
-                  value={limitModel}
-                  disabled={busy}
-                  onChange={(event) => setLimitChoice(event.target.value)}
-                >
-                  {modelOptions.map((model) => (
-                    <option key={model} value={model}>
-                      {labelFor(model)}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </Field>
-              {!capability && (
-                <FieldDescription>Limits for this model are not available yet. Save to refresh them.</FieldDescription>
-              )}
-              {capability && (
-                <>
-                  <Field className="gap-2">
-                    <Label htmlFor="limit-context">Context window</Label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="limit-context"
-                        className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
-                        type="number"
-                        min={1}
-                        step="any"
-                        inputMode="numeric"
-                        disabled={busy}
-                        placeholder={
-                          capability.contextWindow.value === null ? "Unknown" : String(capability.contextWindow.value)
-                        }
-                        value={contextText}
-                        onChange={(event) => setDraft(limitModel, { contextWindow: event.target.value })}
-                      />
-                      <span className="text-sm text-muted-foreground">tokens</span>
-                    </div>
-                    <FieldDescription>{LIMIT_SOURCE[capability.contextWindow.source]}</FieldDescription>
-                  </Field>
-                  <Field className="gap-2">
-                    <Label htmlFor="limit-max-tokens">Max output tokens</Label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="limit-max-tokens"
-                        className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
-                        type="number"
-                        min={1}
-                        step="any"
-                        inputMode="numeric"
-                        disabled={busy}
-                        placeholder={
-                          capability.maxTokens.value === null ? "Unknown" : String(capability.maxTokens.value)
-                        }
-                        value={maxText}
-                        onChange={(event) => setDraft(limitModel, { maxTokens: event.target.value })}
-                      />
-                      <span className="text-sm text-muted-foreground">tokens</span>
-                    </div>
-                    <FieldDescription>{LIMIT_SOURCE[capability.maxTokens.source]}</FieldDescription>
-                  </Field>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-fit"
-                      disabled={
-                        busy ||
-                        (capability?.contextWindow.source !== "custom" && capability?.maxTokens.source !== "custom")
-                      }
-                      onClick={() => void clearLimits(limitModel)}
-                    >
-                      Clear entered values
-                    </Button>
-                    {canScan && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="w-fit"
-                        disabled={busy || scanning}
-                        onClick={() => void scanLimits()}
-                      >
-                        {scanning ? "Scanning…" : "Scan endpoint"}
-                      </Button>
+                <Field className="gap-2">
+                  <Label htmlFor="model-standard">Agent chats</Label>
+                  <NativeSelect
+                    id="model-standard"
+                    value={settings.standard.model}
+                    disabled={busy || !modelOptions.length}
+                    onChange={(event) => updateModel("standard", event.target.value)}
+                  >
+                    {!modelOptions.includes(settings.standard.model) && (
+                      <option value={settings.standard.model} disabled>
+                        {modelOptions.length ? "Current model unavailable" : "No models available"}
+                      </option>
                     )}
-                  </div>
-                  {canScan && (
+                    {modelOptions.map((model) => (
+                      <option key={model} value={model}>
+                        {labelFor(model)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <FieldDescription>Default model for new agent</FieldDescription>
+                </Field>
+                <Field className="gap-2">
+                  <Label htmlFor="model-fast">Background tasks</Label>
+                  <NativeSelect
+                    id="model-fast"
+                    value={settings.fast.model}
+                    disabled={busy || !modelOptions.length}
+                    onChange={(event) => updateModel("fast", event.target.value)}
+                  >
+                    {!modelOptions.includes(settings.fast.model) && (
+                      <option value={settings.fast.model} disabled>
+                        {modelOptions.length ? "Current model unavailable" : "No models available"}
+                      </option>
+                    )}
+                    {modelOptions.map((model) => (
+                      <option key={model} value={model}>
+                        {labelFor(model)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <FieldDescription>Used for agent design and as the default chat title model.</FieldDescription>
+                </Field>
+              </section>
+            </TabsContent>
+            <TabsContent value="limits">
+              {limitModel && (
+                <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-limits-heading">
+                  <h2 id="model-limits-heading" className="m-0 text-sm font-medium">
+                    Model limits
+                  </h2>
+                  <FieldDescription>
+                    The context window and output limit come from the provider when it reports them. Enter a value to
+                    override it; an empty field uses the reported or built-in value.
+                  </FieldDescription>
+                  <Field className="gap-2">
+                    <Label htmlFor="limit-model">Model</Label>
+                    <NativeSelect
+                      id="limit-model"
+                      value={limitModel}
+                      disabled={busy}
+                      onChange={(event) => setLimitChoice(event.target.value)}
+                    >
+                      {modelOptions.map((model) => (
+                        <option key={model} value={model}>
+                          {labelFor(model)}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                  {!capability && (
                     <FieldDescription>
-                      {scanStatus ?? "Reads the limits this endpoint reports. Values you enter still take precedence."}
+                      Limits for this model are not available yet. Save to refresh them.
                     </FieldDescription>
                   )}
-                </>
+                  {capability && (
+                    <>
+                      <Field className="gap-2">
+                        <Label htmlFor="limit-context">Context window</Label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="limit-context"
+                            className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
+                            type="number"
+                            min={1}
+                            step="any"
+                            inputMode="numeric"
+                            disabled={busy}
+                            placeholder={
+                              capability.contextWindow.value === null
+                                ? "Unknown"
+                                : String(capability.contextWindow.value)
+                            }
+                            value={contextText}
+                            onChange={(event) => setDraft(limitModel, { contextWindow: event.target.value })}
+                          />
+                          <span className="text-sm text-muted-foreground">tokens</span>
+                        </div>
+                        <FieldDescription>{LIMIT_SOURCE[capability.contextWindow.source]}</FieldDescription>
+                      </Field>
+                      <Field className="gap-2">
+                        <Label htmlFor="limit-max-tokens">Max output tokens</Label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="limit-max-tokens"
+                            className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
+                            type="number"
+                            min={1}
+                            step="any"
+                            inputMode="numeric"
+                            disabled={busy}
+                            placeholder={
+                              capability.maxTokens.value === null ? "Unknown" : String(capability.maxTokens.value)
+                            }
+                            value={maxText}
+                            onChange={(event) => setDraft(limitModel, { maxTokens: event.target.value })}
+                          />
+                          <span className="text-sm text-muted-foreground">tokens</span>
+                        </div>
+                        <FieldDescription>{LIMIT_SOURCE[capability.maxTokens.source]}</FieldDescription>
+                      </Field>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="w-fit"
+                          disabled={
+                            busy ||
+                            (capability?.contextWindow.source !== "custom" && capability?.maxTokens.source !== "custom")
+                          }
+                          onClick={() => void clearLimits(limitModel)}
+                        >
+                          Clear entered values
+                        </Button>
+                        {canScan && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="w-fit"
+                            disabled={busy || scanning}
+                            onClick={() => void scanLimits()}
+                          >
+                            {scanning ? "Scanning…" : "Scan endpoint"}
+                          </Button>
+                        )}
+                      </div>
+                      {canScan && (
+                        <FieldDescription>
+                          {scanStatus ??
+                            "Reads the limits this endpoint reports. Values you enter still take precedence."}
+                        </FieldDescription>
+                      )}
+                    </>
+                  )}
+                </section>
               )}
-            </section>
-          )}
+            </TabsContent>
+          </Tabs>
           {error && (
             <p className="m-0 text-sm text-destructive" role="alert">
               {error}

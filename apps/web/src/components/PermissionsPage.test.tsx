@@ -25,6 +25,9 @@ function setup(api: Partial<Record<keyof Api, unknown>>) {
   return render(<PermissionsPage api={withWhitelist as unknown as Api} agents={agents} sessions={sessions} />);
 }
 
+const openGrants = () =>
+  fireEvent.mouseDown(screen.getByRole("tab", { name: /Allowed in advance/ }), { button: 0, ctrlKey: false });
+
 describe("PermissionsPage", () => {
   it("sets the level new chats start at, saves on pick and warns about YOLO", async () => {
     const updateAgent = vi.fn().mockResolvedValue({ agent: agents[0] });
@@ -71,6 +74,7 @@ describe("PermissionsPage", () => {
       ],
     });
     setup({ listGrants });
+    openGrants();
     const list = await screen.findByRole("list", { name: "Grants in force" });
     const rows = within(list).getAllByRole("listitem");
     expect(rows).toHaveLength(4);
@@ -90,19 +94,27 @@ describe("PermissionsPage", () => {
       listGrants: vi.fn().mockResolvedValue({ grants: [grant({ length: "session", sessionId: "older" })] }),
       getSessionSummary,
     });
+    openGrants();
     expect(await screen.findByText("For the chat “Older budget”")).toBeTruthy();
     expect(getSessionSummary).toHaveBeenCalledWith("older");
   });
 
-  it("sets each section in its own block with a heading", async () => {
+  it("puts each section in its own tab with a heading", async () => {
     setup({ listGrants: vi.fn().mockResolvedValue({ grants: [] }) });
-    for (const name of ["New chats", "Sandbox network", "Allowed in advance"])
-      expect(screen.getByRole("region", { name })).toBeTruthy();
+    const tabs = screen.getByRole("tablist", { name: "Permission settings" });
+    expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
+    expect(within(tabs).getByRole("tab", { name: "New chats" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "New chats" })).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Sandbox" }), { button: 0, ctrlKey: false });
+    expect(screen.getByRole("region", { name: "Sandbox network" })).toBeTruthy();
+    openGrants();
+    expect(screen.getByRole("region", { name: "Allowed in advance" })).toBeTruthy();
     expect(await screen.findByText("Nothing allowed in advance.")).toBeTruthy();
   });
 
   it("shows an empty state", async () => {
     setup({ listGrants: vi.fn().mockResolvedValue({ grants: [] }) });
+    openGrants();
     expect(await screen.findByText("Nothing allowed in advance.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Grants in force" })).toBeNull();
   });
@@ -113,6 +125,7 @@ describe("PermissionsPage", () => {
       .mockRejectedValueOnce(new ApiError(0, "network_error", ""))
       .mockResolvedValue({ grants: [] });
     setup({ listGrants });
+    openGrants();
     expect((await screen.findByRole("alert")).textContent).toContain("Can't reach the server");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Nothing allowed in advance.")).toBeTruthy();
@@ -124,6 +137,7 @@ describe("PermissionsPage", () => {
       listGrants: vi.fn().mockResolvedValue({ grants: [grant({ id: "g1" }), grant({ id: "g2", operation: "other" })] }),
       revokeGrant,
     });
+    openGrants();
     await screen.findByRole("list");
     fireEvent.click(screen.getByRole("button", { name: "Revoke demo · send_email" }));
     expect(revokeGrant).not.toHaveBeenCalled();
@@ -142,6 +156,7 @@ describe("PermissionsPage", () => {
   it("keeps the row and says why when revoking fails", async () => {
     const revokeGrant = vi.fn().mockRejectedValue(new ApiError(0, "network_error", ""));
     setup({ listGrants: vi.fn().mockResolvedValue({ grants: [grant()] }), revokeGrant });
+    openGrants();
     await screen.findByRole("list");
     fireEvent.click(screen.getByRole("button", { name: /^Revoke/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Yes, revoke/ }));

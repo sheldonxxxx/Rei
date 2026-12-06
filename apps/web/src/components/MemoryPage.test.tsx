@@ -290,6 +290,9 @@ describe("MemoryPage: versions", () => {
 });
 
 describe("MemoryPage: the index", () => {
+  const openSearch = () =>
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Search" }), { button: 0, ctrlKey: false });
+
   it.each([
     [indexStatus(), "Ready · 1,234 entries · mlx-community/embeddinggemma-2-6bit affine-6bit-g64-bf16"],
     [indexStatus({ state: "indexing", embedded: 340 }), "Indexing 340 of 1,234"],
@@ -297,6 +300,7 @@ describe("MemoryPage: the index", () => {
     [indexStatus({ state: "off", model: null, embedded: 0 }), "Off — keyword search only"],
   ])("shows %#", async (index, text) => {
     setup({ getIndexStatus: vi.fn().mockResolvedValue({ index }) });
+    openSearch();
     expect(await screen.findByText(text)).toBeTruthy();
   });
 
@@ -306,6 +310,7 @@ describe("MemoryPage: the index", () => {
         .fn()
         .mockResolvedValue({ index: indexStatus({ state: "indexing", embedded: 340, remote: true }) }),
     });
+    openSearch();
     expect(await screen.findByText(/receives the text of everything indexed/)).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("340");
   });
@@ -319,6 +324,7 @@ describe("MemoryPage: the index", () => {
       }),
     });
     setup({ rebuildIndex });
+    openSearch();
     fireEvent.click(await screen.findByRole("button", { name: "Rebuild" }));
     expect(rebuildIndex).not.toHaveBeenCalled();
     const dialog = screen.getByRole("alertdialog", { name: "Rebuild the search index?" });
@@ -335,6 +341,7 @@ describe("MemoryPage: the index", () => {
 
   it("Rebuild is off when there is no embedder", async () => {
     setup({ getIndexStatus: vi.fn().mockResolvedValue({ index: indexStatus({ state: "off", model: null }) }) });
+    openSearch();
     await screen.findByText(/^Off/);
     expect((screen.getByRole("button", { name: "Rebuild" }) as HTMLButtonElement).disabled).toBe(true);
   });

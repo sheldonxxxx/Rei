@@ -7,6 +7,7 @@ import { Field, FieldContent, FieldDescription, FieldTitle } from "@/components/
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { ago } from "../lib/time.ts";
@@ -59,6 +60,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
   const [revealed, setRevealed] = useState<{ name: string; secret: string; rotated: boolean } | null>(null);
+  const [tab, setTab] = useState<"tokens" | "endpoint">("tokens");
   const anchorRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -148,17 +150,19 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
       <PageShell
         title="MCP"
         actions={
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              setRevealed(null);
-              setEditing({ mode: "create" });
-            }}
-          >
-            <Icon name="plus" size={16} />
-            New token
-          </Button>
+          tab === "tokens" ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setRevealed(null);
+                setEditing({ mode: "create" });
+              }}
+            >
+              <Icon name="plus" size={16} />
+              New token
+            </Button>
+          ) : undefined
         }
       >
         {revealed && (
@@ -171,85 +175,101 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
           />
         )}
 
-        <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
-          <div className="flex flex-col gap-1">
-            <h4 className="m-0 text-sm font-semibold">Knowledge MCP endpoint</h4>
-            <p className="m-0 text-xs text-muted-foreground">
-              Access is denied by default. Create a token, choose allowed Knowledge pages, and enable Read, Write, or
-              Delete.
-            </p>
-          </div>
-          <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border bg-muted/50 px-3 py-2">
-            <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{endpointUrl}</code>
-            <CopyButton text={endpointUrl} label="Copy endpoint URL" />
-          </div>
-          <details className="text-xs">
-            <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-              Client setup example
-            </summary>
-            <div className="mt-2 flex flex-col gap-2 rounded-xl border bg-muted/40 p-3">
-              <p className="m-0 text-muted-foreground">
-                Send <code className="font-mono">Authorization: Bearer &lt;token&gt;</code> over Streamable HTTP (POST):
-              </p>
-              <div className="relative">
-                <pre className="m-0 overflow-x-auto font-mono text-xs leading-relaxed text-foreground">
-                  {snippetJson(endpointUrl)}
-                </pre>
-              </div>
-            </div>
-          </details>
-        </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+        <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+          <TabsList
+            aria-label="MCP settings"
+            className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
           >
-            <span>{error}</span>
-            <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
-              Retry
-            </Button>
-          </div>
-        )}
+            <TabsTrigger value="tokens">
+              Tokens
+              <span className="text-xs text-muted-foreground tabular-nums">{tokens?.length ?? 0}</span>
+            </TabsTrigger>
+            <TabsTrigger value="endpoint">Endpoint</TabsTrigger>
+          </TabsList>
+          <TabsContent value="tokens" className="flex min-w-0 flex-col gap-3">
+            {error && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+              >
+                <span>{error}</span>
+                <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
+                  Retry
+                </Button>
+              </div>
+            )}
 
-        {tokens === null && !error ? (
-          <p className="m-0 text-sm text-muted-foreground">Loading…</p>
-        ) : tokens && tokens.length === 0 ? (
-          <Empty className="border bg-card">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Icon name="plug" size={20} />
-              </EmptyMedia>
-              <EmptyTitle>No MCP tokens yet</EmptyTitle>
-              <EmptyDescription>
-                Tokens you create will appear here with their permissions and allowed folders.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : (
-          <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label="Knowledge MCP tokens">
-            {(tokens ?? []).map((token) => (
-              <TokenRow
-                key={token.id}
-                token={token}
-                busy={busyId === token.id}
-                onToggle={(enabled) => void toggleEnabled(token, enabled)}
-                onEdit={() => {
-                  setRevealed(null);
-                  setEditing({ mode: "edit", token });
-                }}
-                onRotate={() => {
-                  setConfirmError("");
-                  setConfirm({ kind: "rotate", token });
-                }}
-                onRevoke={() => {
-                  setConfirmError("");
-                  setConfirm({ kind: "revoke", token });
-                }}
-              />
-            ))}
-          </ul>
-        )}
+            {tokens === null && !error ? (
+              <p className="m-0 text-sm text-muted-foreground">Loading…</p>
+            ) : tokens && tokens.length === 0 ? (
+              <Empty className="border bg-card">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <Icon name="plug" size={20} />
+                  </EmptyMedia>
+                  <EmptyTitle>No MCP tokens yet</EmptyTitle>
+                  <EmptyDescription>
+                    Tokens you create will appear here with their permissions and allowed folders.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <ul className="m-0 flex list-none flex-col gap-3 p-0" aria-label="Knowledge MCP tokens">
+                {(tokens ?? []).map((token) => (
+                  <TokenRow
+                    key={token.id}
+                    token={token}
+                    busy={busyId === token.id}
+                    onToggle={(enabled) => void toggleEnabled(token, enabled)}
+                    onEdit={() => {
+                      setRevealed(null);
+                      setEditing({ mode: "edit", token });
+                    }}
+                    onRotate={() => {
+                      setConfirmError("");
+                      setConfirm({ kind: "rotate", token });
+                    }}
+                    onRevoke={() => {
+                      setConfirmError("");
+                      setConfirm({ kind: "revoke", token });
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+          </TabsContent>
+          <TabsContent value="endpoint" className="flex min-w-0 flex-col">
+            <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4">
+              <div className="flex flex-col gap-1">
+                <h4 className="m-0 text-sm font-semibold">Knowledge MCP endpoint</h4>
+                <p className="m-0 text-xs text-muted-foreground">
+                  Access is denied by default. Create a token, choose allowed Knowledge pages, and enable Read, Write,
+                  or Delete.
+                </p>
+              </div>
+              <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border bg-muted/50 px-3 py-2">
+                <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{endpointUrl}</code>
+                <CopyButton text={endpointUrl} label="Copy endpoint URL" />
+              </div>
+              <details className="text-xs">
+                <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                  Client setup example
+                </summary>
+                <div className="mt-2 flex flex-col gap-2 rounded-xl border bg-muted/40 p-3">
+                  <p className="m-0 text-muted-foreground">
+                    Send <code className="font-mono">Authorization: Bearer &lt;token&gt;</code> over Streamable HTTP
+                    (POST):
+                  </p>
+                  <div className="relative">
+                    <pre className="m-0 overflow-x-auto font-mono text-xs leading-relaxed text-foreground">
+                      {snippetJson(endpointUrl)}
+                    </pre>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </TabsContent>
+        </Tabs>
 
         {confirm && (
           <ConfirmDialog

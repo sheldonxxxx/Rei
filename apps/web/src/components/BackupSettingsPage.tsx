@@ -15,6 +15,7 @@ import { Field, FieldContent, FieldDescription } from "@/components/primitives/f
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { formatWhen } from "../lib/time.ts";
@@ -93,6 +94,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
   const [connecting, setConnecting] = useState(false);
   const [connectPassword, setConnectPassword] = useState("");
   const [forgetting, setForgetting] = useState(false);
+  const [tab, setTab] = useState<"settings" | "history">("settings");
   const { dirty, markSaved } = useDirtyBaseline(draft);
   useReportUnsaved(dirty);
   const timeId = useId();
@@ -266,90 +268,100 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
       </Field>
 
       {ready && (
-        <>
-          <Field orientation="horizontal" className="min-w-0 items-center justify-between gap-5 py-5">
-            <FieldContent className="min-w-0">
-              <Label htmlFor={`${timeId}-on`} className="text-sm font-medium">
-                Back up every day
-              </Label>
-              <FieldDescription>
-                {settings.enabled && settings.nextRunAt
-                  ? `Next backup ${formatWhen(settings.nextRunAt)} (${settings.timeZone}).`
-                  : "Off. Rei backs up only when you press Run now."}
-              </FieldDescription>
-            </FieldContent>
-            <Switch
-              id={`${timeId}-on`}
-              checked={settings.enabled}
-              disabled={busy}
-              onCheckedChange={(enabled) => void act(() => api.updateBackups({ enabled }))}
-            />
-          </Field>
-
-          <Field orientation="vertical" className="min-w-0 gap-3 py-5">
-            <div className="flex min-w-0 flex-wrap items-end gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor={timeId} className="text-sm font-medium">
-                  Time
+        <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+          <TabsList aria-label="Backup settings" className="max-w-full group-data-horizontal/tabs:h-auto">
+            <TabsTrigger value="settings">Schedule</TabsTrigger>
+            <TabsTrigger value="history">
+              History
+              <span className="text-xs text-muted-foreground tabular-nums">{settings.history.length}</span>
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="settings" className="flex min-w-0 flex-col [&>*+*]:border-t">
+            <Field orientation="horizontal" className="min-w-0 items-center justify-between gap-5 py-5">
+              <FieldContent className="min-w-0">
+                <Label htmlFor={`${timeId}-on`} className="text-sm font-medium">
+                  Back up every day
                 </Label>
-                <Input
-                  id={timeId}
-                  type="time"
-                  className="w-32"
-                  value={draft.time}
-                  onChange={(e) => setDraft({ ...draft, time: e.target.value })}
-                />
-              </div>
-              <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0" aria-labelledby={retentionId}>
-                <span id={retentionId} className="text-sm font-medium">
-                  Keep
-                </span>
-                <div className="flex flex-wrap items-center gap-3 text-sm">
-                  {(["daily", "weekly", "monthly"] as const).map((key) => (
-                    <div key={key} className="flex items-center gap-1.5">
-                      <Input
-                        id={`${retentionId}-${key}`}
-                        type="number"
-                        min={0}
-                        max={BACKUP_RETENTION_MAX}
-                        className="w-20"
-                        aria-label={`Keep ${key} backups`}
-                        value={draft[key]}
-                        onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                      />
-                      <label htmlFor={`${retentionId}-${key}`}>{key}</label>
-                    </div>
-                  ))}
-                </div>
-              </fieldset>
-              <Button type="button" disabled={busy || !dirty || !retentionOk || !timeOk} onClick={() => void save()}>
-                Save
-              </Button>
-              <SaveStatus dirty={dirty} saved={saved} />
-            </div>
-            <FieldDescription>
-              Rei keeps the newest backup of each of that many days, weeks and months. Time is in {settings.timeZone}.
-            </FieldDescription>
-            {!retentionOk && dirty && (
-              <p className="m-0 text-xs text-destructive" role="alert">
-                Use whole numbers from 0 to {BACKUP_RETENTION_MAX}, and keep at least one backup.
-              </p>
-            )}
-          </Field>
+                <FieldDescription>
+                  {settings.enabled && settings.nextRunAt
+                    ? `Next backup ${formatWhen(settings.nextRunAt)} (${settings.timeZone}).`
+                    : "Off. Rei backs up only when you press Run now."}
+                </FieldDescription>
+              </FieldContent>
+              <Switch
+                id={`${timeId}-on`}
+                checked={settings.enabled}
+                disabled={busy}
+                onCheckedChange={(enabled) => void act(() => api.updateBackups({ enabled }))}
+              />
+            </Field>
 
-          <Field orientation="vertical" className="min-w-0 gap-2 py-5">
-            <Label className="text-sm font-medium">History</Label>
-            {last === null ? (
-              <FieldDescription>No backup has run yet.</FieldDescription>
-            ) : (
-              <ul className="m-0 flex list-none flex-col divide-y p-0" aria-label="Backup history">
-                {settings.history.map((run) => (
-                  <RunRow key={run.id} run={run} />
-                ))}
-              </ul>
-            )}
-          </Field>
-        </>
+            <Field orientation="vertical" className="min-w-0 gap-3 py-5">
+              <div className="flex min-w-0 flex-wrap items-end gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor={timeId} className="text-sm font-medium">
+                    Time
+                  </Label>
+                  <Input
+                    id={timeId}
+                    type="time"
+                    className="w-32"
+                    value={draft.time}
+                    onChange={(e) => setDraft({ ...draft, time: e.target.value })}
+                  />
+                </div>
+                <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0" aria-labelledby={retentionId}>
+                  <span id={retentionId} className="text-sm font-medium">
+                    Keep
+                  </span>
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    {(["daily", "weekly", "monthly"] as const).map((key) => (
+                      <div key={key} className="flex items-center gap-1.5">
+                        <Input
+                          id={`${retentionId}-${key}`}
+                          type="number"
+                          min={0}
+                          max={BACKUP_RETENTION_MAX}
+                          className="w-20"
+                          aria-label={`Keep ${key} backups`}
+                          value={draft[key]}
+                          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                        />
+                        <label htmlFor={`${retentionId}-${key}`}>{key}</label>
+                      </div>
+                    ))}
+                  </div>
+                </fieldset>
+                <Button type="button" disabled={busy || !dirty || !retentionOk || !timeOk} onClick={() => void save()}>
+                  Save
+                </Button>
+                <SaveStatus dirty={dirty} saved={saved} />
+              </div>
+              <FieldDescription>
+                Rei keeps the newest backup of each of that many days, weeks and months. Time is in {settings.timeZone}.
+              </FieldDescription>
+              {!retentionOk && dirty && (
+                <p className="m-0 text-xs text-destructive" role="alert">
+                  Use whole numbers from 0 to {BACKUP_RETENTION_MAX}, and keep at least one backup.
+                </p>
+              )}
+            </Field>
+          </TabsContent>
+          <TabsContent value="history" className="flex min-w-0 flex-col">
+            <Field orientation="vertical" className="min-w-0 gap-2 py-5">
+              <Label className="text-sm font-medium">History</Label>
+              {last === null ? (
+                <FieldDescription>No backup has run yet.</FieldDescription>
+              ) : (
+                <ul className="m-0 flex list-none flex-col divide-y p-0" aria-label="Backup history">
+                  {settings.history.map((run) => (
+                    <RunRow key={run.id} run={run} />
+                  ))}
+                </ul>
+              )}
+            </Field>
+          </TabsContent>
+        </Tabs>
       )}
 
       <Dialog open={password !== null} onOpenChange={(open) => !open && setPassword(null)}>

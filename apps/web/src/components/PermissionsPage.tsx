@@ -4,6 +4,7 @@ import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldContent, FieldDescription } from "@/components/primitives/field.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { mcpTarget, useConnectorNames } from "../lib/connectors.tsx";
@@ -44,6 +45,7 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
   const [sessionDetails, setSessionDetails] = useState<Session[]>([]);
   const [grants, setGrants] = useState<Grant[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<"defaults" | "sandbox" | "grants">("defaults");
 
   const load = useCallback(() => {
     setError(null);
@@ -83,61 +85,80 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
 
   return (
     <PageShell title="Permissions">
-      <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-new-chats">
-        <h2 id="perm-new-chats" className="m-0 text-sm font-medium">
-          New chats
-        </h2>
-        <ul className="m-0 list-none p-0">
-          {agents.map((a) => (
-            <DefaultProfileRow key={a.id} api={api} agent={a} showName={agents.length > 1} />
-          ))}
-        </ul>
-      </section>
-      <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-sandbox">
-        <h2 id="perm-sandbox" className="m-0 text-sm font-medium">
-          Sandbox network
-        </h2>
-        <SandboxNetworkSettings api={api} />
-      </section>
-      <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-grants">
-        <h2 id="perm-grants" className="m-0 text-sm font-medium">
-          Allowed in advance
-        </h2>
-        {error && (
-          <div
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            <span>{error}</span>
-            <Button variant="ghost" size="sm" type="button" onClick={load}>
-              Try again
-            </Button>
-          </div>
-        )}
-        {!grants && !error && <span className="spinner" role="status" aria-label="Loading" />}
-        {grants && grants.length === 0 && (
-          <p className="m-0 text-sm text-muted-foreground">Nothing allowed in advance.</p>
-        )}
-        {grants && grants.length > 0 && (
-          <ul className="grant-list m-0 flex list-none flex-col divide-y p-0" aria-label="Grants in force">
-            {grants.map((g) => (
-              <GrantRow
-                key={g.id}
-                grant={g}
-                description={describeGrant(g, agents, [...sessions, ...sessionDetails])}
-                onRevoke={async () => {
-                  try {
-                    await api.revokeGrant(g.id);
-                  } catch (e) {
-                    if (!(e instanceof ApiError && e.code === "not_found")) throw e; // already gone: same result
-                  }
-                  setGrants((list) => (list ? list.filter((x) => x.id !== g.id) : list));
-                }}
-              />
-            ))}
-          </ul>
-        )}
-      </section>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
+        <TabsList
+          aria-label="Permission settings"
+          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+        >
+          <TabsTrigger value="defaults">New chats</TabsTrigger>
+          <TabsTrigger value="sandbox">Sandbox</TabsTrigger>
+          <TabsTrigger value="grants">
+            Allowed in advance
+            <span className="text-xs text-muted-foreground tabular-nums">{grants?.length ?? 0}</span>
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="defaults">
+          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-new-chats">
+            <h2 id="perm-new-chats" className="m-0 text-sm font-medium">
+              New chats
+            </h2>
+            <ul className="m-0 list-none p-0">
+              {agents.map((a) => (
+                <DefaultProfileRow key={a.id} api={api} agent={a} showName={agents.length > 1} />
+              ))}
+            </ul>
+          </section>
+        </TabsContent>
+        <TabsContent value="sandbox">
+          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-sandbox">
+            <h2 id="perm-sandbox" className="m-0 text-sm font-medium">
+              Sandbox network
+            </h2>
+            <SandboxNetworkSettings api={api} />
+          </section>
+        </TabsContent>
+        <TabsContent value="grants">
+          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-grants">
+            <h2 id="perm-grants" className="m-0 text-sm font-medium">
+              Allowed in advance
+            </h2>
+            {error && (
+              <div
+                role="alert"
+                className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
+              >
+                <span>{error}</span>
+                <Button variant="ghost" size="sm" type="button" onClick={load}>
+                  Try again
+                </Button>
+              </div>
+            )}
+            {!grants && !error && <span className="spinner" role="status" aria-label="Loading" />}
+            {grants && grants.length === 0 && (
+              <p className="m-0 text-sm text-muted-foreground">Nothing allowed in advance.</p>
+            )}
+            {grants && grants.length > 0 && (
+              <ul className="grant-list m-0 flex list-none flex-col divide-y p-0" aria-label="Grants in force">
+                {grants.map((g) => (
+                  <GrantRow
+                    key={g.id}
+                    grant={g}
+                    description={describeGrant(g, agents, [...sessions, ...sessionDetails])}
+                    onRevoke={async () => {
+                      try {
+                        await api.revokeGrant(g.id);
+                      } catch (e) {
+                        if (!(e instanceof ApiError && e.code === "not_found")) throw e; // already gone: same result
+                      }
+                      setGrants((list) => (list ? list.filter((x) => x.id !== g.id) : list));
+                    }}
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        </TabsContent>
+      </Tabs>
     </PageShell>
   );
 }

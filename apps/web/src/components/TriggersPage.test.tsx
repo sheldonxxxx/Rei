@@ -1,5 +1,6 @@
 import type { Agent } from "@rei/protocol";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
@@ -22,18 +23,22 @@ const agents: Agent[] = [
 
 function setup(api: Record<string, unknown>, id: string | null = null, rev = 0, people: Agent[] = agents) {
   const onClosed = vi.fn();
-  const el = (r: number) => (
-    <TriggersPage api={api as unknown as Api} agents={people} id={id} rev={r} onClosed={onClosed} />
+  const el = (r: number, currentId: string | null = id) => (
+    <TriggersPage api={api as unknown as Api} agents={people} id={currentId} rev={r} onClosed={onClosed} />
   );
-  const view = render(el(rev));
-  return { view, onClosed, rerender: (r: number) => view.rerender(el(r)) };
+  const view = render(el(rev, id));
+  return {
+    view,
+    onClosed,
+    rerender: (r: number, currentId: string | null = id) => view.rerender(el(r, currentId)),
+  };
 }
 
 const detail = (over = {}, runs = [triggerRun()], next: string | null = null) =>
   vi.fn().mockResolvedValue({ trigger: trigger(over), runs, next });
 
 describe("TriggersPage: the list", () => {
-  it("shows each trigger's name, schedule, next run, status chip and last run", async () => {
+  it("groups triggers by status, collapses Done by default, and shows each trigger's details", async () => {
     const getTriggers = vi.fn().mockResolvedValue({
       triggers: [
         trigger(),
@@ -49,22 +54,36 @@ describe("TriggersPage: the list", () => {
       ],
     });
     setup({ getTriggers });
-    const list = await screen.findByRole("list", { name: "Triggers" });
-    const rows = within(list).getAllByRole("link");
-    expect(rows).toHaveLength(3);
-    expect(rows[0]!.getAttribute("href")).toBe("/settings/triggers/trg1");
-    expect(rows[0]!.textContent).toContain("Morning check");
-    expect(rows[0]!.textContent).toContain("Every day at 09:00 (Asia/Macau)");
-    expect(rows[0]!.textContent).toMatch(/Next: /);
-    expect(within(rows[0]!).getByText("Active").getAttribute("data-variant")).toBe("success");
-    expect(rows[0]!.textContent).toContain("Hasn't run yet");
-    expect(within(rows[1]!).getByText("Paused after failures").getAttribute("data-variant")).toBe("attention");
-    expect(rows[1]!.textContent).toContain("Last: Failed: model_error");
-    expect(rows[1]!.textContent).not.toMatch(/Next: /);
-    expect(rows[2]!.textContent).toContain("Done");
+
+    const attentionList = await screen.findByRole("list", { name: "Needs attention triggers" });
+    const attentionRows = within(attentionList).getAllByRole("link");
+    expect(attentionRows).toHaveLength(1);
+    expect(attentionRows[0]!.textContent).toContain("Rent");
+    expect(within(attentionRows[0]!).getByText("Paused after failures").getAttribute("data-variant")).toBe("attention");
+    expect(attentionRows[0]!.textContent).toContain("Last: Failed: model_error");
+    expect(attentionRows[0]!.textContent).not.toMatch(/Next: /);
+
+    const activeList = screen.getByRole("list", { name: "Active triggers" });
+    const activeRows = within(activeList).getAllByRole("link");
+    expect(activeRows).toHaveLength(1);
+    expect(activeRows[0]!.getAttribute("href")).toBe("/settings/triggers/trg1");
+    expect(activeRows[0]!.textContent).toContain("Morning check");
+    expect(activeRows[0]!.textContent).toContain("Every day at 09:00 (Asia/Macau)");
+    expect(activeRows[0]!.textContent).toMatch(/Next: /);
+    expect(within(activeRows[0]!).getByText("Active").getAttribute("data-variant")).toBe("success");
+    expect(activeRows[0]!.textContent).toContain("Hasn't run yet");
+
+    expect(screen.queryByRole("list", { name: "Done triggers" })).toBeNull();
+    const doneToggle = screen.getByRole("button", { name: /Done\s*1/, expanded: false });
+    expect(doneToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(doneToggle);
+    expect(doneToggle.getAttribute("aria-expanded")).toBe("true");
+    const doneList = screen.getByRole("list", { name: "Done triggers" });
+    expect(within(doneList).getByRole("link", { name: /Flight/ }).textContent).toContain("Done");
   });
 
-  it("lists the event sources, read-only, and the last event of an event trigger", async () => {
+  it("moves event sources to a tab, keeps them read-only, and lets you jump to a source's triggers", async () => {
+    const user = userEvent.setup();
     const getEventSources = vi.fn().mockResolvedValue({
       sources: [
         {
@@ -80,15 +99,33 @@ describe("TriggersPage: the list", () => {
     const getTriggers = vi.fn().mockResolvedValue({
       triggers: [
         trigger({
+          id: "t1",
+          name: "Feed watcher",
           start: { kind: "event", source: "feed", types: ["items.new"] },
           startText: "When items.new arrives from source feed",
           nextRunAt: null,
           lastEventAt: Date.now() - 120_000,
         }),
-        trigger({ id: "t2", start: { kind: "event", source: "quiet", types: ["*"] }, nextRunAt: null }),
+        trigger({
+          id: "t2",
+          name: "Quiet watcher",
+          start: { kind: "event", source: "quiet", types: ["*"] },
+          startText: "When any event arrives from source quiet",
+          nextRunAt: null,
+        }),
       ],
     });
     setup({ getTriggers, getEventSources });
+
+    const list = await screen.findByRole("list", { name: "Triggers" });
+    const triggerRows = within(list).getAllByRole("link");
+    expect(triggerRows[0]!.textContent).toContain("When items.new arrives from source feed");
+    expect(triggerRows[0]!.textContent).toMatch(/Last event: /);
+    expect(triggerRows[0]!.textContent).not.toMatch(/Next: /);
+    expect(triggerRows[1]!.textContent).toContain("No events yet");
+    expect(screen.queryByRole("list", { name: "Event sources" })).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: /Event sources/ }));
     const sources = await screen.findByRole("list", { name: "Event sources" });
     const rows = within(sources).getAllByRole("listitem");
     expect(rows[0]!.textContent).toContain("Feed (feed)");
@@ -97,21 +134,22 @@ describe("TriggersPage: the list", () => {
     expect(rows[0]!.textContent).toContain("Types: items.changed, items.new");
     expect(within(rows[1]!).getByText("Disabled").getAttribute("data-variant")).toBe("secondary");
     expect(rows[1]!.textContent).toContain("No events yet");
-    expect(within(sources).queryByRole("button")).toBeNull();
-    const list = await screen.findByRole("list", { name: "Triggers" });
-    const triggerRows = within(list).getAllByRole("link");
-    expect(triggerRows[0]!.textContent).toContain("When items.new arrives from source feed");
-    expect(triggerRows[0]!.textContent).toMatch(/Last event: /);
-    expect(triggerRows[0]!.textContent).not.toMatch(/Next: /);
-    expect(triggerRows[1]!.textContent).toContain("No events yet");
+    expect(within(sources).queryByRole("button", { name: /delete|edit|rotate|add/i })).toBeNull();
+
+    await user.click(within(rows[0]!).getByRole("button", { name: "1 trigger" }));
+    const filtered = await screen.findByRole("list", { name: "Triggers" });
+    expect(within(filtered).getAllByRole("link")).toHaveLength(1);
+    expect(within(filtered).getByRole("link", { name: /Feed watcher/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Source: Feed filter" })).toBeTruthy();
   });
 
-  it("shows no sources section when there are none or they cannot be read", async () => {
+  it("shows no sources tab when there are none or they cannot be read", async () => {
     setup({
       getTriggers: vi.fn().mockResolvedValue({ triggers: [trigger()] }),
       getEventSources: vi.fn().mockRejectedValue(new Error("nope")),
     });
     await screen.findByRole("list", { name: "Triggers" });
+    expect(screen.queryByRole("tab", { name: /Event sources/ })).toBeNull();
     expect(screen.queryByRole("list", { name: "Event sources" })).toBeNull();
   });
 
@@ -138,6 +176,167 @@ describe("TriggersPage: the list", () => {
     await screen.findByRole("link", { name: /Morning check/ });
     rerender(1);
     await waitFor(() => expect(getTriggers).toHaveBeenCalledTimes(3));
+  });
+
+  it("filters by search query across name, prompt, skill, and source, and clears with button or Escape", async () => {
+    const getTriggers = vi.fn().mockResolvedValue({
+      triggers: [
+        trigger({
+          id: "t1",
+          name: "Morning weather",
+          action: { kind: "prompt", prompt: "Bring an umbrella?" },
+        }),
+        trigger({
+          id: "t2",
+          name: "Sunday notes",
+          action: { kind: "skill", skill: "weekly-review", args: "journal" },
+        }),
+        trigger({
+          id: "t3",
+          name: "Old reminder",
+          status: "done",
+          nextRunAt: null,
+          action: { kind: "notify", message: "Cancel gym" },
+        }),
+      ],
+    });
+    setup({ getTriggers });
+    const search = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search triggers" });
+
+    // Searching matches prompt text and reveals matching Done triggers without needing to expand Done.
+    fireEvent.change(search, { target: { value: "umbrella" } });
+    expect(within(screen.getByRole("list", { name: "Triggers" })).getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText("Showing 1 of 3 triggers")).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: "weekly-review" } });
+    expect(screen.getByRole("link", { name: /Sunday notes/ })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: "gym" } });
+    expect(screen.getByRole("link", { name: /Old reminder/ })).toBeTruthy();
+
+    // Escape clears search without propagating to ancestor listeners (e.g. SettingsWindow Dialog).
+    const docKeyDown = vi.fn();
+    document.addEventListener("keydown", docKeyDown);
+    try {
+      fireEvent.keyDown(search, { key: "Escape" });
+      expect(search.value).toBe("");
+      expect(docKeyDown).not.toHaveBeenCalled();
+    } finally {
+      document.removeEventListener("keydown", docKeyDown);
+    }
+
+    // Clear button also clears search.
+    fireEvent.change(search, { target: { value: "weather" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search.value).toBe("");
+    expect(screen.getByRole("list", { name: "Active triggers" })).toBeTruthy();
+  });
+
+  it("filters with status pills, the filters popover, removable chips, and Reset filters", async () => {
+    const user = userEvent.setup();
+    const twoAgents: Agent[] = [...agents, { ...agents[0]!, id: "a2", name: "Rex" }];
+    const getTriggers = vi.fn().mockResolvedValue({
+      triggers: [
+        trigger({ id: "t1", name: "Daily dot", agentId: "a1", action: { kind: "prompt", prompt: "Hi" } }),
+        trigger({
+          id: "t2",
+          name: "Failed rex",
+          agentId: "a2",
+          status: "paused",
+          pausedReason: "failures",
+          nextRunAt: null,
+          action: { kind: "skill", skill: "weekly-review" },
+        }),
+        trigger({
+          id: "t3",
+          name: "Event rex",
+          agentId: "a2",
+          status: "paused",
+          pausedReason: "user",
+          start: { kind: "event", source: "feed", types: ["items.new"] },
+          startText: "When items.new arrives from source feed",
+          nextRunAt: null,
+          action: { kind: "notify", message: "New item" },
+        }),
+      ],
+    });
+    setup({ getTriggers }, null, 0, twoAgents);
+
+    const statusGroup = await screen.findByRole("group", { name: "Filter by status" });
+    expect(within(statusGroup).getByRole("button", { name: /Needs attention\s*1/ })).toBeTruthy();
+    expect(within(statusGroup).getByRole("button", { name: /Paused\s*2/ })).toBeTruthy();
+
+    fireEvent.click(within(statusGroup).getByRole("button", { name: /Paused\s*2/ }));
+    expect(within(screen.getByRole("list", { name: "Triggers" })).getAllByRole("link")).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(screen.getByLabelText("Filter by start type"), { target: { value: "event" } });
+    fireEvent.change(screen.getByLabelText("Filter by action"), { target: { value: "notify" } });
+    fireEvent.change(screen.getByLabelText("Filter by agent"), { target: { value: "a2" } });
+
+    expect(within(screen.getByRole("list", { name: "Triggers" })).getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Remove Event-driven filter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Action: Message filter" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove Agent: Rex filter" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+
+    // Typing a query that matches nothing shows the empty filtered state with Reset filters.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search triggers" }), {
+      target: { value: "nonexistent-query" },
+    });
+    expect(screen.getByText("No triggers match your filters.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+    expect(screen.getByRole("list", { name: "Needs attention triggers" })).toBeTruthy();
+    expect(screen.getByRole("list", { name: "Active triggers" })).toBeTruthy();
+  });
+
+  it("sorts triggers in flat order when a non-status sort is chosen", async () => {
+    const getTriggers = vi.fn().mockResolvedValue({
+      triggers: [
+        trigger({ id: "t1", name: "Zulu", status: "active", nextRunAt: 5000, updatedAt: 100 }),
+        trigger({ id: "t2", name: "Alpha", status: "paused", pausedReason: "user", nextRunAt: null, updatedAt: 300 }),
+        trigger({
+          id: "t3",
+          name: "Bravo",
+          status: "active",
+          nextRunAt: 1000,
+          lastRun: triggerRun({ scheduledAt: 9000 }),
+          updatedAt: 200,
+        }),
+      ],
+    });
+    setup({ getTriggers });
+    const sort = await screen.findByLabelText("Sort triggers");
+    fireEvent.change(sort, { target: { value: "name" } });
+    const names = within(screen.getByRole("list", { name: "Triggers" }))
+      .getAllByRole("link")
+      .map((a) => a.querySelector(".cfg-item-name")?.textContent);
+    expect(names).toEqual(["Alpha", "Bravo", "Zulu"]);
+
+    fireEvent.change(sort, { target: { value: "next" } });
+    const byNext = within(screen.getByRole("list", { name: "Triggers" }))
+      .getAllByRole("link")
+      .map((a) => a.querySelector(".cfg-item-name")?.textContent);
+    expect(byNext).toEqual(["Bravo", "Zulu", "Alpha"]);
+  });
+
+  it("preserves search and filter state when navigating into a trigger and back", async () => {
+    const getTriggers = vi.fn().mockResolvedValue({
+      triggers: [trigger({ id: "trg1", name: "Morning check" }), trigger({ id: "trg2", name: "Evening check" })],
+    });
+    const { rerender } = setup({ getTriggers, getTrigger: detail() }, null);
+    const search = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search triggers" });
+    fireEvent.change(search, { target: { value: "Morning" } });
+    expect(within(screen.getByRole("list", { name: "Triggers" })).getAllByRole("link")).toHaveLength(1);
+
+    rerender(0, "trg1");
+    await screen.findByRole("heading", { name: "Morning check" });
+
+    rerender(0, null);
+    const restoredSearch = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search triggers" });
+    expect(restoredSearch.value).toBe("Morning");
+    expect(within(screen.getByRole("list", { name: "Triggers" })).getAllByRole("link")).toHaveLength(1);
   });
 });
 
@@ -188,7 +387,7 @@ describe("TriggersPage: creation", () => {
       0,
       [...agents, { ...agents[0]!, id: "a2", name: "Rei", defaultProfile: "strict" }],
     );
-    await screen.findByRole("list", { name: "Event sources" });
+    await screen.findByRole("tab", { name: /Event sources/ });
     fireEvent.click(screen.getByRole("button", { name: "New trigger" }));
     const form = within(screen.getByRole("form", { name: "New trigger" }));
     fireEvent.change(form.getByLabelText("Agent"), { target: { value: "a2" } });

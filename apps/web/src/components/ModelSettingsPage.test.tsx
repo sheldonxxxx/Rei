@@ -10,6 +10,10 @@ const initial: ModelSettingsResponse = {
 };
 
 describe("ModelSettingsPage", () => {
+  const openLimits = async () => {
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Limits" }), { button: 0, ctrlKey: false });
+  };
+
   it("shows current defaults and saves model choices", async () => {
     const api = {
       getModelSettings: vi.fn().mockResolvedValue(initial),
@@ -81,6 +85,7 @@ describe("ModelSettingsPage", () => {
   it("sends only the limits and efforts the user changed", async () => {
     const api = limitsApi();
     render(<ModelSettingsPage api={api as never} />);
+    await openLimits();
     const context = (await screen.findByLabelText("Context window")) as HTMLInputElement;
     expect(context.value).toBe("");
     expect(context.placeholder).toBe("8192");
@@ -103,6 +108,7 @@ describe("ModelSettingsPage", () => {
   it("refuses a limit that is not a whole number above zero before saving", async () => {
     const api = limitsApi();
     render(<ModelSettingsPage api={api as never} />);
+    await openLimits();
     fireEvent.change(await screen.findByLabelText("Max output tokens"), { target: { value: "2.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
 
@@ -152,6 +158,7 @@ describe("ModelSettingsPage", () => {
       updateModelSettings: vi.fn(),
     };
     render(<ModelSettingsPage api={api as never} />);
+    await openLimits();
     fireEvent.click(await screen.findByRole("button", { name: "Scan endpoint" }));
 
     await waitFor(() => expect(api.scanModelLimits).toHaveBeenCalledWith("custom-1"));
@@ -177,6 +184,7 @@ describe("ModelSettingsPage", () => {
       updateModelSettings: vi.fn().mockResolvedValue(withLimits),
     };
     render(<ModelSettingsPage api={api as never} />);
+    await openLimits();
     fireEvent.click(await screen.findByRole("button", { name: "Clear entered values" }));
 
     await waitFor(() =>
@@ -192,6 +200,7 @@ describe("ModelSettingsPage", () => {
   it("disables clearing when the model has no entered limits", async () => {
     const api = limitsApi();
     render(<ModelSettingsPage api={api as never} />);
+    await openLimits();
     expect(((await screen.findByRole("button", { name: "Clear entered values" })) as HTMLButtonElement).disabled).toBe(
       true,
     );
