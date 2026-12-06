@@ -24,6 +24,7 @@ import { POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../p
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { AppStore, RunRow, SessionRow } from "../store/store.ts";
+import { toBase64 } from "../util/encoding.ts";
 import { MCP_GRANT_CONNECTOR, MCP_GRANT_OPERATION, McpCallError, type McpService, mcpDestination } from "./service.ts";
 
 export const CONNECTOR_TOOLS = "connector_tools";
@@ -626,7 +627,7 @@ export async function resolveMcpFileArgs(deps: {
       throw new McpCallError(`File ${value} could not be read.`);
     }
     totalBytes += bytes.byteLength;
-    return Buffer.from(bytes).toString("base64");
+    return toBase64(bytes);
   }
 
   async function walk(schemaNode: unknown, value: unknown): Promise<unknown> {
