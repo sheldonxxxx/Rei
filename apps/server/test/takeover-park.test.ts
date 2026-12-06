@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { callTasks, TakeoverEnded } from "../src/pi/signals.ts";
 import { context } from "../src/pi/trees.ts";
 import { runWaitTime } from "../src/store/run-waits.ts";
-import { decide, tool as directive, waitPending } from "./helpers/approvals.ts";
+import { decide, tool as directive, setProfile, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { startTestServer } from "./helpers/server.ts";
@@ -154,6 +154,7 @@ describe("a browser call made during a takeover", () => {
     const s = await start();
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
+    await setProfile(s, id, "strict");
     s.host.plane.store.addTaint(id, ["external", "private"]);
     s.fake.page(SHOP, {
       title: "Shop",
@@ -298,6 +299,7 @@ describe("the run time limit", () => {
     const s = await limited();
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
+    await setProfile(s, id, "strict");
     s.host.plane.store.addTaint(id, ["external", "private"]);
     s.fake.page(SHOP, {
       title: "Shop",

@@ -115,14 +115,12 @@ describe("decision table", () => {
     }
   });
 
-  it("browser typing after private reads asks for the site except in YOLO", () => {
-    for (const profile of ["strict", "standard"] as const) {
-      expect(d({ actionClass: "send", scope: "browser_site", taint: BOTH, profile })).toEqual(ask(["once", "session"]));
-      expect(d({ actionClass: "send", scope: "browser_site", taint: BOTH, profile, grantMatches: true })).toEqual(
-        allow("grant"),
-      );
-    }
-    expect(d({ actionClass: "send", scope: "browser_site", taint: BOTH, profile: "yolo" })).toEqual(allow());
+  it("browser typing after private reads is automatic in Standard and YOLO and site-scoped in Strict", () => {
+    for (const profile of ["standard", "yolo"] as const)
+      expect(d({ actionClass: "send", scope: "browser_site", taint: BOTH, profile })).toEqual(allow());
+    const strict = { actionClass: "send", scope: "browser_site", taint: BOTH, profile: "strict" } as const;
+    expect(d(strict)).toEqual(ask(["once", "session"]));
+    expect(d({ ...strict, grantMatches: true })).toEqual(allow("grant"));
   });
 
   it("credentials: denied in every profile, with a takeover message", () => {

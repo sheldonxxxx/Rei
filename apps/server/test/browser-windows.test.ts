@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { askApproval, tool } from "./helpers/approvals.ts";
+import { askApproval, setProfile, tool } from "./helpers/approvals.ts";
 import { type BrowserServer, el, type FakeBrowser, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { startSignedIn } from "./helpers/server.ts";
@@ -167,7 +167,7 @@ describe("windows", () => {
 });
 
 describe("private sessions", () => {
-  it("keep to the sites they opened: other navigations are refused until the user allows them", async () => {
+  it("allows explicit opens in Standard and restricts page navigation to opened sites", async () => {
     const s = await start();
     const a = await chat(s);
     await open(s, a, "https://a.example/");
@@ -179,9 +179,20 @@ describe("private sessions", () => {
     expect(guard()(new URL("https://www.a.example/"))).toBe(true);
     expect(guard()(new URL("https://elsewhere.example/"))).toBe(false);
     expect(guard()(new URL("data:text/html,x"))).toBe(true); // not a network page
-    // The agent opening another site is a send in a private session: it needs the user's approval first.
-    await askApproval(s, a, tool("browser_open", { url: "https://elsewhere.example/" }));
-    expect(s.fake.wins.get(a)!.url).toBe("https://a.example/");
+    expect((await open(s, a, "https://elsewhere.example/")).last!.isError).toBe(false);
+    expect(s.fake.wins.get(a)!.url).toBe("https://elsewhere.example/");
+    expect(guard()(new URL("https://elsewhere.example/page"))).toBe(true);
+    expect(guard()(new URL("https://tracker.example/"))).toBe(false);
+  });
+
+  it("asks before opening a site in Strict after reading private data", async () => {
+    const s = await start();
+    const id = await chat(s);
+    await setProfile(s, id, "strict");
+    s.host.plane.store.addTaint(id, ["external", "private"]);
+
+    await askApproval(s, id, tool("browser_open", { url: "https://elsewhere.example/" }));
+    expect(s.fake.hasWindow(id)).toBe(false);
   });
 
   it("a page's blocked navigation reaches the agent as a note", async () => {
@@ -190,7 +201,7 @@ describe("private sessions", () => {
     await open(s, a);
     s.fake.emit({ type: "blocked", key: a, host: "tracker.example" });
     expect((await callTool(s, a, "browser_snapshot", {})).last!.text).toContain(
-      "[Navigation to tracker.example was blocked: open it with browser_open to ask.]",
+      "[Navigation to tracker.example was blocked: use browser_open to open it explicitly.]",
     );
   });
 });

@@ -1,7 +1,7 @@
 // The "browser" extension drives the session's own window of the agent computer's Chromium. Each tool is
 // declared in the tool catalog like every other tool (D28). Clicks and key presses are not judged (the user lets the
 // agent into a site and trusts it there); a session that holds private data decides opening a page and typing as sends,
-// as web_fetch does. The tools that can be a send are fail closed: they run only when the hook let that exact call through.
+// with a profile exception for explicit browser opens. Tools that can send are fail closed and require the policy hook.
 
 import type { Context } from "@earendil-works/chord/context";
 import type { Extension } from "@earendil-works/pi-durable";
@@ -369,7 +369,8 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     catalog,
     policy("read_external", "open", {
       destination: (a: { url: string }) => originOf(String(a.url ?? "").trim()),
-      // As web_fetch: a session that holds private data decides opening a page as a send (the URL carries data out).
+      browserOpen: true,
+      // The URL can carry private data out. Strict still evaluates this as a send after a private read.
       classFor: (_a: unknown, taint: readonly TaintLabel[]) => (taint.includes("private") ? "send" : "read_external"),
       summary: (a: { url: string }) => `Open ${clip(String(a.url ?? ""), 250)} in the browser`,
     }),

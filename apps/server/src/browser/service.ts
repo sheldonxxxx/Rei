@@ -186,7 +186,7 @@ export class BrowserService {
           );
         break;
       case "blocked":
-        if (win) win.notes.push(`Navigation to ${event.host} was blocked: open it with browser_open to ask.`);
+        if (win) win.notes.push(`Navigation to ${event.host} was blocked: use browser_open to open it explicitly.`);
         break;
       case "note":
         if (win) win.notes.push(event.text);
