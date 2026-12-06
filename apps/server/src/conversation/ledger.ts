@@ -26,6 +26,10 @@ export type CommandRecord = {
   /** Whether the user is behind this run (a user chat's own message). */
   direct: boolean;
   assignedBy?: string;
+  /** The original Home input that started this worker. */
+  homeMessageId?: string;
+  /** The result revision behind a Home reaction, for the publication check. */
+  workerResult?: { sessionId: string; revisionId: string };
   triggerRunId?: string;
   createdAt: number;
   submissionId?: number;

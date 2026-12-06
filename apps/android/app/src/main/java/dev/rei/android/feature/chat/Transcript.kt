@@ -18,7 +18,7 @@ sealed interface TranscriptItem {
     }
 
     /** An assistant reply: being written, finished, stopped or failed. [retryOf] is your message it answers, for Retry on the last reply. */
-    data class Reply(val message: Message, val isLast: Boolean, val retryOf: Message?) : TranscriptItem {
+    data class Reply(val message: Message, val isLast: Boolean, val retryOf: Message?, val workerResult: WorkerReport? = null) : TranscriptItem {
         override val key get() = message.id
     }
 
@@ -38,7 +38,7 @@ sealed interface TranscriptItem {
         override val key get() = id
     }
 
-    data class Report(val id: String, val report: WorkerReport) : TranscriptItem {
+    data class Report(val id: String, val report: WorkerReport, val assetsOnly: Boolean = false) : TranscriptItem {
         override val key get() = id
     }
 
@@ -78,9 +78,16 @@ fun buildTranscript(
     busy: Boolean,
     failure: RunFailure? = null,
     showDetails: Boolean = false,
+    home: Boolean = false,
 ): List<TranscriptItem> {
     val ordered = liftApprovals(messages)
-    val runsByTrigger = runs.filter { it.triggerMessageId != null && it.steps.isNotEmpty() }.groupBy { it.triggerMessageId }
+    val traceRuns = runs.filter { showDetails || !it.dismissed }
+    val runsByTrigger = traceRuns.filter { it.triggerMessageId != null && it.steps.isNotEmpty() }.groupBy { it.triggerMessageId }
+    val hideWorkerCards = home && !showDetails
+    val reports = if (hideWorkerCards) messages.mapNotNull { message ->
+        val run = message.runId
+        if (run != null && message.report != null) run to message.report else null
+    }.toMap() else emptyMap()
     val shownIds = ordered.map(Message::id).toSet()
     val items = mutableListOf<TranscriptItem>()
     val lastReply = ordered.lastOrNull { it.role == "assistant" && it.isWorthShowing() }?.id
@@ -103,11 +110,18 @@ fun buildTranscript(
             }
             message.role == "report" -> {
                 if (message.runId != null) lastUser = null
-                message.report?.let { items += TranscriptItem.Report(message.id, it) }
+                message.report?.let { report ->
+                    if (!hideWorkerCards || report.files.isNotEmpty() || report.memorySuggestions.isNotEmpty()) {
+                        items += TranscriptItem.Report(message.id, report, assetsOnly = hideWorkerCards)
+                    }
+                }
                 runsByTrigger[message.id]?.forEach { items += TranscriptItem.Activity(it) }
             }
             message.role == "assistant" -> if (message.isWorthShowing()) {
-                items += TranscriptItem.Reply(message, isLast = message.id == lastReply, retryOf = lastUser)
+                items += TranscriptItem.Reply(
+                    message, isLast = message.id == lastReply, retryOf = lastUser,
+                    workerResult = message.runId?.let(reports::get),
+                )
             }
             message.role == "compaction" -> items += TranscriptItem.Notice(
                 message.id,
@@ -120,7 +134,7 @@ fun buildTranscript(
         }
     }
     // A live run whose message is not on screen (the trigger scrolled out of the window) still shows its activity.
-    val live = runs.filter { it.live && it.steps.isNotEmpty() && it.triggerMessageId !in shownIds }
+    val live = traceRuns.filter { it.live && it.steps.isNotEmpty() && it.triggerMessageId !in shownIds }
     live.forEach { items += TranscriptItem.Activity(it) }
     if (pending != null) items += TranscriptItem.Pending(pending)
     // Any approval still waiting, wherever it sits (an older one stays pending when you send another message).

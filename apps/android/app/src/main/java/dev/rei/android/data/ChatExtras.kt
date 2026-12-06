@@ -41,6 +41,7 @@ data class RunTrace(
     val approvalWaitMs: Long,
     /** A failed run the user went on from with Continue: a later run answers it. */
     val continued: Boolean = false,
+    val dismissed: Boolean = false,
 ) {
     val live get() = status == "running" || status == "queued"
 }
@@ -79,6 +80,7 @@ internal fun JsonObject.runTrace(): RunTrace {
         durationMs = totals?.optionalString("durationMs")?.toLongOrNull(),
         approvalWaitMs = totals?.optionalString("approvalWaitMs")?.toLongOrNull() ?: 0,
         continued = optionalString("continued") == "true",
+        dismissed = run.optionalString("dismissed") == "true",
     )
 }
 

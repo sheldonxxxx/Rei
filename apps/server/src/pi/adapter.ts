@@ -83,7 +83,7 @@ export const triggerReportText = (trigger: TriggerMessage, text: string): string
   text;
 
 const REPORT_REVIEW =
-  "\nReview this worker result with the existing conversation. You are the user's main conversation point and this worker is your own assistant — do not assume the user will open and read the worker session themselves (they only see a one-line notice that it finished). Brief the user directly in a self-contained reply: give the answer directly for a short result, or the key findings and outcomes for a long one (use read_chat first if the result was too long to include inline). If nothing here is worth the user's attention (a routine check with no change, a result they already have), call dismiss_event and say nothing.";
+  "\nReview this worker result with the existing conversation and the latest instructions for this assignment. A failed result needs a short explanation of the blocker. If the worker is asking for information, ask its focused question here and send the user's answer back to that worker. You are the user's main conversation point and this worker is your own assistant. Brief the user directly in a self-contained reply: give the answer directly for a short result, or the key findings and outcomes for a long one (use read_chat first if the result was too long to include inline). If nothing here is worth the user's attention (a routine check with no change, a result they already have), call dismiss_event and say nothing.";
 
 type ToolText = { output: { type: "text"; text: string }[]; isError?: true };
 const ok = (text: string): ToolText => ({ output: [{ type: "text", text }] });
@@ -917,11 +917,13 @@ export class PiAdapter implements SessionHost {
       });
       if (made.deleted) return ok(`Session "${made.session.title}" was started earlier and has since been deleted.`);
       // Also for a replay: the first attempt may have died before the brief was admitted (admission is idempotent).
+      const homeRun = this.#store.runningRun(caller.id);
       await this.commands.admit({
         sessionId: made.session.id,
         requestId: `brief:${caller.id}:${input.callId}`,
         role: "user",
         text: brief,
+        ...(homeRun ? { homeMessageId: homeRun.user_message_id } : {}),
         from: { sessionId: caller.id, title: caller.title },
         assignedBy: caller.id,
       });
@@ -951,8 +953,9 @@ export class PiAdapter implements SessionHost {
     if (input.text.trim() === "") return fail("The message is empty.");
     if (input.text.length > MAX_MESSAGE_CHARS)
       return fail(`The message is too long (at most ${MAX_MESSAGE_CHARS} characters).`);
+    let runId: string;
     try {
-      await this.commands.admit({
+      ({ runId } = await this.commands.admit({
         sessionId: child.id,
         requestId: `msg:${input.caller.id}:${input.callId}`,
         role: "user",
@@ -960,14 +963,15 @@ export class PiAdapter implements SessionHost {
         from: { sessionId: input.caller.id, title: input.caller.title },
         assignedBy: input.caller.id,
         whenBusy: "steer",
-      });
+      }));
     } catch (error) {
       if (error instanceof AdmissionDeferred)
         return fail(`${child.title} is compacting its conversation. Try again in a moment.`);
       throw error;
     }
+    const pending = this.#store.runs.get(runId)?.status === "queued";
     return ok(
-      `Sent your message to session "${child.title}" (${child.id}). It will report back here when it finishes.`,
+      `${pending ? "Update queued for" : "Update accepted by"} session "${child.title}" (${child.id}). ${pending ? "It will pick up the update at its next opportunity. " : ""}The result will come back here.`,
     );
   }
 

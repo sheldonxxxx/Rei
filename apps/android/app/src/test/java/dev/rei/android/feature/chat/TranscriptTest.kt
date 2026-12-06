@@ -101,6 +101,22 @@ class TranscriptTest {
     }
 
     @Test
+    fun simpleHomeHidesWorkerCardsAndDismissedActivityAndKeepsTheResultLink() {
+        val report = WorkerReport("Check fares", WorkerReport.Outcome.Completed, "Three options", "worker", resultId = "a:worker")
+        val messages = listOf(
+            Message("result", "report", "Worker finished", "complete", runId = "r1", report = report),
+            reply("a1", "r1"),
+            Message("quiet", "report", "Worker finished", "complete", runId = "r2", report = report),
+        )
+        val runs = listOf(run("r1", "result"), run("r2", "quiet").copy(dismissed = true))
+        val simple = buildTranscript(messages, runs, null, false, home = true)
+        assertEquals(listOf("run:r1", "a1"), keys(simple))
+        assertEquals(report, simple.filterIsInstance<TranscriptItem.Reply>().single().workerResult)
+        val details = buildTranscript(messages, runs, null, false, showDetails = true, home = true)
+        assertEquals(listOf("result", "run:r1", "a1", "quiet", "run:r2"), keys(details))
+    }
+
+    @Test
     fun anApprovalIsLiftedToJustBeforeItsRunsReply() {
         val messages = listOf(user("u1"), approval("p1", "r1"), reply("a1", "r1"))
         val items = buildTranscript(messages, emptyList(), null, false)

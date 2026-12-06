@@ -41,6 +41,7 @@ describe("start_session and the report back", () => {
     expect(child!.depth).toBe(1);
     expect(child!.title).toBe("research hotels in Kyoto [len=300]");
     expect(child!.forkedFrom).toBeNull();
+    expect(store().workerAssignment(child!.id)?.home_message_id).toBe(d.messages[0]!.id);
     expect(row(child!.id).tree_id).not.toBe(row(parent).tree_id);
 
     // The parent: its user message, the reply around the tool call, one report, the reaction.
@@ -76,7 +77,7 @@ describe("start_session and the report back", () => {
     ).toEqual(["delivered"]);
   });
 
-  it("reports nothing for a failed child, and reports a cancelled one", async () => {
+  it("reports failed and cancelled worker assignments to Home", async () => {
     server = await startSignedIn();
     const parent = homeChat(server);
     await say(server, parent, "[spawn: this will break [error]]");
@@ -84,11 +85,9 @@ describe("start_session and the report back", () => {
       const all = await childrenOf(server!, parent);
       return all[0]?.status === "failed" ? all : undefined;
     });
-    await new Promise((r) => setTimeout(r, 400));
-    const d = await detail(server, parent);
-    expect(reports(d)).toHaveLength(0);
-    expect(d.runs).toHaveLength(1);
-    expect(store().db.get<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE kind = 'report'")!.n).toBe(0);
+    const d = await settled(server, parent, 2);
+    expect(reports(d)).toHaveLength(1);
+    expect(reports(d)[0]!.report).toMatchObject({ sessionId: child!.id, outcome: "failed" });
 
     // A second child, cancelled by its parent's tool.
     const started = await adapter().startSession({
@@ -103,9 +102,9 @@ describe("start_session and the report back", () => {
     expect(text(cancelled)).toContain("Cancelled");
     const after = await until(async () => {
       const x = await detail(server!, parent);
-      return reports(x).length === 1 ? x : undefined;
+      return reports(x).length === 2 ? x : undefined;
     });
-    expect(reports(after)[0]!.report!.outcome).toBe("cancelled");
+    expect(reports(after)[1]!.report!.outcome).toBe("cancelled");
     expect((await sessions(server)).find((s) => s.id === second.id)!.status).toBe("cancelled");
   });
 
@@ -122,16 +121,16 @@ describe("start_session and the report back", () => {
     store().markRead(child!.id, { itemId: failedReply.id, at: failedReply.createdAt });
 
     await new Promise((r) => setTimeout(r, 20));
+    await settled(server, parent, 2);
     const continued = await server.client.post(`/api/sessions/${child!.id}/continue`, {});
     expect(continued.status).toBe(200);
-    const d = await settled(server, parent, 2);
-    expect(reports(d)).toHaveLength(1);
-    expect(reports(d)[0]!.report!.outcome).toBe("completed");
+    const d = await settled(server, parent, 3);
+    expect(reports(d).map((m) => m.report?.outcome)).toEqual(["failed", "completed"]);
 
     const c = await detail(server, child!.id);
     const reply = c.messages.find((m) => m.role === "assistant")!;
     expect(reply.id).toBe(failedReply.id);
-    expect(reports(d)[0]!.report!.resultId).toBe(reply.id);
+    expect(reports(d)[1]!.report!.resultId).toBe(reply.id);
 
     // The continued reply is unread, and reading it as the chat shows it clears that.
     expect(c.session.unread).toBe(1);
@@ -413,6 +412,29 @@ describe("the sessions section", () => {
 });
 
 describe("the report outbox", () => {
+  it("supersedes a result that was still waiting for delivery when a revision was accepted", async () => {
+    server = await startSignedIn();
+    const parent = homeChat(server);
+    adapter().holdReports = true;
+    await adapter().startSession({ caller: row(parent), callId: "first", brief: "first specification" });
+    const [child] = await childrenOf(server, parent);
+    await settled(server, child!.id);
+    const [first] = await until(() =>
+      store().pendingOutbox("report").length ? store().pendingOutbox("report") : undefined,
+    );
+    await adapter().messageSession({
+      caller: row(parent),
+      callId: "revision",
+      sessionId: child!.id,
+      text: "revised specification",
+    });
+    adapter().holdReports = false;
+    await adapter().deliverReports();
+    const home = await settled(server, parent);
+    expect(reports(home).map((m) => m.report?.summary)).toEqual([expect.stringContaining("revised specification")]);
+    expect(store().outboxRow(first!.request_id)?.state).toBe("dropped");
+  });
+
   it("survives a restart between the child's end and the delivery, and is delivered exactly once", async () => {
     server = await startSignedIn();
     const parent = homeChat(server);

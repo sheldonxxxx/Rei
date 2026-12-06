@@ -90,6 +90,7 @@ data class WorkerReport(
     val resultChars: Int? = null,
     val files: List<ReportFile> = emptyList(),
     val memorySuggestions: List<ReportMemorySuggestion> = emptyList(),
+    val resultId: String? = null,
 ) {
     enum class Outcome { Completed, Failed, Cancelled }
 }
@@ -299,6 +300,7 @@ private fun JsonObject.workerReport(): WorkerReport? {
         summary = optionalString("summary").orEmpty(),
         sessionId = optionalString("sessionId")?.takeIf(String::isNotBlank),
         resultChars = optionalString("resultChars")?.toIntOrNull(),
+        resultId = optionalString("resultId"),
         files = objects("files").map { file ->
             val name = file.string("name")
             val unavailable = file.optionalString("unavailable")

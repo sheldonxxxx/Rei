@@ -338,6 +338,56 @@ describe("ChatView: Edit and message versions", () => {
 });
 
 describe("ChatView: Simple mode stays simple", () => {
+  it.each([false, true])("renders Home worker results with the right level of detail (detail=%s)", async (full) => {
+    const home = session({ origin: "home" });
+    const answered = run({ status: "completed", endedAt: 5 });
+    const dismissed = run({ id: "r2", status: "completed", dismissed: true, endedAt: 5 });
+    const traces = [
+      runTrace({ run: answered, triggerMessageId: "u1" }),
+      runTrace({ run: dismissed, triggerMessageId: "u2" }),
+    ];
+    const { es } = setup(
+      { getTrace: vi.fn().mockResolvedValue({ session: home, runs: traces, next: null }) },
+      {},
+      full,
+    );
+    const report = {
+      sessionId: "worker",
+      title: "Hotel research",
+      outcome: "completed" as const,
+      summary: "Worker text",
+      resultId: "a:worker-run",
+    };
+    open(
+      es,
+      home,
+      [
+        message({ id: "u1", role: "report", runId: "r1", report }),
+        message({ id: "a1", role: "assistant", runId: "r1", text: "The hotel costs $120.", status: "complete" }),
+        message({ id: "u2", role: "report", runId: "r2", report: { ...report, title: "Quiet check" } }),
+        message({
+          id: "a2",
+          role: "assistant",
+          runId: "r2",
+          text: "Internal reply",
+          internal: true,
+          status: "complete",
+        }),
+      ],
+      [answered, dismissed],
+    );
+
+    expect(screen.getByText("The hotel costs $120.")).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Worked for 4.0 s" })).toHaveLength(full ? 2 : 1));
+    expect(screen.queryByText("Hotel research finished") !== null).toBe(full);
+    expect(screen.queryByText("Quiet check finished") !== null).toBe(full);
+    expect(screen.queryByText("Internal reply")).toBeNull();
+    if (!full)
+      expect(screen.getByRole("link", { name: "Open worker result" }).getAttribute("href")).toBe(
+        "/s/worker?m=a%3Aworker-run",
+      );
+  });
+
   it("shows compact tool activity without step details, Inspect, Fork from here or Full badge", async () => {
     const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [runTrace()], next: null });
     const { es } = setup({ getTrace });

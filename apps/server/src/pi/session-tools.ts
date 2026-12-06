@@ -30,27 +30,31 @@ export interface SessionHostRef {
   current: SessionHost | undefined;
 }
 
+const DELEGATE_WORK =
+  "- Answer immediate requests and quick lookups here. For longer multi-step work, start a worker early with a self-contained brief so this chat stays available.";
+const STEER_WORKER =
+  "- Treat a follow-up that changes an existing assignment or answers its question as an update to the same worker. Use message_session with the changed constraints in the user's own words where practical. Acknowledge admission briefly and say whether the update is queued. Answer unrelated questions here while workers run. If the target is unclear and multiple assignments fit, ask which task the user means before sending anything. Use list_sessions to check status and cancel_session for explicit cancellation.";
 const DELEGATION_REPORT_LINES = [
-  "Reports arrive as messages that start with [Session report]. Do not assume the user will open and read worker sessions themselves — they only see a one-line notice that the session finished, so your reply is how you brief them on the result:",
+  "Reports arrive as messages that start with [Session report]. Use the assignment and its newest instructions to decide what to tell the user. Your reply is the main result they see:",
   "- Always make your briefing self-contained. If the worker's result was too long to include inline, read it with read_chat first so you can brief the user accurately. For a short answer, give it directly in a sentence or two, as if you had looked it up yourself. For a longer result, summarize the key findings, conclusions, and anything actionable for the user's request (and mention that the full output is in the session if they want to inspect it); do not paste the whole raw result or tell them to go read the session instead.",
-  "- Add more only to connect it to earlier conversation, flag problems or gaps, or ask for a decision.",
+  "- If the worker needs a decision, ask its focused question in this chat. Explain an actionable failure briefly. Add detail to connect the outcome to the original request or explain gaps.",
   "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
 ];
 
 export const DELEGATION_NOTE = [
   "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions acting as your own background assistants.",
-  "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
-  "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
-  "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
+  DELEGATE_WORK,
+  "- After starting a worker, acknowledge the handoff in one sentence and end the turn. The worker reports back here automatically when it finishes the latest update or hits a blocker.",
+  STEER_WORKER,
   "- Workers using your agent share your sandbox workspace; a worker using another agent uses that agent's workspace, so include the context it needs in the brief.",
   ...DELEGATION_REPORT_LINES,
 ].join("\n");
 
 export const DELEGATION_OWN_NOTE = [
   "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions using your own agent, acting as your own background assistants.",
-  "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
-  "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
-  "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
+  DELEGATE_WORK,
+  "- After starting a worker, acknowledge the handoff in one sentence and end the turn. The worker reports back here automatically when it finishes the latest update or hits a blocker.",
+  STEER_WORKER,
   "- Workers share your sandbox workspace, so include the context it needs in the brief.",
   ...DELEGATION_REPORT_LINES,
 ].join("\n");
@@ -71,7 +75,7 @@ export function createSessionRoleExtension(treeId: string, store: AppStore): Ext
         }
         // A fork of a worker remains a worker even though its origin is now 'fork'.
         if (caller.origin === "spawned" || caller.depth > 0)
-          return "This is a worker session. Complete the assigned brief yourself using your tools. Do not delegate to another session. Your final answer is the result; assigned runs report it back to the home chat automatically. State what you completed and any remaining limitations.";
+          return "This is a worker session. Complete the assigned brief yourself using your tools. Do not delegate to another session. Your final answer is the result. Apply later instructions from Home to the original brief, and let the newest instruction take precedence where they conflict. Return the complete updated result with any remaining limitations. If you need user input to continue, state the focused question for Home to relay.";
         return "Complete the task yourself in this chat using your tools. Session delegation is available only in your agent's home chat.";
       }),
     ],
@@ -132,7 +136,7 @@ export function createSessionExtension(
       name: "start_session",
       callers: MODEL_ONLY,
       description:
-        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Use it for substantial multi-step work; it returns at once. Give a self-contained brief: the session cannot see this chat.",
+        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Use it early for longer multi-step work so Home stays available; it returns at once. Give a self-contained brief: the session cannot see this chat.",
       parameters: obj({
         brief: str({ description: "What the session should do, with all the context it needs." }),
         title: opt(str({ description: "A short title. Default: the first line of the brief." })),
@@ -212,7 +216,13 @@ export function createSessionExtension(
         try {
           const caller = callerOf(input.conversationId);
           if (!caller) return undefined;
-          return sessionsText(store.childrenOf(caller.id), caller.origin === "home");
+          return sessionsText(
+            store.childrenOf(caller.id).map((child) => ({
+              ...child,
+              homeMessageId: store.workerAssignment(child.id)?.home_message_id ?? null,
+            })),
+            caller.origin === "home",
+          );
         } catch {
           return undefined;
         }
@@ -237,7 +247,7 @@ export function createHomeEventsExtension(treeId: string, store: AppStore, catal
       name: "dismiss_event",
       callers: MODEL_ONLY,
       description:
-        "Choose not to send the user a message for the current background event, because nothing in it is worth their attention (the one-line notice that a session finished stays). Only for a home-chat turn started by a session or trigger result. No notification or reply is published, even if you produce final text afterward. Does not dismiss direct user messages.",
+        "Choose not to send the user a message for the current background event, because nothing in it is worth their attention. Only for a home-chat turn started by a session or trigger result. No notification or reply is published, even if you produce final text afterward. Does not dismiss direct user messages.",
       parameters: obj({}),
       replay: "safe",
       execute: async (_args, api) => {
@@ -265,12 +275,18 @@ export function createHomeEventsExtension(treeId: string, store: AppStore, catal
  * The sessions a chat started, newest first: every unfinished one and the latest finished ones. A home chat always
  * shows the section (a placeholder before its first session) so the first one is a small patch, not a prompt re-send.
  */
-export function sessionsText(children: readonly ChildSession[], home: boolean): string | undefined {
+export function sessionsText(
+  children: readonly (ChildSession & { homeMessageId?: string | null })[],
+  home: boolean,
+): string | undefined {
   const { shown, hidden } = shownChildren(children);
   if (shown.length === 0) return home ? steadyText(undefined, "No sessions started yet.") : undefined;
   return [
     "Sessions you started, newest first (id, title, status):",
-    ...shown.map((c) => `- ${c.id} "${c.title}" ${statusWord(c.status)}`),
+    ...shown.map(
+      (c) =>
+        `- ${c.id} "${c.title}" ${statusWord(c.status)}${c.homeMessageId ? ` (started for Home message ${c.homeMessageId})` : ""}`,
+    ),
     ...(hidden > 0 ? [`(${hidden} older finished sessions not shown; use list_sessions.)`] : []),
   ].join("\n");
 }

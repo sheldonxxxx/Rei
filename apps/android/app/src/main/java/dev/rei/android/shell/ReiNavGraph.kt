@@ -37,6 +37,7 @@ import dev.rei.android.data.ReiApi
 import dev.rei.android.di.AppContainer
 import dev.rei.android.feature.agents.AgentSettingsScreen
 import dev.rei.android.feature.activity.ActivityScreen
+import dev.rei.android.MessageTarget
 import dev.rei.android.feature.chat.ChatScreen
 import dev.rei.android.feature.chat.ChatViewModel
 import dev.rei.android.feature.knowledge.KnowledgePageScreen
@@ -119,6 +120,10 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
     fun openAgentSettings(id: String) = nav.navigate(AgentSettingsRoute(id)) { launchSingleTop = true }
     fun openTrigger(id: String) = nav.navigate(SettingsTriggerDetailRoute(id)) { launchSingleTop = true }
     fun openLinkedChat(id: String) = nav.navigate(LinkedChatRoute(id)) { launchSingleTop = true }
+    fun openWorkerResult(id: String, result: String?) {
+        if (result != null) env.container.sessionRepository.setMessageTarget(MessageTarget(id, result))
+        openLinkedChat(id)
+    }
     NavHost(
         navController = nav,
         startDestination = ChatRoute,
@@ -142,7 +147,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 },
                 onOpenAgentSettings = ::openAgentSettings,
                 onOpenTrigger = ::openTrigger,
-                onOpenRun = { id -> if (id != env.state.sessionId) openLinkedChat(id) },
+                onOpenRun = { id, result -> if (id != env.state.sessionId) openWorkerResult(id, result) },
             )
         }
         composable<LinkedChatRoute> { entry ->
@@ -179,7 +184,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 onOpenBrowser = { nav.navigate(BrowserRoute(id)) { launchSingleTop = true } },
                 onOpenAgentSettings = ::openAgentSettings,
                 onOpenTrigger = ::openTrigger,
-                onOpenRun = { if (it != id) openLinkedChat(it) },
+                onOpenRun = { source, result -> if (source != id) openWorkerResult(source, result) },
                 onBack = { nav.popBackStack() },
             )
         }

@@ -295,6 +295,8 @@ export interface MessageSender {
 export interface SessionReport {
   files?: Attachment[];
   sessionId: SessionId;
+  /** The worker input or Continue this report answers. */
+  revisionId?: RunId;
   /** The spawned session's title when it reported. */
   title: string;
   outcome: "completed" | "failed" | "cancelled";
@@ -433,6 +435,8 @@ export interface Run {
   id: RunId;
   sessionId: SessionId;
   status: RunStatus;
+  /** The home assistant dismissed this background event, or a newer worker revision superseded it. */
+  dismissed?: boolean;
   error?: ErrorInfo;
   startedAt: number;
   endedAt: number | null;

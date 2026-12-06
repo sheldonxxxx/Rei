@@ -23,6 +23,10 @@ export function quietRunIds(runs: RunTrace[], outcomes: ApprovalOutcomes, messag
   const yours = new Set(messages.filter((m) => m.role === "user").map((m) => m.id));
   const quiet = new Set<string>();
   for (const t of runs) {
+    if (t.run.dismissed) {
+      quiet.add(t.run.id);
+      continue;
+    }
     if ((t.triggerMessageId !== null && yours.has(t.triggerMessageId)) || t.run.status !== "completed") continue;
     const tools = t.steps.filter((s) => s.type === "tool.call");
     const onlyMemory =

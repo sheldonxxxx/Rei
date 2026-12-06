@@ -3651,6 +3651,9 @@
               "cancelled"
             ]
           },
+          "dismissed": {
+            "type": "boolean"
+          },
           "error": {
             "$ref": "#/components/schemas/ErrorInfo"
           },
@@ -4115,6 +4118,9 @@
             }
           },
           "sessionId": {
+            "type": "string"
+          },
+          "revisionId": {
             "type": "string"
           },
           "title": {

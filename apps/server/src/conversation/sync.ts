@@ -184,12 +184,25 @@ export class SessionSync {
   /** Puts the runs into the registry; a run that just ended is settled. */
   #refresh(runIds: readonly string[]): void {
     const { store, treeId, sessionId } = this.#d;
+    // Checkpoint the latest accepted worker input before observing any completion in the same commit.
+    if (runIds.some((id) => this.ledger.byId[id]?.assignedBy)) {
+      const revision = this.ledger.order.findLast((id) => this.ledger.byId[id]?.assignedBy);
+      if (revision) store.recordWorkerRevision(sessionId, revision, this.ledger.byId[revision]?.homeMessageId);
+    }
     let statusChanged = false;
     for (const runId of runIds) {
       const record = this.ledger.byId[runId];
       if (!record) continue;
       const previous = store.runs.get(runId);
       const row = runFromRecords({ runId, treeId, sessionId, record, submission: this.#subs.get(runId) });
+      if (
+        !record.settled &&
+        isTerminal(row.status) &&
+        record.workerResult &&
+        (previous?.silent ||
+          ((!previous || !isTerminal(previous.status)) && !store.isCurrentWorkerResult(record.workerResult)))
+      )
+        row.silent = 1;
       if (previous && JSON.stringify(previous) === JSON.stringify(row)) continue;
       store.runs.put(row);
       // Rebuilding the registry for a reopened tree is not new chat activity. Settled runs already updated the
@@ -323,6 +336,7 @@ export class SessionSync {
           const r = l.byId[run.id];
           if (!r) return;
           r.settled = true;
+          if (run.silent) r.silent = true;
           r.outcome = run.status as "completed" | "failed" | "cancelled";
           r.endedAt = r.endedAt ?? this.#d.clock.now();
           if (run.error_code) r.failure = { code: run.error_code, message: run.error_message ?? "" };

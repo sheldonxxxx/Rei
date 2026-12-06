@@ -1962,6 +1962,9 @@
             "cancelled"
           ]
         },
+        "dismissed": {
+          "type": "boolean"
+        },
         "error": {
           "$ref": "#/$defs/ErrorInfo"
         },
@@ -2167,6 +2170,9 @@
           }
         },
         "sessionId": {
+          "type": "string"
+        },
+        "revisionId": {
           "type": "string"
         },
         "title": {

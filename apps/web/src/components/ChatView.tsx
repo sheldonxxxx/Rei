@@ -751,9 +751,17 @@ export function ChatView({
       ),
     [full, rows, quietRuns, underScripts],
   );
+  const workerReports = useMemo(() => {
+    const byRun = new Map<string, NonNullable<Message["report"]>>();
+    for (const m of state.messages) if (m.role === "report" && m.runId && m.report) byRun.set(m.runId, m.report);
+    return byRun;
+  }, [state.messages]);
   const floatingMessages = useMemo(
-    () => shownRows.flatMap((row) => (row.kind === "message" ? [row.message] : [])),
-    [shownRows],
+    () =>
+      shownRows.flatMap((row) =>
+        row.kind === "message" && (full || !home || row.message.role !== "report") ? [row.message] : [],
+      ),
+    [shownRows, full, home],
   );
   const groups = useMemo(
     () =>
@@ -1116,6 +1124,12 @@ export function ChatView({
                           <Fragment key={g.message.id}>
                             <MessageItem
                               message={g.message}
+                              hideWorkerCard={home && !full}
+                              workerResult={
+                                home && !full && g.message.role === "assistant" && g.message.runId
+                                  ? workerReports.get(g.message.runId)
+                                  : undefined
+                              }
                               onBranch={branch}
                               onEdit={edit}
                               onVersion={switchVersion}

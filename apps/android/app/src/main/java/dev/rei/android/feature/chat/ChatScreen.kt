@@ -148,7 +148,7 @@ fun ChatScreen(
     active: Boolean,
     onOpenBrowser: () -> Unit,
     onOpenTrigger: (String) -> Unit,
-    onOpenRun: (String) -> Unit,
+    onOpenRun: (String, String?) -> Unit,
     onOpenAgentSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
@@ -172,7 +172,7 @@ private fun Conversation(
     active: Boolean,
     onOpenBrowser: () -> Unit,
     onOpenTrigger: (String) -> Unit,
-    onOpenRun: (String) -> Unit,
+    onOpenRun: (String, String?) -> Unit,
     onOpenAgentSettings: (String) -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier,
@@ -205,8 +205,9 @@ private fun Conversation(
         return
     }
 
-    val items = remember(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails) {
-        buildTranscript(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails)
+    val isHome = (state.detail?.session ?: state.session)?.origin == "home"
+    val items = remember(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails, isHome) {
+        buildTranscript(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails, home = isHome)
     }
     val submittedSurfaces = remember(state.messages) {
         state.messages.filter { it.role == "user" }.mapNotNull { it.surfaceAction }.toSet()
@@ -407,7 +408,7 @@ private fun Conversation(
                                         onCopy = ::copy,
                                         onOpenBrowser = onOpenBrowser,
                                         onOpenTrigger = { follow.pause(); onOpenTrigger(it) },
-                                        onOpenRun = { follow.pause(); onOpenRun(it) },
+                                        onOpenRun = { source, result -> follow.pause(); onOpenRun(source, result) },
                                         onOpenPage = { chatOpener?.openPage(it) },
                                         onTraceToggle = follow::onTraceToggle,
                                     )
@@ -690,7 +691,7 @@ private fun TranscriptRow(
     onCopy: (String) -> Unit,
     onOpenBrowser: () -> Unit,
     onOpenTrigger: (String) -> Unit,
-    onOpenRun: (String) -> Unit,
+    onOpenRun: (String, String?) -> Unit,
     onOpenPage: (String) -> Unit,
     onTraceToggle: (Boolean) -> Unit,
 ) {
@@ -722,6 +723,12 @@ private fun TranscriptRow(
                 ),
                 showDetails = state.showDetails,
             )
+            val result = item.workerResult
+            if (message.status == "complete" && result?.sessionId != null) {
+                TextButton(onClick = { onOpenRun(result.sessionId, result.resultId) }) {
+                    Text(stringResource(if (result.resultId != null) R.string.chat_report_open_result else R.string.chat_report_open_session))
+                }
+            }
         }
         is TranscriptItem.Activity -> ToolActivityRow(
             run = item.run,
@@ -741,14 +748,15 @@ private fun TranscriptRow(
             startsReply = item.startsReply,
             api = api,
             onOpenTrigger = onOpenTrigger,
-            onOpenRun = onOpenRun,
+            onOpenRun = { onOpenRun(it, null) },
             highlighted = state.focus == item.id,
             active = active,
         )
         is TranscriptItem.Report -> WorkerReportCard(
             report = item.report,
             api = api,
-            onOpenSession = onOpenRun,
+            onOpenSession = { onOpenRun(it, item.report.resultId) },
+            assetsOnly = item.assetsOnly,
             onOpenFile = { opener?.openFile(it.fileId, it.versionId) },
             onDisclosureChanged = onTraceToggle,
             highlighted = state.focus == item.id,
