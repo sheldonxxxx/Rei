@@ -15,11 +15,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -27,11 +30,13 @@ import androidx.test.core.app.ApplicationProvider
 import dev.rei.android.data.Message
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.TakeoverInfo
+import dev.rei.android.feature.chat.HomeChatTopBar
 import dev.rei.android.shell.Destination
 import dev.rei.android.shell.DrawerMode
 import dev.rei.android.shell.LocalShell
 import dev.rei.android.shell.ReiTopBar
 import dev.rei.android.shell.ShellController
+import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.chat.AssistantBubble
 import dev.rei.android.ui.components.chat.Composer
 import dev.rei.android.ui.components.chat.ComposerState
@@ -40,6 +45,7 @@ import dev.rei.android.ui.components.chat.ReplyActions
 import dev.rei.android.ui.components.chat.TakeoverCard
 import dev.rei.android.ui.components.chat.UserBubble
 import dev.rei.android.ui.components.markdown.ReiMarkdown
+import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiTheme
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -76,6 +82,42 @@ class AccessibilityLayoutTest {
         }
         compose.onNode(isHeading() and androidx.compose.ui.test.hasText("Workspace Title")).assertExists()
         compose.onNode(isHeading() and androidx.compose.ui.test.hasText("Section One")).assertExists()
+    }
+
+    @Test
+    fun homeChatSettingsAndOptionsShareOneRowOnNarrowScreens() {
+        var settingsClicks = 0
+        val chatOptions = str(R.string.chat_options)
+        compose.setContent {
+            ReiTheme {
+                CompositionLocalProvider(
+                    LocalShell provides ShellController(Destination.Chat, DrawerMode.Modal, {}, {}, {}),
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale = 1f),
+                ) {
+                    Column(Modifier.width(320.dp)) {
+                        HomeChatTopBar(
+                            name = "Rei",
+                            avatar = null,
+                            working = false,
+                            scrolled = false,
+                            onBack = null,
+                            onOpenSettings = { settingsClicks++ },
+                            actions = { ReiIconButton(ReiIcons.MoreVertical, chatOptions, {}) },
+                        )
+                    }
+                }
+            }
+        }
+
+        compose.onNodeWithText("Rei").assertIsDisplayed()
+        val settings = compose.onNodeWithContentDescription(str(R.string.agents_settings))
+            .assertIsDisplayed()
+            .assertTouchWidthIsEqualTo(48.dp)
+            .assertTouchHeightIsEqualTo(48.dp)
+        val options = compose.onNodeWithContentDescription(chatOptions).assertIsDisplayed()
+        assertEquals(options.fetchSemanticsNode().boundsInRoot.center.y, settings.fetchSemanticsNode().boundsInRoot.center.y, 1f)
+        settings.performClick()
+        compose.runOnIdle { assertEquals(1, settingsClicks) }
     }
 
     @Test

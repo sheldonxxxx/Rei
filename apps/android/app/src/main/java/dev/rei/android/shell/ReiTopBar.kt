@@ -70,7 +70,7 @@ fun ReiTopBar(
                                         Modifier.semantics { heading() },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.titleLarge,
+                                        style = MaterialTheme.typography.titleMedium,
                                     )
                                 }
                             }
@@ -88,6 +88,7 @@ fun ReiTopBar(
                 },
                 navigationIcon = { ReiTopBarNavigation(onBack) },
                 actions = actions,
+                expandedHeight = 48.dp,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background,
