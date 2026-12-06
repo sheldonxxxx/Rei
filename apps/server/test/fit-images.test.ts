@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { type BrowserServer, el, SCREENSHOT_JPEG, startBrowserServer } from "./helpers/browser.ts";
+import { startExecServer } from "./helpers/exec.ts";
 import { FakeMcpGateway, tool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
-import { chat } from "./helpers/sessions.ts";
+import { chat, settled, stepPayloads, workspaceOf } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
 
 let server: TestServer | undefined;
@@ -91,6 +92,60 @@ async function connectorServer(media: { type: "image"; mimeType: string; data: s
   await server.host.plane.mcp.setProfile("con_shots", "read_only", c.providerIdentity!, c.mcpProfileRevision!, false);
   return server;
 }
+
+describe("photos in sandbox-enabled chats", () => {
+  it("includes a fitted attachment on the first model call and keeps the original available to read", async () => {
+    const s = await startExecServer({ socket: false });
+    server = s;
+    const id = await chat(s);
+    const original = greyPng(3072, 4080);
+    const form = new FormData();
+    form.append("file", new File([Buffer.from(original, "base64")], "photo.png", { type: "image/png" }));
+    const uploaded = await s.client.fetcher(`/api/sessions/${id}/attachments`, {
+      method: "POST",
+      headers: { cookie: `rei_session=${s.client.cookie}`, "x-rei": "1" },
+      body: form,
+    });
+    expect(uploaded.status).toBe(200);
+    const { attachment } = await uploaded.json();
+    const sent = await s.client.post(`/api/sessions/${id}/messages`, {
+      requestId: crypto.randomUUID(),
+      text: "What is in this photo?",
+      files: [{ fileId: attachment.fileId, versionId: attachment.versionId }],
+    });
+    expect(sent.status).toBe(200);
+    const detail = await settled(s, id);
+    const [firstCall] = stepPayloads(s, id);
+    const payload = JSON.parse(firstCall!) as { messages: { role: string; content: Block[] }[] };
+    const user = payload.messages.find((message) => message.role === "user")!;
+    const [preview] = images(user.content);
+    expect(text(user.content)).toContain("What is in this photo?");
+    expect(pngSize(preview!.data!)).toBe("1506x2000");
+
+    const path = join(".attachments", detail.runs[0]!.id, `${attachment.id}-photo.png`);
+    expect(readFileSync(join(s.root, workspaceOf(s, id), path)).toString("base64")).toBe(original);
+    await callTool(s, id, "read", { path });
+    const [image] = images(received(s, id));
+    expect(pngSize(image!.data!)).toBe("1506x2000");
+    expect(s.spy.execCalls).toEqual([]);
+  });
+
+  it("bounds the source bytes read by the sandbox image tool", async () => {
+    const s = await startExecServer({ socket: false });
+    server = s;
+    const id = await chat(s);
+    const workspace = join(s.root, workspaceOf(s, id));
+    mkdirSync(workspace, { recursive: true });
+    const large = join(workspace, "large.png");
+    writeFileSync(large, Buffer.from(greyPng(1, 1), "base64"));
+    truncateSync(large, 21 * 1024 * 1024);
+
+    await callTool(s, id, "read", { path: "large.png" });
+    const got = received(s, id);
+    expect(images(got)).toHaveLength(0);
+    expect(text(got)).toContain("too large to inspect");
+  });
+});
 
 describe("images a tool returns are fitted to the model's limits", () => {
   it("resizes an MCP image that is over the width the model takes, and says so", async () => {

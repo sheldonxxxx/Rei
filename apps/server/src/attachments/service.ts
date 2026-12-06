@@ -58,7 +58,7 @@ const INLINE_IMAGE_LIMITS = { maxWidth: 2000, maxHeight: 2000, maxBytes: Math.fl
 
 /** Maximum bytes of a text attachment inlined when Sandbox is disabled. */
 export const INLINE_TEXT_MAX_BYTES = 100 * 1024;
-/** Maximum bytes of an image attachment read for inline fitting when Sandbox is disabled. */
+/** Maximum bytes of an image attachment read into memory for inline fitting. */
 export const INLINE_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 /** How much of a file goes into the sandbox per write while it is copied there. */
 const SANDBOX_WRITE_CHUNK = 4 * 1024 * 1024;
@@ -439,6 +439,11 @@ export class AttachmentService {
     return this.#images;
   }
 
+  async #fitModelImage(row: AttachmentRow) {
+    const bytes = await this.bytes(row, INLINE_IMAGE_MAX_BYTES);
+    return fitImage(bytes, row.media_type, INLINE_IMAGE_LIMITS, await this.#imageProcessor());
+  }
+
   validate(sessionId: string, text: string, mentions: unknown): MessageContext {
     if (mentions !== undefined && (!Array.isArray(mentions) || mentions.length > 100))
       throw badRequest("bad_request", "Invalid mentions.");
@@ -564,8 +569,7 @@ export class AttachmentService {
               "This agent has Sandbox disabled and only supports text and image attachments.",
             );
           if (kind === "image") {
-            const bytes = await this.bytes(row, INLINE_IMAGE_MAX_BYTES);
-            const fitted = await fitImage(bytes, file.mediaType, INLINE_IMAGE_LIMITS, await this.#imageProcessor());
+            const fitted = await this.#fitModelImage(row);
             if (fitted.kind === "fitted") {
               imageBlocks.push(fitted.image);
               const notes = fitted.notes.length ? ` (${fitted.notes.join("; ")})` : "";
@@ -605,9 +609,26 @@ export class AttachmentService {
             const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100) || "file";
             const path = `${dir}/${file.id}-${safeName}`;
             if (!(await this.copyToWorkspace(row, env, path, BACKGROUND_CONTEXT))) throw new Error("write");
-            context.push(
-              `Attachment ${JSON.stringify(file.name)}${file.fileId ? ` (library file ${file.fileId}, version ${file.versionId}${file.location ? `, selected location ${JSON.stringify(file.location)}` : ""})` : ""} (${file.size} bytes, ${file.mediaType}) is available at ${JSON.stringify(path)}. Inspect it with sandbox tools; report unsupported formats explicitly.`,
-            );
+            const attachment = `Attachment ${JSON.stringify(file.name)}${file.fileId ? ` (library file ${file.fileId}, version ${file.versionId}${file.location ? `, selected location ${JSON.stringify(file.location)}` : ""})` : ""} (${file.size} bytes, ${file.mediaType}) is available at ${JSON.stringify(path)}.`;
+            if (inlineAttachmentKind(file) !== "image") {
+              context.push(`${attachment} Inspect it with sandbox tools; report unsupported formats explicitly.`);
+              continue;
+            }
+            if (row.size > INLINE_IMAGE_MAX_BYTES) {
+              context.push(`${attachment} It exceeds the 20 MiB limit for an inline image preview.`);
+              continue;
+            }
+            const fitted = await this.#fitModelImage(row).catch(() => undefined);
+            if (fitted?.kind === "fitted") {
+              imageBlocks.push(fitted.image);
+              const notes = fitted.notes.length ? ` ${fitted.notes.join(" ")}` : "";
+              context.push(
+                `${attachment} The image is included in this message; use the original file if needed.${notes}`,
+              );
+            } else {
+              const reason = fitted?.note ?? "The image preview could not be prepared.";
+              context.push(`${attachment} ${reason}`);
+            }
           }
         } catch {
           throw new HttpError(
