@@ -17,6 +17,25 @@ describe("MessageItem", () => {
     expect(screen.getByText("Queued")).toBeTruthy();
   });
 
+  it("shows each finished reply's timestamp, including older replies, and omits it while streaming", () => {
+    const earlier = Date.UTC(2026, 11, 4, 0, 20);
+    const later = Date.UTC(2026, 11, 4, 0, 25);
+    render(
+      <ul>
+        <MessageItem message={message({ id: "a:1", status: "complete", text: "First", finishedAt: earlier })} />
+        <MessageItem message={message({ id: "a:2", status: "aborted", text: "Second", finishedAt: later })} latest />
+        <MessageItem message={message({ id: "a:3", status: "streaming", text: "Third" })} />
+        <MessageItem
+          message={message({ id: "a:4", status: "complete", text: "Imported", finishedAt: Number.MAX_SAFE_INTEGER })}
+        />
+      </ul>,
+    );
+    expect(screen.getAllByText(/^Finished /).map((time) => time.getAttribute("datetime"))).toEqual([
+      new Date(earlier).toISOString(),
+      new Date(later).toISOString(),
+    ]);
+  });
+
   it("leaves short user messages fully visible without a toggle", () => {
     render(
       <ul>

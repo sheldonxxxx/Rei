@@ -117,6 +117,7 @@ interface Reply {
   entryId?: string;
   /** An imported reply's reasoning (`ImportedAnswerData`), shown in detail mode only. */
   thinking?: string[];
+  generationFinishedAt: number | undefined;
   createdAt: number;
 }
 
@@ -235,6 +236,11 @@ function replyItem(
     error = run?.error_code ? { code: run.error_code, message: run.error_message ?? "" } : undefined;
     entryId = undefined;
   } else return undefined; // queued: no reply yet
+  // A final answer keeps its generation's finish time when copied into a fork (where there is no local run).
+  // A steered-over reply ends its own generation before the shared run ends.
+  const finishesWithGeneration = !run || steeredOver || (entryId !== undefined && entryId === run.answer_entry_id);
+  const finishedAt =
+    (finishesWithGeneration ? reply.generationFinishedAt : undefined) ?? (steeredOver ? undefined : run?.ended_at);
   const eventRun = origin === "home" && (inputRole === "trigger" || inputRole === "report");
   const internal = run?.silent === 1 || (eventRun && status === "running");
   const item: ChatItem = {
@@ -249,6 +255,7 @@ function replyItem(
     ...(error ? { error } : {}),
     ...(itemStatus === "complete" && entryId !== undefined ? { forkable: true, entryId } : {}),
     ...(itemStatus === "complete" && reply.thinking ? { thinking: reply.thinking } : {}),
+    ...(itemStatus !== "streaming" && finishedAt != null ? { finishedAt } : {}),
     createdAt: reply.createdAt,
   };
   return { item, answer, lead: reply.lead };
@@ -392,9 +399,22 @@ export function buildView(input: ViewInputs): ViewModel {
         if (current === undefined || message?.role !== "assistant") break;
         let reply = replies.get(current);
         if (!reply) {
-          reply = { runId: current, text: "", lead: "", createdAt: timestampOf(entry) ?? 0 };
+          reply = {
+            runId: current,
+            text: "",
+            lead: "",
+            generationFinishedAt: undefined,
+            createdAt: timestampOf(entry) ?? 0,
+          };
           replies.set(current, reply);
         }
+        // Imported answers already carry the source's answer timestamp.
+        reply.generationFinishedAt =
+          message.durationMs !== undefined
+            ? message.timestamp + message.durationMs
+            : message.api === "import"
+              ? message.timestamp
+              : undefined;
         const text = textOf(message);
         switch (message.stopReason) {
           case "stop":
@@ -551,7 +571,7 @@ export function buildView(input: ViewInputs): ViewModel {
     // A queued input withdrawn by Cancel never ran: it has no reply.
     const withdrawn = item.status === "aborted" || wasWithdrawn(run);
     if (!reply && run && run.status !== "queued" && !withdrawn)
-      reply = { runId: key, text: "", lead: "", createdAt: run.started_at };
+      reply = { runId: key, text: "", lead: "", generationFinishedAt: undefined, createdAt: run.started_at };
     if (!reply) continue;
     const continuer = continuedBy.get(key);
     const shown = replyItem(

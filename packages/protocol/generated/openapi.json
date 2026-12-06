@@ -3040,6 +3040,9 @@
             },
             "description": "An imported reply's reasoning, for detail mode; never model context."
           },
+          "finishedAt": {
+            "type": "number"
+          },
           "createdAt": {
             "type": "number"
           }

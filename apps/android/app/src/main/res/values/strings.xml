@@ -271,6 +271,7 @@
     <string name="chat_msg_continue">Continue</string>
     <string name="chat_msg_loop_guard">Stopped: this reply hit its step or time limit.</string>
     <string name="chat_msg_stopped">Stopped</string>
+    <string name="chat_msg_finished_at">Finished %1$s, %2$s</string>
     <string name="chat_msg_thinking">%1$s is thinking…</string>
     <string name="chat_msg_edit_title">Edit message</string>
     <string name="chat_msg_edit_label">Edited message</string>

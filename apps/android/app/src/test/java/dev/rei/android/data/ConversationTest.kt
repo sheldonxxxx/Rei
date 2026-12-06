@@ -14,10 +14,12 @@ class ConversationTest {
             """{"epoch":"e","rev":0,"view":{"version":2,"session":$SessionJson,"items":[${item("one")},${item("two")}],"before":"older","runs":[],"live":{"runId":null}}}""",
         ))
         val update = state.apply("patch", json(
-            """{"epoch":"e","rev":1,"upsert":[${item("two", "updated")},${item("three")}],"remove":["one"],"order":["three","missing","two"],"before":null}""",
+            """{"epoch":"e","rev":1,"upsert":[${item("two", "updated", finishedAt = 10)},${item("three")}],"remove":["one"],"order":["three","missing","two"],"before":null}""",
         )) as SessionEvent.Updated
         assertEquals(listOf("three", "two"), update.detail.messages.map { it.id })
         assertEquals("updated", update.detail.messages.last().text)
+        assertEquals(10L, update.detail.messages.last().finishedAt)
+        assertNull(update.detail.messages.first().finishedAt)
         assertNull(update.detail.before)
         assertNull(state.apply("patch", json("""{"epoch":"another","rev":2}""")))
     }
@@ -79,8 +81,8 @@ class ConversationTest {
 
     private fun json(value: String) = Json.parseToJsonElement(value).jsonObject
 
-    private fun item(id: String, text: String = id) =
-        """{"id":"$id","role":"assistant","text":"$text","status":"complete","createdAt":5}"""
+    private fun item(id: String, text: String = id, finishedAt: Long? = null) =
+        """{"id":"$id","role":"assistant","text":"$text","status":"complete","createdAt":5,"finishedAt":$finishedAt}"""
 
     private fun triggerItem(id: String, kind: String, text: String, source: String? = null): String {
         val sourceJson = source?.let { "\"$it\"" } ?: "null"
