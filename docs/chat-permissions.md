@@ -26,7 +26,9 @@ A public research card offers **Just this once**, **This destination for this ch
 
 For browser typing, Rei uses the chat's private-data flag. Knowledge and Library reads and connectors that hold private data can set this flag. It describes what the chat has seen. In Strict, a typing card offers **Just this once** or **This site for this chat** for the origin that owns the target field, including an embedded frame. Rei verifies the destination before typing. In Standard, direct typing and batches of typing and read-only steps run automatically. A batch that combines private typing with actions such as clicking or selecting uses the mixed batch approval rules. Browsers can submit or publish through generic page interactions, so the table's send and irreversible rows apply to built-in effects Rei can identify.
 
-Connector calls use **Always Ask**, **Read-only**, **Read and write** (reads and reversible writes run automatically; sends, deletes and tools marked destructive still ask), or the connector's explicitly confirmed **YOLO** setting. Sandbox commands use the agent's [network setting](sandbox-network.md).
+Connector calls start with the connector's **Always Ask**, **Read-only**, **Read and write**, or explicitly confirmed **YOLO** profile. When a connector tool asks, choose **Allow once** or **Allow for this chat**. The chat grant covers that tool on that connector, including later calls with different arguments. This includes sends, deletes and tools marked destructive. It also works for calls from scripts and applies to individual tools in grouped read requests. You can revoke the grant in **Settings → Permissions**. A change to the tool definition or connector authorization requires a fresh approval if the connector profile still asks. Workers and trigger runs use their own chat grants.
+
+Sandbox commands use the agent's [network setting](sandbox-network.md).
 
 ## Workers and triggers
 

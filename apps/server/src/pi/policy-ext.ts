@@ -59,10 +59,10 @@ export interface ToolPolicy {
    */
   inspect?(args: unknown, session: SessionRow, context: Context, phase?: "execute"): Promise<unknown>;
   /** Opt in to durable inspect/execute binding (MCP). Missing facts fail closed. */
-  binding?: (facts: any) => string | undefined;
-  inspectionError?: (facts: any) => string | undefined;
-  /** MCP profile decision, independent of chat profiles, standing grants and trigger allowances. */
-  mcpPolicy?: (facts: any) => { automatic: boolean; authority: string };
+  binding?(facts: unknown): string | undefined;
+  inspectionError?(facts: unknown): string | undefined;
+  /** MCP profile decision, independent of chat profiles and trigger allowances. */
+  mcpPolicy?(facts: unknown): { automatic: boolean; authority: string };
   /** Fail closed even though the declared class is internal: the tool acts outside depending on the call (browser_type). */
   failClosed?: boolean;
   /** Who or where the call goes to, when it has a target. */
@@ -262,7 +262,7 @@ export function evaluateTool(
   tool: ToolPolicy,
   args: JsonObject,
   facts?: unknown,
-  grantValid: (grant: Grant) => boolean = () => true,
+  grantValid?: (grant: Grant) => boolean,
 ): ToolEvaluation {
   let destination: string | null = null;
   try {
@@ -279,15 +279,25 @@ export function evaluateTool(
   }
   const browserInput = actionClass === "send" && tool.browserInput?.(args) === true;
   const operation = browserInput ? "type" : tool.operation;
+  const key = { connector: tool.connector, operation, destination, sessionId: session.id, agentId: session.agent_id };
   if (tool.mcpPolicy) {
     const policy = tool.mcpPolicy(facts);
+    const canGrant = destination !== null && actionClass !== "credentials";
+    const found = canGrant && grantValid ? approvals.findGrant({ ...key, sessionOnly: true }) : undefined;
+    const grant = found && grantValid?.(found) ? found : undefined;
     const decision: Decision =
       actionClass === "credentials"
         ? decide({ actionClass, profile: "strict", grantMatches: false, taint })
         : policy.automatic
           ? { kind: "allow", via: "profile" }
-          : { kind: "ask", lengths: ["once"], reason: "this connector's MCP profile requires approval of this call" };
-    return { actionClass, destination, operation, taint, grant: undefined, decision };
+          : grant
+            ? { kind: "allow", via: "grant" }
+            : {
+                kind: "ask",
+                lengths: canGrant ? ["once", "session"] : ["once"],
+                reason: "this connector's MCP profile requires approval of this call",
+              };
+    return { actionClass, destination, operation, taint, grant, decision };
   }
   const profile = canonicalProfile(session.profile);
   if (tool.approvalOnce) {
@@ -316,12 +326,6 @@ export function evaluateTool(
           : { kind: "ask", lengths: ["once"], reason: "this changes an installed plugin" },
     };
   }
-  const key = {
-    connector: tool.connector,
-    operation,
-    destination,
-    sessionId: session.id,
-  };
   const web = tool.webResearch?.(args) === true;
   const scope = web
     ? "web"
@@ -332,9 +336,10 @@ export function evaluateTool(
         : tool.triggerConfiguration
           ? "trigger_configuration"
           : undefined;
-  const found = approvals.findGrant({ ...key, agentId: session.agent_id });
+  const found = approvals.findGrant(key);
   const grant =
-    (found && grantValid(found) ? found : undefined) ?? (web ? approvals.findWebGrant(session.id) : undefined);
+    (found && (grantValid?.(found) ?? true) ? found : undefined) ??
+    (web ? approvals.findWebGrant(session.id) : undefined);
   const normal = decide({
     actionClass,
     profile,
@@ -429,20 +434,22 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
     args: JsonObject,
     facts: unknown,
   ): Promise<{ grantValid: (grant: Grant) => boolean }> => {
-    if (tool.mcpPolicy || tool.approvalOnce) return { grantValid: () => false };
-    if (binding === undefined) return { grantValid: () => true };
-    const valid = new Set<string>();
-    const candidate = evaluateTool(approvals, session, tool, args, facts);
-    for (const grant of candidate.grant ? [candidate.grant] : []) {
-      const row = approvals.row(grant.approvalId);
-      if (!row || row.status !== "approved") continue;
+    if (tool.approvalOnce) return { grantValid: () => false };
+    if (binding === undefined) return { grantValid: () => !tool.mcpPolicy };
+    const candidate = evaluateTool(approvals, session, tool, args, facts, () => true).grant;
+    const row = candidate ? approvals.row(candidate.approvalId) : undefined;
+    let valid = false;
+    if (row?.status === "approved") {
       try {
-        if (row.args_hash === (await approvalHash(JSON.parse(row.args_json), binding))) valid.add(grant.id);
+        if (tool.mcpPolicy && (row.grant_length !== "session" || !JSON.parse(row.lengths).includes("session")))
+          return { grantValid: () => false };
+        const taint = tool.mcpPolicy ? (JSON.parse(row.taint) as TaintLabel[]) : undefined;
+        valid = row.args_hash === (await approvalHash(JSON.parse(row.args_json), binding, taint));
       } catch {
-        /* malformed persisted approvals never authorize */
+        // Malformed persisted approvals never authorize.
       }
     }
-    return { grantValid: (grant) => valid.has(grant.id) };
+    return { grantValid: (grant) => valid && grant.id === candidate?.id };
   };
 
   const planRead = async (
@@ -458,7 +465,15 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
       const facts = await tool.inspect?.(args, session, BACKGROUND_CONTEXT);
       const binding = tool.binding?.(facts);
       if (!binding) return;
-      const { actionClass, destination, decision, taint } = evaluateTool(approvals, session, tool, args, facts);
+      const { grantValid } = await authorizationFor(binding, session, tool, args, facts);
+      const { actionClass, destination, decision, taint } = evaluateTool(
+        approvals,
+        session,
+        tool,
+        args,
+        facts,
+        grantValid,
+      );
       if (actionClass !== "read_external" || decision.kind !== "ask") return;
       const argsHash = await approvalHash(args, binding, taint);
       const preview = tool.preview?.(args, facts, session);
@@ -477,7 +492,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         summary: clip(tool.summary(args, facts, session), 300),
         argsPreview: argsPreview(tool.argsView ? safeView(tool, args, facts) : args),
         taint,
-        lengths: ["once"],
+        lengths: decision.lengths,
         ttlMs: deps.approvalTtlMs,
         ...(preview ? { preview } : {}),
       };
@@ -866,13 +881,20 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               )
                 hashTaint = recorded;
             }
-            const hash = await approvalHash(args, binding, hashTaint);
+            const hash = await approvalHash(args, binding, tool.mcpPolicy ? taint : undefined);
+            const approvalArgsHash =
+              hashTaint === taint || !tool.mcpPolicy ? hash : await approvalHash(args, binding, hashTaint);
             if (
               resumeId &&
               (approved?.status !== "approved" ||
                 approved.tool !== call.name ||
-                approved.args_hash !== hash ||
-                ((tool.mcpPolicy || tool.approvalOnce) && approved.grant_length !== "once") ||
+                approved.args_hash !== approvalArgsHash ||
+                (tool.approvalOnce && approved.grant_length !== "once") ||
+                (tool.mcpPolicy &&
+                  approved.grant_length !== "once" &&
+                  (approved.grant_length !== "session" ||
+                    evaluated.decision.kind !== "allow" ||
+                    evaluated.decision.via !== "grant")) ||
                 (checkpointed && (approved.action_class !== actionClass || approved.destination !== destination)))
             ) {
               if (checkpointed) approvals.executionFinished(checkpointed.id, "needs_approval");
@@ -917,7 +939,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
                   origin: current.origin,
                   triggerId: current.trigger_id,
                   binding,
-                  hash,
+                  hash: via.startsWith("once:") ? approvalArgsHash : hash,
                   args: canonicalJson(args),
                   via,
                   taintBefore: taint,
@@ -945,17 +967,33 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             }
             // Consume the exact resumed one-call token; a different approval cannot substitute for it.
             if (approved?.grant_length === "once") {
-              const resumed = approvals.consumeOnce(session.id, call.name, hash, String(api.taskId), true, approved.id);
+              const resumed = approvals.consumeOnce(
+                session.id,
+                call.name,
+                approvalArgsHash,
+                String(api.taskId),
+                true,
+                approved.id,
+              );
               if (!resumed) {
                 if (checkpointed) approvals.executionFinished(checkpointed.id, "needs_approval");
                 return blocked(STALE, "deny", actionClass, summaryLine, checkpointed?.id);
               }
               return letThrough(`once:${resumed.id}`);
             }
-            if (decision.kind === "allow")
+            if (decision.kind === "allow") {
+              // A retry's first task still belongs to its exact request. Later tasks use normal policy.
+              if (
+                tool.mcpPolicy &&
+                retryId &&
+                approved?.grant_length === "session" &&
+                !approvals.consumeOnce(session.id, call.name, approvalArgsHash, String(api.taskId), false, retryId)
+              )
+                return blocked(STALE, "deny", actionClass, summaryLine);
               return letThrough(
                 allowed ? `trigger:${triggerId}` : decision.via === "grant" ? `grant:${grant?.id ?? ""}` : "profile",
               );
+            }
             if (checkpointed) {
               approvals.executionFinished(checkpointed.id, "needs_approval");
               return blocked(STALE, "deny", actionClass, summaryLine, checkpointed.id);

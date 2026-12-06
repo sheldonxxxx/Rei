@@ -582,7 +582,19 @@ describe("approval card: set up", () => {
 });
 
 describe("approval card: a connector tool", () => {
-  it("shows the MCP profile and permits only this exact call", async () => {
+  it("offers session approval for an eligible connector delete while defaulting to once", async () => {
+    const a = approval({ connector: "mcp", actionClass: "irreversible", lengths: ["once", "session"] });
+    const onDecide = vi.fn().mockResolvedValue({ ...a, status: "approved", grantLength: "session", decidedAt: 9 });
+    card(a, onDecide);
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "This tool for this chat" }));
+    expect(screen.getByText(/with different arguments/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow for this chat" }));
+    await waitFor(() => expect(onDecide).toHaveBeenCalledWith("ap1", { decision: "approve", length: "session" }));
+    expect(await screen.findByText("Approved for this chat")).toBeTruthy();
+  });
+
+  it("shows the MCP profile and permits only this exact call on a legacy card", async () => {
     const a = approval({
       connector: "mcp",
       operation: "call",

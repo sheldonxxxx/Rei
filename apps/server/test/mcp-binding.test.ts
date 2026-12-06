@@ -224,6 +224,25 @@ it.each(["revoke", "expire"])("ignores legacy standing grants and their one-time
   await f.blocked();
 });
 
+it("checks the session grant again immediately before dispatch", async () => {
+  const f = await setup({});
+  await f.before();
+  const request = f.approvals.pendingForSession(f.id)[0]!;
+  const { grant } = f.approvals.approve(request.id, { length: "session" }, 60_000);
+  expect(await f.before()).toBeUndefined();
+  const checked = await f.catalog.revalidate(
+    f.session.tree_id,
+    "fixture__act",
+    f.args,
+    f.memos.get(POLICY_MEMO),
+    f.api.taskId,
+    String(f.api.conversationId),
+  );
+  f.approvals.revoke(grant!.id);
+  expect(() => checked.assert()).toThrow(/Refused:/);
+  await f.blocked();
+});
+
 it("preserves one-time approval consumption on replay, but rejects expiry and a second task", async () => {
   const f = await setup();
   await f.before();
@@ -365,7 +384,10 @@ it("never lets a trigger allow entry bypass missing provider consent, including 
     f.id,
   );
   expect((await f.before())?.block).toContain("Blocked:");
-  expect(f.approvals.pendingForSession(f.id)[0]).toMatchObject({ actionClass: "read_external", lengths: ["once"] });
+  expect(f.approvals.pendingForSession(f.id)[0]).toMatchObject({
+    actionClass: "read_external",
+    lengths: ["once", "session"],
+  });
   await f.blocked();
 });
 

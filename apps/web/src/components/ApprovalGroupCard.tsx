@@ -11,7 +11,8 @@ import { ACTIONS, DONE, HEAD, NEEDS_YOU } from "./approvalStyles.ts";
 import { Icon } from "./Icon.tsx";
 
 export type DecideGroupFn = (id: string, request: DecideApprovalGroupRequest) => Promise<Approval[]>;
-type Decision = DecideApprovalGroupRequest["decisions"][number]["decision"];
+type Decision = DecideApprovalGroupRequest["decisions"][number];
+type Choice = Decision["decision"] | "session";
 
 const labels = {
   pending: "Awaiting decision",
@@ -36,7 +37,7 @@ export function ApprovalGroupCard({
   messageId?: string | undefined;
   onDecide: DecideGroupFn;
 }) {
-  const [choices, setChoices] = useState<Record<string, Decision | undefined>>({});
+  const [choices, setChoices] = useState<Record<string, Choice | undefined>>({});
   const [local, setLocal] = useState<Approval[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,9 +53,10 @@ export function ApprovalGroupCard({
   const owner = shown[0];
 
   const submit = async (allowAll: boolean) => {
-    const decisions = pending.flatMap((a) => {
-      const decision = allowAll ? "approve" : choices[a.id];
-      return decision ? [{ id: a.id, decision }] : [];
+    const decisions = pending.flatMap<Decision>((a) => {
+      const choice = allowAll ? "approve" : choices[a.id];
+      if (choice === "session") return [{ id: a.id, decision: "approve", length: "session" }];
+      return choice ? [{ id: a.id, decision: choice }] : [];
     });
     if (busy || !decisions.length || decisions.length !== pending.length) return;
     setBusy(true);
@@ -119,12 +121,16 @@ export function ApprovalGroupCard({
                           const value = e.currentTarget.value;
                           setChoices((old) => ({
                             ...old,
-                            [approval.id]: value === "approve" || value === "deny" ? value : undefined,
+                            [approval.id]:
+                              value === "approve" || value === "deny" || value === "session" ? value : undefined,
                           }));
                         }}
                       >
                         <NativeSelectOption value="">Choose…</NativeSelectOption>
                         <NativeSelectOption value="approve">Allow once</NativeSelectOption>
+                        {approval.lengths.includes("session") && (
+                          <NativeSelectOption value="session">Allow this tool for this chat</NativeSelectOption>
+                        )}
                         <NativeSelectOption value="deny">Deny</NativeSelectOption>
                       </NativeSelect>
                     ) : (
@@ -136,7 +142,7 @@ export function ApprovalGroupCard({
                         }
                         role="status"
                       >
-                        {labels[approval.status]}
+                        {approval.grantLength === "session" ? "Approved for this chat" : labels[approval.status]}
                         {approval.execution && ` · ${executionLabels[approval.execution]}`}
                       </span>
                     )}
@@ -161,7 +167,13 @@ export function ApprovalGroupCard({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={busy || pending.some((request) => choices[request.id] === "deny")}
+                disabled={
+                  busy ||
+                  pending.some((request) => {
+                    const choice = choices[request.id];
+                    return choice === "deny" || choice === "session";
+                  })
+                }
                 onClick={() => void submit(true)}
               >
                 Allow all once

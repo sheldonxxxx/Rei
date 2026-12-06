@@ -788,6 +788,7 @@ describe("ChatView: permissions and approvals", () => {
       number: 1,
       groupId: "group",
       connector: "mcp",
+      lengths: ["once", "session"],
       tool: "search_pages",
       argsPreview: JSON.stringify({ arguments: { query: "first query" } }),
       preview: {
@@ -808,7 +809,7 @@ describe("ChatView: permissions and approvals", () => {
     const requests = [first, second];
     const decideApprovalGroup = vi.fn().mockResolvedValue({
       approvals: [
-        { ...first, status: "approved", execution: "ran" },
+        { ...first, status: "approved", grantLength: "session", execution: "ran" },
         { ...second, status: "denied" },
       ],
     });
@@ -821,18 +822,18 @@ describe("ChatView: permissions and approvals", () => {
     const card = within(screen.getByRole("article", { name: "Review 2 connector reads" }));
     const apply = card.getByRole("button", { name: "Apply decisions" });
     expect((apply as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(card.getByRole("combobox", { name: /first query/ }), { target: { value: "approve" } });
+    fireEvent.change(card.getByRole("combobox", { name: /first query/ }), { target: { value: "session" } });
     fireEvent.change(card.getByRole("combobox", { name: /second query/ }), { target: { value: "deny" } });
     fireEvent.click(apply);
     await waitFor(() =>
       expect(decideApprovalGroup).toHaveBeenCalledExactlyOnceWith("group", {
         decisions: [
-          { id: "ap1", decision: "approve" },
+          { id: "ap1", decision: "approve", length: "session" },
           { id: "ap2", decision: "deny" },
         ],
       }),
     );
-    expect(await card.findByText("Approved · Ran")).toBeTruthy();
+    expect(await card.findByText("Approved for this chat · Ran")).toBeTruthy();
     expect(card.getByText("Denied")).toBeTruthy();
   });
 

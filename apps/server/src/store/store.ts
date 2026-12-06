@@ -2362,6 +2362,7 @@ export class AppStore {
         // An imported chat that is deleted can be imported again.
         this.db.run("DELETE FROM session_imports WHERE session_id = ?", id);
         this.db.run("DELETE FROM outbox WHERE session_id = ?", id);
+        this.db.run("DELETE FROM grants WHERE session_id = ?", id);
         this.db.run("DELETE FROM approvals WHERE session_id = ?", id);
         this.db.run("DELETE FROM web_documents WHERE session_id = ?", id);
         this.db.run("DELETE FROM web_calls WHERE session_id = ?", id);

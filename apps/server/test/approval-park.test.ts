@@ -131,13 +131,43 @@ describe("a parked approval gate", () => {
     expect(notices(s, id)).toHaveLength(1);
 
     const response = await s.client.post(`/api/approval-groups/${encodeURIComponent(group)}/decide`, {
-      decisions: requests.map((r) => ({ id: r.id, decision: "approve" })),
+      decisions: requests.map((r) =>
+        r.tool === "calendar__list_events"
+          ? { id: r.id, decision: "approve", length: "session" }
+          : { id: r.id, decision: "approve" },
+      ),
     });
     expect(response.status).toBe(200);
     const done = await settled(s, id);
     expect(done.runs.map((run) => run.status)).toEqual(["completed"]);
     expect(gw.calls.map(({ tool }) => tool)).toEqual(["search_notes", "list_events"]);
+    expect((await s.client.get("/api/grants")).body.grants).toMatchObject([
+      { destination: "con_cal.list_events", length: "session", sessionId: id },
+    ]);
     expect(rowsOf(s, id)).toHaveLength(2);
+  });
+
+  it("keeps one revocable tool grant when a group approves it twice and skips the denied call", async () => {
+    const gw = world();
+    const s = await start(gw);
+    const id = await chat(s);
+    const prompt = ["allowed-1", "allowed-2", "denied"].map((q) => directive("notes__search_notes", { q }));
+    await say(s, id, ["[tool round]", ...prompt].join(" "));
+    const requests = await waitPending(s, id, 3);
+    const decisions = requests.map((r) =>
+      r.argsPreview.includes("denied")
+        ? { id: r.id, decision: "deny" }
+        : { id: r.id, decision: "approve", length: "session" },
+    );
+    const response = await s.client.post(`/api/approval-groups/${encodeURIComponent(requests[0]!.groupId!)}/decide`, {
+      decisions,
+    });
+    expect(response.status).toBe(200);
+    await settled(s, id);
+    expect(gw.calls.map(({ args }) => args)).toEqual([{ q: "allowed-1" }, { q: "allowed-2" }]);
+    expect((await s.client.get("/api/grants")).body.grants).toMatchObject([
+      { destination: "con_notes.search_notes", length: "session", sessionId: id },
+    ]);
   });
 
   it("keeps parking across a restart, then runs the call once after approval", async () => {

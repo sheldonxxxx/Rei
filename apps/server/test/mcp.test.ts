@@ -220,7 +220,7 @@ describe("calling a connector tool", () => {
     await askMcp(s, id, "notes__search_notes", {});
     expect((await waitPending(s, id))[0]).toMatchObject({
       actionClass: "read_external",
-      lengths: ["once"],
+      lengths: ["once", "session"],
       preview: {
         kind: "mcp-provider",
         connectorId: "con_notes",
@@ -244,7 +244,7 @@ describe("calling a connector tool", () => {
     const tools = await s.client.get("/api/connectors/con_notes/tools");
     expect(tools.body.tools[0]).toMatchObject({ override: "read_external", effectiveClass: "irreversible" });
     await askMcp(s, id, "notes__danger", {});
-    expect((await waitPending(s, id))[0]).toMatchObject({ actionClass: "irreversible", lengths: ["once"] });
+    expect((await waitPending(s, id))[0]).toMatchObject({ actionClass: "irreversible", lengths: ["once", "session"] });
     expect(gw.calls).toEqual([]);
   });
 
@@ -364,33 +364,55 @@ describe("calling a connector tool", () => {
     await askMcp(s, id, "notes__search_notes", {});
     const [a] = await waitPending(s, id, 1);
     expect(a!.actionClass).toBe("send");
-    // Tainted (the first call read private data), so a send asks every time and only "once" is offered.
-    expect(a!.lengths).toEqual(["once"]);
+    expect(a!.lengths).toEqual(["once", "session"]);
   });
 
-  it("asks for an irreversible call even in YOLO, once only, and never makes a standing grant", async () => {
+  it("asks for an irreversible call under a chat's YOLO profile and preserves one-time approval", async () => {
     const gw = world();
     const s = await start(gw);
     const id = await chat(s);
     await setProfile(s, id, "yolo");
     await askMcp(s, id, "notes__delete_note", { id: "1" });
     const [a] = await waitPending(s, id, 1);
-    expect(a).toMatchObject({ actionClass: "irreversible", lengths: ["once"] });
+    expect(a).toMatchObject({ actionClass: "irreversible", lengths: ["once", "session"] });
     await approve(s, id, { length: "once" });
     expect(gw.calls).toHaveLength(1);
     expect(await grants(s)).toEqual([]);
   });
 
-  it("offers only once; a legacy session grant cannot bypass the connector profile", async () => {
+  it("honors a delete grant in its chat and asks for other tools and chats or after revocation", async () => {
+    const gw = world();
+    const s = await start(gw);
+    const id = await chat(s);
+    const tool = "notes__delete_note";
+    const first = await askMcp(s, id, tool, { id: "first" });
+    expect(first.lengths).toEqual(["once", "session"]);
+    expect(await approve(s, id, { length: "session" })).toMatchObject({ id: first.id, grantLength: "session" });
+
+    const [grant] = await grants(s);
+    expect(grant).toMatchObject({ destination: "con_notes.delete_note", length: "session", sessionId: id });
+    const second = await callTool(s, id, tool, { id: "second" });
+    expect(second.last?.isError).toBe(false);
+    expect(gw.calls.map(({ args }) => args)).toEqual([{ id: "first" }, { id: "second" }]);
+
+    const otherTool = await askMcp(s, id, "notes__add_note");
+    expect((await decide(s, otherTool.id, { decision: "deny" })).status).toBe(200);
+    const otherChat = await chat(s);
+    await askMcp(s, otherChat, tool, { id: "third" });
+    expect((await s.client.call("DELETE", `/api/grants/${grant!.id}`)).status).toBe(200);
+    await askMcp(s, id, tool, { id: "fourth" });
+    expect(gw.calls).toHaveLength(2);
+  });
+
+  it("rejects a previously offered one-time request's upgrade and ignores its legacy session grant", async () => {
     const gw = world();
     const s = await start(gw);
     const id = await chat(s);
     await askMcp(s, id, "notes__add_note", {});
     const request = (await waitPending(s, id))[0]!;
-    expect(
-      (await s.client.post(`/api/approvals/${request.id}/decide`, { decision: "approve", length: "session" })).status,
-    ).toBe(400);
     const db = s.host.plane.store.db;
+    db.run("UPDATE approvals SET lengths = ? WHERE id = ?", '["once"]', request.id);
+    expect((await decide(s, request.id, { decision: "approve", length: "session" })).status).toBe(400);
     db.run(
       "INSERT INTO grants (id, connector, operation, destination, length, session_id, approval_id, created_at) VALUES ('legacy', 'mcp', 'call', 'con_notes.add_note', 'session', ?, ?, ?)",
       id,
@@ -405,17 +427,17 @@ describe("calling a connector tool", () => {
     expect(await grants(s)).toEqual([]);
   });
 
-  it("does not reuse a write approval as a familiar send destination after classification changes", async () => {
+  it("requires fresh approval when a granted tool changes classification", async () => {
     const gw = world();
     const s = await start(gw);
     const id = await chat(s);
     await askMcp(s, id, "notes__add_note", {});
-    await approve(s, id, { length: "once" });
+    await approve(s, id, { length: "session" });
     expect(gw.calls).toHaveLength(1);
     await s.host.plane.mcp.setOverride("con_notes", "add_note", "send");
     await setProfile(s, id, "relaxed");
     await askMcp(s, id, "notes__add_note", {});
-    expect((await waitPending(s, id))[0]).toMatchObject({ actionClass: "send", lengths: ["once"] });
+    expect((await waitPending(s, id))[0]).toMatchObject({ actionClass: "send", lengths: ["once", "session"] });
     expect(gw.calls).toHaveLength(1);
   });
 
@@ -600,7 +622,7 @@ describe("MCP permission profiles", () => {
             const pending = await askMcp(s, id, `notes__${name}`, { q: "fixture" });
             expect(pending).toMatchObject({
               actionClass,
-              lengths: ["once"],
+              lengths: ["once", "session"],
               preview: { kind: "mcp-provider", url: "https://notes.example/mcp", tool: name, mcpProfile: profile },
             });
             expect(

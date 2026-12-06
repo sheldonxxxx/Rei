@@ -384,14 +384,15 @@ export class ApprovalStore {
     return this.app.tx(() => {
       const rows = this.group(id);
       if (!rows.length) throw notFound("That approval group does not exist.");
-      const decisions = new Map(request.decisions.map(({ id, decision }) => [id, decision]));
-      const matches = (row: ApprovalRow, decision: "approve" | "deny") =>
-        row.status === (decision === "approve" ? "approved" : "denied");
+      const decisions = new Map(request.decisions.map((choice) => [choice.id, choice]));
+      const matches = (row: ApprovalRow, choice: DecideApprovalGroupRequest["decisions"][number]) =>
+        choice.decision === "approve"
+          ? row.status === "approved" && row.grant_length === (choice.length ?? "once")
+          : row.status === "denied";
       if (
         decisions.size !== request.decisions.length ||
         request.decisions.some(
-          ({ id, decision }) =>
-            !rows.some((row) => row.id === id && (row.status === "pending" || matches(row, decision))),
+          (choice) => !rows.some((row) => row.id === choice.id && (row.status === "pending" || matches(row, choice))),
         ) ||
         rows.some((row) => row.status === "pending" && !decisions.has(row.id))
       )
@@ -400,16 +401,12 @@ export class ApprovalStore {
           "approval_group_changed",
           "These requests changed. Review the current requests and try again.",
         );
-      const now = this.#now;
       return rows.map((row) => {
         if (row.status !== "pending") return toApproval(row);
-        const approved = decisions.get(row.id) === "approve";
-        return this.#transition(
-          this.#decidable(row.id),
-          approved ? "approved" : "denied",
-          approved ? { grantLength: "once", onceExpiresAt: now + oneTimeTtlMs } : {},
-          now,
-        );
+        const choice = decisions.get(row.id)!;
+        return choice.decision === "approve"
+          ? this.approve(row.id, { length: choice.length ?? "once" }, oneTimeTtlMs).approval
+          : this.deny(row.id);
       });
     });
   }
@@ -539,6 +536,17 @@ export class ApprovalStore {
           ...(row.destination !== null ? { destination: row.destination } : {}),
         });
       } else if (length !== "once") {
+        // Several pending calls in one round can grant the same connector tool.
+        if (row.connector === "mcp" && length === "session") {
+          this.#db.run(
+            "UPDATE grants SET revoked_at = ? WHERE connector = ? AND operation = ? AND destination IS ? AND length = 'session' AND session_id = ? AND revoked_at IS NULL",
+            now,
+            row.connector,
+            row.operation,
+            row.destination,
+            row.session_id,
+          );
+        }
         const gid = newId("gnt", now);
         this.#db.run(
           "INSERT INTO grants (id, connector, operation, destination, length, session_id, agent_id, expires_at, approval_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -682,16 +690,19 @@ export class ApprovalStore {
     destination: string | null;
     sessionId: string;
     agentId: string;
+    sessionOnly?: boolean;
   }): Grant | undefined {
     const now = this.#now;
     const r = this.#db.get<GrantRow>(
       `SELECT * FROM grants WHERE connector = ? AND operation = ? AND destination IS ? AND revoked_at IS NULL AND (
-         (length = 'session' AND session_id = ?) OR (length = 'agent' AND agent_id = ?) OR (length = 'hours' AND expires_at > ?) OR length = 'always')
-       ORDER BY created_at DESC LIMIT 1`,
+         (length = 'session' AND session_id = ?) OR
+         (? = 0 AND ((length = 'agent' AND agent_id = ?) OR (length = 'hours' AND expires_at > ?) OR length = 'always')))
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
       input.connector,
       input.operation,
       input.destination,
       input.sessionId,
+      Number(input.sessionOnly ?? false),
       input.agentId,
       now,
     );

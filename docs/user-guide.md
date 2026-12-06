@@ -56,7 +56,7 @@ Choose **Strict**, **Standard**, or **YOLO** in the composer. Standard handles K
 
 Rei shows an approval request when a tool action needs your decision. Read the proposed action, destination, and permission duration before approving it. Reject it if the request does not match the work you intended.
 
-When an agent requests several connector reads in one step, Rei can show them on one card. Open **Arguments** to review each request. Use **Allow all once** or choose **Allow once** or **Deny** for each request and select **Apply decisions**. The original run continues with the results of the allowed reads. The card shows both your decision and each call's outcome.
+When an agent requests several connector reads in one step, Rei can show them on one card. Open **Arguments** to review each request. Use **Allow all once** or choose **Allow once**, **Allow this tool for this chat**, or **Deny** for each request and select **Apply decisions**. The original run continues with the results of the allowed reads. The card shows both your decision and each call's outcome.
 
 Configure connectors in **Settings → Capabilities → Connectors**. Add one from the list of known apps or by its address; a connector you add there stands on its own, without a plugin. Each row says who owns the connector ("Standalone" or its plugin) and which agents may use it; choose an agent's usable connectors in that agent's settings. New connectors start with **Always Ask**. Choose **Read-only**, **Read and write** or **YOLO** only when that level of access suits the connector and your work. A changed connector or tool definition can require a fresh approval.
 
