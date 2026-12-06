@@ -3,6 +3,9 @@ import type { Hono } from "hono";
 import { errorResponse, jsonResponse, readJsonObject } from "../http.ts";
 import type { ConnectorService } from "./connectors.ts";
 
+/** Largest JSON-RPC tool-call envelope accepted from the server (accommodates base64-encoded file inputs). */
+export const MCP_CALL_MAX_BODY_BYTES = 20 * 1024 * 1024;
+
 /** Every /mcp route needs the admin scope; the app's one guard checks it (core/callers.ts). */
 export function registerMcpRoutes(app: Hono, service: ConnectorService | null): void {
   app.use("/mcp/*", async (_c, next) => {
@@ -57,7 +60,7 @@ export function registerMcpRoutes(app: Hono, service: ConnectorService | null): 
     jsonResponse(await svc().tools(c.req.param("id"), c.req.query("refresh") === "1")),
   );
   app.post("/mcp/connectors/:id/call", async (c) => {
-    const body = await readJsonObject(c.req.raw, 1024 * 1024);
+    const body = await readJsonObject(c.req.raw, MCP_CALL_MAX_BODY_BYTES);
     return jsonResponse(
       await svc().call(c.req.param("id"), {
         tool: body.tool,
