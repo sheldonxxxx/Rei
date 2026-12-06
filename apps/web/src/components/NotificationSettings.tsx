@@ -3,6 +3,7 @@ import { NOTIFY_CATEGORIES } from "@rei/protocol";
 import { useEffect, useId, useState } from "react";
 import { Field, FieldContent, FieldDescription, FieldTitle } from "@/components/primitives/field.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import type { PushEnv, PushSupport } from "../lib/push.ts";
@@ -43,11 +44,22 @@ const CATEGORY_TEXT: Record<NotifyCategory, { title: string; help: string }> = {
 /** Settings → Notifications: browser notifications, previews, and what this device is notified about. */
 export function NotificationSettings({ api, push = browserPush }: { api: NotifyApi; push?: PushEnv }) {
   return (
-    <>
-      <DeviceNotifications api={api} push={push} />
-      <PreviewSetting api={api} />
-      <CategorySettings api={api} />
-    </>
+    <Tabs defaultValue="device" className="min-w-0 gap-5">
+      <TabsList
+        aria-label="Notification settings"
+        className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+      >
+        <TabsTrigger value="device">This device</TabsTrigger>
+        <TabsTrigger value="categories">What to notify</TabsTrigger>
+      </TabsList>
+      <TabsContent value="device" className="flex min-w-0 flex-col">
+        <DeviceNotifications api={api} push={push} />
+      </TabsContent>
+      <TabsContent value="categories" className="flex min-w-0 flex-col">
+        <PreviewSetting api={api} />
+        <CategorySettings api={api} />
+      </TabsContent>
+    </Tabs>
   );
 }
 

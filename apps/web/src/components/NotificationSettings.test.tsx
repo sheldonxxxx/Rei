@@ -48,6 +48,8 @@ function setup(
   return { push, api };
 }
 const toggle = () => screen.getByRole("switch", { name: "Notifications on this device" });
+const openCategories = () =>
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "What to notify" }), { button: 0, ctrlKey: false });
 
 describe("Notifications on this device", () => {
   it("is a switch that reflects the browser's subscription, and turns on through the push helper", async () => {
@@ -116,6 +118,7 @@ describe("Notify me about", () => {
         updateDeviceNotifications: vi.fn().mockResolvedValue({ categories: { ...stored.categories, replies: false } }),
       },
     });
+    openCategories();
     await screen.findByRole("switch", { name: "Approvals" });
     expect(names.map((n) => sw(n).getAttribute("aria-checked"))).toEqual([
       "true",
@@ -135,6 +138,7 @@ describe("Notify me about", () => {
 
   it("puts the switch back and says why when saving fails", async () => {
     setup({ api: { updateDeviceNotifications: vi.fn().mockRejectedValue(new ApiError(500, "internal", "x")) } });
+    openCategories();
     await screen.findByRole("switch", { name: "Backup problems" });
     fireEvent.click(sw("Backup problems"));
     await screen.findByRole("alert");
@@ -145,6 +149,7 @@ describe("Notify me about", () => {
     setup({
       api: { getDeviceNotifications: vi.fn().mockRejectedValue(new ApiError(503, "gateway_unavailable", "x")) },
     });
+    openCategories();
     await waitFor(() => expect(screen.getByRole("switch", { name: "Show previews" })).toBeTruthy());
     expect(screen.queryByRole("switch", { name: "Approvals" })).toBeNull();
   });
@@ -153,6 +158,7 @@ describe("Notify me about", () => {
 describe("Show previews", () => {
   it("reflects the server's setting and turns previews off for every device", async () => {
     const { api } = setup();
+    openCategories();
     const sw = () => screen.getByRole("switch", { name: "Show previews" });
     await waitFor(() => expect(sw().hasAttribute("disabled")).toBe(false));
     expect(sw().getAttribute("aria-checked")).toBe("true");
@@ -163,6 +169,7 @@ describe("Show previews", () => {
 
   it("puts the switch back and says why when saving fails", async () => {
     setup({ api: { updatePreview: vi.fn().mockRejectedValue(new ApiError(500, "internal", "x")) } });
+    openCategories();
     const sw = () => screen.getByRole("switch", { name: "Show previews" });
     await waitFor(() => expect(sw().hasAttribute("disabled")).toBe(false));
     fireEvent.click(sw());

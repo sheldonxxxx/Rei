@@ -148,7 +148,8 @@ describe("KnowledgeMcpPage", () => {
     const { api } = setup();
     render(<KnowledgeMcpPage api={api} />);
     expect(await screen.findByText(/No MCP tokens yet/)).toBeTruthy();
-    expect(screen.getByText(`${window.location.origin}/api/mcp/knowledge`)).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Endpoint" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByText(`${window.location.origin}/api/mcp/knowledge`)).toBeTruthy();
     expect(screen.getAllByText(/Access is denied by default/i).length).toBeGreaterThanOrEqual(1);
   });
 

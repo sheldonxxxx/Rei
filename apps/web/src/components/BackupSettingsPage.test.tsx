@@ -102,6 +102,7 @@ describe("BackupSettingsPage", () => {
     const a = api({ ...ready, lastRun: ready.history[0] ?? null });
     a.runBackup.mockResolvedValue({ ...ready, running: true });
     show(a);
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /History/ }), { button: 0, ctrlKey: false });
     expect(await screen.findByText("restic backup failed (exit 1)")).toBeTruthy();
     expect(screen.getByText("2.0 KB added")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Run now" }));

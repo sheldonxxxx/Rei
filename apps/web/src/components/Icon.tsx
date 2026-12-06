@@ -77,6 +77,7 @@ import {
   Utensils,
   Wrench,
   X,
+  Zap,
 } from "lucide-react";
 
 // Every icon the app draws, by the name call sites use. Lucide line icons on a 24px grid, stroked with currentColor.
@@ -161,6 +162,7 @@ const ICONS = {
   info: Info,
   archive: Archive,
   plug: Plug,
+  zap: Zap,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

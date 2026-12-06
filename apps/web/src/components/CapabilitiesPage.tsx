@@ -1,4 +1,5 @@
 import type { Agent } from "@rei/protocol";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { CAPABILITY_VIEWS, type CapabilityView, settingsHref } from "../lib/route.ts";
 import { ConnectorsPage } from "./ConnectorsPage.tsx";
@@ -32,20 +33,17 @@ export function CapabilitiesPage({ api, agents, view, id, rev }: Props) {
     );
   if (id) return body;
   return (
-    <div className="flex min-w-0 flex-col gap-5">
-      <nav aria-label="Capabilities" className="flex w-fit gap-1 rounded-xl bg-muted p-1">
+    <Tabs value={view} className="min-w-0 gap-5">
+      <TabsList aria-label="Capabilities" className="max-w-full group-data-horizontal/tabs:h-auto">
         {CAPABILITY_VIEWS.map((v) => (
-          <a
-            key={v}
-            href={settingsHref(v)}
-            aria-current={v === view ? "page" : undefined}
-            className="nav-selection rounded-lg px-3 py-1.5 text-sm text-muted-foreground no-underline outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-          >
-            {LABEL[v]}
-          </a>
+          <TabsTrigger key={v} value={v} asChild>
+            <a href={settingsHref(v)}>{LABEL[v]}</a>
+          </TabsTrigger>
         ))}
-      </nav>
-      {body}
-    </div>
+      </TabsList>
+      <TabsContent value={view} className="flex min-w-0 flex-col gap-5">
+        {body}
+      </TabsContent>
+    </Tabs>
   );
 }

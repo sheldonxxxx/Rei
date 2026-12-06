@@ -508,6 +508,7 @@ describe("Settings window", () => {
       media(wide);
       setup(settingsApi());
       goTo("/settings/memory");
+      await userEvent.click(within(dialog()).getByRole("tab", { name: "Search" }));
       const rebuild = await screen.findByRole("button", { name: "Rebuild" });
       await userEvent.click(rebuild);
       expect(await screen.findByRole("alertdialog", { name: "Rebuild the search index?" })).toBeTruthy();
@@ -633,8 +634,10 @@ describe("Settings window", () => {
     fireEvent.click(within(dialog()).getByRole("link", { name: "Notifications" }));
     expect(currentRoute()).toBe("/settings/notifications");
     goTo("/settings/notifications");
+    await userEvent.click(within(dialog()).getByRole("tab", { name: "What to notify" }));
     await waitFor(() => expect(within(dialog()).getByRole("switch", { name: "Show previews" })).toBeTruthy());
     goTo("/settings/general");
+    await userEvent.click(within(dialog()).getByRole("tab", { name: "Account" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Log out" }));
     await waitFor(() => expect(onLoggedOut).toHaveBeenCalled());
     expect(api.logout).toHaveBeenCalled();
@@ -976,6 +979,21 @@ describe("Main: triggers and skills pages", () => {
     setup(a);
     expect(await screen.findByRole("heading", { name: "Morning check" })).toBeTruthy();
     expect(a.getTrigger).toHaveBeenCalledWith("trg1");
+  });
+
+  it("clears non-empty trigger search on Escape without closing Settings, then closes Settings when search is empty", async () => {
+    navigate("/settings/triggers");
+    const a = { ...api(), getTriggers: vi.fn().mockResolvedValue({ triggers: [trigger()] }) };
+    setup(a);
+    const search = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search triggers" });
+    fireEvent.change(search, { target: { value: "Morning" } });
+    search.focus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search.value).toBe("");
+    expect(screen.getByRole("region", { name: "Triggers" })).toBeTruthy();
+
+    fireEvent.keyDown(search, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Triggers" })).toBeNull());
   });
 });
 

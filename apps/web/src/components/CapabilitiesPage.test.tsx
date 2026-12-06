@@ -20,14 +20,14 @@ it.each([
 ] as const)("the %s view has the three views to switch between, with itself current", async (view, heading) => {
   render(<CapabilitiesPage api={api()} agents={[agent()]} view={view} id={null} rev={0} />);
   expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
-  const nav = screen.getByRole("navigation", { name: "Capabilities" });
-  const links = within(nav).getAllByRole("link");
-  expect(links.map((l) => [l.textContent, l.getAttribute("href")])).toEqual([
+  const nav = screen.getByRole("tablist", { name: "Capabilities" });
+  const tabs = within(nav).getAllByRole("tab");
+  expect(tabs.map((t) => [t.textContent, t.getAttribute("href")])).toEqual([
     ["Plugins", "/settings/plugins"],
     ["Skills", "/settings/skills"],
     ["Connectors", "/settings/connectors"],
   ]);
-  expect(within(nav).getByRole("link", { name: heading }).getAttribute("aria-current")).toBe("page");
+  expect(within(nav).getByRole("tab", { name: heading }).getAttribute("aria-selected")).toBe("true");
 });
 
 it("leaves the view switcher off an open item", async () => {
@@ -36,7 +36,7 @@ it("leaves the view switcher off an open item", async () => {
     getSkill: vi.fn().mockReturnValue(new Promise(() => undefined)),
   } as unknown as Api;
   render(<CapabilitiesPage api={a} agents={[agent()]} view="skills" id="skl1" rev={0} />);
-  expect(screen.queryByRole("navigation", { name: "Capabilities" })).toBeNull();
+  expect(screen.queryByRole("tablist", { name: "Capabilities" })).toBeNull();
 });
 
 it("adds a connector without a plugin from the Connectors view", async () => {

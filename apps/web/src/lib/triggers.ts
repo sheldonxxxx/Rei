@@ -228,3 +228,181 @@ export function timeZones(): string[] {
     return [];
   }
 }
+
+// ---- list filtering, sorting and grouping --------------------------------------------------------------------------------
+
+export type TriggerStatusFilter = "all" | "attention" | "active" | "paused" | "done";
+export type TriggerStartFilter = "" | "schedule" | "event";
+export type TriggerActionFilter = "" | "prompt" | "skill" | "notify";
+export type TriggerSort = "status" | "next" | "last" | "name" | "updated";
+
+export interface TriggerFilters {
+  query: string;
+  status: TriggerStatusFilter;
+  start: TriggerStartFilter;
+  action: TriggerActionFilter;
+  agentId: string;
+  source: string;
+  sort: TriggerSort;
+}
+
+export const DEFAULT_TRIGGER_FILTERS: TriggerFilters = {
+  query: "",
+  status: "all",
+  start: "",
+  action: "",
+  agentId: "",
+  source: "",
+  sort: "status",
+};
+
+export type TriggerGroupId = "attention" | "active" | "paused" | "done";
+
+export interface TriggerGroup {
+  id: TriggerGroupId;
+  label: string;
+  triggers: Trigger[];
+}
+
+const GROUP_ORDER: { id: TriggerGroupId; label: string }[] = [
+  { id: "attention", label: "Needs attention" },
+  { id: "active", label: "Active" },
+  { id: "paused", label: "Paused" },
+  { id: "done", label: "Done" },
+];
+
+/** Whether a trigger needs user attention: paused after failures, waiting for approval/takeover, or active with a failed last run. */
+export function needsAttention(t: Trigger): boolean {
+  return (
+    (t.status === "paused" && t.pausedReason === "failures") ||
+    t.lastRun?.status === "waiting" ||
+    (t.status === "active" && t.lastRun?.status === "failed")
+  );
+}
+
+/** Whether every whitespace-separated term in `query` matches the trigger's name, schedule/event details, action, status, or agent. */
+export function matchesTriggerQuery(t: Trigger, query: string, agentName?: string): boolean {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return true;
+  const terms = trimmed.split(/\s+/);
+  const startParts =
+    t.start.kind === "event" ? [t.start.source, ...t.start.types] : [t.start.schedule.kind, t.start.schedule.timeZone];
+  const actionParts =
+    t.action.kind === "notify"
+      ? ["message", "notify", t.action.message]
+      : t.action.kind === "prompt"
+        ? ["prompt", t.action.prompt]
+        : ["skill", t.action.skill, t.action.args ?? ""];
+  const haystack = [
+    t.name,
+    t.startText,
+    ...startParts,
+    ...actionParts,
+    statusChip(t).label,
+    t.lastRun ? runStatusText(t.lastRun) : "",
+    agentName ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
+export function countTriggerStatuses(triggers: Trigger[]): Record<TriggerStatusFilter, number> {
+  const counts: Record<TriggerStatusFilter, number> = {
+    all: triggers.length,
+    attention: 0,
+    active: 0,
+    paused: 0,
+    done: 0,
+  };
+  for (const t of triggers) {
+    if (needsAttention(t)) counts.attention += 1;
+    counts[t.status] += 1;
+  }
+  return counts;
+}
+
+export function filterTriggers(
+  triggers: Trigger[],
+  filters: Omit<TriggerFilters, "sort">,
+  agentNames: ReadonlyMap<string, string>,
+): Trigger[] {
+  return triggers.filter((t) => {
+    if (filters.start && t.start.kind !== filters.start) return false;
+    if (filters.action && t.action.kind !== filters.action) return false;
+    if (filters.agentId && t.agentId !== filters.agentId) return false;
+    if (filters.source && !(t.start.kind === "event" && t.start.source === filters.source)) return false;
+    if (filters.status === "attention") {
+      if (!needsAttention(t)) return false;
+    } else if (filters.status !== "all" && t.status !== filters.status) {
+      return false;
+    }
+    return matchesTriggerQuery(t, filters.query, agentNames.get(t.agentId));
+  });
+}
+
+const byName = (a: Trigger, b: Trigger) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+
+const statusBucket = (t: Trigger): number =>
+  needsAttention(t) ? 0 : t.status === "active" ? 1 : t.status === "paused" ? 2 : 3;
+
+const compareActiveOrder = (a: Trigger, b: Trigger): number => {
+  if (a.nextRunAt !== null && b.nextRunAt !== null) return a.nextRunAt - b.nextRunAt || byName(a, b);
+  if (a.nextRunAt !== null) return -1;
+  if (b.nextRunAt !== null) return 1;
+  const ae = a.lastEventAt ?? -1;
+  const be = b.lastEventAt ?? -1;
+  return be - ae || byName(a, b);
+};
+
+export function sortTriggers(triggers: Trigger[], sort: TriggerSort): Trigger[] {
+  return [...triggers].sort((a, b) => {
+    if (sort === "name") return byName(a, b);
+    if (sort === "updated") return b.updatedAt - a.updatedAt || byName(a, b);
+    if (sort === "last") {
+      const al = a.lastRun?.scheduledAt;
+      const bl = b.lastRun?.scheduledAt;
+      if (al !== undefined && bl !== undefined) return bl - al || byName(a, b);
+      if (al !== undefined) return -1;
+      if (bl !== undefined) return 1;
+      return byName(a, b);
+    }
+    if (sort === "next") {
+      if (a.nextRunAt !== null && b.nextRunAt !== null) return a.nextRunAt - b.nextRunAt || byName(a, b);
+      if (a.nextRunAt !== null) return -1;
+      if (b.nextRunAt !== null) return 1;
+      const ra = a.status === "active" ? 0 : a.status === "paused" ? 1 : 2;
+      const rb = b.status === "active" ? 0 : b.status === "paused" ? 1 : 2;
+      if (ra !== rb) return ra - rb;
+      if (ra === 0) return (b.lastEventAt ?? -1) - (a.lastEventAt ?? -1) || byName(a, b);
+      return byName(a, b);
+    }
+    // sort === "status"
+    const ba = statusBucket(a);
+    const bb = statusBucket(b);
+    if (ba !== bb) return ba - bb;
+    if (ba === 1) return compareActiveOrder(a, b);
+    if (ba === 2) return byName(a, b);
+    const ta = a.lastRun?.scheduledAt ?? a.updatedAt;
+    const tb = b.lastRun?.scheduledAt ?? b.updatedAt;
+    return tb - ta || byName(a, b);
+  });
+}
+
+export function groupTriggersByStatus(triggers: Trigger[]): TriggerGroup[] {
+  const buckets: Record<TriggerGroupId, Trigger[]> = {
+    attention: [],
+    active: [],
+    paused: [],
+    done: [],
+  };
+  for (const t of triggers) {
+    const id: TriggerGroupId = needsAttention(t) ? "attention" : t.status;
+    buckets[id].push(t);
+  }
+  return GROUP_ORDER.filter((g) => buckets[g.id].length > 0).map((g) => ({
+    id: g.id,
+    label: g.label,
+    triggers: buckets[g.id],
+  }));
+}

@@ -1,11 +1,18 @@
 import type { Schedule } from "@rei/protocol";
 import { describe, expect, it } from "vitest";
+import { trigger, triggerRun } from "../test/fixtures.ts";
 import {
+  countTriggerStatuses,
   draftFromSchedule,
+  filterTriggers,
   formatDuration,
   formatNextRun,
+  groupTriggersByStatus,
+  matchesTriggerQuery,
+  needsAttention,
   runStatusText,
   scheduleFromDraft,
+  sortTriggers,
   statusChip,
 } from "./triggers.ts";
 
@@ -103,5 +110,204 @@ describe("labels", () => {
     expect(later).toContain("08");
     expect(later).not.toContain("2026");
     expect(formatNextRun(new Date(2027, 0, 4, 8, 30).getTime(), now)).toContain("2027");
+  });
+});
+
+describe("list filtering, sorting and grouping", () => {
+  it("flags triggers that need attention", () => {
+    expect(needsAttention(trigger({ status: "paused", pausedReason: "failures" }))).toBe(true);
+    expect(needsAttention(trigger({ status: "active", lastRun: triggerRun({ status: "waiting" }) }))).toBe(true);
+    expect(needsAttention(trigger({ status: "active", lastRun: triggerRun({ status: "failed" }) }))).toBe(true);
+    expect(needsAttention(trigger({ status: "paused", pausedReason: "user" }))).toBe(false);
+    expect(needsAttention(trigger({ status: "done", lastRun: triggerRun({ status: "failed" }) }))).toBe(false);
+    expect(needsAttention(trigger())).toBe(false);
+  });
+
+  it("matches multi-term queries across name, start, action, status, last run and agent", () => {
+    const promptTrg = trigger({
+      name: "Morning briefing",
+      action: { kind: "prompt", prompt: "Summarize Hacker News top stories" },
+    });
+    const skillTrg = trigger({
+      name: "Sunday notes",
+      action: { kind: "skill", skill: "weekly-review", args: "journal" },
+    });
+    const notifyTrg = trigger({
+      name: "Pay rent",
+      action: { kind: "notify", message: "Transfer rent before noon" },
+      status: "paused",
+      pausedReason: "failures",
+      lastRun: triggerRun({ status: "failed", reason: "timeout" }),
+    });
+    const eventTrg = trigger({
+      name: "New article",
+      start: { kind: "event", source: "rss-feed", types: ["items.new"] },
+      startText: "When items.new arrives from source rss-feed",
+    });
+
+    expect(matchesTriggerQuery(promptTrg, "   ")).toBe(true);
+    expect(matchesTriggerQuery(promptTrg, "hacker stories", "Dot")).toBe(true);
+    expect(matchesTriggerQuery(promptTrg, "briefing rex", "Rex")).toBe(true);
+    expect(matchesTriggerQuery(promptTrg, "briefing rex", "Dot")).toBe(false);
+    expect(matchesTriggerQuery(promptTrg, "asia/macau")).toBe(true);
+    expect(matchesTriggerQuery(skillTrg, "weekly-review journal")).toBe(true);
+    expect(matchesTriggerQuery(notifyTrg, "message transfer")).toBe(true);
+    expect(matchesTriggerQuery(notifyTrg, "failures timeout")).toBe(true);
+    expect(matchesTriggerQuery(eventTrg, "rss-feed items.new")).toBe(true);
+  });
+
+  it("counts status buckets and filters across dimensions", () => {
+    const list = [
+      trigger({ id: "t1", name: "Alpha", status: "active", agentId: "a1" }),
+      trigger({
+        id: "t2",
+        name: "Beta",
+        status: "paused",
+        pausedReason: "failures",
+        agentId: "a2",
+        action: { kind: "notify", message: "Hi" },
+      }),
+      trigger({
+        id: "t3",
+        name: "Gamma",
+        status: "paused",
+        pausedReason: "user",
+        start: { kind: "event", source: "feed", types: ["items.new"] },
+      }),
+      trigger({
+        id: "t4",
+        name: "Delta",
+        status: "done",
+        nextRunAt: null,
+        action: { kind: "skill", skill: "weekly-review" },
+      }),
+    ];
+    expect(countTriggerStatuses(list)).toEqual({ all: 4, attention: 1, active: 1, paused: 2, done: 1 });
+
+    const agents = new Map([
+      ["a1", "Dot"],
+      ["a2", "Rex"],
+    ]);
+    expect(
+      filterTriggers(
+        list,
+        { query: "", status: "attention", start: "", action: "", agentId: "", source: "" },
+        agents,
+      ).map((t) => t.id),
+    ).toEqual(["t2"]);
+    expect(
+      filterTriggers(
+        list,
+        { query: "", status: "all", start: "event", action: "", agentId: "", source: "feed" },
+        agents,
+      ).map((t) => t.id),
+    ).toEqual(["t3"]);
+    expect(
+      filterTriggers(
+        list,
+        { query: "", status: "all", start: "", action: "skill", agentId: "", source: "" },
+        agents,
+      ).map((t) => t.id),
+    ).toEqual(["t4"]);
+    expect(
+      filterTriggers(
+        list,
+        { query: "rex", status: "all", start: "", action: "", agentId: "a2", source: "" },
+        agents,
+      ).map((t) => t.id),
+    ).toEqual(["t2"]);
+  });
+
+  it("sorts in all five modes without mutating input", () => {
+    const list = [
+      trigger({
+        id: "done",
+        name: "Zulu",
+        status: "done",
+        nextRunAt: null,
+        lastRun: triggerRun({ scheduledAt: 500 }),
+        updatedAt: 100,
+      }),
+      trigger({
+        id: "paused",
+        name: "Beta",
+        status: "paused",
+        pausedReason: "user",
+        nextRunAt: null,
+        lastRun: null,
+        updatedAt: 400,
+      }),
+      trigger({
+        id: "later",
+        name: "Charlie",
+        status: "active",
+        nextRunAt: 5000,
+        lastRun: triggerRun({ scheduledAt: 2000 }),
+        updatedAt: 200,
+      }),
+      trigger({
+        id: "sooner",
+        name: "Alpha",
+        status: "active",
+        nextRunAt: 2000,
+        lastRun: triggerRun({ scheduledAt: 1000 }),
+        updatedAt: 300,
+      }),
+      trigger({
+        id: "event",
+        name: "Echo",
+        status: "active",
+        start: { kind: "event", source: "feed", types: ["*"] },
+        nextRunAt: null,
+        lastEventAt: 3000,
+        lastRun: null,
+        updatedAt: 350,
+      }),
+      trigger({
+        id: "attn",
+        name: "Delta",
+        status: "paused",
+        pausedReason: "failures",
+        nextRunAt: null,
+        lastRun: triggerRun({ status: "failed", scheduledAt: 4000 }),
+        updatedAt: 500,
+      }),
+    ];
+
+    const originalIds = list.map((t) => t.id);
+    expect(sortTriggers(list, "status").map((t) => t.id)).toEqual([
+      "attn",
+      "sooner",
+      "later",
+      "event",
+      "paused",
+      "done",
+    ]);
+    expect(sortTriggers(list, "next").map((t) => t.id)).toEqual(["sooner", "later", "event", "paused", "attn", "done"]);
+    expect(sortTriggers(list, "last").map((t) => t.id)).toEqual(["attn", "later", "sooner", "done", "paused", "event"]);
+    expect(sortTriggers(list, "name").map((t) => t.id)).toEqual(["sooner", "paused", "later", "attn", "event", "done"]);
+    expect(sortTriggers(list, "updated").map((t) => t.id)).toEqual([
+      "attn",
+      "paused",
+      "event",
+      "sooner",
+      "later",
+      "done",
+    ]);
+    expect(list.map((t) => t.id)).toEqual(originalIds);
+  });
+
+  it("groups by status without duplicating attention triggers and omits empty groups", () => {
+    const groups = groupTriggersByStatus([
+      trigger({ id: "t1", status: "paused", pausedReason: "failures" }),
+      trigger({ id: "t2", status: "active", lastRun: triggerRun({ status: "failed" }) }),
+      trigger({ id: "t3", status: "active" }),
+      trigger({ id: "t4", status: "done", nextRunAt: null }),
+    ]);
+    expect(groups.map((g) => [g.id, g.label, g.triggers.map((t) => t.id)])).toEqual([
+      ["attention", "Needs attention", ["t1", "t2"]],
+      ["active", "Active", ["t3"]],
+      ["done", "Done", ["t4"]],
+    ]);
   });
 });
