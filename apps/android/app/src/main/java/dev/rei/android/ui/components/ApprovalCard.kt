@@ -253,7 +253,7 @@ private fun GrantSheet(
                     Column {
                         Text(grantLabel(option, item)?.asString().orEmpty(), style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            grantExplanation(option, agentName).asString(),
+                            grantExplanation(option, agentName, item).asString(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -280,9 +280,9 @@ private fun GrantSheet(
     }
 }
 
-/** The grants the server offers for this request, in its order; MCP tools only ever offer "once". */
+/** The grants the server offers for this request, in its order. */
 internal fun grantOptions(item: ReiApproval): List<String> =
-    if (item.connector == "mcp") listOf("once") else item.lengths.filter { it in GrantLabelRes }.ifEmpty { listOf("once") }
+    item.lengths.filter { it in GrantLabelRes }.ifEmpty { listOf("once") }
 
 internal fun approvalHeading(item: ReiApproval): UiText {
     val baseRes = when (item.status) {
@@ -307,6 +307,7 @@ internal fun approvalHeading(item: ReiApproval): UiText {
 }
 
 private fun grantLabel(length: String, item: ReiApproval): UiText? = when {
+    length == "session" && item.connector == "mcp" -> UiText.Resource(R.string.approval_choice_tool_session)
     length == "session" && "web_session" in item.lengths -> UiText.Resource(R.string.approval_choice_destination)
     length == "session" && item.connector == "browser" && item.operation == "type" -> UiText.Resource(R.string.approval_choice_site)
     else -> GrantLabelRes[length]?.let { UiText.Resource(it) }
@@ -326,9 +327,11 @@ internal fun decidedGrantLabel(length: String): UiText = UiText.Resource(
     },
 )
 
-private fun grantExplanation(length: String, agent: String?): UiText = when (length) {
+private fun grantExplanation(length: String, agent: String?, item: ReiApproval): UiText = when (length) {
     "once" -> UiText.Resource(R.string.approval_explain_once)
-    "session" -> UiText.Resource(R.string.approval_explain_session)
+    "session" -> UiText.Resource(
+        if (item.connector == "mcp") R.string.approval_explain_tool_session else R.string.approval_explain_session,
+    )
     "web_session" -> UiText.Resource(R.string.approval_explain_web_session)
     "agent" -> UiText.Resource(
         R.string.approval_explain_agent,

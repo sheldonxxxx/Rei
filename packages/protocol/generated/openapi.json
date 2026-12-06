@@ -6871,6 +6871,12 @@
                             "approve",
                             "deny"
                           ]
+                        },
+                        "length": {
+                          "enum": [
+                            "once",
+                            "session"
+                          ]
                         }
                       },
                       "required": [

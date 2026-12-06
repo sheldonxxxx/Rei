@@ -315,6 +315,7 @@ describe("Connector detail", () => {
     renderPage(api, "con_1");
     const select = await screen.findByRole("combobox", { name: "MCP permission profile" });
     expect(screen.getByText(/asks before every other action/)).toBeTruthy();
+    expect(screen.getByText(/A grant for this chat skips prompts for the tool you approved/)).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Holds my data" }).getAttribute("aria-checked")).toBe("true");
     fireEvent.change(select, { target: { value: "read_only" } });
     await waitFor(() =>

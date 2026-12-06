@@ -367,6 +367,8 @@
     <string name="approval_grant_fallback">Approved</string>
     <string name="approval_choice_once">Just this once</string>
     <string name="approval_choice_session">For this chat</string>
+    <string name="approval_choice_tool_session">This tool for this chat</string>
+    <string name="approval_explain_tool_session">This tool can run with different arguments in this chat without asking again.</string>
     <string name="approval_choice_destination">This destination for this chat</string>
     <string name="approval_choice_site">This site for this chat</string>
     <string name="approval_choice_web_session">All web for this chat</string>
@@ -1684,7 +1686,7 @@
     <string name="settings_conn_catalog_notion_desc">Search and update pages in your workspace.</string>
     <string name="settings_conn_catalog_gmail_desc">Search email threads and create drafts.</string>
     <string name="settings_conn_profile_always_ask">Always Ask</string>
-    <string name="settings_conn_profile_always_ask_desc">Asks before every call.</string>
+    <string name="settings_conn_profile_always_ask_desc">Asks before each call unless you allowed that tool for this chat.</string>
     <string name="settings_conn_profile_read_only">Read-only</string>
     <string name="settings_conn_profile_read_only_desc">Runs claimed read-only tools automatically; asks for everything else.</string>
     <string name="settings_conn_profile_read_write">Read and write</string>

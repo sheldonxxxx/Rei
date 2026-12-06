@@ -504,7 +504,7 @@ export interface DecideApprovalResponse {
 }
 
 export interface DecideApprovalGroupRequest {
-  decisions: { id: ApprovalId; decision: "approve" | "deny" }[];
+  decisions: { id: ApprovalId; decision: "approve" | "deny"; length?: "once" | "session" }[];
 }
 
 /** GET /api/grants: grants in force (not revoked or expired), newest first. */

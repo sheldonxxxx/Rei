@@ -139,10 +139,10 @@ true satisfies Same<Static<typeof DecideApprovalRequestSchema>, DecideApprovalRe
 export const DecideApprovalResponseSchema = obj({ approval: ApprovalSchema });
 true satisfies Same<Static<typeof DecideApprovalResponseSchema>, DecideApprovalResponse>;
 export const DecideApprovalGroupRequestSchema = obj({
-  decisions: arr(obj({ id: str({ minLength: 1 }), decision: oneOf(["approve", "deny"]) }), {
-    minItems: 1,
-    maxItems: 64,
-  }),
+  decisions: arr(
+    obj({ id: str({ minLength: 1 }), decision: oneOf(["approve", "deny"]), length: opt(oneOf(["once", "session"])) }),
+    { minItems: 1, maxItems: 64 },
+  ),
 });
 true satisfies Same<Static<typeof DecideApprovalGroupRequestSchema>, DecideApprovalGroupRequest>;
 

@@ -165,12 +165,16 @@ function PendingCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lengths = approval.connector !== "mcp" && approval.lengths.length > 1 ? grantOrder(approval.lengths) : [];
-  const destinationLabel = lengths.includes("web_session")
-    ? "This destination for this chat"
-    : approval.connector === "browser" && approval.operation === "type"
-      ? "This site for this chat"
-      : LENGTH_LABEL.session;
+  const mcp = approval.connector === "mcp";
+  const lengths = approval.lengths.length > 1 ? grantOrder(approval.lengths) : [];
+  const destinationLabel = mcp
+    ? "This tool for this chat"
+    : lengths.includes("web_session")
+      ? "This destination for this chat"
+      : approval.connector === "browser" && approval.operation === "type"
+        ? "This site for this chat"
+        : LENGTH_LABEL.session;
+  const approveLabel = mcp ? (length === "session" ? "Allow for this chat" : "Allow once") : "Approve";
   const hours = Number(hoursText);
   const hoursOk = Number.isInteger(hours) && hours >= 1 && hours <= MAX_HOURS;
   const canApprove = !busy && !!onDecide && (length !== "hours" || hoursOk);
@@ -304,7 +308,9 @@ function PendingCard({
             ))}
             {length !== "once" && (
               <p className="m-0 mt-1 px-2 text-sm text-attention-text">
-                Matching actions can run without asking while this grant is active.
+                {mcp
+                  ? "This tool can run with different arguments in this chat without asking again."
+                  : "Matching actions can run without asking while this grant is active."}
               </p>
             )}
             {length === "web_session" && (
@@ -334,7 +340,7 @@ function PendingCard({
             Deny
           </Button>
           <Button type="button" disabled={!canApprove} aria-busy={busy} onClick={() => void decide("approve")}>
-            {approval.connector === "mcp" ? "Allow once" : "Approve"}
+            {approveLabel}
           </Button>
         </div>
       </CardContent>
@@ -358,7 +364,8 @@ function RequestSummary({
       )}
       {preview?.kind === "mcp-provider" ? (
         <p className="approval-note m-0 text-sm text-muted-foreground">
-          Only this exact call. <a href={connectorHref(preview.connectorId)}>Review connector permissions</a>.
+          {!approval.lengths.includes("session") && "Only this exact call. "}
+          <a href={connectorHref(preview.connectorId)}>Review connector permissions</a>.
         </p>
       ) : preview ? (
         <ApprovalPreview preview={preview} />

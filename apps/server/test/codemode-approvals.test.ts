@@ -219,21 +219,28 @@ describe("approvals inside a script", () => {
     expect(server.host.plane.codemode.workers).toBe(0);
   });
 
-  it("parks a script's connector call on its bound approval and runs it once at the MCP boundary", async () => {
+  it("resumes a script's connector call and grants later calls to that tool in the script", async () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", [mcpTool("add_note", "Create a new note with a title and body.")]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
     const id = await chat(server);
     await setCodeMode(server);
-    await say(server, id, script('await tools.notes__add_note({ q: "milk" }); console.log("noted");'));
+    await say(
+      server,
+      id,
+      script('await tools.notes__add_note({ q: "milk" }); await tools.notes__add_note({ q: "tea" });'),
+    );
     const [approval] = await waitPending(server, id);
     expect(approval).toMatchObject({ tool: "notes__add_note", resumesTool: true });
     expect(approval!.parentCallId).toBe(codemodeCallId(server, id));
     expect(gw.calls).toEqual([]);
-    expect((await decide(server, approval!.id, { decision: "approve" })).status).toBe(200);
+    expect((await decide(server, approval!.id, { decision: "approve", length: "session" })).status).toBe(200);
     const done = await settled(server, id, 1);
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
     expect(scriptOutput(server, id)).toContain("Script completed");
-    expect(gw.calls.map(({ tool, args }) => ({ tool, args }))).toEqual([{ tool: "add_note", args: { q: "milk" } }]);
+    expect(gw.calls.map(({ tool, args }) => ({ tool, args }))).toEqual([
+      { tool: "add_note", args: { q: "milk" } },
+      { tool: "add_note", args: { q: "tea" } },
+    ]);
   });
 });

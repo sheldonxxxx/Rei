@@ -866,10 +866,10 @@ export function ConnectorDetail({
             MCP permission profile
           </Label>
           <FieldDescription className="setting-help m-0 max-w-xl text-sm text-muted-foreground">
-            Always Ask asks before every call. Read-only runs claimed read-only tools automatically and asks before
-            every other action. Read and write also runs reversible writes automatically but still asks before sends,
-            deletes and tools marked destructive. YOLO runs all tools, including permanent deletes, without per-call
-            prompts. Chat permissions do not change this profile. A provider can mislabel a tool.
+            Always Ask prompts for each call. Read-only runs claimed read-only tools automatically and asks before every
+            other action. Read and write also runs reversible writes automatically. A grant for this chat skips prompts
+            for the tool you approved. YOLO runs all tools, including permanent deletes, without per-call prompts. A
+            provider can mislabel a tool.
           </FieldDescription>
         </FieldContent>
         <NativeSelect
