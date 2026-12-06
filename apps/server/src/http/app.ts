@@ -1069,7 +1069,7 @@ export function createApp(deps: AppDeps): Hono {
       WHERE session_id = ? AND type = 'llm.call' AND usage_purpose IN ('chat', 'agent_task') AND status <> 'running'`;
     const latest = store.db.get<ContextStep>(`${contextSteps} ORDER BY started_at DESC, id DESC LIMIT 1`, id);
     const row =
-      latest?.status === "aborted" &&
+      (latest?.status === "aborted" || latest?.status === "error") &&
       latest.context_input === null &&
       latest.context_cached === null &&
       latest.context_output === null
