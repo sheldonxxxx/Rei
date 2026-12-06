@@ -45,6 +45,41 @@ describe("chat titles", () => {
     expect(titleCalls()[0]!.raw).toContain("Quokkas like shade.");
   });
 
+  it("generates a title after the first message is stopped and retried", async () => {
+    await start();
+    gateway!.setBehavior(() => ({ kind: "stall_mid", text: "Starting the reply" }));
+    const id = await chat(s());
+    const opening = await say(s(), id, "How do I look after a quokka?");
+    await until(
+      async () => (await detail(s(), id)).messages.find((message) => message.text === "Starting the reply"),
+      5_000,
+      "the opening reply to start streaming",
+    );
+    const stopped = await s().client.post(`/api/sessions/${id}/cancel`);
+    expect(stopped.body.cancelledRunId).toBe(opening.body.runId);
+    const cancelled = await settled(s(), id);
+    expect(cancelled.runs[0]?.status).toBe("cancelled");
+    expect(cancelled.session.title).toBe("How do I look after a quokka?");
+    expect(titleCalls()).toHaveLength(0);
+
+    gateway!.setBehavior((seen) => ({
+      kind: "text",
+      text: isTitleCall(seen.raw) ? "Quokka care tips" : "Quokkas like shade.",
+    }));
+    const retry = await s().client.post(`/api/sessions/${id}/edit`, {
+      messageId: opening.body.messageId,
+      text: "How do I look after a quokka?",
+    });
+    expect(retry.status).toBe(200);
+    expect((await settled(s(), id)).runs[0]?.status).toBe("completed");
+    await until(
+      async () => ((await detail(s(), id)).session.title === "Quokka care tips" ? true : undefined),
+      3_000,
+      "the generated title after retry",
+    );
+    expect(titleCalls()).toHaveLength(1);
+  });
+
   it("titles a chat once: a later reply does not ask again", async () => {
     await start();
     const id = await chat(s());

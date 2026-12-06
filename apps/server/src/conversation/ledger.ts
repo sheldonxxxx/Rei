@@ -38,7 +38,7 @@ export type CommandRecord = {
   /** When Rei marked the run started (submission placed). */
   startedAt?: number;
   endedAt?: number;
-  /** The run's input was the first message you typed in the session (a chat you started is titled from it). */
+  /** This run answers the original opening message, so its reply can be used to generate a chat title. */
   firstUser?: boolean;
   /** A digest of the text Pi was given (the home chat's context window finds this input among the model messages). */
   inputDigest?: string;
