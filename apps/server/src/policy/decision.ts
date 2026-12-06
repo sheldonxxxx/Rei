@@ -20,8 +20,8 @@ export function canonicalProfile(value: ProfileInput | string | null | undefined
 export interface DecisionInput {
   actionClass: ActionClass;
   profile: ProfileName;
-  /** Distinguishes public research, private browser typing, and trigger configuration from their wider action classes. */
-  scope?: "web" | "browser_site" | "trigger_configuration";
+  /** Gives certain operations a more specific profile rule than their action class. */
+  scope?: "web" | "browser_open" | "browser_site" | "trigger_configuration";
   /** A standing grant (session, agent, hours, always) matches connector + operation + destination for this session. */
   grantMatches: boolean;
   /** The session's taint labels. */
@@ -50,8 +50,10 @@ export function decide(input: DecisionInput): Decision {
     if (grantMatches) return open("grant");
     return { kind: "ask", lengths: WEB_LENGTHS, reason: "this web request needs approval" };
   }
+  // An explicit browser open can proceed in Standard even when a private read classifies it as a send.
+  if (scope === "browser_open" && actionClass === "send" && profile === "standard") return open("profile");
   if (scope === "browser_site" && actionClass === "send") {
-    if (profile === "yolo") return open("profile");
+    if (profile !== "strict") return open("profile");
     if (grantMatches) return open("grant");
     return { kind: "ask", lengths: SITE_LENGTHS, reason: "the page can read what is typed into it" };
   }

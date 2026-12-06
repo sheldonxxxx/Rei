@@ -346,11 +346,12 @@ describe("the browser tools", () => {
     expect(await pending(s)).toEqual([]);
   });
 
-  it("asks before typing in a session that holds private data, and types once it is approved", async () => {
+  it("asks before typing in Strict after reading private data and scopes approval to the field's site", async () => {
     const s = await start();
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
+    await setProfile(s, id, "strict");
     s.host.plane.store.addTaint(id, ["external", "private"]);
     await askApproval(s, id, tool("browser_type", { ref: "p1e8", text: "SAVE10" }));
     expect(s.fake.count("type")).toBe(0);
@@ -374,14 +375,13 @@ describe("the browser tools", () => {
     expect(s.fake.count("type")).toBe(2);
   });
 
-  it("types without asking when the session holds no private data, with or without submit", async () => {
+  it.each([false, true])("types without asking in Standard after reading private data (submit: %s)", async (submit) => {
     const s = await start();
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
-    expect((await callTool(s, id, "browser_type", { ref: "p1e8", text: "SAVE10", submit: true })).last!.isError).toBe(
-      false,
-    );
+    s.host.plane.store.addTaint(id, ["external", "private"]);
+    expect((await callTool(s, id, "browser_type", { ref: "p1e8", text: "SAVE10", submit })).last!.isError).toBe(false);
     expect(s.fake.count("type")).toBe(1);
     expect(await pending(s)).toEqual([]);
   });
@@ -391,6 +391,7 @@ describe("the browser tools", () => {
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
+    s.host.plane.store.addTaint(id, ["external", "private"]);
     for (const ref of ["p1e6", "p1e7"]) {
       const r = await callTool(s, id, "browser_type", { ref, text: "hunter2" });
       expect(r.last).toEqual({
@@ -878,7 +879,19 @@ describe("the browser tools", () => {
       expect(s.fake.count("press")).toBe(0);
     });
 
-    it("asks before a batch that types in a session that holds private data, as browser_type does, and runs it once approved", async () => {
+    it("runs a typing-only batch in Standard after reading private data", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      s.host.plane.store.addTaint(id, ["external", "private"]);
+      const result = await run(s, id, [{ action: "type", ref: "p1e8", text: "SAVE10" }]);
+      expect(result.last!.isError).toBe(false);
+      expect(s.fake.count("type")).toBe(1);
+      expect(await pending(s)).toEqual([]);
+    });
+
+    it("asks before a mixed batch with typing after reading private data and runs it once approved", async () => {
       const s = await start();
       withShop(s.fake);
       const id = await chat(s);

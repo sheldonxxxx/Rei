@@ -8,8 +8,9 @@ The same three levels and the same table apply to every kind of session: a chat,
 | --- | --- | --- | --- |
 | Read Knowledge or Library, work in the sandbox, save a draft | Automatic | Automatic | Automatic |
 | Search the web or fetch public pages, including after reading private data | Ask | Automatic | Automatic |
+| Open a URL in the browser, including after reading private data | Ask | Automatic | Automatic |
 | Make reversible external edits through a built-in tool | Ask | Automatic | Automatic |
-| Type into a website from a chat that has read private data | Ask | Ask | Automatic |
+| Type into a website from a chat that has read private data | Ask | Automatic | Automatic |
 | Send or publish through a built-in tool that declares a send | Ask | Ask | Automatic |
 | Edit memory | Ask after reading outside content | Automatic | Automatic |
 | Create, edit, or delete a trigger | Ask once | Automatic | Automatic |
@@ -23,7 +24,7 @@ In Standard, Rei can read a Knowledge brief and a Library file, look up public s
 
 A public research card offers **Just this once**, **This destination for this chat**, and **All web for this chat**. A destination grant covers one operation and site or the web search service. An all-web grant covers the dedicated search and fetch tools, including redirects to public sites. On Android, the broader options appear under **More options**. The grant applies only to that chat. Revoke it in **Settings → Permissions**. Fresh copies already stored in Rei are internal reads. [Web reading](web-reading.md) explains local-network access and redirects.
 
-For browser typing, Rei uses the chat's private-data flag. Knowledge and Library reads and connectors that hold private data can set this flag. It describes what the chat has seen. A typing card offers **Just this once** or **This site for this chat** for the origin that owns the target field, including an embedded frame. Rei verifies the destination before typing. Mixed browser batches that include other actions use their own approval. Browsers can submit or publish through generic page interactions, so the table's send and irreversible rows apply to built-in effects Rei can identify.
+For browser typing, Rei uses the chat's private-data flag. Knowledge and Library reads and connectors that hold private data can set this flag. It describes what the chat has seen. In Strict, a typing card offers **Just this once** or **This site for this chat** for the origin that owns the target field, including an embedded frame. Rei verifies the destination before typing. In Standard, direct typing and batches of typing and read-only steps run automatically. A batch that combines private typing with actions such as clicking or selecting uses the mixed batch approval rules. Browsers can submit or publish through generic page interactions, so the table's send and irreversible rows apply to built-in effects Rei can identify.
 
 Connector calls use **Always Ask**, **Read-only**, **Read and write** (reads and reversible writes run automatically; sends, deletes and tools marked destructive still ask), or the connector's explicitly confirmed **YOLO** setting. Sandbox commands use the agent's [network setting](sandbox-network.md).
 

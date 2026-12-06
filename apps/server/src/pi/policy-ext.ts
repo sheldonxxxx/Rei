@@ -39,7 +39,9 @@ export interface ToolPolicy {
   triggerConfiguration?: boolean;
   /** Public research grants cover these calls only. */
   webResearch?: (args: JsonObject) => boolean;
-  /** Private browser typing can be approved for a site in this chat. */
+  /** Explicit browser opens are automatic in Standard and YOLO. */
+  browserOpen?: boolean;
+  /** Strict can approve private browser typing for a site in this chat. */
   browserInput?: (args: JsonObject) => boolean;
   /**
    * Signal keys the call parks on, with no deadline, while it must not run yet (the browser's tools while the user controls
@@ -325,9 +327,11 @@ export function evaluateTool(
     ? "web"
     : browserInput
       ? "browser_site"
-      : tool.triggerConfiguration
-        ? "trigger_configuration"
-        : undefined;
+      : tool.browserOpen
+        ? "browser_open"
+        : tool.triggerConfiguration
+          ? "trigger_configuration"
+          : undefined;
   const found = approvals.findGrant({ ...key, agentId: session.agent_id });
   const grant =
     (found && grantValid(found) ? found : undefined) ?? (web ? approvals.findWebGrant(session.id) : undefined);
