@@ -6,8 +6,8 @@
 # route to the internet: the egress proxy is the only way out (see containers/compose.yaml).
 # The same image runs once as root (exec-keys) to generate the ssh keys into the two key volumes.
 #
-# Preinstalled for the agent's real work: Node 26 with npm, npx and corepack; uv (uv, uvx, uv tool run) with a Python it
-# can use; and common CLI, document, and data tools. The root filesystem is read-only at run time, so everything the
+# Preinstalled for the agent's real work: Node 26 with npm and npx, uv and Python with common libraries, and CLI,
+# document, and data tools. The root filesystem is read-only at run time, so everything the
 # agent installs goes to its home (uv and npm caches) or /workspace; nothing can be installed system-wide at run time.
 # The caches live in /home/agent/.cache, a volume compose mounts there (the rest of the home is a tmpfs), and the
 # directory is created here owned by the agent so a fresh volume starts writable.
@@ -27,7 +27,7 @@ RUN apt-get update \
  && sed -i 's/^agent:!:/agent:*:/' /etc/shadow \
  && mkdir /workspace && chown 1000:1000 /workspace \
  && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
-# Node 26 from the official image: node, npm, npx, corepack, yarn. The directories are copied whole so npm's relative
+# Node 26 from the official image with npm and npx. The directories are copied whole so npm's relative
 # symlinks keep resolving; the official image's /usr/local is otherwise the same as this base.
 COPY --from=node /usr/local/bin /usr/local/bin
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
@@ -44,7 +44,12 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python \
     PATH=/home/agent/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false
-RUN env UV_CACHE_DIR=/tmp/uv-cache uv python install 3.13 --default \
+# Install Python links in /usr/local/bin so they also work in SSH sessions with a fresh home directory.
+# Populate uv's managed interpreter while building the image. Its externally managed marker stays in place at runtime.
+RUN env UV_CACHE_DIR=/tmp/uv-cache UV_PYTHON_BIN_DIR=/usr/local/bin uv python install 3.13 --default \
+ && env UV_CACHE_DIR=/tmp/uv-cache uv pip install --python /usr/local/bin/python3 --break-system-packages --only-binary :all: \
+      numpy openpyxl pandas pillow pymupdf requests \
+ && uv pip check --python /usr/local/bin/python3 \
  && rm -rf /tmp/uv-cache \
  && install -d -o 1000 -g 1000 -m 0700 /home/agent/.cache /home/agent/.cache/uv /home/agent/.cache/npm \
  && chmod -R a+rX /opt/uv \
