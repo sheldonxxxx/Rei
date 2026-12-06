@@ -15,6 +15,7 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import type { ActionClass, Connector, ConnectorToolClass, McpToolInfo, TaintLabel } from "@rei/protocol";
+import type { AttachmentRow } from "../attachments/service.ts";
 import type { ConnectorIndexSource, IndexConnector } from "../capabilities/extension.ts";
 import { type ConnectorToolInfo, directoryLine } from "../capabilities/search.ts";
 import type { LibraryService } from "../library/service.ts";
@@ -23,6 +24,7 @@ import { POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../p
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { AppStore, RunRow, SessionRow } from "../store/store.ts";
+import { toBase64 } from "../util/encoding.ts";
 import { MCP_GRANT_CONNECTOR, MCP_GRANT_OPERATION, McpCallError, type McpService, mcpDestination } from "./service.ts";
 
 export const CONNECTOR_TOOLS = "connector_tools";
@@ -453,6 +455,211 @@ export function outputSchemaOf(tool: McpToolInfo): JsonObject | undefined {
   return schema;
 }
 
+/** Maximum raw file bytes decoded and base64-encoded per MCP connector call. */
+export const MAX_MCP_FILE_BYTES = 15 * 1024 * 1024;
+const FILE_REF_RE = /^file:([^@\s]+)(?:@([^\s]+))?$/;
+const ATTACHMENT_REF_RE = /^attachment:([^\s]+)$/;
+const COMPOSITE_KEYWORDS = ["anyOf", "oneOf", "allOf"] as const;
+
+function resolveJsonPointer(root: JsonObject, ref: string): JsonObject | undefined {
+  if (!ref.startsWith("#/")) return undefined;
+  let current: unknown = root;
+  for (const segment of ref.slice(2).split("/")) {
+    if (!current || typeof current !== "object" || Array.isArray(current)) return undefined;
+    const key = segment.replace(/~1/g, "/").replace(/~0/g, "~");
+    current = (current as Record<string, unknown>)[key];
+  }
+  return current && typeof current === "object" && !Array.isArray(current) ? (current as JsonObject) : undefined;
+}
+
+function derefSchema(root: JsonObject | undefined, node: unknown, seen = new Set<string>()): JsonObject | undefined {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return undefined;
+  const obj = node as JsonObject;
+  if (typeof obj.$ref === "string" && root) {
+    if (seen.has(obj.$ref)) return obj;
+    seen.add(obj.$ref);
+    const resolved = resolveJsonPointer(root, obj.$ref);
+    if (resolved) {
+      const deeper = derefSchema(root, resolved, seen) ?? resolved;
+      return typeof obj.contentEncoding === "string" ? { ...deeper, contentEncoding: obj.contentEncoding } : deeper;
+    }
+  }
+  return obj;
+}
+
+function schemaBranches(root: JsonObject | undefined, schema: JsonObject): JsonObject[] {
+  const out: JsonObject[] = [schema];
+  for (const kw of COMPOSITE_KEYWORDS) {
+    const raw = schema[kw];
+    if (!Array.isArray(raw)) continue;
+    for (const branch of raw) {
+      const resolved = derefSchema(root, branch);
+      if (resolved) out.push(resolved);
+    }
+  }
+  return out;
+}
+
+function isBase64SchemaNode(root: JsonObject | undefined, node: unknown, seen = new Set<object>()): boolean {
+  const schema = derefSchema(root, node);
+  if (!schema || seen.has(schema)) return false;
+  seen.add(schema);
+  if (schema.contentEncoding === "base64") return true;
+  for (const kw of COMPOSITE_KEYWORDS) {
+    const raw = schema[kw];
+    if (!Array.isArray(raw)) continue;
+    for (const branch of raw) {
+      if (isBase64SchemaNode(root, branch, seen)) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether any parameter in a tool's JSON Schema declares `contentEncoding: "base64"`. */
+export function hasBase64FileParam(inputSchema: JsonObject | undefined): boolean {
+  const seen = new Set<object>();
+  const walk = (node: unknown): boolean => {
+    const schema = derefSchema(inputSchema, node);
+    if (!schema || seen.has(schema)) return false;
+    seen.add(schema);
+    if (schema.contentEncoding === "base64") return true;
+    for (const kw of COMPOSITE_KEYWORDS) {
+      const raw = schema[kw];
+      if (Array.isArray(raw) && raw.some(walk)) return true;
+    }
+    if (schema.items && walk(schema.items)) return true;
+    if (
+      schema.additionalProperties &&
+      typeof schema.additionalProperties === "object" &&
+      walk(schema.additionalProperties)
+    )
+      return true;
+    if (schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+      for (const prop of Object.values(schema.properties)) {
+        if (walk(prop)) return true;
+      }
+    }
+    return false;
+  };
+  return walk(inputSchema);
+}
+
+function childPropertySchema(
+  root: JsonObject | undefined,
+  schema: JsonObject | undefined,
+  key: string,
+): JsonObject | undefined {
+  if (!schema) return undefined;
+  for (const branch of schemaBranches(root, schema)) {
+    const props = branch.properties;
+    if (props && typeof props === "object" && !Array.isArray(props) && key in props) {
+      return derefSchema(root, (props as Record<string, unknown>)[key]);
+    }
+  }
+  for (const branch of schemaBranches(root, schema)) {
+    if (branch.additionalProperties && typeof branch.additionalProperties === "object") {
+      return derefSchema(root, branch.additionalProperties);
+    }
+  }
+  return undefined;
+}
+
+function childItemSchema(root: JsonObject | undefined, schema: JsonObject | undefined): JsonObject | undefined {
+  if (!schema) return undefined;
+  for (const branch of schemaBranches(root, schema)) {
+    if ("items" in branch && branch.items) {
+      return derefSchema(root, branch.items);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolve `file:<fileId>`, `file:<fileId>@<versionId>`, and `attachment:<attachmentId>` strings on any argument
+ * whose JSON Schema declares `contentEncoding: "base64"`, returning a cloned arguments object for `mcp.call`.
+ */
+export async function resolveMcpFileArgs(deps: {
+  rootSchema: JsonObject | undefined;
+  args: Record<string, unknown>;
+  library: LibraryService | undefined;
+  session: SessionRow;
+  store: AppStore;
+}): Promise<Record<string, unknown>> {
+  const { rootSchema, args, library, session, store } = deps;
+  let totalBytes = 0;
+
+  async function encodeRef(value: string): Promise<string> {
+    if (!value.startsWith("file:") && !value.startsWith("attachment:")) return value;
+    if (!library) throw new McpCallError("File storage is unavailable for this session.");
+
+    let row: AttachmentRow | undefined;
+    if (value.startsWith("file:")) {
+      const match = FILE_REF_RE.exec(value);
+      if (!match) throw new McpCallError(`Invalid Library file reference: ${value}`);
+      if (store.agentCapabilities(session.agent_id).library === "off") {
+        throw new McpCallError("File Library access is disabled for this agent.");
+      }
+      const [, fileId, versionId] = match;
+      try {
+        const ref = versionId
+          ? { fileId: fileId!, versionId }
+          : { fileId: fileId!, versionId: library.row(fileId!, false).current_version };
+        const att = library.resolve(ref, true);
+        row = library.attachments.row(att.id);
+      } catch {
+        throw new McpCallError(`Library file ${value} is unavailable.`);
+      }
+    } else {
+      const match = ATTACHMENT_REF_RE.exec(value);
+      if (!match) throw new McpCallError(`Invalid attachment reference: ${value}`);
+      row = library.attachments.accessible(match[1]!, session.id);
+    }
+
+    if (!row || row.size <= 0) throw new McpCallError(`File ${value} is empty or unavailable.`);
+    if (row.size > MAX_MCP_FILE_BYTES || totalBytes + row.size > MAX_MCP_FILE_BYTES) {
+      throw new McpCallError(`Referenced files exceed the ${MAX_MCP_FILE_BYTES / (1024 * 1024)} MiB limit.`);
+    }
+
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = await library.attachments.bytes(row, MAX_MCP_FILE_BYTES);
+    } catch {
+      throw new McpCallError(`File ${value} could not be read.`);
+    }
+    totalBytes += bytes.byteLength;
+    return toBase64(bytes);
+  }
+
+  async function walk(schemaNode: unknown, value: unknown): Promise<unknown> {
+    const schema = derefSchema(rootSchema, schemaNode);
+    if (typeof value === "string") {
+      return isBase64SchemaNode(rootSchema, schema) ? await encodeRef(value) : value;
+    }
+    if (Array.isArray(value)) {
+      const itemSchema = childItemSchema(rootSchema, schema);
+      const out: unknown[] = [];
+      for (const item of value) out.push(await walk(itemSchema, item));
+      return out;
+    }
+    if (value && typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        out[k] = await walk(childPropertySchema(rootSchema, schema, k), v);
+      }
+      return out;
+    }
+    return value;
+  }
+
+  const root = derefSchema(rootSchema, rootSchema);
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) {
+    out[k] = await walk(childPropertySchema(rootSchema, root, k), v);
+  }
+  return out;
+}
+
 /** The tool's input schema as Pi parameters: an object schema, whatever the connector sent. */
 function parametersOf(tool: McpToolInfo): JsonObject {
   const schema = tool.inputSchema as JsonObject | undefined;
@@ -470,9 +677,15 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
   };
   const title = entry.tool.title && entry.tool.title !== toolName ? ` (${entry.tool.title})` : "";
   const outputSchema = outputSchemaOf(entry.tool);
+  const fileRefHint = hasBase64FileParam(entry.tool.inputSchema as JsonObject | undefined)
+    ? " For base64 file parameters (contentEncoding: base64), pass a Library or attachment reference (file:<fileId>, file:<fileId>@<versionId>, or attachment:<attachmentId>); Rei encodes the bytes before sending."
+    : "";
   return policyTool(catalog, connectorToolPolicy(deps, entry), {
     name: entry.name,
-    description: clip(`${entry.connectorName} connector, ${toolName}${title}: ${entry.tool.description}`.trim(), 2_000),
+    description: clip(
+      `${entry.connectorName} connector, ${toolName}${title}: ${entry.tool.description}${fileRefHint}`.trim(),
+      2_000,
+    ),
     parameters: parametersOf(entry.tool) as never,
     ...(outputSchema ? { structuredOutputSchema: outputSchema } : {}),
     // Policy decides every call, scripts included; which connectors a script sees is narrowed per session (codemode.ts).
@@ -502,7 +715,14 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
       const { connector } = resolved;
       const stepId = ctx.run ? store.latestModelStep(ctx.run.id) : undefined;
       try {
-        const result = await mcp.call(connector, toolName, args as Record<string, unknown>, stepId, {
+        const callArgs = await resolveMcpFileArgs({
+          rootSchema: entry.tool.inputSchema as JsonObject | undefined,
+          args: args as Record<string, unknown>,
+          library: deps.library,
+          session: ctx.session,
+          store,
+        });
+        const result = await mcp.call(connector, toolName, callArgs, stepId, {
           definition: directory.registered(treeId, entry.name)?.tool ?? entry.tool,
           beforeDispatch: () => {
             if (!directory.allowed(ctx.session.agent_id, connector.id))

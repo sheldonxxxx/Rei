@@ -776,3 +776,26 @@ it("provisions an MCP connection idempotently across concurrent requests and res
   expect((await rig.json(await create(request))).connector.id).toBe(entries[0].connector.id);
   expect(entries[0].connector).not.toHaveProperty("ownerKey");
 });
+
+it("accepts MCP tool-call arguments larger than 1 MiB up to the 20 MiB cap", async () => {
+  rig = startMcpRig({ world: { require: null } });
+  const { connector } = await rig.json(await create());
+  const { tools } = await rig.json(await rig.request("GET", `/mcp/connectors/${connector.id}/tools`));
+  const { id, name, url, auth, status, createdAt } = connector;
+  const expected = {
+    connector: { id, name, url, auth, status, createdAt },
+    tool: tools.find((t: { name: string }) => t.name === "echo"),
+  };
+
+  const largeText = "A".repeat(1_500_000);
+  const ok = await call(id, { tool: "echo", arguments: { text: largeText }, expected });
+  expect(ok.status).toBe(200);
+  expect(rig.world.state.toolCalls).toEqual([{ name: "echo", arguments: { text: largeText } }]);
+
+  const tooBig = await rig.request("POST", `/mcp/connectors/${id}/call`, {
+    tool: "echo",
+    arguments: { text: "B".repeat(21 * 1024 * 1024) },
+    expected,
+  });
+  expect(tooBig.status).toBe(400);
+});
