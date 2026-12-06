@@ -91,6 +91,34 @@ describe("the Conversation View over HTTP", () => {
     expect(older.body.items.at(-1)).toEqual(chip);
   });
 
+  it("streams the reply finish time and preserves it in history", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    const path = `/api/sessions/${id}/stream`;
+    const stream = new ViewReader(new SseReader(await server.client.raw("GET", path), path));
+    try {
+      await say(server, id, "Hello");
+      const view = await stream.waitForView(
+        (v) => v.items.some((item) => item.role === "assistant" && item.finishedAt !== undefined),
+        5_000,
+        "a reply with its finish time",
+      );
+      const reply = view.items.find((item) => item.role === "assistant")!;
+      expect(reply.status).toBe("complete");
+      expect(reply.finishedAt).toEqual(expect.any(Number));
+      const history = await detail(server, id);
+      expect(history.messages.find((item) => item.id === reply.id)?.finishedAt).toBe(reply.finishedAt);
+      expect(history.messages.find((item) => item.role === "user")?.finishedAt).toBeUndefined();
+
+      const fork = await server.client.post(`/api/sessions/${id}/fork`, { messageId: reply.id });
+      expect(fork.status).toBe(200);
+      const copied = await detail(server, fork.body.session.id);
+      expect(copied.messages.find((item) => item.role === "assistant")?.finishedAt).toBe(reply.finishedAt);
+    } finally {
+      await stream.sse.close();
+    }
+  });
+
   it("resending a requestId returns the same run and starts no second one", async () => {
     server = await startSignedIn();
     const id = await chat(server);
@@ -210,7 +238,7 @@ describe("the view model", () => {
         id,
         conversationId: "c",
         kind: "pi.assistant",
-        model: [{ role: "assistant", content: [{ type: "text", text }], stopReason, timestamp: id }],
+        model: [{ role: "assistant", content: [{ type: "text", text }], stopReason, timestamp: id, durationMs: 10 }],
       }) as unknown as EntryRecord;
     const entries = [
       {
@@ -240,6 +268,7 @@ describe("the view model", () => {
       ["user", "Explain it"],
       ["assistant", "The first half.\n\nThe answer."],
     ]);
+    expect(view.items[1]).toMatchObject({ createdAt: 2, finishedAt: 13 });
   });
 
   it("puts a surface between the prose written before it and the answer after it", () => {

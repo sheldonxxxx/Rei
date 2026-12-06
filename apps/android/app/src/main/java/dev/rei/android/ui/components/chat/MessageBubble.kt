@@ -1,5 +1,6 @@
 package dev.rei.android.ui.components.chat
 
+import android.text.format.DateFormat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -57,6 +59,7 @@ import dev.rei.android.ui.theme.ReiEnter
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 import dev.rei.android.ui.theme.arrive
+import java.util.Date
 
 /** Your message: right-aligned in `surfaceContainerHigh`, up to 85 % of the width. No arrival animation: you just wrote it. */
 @Composable
@@ -237,6 +240,22 @@ fun AssistantBubble(
             )
         } else if (message?.status == "aborted") {
             Text(stringResource(R.string.chat_msg_stopped), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (!streaming && (message?.status == "complete" || message?.status == "aborted" || failed)) {
+            message.finishedAt?.let { millis ->
+                val context = LocalContext.current
+                val date = Date(millis)
+                Text(
+                    stringResource(
+                        R.string.chat_msg_finished_at,
+                        DateFormat.getMediumDateFormat(context).format(date),
+                        DateFormat.getTimeFormat(context).format(date),
+                    ),
+                    Modifier.padding(start = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
         }
         if (actions != null && hasContent && !streaming) ReplyActionRow(actions)
     }

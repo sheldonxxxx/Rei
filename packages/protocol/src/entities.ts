@@ -426,6 +426,8 @@ export interface Message extends MessageContext {
    * never sees it and history search does not index it.
    */
   thinking?: string[];
+  /** When this assistant reply finished, if recorded. */
+  finishedAt?: number;
   createdAt: number;
 }
 

@@ -793,6 +793,8 @@ function AssistantItem({ message, onBranch, full, latest, waitingForApproval, on
 
   const streaming = message.status === "streaming";
   const done = message.status === "complete" || message.status === "aborted";
+  const finishedAt =
+    (done || message.status === "error") && message.finishedAt !== undefined ? new Date(message.finishedAt) : null;
   const arrival = useArrival("rise");
   const attachments = message.attachments ?? [];
   // A Library file the reply carries is known without a fetch: its embeds show as images and open straight away.
@@ -895,6 +897,11 @@ function AssistantItem({ message, onBranch, full, latest, waitingForApproval, on
         </p>
       )}
       {embeddedPreview && <FilePreview file={embeddedPreview} onClose={() => setEmbeddedPreview(null)} />}
+      {finishedAt && !Number.isNaN(finishedAt.getTime()) && (
+        <time dateTime={finishedAt.toISOString()} className="mt-1 block text-xs tabular-nums text-muted-foreground">
+          Finished {finishedAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+        </time>
+      )}
       {done && message.text && (
         <div className={ACTIONS}>
           <CopyButton text={message.parts ? partsText(message.parts) : message.text} label="Copy reply" />

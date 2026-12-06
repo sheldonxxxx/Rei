@@ -148,7 +148,7 @@ class AccessibilityLayoutTest {
         var copyCalls = 0
         var inspectCalls = 0
         val userMsg = Message(id = "u1", role = "user", text = "Check deployment status", status = "sent")
-        val assistantMsg = Message(id = "a1", role = "assistant", text = "All checks passed.", status = "done")
+        val assistantMsg = Message(id = "a1", role = "assistant", text = "All checks passed.", status = "complete", finishedAt = 1796343600000L)
         compose.setContent {
             ReiTheme {
                 Column {
@@ -167,6 +167,7 @@ class AccessibilityLayoutTest {
         }
         compose.onNodeWithText("Check deployment status").assertIsDisplayed()
         compose.onNodeWithText("All checks passed.").assertIsDisplayed()
+        compose.onNodeWithText("Finished ", substring = true).assertIsDisplayed()
 
         val optionsLabel = str(R.string.chat_msg_options)
         val copyLabel = str(R.string.common_copy)

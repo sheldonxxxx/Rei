@@ -10,6 +10,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
+import kotlinx.serialization.json.longOrNull
 
 data class Health(val protocolVersion: Int, val minClientProtocol: Int)
 
@@ -68,6 +69,7 @@ data class Message(
     val trigger: TriggerMessage? = null,
     val report: WorkerReport? = null,
     val surfaceAction: Pair<String, String>? = null,
+    val finishedAt: Long? = null,
 )
 
 /** A scheduled or event-driven reminder, result, or problem posted in Home chat. */
@@ -254,6 +256,7 @@ internal fun JsonObject.message() = Message(
     status = string("status"),
     requestId = optionalString("requestId"),
     createdAt = getValue("createdAt").jsonPrimitive.long,
+    finishedAt = get("finishedAt")?.jsonPrimitive?.longOrNull,
     attachments = objects("attachments").map { it.string("name") },
     approval = (get("approval") as? JsonObject)?.approval(),
     parts = objects("parts").mapNotNull { part ->

@@ -472,6 +472,7 @@ export const MessageSchema = named(
     requestId: opt(str()),
     steer: opt(bool()),
     thinking: opt(arr(str(), { description: "An imported reply's reasoning, for detail mode; never model context." })),
+    finishedAt: opt(at()),
     createdAt: at(),
   }),
 );
