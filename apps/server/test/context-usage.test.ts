@@ -14,6 +14,40 @@ afterEach(async () => {
 });
 
 describe("context usage snapshot", () => {
+  it("keeps the previous usage snapshot when a model call fails without reporting usage", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: () => ({
+        kind: "text",
+        text: "ok",
+        usage: { input_tokens: 1200, output_tokens: 180, total_tokens: 1380 },
+      }),
+    });
+    server = await startSignedIn({ gatewayUrl: gateway.url });
+    const id = await chat(server);
+    await say(server, id, "Hello");
+    await settled(server, id);
+    const previous = (await server.client.get(`/api/sessions/${id}/context`)).body;
+    expect(previous).toMatchObject({ inputTokens: 1200, outputTokens: 180 });
+    expect(previous.maxTokens).toBeGreaterThan(0);
+
+    gateway.setBehavior(() => ({ kind: "status", status: 400 }));
+    await say(server, id, "Try again");
+    const failed = await settled(server, id, 2);
+    expect(failed.runs[1]?.status).toBe("failed");
+    expect((await server.client.get(`/api/sessions/${id}/context`)).body).toEqual(previous);
+
+    const fresh = await chat(server);
+    await say(server, fresh, "Hello");
+    await settled(server, fresh);
+    expect((await server.client.get(`/api/sessions/${fresh}/context`)).body).toMatchObject({
+      maxTokens: previous.maxTokens,
+      inputTokens: null,
+      cachedTokens: null,
+      outputTokens: null,
+    });
+  });
+
   it("reports inclusive input, output and model capacity for the latest call, with unknowns for unreported usage", async () => {
     gateway = await startFakeGateway({
       bearer: STANDIN,
