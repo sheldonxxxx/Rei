@@ -217,6 +217,8 @@ describe("limits", () => {
     }
     const homePayload = stepPayloads(server, parent).join("\n");
     expect(homePayload).toContain("In this home chat");
+    expect(homePayload).toContain("respond immediately or after a few quick searches");
+    expect(homePayload).toContain("For longer multi-step tasks, hand off the work early using start_session");
     expect(homePayload).toContain("<session_role>");
     const workerPayload = stepPayloads(server, child!.id).join("\n");
     expect(workerPayload).toContain("This is a worker session");

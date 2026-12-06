@@ -37,9 +37,12 @@ const DELEGATION_REPORT_LINES = [
   "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
 ];
 
+const DELEGATION_HANDOFF_LINE =
+  "- Answer directly in this chat when you can respond immediately or after a few quick searches. For longer multi-step tasks, hand off the work early using start_session with a self-contained brief so this chat stays available for the user’s next message.";
+
 export const DELEGATION_NOTE = [
   "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions acting as your own background assistants.",
-  "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
+  DELEGATION_HANDOFF_LINE,
   "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
   "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
   "- Workers using your agent share your sandbox workspace; a worker using another agent uses that agent's workspace, so include the context it needs in the brief.",
@@ -48,7 +51,7 @@ export const DELEGATION_NOTE = [
 
 export const DELEGATION_OWN_NOTE = [
   "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions using your own agent, acting as your own background assistants.",
-  "- Use start_session with a clear brief for substantial multi-step work (research, long writing, anything that takes many steps). Answer small requests directly.",
+  DELEGATION_HANDOFF_LINE,
   "- After starting a session, tell the user in one sentence what you started and end your turn. Do not do the same work yourself, and do not check on it while it runs: it works on its own and posts one report back to this chat when it finishes, which starts your next turn. A session whose run fails posts no report: it shows as failed, and reports once a Continue finishes the work.",
   "- Use list_sessions, message_session and cancel_session when the user asks about a session you started, or wants to change or cancel it.",
   "- Workers share your sandbox workspace, so include the context it needs in the brief.",
@@ -132,7 +135,7 @@ export function createSessionExtension(
       name: "start_session",
       callers: MODEL_ONLY,
       description:
-        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Use it for substantial multi-step work; it returns at once. Give a self-contained brief: the session cannot see this chat.",
+        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Use it early for longer multi-step work so the home chat stays available. It returns at once. Give a self-contained brief: the session cannot see this chat.",
       parameters: obj({
         brief: str({ description: "What the session should do, with all the context it needs." }),
         title: opt(str({ description: "A short title. Default: the first line of the brief." })),
