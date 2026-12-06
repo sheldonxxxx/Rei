@@ -302,6 +302,7 @@ describe("the sandbox tools", () => {
       backend,
       egress,
       catalog,
+      images: { prepare: async () => undefined },
       proxy: options.proxy,
       deadlineMarginS: options.margin ?? 0.1,
     });

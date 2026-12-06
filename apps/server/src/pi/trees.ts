@@ -568,6 +568,7 @@ export class TreeManager {
           backend: execBackend,
           egress: d.exec.egress,
           catalog: d.catalog,
+          images: await this.#imageProcessor(),
           proxy: d.exec.proxy,
         }),
       );

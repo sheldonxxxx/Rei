@@ -5,6 +5,8 @@
 
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
+import { type ExecutionEnv, err, FileError, ok } from "@earendil-works/pi-durable/env";
+import type { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { SandboxNetworkMode } from "@rei/protocol";
@@ -33,6 +35,7 @@ export interface ExecToolsDeps {
   backend: Pick<ExecBackend, "cwd" | "ready" | "reset">;
   egress: EgressService;
   catalog: ToolCatalog;
+  images: Awaited<ReturnType<typeof createNodePhotonImages>>;
   /** `host:port` of the egress proxy as the sandbox reaches it; unset: no token and no proxy variables, so no network. */
   proxy?: string | undefined;
   /** Test hook: the outer deadline margin. */
@@ -40,6 +43,34 @@ export interface ExecToolsDeps {
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const MAX_IMAGE_READ_BYTES = 20 * 1024 * 1024;
+
+/** Pi reads images in one request before decoding them. Text reads remain chunked. */
+function boundedReadEnv(env: ExecutionEnv): ExecutionEnv {
+  const open: ExecutionEnv["openBinaryReader"] = async (path, options, context) => {
+    const opened = await env.openBinaryReader(path, options, context);
+    if (!opened.ok) return opened;
+    const reader = opened.value;
+    return ok({
+      info: (ctx) => reader.info(ctx),
+      close: (ctx) => reader.close(ctx),
+      scanLines: (options, ctx) => reader.scanLines(options, ctx),
+      read: (offset, length, ctx) =>
+        length > MAX_IMAGE_READ_BYTES
+          ? Promise.resolve(
+              err(new FileError("invalid", "This image is too large to inspect. Use a copy under 20 MiB.", path)),
+            )
+          : reader.read(offset, length, ctx),
+    });
+  };
+  return new Proxy(env, {
+    get(target, key) {
+      if (key === "openBinaryReader") return open;
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 /** The command's timeout in seconds: the default when none is given, at most the cap; anything invalid goes on to Pi to refuse. */
 export function effectiveTimeout(timeout: number | undefined): number | undefined {
@@ -114,10 +145,17 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     execute: async (args, api, context) => (await ready(api.conversationId)) ?? tool.execute(args, api, context),
   });
 
+  const readTool = createReadTool({ images: deps.images }) as ToolRegistration;
   const read = policyTool(
     catalog,
     internal("read_internal", "read", (a: { path: string }) => `Read ${a.path}`),
-    guarded({ ...(createReadTool() as ToolRegistration), replay: "safe", callers: MODEL_AND_SCRIPTS }),
+    guarded({
+      ...readTool,
+      replay: "safe",
+      callers: MODEL_AND_SCRIPTS,
+      execute: (args, api, context) =>
+        readTool.execute(args, { ...api, env: api.env && boundedReadEnv(api.env) }, context),
+    }),
   );
   const write = policyTool(
     catalog,
