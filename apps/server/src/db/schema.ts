@@ -504,6 +504,9 @@ CREATE TABLE usage_daily (
         reasoning_output_known INTEGER NOT NULL DEFAULT 0 CHECK (reasoning_output_known >= 0),
         cache_pair_input INTEGER NOT NULL DEFAULT 0 CHECK (cache_pair_input >= 0),
         cache_pair_cached INTEGER NOT NULL DEFAULT 0 CHECK (cache_pair_cached >= 0),
+        throughput_output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (throughput_output_tokens >= 0),
+        throughput_ms INTEGER NOT NULL DEFAULT 0 CHECK (throughput_ms >= 0),
+        throughput_calls INTEGER NOT NULL DEFAULT 0 CHECK (throughput_calls >= 0),
         calls_reported INTEGER NOT NULL DEFAULT 0 CHECK (calls_reported >= 0),
         calls_unreported INTEGER NOT NULL DEFAULT 0 CHECK (calls_unreported >= 0),
         updated_at INTEGER NOT NULL,
@@ -1117,6 +1120,15 @@ function ensureUsageCachePairColumns(db: Db): void {
   );
 }
 
+/** Older usage totals do not have matched timing; begin with empty throughput counters. */
+function ensureUsageThroughputColumns(db: Db): void {
+  const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(usage_daily)").map((c) => c.name));
+  for (const name of ["throughput_output_tokens", "throughput_ms", "throughput_calls"]) {
+    if (!columns.has(name))
+      db.exec(`ALTER TABLE usage_daily ADD COLUMN ${name} INTEGER NOT NULL DEFAULT 0 CHECK (${name} >= 0)`);
+  }
+}
+
 // Message versions (Retry and Edit rewind a chat in place). One row per Pi conversation a session has had: the session's
 // original (written on its first rewind, with no parent) and each rewind's fork. `sessions.pi_conversation_id` names the
 // active one. `cut_entry_id` is the last entry kept from the parent (NULL: nothing kept, a rewind of the first message).
@@ -1242,6 +1254,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       ensureStepPrefixColumns(db);
       ensureEventsSchema(db);
       ensureUsageCachePairColumns(db);
+      ensureUsageThroughputColumns(db);
       db.exec(SESSION_BRANCHES_SCHEMA);
       ensureHistoryBranchColumns(db);
       ensureApprovalCheckpointColumns(db);

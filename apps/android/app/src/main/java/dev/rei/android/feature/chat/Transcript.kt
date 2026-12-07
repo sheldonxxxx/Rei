@@ -18,7 +18,13 @@ sealed interface TranscriptItem {
     }
 
     /** An assistant reply: being written, finished, stopped or failed. [retryOf] is your message it answers, for Retry on the last reply. */
-    data class Reply(val message: Message, val isLast: Boolean, val retryOf: Message?, val workerResult: WorkerReport? = null) : TranscriptItem {
+    data class Reply(
+        val message: Message,
+        val isLast: Boolean,
+        val retryOf: Message?,
+        val workerResult: WorkerReport? = null,
+        val outputTokensPerSecond: Double? = null,
+    ) : TranscriptItem {
         override val key get() = message.id
     }
 
@@ -82,6 +88,7 @@ fun buildTranscript(
 ): List<TranscriptItem> {
     val ordered = liftApprovals(messages)
     val traceRuns = runs.filter { showDetails || !it.dismissed }
+    val runsById = runs.associateBy(RunTrace::runId)
     val runsByTrigger = traceRuns.filter { it.triggerMessageId != null && it.steps.isNotEmpty() }.groupBy { it.triggerMessageId }
     val hideWorkerCards = home && !showDetails
     val reports = if (hideWorkerCards) messages.mapNotNull { message ->
@@ -121,6 +128,7 @@ fun buildTranscript(
                 items += TranscriptItem.Reply(
                     message, isLast = message.id == lastReply, retryOf = lastUser,
                     workerResult = message.runId?.let(reports::get),
+                    outputTokensPerSecond = runsById[message.runId]?.outputTokensPerSecond,
                 )
             }
             message.role == "compaction" -> items += TranscriptItem.Notice(

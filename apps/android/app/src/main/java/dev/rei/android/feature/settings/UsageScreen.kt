@@ -134,7 +134,7 @@ private fun UsageContent(data: UsageData) {
             StatusBanner(stringResource(R.string.settings_usage_unreported_calls, compactCount(totals.callsUnreported)))
         }
         Breakdown(stringResource(R.string.settings_usage_by_purpose), data.byPurpose, cacheHit = false)
-        Breakdown(stringResource(R.string.settings_usage_by_model), data.byModel, cacheHit = true)
+        Breakdown(stringResource(R.string.settings_usage_by_model), data.byModel, cacheHit = true, showThroughput = true)
         Breakdown(stringResource(R.string.settings_usage_by_agent), data.byAgent, cacheHit = false)
         Breakdown(stringResource(R.string.settings_usage_by_day), data.daily, cacheHit = false)
     }
@@ -210,7 +210,7 @@ private fun Bar(fraction: Float, modifier: Modifier = Modifier) {
 
 /** One breakdown as a card: each row names what it covers, its tokens processed, a bar against the largest row, and the detail. */
 @Composable
-internal fun Breakdown(title: String, rows: List<UsageRow>, cacheHit: Boolean) {
+internal fun Breakdown(title: String, rows: List<UsageRow>, cacheHit: Boolean, showThroughput: Boolean = false) {
     if (rows.isEmpty()) return
     val bars = shares(rows)
     SettingsGroup(title = title) {
@@ -232,6 +232,16 @@ internal fun Breakdown(title: String, rows: List<UsageRow>, cacheHit: Boolean) {
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (showThroughput) {
+                    val rate = row.outputTokensPerSecond
+                    val detail = if (rate == null) stringResource(R.string.settings_usage_throughput_unavailable) else stringResource(
+                        R.string.settings_usage_throughput_measured,
+                        stringResource(R.string.output_tokens_per_second, rate),
+                        compactCount(row.throughputMeasuredCalls),
+                        compactCount(totals.calls),
+                    )
+                    Text(detail, style = MaterialTheme.typography.bodySmall.tabular(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             if (index < rows.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
         }

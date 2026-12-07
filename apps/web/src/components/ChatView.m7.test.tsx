@@ -338,6 +338,39 @@ describe("ChatView: Edit and message versions", () => {
 });
 
 describe("ChatView: Simple mode stays simple", () => {
+  it("shows a measured run's rate beside the finished timestamp of its plain reply", async () => {
+    const measured = runTrace();
+    const getTrace = vi.fn().mockResolvedValue({
+      session: session(),
+      runs: [
+        {
+          ...measured,
+          steps: [step()],
+          totals: { ...measured.totals, toolCalls: 0, outputTokensPerSecond: 84.3 },
+        },
+      ],
+      next: null,
+    });
+    const { es } = setup({ getTrace });
+    open(es, session(), [
+      userMsg(),
+      message({ id: "a1", role: "assistant", status: "complete", text: "One answer", runId: "r1", finishedAt: 5000 }),
+      message({
+        id: "a2",
+        role: "assistant",
+        status: "complete",
+        text: "Another answer",
+        runId: "r2",
+        finishedAt: 6000,
+      }),
+    ]);
+    const rate = await screen.findByText(/84\.3 tok\/s/);
+    const timestamps = screen.getAllByText(/^Finished /);
+    expect(rate.parentElement).toBe(timestamps[0]!.parentElement);
+    expect(timestamps[1]!.parentElement?.textContent).not.toContain("tok/s");
+    expect(screen.queryByRole("button", { name: /^Worked/ })).toBeNull();
+  });
+
   it.each([false, true])("renders Home worker results with the right level of detail (detail=%s)", async (full) => {
     const home = session({ origin: "home" });
     const answered = run({ status: "completed", endedAt: 5 });

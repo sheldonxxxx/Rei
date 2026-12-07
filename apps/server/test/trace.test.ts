@@ -231,6 +231,25 @@ describe("a tool's pictures", () => {
 });
 
 describe("the trace API", () => {
+  it("uses only validated output and model-call time for a completed run's throughput", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    await sayAndSettle(s(), id, tool("demo_read_web", { url: "https://a.test" }));
+    const [faux] = (await trace(id)).runs;
+    expect(faux!.totals.outputTokensPerSecond).toBeUndefined();
+    const calls = faux!.steps.filter((step) => step.type === "llm.call");
+    expect(calls).toHaveLength(2);
+    store().db.run("UPDATE steps SET context_output = 100, latency_ms = 2000 WHERE id = ?", calls[0]!.id);
+    store().db.run("UPDATE steps SET context_output = 900, latency_ms = 9000 WHERE id = ?", calls[1]!.id);
+    store().db.run(
+      "UPDATE steps SET context_output = 500, latency_ms = 30000 WHERE run_id = ? AND type = 'tool.call'",
+      faux!.run.id,
+    );
+    expect((await trace(id)).runs[0]!.totals.outputTokensPerSecond).toBeCloseTo(1000 / 11);
+    store().db.run("UPDATE steps SET status = 'aborted' WHERE id = ?", calls[1]!.id);
+    expect((await trace(id)).runs[0]!.totals.outputTokensPerSecond).toBe(50);
+  });
+
   it("pages runs newest first, 30 at a time, with a cursor", async () => {
     server = await startSignedIn();
     const id = await chat(s());

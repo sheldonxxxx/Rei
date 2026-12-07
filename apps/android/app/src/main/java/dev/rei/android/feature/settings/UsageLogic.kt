@@ -71,7 +71,12 @@ internal fun cacheHitText(percent: Double?): UiText =
     if (percent == null) UiText.Resource(R.string.settings_usage_unavailable) else UiText.Literal(String.format(Locale.getDefault(), "%.1f%%", percent))
 
 /** A row of a breakdown: what it is and what it used. */
-internal data class UsageRow(val label: UiText, val totals: UsageTotals) {
+internal data class UsageRow(
+    val label: UiText,
+    val totals: UsageTotals,
+    val outputTokensPerSecond: Double? = null,
+    val throughputMeasuredCalls: Long = 0,
+) {
     /** The bar's weight: tokens processed, or input plus output when that total is missing. */
     val weight: Long get() = totals.totalProcessed.value ?: ((totals.inputTotal.value ?: 0) + (totals.outputTotal.value ?: 0))
 }
@@ -114,7 +119,13 @@ internal fun usageData(body: JsonObject, agentNames: Map<String, String>): Usage
     summary = body.section("summary").usageTotals(),
     byPurpose = body.objects("byPurpose").map { UsageRow(purposeLabel(it.string("purpose")), it.section("usage").usageTotals()) },
     byModel = body.objects("byModel").map {
-        UsageRow(UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")), it.section("usage").usageTotals())
+        val throughput = it.section("outputThroughput")
+        UsageRow(
+            UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")),
+            it.section("usage").usageTotals(),
+            outputTokensPerSecond = throughput.optionalString("tokensPerSecond")?.toDoubleOrNull(),
+            throughputMeasuredCalls = throughput.optionalString("measuredCalls")?.toLongOrNull() ?: 0,
+        )
     },
     byAgent = body.objects("byAgent").map {
         val id = it.optionalString("agentId")

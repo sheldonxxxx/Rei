@@ -9,7 +9,7 @@ import {
 import type { Db } from "../db/db.ts";
 import { providerDisplayName } from "../providers/names.ts";
 import { badRequest } from "../util/errors.ts";
-import { COLUMNS } from "./accounting.ts";
+import { COLUMNS, outputTokensPerSecond } from "./accounting.ts";
 import { readImageUsage } from "./images.ts";
 import { readSearchUsage } from "./search.ts";
 
@@ -21,6 +21,9 @@ type Row = {
   agent_id: string;
   calls_reported: number;
   calls_unreported: number;
+  throughput_output_tokens: number;
+  throughput_ms: number;
+  throughput_calls: number;
 } & Record<string, string | number>;
 export const utcDay = (n: number) => new Date(n).toISOString().slice(0, 10);
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -143,6 +146,13 @@ export function readUsage(
       providerName: providerDisplayName(providerNames, rs[0]!.provider),
       model: rs[0]!.model,
       usage: totals(rs),
+      outputThroughput: {
+        tokensPerSecond: outputTokensPerSecond(
+          rs.reduce((n, r) => n + r.throughput_output_tokens, 0),
+          rs.reduce((n, r) => n + r.throughput_ms, 0),
+        ),
+        measuredCalls: rs.reduce((n, r) => n + r.throughput_calls, 0),
+      },
     })),
     byAgent: group((r) => r.agent_id).map((rs) => ({ agentId: rs[0]!.agent_id || null, usage: totals(rs) })),
     daily: group((r) => r.day).map((rs) => ({ day: rs[0]!.day, usage: totals(rs) })),

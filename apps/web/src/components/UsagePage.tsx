@@ -352,7 +352,11 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
             <UsageTable
               title="By model"
               cacheHit
-              rows={reiData.byModel.map((r) => toTableRow(`${r.providerName} / ${r.model}`, r.usage))}
+              showThroughput
+              rows={reiData.byModel.map((r) => ({
+                ...toTableRow(`${r.providerName} / ${r.model}`, r.usage),
+                outputThroughput: r.outputThroughput,
+              }))}
             />
           )}
           <SearchUsage search={reiData.search} />

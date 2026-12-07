@@ -1,5 +1,7 @@
-import type { GatewayEmbeddingsUsage, GatewayReadsUsage } from "@rei/protocol";
+import type { GatewayEmbeddingsUsage, GatewayReadsUsage, ModelOutputThroughput } from "@rei/protocol";
 import { Card } from "@/components/primitives/card.tsx";
+import { formatOutputThroughput } from "../lib/trace.ts";
+import { InfoTip } from "./InfoTip.tsx";
 
 export const USAGE_CARD_GRID =
   "usage-cards m-0 grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(140px,1fr))] [&>div]:rounded-2xl [&>div]:border [&>div]:p-4 [&_dt]:flex [&_dt]:items-center [&_dt]:gap-1 [&_dt]:text-xs [&_dt]:text-muted-foreground [&_dd]:m-0 [&_dd]:mt-2 [&_dd]:text-xl [&_dd]:font-semibold [&_dd]:tabular-nums [&_dd]:[overflow-wrap:anywhere]";
@@ -26,16 +28,19 @@ export interface UsageTableRow {
   outputTotal: number | null;
   cacheHitPercent: number | null;
   calls: number;
+  outputThroughput?: ModelOutputThroughput | undefined;
 }
 
 export function UsageTable({
   title,
   rows,
   cacheHit = false,
+  showThroughput = false,
 }: {
   title: string;
   rows: UsageTableRow[];
   cacheHit?: boolean;
+  showThroughput?: boolean;
 }) {
   return (
     <section className="usage-breakdown min-w-0 [&>h4]:mb-3 [&>h4]:text-sm [&>h4]:font-medium">
@@ -49,22 +54,51 @@ export function UsageTable({
         <table className="usage-table min-w-[28rem] [&_th:first-child]:min-w-40 w-full border-collapse text-xs [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:px-3 [&_th]:py-3 [&_th]:text-right [&_th]:font-medium [&_td]:whitespace-nowrap [&_td]:border-b [&_td]:px-3 [&_td]:py-3 [&_td]:text-right [&_td]:tabular-nums [&_th:first-child]:max-w-55 [&_th:first-child]:whitespace-normal [&_th:first-child]:text-left [&_th:first-child]:[overflow-wrap:anywhere] [&_thead]:bg-muted/40 [&_tr:last-child_td]:border-b-0 [&_tr:last-child_th]:border-b-0">
           <thead>
             <tr>
-              <th scope="col">Category</th>
+              <th scope="col" className={showThroughput ? "sticky start-0 bg-muted" : undefined}>
+                Category
+              </th>
               <th scope="col">Input</th>
               <th scope="col">Cached</th>
               {cacheHit && <th scope="col">Cache hit</th>}
               <th scope="col">Output</th>
+              {showThroughput && (
+                <th scope="col">
+                  <span className="inline-flex items-center gap-1">
+                    Output tok/s
+                    <InfoTip label="About output tokens per second">
+                      Reported output tokens divided by total measured model call time, including the wait for the first
+                      response. Only successful calls with usable measurements contribute.
+                    </InfoTip>
+                  </span>
+                </th>
+              )}
               <th scope="col">Calls</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.label}>
-                <th scope="row">{row.label}</th>
+                <th scope="row" className={showThroughput ? "sticky start-0 bg-card" : undefined}>
+                  {row.label}
+                </th>
                 <td>{formatTokenCount(row.inputTotal)}</td>
                 <td>{formatTokenCount(row.inputCached)}</td>
                 {cacheHit && <td>{cacheHitLabel(row.cacheHitPercent)}</td>}
                 <td>{formatTokenCount(row.outputTotal)}</td>
+                {showThroughput && (
+                  <td>
+                    {row.outputThroughput?.tokensPerSecond == null ? (
+                      "Unavailable"
+                    ) : (
+                      <>
+                        {formatOutputThroughput(row.outputThroughput.tokensPerSecond)}
+                        <span className="block text-muted-foreground">
+                          {number(row.outputThroughput.measuredCalls)} of {number(row.calls)} measured
+                        </span>
+                      </>
+                    )}
+                  </td>
+                )}
                 <td>{number(row.calls)}</td>
               </tr>
             ))}

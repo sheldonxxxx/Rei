@@ -320,7 +320,15 @@ export const UsageResponseSchema = obj({
   to: str(),
   summary: UsageTotalsSchema,
   byPurpose: arr(obj({ purpose: oneOf(USAGE_PURPOSES), usage: UsageTotalsSchema })),
-  byModel: arr(obj({ provider: str(), providerName: str(), model: str(), usage: UsageTotalsSchema })),
+  byModel: arr(
+    obj({
+      provider: str(),
+      providerName: str(),
+      model: str(),
+      usage: UsageTotalsSchema,
+      outputThroughput: opt(obj({ tokensPerSecond: nullable(num()), measuredCalls: int() })),
+    }),
+  ),
   byAgent: arr(obj({ agentId: nullable(str()), usage: UsageTotalsSchema })),
   daily: arr(obj({ day: str(), usage: UsageTotalsSchema })),
   search: obj({

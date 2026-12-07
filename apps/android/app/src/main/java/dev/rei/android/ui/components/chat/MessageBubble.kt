@@ -183,6 +183,7 @@ fun AssistantBubble(
     highlighted: Boolean = false,
     actions: ReplyActions? = null,
     showDetails: Boolean = false,
+    outputTokensPerSecond: Double? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
@@ -245,12 +246,18 @@ fun AssistantBubble(
             message.finishedAt?.let { millis ->
                 val context = LocalContext.current
                 val date = Date(millis)
+                val timestamp = stringResource(
+                    R.string.chat_msg_finished_at,
+                    DateFormat.getMediumDateFormat(context).format(date),
+                    DateFormat.getTimeFormat(context).format(date),
+                )
+                val footer = if (outputTokensPerSecond == null) timestamp else stringResource(
+                    R.string.chat_msg_finished_with_throughput,
+                    timestamp,
+                    stringResource(R.string.output_tokens_per_second, outputTokensPerSecond),
+                )
                 Text(
-                    stringResource(
-                        R.string.chat_msg_finished_at,
-                        DateFormat.getMediumDateFormat(context).format(date),
-                        DateFormat.getTimeFormat(context).format(date),
-                    ),
+                    footer,
                     Modifier.padding(start = 4.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,

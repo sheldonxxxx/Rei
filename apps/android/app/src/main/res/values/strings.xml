@@ -272,6 +272,8 @@
     <string name="chat_msg_loop_guard">Stopped: this reply hit its step or time limit.</string>
     <string name="chat_msg_stopped">Stopped</string>
     <string name="chat_msg_finished_at">Finished %1$s, %2$s</string>
+    <string name="chat_msg_finished_with_throughput">%1$s · %2$s</string>
+    <string name="output_tokens_per_second">%1$.1f tok/s</string>
     <string name="chat_msg_thinking">%1$s is thinking…</string>
     <string name="chat_msg_edit_title">Edit message</string>
     <string name="chat_msg_edit_label">Edited message</string>
@@ -1409,6 +1411,8 @@
     <string name="settings_usage_breakdown_cached">Cached %1$s</string>
     <string name="settings_usage_breakdown_cache_hit">Cache hit %1$s</string>
     <string name="settings_usage_breakdown_output">Output %1$s</string>
+    <string name="settings_usage_throughput_measured">Output speed %1$s · %2$s of %3$s calls measured</string>
+    <string name="settings_usage_throughput_unavailable">Output speed unavailable</string>
     <string name="settings_usage_web_search">Web search</string>
     <string name="settings_usage_web_search_cd">Web search usage</string>
     <string name="settings_usage_no_searches">No web searches in this period</string>

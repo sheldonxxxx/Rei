@@ -12,6 +12,7 @@ import { imageEmbeds } from "../lib/markdown.ts";
 import { useArrival } from "../lib/motion.tsx";
 import { isApprovalEcho } from "../lib/policy.ts";
 import { sessionHref, triggerHref } from "../lib/route.ts";
+import { formatOutputThroughput } from "../lib/trace.ts";
 import type { PendingMessage } from "../state/session.ts";
 import type { DecideFn } from "./ApprovalCard.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
@@ -329,6 +330,7 @@ interface ItemProps {
   onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
   /** The newest reply in the chat: its actions stay visible where others show on hover. */
   latest?: boolean;
+  outputTokensPerSecond?: number | undefined;
 }
 
 export function MessageItem({
@@ -349,6 +351,7 @@ export function MessageItem({
   memory,
   onOpenPage,
   latest,
+  outputTokensPerSecond,
 }: ItemProps) {
   // Both kinds this component can need, called before any branch: an arrival is decided once, at mount.
   const rise = useArrival("rise");
@@ -457,6 +460,7 @@ export function MessageItem({
       full={full}
       workerResult={workerResult}
       latest={latest}
+      outputTokensPerSecond={outputTokensPerSecond}
       waitingForApproval={waitingForApproval}
       onOpenPage={onOpenPage}
     />
@@ -772,7 +776,16 @@ function UserItem({
   );
 }
 
-function AssistantItem({ message, onBranch, full, latest, waitingForApproval, onOpenPage, workerResult }: ItemProps) {
+function AssistantItem({
+  message,
+  onBranch,
+  full,
+  latest,
+  waitingForApproval,
+  onOpenPage,
+  workerResult,
+  outputTokensPerSecond,
+}: ItemProps) {
   const [branching, setBranching] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [embeddedPreview, setEmbeddedPreview] = useState<Attachment | null>(null);
@@ -898,9 +911,14 @@ function AssistantItem({ message, onBranch, full, latest, waitingForApproval, on
       )}
       {embeddedPreview && <FilePreview file={embeddedPreview} onClose={() => setEmbeddedPreview(null)} />}
       {finishedAt && !Number.isNaN(finishedAt.getTime()) && (
-        <time dateTime={finishedAt.toISOString()} className="mt-1 block text-xs tabular-nums text-muted-foreground">
-          Finished {finishedAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-        </time>
+        <div className="mt-1 text-xs tabular-nums text-muted-foreground">
+          <time dateTime={finishedAt.toISOString()}>
+            Finished {finishedAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+          {outputTokensPerSecond !== undefined && (
+            <span className="whitespace-nowrap"> · {formatOutputThroughput(outputTokensPerSecond)}</span>
+          )}
+        </div>
       )}
       {done && message.text && (
         <div className={ACTIONS}>

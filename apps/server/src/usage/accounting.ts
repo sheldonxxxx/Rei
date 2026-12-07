@@ -100,6 +100,17 @@ export function normalizeUsage(message: AssistantMessage | undefined, evidence?:
   };
 }
 
+/** A completed call contributes timing only when the same call has a validated, positive output count. */
+export function outputThroughputSample(status: string, outputTokens: number | null, durationMs: number | null) {
+  return status === "ok" && outputTokens !== null && outputTokens > 0 && durationMs !== null && durationMs > 0
+    ? { outputTokens, durationMs }
+    : null;
+}
+
+export function outputTokensPerSecond(outputTokens: number, durationMs: number): number | null {
+  return durationMs > 0 ? outputTokens / (durationMs / 1000) : null;
+}
+
 /** Called inside the same transaction as the terminal step write. No scan/replay of historical steps.
  * First terminal finish wins, including failures with no report. Incomplete calls are excluded until finish;
  * a crash before finish loses its report (we never infer usage from old traces or count a fabricated zero).
@@ -114,8 +125,10 @@ export function recordUsageForCompletedStep(db: Db, stepId: string, now: number,
       provider: string;
       model: string;
       run_id: string | null;
+      status: string;
+      latency_ms: number | null;
     }>(
-      "SELECT usage_purpose, usage_agent_id, provider, model, run_id FROM steps WHERE id = ? AND usage_accounted_at IS NULL AND status IN ('ok', 'error', 'aborted')",
+      "SELECT usage_purpose, usage_agent_id, provider, model, run_id, status, latency_ms FROM steps WHERE id = ? AND usage_accounted_at IS NULL AND status IN ('ok', 'error', 'aborted')",
       stepId,
     );
     if (!step?.usage_purpose) return false;
@@ -138,6 +151,8 @@ export function recordUsageForCompletedStep(db: Db, stepId: string, now: number,
     const paired = !firstInRun && tokens.inputTotal !== null && tokens.inputCached !== null;
     const cols = USAGE_METRICS.flatMap((m) => [COLUMNS[m], `${COLUMNS[m]}_known`]);
     const pairs = ["cache_pair_input", "cache_pair_cached"];
+    const throughput = outputThroughputSample(step.status, tokens.outputTotal, step.latency_ms);
+    const throughputCounters = ["throughput_output_tokens", "throughput_ms", "throughput_calls"];
     const names = [
       "day",
       "purpose",
@@ -146,11 +161,12 @@ export function recordUsageForCompletedStep(db: Db, stepId: string, now: number,
       "agent_id",
       ...cols,
       ...pairs,
+      ...throughputCounters,
       "calls_reported",
       "calls_unreported",
       "updated_at",
     ];
-    const counters = [...cols, ...pairs, "calls_reported", "calls_unreported"];
+    const counters = [...cols, ...pairs, ...throughputCounters, "calls_reported", "calls_unreported"];
     db.run(
       `INSERT INTO usage_daily (${names.join(", ")}) VALUES (${names.map(() => "?").join(", ")})
       ON CONFLICT (day, purpose, provider, model, agent_id) DO UPDATE SET
@@ -163,6 +179,9 @@ export function recordUsageForCompletedStep(db: Db, stepId: string, now: number,
       ...USAGE_METRICS.flatMap((m) => [tokens[m] ?? 0, tokens[m] === null ? 0 : 1]),
       paired ? (tokens.inputTotal ?? 0) : 0,
       paired ? (tokens.inputCached ?? 0) : 0,
+      throughput?.outputTokens ?? 0,
+      throughput?.durationMs ?? 0,
+      throughput ? 1 : 0,
       reported ? 1 : 0,
       reported ? 0 : 1,
       now,

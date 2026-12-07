@@ -198,10 +198,31 @@ describe("UsagePage", () => {
       within(modelRow)
         .getAllByRole("cell")
         .map((c) => c.textContent),
-    ).toEqual(["1K", "600", "60.0%", "150", "1"]);
+    ).toEqual(["1K", "600", "60.0%", "150", "Unavailable", "1"]);
     expect(within(model).getByRole("columnheader", { name: "Cache hit" })).toBeTruthy();
     expect(within(purpose).queryByRole("columnheader", { name: "Cache hit" })).toBeNull();
     expect(model.tabIndex).toBe(0); // keyboard users can reach the locally scrolling table
+  });
+
+  it("shows measured throughput per provider and model with the call coverage", async () => {
+    const usage = response(totals(24));
+    const model = usage.byModel[0]!;
+    usage.byModel = [
+      { ...model, outputThroughput: { tokensPerSecond: 84.3, measuredCalls: 18 } },
+      {
+        ...model,
+        provider: "custom",
+        providerName: "Custom",
+        outputThroughput: { tokensPerSecond: null, measuredCalls: 0 },
+      },
+    ];
+    setup(mockUsageFetch(usage));
+    const table = await screen.findByRole("region", { name: "By model usage table" });
+    expect(within(table).getByRole("columnheader", { name: /Output tok\/s/ })).toBeTruthy();
+    const openai = within(table).getByRole("row", { name: /OpenAI \/ example-model/ });
+    expect(within(openai).getByRole("cell", { name: /84\.3 tok\/s.*18 of 24 measured/ })).toBeTruthy();
+    const custom = within(table).getByRole("row", { name: /Custom \/ example-model/ });
+    expect(within(custom).getByRole("cell", { name: "Unavailable" })).toBeTruthy();
   });
 
   it("shows a truthful empty state with zero counters and an unavailable cache ratio", async () => {

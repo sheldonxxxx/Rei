@@ -63,7 +63,7 @@ class UsageTest {
                 """{"period":"30d","from":"2026-01-01","to":"2026-01-30","trackingSince":"2025-12-20T00:00:00Z",
                 "summary":{"modelCalls":3,"tokens":{"totalProcessed":4000}},
                 "byPurpose":[{"purpose":"agent_task","usage":{"modelCalls":1,"tokens":{"totalProcessed":10}}}],
-                "byModel":[{"providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990}}}],
+                "byModel":[{"providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990}},"outputThroughput":{"tokensPerSecond":84.3,"measuredCalls":1}}],
                 "byAgent":[{"agentId":null,"usage":{"modelCalls":1}},{"agentId":"a1","usage":{"modelCalls":1}},{"agentId":"gone","usage":{"modelCalls":1}}],
                 "daily":[{"day":"2026-01-02","usage":{"modelCalls":3,"tokens":{"totalProcessed":4000}}}]}""",
             ),
@@ -73,6 +73,8 @@ class UsageTest {
         assertEquals(UiText.Literal("4K"), data.summary.totalProcessed.text)
         assertEquals(UiText.Resource(R.string.settings_usage_purpose_agent_task), data.byPurpose.single().label)
         assertEquals(UiText.Literal("Acme / big-1"), data.byModel.single().label)
+        assertEquals(84.3, data.byModel.single().outputTokensPerSecond)
+        assertEquals(1L, data.byModel.single().throughputMeasuredCalls)
         assertEquals(
             listOf(UiText.Resource(R.string.settings_usage_unassigned), UiText.Literal("Scout"), UiText.Literal("gone")),
             data.byAgent.map { it.label },

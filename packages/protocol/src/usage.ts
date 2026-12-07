@@ -35,6 +35,12 @@ export interface UsageTotals {
   /** Cached share of input over calls that reported both input and cached tokens, not counting the first model call of each run. Null when none counted. */
   cacheHitPercent: number | null;
 }
+export interface ModelOutputThroughput {
+  /** Validated output tokens divided by total measured call time. Null when no calls were measured. */
+  tokensPerSecond: number | null;
+  measuredCalls: number;
+}
+
 export interface UsageResponse {
   period: UsagePeriod;
   timezone: "UTC";
@@ -43,7 +49,13 @@ export interface UsageResponse {
   to: string;
   summary: UsageTotals;
   byPurpose: { purpose: UsagePurpose; usage: UsageTotals }[];
-  byModel: { provider: string; providerName: string; model: string; usage: UsageTotals }[];
+  byModel: {
+    provider: string;
+    providerName: string;
+    model: string;
+    usage: UsageTotals;
+    outputThroughput?: ModelOutputThroughput;
+  }[];
   byAgent: { agentId: string | null; usage: UsageTotals }[];
   daily: { day: string; usage: UsageTotals }[];
   search: SearchUsageResponse;

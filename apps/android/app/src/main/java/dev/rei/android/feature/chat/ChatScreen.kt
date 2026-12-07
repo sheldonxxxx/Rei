@@ -722,6 +722,7 @@ private fun TranscriptRow(
                     onInspect = message.runId?.let { run -> { onInspectRun(run) } },
                 ),
                 showDetails = state.showDetails,
+                outputTokensPerSecond = item.outputTokensPerSecond,
             )
             val result = item.workerResult
             if (message.status == "complete" && result?.sessionId != null) {
