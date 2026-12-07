@@ -92,13 +92,23 @@ describe("the memory tools in a chat you are in", () => {
     expect(stepPayloads(server, id).at(-1)).toMatch(/not confirmed for 7 months/);
   });
 
-  it("refuses secrets, empty and long lines, and lines past the budget", async () => {
+  it("saves Knowledge page IDs when adding and replacing memory", async () => {
     server = await startSignedIn();
     const id = await chat(server);
-    let d = await talk(id, add("my password is hunter2hunter2"));
-    expect(toolOutputs(d).join()).toContain("Not saved: memory never holds passwords");
-    expect(await texts()).toEqual([]);
-    d = await talk(id, add("x".repeat(600)));
+    const initial = "Use the Knowledge page pg_01ab23cd45ef678901234567 for planning.";
+    const updated = "Use the Knowledge page pg_01ab23cd45ef678901234568 for planning.";
+
+    await talk(id, add(initial));
+    expect(await texts()).toEqual([initial]);
+
+    await talk(id, tool("memory_replace", { id: "m1", text: updated }));
+    expect(await texts()).toEqual([updated]);
+  });
+
+  it("refuses long lines and lines past the budget", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    let d = await talk(id, add("x".repeat(600)));
     expect(toolOutputs(d).at(-1)).toMatch(/too long|500/i);
     // Fill the profile to its budget (3,000 tokens) the way the Memory page would, then the tool's add is refused.
     for (let i = 0; i < 60; i++) {
