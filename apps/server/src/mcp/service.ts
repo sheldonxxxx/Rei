@@ -7,7 +7,7 @@ import type {
   ConnectorToolClass,
   ConnectorToolsResponse,
   GatewayConnector,
-  McpCallResult,
+  McpConnectorCallResult,
   McpProfile,
   McpToolInfo,
 } from "@rei/protocol";
@@ -98,6 +98,7 @@ export class McpService {
     path: string,
     body?: unknown,
     timeoutMs = GATEWAY_TIMEOUT_MS,
+    signal?: AbortSignal,
     beforeDispatch?: () => void,
   ): Promise<any> {
     const base = this.#d.gatewayUrl;
@@ -115,7 +116,7 @@ export class McpService {
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new HttpError(502, "gateway_unavailable", "The gateway could not be reached.");
@@ -653,13 +654,25 @@ export class McpService {
     return `${connectorName} failed.`;
   }
 
+  async dismissConfirmation(connectorId: string, id: string): Promise<void> {
+    await this.#gateway(
+      "DELETE",
+      `/mcp/connectors/${encodeURIComponent(connectorId)}/confirmations/${encodeURIComponent(id)}`,
+    ).catch(() => {}); // The gateway also expires abandoned confirmations.
+  }
+
   async call(
     connector: Connector,
     tool: string,
     args: Record<string, unknown>,
     stepId: string | undefined,
-    guard: { definition: McpToolInfo; beforeDispatch: () => void },
-  ): Promise<McpCallResult> {
+    guard: {
+      definition: McpToolInfo;
+      beforeDispatch: () => void;
+      confirmationId?: string | undefined;
+      signal?: AbortSignal | undefined;
+    },
+  ): Promise<McpConnectorCallResult> {
     try {
       const body = await this.#gateway(
         "POST",
@@ -667,6 +680,8 @@ export class McpService {
         {
           tool,
           arguments: args,
+          formConfirmations: true,
+          ...(guard.confirmationId ? { confirmationId: guard.confirmationId } : {}),
           expected: {
             connector: {
               id: connector.id,
@@ -682,8 +697,20 @@ export class McpService {
           ...(stepId ? { stepId } : {}),
         },
         CALL_TIMEOUT_MS,
+        guard.signal,
         guard.beforeDispatch,
       );
+      if (body.confirmation !== undefined) {
+        const { id, question, message, expiresAt } = body.confirmation ?? {};
+        if (
+          typeof id !== "string" ||
+          typeof question !== "string" ||
+          typeof message !== "string" ||
+          !Number.isFinite(expiresAt)
+        )
+          throw new McpCallError("The gateway returned an invalid MCP confirmation.");
+        return { confirmation: { id, question, message, expiresAt } };
+      }
       return {
         isError: body.isError === true,
         text: typeof body.text === "string" ? body.text : "",

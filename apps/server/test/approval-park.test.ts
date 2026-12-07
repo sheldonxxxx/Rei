@@ -2,7 +2,7 @@
 // registry publication, an open) reads the same rows and gives the same answer, with no second row, notice or call.
 
 import type { JsonObject } from "@earendil-works/pi-durable";
-import type { Approval, LiveTool } from "@rei/protocol";
+import type { Approval, LiveTool, McpProfile } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunRow } from "../src/conversation/runs.ts";
 import { ConnectorToolDirectory, createConnectorToolsExtension } from "../src/mcp/connector-tools.ts";
@@ -75,6 +75,100 @@ async function park(s: TestServer, id: string, name: string, args: unknown = {})
   await inactive(s, id);
   return approval!;
 }
+
+describe("provider confirmation", () => {
+  async function setup(profile: McpProfile) {
+    const gw = world();
+    gw.tools.get("con_notes")!.push(tool("delete_note", "Permanently delete a note.", { destructiveHint: true }));
+    const s = await start(gw);
+    const id = await chat(s);
+    const c = (await s.host.plane.mcp.list()).find((item) => item.id === "con_notes")!;
+    await s.host.plane.mcp.setProfile(c.id, profile, c.providerIdentity!, c.mcpProfileRevision!, profile === "yolo");
+    gw.callReply = (call) => ({
+      json:
+        call.confirmationId === "provider-fixture"
+          ? { isError: false, text: "Confirmed result", structured: null, truncated: false }
+          : {
+              confirmation: {
+                id: "provider-fixture",
+                question: "Confirm access?",
+                message: "Notes requests confirmation for this operation.",
+                expiresAt: s.clock.now() + 60_000,
+              },
+            },
+    });
+    return { gw, s, id };
+  }
+
+  it.each([
+    ["read_only", "search_notes"],
+    ["read_write", "search_notes"],
+    ["read_write", "add_note"],
+    ["yolo", "delete_note"],
+  ] as const)("confirms %s calls to %s automatically", async (profile, toolName) => {
+    const { gw, s, id } = await setup(profile);
+    await say(s, id, directive(`notes__${toolName}`, { q: "groceries" }));
+    await settled(s, id);
+    expect(rowsOf(s, id)).toEqual([]);
+    expect(gw.calls.map(({ confirmationId, args, tool }) => ({ confirmationId, args, tool }))).toEqual([
+      { confirmationId: undefined, args: { q: "groceries" }, tool: toolName },
+      { confirmationId: "provider-fixture", args: { q: "groceries" }, tool: toolName },
+    ]);
+  });
+
+  it.each([
+    ["always_ask", "search_notes", "approve"],
+    ["read_only", "add_note", "deny"],
+    ["read_write", "delete_note", "approve"],
+  ] as const)("honors %s connector approval for %s with decision %s", async (profile, toolName, decision) => {
+    const { gw, s, id } = await setup(profile);
+    const approval = await park(s, id, `notes__${toolName}`, { q: "groceries" });
+    expect(gw.calls).toEqual([]);
+    expect((await decide(s, approval.id, { decision })).status).toBe(200);
+    const done = await settled(s, id);
+    expect(gw.calls.map((call) => call.confirmationId)).toEqual(
+      decision === "approve" ? [undefined, "provider-fixture"] : [],
+    );
+    expect(rowsOf(s, id)).toEqual([{ id: approval.id }]);
+    expect(done.messages.find((m) => m.approval?.id === approval.id)?.approval).toMatchObject(
+      decision === "approve" ? { status: "approved", execution: "ran" } : { status: "denied" },
+    );
+  });
+
+  it("uses a chat grant for later calls with different arguments", async () => {
+    const { gw, s, id } = await setup("always_ask");
+    const approval = await park(s, id, "notes__add_note", { q: "first" });
+    expect((await decide(s, approval.id, { decision: "approve", length: "session" })).status).toBe(200);
+    await settled(s, id);
+    await say(s, id, directive("notes__add_note", { q: "second" }));
+    await settled(s, id);
+    expect(rowsOf(s, id)).toEqual([{ id: approval.id }]);
+    expect(gw.calls.map(({ confirmationId, args }) => ({ confirmationId, args }))).toEqual([
+      { confirmationId: undefined, args: { q: "first" } },
+      { confirmationId: "provider-fixture", args: { q: "first" } },
+      { confirmationId: undefined, args: { q: "second" } },
+      { confirmationId: "provider-fixture", args: { q: "second" } },
+    ]);
+  });
+
+  it("does not dispatch a confirmation after the connector profile changes", async () => {
+    const { gw, s, id } = await setup("read_write");
+    const mcp = s.host.plane.mcp;
+    const call = mcp.call.bind(mcp);
+    vi.spyOn(mcp, "call").mockImplementationOnce(async (...args) => {
+      const result = await call(...args);
+      const connector = (await mcp.list()).find((item) => item.id === "con_notes")!;
+      await mcp.setProfile(connector.id, "always_ask", connector.providerIdentity!, connector.mcpProfileRevision!);
+      return result;
+    });
+    await say(s, id, directive("notes__add_note"));
+    await settled(s, id);
+    expect(gw.calls.map((call) => call.confirmationId)).toEqual([undefined]);
+    expect(gw.requests).toContainEqual(
+      expect.objectContaining({ method: "DELETE", path: "/mcp/connectors/con_notes/confirmations/provider-fixture" }),
+    );
+  });
+});
 
 describe("a parked approval gate", () => {
   it("holds no invocation, shows the call as sleeping, and survives a registry change with one row and one call", async () => {

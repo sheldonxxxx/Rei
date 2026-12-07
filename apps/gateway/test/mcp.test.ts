@@ -320,6 +320,87 @@ describe("URL validation", () => {
   });
 });
 
+describe("stateless MCP form confirmation", () => {
+  it("advertises form support, binds the one-time response to the exact call, and uses the provider continuation", async () => {
+    const invoked: Record<string, unknown>[] = [];
+    const tool = {
+      name: "get_thread",
+      inputSchema: { type: "object", properties: { id: { type: "string" } } },
+      outputSchema: { type: "object", required: ["result"], properties: { result: { type: "string" } } },
+      annotations: { readOnlyHint: true },
+    };
+    rig = startMcpRig({
+      fetch: async (input, init) => {
+        const req = new Request(input, init);
+        const rpc = (await req.json()) as { id: number; method: string; params: Record<string, unknown> };
+        const answer = (result: unknown) => Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+        if (rpc.method === "server/discover")
+          return answer({
+            _meta: {
+              "io.modelcontextprotocol/serverInfo": { name: "fixture", version: "1" },
+            },
+            resultType: "complete",
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+          });
+        if (rpc.method === "initialize") return answer({});
+        if (rpc.method === "tools/list")
+          return answer({ resultType: "complete", tools: [tool], ttlMs: 0, cacheScope: "public" });
+        if (rpc.method !== "tools/call") return new Response(null, { status: 204 });
+        invoked.push(rpc.params);
+        if (rpc.params.requestState === "opaque-fixture-state")
+          return answer({ resultType: "complete", content: [], structuredContent: { result: "ok" } });
+        return answer({
+          resultType: "input_required",
+          requestState: "opaque-fixture-state",
+          inputRequests: {
+            approval_choice: {
+              method: "elicitation/create",
+              params: {
+                mode: "form",
+                message: "Confirm access to the requested thread.",
+                requestedSchema: {
+                  type: "object",
+                  required: ["approval_choice"],
+                  properties: {
+                    approval_choice: { type: "string", title: "Read thread?", enum: ["ALLOW_ONCE", "DENY_ONCE"] },
+                  },
+                },
+              },
+            },
+          },
+        });
+      },
+    });
+    const { connector } = await rig.json(await create());
+    const params = { tool: "get_thread", arguments: { id: "fixture" }, formConfirmations: true };
+    const start = await call(connector.id, params);
+    expect(start.status, await start.clone().text()).toBe(200);
+    const { confirmation } = await rig.json(start);
+    expect(confirmation).toMatchObject({ id: expect.any(String), question: "Read thread?" });
+    expect(JSON.stringify(confirmation)).not.toContain("opaque-fixture-state");
+    expect(invoked[0]).toMatchObject({
+      _meta: { "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } },
+    });
+
+    rig.restart();
+    const retry = { ...params, confirmationId: confirmation.id };
+    const changed = await call(connector.id, { ...retry, arguments: { id: "other" } });
+    expect(await err(changed)).toMatchObject({ code: "mcp_confirmation_stale" });
+    expect(invoked).toHaveLength(1);
+    const complete = await rig.json(await call(connector.id, retry));
+    expect(complete).toMatchObject({ isError: false, structured: { result: "ok" } });
+    expect(invoked[1]).toMatchObject({
+      name: "get_thread",
+      arguments: params.arguments,
+      requestState: "opaque-fixture-state",
+      inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } },
+    });
+    expect(await err(await call(connector.id, retry))).toMatchObject({ code: "mcp_confirmation_stale" });
+    expect(invoked).toHaveLength(2);
+  });
+});
+
 describe("OAuth", () => {
   it("keeps separate Gmail records at one endpoint and deduplicates retries of one create request", async () => {
     rig = startMcpRig({ fetch: async () => Response.json({}) });

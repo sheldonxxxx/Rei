@@ -1067,15 +1067,20 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               (catalog.get(call.name)?.mcpPolicy
                 ? await api.memo<string>(APPROVAL_CHECKPOINT_MEMO, context)
                 : undefined);
-            if (approvalId) {
+            const confirmationIds = approvals.confirmationsForTask(session.id, String(api.taskId)).map((row) => row.id);
+            for (const id of approvalId ? [approvalId, ...confirmationIds] : confirmationIds) {
               const outcome = code === "interrupted" ? "interrupted" : result.isError ? "failed" : "ran";
-              approvals.executionFinished(approvalId, outcome);
+              approvals.executionFinished(id, outcome);
               // A parked call can end without its gates deciding: a registry change that removed its tool ends it
               // `tool_unavailable`; a script's nested call is aborted with its script (deadline or Stop). Nothing is
               // left to approve, and the card of a script's call says why.
               const reason = call.parent && code === "aborted" ? "script_ended" : undefined;
-              if (code !== undefined && approvals.cancelPending(approvalId, reason))
-                log.info("approval.cancelled", { approvalId, sessionId: session.id, ...(reason ? { reason } : {}) });
+              if ((code !== undefined || id !== approvalId) && approvals.cancelPending(id, reason))
+                log.info("approval.cancelled", {
+                  approvalId: id,
+                  sessionId: session.id,
+                  ...(reason ? { reason } : {}),
+                });
             }
           }
           await traceAsync("finish", async () => {

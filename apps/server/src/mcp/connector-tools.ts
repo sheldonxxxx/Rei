@@ -10,19 +10,22 @@
 // the call is not executed (and the gateway's `tool_changed` check backs that up).
 
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Extension, JsonObject, ToolRegistration } from "@earendil-works/pi-durable";
+import type { Extension, JsonObject, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import type { ActionClass, Connector, ConnectorToolClass, McpToolInfo, TaintLabel } from "@rei/protocol";
+import { MCP_CONFIRMATION_OPERATION } from "@rei/protocol";
 import type { AttachmentRow } from "../attachments/service.ts";
 import type { ConnectorIndexSource, IndexConnector } from "../capabilities/extension.ts";
 import { type ConnectorToolInfo, directoryLine } from "../capabilities/search.ts";
 import type { LibraryService } from "../library/service.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
-import { POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
+import { approvalHash, POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
+import { ApprovalWake } from "../pi/signals.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
+import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore, RunRow, SessionRow } from "../store/store.ts";
 import { toBase64 } from "../util/encoding.ts";
 import { MCP_GRANT_CONNECTOR, MCP_GRANT_OPERATION, McpCallError, type McpService, mcpDestination } from "./service.ts";
@@ -342,10 +345,20 @@ export interface ConnectorToolsDeps {
   catalog: ToolCatalog;
   directory: ConnectorToolDirectory;
   library?: LibraryService | undefined;
+  approvals?: ApprovalStore;
   /** The tree's session agents; their connectors' tools are registered. */
   agentIds?: readonly string[];
   /** The entries to register, when the caller already chose them (`directory.register`). */
   entries?: ConnectorToolEntry[];
+}
+
+function allowsReadOnlyTool(resolved: NonNullable<McpFacts["resolution"]>): boolean {
+  return (
+    resolved.connector.mcpProfile === "read_only" &&
+    resolved.actionClass === "read_external" &&
+    resolved.tool.annotations?.readOnlyHint === true &&
+    resolved.tool.annotations.destructiveHint !== true
+  );
 }
 
 /** The policy declaration of one connector tool: its connector and MCP tool are fixed by its name. */
@@ -396,10 +409,7 @@ export function connectorToolPolicy(
       const r = facts?.resolution;
       const automatic =
         r?.connector.mcpProfile === "yolo" ||
-        (r?.connector.mcpProfile === "read_only" &&
-          r.tool.annotations?.readOnlyHint === true &&
-          r.tool.annotations?.destructiveHint !== true &&
-          r.actionClass === "read_external") ||
+        (r !== undefined && allowsReadOnlyTool(r)) ||
         (r?.connector.mcpProfile === "read_write" &&
           r.tool.annotations?.destructiveHint !== true &&
           (r.actionClass === "read_external" || r.actionClass === "write_external"));
@@ -667,6 +677,24 @@ function parametersOf(tool: McpToolInfo): JsonObject {
   return { type: "object", properties: {} };
 }
 
+interface ConfirmationCheckpoint {
+  approvalId: string;
+  confirmationId: string;
+}
+
+function confirmationCheckpoint(value: unknown): ConfirmationCheckpoint | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("approvalId" in value) ||
+    typeof value.approvalId !== "string" ||
+    !("confirmationId" in value) ||
+    typeof value.confirmationId !== "string"
+  )
+    return;
+  return { approvalId: value.approvalId, confirmationId: value.confirmationId };
+}
+
 function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): ToolRegistration {
   const { treeId, store, mcp, catalog, directory } = deps;
   const toolName = entry.tool.name;
@@ -693,7 +721,11 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
     deferred: true,
     // Not replay-safe: a write or send must not run twice if the process restarts mid-call.
     outputLimits: { maxBytes: 120_000, maxLines: 30_000 },
-    execute: async (args, api, piContext): Promise<ToolText | ReturnType<typeof fail>> => {
+    cancel: async (_args, api) => {
+      const pending = confirmationCheckpoint(api.checkpoint);
+      if (pending) await mcp.dismissConfirmation(entry.connectorId, pending.confirmationId);
+    },
+    execute: async (args, api, piContext): Promise<ToolText | ReturnType<typeof fail> | ToolPark> => {
       const ctx = context(api.conversationId);
       if (!ctx) return fail("This session is no longer available.");
       let checked: Awaited<ReturnType<ToolCatalog["revalidate"]>>;
@@ -722,22 +754,76 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
           session: ctx.session,
           store,
         });
-        const result = await mcp.call(connector, toolName, callArgs, stepId, {
-          definition: directory.registered(treeId, entry.name)?.tool ?? entry.tool,
-          beforeDispatch: () => {
-            if (!directory.allowed(ctx.session.agent_id, connector.id))
-              throw new McpCallError("This connector is disabled for this agent; nothing was executed.");
-            if (mcp.configuration(connector.id, toolName) !== resolved.configuration)
-              throw new McpCallError("The owner tool configuration changed; nothing was executed.");
-            if (mcp.profileAuthority(connector.id) !== resolved.profileAuthority)
-              throw new McpCallError("The connector's MCP profile changed; nothing was executed.");
-            try {
-              checked.assert();
-            } catch {
-              throw new McpCallError("The call's authorization changed or expired; nothing was executed.");
-            }
-          },
-        });
+        const taskId = String(api.taskId);
+        const approvalStore = deps.approvals;
+        const pending = confirmationCheckpoint(api.checkpoint);
+        const hash = (id: string) => approvalHash({ confirmationId: id }, resolved.binding);
+        const resumeHash = pending ? await hash(pending.confirmationId) : undefined;
+        const call = (confirmationId?: string) =>
+          mcp.call(connector, toolName, callArgs, stepId, {
+            definition: directory.registered(treeId, entry.name)?.tool ?? entry.tool,
+            confirmationId,
+            signal: piContext.abortSignal,
+            beforeDispatch: () => {
+              piContext.abortSignal?.throwIfAborted();
+              if (!directory.allowed(ctx.session.agent_id, connector.id))
+                throw new McpCallError("This connector is disabled for this agent; nothing was executed.");
+              if (mcp.configuration(connector.id, toolName) !== resolved.configuration)
+                throw new McpCallError("The owner tool configuration changed; nothing was executed.");
+              if (mcp.profileAuthority(connector.id) !== resolved.profileAuthority)
+                throw new McpCallError("The connector's MCP profile changed; nothing was executed.");
+              try {
+                checked.assert();
+              } catch {
+                throw new McpCallError("The call's authorization changed or expired; nothing was executed.");
+              }
+              if (
+                pending &&
+                confirmationId === pending.confirmationId &&
+                (!resumeHash ||
+                  !approvalStore?.consumeOnce(ctx.session.id, entry.name, resumeHash, taskId, true, pending.approvalId))
+              ) {
+                throw new McpCallError("The provider confirmation was denied or expired.");
+              }
+            },
+          });
+
+        // Honor provider approval cards created before confirmations reused the call's authorization.
+        if (pending) {
+          const approval = approvalStore?.row(pending.approvalId);
+          if (
+            approval?.session_id !== ctx.session.id ||
+            approval.provider_task_id !== taskId ||
+            approval.operation !== MCP_CONFIRMATION_OPERATION ||
+            approval.args_hash !== resumeHash
+          )
+            return fail("The provider confirmation is no longer available.");
+          if (approval.status === "pending" && approval.expires_at > store.clock.now())
+            return {
+              sleep: {
+                checkpoint: { ...pending },
+                signals: [ApprovalWake.key(pending.approvalId)],
+                until: api.now() + Math.max(0, approval.expires_at - store.clock.now()),
+              },
+            };
+          if (approval.status !== "approved") {
+            await mcp.dismissConfirmation(connector.id, pending.confirmationId);
+            return fail("The provider confirmation was denied or expired.");
+          }
+        }
+
+        let result = await call(pending?.confirmationId);
+        while ("confirmation" in result) {
+          // Each dispatch revalidates the same Rei authorization. The gateway binds the confirmation
+          // to this connector, tool definition, and exact arguments.
+          const { id } = result.confirmation;
+          try {
+            result = await call(id);
+          } catch (error) {
+            await mcp.dismissConfirmation(connector.id, id);
+            throw error;
+          }
+        }
         let text = result.text;
         if (text === "" && result.structured !== null) text = clip(JSON.stringify(result.structured), 100_000);
         if (result.isError) return fail(`${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`);

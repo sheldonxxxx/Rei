@@ -1082,8 +1082,12 @@ function ensureApprovalCheckpointColumns(db: Db): void {
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS approval_group_call ON approvals (group_id, tool_call_id) WHERE group_id IS NOT NULL",
   );
+  if (!columns.has("provider_task_id")) db.exec("ALTER TABLE approvals ADD COLUMN provider_task_id TEXT");
   db.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS approval_tool_task ON approvals (session_id, tool_task_id) WHERE tool_task_id IS NOT NULL",
+  );
+  db.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS approval_provider_task ON approvals (session_id, provider_task_id, args_hash) WHERE provider_task_id IS NOT NULL",
   );
   db.exec("CREATE INDEX IF NOT EXISTS approval_task_run ON approvals (run_id) WHERE tool_task_id IS NOT NULL");
 }

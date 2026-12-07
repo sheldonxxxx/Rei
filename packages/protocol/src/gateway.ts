@@ -373,7 +373,22 @@ export interface McpCallRequest {
   tool: string;
   arguments?: Record<string, unknown>;
   stepId?: string;
+  /** Opt in to stateless, one-time provider confirmations. */
+  formConfirmations?: boolean;
+  confirmationId?: string;
 }
+
+export const MCP_CONFIRMATION_OPERATION = "confirm_mcp_form";
+
+export interface McpFormConfirmation {
+  id: string;
+  question: string;
+  message: string;
+  expiresAt: number;
+}
+
+export type McpConnectorCallResult = McpCallResult | { confirmation: McpFormConfirmation };
+
 export interface McpResultMedia {
   type: "image" | "audio" | "resource";
   mimeType: string;
