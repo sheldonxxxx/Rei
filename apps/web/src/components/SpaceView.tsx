@@ -9,12 +9,18 @@ import type {
   Surface,
   SurfaceActionRequest,
 } from "@rei/protocol";
-import { cn } from "cn";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,8 +32,6 @@ import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect, NativeSelectOption } from "@/components/primitives/native-select.tsx";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/primitives/popover.tsx";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/primitives/sheet.tsx";
 import { TagInput } from "@/components/primitives/tag-input.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
@@ -35,9 +39,9 @@ import { ApiError, describeError } from "../api/client.ts";
 import { newId } from "../lib/id.ts";
 import { navigate, sessionHref, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
-import { ChatView } from "./ChatView.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
 import { SurfaceView } from "./surface/SurfaceView.tsx";
 import { Tip } from "./Tip.tsx";
@@ -99,9 +103,7 @@ export function SpaceView({
   const [trashConfirm, setTrashConfirm] = useState(false);
   const [trashBusy, setTrashBusy] = useState(false);
 
-  const [chatOpen, setChatOpen] = useState(false);
   const [chatSessionId, setChatSessionId] = useState<string | null>(null);
-  const [chatBooting, setChatBooting] = useState(false);
 
   const metaDescId = useId();
   const metaAgentId = useId();
@@ -121,7 +123,6 @@ export function SpaceView({
 
   useEffect(() => {
     setLoading(true);
-    setChatOpen(false);
     setChatSessionId(null);
     void load();
   }, [load]);
@@ -265,46 +266,15 @@ export function SpaceView({
       dataModel: req.dataModel,
     });
     setChatSessionId(res.sessionId);
-    setChatOpen(true);
+    setDetail((prev) =>
+      prev
+        ? {
+            ...prev,
+            space: { ...prev.space, pairedSessionId: res.sessionId },
+          }
+        : prev,
+    );
     onSpacesChanged?.();
-  }
-
-  async function openPairedChat() {
-    if (!detail) return;
-    if (chatOpen) {
-      setChatOpen(false);
-      return;
-    }
-    setChatOpen(true);
-    if (chatSessionId || detail.space.pairedSessionId) {
-      setChatSessionId(chatSessionId ?? detail.space.pairedSessionId);
-      return;
-    }
-    setChatBooting(true);
-    try {
-      const res = await api.ensureSpacePairedSession(detail.space.id, {
-        ...(detail.space.pairedAgentId
-          ? { agentId: detail.space.pairedAgentId }
-          : defaultAgentId
-            ? { agentId: defaultAgentId }
-            : {}),
-      });
-      setChatSessionId(res.sessionId);
-      setDetail((prev) =>
-        prev
-          ? {
-              ...prev,
-              space: { ...prev.space, pairedSessionId: res.sessionId, pairedAgentId: res.agentId },
-            }
-          : prev,
-      );
-      onSpacesChanged?.();
-    } catch (e) {
-      setError(describeError(e));
-      setChatOpen(false);
-    } finally {
-      setChatBooting(false);
-    }
   }
 
   async function inspectRevision(revRow: SpaceRevision) {
@@ -531,194 +501,29 @@ export function SpaceView({
               </Button>
             </Tip>
 
-            <Popover open={accessOpen} onOpenChange={setAccessOpen}>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" aria-label="Agents">
-                  <Icon name="shield" size={14} />
-                  <span className="max-sm:hidden">Agents</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-80">
-                <div className="flex flex-col gap-2">
-                  <p className="m-0 text-sm font-semibold">Agent access</p>
-                  <p className="m-0 text-xs text-muted-foreground">
-                    Choose which scoped agents can see this Space. Change Off / Read / Read & write in Agent Settings.
-                  </p>
-                  <ul className="m-0 flex max-h-60 list-none flex-col gap-1.5 overflow-y-auto p-0">
-                    {(accessEntries ?? []).map((entry) => {
-                      const disabled =
-                        entry.capability === "off" || entry.scopeMode === "all" || accessBusy === entry.agentId;
-                      return (
-                        <li
-                          key={entry.agentId}
-                          className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-sm"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate font-medium">{entry.agentName}</div>
-                            <div className="text-xs text-muted-foreground">
-                              {entry.capability === "off"
-                                ? "Spaces off"
-                                : entry.scopeMode === "all"
-                                  ? `All Spaces (${entry.capability === "read_write" ? "read & write" : "read only"})`
-                                  : entry.capability === "read_write"
-                                    ? "Selected Spaces · read & write"
-                                    : "Selected Spaces · read only"}
-                            </div>
-                          </div>
-                          <Checkbox
-                            aria-label={`Allow ${entry.agentName}`}
-                            checked={entry.hasAccess}
-                            disabled={disabled}
-                            onCheckedChange={(checked) => void toggleAgentAccess(entry, checked === true)}
-                          />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            <Popover open={feedsOpen} onOpenChange={setFeedsOpen}>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5" aria-label="Feeds">
-                  <Icon name="reload" size={14} />
-                  <span className="max-sm:hidden">Feeds</span>
-                  {detail.feeds.length > 0 && (
-                    <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-                      {detail.feeds.length}
-                    </Badge>
-                  )}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-80">
-                <div className="flex flex-col gap-3">
-                  <p className="m-0 text-sm font-semibold">Live Connector Feeds</p>
-                  {detail.feeds.length === 0 ? (
-                    <p className="m-0 text-xs text-muted-foreground">
-                      No feeds attached. Connect a read-only connector tool to refresh a path without an LLM turn.
-                    </p>
-                  ) : (
-                    <ul className="m-0 flex max-h-48 list-none flex-col gap-2 overflow-y-auto p-0">
-                      {detail.feeds.map((f) => (
-                        <li key={f.id} className="flex flex-col gap-1 rounded-lg border p-2 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <code className="font-mono font-medium">{f.targetPath}</code>
-                            <Badge variant={f.status === "error" ? "destructive" : "secondary"}>{f.status}</Badge>
-                          </div>
-                          <span className="text-muted-foreground">
-                            {f.config.tool ?? f.sourceKind}
-                            {f.lastSyncedAt ? ` · synced ${ago(f.lastSyncedAt)}` : ""}
-                          </span>
-                          {f.lastError && <span className="text-destructive">{f.lastError}</span>}
-                          <div className="flex items-center gap-1 pt-0.5">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              onClick={() => void api.refreshSpaceFeed(detail.space.id, f.id).then(load)}
-                            >
-                              Refresh
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => void api.deleteSpaceFeed(detail.space.id, f.id).then(load)}
-                            >
-                              Remove
-                            </Button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-
-                  {connectors.length > 0 && (
-                    <div className="flex flex-col gap-2 border-t pt-2">
-                      <span className="text-xs font-medium">Add feed</span>
-                      <NativeSelect
-                        aria-label="Feed connector"
-                        value={feedConnectorId}
-                        onChange={(e) => setFeedConnectorId(e.target.value)}
-                      >
-                        {connectors.map((c) => (
-                          <NativeSelectOption key={c.id} value={c.id}>
-                            {c.name}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                      <NativeSelect
-                        aria-label="Feed tool"
-                        value={feedTool}
-                        onChange={(e) => setFeedTool(e.target.value)}
-                      >
-                        {connectorTools.map((t) => (
-                          <NativeSelectOption key={t.name} value={t.name}>
-                            {t.name}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                      <div className="flex gap-1.5">
-                        <Input
-                          aria-label="Target path"
-                          className="h-8 text-xs"
-                          placeholder="/feed"
-                          value={feedTargetPath}
-                          onChange={(e) => setFeedTargetPath(e.target.value)}
-                        />
-                        <Input
-                          aria-label="Interval seconds"
-                          className="h-8 w-20 text-xs"
-                          placeholder="900"
-                          value={feedIntervalSec}
-                          onChange={(e) => setFeedIntervalSec(e.target.value)}
-                        />
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={feedBusy || !feedConnectorId || !feedTool}
-                        onClick={() => void addFeed()}
-                      >
-                        {feedBusy ? "Adding…" : "Add feed"}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </PopoverContent>
-            </Popover>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5"
-              aria-label="History"
-              onClick={() => setHistoryOpen(true)}
-            >
-              <Icon name="clock" size={14} />
-              <span className="max-sm:hidden">History</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant={chatOpen ? "default" : "outline"}
-              size="sm"
-              className="h-8 gap-1.5"
-              onClick={() => void openPairedChat()}
-            >
-              <Icon name="chat" size={14} />
-              <span>{pairedAgent ? `Chat · ${pairedAgent.name}` : "Chat"}</span>
-            </Button>
-
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon-sm" className="h-8 w-8" aria-label="Space options">
                   <Icon name="more" size={16} />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={() => setAccessOpen(true)}>
+                  <Icon name="shield" size={15} /> Agent access
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setFeedsOpen(true)}>
+                  <Icon name="reload" size={15} />
+                  <span className="flex-1">Feeds</span>
+                  {detail.feeds.length > 0 && (
+                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      {detail.feeds.length}
+                    </Badge>
+                  )}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                  <Icon name="clock" size={15} /> Revision history
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
                     setDescDraft(detail.space.description);
@@ -774,7 +579,7 @@ export function SpaceView({
           </div>
         )}
 
-        <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
+        <main className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-24 md:px-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
             {(detail.space.description || detail.space.tags.length > 0) && (
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -800,59 +605,186 @@ export function SpaceView({
         </main>
       </div>
 
-      {chatOpen && (
-        <aside
-          aria-label="Space paired chat"
-          className={cn(
-            "flex min-h-0 flex-col border-t bg-background md:w-[420px] md:shrink-0 md:border-l md:border-t-0 max-md:h-[55vh]",
-          )}
-        >
-          <div className="flex items-center justify-between border-b px-3 py-2 text-xs font-medium">
-            <span className="truncate">Paired chat{pairedAgent ? ` · ${pairedAgent.name}` : ""}</span>
-            <div className="flex items-center gap-1">
-              {chatSessionId && (
-                <Button type="button" variant="ghost" size="xs" onClick={() => onNavigateSession(chatSessionId)}>
-                  Open full
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Close chat drawer"
-                onClick={() => setChatOpen(false)}
-              >
-                <Icon name="close" size={14} />
-              </Button>
-            </div>
-          </div>
-          {chatBooting || !chatSessionId ? (
-            <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
-              Starting paired chat…
-            </div>
-          ) : (
-            <ChatView
-              key={chatSessionId}
-              api={api}
-              sessionId={chatSessionId}
-              agents={agents}
-              defaultAgentId={defaultAgentId}
-              missing={false}
-              onBack={() => setChatOpen(false)}
-              onNavigate={onNavigateSession}
-              onUnauthorized={onUnauthorized}
-            />
-          )}
-        </aside>
-      )}
+      <SpaceFloatingChat
+        api={api}
+        spaceId={detail.space.id}
+        spaceTitle={detail.space.title}
+        pairedSessionId={chatSessionId ?? detail.space.pairedSessionId}
+        agent={pairedAgent ?? undefined}
+        createdAt={detail.space.createdAt}
+        updatedAt={detail.space.updatedAt}
+        onUnauthorized={onUnauthorized}
+        onNavigateSession={onNavigateSession}
+        onSessionCreated={(sid, aid) => {
+          setChatSessionId(sid);
+          setDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  space: { ...prev.space, pairedSessionId: sid, pairedAgentId: aid },
+                }
+              : prev,
+          );
+          onSpacesChanged?.();
+        }}
+      />
 
-      <Sheet open={historyOpen} onOpenChange={setHistoryOpen}>
-        <SheetContent side="right" className="w-full sm:max-w-lg">
-          <SheetHeader>
-            <SheetTitle>Revision history</SheetTitle>
-            <SheetDescription>Restore any prior snapshot as a new forward revision.</SheetDescription>
-          </SheetHeader>
-          <div className="mt-4 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
+      <Dialog open={accessOpen} onOpenChange={setAccessOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Agent access</DialogTitle>
+            <DialogDescription>
+              Choose which scoped agents can see this Space. Change Off / Read / Read & write in Agent Settings.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="m-0 flex max-h-[55dvh] list-none flex-col gap-2 overflow-y-auto p-0">
+            {(accessEntries ?? []).map((entry) => {
+              const disabled = entry.capability === "off" || entry.scopeMode === "all" || accessBusy === entry.agentId;
+              return (
+                <li
+                  key={entry.agentId}
+                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{entry.agentName}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {entry.capability === "off"
+                        ? "Spaces off"
+                        : entry.scopeMode === "all"
+                          ? `All Spaces (${entry.capability === "read_write" ? "read & write" : "read only"})`
+                          : entry.capability === "read_write"
+                            ? "Selected Spaces · read & write"
+                            : "Selected Spaces · read only"}
+                    </div>
+                  </div>
+                  <Checkbox
+                    aria-label={`Allow ${entry.agentName}`}
+                    checked={entry.hasAccess}
+                    disabled={disabled}
+                    onCheckedChange={(checked) => void toggleAgentAccess(entry, checked === true)}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAccessOpen(false)}>
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={feedsOpen} onOpenChange={setFeedsOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Live Connector Feeds</DialogTitle>
+            <DialogDescription>
+              Connect a read-only connector tool to refresh a Space data path without running a turn.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto pr-1">
+            {detail.feeds.length === 0 ? (
+              <p className="m-0 text-sm text-muted-foreground">No feeds attached yet.</p>
+            ) : (
+              <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                {detail.feeds.map((f) => (
+                  <li key={f.id} className="flex flex-col gap-1.5 rounded-xl border p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <code className="font-mono font-medium">{f.targetPath}</code>
+                      <Badge variant={f.status === "error" ? "destructive" : "secondary"}>{f.status}</Badge>
+                    </div>
+                    <span className="text-muted-foreground">
+                      {f.config.tool ?? f.sourceKind}
+                      {f.lastSyncedAt ? ` · synced ${ago(f.lastSyncedAt)}` : ""}
+                    </span>
+                    {f.lastError && <span className="text-destructive">{f.lastError}</span>}
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => void api.refreshSpaceFeed(detail.space.id, f.id).then(load)}
+                      >
+                        Refresh
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => void api.deleteSpaceFeed(detail.space.id, f.id).then(load)}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {connectors.length > 0 && (
+              <div className="flex flex-col gap-2 border-t pt-3">
+                <span className="text-xs font-medium">Add feed</span>
+                <NativeSelect
+                  aria-label="Feed connector"
+                  value={feedConnectorId}
+                  onChange={(e) => setFeedConnectorId(e.target.value)}
+                >
+                  {connectors.map((c) => (
+                    <NativeSelectOption key={c.id} value={c.id}>
+                      {c.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+                <NativeSelect aria-label="Feed tool" value={feedTool} onChange={(e) => setFeedTool(e.target.value)}>
+                  {connectorTools.map((t) => (
+                    <NativeSelectOption key={t.name} value={t.name}>
+                      {t.name}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+                <div className="flex gap-2">
+                  <Input
+                    aria-label="Target path"
+                    className="h-8 text-xs"
+                    placeholder="/feed"
+                    value={feedTargetPath}
+                    onChange={(e) => setFeedTargetPath(e.target.value)}
+                  />
+                  <Input
+                    aria-label="Interval seconds"
+                    className="h-8 w-24 text-xs"
+                    placeholder="900"
+                    value={feedIntervalSec}
+                    onChange={(e) => setFeedIntervalSec(e.target.value)}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={feedBusy || !feedConnectorId || !feedTool}
+                  onClick={() => void addFeed()}
+                >
+                  {feedBusy ? "Adding…" : "Add feed"}
+                </Button>
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setFeedsOpen(false)}>
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={historyOpen} onOpenChange={setHistoryOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Revision history</DialogTitle>
+            <DialogDescription>Restore any prior snapshot as a new forward revision.</DialogDescription>
+          </DialogHeader>
+          <div className="flex max-h-[55dvh] flex-col gap-3 overflow-y-auto pr-1">
             {detail.revisions.map((r) => (
               <div key={r.revision} className="flex flex-col gap-1.5 rounded-2xl border p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -909,7 +841,7 @@ export function SpaceView({
             ))}
           </div>
           {inspectRev && (
-            <div className="mt-3 flex max-h-60 flex-col gap-1.5 overflow-auto rounded-2xl border bg-muted/40 p-3 text-xs">
+            <div className="flex max-h-48 flex-col gap-1.5 overflow-auto rounded-2xl border bg-muted/40 p-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="font-semibold">Snapshot r{inspectRev.revision}</span>
                 <Button type="button" variant="ghost" size="xs" onClick={() => setInspectRev(null)}>
@@ -921,8 +853,13 @@ export function SpaceView({
               </pre>
             </div>
           )}
-        </SheetContent>
-      </Sheet>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setHistoryOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={metaOpen} onOpenChange={setMetaOpen}>
         <DialogContent>

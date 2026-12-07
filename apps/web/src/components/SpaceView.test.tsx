@@ -2,6 +2,7 @@ import type { Agent, KnowledgePageDetail, SpaceDetail } from "@rei/protocol";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Api } from "../api/client.ts";
+import { openMenu } from "../test/menu.ts";
 import { SpaceView } from "./SpaceView.tsx";
 
 const agent = (id = "a1", name = "Rei"): Agent => ({
@@ -171,6 +172,7 @@ describe("SpaceView", () => {
       ],
     });
     const getKnowledgePage = vi.fn().mockResolvedValue(knowledgeDetail);
+    const getConnectors = vi.fn().mockResolvedValue({ connectors: [] });
 
     render(
       <SpaceView
@@ -183,6 +185,7 @@ describe("SpaceView", () => {
             getSpaceAccess,
             updateSpaceAccess,
             getKnowledgePage,
+            getConnectors,
           } as unknown as Api
         }
         spaceId="spc_1"
@@ -233,20 +236,84 @@ describe("SpaceView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark caught up" }));
     await waitFor(() => expect(markSpaceViewed).toHaveBeenCalledWith("spc_1"));
 
-    // Agent Access popover
-    fireEvent.click(screen.getByRole("button", { name: "Agents" }));
-    const reiCheck = await screen.findByRole("checkbox", { name: "Allow Rei" });
-    expect((screen.getByRole("checkbox", { name: "Allow Helper" }) as HTMLInputElement).disabled).toBe(true);
+    // Header no longer renders standalone Agents, Feeds, History, or Chat buttons.
+    expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Feeds" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Chat ·/ })).toBeNull();
+
+    // Floating assistant renders cleanly in the Space view.
+    expect(screen.getByRole("complementary", { name: "Rei, the assistant" })).toBeTruthy();
+
+    // Agent access modal from three-dots menu
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Agent access" }));
+    const accessDialog = await screen.findByRole("dialog", { name: "Agent access" });
+    const reiCheck = await within(accessDialog).findByRole("checkbox", { name: "Allow Rei" });
+    expect((within(accessDialog).getByRole("checkbox", { name: "Allow Helper" }) as HTMLInputElement).disabled).toBe(
+      true,
+    );
     fireEvent.click(reiCheck);
     await waitFor(() =>
       expect(updateSpaceAccess).toHaveBeenCalledWith("spc_1", { updates: [{ agentId: "a1", allow: false }] }),
     );
+    fireEvent.click(within(accessDialog).getByRole("button", { name: "Done" }));
 
-    // History drawer + restore (click r1's Restore button, which is last)
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("link", { name: "Trace" }).getAttribute("href")).toBe("/s/ses_9");
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Restore" }).at(-1)!);
+    // Feeds modal from three-dots menu
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Feeds/ }));
+    const feedsDialog = await screen.findByRole("dialog", { name: "Live Connector Feeds" });
+    expect(within(feedsDialog).getByText("No feeds attached yet.")).toBeTruthy();
+    fireEvent.click(within(feedsDialog).getByRole("button", { name: "Done" }));
+
+    // Revision history modal + restore (click r1's Restore button, which is last)
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Revision history" }));
+    const historyDialog = await screen.findByRole("dialog", { name: "Revision history" });
+    expect(within(historyDialog).getByRole("link", { name: "Trace" }).getAttribute("href")).toBe("/s/ses_9");
+    fireEvent.click(within(historyDialog).getAllByRole("button", { name: "Restore" }).at(-1)!);
     await waitFor(() => expect(restoreSpaceRevision).toHaveBeenCalledWith("spc_1", 1));
+  });
+
+  it("lazily creates the paired session when sending via FloatingAssistant", async () => {
+    class StubEventSource {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSED = 2;
+      readyState = 1;
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    }
+    vi.stubGlobal("EventSource", StubEventSource);
+    try {
+      const getSpace = vi.fn().mockResolvedValue({ space: sampleSpace() });
+      const ensureSpacePairedSession = vi.fn().mockResolvedValue({ sessionId: "ses_paired", agentId: "a1" });
+      const sendMessage = vi.fn().mockResolvedValue({ messageId: "msg_1" });
+
+      render(
+        <SpaceView
+          api={{ getSpace, ensureSpacePairedSession, sendMessage } as unknown as Api}
+          spaceId="spc_1"
+          rev={0}
+          changedSpaceId={null}
+          agents={[agent()]}
+          defaultAgentId="a1"
+          onUnauthorized={() => {}}
+          onNavigateSession={() => {}}
+        />,
+      );
+
+      const input = (await screen.findByLabelText("Message Rei")) as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "Summarize blockers" } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+      await waitFor(() => expect(ensureSpacePairedSession).toHaveBeenCalledWith("spc_1", { agentId: "a1" }));
+      await waitFor(() =>
+        expect(sendMessage).toHaveBeenCalledWith("ses_paired", expect.any(String), "Summarize blockers"),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

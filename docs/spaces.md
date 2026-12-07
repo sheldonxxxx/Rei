@@ -27,7 +27,7 @@ Each agent has `capabilities.spaces` (`"off"` | `"read"` | `"read_write"`, defau
 - Agents with `spaces: "off"` receive no Space tools, no Space index in system prompts, and no `@Space` mentions.
 - Agents with `spaces: "read"` receive `space_list`, `space_read`, and `space_search` only.
 - Scoped agents (`allowedSpaceIds !== null`) can read/update only allow-listed active Spaces and cannot create or trash Spaces. Missing, trashed, and out-of-scope IDs return the same uniform not-found error so restricted IDs cannot be enumerated.
-- Visibility can be configured in both directions: under **Agent Settings → Context & data** and directly from any Space's **Agents** access popover (`GET/PATCH /api/spaces/:id/access`).
+- Visibility can be configured in both directions: under **Agent Settings → Context & data** and directly from any Space's **Space options (⋯) → Agent access** modal (`GET/PATCH /api/spaces/:id/access`). Similarly, **Feeds** and **Revision history** open as modals from the **Space options** menu, while the Space's paired agent chat uses Rei's floating assistant widget.
 
 ## Chat Mentions, Triggers & Feeds
 
