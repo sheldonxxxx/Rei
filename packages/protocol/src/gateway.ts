@@ -313,6 +313,8 @@ export interface GatewayUsageResponse {
 // token); errors are `{ error: { code, message } }`. The gateway holds MCP tokens, OAuth client registrations and VAPID
 // keys; none of them is ever returned.
 
+export const GMAIL_MCP_URL = "https://gmailmcp.googleapis.com/mcp/v1";
+
 export type ConnectorAuth = "oauth" | "token" | "none";
 export type ConnectorStatus = "connected" | "needs_auth" | "error";
 

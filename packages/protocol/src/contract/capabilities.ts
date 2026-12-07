@@ -343,6 +343,7 @@ true satisfies Same<Static<typeof ConnectorResponseSchema>, ConnectorResponse>;
 export const CreateConnectorRequestSchema = obj({
   name: str({ description: "1 to 80 characters." }),
   url: str({ description: "1 to 2000 characters." }),
+  requestId: opt(str({ minLength: 1, maxLength: 80, description: "Reuse for retries of the same create request." })),
   token: opt(str({ description: "Up to 4000 characters; empty means none." })),
   tokenHeader: opt(str({ description: "Custom token header name. Omit for Authorization: Bearer." })),
 });

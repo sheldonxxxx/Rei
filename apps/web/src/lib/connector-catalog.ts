@@ -1,3 +1,14 @@
+import { GMAIL_MCP_URL } from "@rei/protocol";
+
+export const GMAIL_CONNECTOR = {
+  id: "gmail",
+  name: "Gmail",
+  publisher: "Google",
+  description: "Search email threads and create drafts.",
+  url: GMAIL_MCP_URL,
+  docsUrl: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+} as const;
+
 /** Curated first-party MCP endpoints. Credentials remain in the gateway's secret store. */
 export const CONNECTOR_CATALOG = [
   {
@@ -7,17 +18,8 @@ export const CONNECTOR_CATALOG = [
     description: "Search and update pages in your workspace.",
     url: "https://mcp.notion.com/mcp",
     docsUrl: "https://developers.notion.com/guides/mcp/get-started-with-mcp",
-    preview: false,
   },
-  {
-    id: "gmail",
-    name: "Gmail",
-    publisher: "Google",
-    description: "Search email threads and create drafts.",
-    url: "https://gmailmcp.googleapis.com/mcp/v1",
-    docsUrl: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
-    preview: true,
-  },
+  GMAIL_CONNECTOR,
 ] as const;
 
 export type CatalogConnector = (typeof CONNECTOR_CATALOG)[number];

@@ -36,6 +36,7 @@ import type {
   McpCallResult,
   McpToolInfo,
 } from "@rei/protocol";
+import { GMAIL_MCP_URL } from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -52,6 +53,11 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const NAME_MAX = 80;
+const GMAIL_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.drafts",
+].join(" ");
+const isGmail = (url: string) => url === GMAIL_MCP_URL || url === `${GMAIL_MCP_URL}/`;
 const RESERVED_TOKEN_HEADER =
   /^(?:accept|accept-encoding|connection|content-.*|cookie2?|date|expect|forwarded|host|keep-alive|origin|referer|te|trailer|transfer-encoding|upgrade|user-agent|via|(?:mcp|proxy|sec|x-forwarded)-.*)$/i;
 
@@ -107,6 +113,18 @@ export interface ConnectorServiceDeps {
   /** Hosts exempt from the https and public-host rules (tests; a local MCP server). */
   devHosts: readonly string[];
   callTimeoutMs?: number;
+}
+
+/** Gmail allows anonymous discovery, including for connectors saved before OAuth was required. */
+function requireGmailSignIn(rec: ConnectorRecord): ConnectorRecord {
+  if (rec.auth !== "none" || !isGmail(rec.url)) return rec;
+  return {
+    ...rec,
+    auth: "oauth",
+    status: "needs_auth",
+    error: "Sign in to use this connector.",
+    toolCount: null,
+  };
 }
 
 const toPublic = (r: ConnectorRecord): GatewayConnector => ({
@@ -188,8 +206,14 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
 
   async function load(): Promise<McpState> {
     const state = (await deps.secrets.read<McpState>(STATE_KEY)) ?? { connectors: {} };
-    for (const r of Object.values(state.connectors)) redactor.add(...secretsOf(r));
-    return state;
+    return {
+      connectors: Object.fromEntries(
+        Object.entries(state.connectors).map(([id, rec]) => {
+          redactor.add(...secretsOf(rec));
+          return [id, requireGmailSignIn(rec)];
+        }),
+      ),
+    };
   }
 
   async function get(id: string): Promise<ConnectorRecord> {
@@ -203,10 +227,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     let result: ConnectorRecord | undefined;
     await deps.secrets.modify<McpState>(STATE_KEY, (cur) => {
       const state = cur ?? { connectors: {} };
-      const rec = state.connectors[id];
-      if (!rec) return cur;
-      result = fn(rec);
-      if (result === rec) return cur;
+      const saved = state.connectors[id];
+      if (!saved) return cur;
+      result = fn(requireGmailSignIn(saved));
+      if (result === saved) return cur;
       redactor.add(...secretsOf(result));
       return { connectors: { ...state.connectors, [id]: result } };
     });
@@ -294,7 +318,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     if (body.clientSecret !== undefined && (typeof body.clientSecret !== "string" || body.clientSecret.length > 512))
       throw new HttpError(400, "bad_request", "clientSecret must be a string.");
     const found = await probe(rec.url);
-    let info;
+    let info: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
     try {
       info = await discoverOAuthServerInfo(rec.url, {
         ...(found.resourceMetadataUrl ? { resourceMetadataUrl: found.resourceMetadataUrl } : {}),
@@ -305,6 +329,17 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     }
     const metadata = info.authorizationServerMetadata;
     checkEndpoints(info.authorizationServerUrl, metadata);
+    const gmail = isGmail(rec.url);
+    if (
+      gmail &&
+      (!metadata ||
+        new URL(info.authorizationServerUrl).origin !== "https://accounts.google.com" ||
+        new URL(metadata.authorization_endpoint).origin !== "https://accounts.google.com" ||
+        !metadata.token_endpoint ||
+        new URL(metadata.token_endpoint).origin !== "https://oauth2.googleapis.com")
+    ) {
+      throw new HttpError(502, "oauth_failed", "Gmail did not advertise Google's expected sign-in endpoints.");
+    }
     if (!metadata && !info.resourceMetadata)
       throw new HttpError(400, "oauth_unsupported", "The server does not advertise OAuth sign-in.");
 
@@ -359,8 +394,8 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     redactor.add(client.clientSecret);
 
     const state = randomId(32);
-    const scope = found.scope ?? info.resourceMetadata?.scopes_supported?.join(" ");
-    let started;
+    const scope = gmail ? GMAIL_SCOPES : (found.scope ?? info.resourceMetadata?.scopes_supported?.join(" "));
+    let started: Awaited<ReturnType<typeof startAuthorization>>;
     try {
       started = await startAuthorization(info.authorizationServerUrl, {
         ...(metadata ? { metadata } : {}),
@@ -394,6 +429,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       };
     });
     deps.log.info("mcp.oauth_started", { connectorId: id });
+    if (gmail) {
+      started.authorizationUrl.searchParams.set("access_type", "offline");
+      started.authorizationUrl.searchParams.set("prompt", "consent select_account");
+    }
     return started.authorizationUrl.href;
   }
 
@@ -834,20 +873,25 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       if (prior) {
         if (prior.url !== url)
           throw new HttpError(409, "connector_changed", "Connector owner key belongs to another URL.");
-        return toPublic(prior);
+        return toPublic(requireGmailSignIn(prior));
       }
     }
     const found = await probe(url, token, tokenHeader);
     const auth: ConnectorAuth =
-      token || input.auth === "token" ? "token" : found.unauthorized || input.auth === "oauth" ? "oauth" : "none";
+      token || input.auth === "token"
+        ? "token"
+        : found.unauthorized || input.auth === "oauth" || isGmail(url)
+          ? "oauth"
+          : "none";
+    const needsSignIn = found.unauthorized || (auth === "oauth" && isGmail(url));
     const rec: ConnectorRecord = {
       ...(typeof ownerKey === "string" ? { ownerKey } : {}),
       id: `con_${randomId(12)}`,
       name,
       url,
       auth,
-      status: found.unauthorized ? "needs_auth" : "connected",
-      error: found.unauthorized
+      status: needsSignIn ? "needs_auth" : "connected",
+      error: needsSignIn
         ? token
           ? "The server rejected the token: set a new one."
           : "Sign in to use this connector."
@@ -867,8 +911,8 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       return { connectors: { ...(cur?.connectors ?? {}), [rec.id]: rec } };
     });
     if (actualId !== rec.id) return toPublic(await get(actualId));
-    deps.log.info("mcp.connector_added", { connectorId: rec.id, auth, status: rec.status });
-    if (!found.unauthorized) await tools(rec.id, true).catch(() => {}); // the status and error are kept on the record
+    deps.log.info("mcp.connector_added", { connectorId: rec.id, auth: rec.auth, status: rec.status });
+    if (rec.status === "connected") await tools(rec.id, true).catch(() => {}); // the status and error are kept on the record
     return toPublic(await get(rec.id));
   }
 
@@ -889,29 +933,31 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     redactor.add(token);
     const found = await probe(rec.url, token, tokenHeader);
     toolCache.delete(id);
-    await update(id, (r) => {
+    const updated = await update(id, (r) => {
       if (!sameTokenAuthentication(r, rec))
         throw new HttpError(409, "connector_changed", "Authentication changed while saving. Reload and try again.");
       const { token: _old, tokenHeader: _oldHeader, oauth, ...rest } = r;
-      const auth: ConnectorAuth = token ? "token" : found.unauthorized ? "oauth" : "none";
+      const needsSignIn = !token && isGmail(r.url) && !oauth?.tokens;
+      const auth: ConnectorAuth = token ? "token" : found.unauthorized || isGmail(r.url) ? "oauth" : "none";
       // Dropping a token keeps an OAuth registration and sign-in the connector already had.
       return {
         ...rest,
         ...(name !== undefined ? { name } : {}),
         auth,
-        status: found.unauthorized ? "needs_auth" : "connected",
-        error: found.unauthorized
-          ? token
-            ? "The server rejected the token: set a new one."
-            : "Sign in to use this connector."
-          : null,
+        status: found.unauthorized || needsSignIn ? "needs_auth" : "connected",
+        error:
+          found.unauthorized || needsSignIn
+            ? token
+              ? "The server rejected the token: set a new one."
+              : "Sign in to use this connector."
+            : null,
         toolCount: null,
         ...(token ? { token } : {}),
         ...(tokenHeader ? { tokenHeader } : {}),
         ...(!token && oauth ? { oauth } : {}),
       };
     });
-    if (!found.unauthorized) await tools(id, true).catch(() => {});
+    if (updated?.status === "connected") await tools(id, true).catch(() => {});
     return toPublic(await get(id));
   }
 

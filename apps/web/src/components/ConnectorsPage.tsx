@@ -11,9 +11,11 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
-import type { CatalogConnector } from "../lib/connector-catalog.ts";
+import { type CatalogConnector, GMAIL_CONNECTOR, matchesCatalogUrl } from "../lib/connector-catalog.ts";
+import { newId } from "../lib/id.ts";
 import { CONNECTORS_PATH, connectorHref, navigate as goRoute, pluginHref } from "../lib/route.ts";
 import { ConnectorMarketplace } from "./ConnectorMarketplace.tsx";
+import { CopyButton } from "./CopyButton.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
@@ -196,57 +198,196 @@ function useSignIn({ api, connectorId, navigate, onError }: SignInProps) {
   return { start, needsClient, busy };
 }
 
+type OAuthCredentials = { clientId: string; clientSecret: string };
+
 function ClientIdFields({
   busy,
+  gmail = false,
+  children,
   onSubmit,
 }: {
   busy: boolean;
-  onSubmit: (creds: { clientId: string; clientSecret: string }) => void;
+  gmail?: boolean;
+  children?: React.ReactNode;
+  onSubmit: (creds: OAuthCredentials) => void;
 }) {
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const idId = useId();
   const secretId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (gmail) form.current?.focus();
+  }, [gmail]);
+  const redirectUri = gmail ? `${window.location.origin}/api/mcp/oauth/callback` : "";
   return (
     <form
       className="setting-controls flex min-w-0 w-full max-w-xl flex-col gap-3"
+      method="post"
+      ref={form}
+      tabIndex={gmail ? -1 : undefined}
+      aria-label={gmail ? "Google OAuth client" : "OAuth client"}
       onSubmit={(e) => {
         e.preventDefault();
-        if (clientId.trim()) onSubmit({ clientId: clientId.trim(), clientSecret: clientSecret.trim() });
+        if (!busy && clientId.trim() && (!gmail || clientSecret.trim()))
+          onSubmit({ clientId: clientId.trim(), clientSecret: clientSecret.trim() });
       }}
     >
-      <FieldDescription className="setting-help m-0 max-w-xl text-sm text-muted-foreground">
-        This server can't set up sign-in by itself. Enter the client ID from its developer settings.
-      </FieldDescription>
+      {gmail ? (
+        <>
+          <FieldDescription>
+            Create a Web application OAuth client in Google Cloud Personal mode with “Use this client for an AI-powered
+            agent” enabled. Personal mode enables the Gmail APIs for you.{" "}
+            <a href={GMAIL_CONNECTOR.docsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+              Google’s setup guide
+            </a>
+          </FieldDescription>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-sm font-medium">Authorized redirect URI</span>
+            <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+              <code className="select-all min-w-0 flex-1 break-all text-xs">{redirectUri}</code>
+              <CopyButton text={redirectUri} label="Copy redirect URI" />
+            </div>
+          </div>
+        </>
+      ) : (
+        <FieldDescription>
+          This server can't set up sign-in by itself. Enter the client ID from its developer settings.
+        </FieldDescription>
+      )}
+      {children}
       <Label htmlFor={idId} className="setting-label text-sm font-medium">
         Client ID
       </Label>
       <Input
         id={idId}
+        name="clientId"
         className="setting-input w-full"
         autoComplete="off"
+        autoCapitalize="none"
+        required
         spellCheck={false}
         value={clientId}
         onChange={(e) => setClientId(e.target.value)}
       />
       <Label htmlFor={secretId} className="setting-label text-sm font-medium">
-        Client secret (if it has one)
+        {gmail ? "Client secret" : "Client secret (if it has one)"}
       </Label>
       <Input
         id={secretId}
+        name="clientSecret"
         className="setting-input w-full"
         type="password"
+        required={gmail}
         autoComplete="off"
         spellCheck={false}
         value={clientSecret}
         onChange={(e) => setClientSecret(e.target.value)}
       />
       <div className="setting-line flex min-w-0 flex-wrap items-center gap-3">
-        <Button variant="default" type="submit" disabled={busy || clientId.trim() === ""}>
-          Continue to sign in
+        <Button variant="default" type="submit" disabled={busy}>
+          {gmail ? (busy ? "Opening Google…" : "Continue to Google") : "Continue to sign in"}
         </Button>
       </div>
     </form>
+  );
+}
+
+function GmailSetup({
+  api,
+  connectors,
+  navigate,
+  onAdded,
+  onBack,
+}: {
+  api: ConnectorsApi;
+  connectors: Connector[];
+  navigate: (url: string) => void;
+  onAdded: () => void;
+  onBack: () => void;
+}) {
+  const nameId = useId();
+  const [name, setName] = useState(() =>
+    connectors.some((item) => matchesCatalogUrl(item.url, GMAIL_CONNECTOR)) ? "" : GMAIL_CONNECTOR.name,
+  );
+  const creation = useRef<{ name: string; requestId: string } | null>(null);
+  const connectorId = useRef<string | null>(null);
+  const active = useRef(true);
+  const [creating, setCreating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const signIn = useSignIn({
+    api,
+    connectorId: "",
+    navigate: (url) => {
+      if (active.current) navigate(url);
+    },
+    onError: setError,
+  });
+
+  async function submit(creds: OAuthCredentials) {
+    if (!creation.current) {
+      const label = name.trim();
+      if (!label) {
+        setError("Enter a name for this Gmail account.");
+        return;
+      }
+      if (connectors.some((item) => item.name.toLowerCase() === label.toLowerCase())) {
+        setError("Choose a different name so you can tell your connections apart.");
+        return;
+      }
+      creation.current = { name: label, requestId: newId() };
+    }
+    setCreating(true);
+    setError(null);
+    try {
+      if (!connectorId.current) {
+        const { connector } = await api.createConnector({ url: GMAIL_CONNECTOR.url, ...creation.current });
+        connectorId.current = connector.id;
+        onAdded();
+      }
+      if (active.current) await signIn.start(creds, connectorId.current);
+    } catch (cause) {
+      setError(describeError(cause));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  return (
+    <PageShell title="Set up Gmail" backLabel="Back to Connectors" onBack={onBack}>
+      <ClientIdFields gmail busy={creating || signIn.busy} onSubmit={(creds) => void submit(creds)}>
+        <div className="flex min-w-0 flex-col gap-2">
+          <Label htmlFor={nameId} className="setting-label text-sm font-medium">
+            Account name
+          </Label>
+          <Input
+            id={nameId}
+            name="accountName"
+            className="setting-input w-full"
+            placeholder="Gmail Work"
+            value={name}
+            required
+            maxLength={80}
+            readOnly={creation.current !== null}
+            onChange={(event) => {
+              setName(event.target.value);
+              setError(null);
+            }}
+          />
+        </div>
+      </ClientIdFields>
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+    </PageShell>
   );
 }
 
@@ -278,6 +419,18 @@ function ConnectorList({
   useEffect(() => {
     load();
   }, [load, rev]);
+
+  if (selected?.id === "gmail") {
+    return (
+      <GmailSetup
+        api={api}
+        connectors={connectors ?? []}
+        navigate={navigate}
+        onAdded={load}
+        onBack={() => setSelected(null)}
+      />
+    );
+  }
 
   return (
     <PageShell title="Connectors" className="connectors-page">
@@ -450,17 +603,6 @@ function AddConnector({
         <FieldTitle className="setting-label text-sm font-medium">
           {preset ? `Set up ${preset.name}` : "Add a connector"}
         </FieldTitle>
-        {preset?.id === "gmail" && (
-          <FieldDescription>
-            Requires Google Workspace Developer Preview access, the Gmail and Gmail MCP APIs enabled in your Google
-            Cloud project, and an OAuth client marked for an AI-powered agent. Register this redirect URI:{" "}
-            {window.location.origin}/api/mcp/oauth/callback.{" "}
-            <a href={preset.docsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-              Follow Google’s setup guide
-            </a>
-            .
-          </FieldDescription>
-        )}
         {preset && (
           <Button
             type="button"
@@ -824,7 +966,7 @@ export function ConnectorDetail({
         </FieldContent>
         {connector.status === "needs_auth" && connector.auth !== "token" && !signIn.needsClient && (
           <Button variant="outline" type="button" disabled={signIn.busy} onClick={() => void signIn.start()}>
-            Sign in again
+            {matchesCatalogUrl(connector.url, GMAIL_CONNECTOR) ? "Sign in with Google" : "Sign in again"}
           </Button>
         )}
       </Field>
@@ -833,7 +975,11 @@ export function ConnectorDetail({
           orientation="vertical"
           className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t setting-stack items-stretch"
         >
-          <ClientIdFields busy={signIn.busy} onSubmit={(creds) => void signIn.start(creds)} />
+          <ClientIdFields
+            gmail={matchesCatalogUrl(connector.url, GMAIL_CONNECTOR)}
+            busy={signIn.busy}
+            onSubmit={(creds) => void signIn.start(creds)}
+          />
         </Field>
       )}
       {connector.auth === "token" && (

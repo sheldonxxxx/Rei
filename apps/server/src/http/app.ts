@@ -1796,6 +1796,7 @@ export function createApp(deps: AppDeps): Hono {
     const connector = await mcp().create({
       name: text(b.name, "name", 80)!,
       url: text(b.url, "url", 2_000)!,
+      ...(b.requestId !== undefined ? { ownerKey: `connector-create/${text(b.requestId, "request ID", 80)!}` } : {}),
       ...(token !== undefined ? { token } : {}),
       ...(b.tokenHeader !== undefined ? { tokenHeader: text(b.tokenHeader, "token header", 128)! } : {}),
     });
