@@ -84,8 +84,21 @@ A top-level page that the user or an agent can deliberately choose as the place 
 _Avoid_: Default folder, unsorted
 
 **Space**:
-A persistent, cross-session interactive workspace maintained jointly by the owner and agents (`/spaces/:id`), backed by an A2UI v1.0 component tree and JSON data model (`rei/catalog/1`), numbered revision history with one-click Restore, 30-day Trash, optional Live Connector Feeds, and a lazy paired chat session. See [`docs/spaces.md`](docs/spaces.md).
+A persistent, cross-session interactive workspace maintained jointly by the owner and agents (`/spaces/:id`), backed by either an A2UI v1.0 component tree (`viewKind: "a2ui"`) or a sandboxed HTML/CSS/JS Canvas (`viewKind: "canvas"`), a JSON `dataModel`, numbered revision history with one-click Restore, 30-day Trash, optional Feeds, Scheduled Pinning, Starter Blueprints, and a lazy paired chat session. See [`docs/spaces.md`](docs/spaces.md).
 _Avoid_: Dashboard (alone), Knowledge page (Spaces hold structured live UI state rather than Markdown prose)
+
+**Canvas Space**:
+A Tier 2 Space (`viewKind: "canvas"`) authored as a single self-contained HTML/CSS/JS document and rendered inside `<iframe sandbox="allow-scripts">` (opaque origin, offline CSP by default with per-Space opt-in curated CDN support). Syncs `dataModel` and Engawa themes over the nonce-verified `window.rei` `postMessage` bridge. See [ADR 0027](docs/adr/0027-tier2-sandboxed-canvas-spaces.md).
+_Avoid_: Embed (alone), Plugin (a Canvas Space lives inside user data as a sandboxed workspace rather than code installed into Rei)
+
+**Space Blueprint**:
+A reusable starter template for **New Space** (`GET /api/spaces/blueprints`), either built into Rei (`Trip Planner`, `Project Tracker`, `Budget Calculator`) or discovered dynamically from a Skill containing `space-blueprint.json` (and optional `canvas.html`).
+
+**Pin Schedule**:
+An optional recurring visibility window (`pinScheduleJson`: days of week `0..6`, time window, and/or date range) attached to a pinned Space so the sidebar surfaces it only when active (`isPinScheduleActive`).
+
+**Worker Feed**:
+A scheduled Space feed (`sourceKind: "worker_session"`, interval ≥ 300s) that dispatches a recurring prompt to an eligible write-capable agent in the Space's paired session, skipping overlapping runs if a turn is already active. Distinct from a deterministic zero-LLM `connector_tool` feed.
 
 **OAuth attempt**:
 One ChatGPT sign-in in progress, from starting authorization through completion, explicit cancellation, or expiry. Leaving and reopening Rei’s provider settings can resume the same attempt.

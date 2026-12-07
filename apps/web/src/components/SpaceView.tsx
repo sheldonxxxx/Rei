@@ -1,13 +1,18 @@
-import type {
-  Agent,
-  Connector,
-  ConnectorToolsResponse,
-  SpaceAccessEntry,
-  SpaceDataOp,
-  SpaceDetail,
-  SpaceRevision,
-  Surface,
-  SurfaceActionRequest,
+import {
+  type Agent,
+  type Connector,
+  type ConnectorToolsResponse,
+  parsePinSchedule,
+  type SpaceAccessEntry,
+  type SpaceDataOp,
+  type SpaceDataOpKind,
+  type SpaceDetail,
+  type SpaceFeedSourceKind,
+  type SpacePinSchedule,
+  type SpaceRevision,
+  type Surface,
+  type SurfaceActionRequest,
+  validatePinScheduleJson,
 } from "@rei/protocol";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
@@ -37,10 +42,11 @@ import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { newId } from "../lib/id.ts";
-import { navigate, sessionHref, spaceHref } from "../lib/route.ts";
+import { knowledgeHref, navigate, sessionHref, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
 import { SurfaceView } from "./surface/SurfaceView.tsx";
@@ -87,16 +93,31 @@ export function SpaceView({
   const [feedsOpen, setFeedsOpen] = useState(false);
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [connectorTools, setConnectorTools] = useState<ConnectorToolsResponse["tools"]>([]);
+  const [feedMode, setFeedMode] = useState<SpaceFeedSourceKind>("connector_tool");
   const [feedConnectorId, setFeedConnectorId] = useState("");
   const [feedTool, setFeedTool] = useState("");
   const [feedTargetPath, setFeedTargetPath] = useState("/feed");
   const [feedIntervalSec, setFeedIntervalSec] = useState("900");
+  const [feedPrompt, setFeedPrompt] = useState("");
+  const [feedAgentId, setFeedAgentId] = useState("");
   const [feedBusy, setFeedBusy] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
+
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [copiedSource, setCopiedSource] = useState(false);
+  const [cdnBusy, setCdnBusy] = useState(false);
 
   const [metaOpen, setMetaOpen] = useState(false);
   const [descDraft, setDescDraft] = useState("");
   const [tagsDraft, setTagsDraft] = useState<string[]>([]);
   const [agentDraft, setAgentDraft] = useState("");
+  const [pinnedDraft, setPinnedDraft] = useState(false);
+  const [allowCdnDraft, setAllowCdnDraft] = useState(false);
+  const [pinDaysDraft, setPinDaysDraft] = useState<number[]>([]);
+  const [pinStartTimeDraft, setPinStartTimeDraft] = useState("");
+  const [pinEndTimeDraft, setPinEndTimeDraft] = useState("");
+  const [pinStartDateDraft, setPinStartDateDraft] = useState("");
+  const [pinEndDateDraft, setPinEndDateDraft] = useState("");
   const [metaBusy, setMetaBusy] = useState(false);
   const [metaError, setMetaError] = useState<string | null>(null);
 
@@ -107,6 +128,13 @@ export function SpaceView({
 
   const metaDescId = useId();
   const metaAgentId = useId();
+  const metaPinnedId = useId();
+  const metaCdnId = useId();
+  const metaStartTimeId = useId();
+  const metaEndTimeId = useId();
+  const metaStartDateId = useId();
+  const metaEndDateId = useId();
+  const feedPromptId = useId();
 
   const load = useCallback(async () => {
     setError(null);
@@ -277,6 +305,76 @@ export function SpaceView({
     onSpacesChanged?.();
   }
 
+  async function handleCanvasMutate(input: {
+    op: SpaceDataOpKind;
+    path: string;
+    value?: unknown;
+    clearPath?: string;
+  }): Promise<number> {
+    if (!detail) throw new Error("Space not loaded.");
+    try {
+      const res = await api.mutateSpace(detail.space.id, {
+        requestId: newId(),
+        baseRevision: detail.space.revision,
+        op: input.op,
+        path: input.path,
+        ...(input.value !== undefined ? { value: input.value } : {}),
+        ...(input.clearPath !== undefined ? { clearPath: input.clearPath } : {}),
+      });
+      setDetail(res.space);
+      onSpacesChanged?.();
+      return res.space.space.revision;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "stale_revision") {
+        await load();
+      }
+      throw e;
+    }
+  }
+
+  async function handleCanvasAction(name: string, context: Record<string, unknown> = {}): Promise<void> {
+    if (!detail) return;
+    const res = await api.spaceAction(detail.space.id, {
+      requestId: newId(),
+      revision: detail.space.revision,
+      action: {
+        version: "1.0",
+        action: {
+          name,
+          surfaceId: detail.space.id,
+          sourceComponentId: "canvas",
+          timestamp: new Date().toISOString(),
+          context,
+        },
+      },
+      dataModel: detail.dataModel,
+    });
+    setChatSessionId(res.sessionId);
+    setDetail((prev) =>
+      prev
+        ? {
+            ...prev,
+            space: { ...prev.space, pairedSessionId: res.sessionId },
+          }
+        : prev,
+    );
+    onSpacesChanged?.();
+  }
+
+  async function allowCanvasCdn() {
+    if (!detail) return;
+    setCdnBusy(true);
+    try {
+      const res = await api.updateSpace(detail.space.id, { canvasAllowCdn: true });
+      setDetail(res.space);
+      onSpacesChanged?.();
+    } catch (e) {
+      setError(describeError(e));
+    } finally {
+      setCdnBusy(false);
+    }
+  }
+
   async function inspectRevision(revRow: SpaceRevision) {
     if (revRow.dataModel) {
       setInspectRev(revRow);
@@ -321,22 +419,58 @@ export function SpaceView({
   }
 
   async function addFeed() {
-    if (!detail || !feedConnectorId || !feedTool || !feedTargetPath.trim()) return;
+    if (!detail) return;
     setFeedBusy(true);
+    setFeedError(null);
     try {
       const intervalNum = Number.parseInt(feedIntervalSec, 10);
-      await api.createSpaceFeed(detail.space.id, {
-        targetPath: feedTargetPath.trim().startsWith("/") ? feedTargetPath.trim() : `/${feedTargetPath.trim()}`,
-        sourceKind: "connector_tool",
-        config: { connectorId: feedConnectorId, tool: feedTool, args: {} },
-        intervalSec: Number.isFinite(intervalNum) && intervalNum > 0 ? intervalNum : null,
-      });
+      if (feedMode === "worker_session") {
+        const prompt = feedPrompt.trim();
+        if (!prompt) {
+          setFeedError("Enter a prompt for the agent worker feed.");
+          return;
+        }
+        const rawPath = feedTargetPath.trim();
+        const targetPath = !rawPath ? "/" : rawPath.startsWith("/") ? rawPath : `/${rawPath}`;
+        await api.createSpaceFeed(detail.space.id, {
+          targetPath,
+          sourceKind: "worker_session",
+          config: {
+            prompt,
+            ...(feedAgentId ? { agentId: feedAgentId } : {}),
+          },
+          intervalSec: Number.isFinite(intervalNum) && intervalNum > 0 ? intervalNum : null,
+        });
+        setFeedPrompt("");
+      } else {
+        if (!feedConnectorId || !feedTool || !feedTargetPath.trim()) {
+          setFeedError("Select a connector tool and target path.");
+          return;
+        }
+        await api.createSpaceFeed(detail.space.id, {
+          targetPath: feedTargetPath.trim().startsWith("/") ? feedTargetPath.trim() : `/${feedTargetPath.trim()}`,
+          sourceKind: "connector_tool",
+          config: { connectorId: feedConnectorId, tool: feedTool, args: {} },
+          intervalSec: Number.isFinite(intervalNum) && intervalNum > 0 ? intervalNum : null,
+        });
+      }
       await load();
     } catch (e) {
-      setError(describeError(e));
+      setFeedError(describeError(e));
     } finally {
       setFeedBusy(false);
     }
+  }
+
+  function buildPinScheduleJsonDraft(): string | null {
+    const schedule: SpacePinSchedule = {};
+    if (pinDaysDraft.length > 0) schedule.days = [...pinDaysDraft].sort((a, b) => a - b);
+    if (pinStartTimeDraft.trim()) schedule.startTime = pinStartTimeDraft.trim();
+    if (pinEndTimeDraft.trim()) schedule.endTime = pinEndTimeDraft.trim();
+    if (pinStartDateDraft.trim()) schedule.startDate = pinStartDateDraft.trim();
+    if (pinEndDateDraft.trim()) schedule.endDate = pinEndDateDraft.trim();
+    if (Object.keys(schedule).length === 0) return null;
+    return validatePinScheduleJson(JSON.stringify(schedule));
   }
 
   async function saveMeta() {
@@ -344,10 +478,14 @@ export function SpaceView({
     setMetaBusy(true);
     setMetaError(null);
     try {
+      const pinScheduleJson = buildPinScheduleJsonDraft();
       const res = await api.updateSpace(detail.space.id, {
         description: descDraft.trim(),
         tags: tagsDraft,
         pairedAgentId: agentDraft || null,
+        pinned: pinnedDraft,
+        pinScheduleJson,
+        ...(detail.space.viewKind === "canvas" ? { canvasAllowCdn: allowCdnDraft } : {}),
       });
       setDetail(res.space);
       setMetaOpen(false);
@@ -480,6 +618,9 @@ export function SpaceView({
 
           <span className="text-xs text-muted-foreground">r{detail.space.revision}</span>
 
+          {detail.space.viewKind === "canvas" && <Badge variant="secondary">Canvas</Badge>}
+          {detail.space.viewKind === "canvas" && detail.space.canvasAllowCdn && <Badge variant="outline">CDN</Badge>}
+          {detail.space.pinned && detail.space.pinScheduleJson && <Badge variant="outline">Scheduled</Badge>}
           {detail.space.status === "archived" && <Badge variant="secondary">Archived</Badge>}
           {hasOutsideContent && (
             <Tip label="Outside content from web reads or connectors contributed to this Space">
@@ -511,7 +652,12 @@ export function SpaceView({
                 <DropdownMenuItem onSelect={() => setAccessOpen(true)}>
                   <Icon name="shield" size={15} /> Agent access
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setFeedsOpen(true)}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFeedError(null);
+                    setFeedsOpen(true);
+                  }}
+                >
                   <Icon name="reload" size={15} />
                   <span className="flex-1">Feeds</span>
                   {detail.feeds.length > 0 && (
@@ -523,12 +669,53 @@ export function SpaceView({
                 <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
                   <Icon name="clock" size={15} /> Revision history
                 </DropdownMenuItem>
+                {detail.space.viewKind === "canvas" && (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setCopiedSource(false);
+                      setSourceOpen(true);
+                    }}
+                  >
+                    <Icon name="code" size={15} /> Inspect source
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  <a
+                    href={
+                      api.spaceExportUrl?.(detail.space.id, "md") ??
+                      `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=md`
+                    }
+                    download
+                  >
+                    <Icon name="download" size={15} /> Export Markdown
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a
+                    href={
+                      api.spaceExportUrl?.(detail.space.id, "html") ??
+                      `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=html`
+                    }
+                    download
+                  >
+                    <Icon name="download" size={15} /> Export HTML
+                  </a>
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
+                    const parsed = parsePinSchedule(detail.space.pinScheduleJson);
                     setDescDraft(detail.space.description);
                     setTagsDraft(detail.space.tags);
                     setAgentDraft(detail.space.pairedAgentId ?? "");
+                    setPinnedDraft(detail.space.pinned);
+                    setAllowCdnDraft(detail.space.canvasAllowCdn);
+                    setPinDaysDraft(parsed?.days ?? []);
+                    setPinStartTimeDraft(parsed?.startTime ?? "");
+                    setPinEndTimeDraft(parsed?.endTime ?? "");
+                    setPinStartDateDraft(parsed?.startDate ?? "");
+                    setPinEndDateDraft(parsed?.endDate ?? "");
                     setMetaError(null);
                     setMetaOpen(true);
                   }}
@@ -592,15 +779,46 @@ export function SpaceView({
               </div>
             )}
 
-            <SurfaceContext.Provider
-              value={{
-                mutate: detail.space.status === "archived" ? undefined : handleMutate,
-                sendAction: detail.space.status === "archived" ? undefined : handleAction,
-                loadKnowledgePage: (pid) => api.getKnowledgePage(pid),
-              }}
-            >
-              <SurfaceView surface={surface} hideHeader />
-            </SurfaceContext.Provider>
+            {detail.space.viewKind === "canvas" &&
+              !detail.space.canvasAllowCdn &&
+              detail.space.canvasCdnHosts.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-muted/40 px-3.5 py-2.5 text-xs">
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="font-medium text-foreground">
+                      External CDN scripts/styles referenced ({detail.space.canvasCdnHosts.join(", ")})
+                    </span>
+                    <span className="text-muted-foreground">
+                      Curated CDN libraries are blocked offline until you allow them for this Space.
+                    </span>
+                  </div>
+                  <Button type="button" size="xs" disabled={cdnBusy} onClick={() => void allowCanvasCdn()}>
+                    {cdnBusy ? "Enabling…" : "Allow CDN libraries"}
+                  </Button>
+                </div>
+              )}
+
+            {detail.space.viewKind === "canvas" ? (
+              <SpaceCanvasView
+                space={detail.space}
+                canvasHtml={detail.canvasHtml ?? ""}
+                dataModel={detail.dataModel}
+                fallback={detail.fallback}
+                onMutate={handleCanvasMutate}
+                onAction={handleCanvasAction}
+                onNavigateSpace={(sid) => navigate(spaceHref(sid))}
+                onNavigatePage={(pid) => navigate(knowledgeHref(pid))}
+              />
+            ) : (
+              <SurfaceContext.Provider
+                value={{
+                  mutate: detail.space.status === "archived" ? undefined : handleMutate,
+                  sendAction: detail.space.status === "archived" ? undefined : handleAction,
+                  loadKnowledgePage: (pid) => api.getKnowledgePage(pid),
+                }}
+              >
+                <SurfaceView surface={surface} hideHeader />
+              </SurfaceContext.Provider>
+            )}
           </div>
         </main>
       </div>
@@ -678,9 +896,9 @@ export function SpaceView({
       <Dialog open={feedsOpen} onOpenChange={setFeedsOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Live Connector Feeds</DialogTitle>
+            <DialogTitle>Space Feeds</DialogTitle>
             <DialogDescription>
-              Connect a read-only connector tool to refresh a Space data path without running a turn.
+              Connect a read-only connector tool (zero LLM) or an agent worker prompt on a recurring schedule.
             </DialogDescription>
           </DialogHeader>
           <div className="flex max-h-[60dvh] flex-col gap-3 overflow-y-auto pr-1">
@@ -692,10 +910,18 @@ export function SpaceView({
                   <li key={f.id} className="flex flex-col gap-1.5 rounded-xl border p-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <code className="font-mono font-medium">{f.targetPath}</code>
-                      <Badge variant={f.status === "error" ? "destructive" : "secondary"}>{f.status}</Badge>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="outline">
+                          {f.sourceKind === "worker_session" ? "Agent worker" : "Connector"}
+                        </Badge>
+                        <Badge variant={f.status === "error" ? "destructive" : "secondary"}>{f.status}</Badge>
+                      </div>
                     </div>
                     <span className="text-muted-foreground">
-                      {f.config.tool ?? f.sourceKind}
+                      {f.sourceKind === "worker_session"
+                        ? (f.config.prompt ?? "Agent worker")
+                        : (f.config.tool ?? f.sourceKind)}
+                      {f.intervalSec ? ` · every ${f.intervalSec}s` : " · manual"}
                       {f.lastSyncedAt ? ` · synced ${ago(f.lastSyncedAt)}` : ""}
                     </span>
                     {f.lastError && <span className="text-destructive">{f.lastError}</span>}
@@ -722,53 +948,142 @@ export function SpaceView({
               </ul>
             )}
 
-            {connectors.length > 0 && (
-              <div className="flex flex-col gap-2 border-t pt-3">
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium">Add feed</span>
-                <NativeSelect
-                  aria-label="Feed connector"
-                  value={feedConnectorId}
-                  onChange={(e) => setFeedConnectorId(e.target.value)}
-                >
-                  {connectors.map((c) => (
-                    <NativeSelectOption key={c.id} value={c.id}>
-                      {c.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                <NativeSelect aria-label="Feed tool" value={feedTool} onChange={(e) => setFeedTool(e.target.value)}>
-                  {connectorTools.map((t) => (
-                    <NativeSelectOption key={t.name} value={t.name}>
-                      {t.name}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                <div className="flex gap-2">
-                  <Input
-                    aria-label="Target path"
-                    className="h-8 text-xs"
-                    placeholder="/feed"
-                    value={feedTargetPath}
-                    onChange={(e) => setFeedTargetPath(e.target.value)}
-                  />
-                  <Input
-                    aria-label="Interval seconds"
-                    className="h-8 w-24 text-xs"
-                    placeholder="900"
-                    value={feedIntervalSec}
-                    onChange={(e) => setFeedIntervalSec(e.target.value)}
-                  />
+                <div className="flex gap-1">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={feedMode === "connector_tool" ? "secondary" : "ghost"}
+                    onClick={() => {
+                      setFeedMode("connector_tool");
+                      setFeedTargetPath((p) => (p === "/" ? "/feed" : p));
+                      setFeedError(null);
+                    }}
+                  >
+                    Connector tool
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={feedMode === "worker_session" ? "secondary" : "ghost"}
+                    onClick={() => {
+                      setFeedMode("worker_session");
+                      setFeedTargetPath((p) => (p === "/feed" ? "/" : p));
+                      if (Number.parseInt(feedIntervalSec, 10) < 300) setFeedIntervalSec("900");
+                      setFeedError(null);
+                    }}
+                  >
+                    Agent worker
+                  </Button>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={feedBusy || !feedConnectorId || !feedTool}
-                  onClick={() => void addFeed()}
-                >
-                  {feedBusy ? "Adding…" : "Add feed"}
-                </Button>
               </div>
-            )}
+
+              {feedMode === "worker_session" ? (
+                <>
+                  <Label htmlFor={feedPromptId} className="text-xs">
+                    Worker prompt
+                  </Label>
+                  <Textarea
+                    id={feedPromptId}
+                    rows={2}
+                    placeholder="e.g. Check open PRs and update the status summary."
+                    value={feedPrompt}
+                    onChange={(e) => setFeedPrompt(e.target.value)}
+                  />
+                  <NativeSelect
+                    aria-label="Worker agent"
+                    value={feedAgentId}
+                    onChange={(e) => setFeedAgentId(e.target.value)}
+                  >
+                    <NativeSelectOption value="">
+                      Paired agent (
+                      {agents.find((a) => a.id === (detail.space.pairedAgentId ?? defaultAgentId))?.name ?? "Default"})
+                    </NativeSelectOption>
+                    {agents.map((a) => (
+                      <NativeSelectOption key={a.id} value={a.id}>
+                        {a.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  <div className="flex gap-2">
+                    <Input
+                      aria-label="Target path"
+                      className="h-8 text-xs"
+                      placeholder="/"
+                      value={feedTargetPath}
+                      onChange={(e) => setFeedTargetPath(e.target.value)}
+                    />
+                    <Input
+                      aria-label="Interval seconds (min 300)"
+                      className="h-8 w-28 text-xs"
+                      placeholder="900"
+                      value={feedIntervalSec}
+                      onChange={(e) => setFeedIntervalSec(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={feedBusy || !feedPrompt.trim()}
+                    onClick={() => void addFeed()}
+                  >
+                    {feedBusy ? "Adding…" : "Add agent worker feed"}
+                  </Button>
+                </>
+              ) : connectors.length === 0 ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  No MCP connectors configured. Use Agent worker above or add a connector in Settings.
+                </p>
+              ) : (
+                <>
+                  <NativeSelect
+                    aria-label="Feed connector"
+                    value={feedConnectorId}
+                    onChange={(e) => setFeedConnectorId(e.target.value)}
+                  >
+                    {connectors.map((c) => (
+                      <NativeSelectOption key={c.id} value={c.id}>
+                        {c.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  <NativeSelect aria-label="Feed tool" value={feedTool} onChange={(e) => setFeedTool(e.target.value)}>
+                    {connectorTools.map((t) => (
+                      <NativeSelectOption key={t.name} value={t.name}>
+                        {t.name}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                  <div className="flex gap-2">
+                    <Input
+                      aria-label="Target path"
+                      className="h-8 text-xs"
+                      placeholder="/feed"
+                      value={feedTargetPath}
+                      onChange={(e) => setFeedTargetPath(e.target.value)}
+                    />
+                    <Input
+                      aria-label="Interval seconds"
+                      className="h-8 w-24 text-xs"
+                      placeholder="900"
+                      value={feedIntervalSec}
+                      onChange={(e) => setFeedIntervalSec(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={feedBusy || !feedConnectorId || !feedTool}
+                    onClick={() => void addFeed()}
+                  >
+                    {feedBusy ? "Adding…" : "Add feed"}
+                  </Button>
+                </>
+              )}
+              {feedError && <DialogError>{feedError}</DialogError>}
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setFeedsOpen(false)}>
@@ -851,6 +1166,12 @@ export function SpaceView({
               <pre className="m-0 overflow-x-auto font-mono text-[11px]">
                 {JSON.stringify(inspectRev.dataModel ?? {}, null, 2)}
               </pre>
+              {inspectRev.canvasHtml && (
+                <div className="flex flex-col gap-1 border-t pt-2">
+                  <span className="font-medium text-muted-foreground">Canvas HTML</span>
+                  <pre className="m-0 max-h-40 overflow-auto font-mono text-[11px]">{inspectRev.canvasHtml}</pre>
+                </div>
+              )}
             </div>
           )}
           <DialogFooter>
@@ -861,12 +1182,40 @@ export function SpaceView({
         </DialogContent>
       </Dialog>
 
+      <Dialog open={sourceOpen} onOpenChange={setSourceOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Canvas source</DialogTitle>
+            <DialogDescription>Read-only HTML/CSS/JS source rendered inside the Space sandbox.</DialogDescription>
+          </DialogHeader>
+          <pre className="max-h-[55dvh] overflow-auto rounded-xl border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-all">
+            <code>{detail.canvasHtml ?? ""}</code>
+          </pre>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(detail.canvasHtml ?? "").then(() => setCopiedSource(true));
+                }
+              }}
+            >
+              <Icon name={copiedSource ? "check" : "copy"} size={14} /> {copiedSource ? "Copied" : "Copy HTML"}
+            </Button>
+            <Button type="button" onClick={() => setSourceOpen(false)}>
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={metaOpen} onOpenChange={setMetaOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Space details</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
+          <div className="flex max-h-[70dvh] flex-col gap-3 overflow-y-auto pr-1">
             <Field>
               <Label htmlFor={metaDescId}>Description</Label>
               <Textarea
@@ -894,6 +1243,116 @@ export function SpaceView({
                 ))}
               </NativeSelect>
             </Field>
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id={metaPinnedId}
+                checked={pinnedDraft}
+                onCheckedChange={(checked) => setPinnedDraft(Boolean(checked))}
+              />
+              <label htmlFor={metaPinnedId} className="text-xs font-medium text-foreground">
+                Pin in sidebar
+              </label>
+            </div>
+            <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground">Pin schedule (optional)</span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setPinDaysDraft([]);
+                    setPinStartTimeDraft("");
+                    setPinEndTimeDraft("");
+                    setPinStartDateDraft("");
+                    setPinEndDateDraft("");
+                  }}
+                >
+                  Clear schedule
+                </Button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((label, day) => {
+                  const active = pinDaysDraft.includes(day);
+                  return (
+                    <Button
+                      key={label}
+                      type="button"
+                      size="xs"
+                      variant={active ? "secondary" : "outline"}
+                      aria-pressed={active}
+                      onClick={() =>
+                        setPinDaysDraft((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]))
+                      }
+                    >
+                      {label}
+                    </Button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Field>
+                  <Label htmlFor={metaStartTimeId} className="text-[11px]">
+                    Start time
+                  </Label>
+                  <Input
+                    id={metaStartTimeId}
+                    type="time"
+                    className="h-8 text-xs"
+                    value={pinStartTimeDraft}
+                    onChange={(e) => setPinStartTimeDraft(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <Label htmlFor={metaEndTimeId} className="text-[11px]">
+                    End time
+                  </Label>
+                  <Input
+                    id={metaEndTimeId}
+                    type="time"
+                    className="h-8 text-xs"
+                    value={pinEndTimeDraft}
+                    onChange={(e) => setPinEndTimeDraft(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <Label htmlFor={metaStartDateId} className="text-[11px]">
+                    Start date
+                  </Label>
+                  <Input
+                    id={metaStartDateId}
+                    type="date"
+                    className="h-8 text-xs"
+                    value={pinStartDateDraft}
+                    onChange={(e) => setPinStartDateDraft(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <Label htmlFor={metaEndDateId} className="text-[11px]">
+                    End date
+                  </Label>
+                  <Input
+                    id={metaEndDateId}
+                    type="date"
+                    className="h-8 text-xs"
+                    value={pinEndDateDraft}
+                    onChange={(e) => setPinEndDateDraft(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </div>
+            {detail.space.viewKind === "canvas" && (
+              <div className="flex items-center gap-2 pt-1">
+                <Checkbox
+                  id={metaCdnId}
+                  checked={allowCdnDraft}
+                  onCheckedChange={(checked) => setAllowCdnDraft(Boolean(checked))}
+                />
+                <label htmlFor={metaCdnId} className="text-xs text-foreground">
+                  Allow curated CDN libraries (jsdelivr, unpkg, esm.sh, cdnjs)
+                </label>
+              </div>
+            )}
             {metaError && <DialogError>{metaError}</DialogError>}
           </div>
           <DialogFooter>

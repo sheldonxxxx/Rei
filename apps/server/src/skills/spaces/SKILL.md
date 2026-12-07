@@ -1,13 +1,19 @@
 ---
 name: rei-spaces
-description: "Create and maintain persistent A2UI Spaces: layout patterns, clean data models, direct zero-LLM user mutations (rei:mutate), agent actions, and surgical updates. Load before creating or restructuring a Space."
+description: "Create and maintain persistent Spaces (structured A2UI or custom HTML/CSS/JS Canvas): layout patterns, clean data models, direct zero-LLM mutations, window.rei Canvas bridge, and surgical updates. Load before creating or restructuring a Space."
 ---
 
 # Spaces
 
-A Space is a persistent, interactive A2UI v1.0 workspace that stays alive across chats. Users edit quick items directly in the UI with zero LLM calls, and steer deeper research or layout changes through the Space's paired chat or from any session via `@Space` mentions.
+A Space is a persistent, interactive workspace that stays alive across chats. Choose `viewKind: "a2ui"` (default) for forms, checklists, tables, timelines, charts, maps, and boards, or `viewKind: "canvas"` for custom calculators, simulators, interactive visualizations, and mini-apps rendered in a sandboxed HTML/CSS/JS iframe.
 
-## Layout Patterns
+## Mode Selection & Data-First Separation
+
+- Default to `a2ui` whenever built-in components express the UI cleanly.
+- Pick `canvas` when custom layout, SVG/Canvas graphics, bespoke calculators, or client-side interactivity is needed.
+- Keep persistent state in `dataModel` rather than hardcoding values into HTML or `components` so both the user and agents can inspect and surgically update via `dataOps`.
+
+## A2UI Layout Patterns
 
 - Prefer calm, spacious layouts built for ~960px desktop content width and phone screens.
 - Group multi-section Spaces (e.g. a trip itinerary, packing list, and bookings) with top-level `Tabs` or `Steps` rather than cramming everything into a tall card wall.
@@ -23,9 +29,21 @@ A Space is a persistent, interactive A2UI v1.0 workspace that stays alive across
   - Remove an item: `{"event": {"name": "rei:mutate", "context": {"op": "remove", "path": "/tasks/0"}}}`
 - Wire reasoning buttons (e.g. "Suggest rainy-day alternatives", "Compare hotels") to descriptive named actions (e.g. `"replan_rain"`, `"compare_options"`) so clicking them sends a structured turn to the Space's paired chat.
 
+## Canvas Authoring & `window.rei` Bridge (`viewKind: "canvas"`)
+
+- Author a self-contained HTML fragment or document with `<style>` and `<script>`. Pass `fallback` as a plain-text/Markdown summary for search and text inspection.
+- Reuse Engawa CSS custom properties (`--bg`, `--bg-elevated`, `--surface`, `--fg`, `--fg-muted`, `--border`, `--accent`, `--accent-fg`, `--danger`) so light and dark themes switch seamlessly.
+- Communicate with Rei through `window.rei` (never `localStorage` or direct `fetch`; `connect-src 'none'` is enforced):
+  - `await window.rei.getData()` / `window.rei.onData((data, rev) => ...)`
+  - `await window.rei.mutate(op, path, value?, clearPath?)`
+  - `await window.rei.action(name, context?)`
+  - `window.rei.openLink(url)`
+  - `window.rei.getTheme()` / `window.rei.onTheme((theme) => ...)`
+- Curated CDN libraries (`cdn.jsdelivr.net`, `unpkg.com`, `esm.sh`, `cdnjs.cloudflare.com`) require explicit per-Space user opt-in ("Allow CDN libraries"). Provide sensible offline fallback styling/UI.
+
 ## Editing & Linking
 
 - Always read the Space first (`space_read`) to inspect its current `dataModel` and obtain `baseRevision`.
-- Prefer `dataOps` (`set`, `toggle`, `append`, `remove`) over replacing `components` or the whole `dataModel`.
+- Prefer `dataOps` (`set`, `toggle`, `append`, `remove`) over replacing `components`, `canvasHtml`, or the whole `dataModel`.
 - Link to Spaces in replies and Knowledge pages with `[Space title](space:<spaceId>)`.
 - Link related Knowledge pages inside a Space with `PageEmbed` or `[text](page:<pageId>)`.

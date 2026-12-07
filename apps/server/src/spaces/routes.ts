@@ -7,10 +7,13 @@ import {
   createSpaceRoute,
   deleteSpaceFeedRoute,
   ensureSpacePairedSessionRoute,
+  exportSpaceRoute,
   failingChecks,
   getSpaceAccessRoute,
+  getSpaceCanvasFrameRoute,
   getSpaceRevisionRoute,
   getSpaceRoute,
+  listSpaceBlueprintsRoute,
   listSpaceFeedsRoute,
   listSpacesRoute,
   markSpaceViewedRoute,
@@ -33,7 +36,9 @@ import type { Context, Hono } from "hono";
 import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
 import { actionValidator, childRefs } from "../surfaces/validate.ts";
-import { badRequest, HttpError } from "../util/errors.ts";
+import { badRequest, HttpError, notFound } from "../util/errors.ts";
+import { listBlueprints, resolveBlueprint } from "./blueprints.ts";
+import { buildCanvasFrameCsp, exportSpaceHtml, exportSpaceMarkdown, renderCanvasFrameDocument } from "./canvas.ts";
 import { SpaceConflictError, type SpaceService } from "./service.ts";
 
 const USER = { actorKind: "user", actorId: null } as const;
@@ -153,12 +158,81 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       ...(query.tag ? { tag: query.tag } : {}),
     }),
   );
+  mountRoute(app, listSpaceBlueprintsRoute, contract, () => ({
+    blueprints: listBlueprints(deps.skills),
+  }));
   mountRoute(app, spaceTrashRoute, contract, () => ({ spaces: spaces().listTrash() }));
   mountRoute(app, spaceTagsRoute, contract, () => ({ tags: spaces().tags() }));
-  mountRoute(app, createSpaceRoute, contract, (_c, { body }) => ({
-    space: spaces().create({ ...body, context: USER }),
-  }));
+  mountRoute(app, createSpaceRoute, contract, (_c, { body }) => {
+    const bp = body.blueprintId ? resolveBlueprint(body.blueprintId, deps.skills) : undefined;
+    if (body.blueprintId && !bp) throw notFound("Space blueprint not found.");
+    const mergedTags = body.tags ?? bp?.summary.tags;
+    const viewKind = body.viewKind ?? bp?.summary.viewKind;
+    const components = body.components ?? bp?.components;
+    const canvasHtml = body.canvasHtml ?? bp?.canvasHtml;
+    const fallback = body.fallback ?? bp?.fallback;
+    const dataModel = body.dataModel ?? bp?.dataModel;
+    return {
+      space: spaces().create({
+        title: body.title,
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(mergedTags !== undefined ? { tags: mergedTags } : {}),
+        ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
+        ...(body.pinScheduleJson !== undefined ? { pinScheduleJson: body.pinScheduleJson } : {}),
+        ...(body.pairedAgentId !== undefined ? { pairedAgentId: body.pairedAgentId } : {}),
+        ...(viewKind !== undefined ? { viewKind } : {}),
+        ...(components !== undefined ? { components } : {}),
+        ...(canvasHtml !== undefined ? { canvasHtml } : {}),
+        ...(body.canvasAllowCdn !== undefined ? { canvasAllowCdn: body.canvasAllowCdn } : {}),
+        ...(fallback !== undefined ? { fallback } : {}),
+        ...(dataModel !== undefined ? { dataModel } : {}),
+        context: USER,
+      }),
+    };
+  });
   mountRoute(app, getSpaceRoute, contract, (c) => ({ space: spaces().get(param(c, "id")) }));
+  mountRoute(app, getSpaceCanvasFrameRoute, contract, (c, { query }) => {
+    if (!/^[A-Za-z0-9_-]{8,120}$/.test(query.nonce)) {
+      throw badRequest("bad_nonce", "Invalid Canvas bridge nonce.");
+    }
+    const detail = spaces().get(param(c, "id"));
+    if (detail.space.viewKind !== "canvas") {
+      throw badRequest("not_canvas", "This Space is not a Canvas Space.");
+    }
+    const csp = buildCanvasFrameCsp(detail.space.canvasAllowCdn);
+    const html = renderCanvasFrameDocument({
+      detail,
+      nonce: query.nonce,
+      scheme: query.scheme ?? "light",
+    });
+    return c.html(html, 200, {
+      "content-security-policy": csp,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+    });
+  });
+  mountRoute(app, exportSpaceRoute, contract, (c, { query }) => {
+    const detail = spaces().get(param(c, "id"));
+    const format = query.format ?? "md";
+    const slug =
+      detail.space.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 60) || detail.space.id;
+    const headers = {
+      "Content-Disposition": `attachment; filename="${slug}.${format}"`,
+      "X-Content-Type-Options": "nosniff",
+    };
+    if (format === "html") {
+      return c.html(exportSpaceHtml(detail), 200, headers);
+    }
+    return c.text(exportSpaceMarkdown(detail), 200, {
+      "Content-Type": "text/markdown; charset=utf-8",
+      ...headers,
+    });
+  });
   mountRoute(app, getSpaceRevisionRoute, contract, (c) => ({
     revision: spaces().getRevision(param(c, "id"), Number(param(c, "revision"))),
   }));
@@ -231,7 +305,11 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     }
     if (body.revision < detail.space.revision) {
       const seenRev = detail.revisions.find((r) => r.revision === body.revision);
-      if (!seenRev?.components || JSON.stringify(seenRev.components) !== JSON.stringify(detail.components)) {
+      const layoutUnchanged =
+        detail.space.viewKind === "canvas"
+          ? Boolean(seenRev && seenRev.canvasHtml === detail.canvasHtml)
+          : Boolean(seenRev?.components && JSON.stringify(seenRev.components) === JSON.stringify(detail.components));
+      if (!layoutUnchanged) {
         return c.json(
           {
             error: {
@@ -244,42 +322,61 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       }
     }
 
-    const source = detail.components.find((comp) => comp.id === action.sourceComponentId);
-    if (!source) throw badRequest("bad_action", "That component does not exist.");
-    const event = ((source.action as Json | undefined)?.event ?? undefined) as Json | undefined;
-    if ((source.component !== "Button" && source.component !== "Steps") || !event || event.name !== action.name) {
-      throw badRequest("bad_action", "That component has no such action.");
-    }
+    let sourceComponentId = action.sourceComponentId || "canvas";
+    let resolved: Json;
+    let text: string;
+    if (detail.space.viewKind === "canvas") {
+      const trimmedName = action.name.trim();
+      if (!trimmedName || trimmedName.length > 120) {
+        throw badRequest("bad_action", "Canvas action name must be 1–120 characters.");
+      }
+      if (JSON.stringify(action.context ?? {}).length > 16_000) {
+        throw badRequest("bad_action", "Canvas action context is too large.");
+      }
+      resolved = ((action.context && typeof action.context === "object" && !Array.isArray(action.context)
+        ? action.context
+        : {}) ?? {}) as Json;
+      text = `Triggered "${trimmedName}" in "${detail.space.title}"`;
+      if (text.length > MAX_ACTION_TEXT) text = `${text.slice(0, MAX_ACTION_TEXT - 1)}…`;
+    } else {
+      const source = detail.components.find((comp) => comp.id === action.sourceComponentId);
+      if (!source) throw badRequest("bad_action", "That component does not exist.");
+      const event = ((source.action as Json | undefined)?.event ?? undefined) as Json | undefined;
+      if ((source.component !== "Button" && source.component !== "Steps") || !event || event.name !== action.name) {
+        throw badRequest("bad_action", "That component has no such action.");
+      }
 
-    const data = body.dataModel;
-    const scope = subtree(detail.components, source.id);
-    const failures = scope.flatMap((comp) => failingChecks(comp as Json, { data }).map((m) => `${comp.id}: ${m}`));
-    if (failures.length > 0) {
-      throw badRequest("bad_action", `Checks failed: ${failures.slice(0, 3).join("; ")}`);
-    }
-    const resolved = resolveContext(event.context, { data });
-    if (JSON.stringify(resolved) !== JSON.stringify(action.context)) {
-      throw badRequest("bad_action", "The action's values do not match its data model.");
+      const data = body.dataModel;
+      const scope = subtree(detail.components, source.id);
+      const failures = scope.flatMap((comp) => failingChecks(comp as Json, { data }).map((m) => `${comp.id}: ${m}`));
+      if (failures.length > 0) {
+        throw badRequest("bad_action", `Checks failed: ${failures.slice(0, 3).join("; ")}`);
+      }
+      resolved = resolveContext(event.context, { data });
+      if (JSON.stringify(resolved) !== JSON.stringify(action.context)) {
+        throw badRequest("bad_action", "The action's values do not match its data model.");
+      }
+
+      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, { data }).trim() : "";
+      const isForm = source.component === "Steps";
+      const values = Object.entries(resolved)
+        .map(([k, v]) => `${k}: ${valueText(v)}`)
+        .join("; ");
+      text =
+        userMessage ||
+        (isForm
+          ? `Submitted "${detail.space.title}"${values ? `: ${values}` : ""}`
+          : `Pressed "${labelOf(detail.components, source.id, data) || action.name}" in "${detail.space.title}"`);
+      if (text.length > MAX_ACTION_TEXT) text = `${text.slice(0, MAX_ACTION_TEXT - 1)}…`;
+      sourceComponentId = source.id;
     }
 
     const { sessionId } = ensurePairedSession(spaceId);
-    const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, { data }).trim() : "";
-    const isForm = source.component === "Steps";
-    const values = Object.entries(resolved)
-      .map(([k, v]) => `${k}: ${valueText(v)}`)
-      .join("; ");
-    let text =
-      userMessage ||
-      (isForm
-        ? `Submitted "${detail.space.title}"${values ? `: ${values}` : ""}`
-        : `Pressed "${labelOf(detail.components, source.id, data) || action.name}" in "${detail.space.title}"`);
-    if (text.length > MAX_ACTION_TEXT) text = `${text.slice(0, MAX_ACTION_TEXT - 1)}…`;
-
     const modelText = `${text}\n\n<space_action>${JSON.stringify({
       spaceId,
       revision: detail.space.revision,
       name: action.name,
-      sourceComponentId: action.sourceComponentId,
+      sourceComponentId,
       context: resolved,
     })}</space_action>\nUpdate Space ${spaceId} with space_update (passing baseRevision: ${detail.space.revision}) if state should change.`;
 
@@ -289,7 +386,12 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       role: "user",
       text,
       modelText,
-      surfaceAction: { surfaceId: spaceId, revision: detail.space.revision, componentId: source.id, name: action.name },
+      surfaceAction: {
+        surfaceId: spaceId,
+        revision: detail.space.revision,
+        componentId: sourceComponentId,
+        name: action.name,
+      },
     });
     const out = { sessionId, messageId: admitted.messageId, runId: admitted.runId };
     spaces().saveRequest(spaceId, "action", body.requestId, out);

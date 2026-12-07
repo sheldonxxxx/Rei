@@ -1062,11 +1062,13 @@ CREATE TABLE IF NOT EXISTS spaces (
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
   pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
   pin_schedule_json TEXT,
-  view_kind TEXT NOT NULL DEFAULT 'a2ui' CHECK (view_kind IN ('a2ui')),
+  view_kind TEXT NOT NULL DEFAULT 'a2ui' CHECK (view_kind IN ('a2ui', 'canvas')),
   catalog_id TEXT NOT NULL,
   protocol_version TEXT NOT NULL,
   components_json TEXT NOT NULL,
   data_model_json TEXT NOT NULL,
+  canvas_html TEXT,
+  canvas_allow_cdn INTEGER NOT NULL DEFAULT 0 CHECK (canvas_allow_cdn IN (0, 1)),
   fallback_text TEXT NOT NULL DEFAULT '',
   revision INTEGER NOT NULL DEFAULT 1,
   last_viewed_revision INTEGER NOT NULL DEFAULT 1,
@@ -1094,6 +1096,7 @@ CREATE TABLE IF NOT EXISTS space_revisions (
   changed_paths_json TEXT NOT NULL DEFAULT '[]',
   components_json TEXT,
   data_model_json TEXT,
+  canvas_html TEXT,
   created_at INTEGER NOT NULL,
   PRIMARY KEY (space_id, revision)
 ) WITHOUT ROWID;
@@ -1324,7 +1327,71 @@ CREATE TABLE IF NOT EXISTS worker_assignments (
 );
 `;
 
+/**
+ * Upgrades Phase 1 Spaces tables in place to support Tier 2 Canvas (`view_kind = 'canvas'`,
+ * `canvas_html`, `canvas_allow_cdn`) without cascading deletes on child tables.
+ * Must run before `db.transaction` when rebuilding `spaces` because SQLite ignores `PRAGMA foreign_keys = OFF` inside a tx.
+ */
+function ensureSpacesCanvasSchemaBeforeTx(db: Db): void {
+  const row = db.get<{ sql: string | null }>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'spaces'");
+  if (!row?.sql || row.sql.includes("'canvas'")) return;
+  db.exec("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.exec(`
+CREATE TABLE spaces_v2 (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  pin_schedule_json TEXT,
+  view_kind TEXT NOT NULL DEFAULT 'a2ui' CHECK (view_kind IN ('a2ui', 'canvas')),
+  catalog_id TEXT NOT NULL,
+  protocol_version TEXT NOT NULL,
+  components_json TEXT NOT NULL,
+  data_model_json TEXT NOT NULL,
+  canvas_html TEXT,
+  canvas_allow_cdn INTEGER NOT NULL DEFAULT 0 CHECK (canvas_allow_cdn IN (0, 1)),
+  fallback_text TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  last_viewed_revision INTEGER NOT NULL DEFAULT 1,
+  paired_agent_id TEXT,
+  paired_session_id TEXT,
+  taint_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  trashed_at INTEGER
+);
+INSERT INTO spaces_v2 (
+  id, title, description, tags_json, status, pinned, pin_schedule_json, view_kind,
+  catalog_id, protocol_version, components_json, data_model_json, canvas_html, canvas_allow_cdn,
+  fallback_text, revision, last_viewed_revision, paired_agent_id, paired_session_id,
+  taint_json, created_at, updated_at, trashed_at
+) SELECT
+  id, title, description, tags_json, status, pinned, pin_schedule_json, view_kind,
+  catalog_id, protocol_version, components_json, data_model_json, NULL, 0,
+  fallback_text, revision, last_viewed_revision, paired_agent_id, paired_session_id,
+  taint_json, created_at, updated_at, trashed_at
+FROM spaces;
+DROP TABLE spaces;
+ALTER TABLE spaces_v2 RENAME TO spaces;
+CREATE INDEX IF NOT EXISTS spaces_status_updated ON spaces (trashed_at, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS spaces_pinned ON spaces (pinned, trashed_at, updated_at DESC);
+`);
+      const revCols = new Set(db.all<{ name: string }>("PRAGMA table_info(space_revisions)").map((c) => c.name));
+      if (!revCols.has("canvas_html")) {
+        db.exec("ALTER TABLE space_revisions ADD COLUMN canvas_html TEXT");
+      }
+    });
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON");
+  }
+}
+
 export function initializeDatabase(db: Db, now: () => number = () => Date.now()): boolean {
+  ensureSpacesCanvasSchemaBeforeTx(db);
   return db.transaction(() => {
     const version = db.get<{ user_version: number }>("PRAGMA user_version")!.user_version;
     if (version >= OLDEST_UPGRADABLE && version <= SCHEMA_VERSION) {
@@ -1361,6 +1428,10 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       db.exec(KNOWLEDGE_MCP_SCHEMA);
       db.exec(WORKER_ASSIGNMENTS_SCHEMA);
       db.exec(SPACES_SCHEMA);
+      const revCols = new Set(db.all<{ name: string }>("PRAGMA table_info(space_revisions)").map((c) => c.name));
+      if (!revCols.has("canvas_html")) {
+        db.exec("ALTER TABLE space_revisions ADD COLUMN canvas_html TEXT");
+      }
       if (
         !db
           .all<{ name: string }>("PRAGMA table_info(agents)")

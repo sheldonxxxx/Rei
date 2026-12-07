@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeMcpGateway, tool as mcpTool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { settled } from "./helpers/sessions.ts";
@@ -123,5 +123,78 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
     expect(updated.dataModel.lastChecked).toBe("monday");
     expect(updated.revisions[0]?.actor.kind).toBe("trigger");
     expect(updated.revisions[0]?.actor.id).toBe(triggerId);
+  });
+
+  it("supports agentic worker_session feeds, enforces >= 300s interval & access scope, and skips busy paired sessions", async () => {
+    server = await startSignedIn();
+    const { store, spaces } = server.host.plane;
+    const defaultAgent = store.listAgents()[0]!;
+
+    const secondRes = await server.client.post("/api/agents", { name: "ReaderOnly", avatar: "bot:default" });
+    expect(secondRes.status).toBe(200);
+    const readerAgentId = secondRes.body.agent.id as string;
+    const patchReader = await server.client.call("PATCH", `/api/agents/${readerAgentId}`, {
+      body: { capabilities: { spaces: "read" } },
+    });
+    expect(patchReader.status).toBe(200);
+
+    const spaceRes = await server.client.post("/api/spaces", {
+      title: "Agent Feed Board",
+      components: [
+        { id: "root", component: "Column", children: ["txt"] },
+        { id: "txt", component: "Text", text: { "@path": "/status" } },
+      ],
+      dataModel: { status: "waiting" },
+      pairedAgentId: defaultAgent.id,
+    });
+    const spaceId = spaceRes.body.space.space.id as string;
+
+    // Interval below 300s is rejected
+    const tooFast = await server.client.post(`/api/spaces/${spaceId}/feeds`, {
+      targetPath: "/status",
+      sourceKind: "worker_session",
+      config: { prompt: "Update board" },
+      intervalSec: 120,
+    });
+    expect(tooFast.status).toBe(400);
+
+    // Read-only agent is rejected for worker feed
+    const readOnlyAgent = await server.client.post(`/api/spaces/${spaceId}/feeds`, {
+      targetPath: "/status",
+      sourceKind: "worker_session",
+      config: { prompt: "Update board", agentId: readerAgentId },
+      intervalSec: 600,
+    });
+    expect(readOnlyAgent.status).toBe(400);
+
+    // Valid worker_session feed
+    const workerRes = await server.client.post(`/api/spaces/${spaceId}/feeds`, {
+      targetPath: "/status",
+      sourceKind: "worker_session",
+      config: { prompt: "Review checklist and summarize progress." },
+      intervalSec: 600,
+    });
+    expect(workerRes.status).toBe(201);
+    const feedId = workerRes.body.feed.id as string;
+    expect(workerRes.body.feed.sourceKind).toBe("worker_session");
+
+    // Refresh creates/uses paired session and dispatches worker turn
+    const refresh1 = await server.client.post(`/api/spaces/${spaceId}/feeds/${feedId}/refresh`, {});
+    expect(refresh1.status).toBe(200);
+    const updatedSpace = spaces.get(spaceId);
+    const pairedSessionId = updatedSpace.space.pairedSessionId!;
+    expect(pairedSessionId).toBeTruthy();
+    await settled(server, pairedSessionId, 1);
+
+    // Overlap protection: if session already has a running run, feed skips cleanly
+    const runningSpy = vi.spyOn(store, "runningRun").mockReturnValueOnce({ id: "run_busy" } as never);
+    try {
+      const refreshWhileBusy = await server.client.post(`/api/spaces/${spaceId}/feeds/${feedId}/refresh`, {});
+      expect(refreshWhileBusy.status).toBe(200);
+      expect(refreshWhileBusy.body.feed.status).toBe("idle");
+      expect(refreshWhileBusy.body.feed.lastError).toBeNull();
+    } finally {
+      runningSpy.mockRestore();
+    }
   });
 });

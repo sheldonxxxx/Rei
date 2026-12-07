@@ -504,7 +504,63 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     attachments,
     new SkillPreparer({ skills: skillStore, plugins, workspaces }),
   );
-  const spaceFeeds = new SpaceFeedRunner({ store, spaces, mcp, log });
+  const spaceFeeds = new SpaceFeedRunner({
+    store,
+    spaces,
+    mcp,
+    log,
+    dispatchWorker: async ({ spaceId, targetPath, agentId, prompt, requestId }) => {
+      const detail = spaces.get(spaceId);
+      const canWriteSpace = (aid: string): boolean => {
+        const scope = spaces.resolveScope(aid);
+        return scope.access === "read_write" && (scope.allowedIds === null || scope.allowedIds.has(spaceId));
+      };
+      const existingSessionId = detail.space.pairedSessionId;
+      let chosenAgentId: string | undefined;
+      let sessionId: string | undefined;
+      if (existingSessionId && (!agentId || store.getSessionRow(existingSessionId)?.agent_id === agentId)) {
+        const existing = store.getSessionRow(existingSessionId);
+        if (existing && existing.deleted_at === null && canWriteSpace(existing.agent_id)) {
+          chosenAgentId = existing.agent_id;
+          sessionId = existing.id;
+        }
+      }
+      if (!sessionId) {
+        const candidates = [
+          agentId,
+          detail.space.pairedAgentId,
+          store.companion().agentId,
+          ...store.listAgents().map((a) => a.id),
+        ].filter((x): x is string => typeof x === "string" && x.length > 0);
+        chosenAgentId = candidates.find((aid) => Boolean(store.getAgent(aid)) && canWriteSpace(aid));
+        if (!chosenAgentId) {
+          throw new Error("No agent has read & write access to run this Space worker feed.");
+        }
+        const created = adapter.createSession(chosenAgentId);
+        store.setSessionTitle(created.id, detail.space.title);
+        spaces.setPairedSession(spaceId, chosenAgentId, created.id);
+        sessionId = created.id;
+      }
+      if (store.runningRun(sessionId)) {
+        return "skipped_busy";
+      }
+      const targetNote = targetPath && targetPath !== "/" ? ` Prefer updating pointer ${targetPath} via dataOps.` : "";
+      const text = `Scheduled Space feed for "${detail.space.title}": ${prompt}`;
+      const modelText = `${text}\n\n<space_worker_feed>${JSON.stringify({
+        spaceId,
+        revision: detail.space.revision,
+        targetPath,
+      })}</space_worker_feed>\nInspect Space ${spaceId} (current revision ${detail.space.revision}) and apply updates with space_update (baseRevision: ${detail.space.revision}).${targetNote}`;
+      await adapter.commands.admit({
+        sessionId,
+        requestId,
+        role: "user",
+        text,
+        modelText,
+      });
+      return "dispatched";
+    },
+  });
   // Triggers: the runner starts and ends runs through the adapter, and hears when a run of a trigger ends.
   const triggerRunner = new TriggerRunner({
     store: triggerStore,

@@ -20,10 +20,12 @@ import {
   type SpaceRevision,
   type SpaceStatus,
   type SpaceSummary,
+  type SpaceViewKind,
   SURFACE_CATALOG_ID,
   SURFACE_LIMITS,
   type SurfaceDataModel,
   type TaintLabel,
+  validatePinScheduleJson,
 } from "@rei/protocol";
 import type { Db } from "../db/db.ts";
 import { ftsText, matchExpr } from "../memory/keyword.ts";
@@ -33,6 +35,7 @@ import { surfaceFallback } from "../surfaces/fallback.ts";
 import { checkComponent, checkMessages, checkSurface } from "../surfaces/validate.ts";
 import { HttpError, Invalid, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
+import { detectCanvasCdnHosts, normalizeCanvasFallback, validateCanvasHtml } from "./canvas.ts";
 import { applyDataOps } from "./pointer.ts";
 
 export const SPACE_TRASH_KEEP_MS = 30 * 86_400_000;
@@ -49,11 +52,13 @@ export interface SpaceRow {
   status: SpaceStatus;
   pinned: number;
   pin_schedule_json: string | null;
-  view_kind: "a2ui";
+  view_kind: SpaceViewKind;
   catalog_id: string;
   protocol_version: string;
   components_json: string;
   data_model_json: string;
+  canvas_html: string | null;
+  canvas_allow_cdn: number;
   fallback_text: string;
   revision: number;
   last_viewed_revision: number;
@@ -78,6 +83,7 @@ interface SpaceRevisionRow {
   changed_paths_json: string;
   components_json: string | null;
   data_model_json: string | null;
+  canvas_html: string | null;
   created_at: number;
 }
 
@@ -182,6 +188,11 @@ function normalizeTags(raw: readonly string[] | undefined): string[] {
   return out;
 }
 
+function defaultBlankCanvasHtml(title: string): string {
+  const safe = title.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[c] ?? c);
+  return `<div style="padding:16px"><h2>${safe}</h2><p>Custom Canvas Space ready.</p></div>`;
+}
+
 export function validateSpaceA2ui(
   spaceId: string,
   components: readonly A2uiComponent[],
@@ -225,10 +236,15 @@ export interface CreateSpaceInput {
   description?: string;
   tags?: string[];
   pinned?: boolean;
+  pinScheduleJson?: string | null;
   pairedAgentId?: string | null;
   pairedSessionId?: string | null;
+  viewKind?: SpaceViewKind;
   components?: A2uiComponent[];
   dataModel?: SurfaceDataModel;
+  canvasHtml?: string;
+  canvasAllowCdn?: boolean;
+  fallback?: string;
   context: SpaceWriteContext;
 }
 
@@ -238,9 +254,12 @@ export interface UpdateSpaceContentInput {
   description?: string;
   tags?: string[];
   status?: SpaceStatus;
+  viewKind?: SpaceViewKind;
   components?: A2uiComponent[];
   dataOps?: SpaceDataOp[];
   dataModel?: SurfaceDataModel;
+  canvasHtml?: string;
+  fallback?: string;
   summary?: string;
   context: SpaceWriteContext;
 }
@@ -253,6 +272,7 @@ export interface UpdateSpaceMetadataInput {
   pinned?: boolean;
   pinScheduleJson?: string | null;
   pairedAgentId?: string | null;
+  canvasAllowCdn?: boolean;
 }
 
 export class SpaceService {
@@ -290,6 +310,8 @@ export class SpaceService {
       pinned: r.pinned === 1,
       pinScheduleJson: r.pin_schedule_json,
       viewKind: r.view_kind,
+      canvasAllowCdn: r.canvas_allow_cdn === 1,
+      canvasCdnHosts: r.view_kind === "canvas" ? detectCanvasCdnHosts(r.canvas_html) : [],
       revision: r.revision,
       lastViewedRevision: r.last_viewed_revision,
       hasUnreadChanges: r.revision > r.last_viewed_revision,
@@ -338,6 +360,7 @@ export class SpaceService {
       createdAt: r.created_at,
       ...(components !== undefined ? { components } : {}),
       ...(dataModel !== undefined ? { dataModel } : {}),
+      ...(r.canvas_html !== null ? { canvasHtml: r.canvas_html } : {}),
     };
   }
 
@@ -379,6 +402,7 @@ export class SpaceService {
       protocolVersion: r.protocol_version,
       components: JSON.parse(r.components_json) as A2uiComponent[],
       dataModel: JSON.parse(r.data_model_json) as SurfaceDataModel,
+      ...(r.canvas_html !== null ? { canvasHtml: r.canvas_html } : {}),
       fallback: r.fallback_text,
       revisions,
       feeds: this.feedsFor(r.id),
@@ -403,7 +427,7 @@ export class SpaceService {
     const cutoff = headRevision - SURFACE_LIMITS.revisionsKept;
     if (cutoff <= 0) return;
     this.#db.run(
-      "UPDATE space_revisions SET components_json = NULL, data_model_json = NULL WHERE space_id = ? AND revision <= ?",
+      "UPDATE space_revisions SET components_json = NULL, data_model_json = NULL, canvas_html = NULL WHERE space_id = ? AND revision <= ?",
       spaceId,
       cutoff,
     );
@@ -623,36 +647,66 @@ export class SpaceService {
     const title = normalizeTitle(input.title);
     const description = normalizeDescription(input.description);
     const tags = normalizeTags(input.tags);
+    const pinScheduleJson = (() => {
+      try {
+        return validatePinScheduleJson(input.pinScheduleJson);
+      } catch (e) {
+        throw new Invalid(e instanceof Error ? e.message : "Invalid pinScheduleJson.");
+      }
+    })();
     const now = this.#now();
     const id = newId("spc", now);
-    const components = input.components ?? defaultComponents(title, description);
+    const viewKind: SpaceViewKind = input.viewKind ?? (input.canvasHtml !== undefined ? "canvas" : "a2ui");
     const dataModel = input.dataModel ?? {};
-    const errors = validateSpaceA2ui(id, components, dataModel);
-    if (errors.length > 0) throw new SpaceValidationError(errors);
-    const fallback = surfaceFallback(title, components, dataModel);
+    let components: A2uiComponent[];
+    let canvasHtml: string | null = null;
+    let fallback: string;
+
+    if (viewKind === "canvas") {
+      const checked = validateCanvasHtml(input.canvasHtml ?? defaultBlankCanvasHtml(title));
+      if (!checked.ok) throw new SpaceValidationError(checked.errors);
+      canvasHtml = checked.html;
+      components = input.components ?? [{ id: "root", component: "Column", children: [] }];
+      fallback = normalizeCanvasFallback(input.fallback, title, description, dataModel);
+    } else {
+      components = input.components ?? defaultComponents(title, description);
+      const errors = validateSpaceA2ui(id, components, dataModel);
+      if (errors.length > 0) throw new SpaceValidationError(errors);
+      fallback = surfaceFallback(title, components, dataModel);
+    }
+
+    const canvasAllowCdn = viewKind === "canvas" && input.canvasAllowCdn === true ? 1 : 0;
     const taint: TaintLabel[] = input.context.hadOutsideContent ? ["external"] : [];
     const componentsJson = JSON.stringify(components);
     const dataModelJson = JSON.stringify(dataModel);
     const tagsJson = JSON.stringify(tags);
     const lastViewed = input.context.actorKind === "user" ? 1 : 0;
+    const createdSummary =
+      viewKind === "canvas"
+        ? "Created custom canvas workspace"
+        : `Created with ${components.length} component${components.length === 1 ? "" : "s"}`;
 
     this.#store.tx(() => {
       this.#db.run(
         `INSERT INTO spaces (
           id, title, description, tags_json, status, pinned, pin_schedule_json, view_kind,
-          catalog_id, protocol_version, components_json, data_model_json, fallback_text,
-          revision, last_viewed_revision, paired_agent_id, paired_session_id, taint_json,
+          catalog_id, protocol_version, components_json, data_model_json, canvas_html, canvas_allow_cdn,
+          fallback_text, revision, last_viewed_revision, paired_agent_id, paired_session_id, taint_json,
           created_at, updated_at, trashed_at
-        ) VALUES (?, ?, ?, ?, 'active', ?, NULL, 'a2ui', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, NULL)`,
+        ) VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, NULL)`,
         id,
         title,
         description,
         tagsJson,
         input.pinned ? 1 : 0,
+        pinScheduleJson,
+        viewKind,
         SURFACE_CATALOG_ID,
         A2UI_VERSION,
         componentsJson,
         dataModelJson,
+        canvasHtml,
+        canvasAllowCdn,
         fallback,
         lastViewed,
         input.pairedAgentId ?? null,
@@ -664,8 +718,8 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, created_at
-        ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
+        ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)`,
         id,
         input.context.actorKind,
         input.context.actorId,
@@ -673,9 +727,10 @@ export class SpaceService {
         input.context.runId ?? null,
         input.context.toolCallId ?? null,
         input.context.hadOutsideContent ? 1 : 0,
-        `Created with ${components.length} component${components.length === 1 ? "" : "s"}`,
+        createdSummary,
         componentsJson,
         dataModelJson,
+        canvasHtml,
         now,
       );
       this.#reindexFts({
@@ -703,6 +758,7 @@ export class SpaceService {
         input.description !== undefined ? normalizeDescription(input.description) : row.description;
       const nextTags = input.tags !== undefined ? normalizeTags(input.tags) : parseStringArray(row.tags_json);
       const nextStatus: SpaceStatus = input.status ?? row.status;
+      const nextViewKind: SpaceViewKind = input.viewKind ?? (input.canvasHtml !== undefined ? "canvas" : row.view_kind);
       const currentComponents = JSON.parse(row.components_json) as A2uiComponent[];
       const currentData = JSON.parse(row.data_model_json) as SurfaceDataModel;
 
@@ -717,10 +773,30 @@ export class SpaceService {
         changedPaths = ["/"];
       }
 
-      const errors = validateSpaceA2ui(id, nextComponents, nextData);
-      if (errors.length > 0) throw new SpaceValidationError(errors);
+      let nextCanvasHtml: string | null = nextViewKind === "canvas" ? row.canvas_html : null;
+      let nextFallback: string;
+      if (nextViewKind === "canvas") {
+        const rawHtml = input.canvasHtml ?? row.canvas_html;
+        if (rawHtml !== null) {
+          const checked = validateCanvasHtml(rawHtml);
+          if (!checked.ok) throw new SpaceValidationError(checked.errors);
+          nextCanvasHtml = checked.html;
+        } else {
+          nextCanvasHtml = defaultBlankCanvasHtml(nextTitle);
+        }
+        nextFallback = normalizeCanvasFallback(
+          input.fallback ??
+            (input.title === undefined && input.dataOps && !input.canvasHtml ? row.fallback_text : undefined),
+          nextTitle,
+          nextDescription,
+          nextData,
+        );
+      } else {
+        const errors = validateSpaceA2ui(id, nextComponents, nextData);
+        if (errors.length > 0) throw new SpaceValidationError(errors);
+        nextFallback = surfaceFallback(nextTitle, nextComponents, nextData);
+      }
 
-      const nextFallback = surfaceFallback(nextTitle, nextComponents, nextData);
       const nextRevision = row.revision + 1;
       const now = this.#now();
       const taint = new Set(parseTaint(row.taint_json));
@@ -732,24 +808,28 @@ export class SpaceService {
         input.summary?.trim() ||
         (changedPaths.length > 0
           ? `Updated ${changedPaths.slice(0, 3).join(", ")}${changedPaths.length > 3 ? ` (+${changedPaths.length - 3})` : ""}`
-          : input.components
-            ? `Updated layout (${nextComponents.length} components)`
-            : "Updated Space");
+          : input.canvasHtml !== undefined
+            ? "Updated custom canvas"
+            : input.components
+              ? `Updated layout (${nextComponents.length} components)`
+              : "Updated Space");
 
       const nextLastViewed = input.context.actorKind === "user" ? nextRevision : row.last_viewed_revision;
 
       this.#db.run(
         `UPDATE spaces SET
-          title = ?, description = ?, tags_json = ?, status = ?,
-          components_json = ?, data_model_json = ?, fallback_text = ?,
+          title = ?, description = ?, tags_json = ?, status = ?, view_kind = ?,
+          components_json = ?, data_model_json = ?, canvas_html = ?, fallback_text = ?,
           revision = ?, last_viewed_revision = ?, taint_json = ?, updated_at = ?
         WHERE id = ?`,
         nextTitle,
         nextDescription,
         tagsJson,
         nextStatus,
+        nextViewKind,
         componentsJson,
         dataModelJson,
+        nextCanvasHtml,
         nextFallback,
         nextRevision,
         nextLastViewed,
@@ -763,8 +843,8 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         nextRevision,
         input.context.actorKind,
@@ -777,6 +857,7 @@ export class SpaceService {
         JSON.stringify(changedPaths),
         componentsJson,
         dataModelJson,
+        nextCanvasHtml,
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);
@@ -820,10 +901,18 @@ export class SpaceService {
         ...(req.clearPath !== undefined ? { clearPath: req.clearPath } : {}),
       };
       const { dataModel: nextData, changedPaths } = applyDataOps(currentData, [op]);
-      const errors = validateSpaceA2ui(id, components, nextData);
-      if (errors.length > 0) throw new SpaceValidationError(errors);
+      if (row.view_kind === "a2ui") {
+        const errors = validateSpaceA2ui(id, components, nextData);
+        if (errors.length > 0) throw new SpaceValidationError(errors);
+      } else {
+        const size = new TextEncoder().encode(JSON.stringify(nextData)).length;
+        if (size > SURFACE_LIMITS.dataBytes) {
+          throw new SpaceValidationError([`Data model is ${size} bytes (max ${SURFACE_LIMITS.dataBytes} bytes).`]);
+        }
+      }
 
-      const nextFallback = surfaceFallback(row.title, components, nextData);
+      const nextFallback =
+        row.view_kind === "canvas" ? row.fallback_text : surfaceFallback(row.title, components, nextData);
       const nextRevision = row.revision + 1;
       const now = this.#now();
       const dataModelJson = JSON.stringify(nextData);
@@ -843,14 +932,15 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, created_at
-        ) VALUES (?, ?, 'user', NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
+        ) VALUES (?, ?, 'user', NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?, ?)`,
         id,
         nextRevision,
         summary,
         JSON.stringify(changedPaths),
         row.components_json,
         dataModelJson,
+        row.canvas_html,
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);
@@ -879,19 +969,29 @@ export class SpaceService {
       const nextTags = patch.tags !== undefined ? normalizeTags(patch.tags) : parseStringArray(row.tags_json);
       const nextStatus: SpaceStatus = patch.status ?? row.status;
       const nextPinned = patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : row.pinned;
-      const nextSchedule = patch.pinScheduleJson !== undefined ? patch.pinScheduleJson : row.pin_schedule_json;
+      const nextSchedule = (() => {
+        if (patch.pinScheduleJson === undefined) return row.pin_schedule_json;
+        try {
+          return validatePinScheduleJson(patch.pinScheduleJson);
+        } catch (e) {
+          throw new Invalid(e instanceof Error ? e.message : "Invalid pinScheduleJson.");
+        }
+      })();
       const nextPairedAgent = patch.pairedAgentId !== undefined ? patch.pairedAgentId : row.paired_agent_id;
+      const nextAllowCdn = patch.canvasAllowCdn !== undefined ? (patch.canvasAllowCdn ? 1 : 0) : row.canvas_allow_cdn;
       const now = this.#now();
       const components = JSON.parse(row.components_json) as A2uiComponent[];
       const dataModel = JSON.parse(row.data_model_json) as SurfaceDataModel;
       const nextFallback =
-        nextTitle !== row.title ? surfaceFallback(nextTitle, components, dataModel) : row.fallback_text;
+        nextTitle !== row.title && row.view_kind === "a2ui"
+          ? surfaceFallback(nextTitle, components, dataModel)
+          : row.fallback_text;
       const tagsJson = JSON.stringify(nextTags);
 
       this.#db.run(
         `UPDATE spaces SET
           title = ?, description = ?, tags_json = ?, status = ?, pinned = ?,
-          pin_schedule_json = ?, paired_agent_id = ?, fallback_text = ?, updated_at = ?
+          pin_schedule_json = ?, paired_agent_id = ?, canvas_allow_cdn = ?, fallback_text = ?, updated_at = ?
         WHERE id = ?`,
         nextTitle,
         nextDesc,
@@ -900,6 +1000,7 @@ export class SpaceService {
         nextPinned,
         nextSchedule,
         nextPairedAgent,
+        nextAllowCdn,
         nextFallback,
         now,
         id,
@@ -962,17 +1063,23 @@ export class SpaceService {
       }
       const components = JSON.parse(target.components_json) as A2uiComponent[];
       const dataModel = JSON.parse(target.data_model_json) as SurfaceDataModel;
-      const fallback = surfaceFallback(row.title, components, dataModel);
+      const nextViewKind: SpaceViewKind = target.canvas_html !== null ? "canvas" : "a2ui";
+      const fallback =
+        nextViewKind === "canvas"
+          ? normalizeCanvasFallback(undefined, row.title, row.description, dataModel)
+          : surfaceFallback(row.title, components, dataModel);
       const nextRevision = row.revision + 1;
       const now = this.#now();
 
       this.#db.run(
         `UPDATE spaces SET
-          components_json = ?, data_model_json = ?, fallback_text = ?,
+          view_kind = ?, components_json = ?, data_model_json = ?, canvas_html = ?, fallback_text = ?,
           revision = ?, last_viewed_revision = ?, updated_at = ?
         WHERE id = ?`,
+        nextViewKind,
         target.components_json,
         target.data_model_json,
+        target.canvas_html,
         fallback,
         nextRevision,
         context.actorKind === "user" ? nextRevision : row.last_viewed_revision,
@@ -982,8 +1089,8 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["/"]', ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["/"]', ?, ?, ?, ?)`,
         id,
         nextRevision,
         context.actorKind,
@@ -995,6 +1102,7 @@ export class SpaceService {
         `Restored revision ${revision}`,
         target.components_json,
         target.data_model_json,
+        target.canvas_html,
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);

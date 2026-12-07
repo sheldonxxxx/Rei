@@ -1,8 +1,13 @@
-// Zero-LLM deterministic Connector Feeds for Spaces (Phase 2).
-// Polls read-only MCP connector tools on an interval or manual refresh, hashes extracted results,
-// and writes dataModel updates at `targetPath` only when the payload changes.
+// Feeds for Spaces: deterministic read-only MCP connector polling (zero-LLM)
+// and scheduled agent worker sessions (`worker_session`, with busy-run overlap prevention).
 
-import { pointerGet, type SpaceFeed, type SpaceFeedConfig, type SpaceFeedStatus } from "@rei/protocol";
+import {
+  pointerGet,
+  type SpaceFeed,
+  type SpaceFeedConfig,
+  type SpaceFeedSourceKind,
+  type SpaceFeedStatus,
+} from "@rei/protocol";
 import type { Db } from "../db/db.ts";
 import type { McpService } from "../mcp/service.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
@@ -46,11 +51,21 @@ async function hashPayload(value: unknown): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+export type WorkerFeedDispatch = (input: {
+  spaceId: string;
+  feedId: string;
+  targetPath: string;
+  agentId: string | null;
+  prompt: string;
+  requestId: string;
+}) => Promise<"dispatched" | "skipped_busy">;
+
 export class SpaceFeedRunner {
   readonly #db: Db;
   readonly #store: AppStore;
   readonly #spaces: SpaceService;
   readonly #mcp: McpService | undefined;
+  readonly #dispatchWorker: WorkerFeedDispatch | undefined;
   readonly #log: Logger;
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = new Set<string>();
@@ -59,12 +74,14 @@ export class SpaceFeedRunner {
     store: AppStore;
     spaces: SpaceService;
     mcp?: McpService;
+    dispatchWorker?: WorkerFeedDispatch;
     log: Logger;
   }) {
     this.#db = deps.store.db;
     this.#store = deps.store;
     this.#spaces = deps.spaces;
     this.#mcp = deps.mcp;
+    this.#dispatchWorker = deps.dispatchWorker;
     this.#log = deps.log;
   }
 
@@ -90,7 +107,7 @@ export class SpaceFeedRunner {
     spaceId: string,
     input: {
       targetPath: string;
-      sourceKind: "connector_tool";
+      sourceKind: SpaceFeedSourceKind;
       config: SpaceFeedConfig;
       intervalSec?: number | null;
     },
@@ -98,36 +115,61 @@ export class SpaceFeedRunner {
     const space = this.#spaces.liveRow(spaceId);
     if (!space) throw notFound("Space not found.");
     parsePointer(input.targetPath);
-    if (input.targetPath === "/") throw new Invalid('Feed targetPath must point inside dataModel (not "/").');
-    const connectorId = input.config.connectorId?.trim();
-    const toolName = input.config.tool?.trim();
-    if (!connectorId || !toolName) {
-      throw new Invalid("Connector feed config requires connectorId and tool.");
-    }
-    if (input.intervalSec !== undefined && input.intervalSec !== null) {
-      if (!Number.isInteger(input.intervalSec) || input.intervalSec < 60 || input.intervalSec > 86_400) {
-        throw new Invalid("intervalSec must be between 60 and 86400 seconds.");
+
+    let config: SpaceFeedConfig;
+    if (input.sourceKind === "worker_session") {
+      const prompt = input.config.prompt?.trim();
+      if (!prompt) throw new Invalid("Agent worker feed requires a non-empty prompt.");
+      if (prompt.length > 4_000) throw new Invalid("Agent worker prompt must be at most 4000 characters.");
+      if (input.intervalSec !== undefined && input.intervalSec !== null) {
+        if (!Number.isInteger(input.intervalSec) || input.intervalSec < 300 || input.intervalSec > 86_400) {
+          throw new Invalid("Agent worker intervalSec must be between 300 and 86400 seconds.");
+        }
       }
+      if (input.config.agentId) {
+        const scope = this.#spaces.resolveScope(input.config.agentId);
+        if (scope.access !== "read_write" || !this.#spaces.isAccessible(input.config.agentId, spaceId)) {
+          throw badRequest("forbidden", "That agent does not have read & write access to this Space.");
+        }
+      }
+      config = {
+        prompt,
+        ...(input.config.agentId ? { agentId: input.config.agentId } : {}),
+        ...(input.config.transformPath?.trim() ? { transformPath: input.config.transformPath.trim() } : {}),
+      };
+    } else {
+      if (input.targetPath === "/") throw new Invalid('Feed targetPath must point inside dataModel (not "/").');
+      const connectorId = input.config.connectorId?.trim();
+      const toolName = input.config.tool?.trim();
+      if (!connectorId || !toolName) {
+        throw new Invalid("Connector feed config requires connectorId and tool.");
+      }
+      if (input.intervalSec !== undefined && input.intervalSec !== null) {
+        if (!Number.isInteger(input.intervalSec) || input.intervalSec < 60 || input.intervalSec > 86_400) {
+          throw new Invalid("intervalSec must be between 60 and 86400 seconds.");
+        }
+      }
+      await this.#assertReadOnlyConnectorTool(space.paired_agent_id, connectorId, toolName);
+      config = {
+        connectorId,
+        tool: toolName,
+        ...(input.config.args ? { args: input.config.args } : {}),
+        ...(input.config.transformPath?.trim() ? { transformPath: input.config.transformPath.trim() } : {}),
+        ...(input.config.agentId ? { agentId: input.config.agentId } : {}),
+      };
     }
-    await this.#assertReadOnlyConnectorTool(space.paired_agent_id, connectorId, toolName);
 
     const now = this.#store.clock.now();
     const id = newId("sfd", now);
-    const config: SpaceFeedConfig = {
-      connectorId,
-      tool: toolName,
-      ...(input.config.args ? { args: input.config.args } : {}),
-      ...(input.config.transformPath?.trim() ? { transformPath: input.config.transformPath.trim() } : {}),
-      ...(input.config.agentId ? { agentId: input.config.agentId } : {}),
-    };
     this.#db.run(
       `INSERT INTO space_feeds (
         id, space_id, target_path, source_kind, config_json, interval_sec, status,
         last_synced_at, last_hash, last_error, created_at, updated_at
-      ) VALUES (?, ?, ?, 'connector_tool', ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
       id,
       spaceId,
       input.targetPath,
+      input.sourceKind,
       JSON.stringify(config),
       input.intervalSec ?? null,
       space.status === "archived" ? "paused" : "idle",
@@ -161,7 +203,6 @@ export class SpaceFeedRunner {
       `SELECT f.* FROM space_feeds f
        JOIN spaces s ON s.id = f.space_id
        WHERE s.trashed_at IS NULL AND s.status = 'active'
-         AND f.source_kind = 'connector_tool'
          AND f.interval_sec IS NOT NULL
          AND f.status != 'paused'
          AND (f.last_synced_at IS NULL OR f.last_synced_at + f.interval_sec * 1000 <= ?)`,
@@ -219,6 +260,42 @@ export class SpaceFeedRunner {
         return this.#getFeed(row.space_id, row.id);
       }
       const config = JSON.parse(row.config_json) as SpaceFeedConfig;
+      if (row.source_kind === "worker_session") {
+        if (!this.#dispatchWorker) {
+          throw new HttpError(503, "unavailable", "Agent worker feeds are unavailable.");
+        }
+        const prompt = config.prompt?.trim();
+        if (!prompt) {
+          throw new Error("Agent worker feed prompt is empty.");
+        }
+        const outcome = await this.#dispatchWorker({
+          spaceId: row.space_id,
+          feedId: row.id,
+          targetPath: row.target_path,
+          agentId: config.agentId ?? space.paired_agent_id,
+          prompt,
+          requestId: `space_feed:${row.id}:${now}`,
+        });
+        const syncedAt = this.#store.clock.now();
+        if (outcome === "skipped_busy") {
+          this.#log.info("spaces.feed_skipped_busy", { feedId: row.id, spaceId: row.space_id });
+          this.#db.run(
+            "UPDATE space_feeds SET status = 'idle', last_error = NULL, updated_at = ? WHERE id = ?",
+            syncedAt,
+            row.id,
+          );
+          return this.#getFeed(row.space_id, row.id);
+        }
+        this.#db.run(
+          "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+          syncedAt,
+          syncedAt,
+          row.id,
+        );
+        this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+        return this.#getFeed(row.space_id, row.id);
+      }
+
       const connectorId = config.connectorId ?? "";
       const toolName = config.tool ?? "";
       const agentId = config.agentId ?? space.paired_agent_id;

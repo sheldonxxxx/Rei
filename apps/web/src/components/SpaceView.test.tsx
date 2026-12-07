@@ -27,6 +27,8 @@ function sampleSpace(over: Partial<SpaceDetail["space"]> = {}): SpaceDetail {
       pinned: false,
       pinScheduleJson: null,
       viewKind: "a2ui",
+      canvasAllowCdn: false,
+      canvasCdnHosts: [],
       revision: 3,
       lastViewedRevision: 1,
       hasUnreadChanges: true,
@@ -262,7 +264,7 @@ describe("SpaceView", () => {
     // Feeds modal from three-dots menu
     openMenu(screen.getByRole("button", { name: "Space options" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Feeds/ }));
-    const feedsDialog = await screen.findByRole("dialog", { name: "Live Connector Feeds" });
+    const feedsDialog = await screen.findByRole("dialog", { name: "Space Feeds" });
     expect(within(feedsDialog).getByText("No feeds attached yet.")).toBeTruthy();
     fireEvent.click(within(feedsDialog).getByRole("button", { name: "Done" }));
 
@@ -315,5 +317,107 @@ describe("SpaceView", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("renders Canvas mode controls: opt-in CDN banner, source inspector, export links, pin schedule, and agent worker feeds", async () => {
+    const canvasDetail: SpaceDetail = {
+      ...sampleSpace({
+        viewKind: "canvas",
+        canvasAllowCdn: false,
+        canvasCdnHosts: ["cdn.jsdelivr.net"],
+        pinned: true,
+        pinScheduleJson: JSON.stringify({ days: [1, 3], startTime: "09:00", endTime: "18:00" }),
+      }),
+      components: [],
+      canvasHtml: '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><div id="chart">Chart</div>',
+    };
+    const enabledDetail: SpaceDetail = {
+      ...canvasDetail,
+      space: { ...canvasDetail.space, canvasAllowCdn: true },
+    };
+    const getSpace = vi.fn().mockResolvedValue({ space: canvasDetail });
+    const getConnectors = vi.fn().mockResolvedValue({ connectors: [] });
+    const updateSpace = vi.fn().mockResolvedValue({ space: enabledDetail });
+    const createSpaceFeed = vi.fn().mockResolvedValue({
+      feed: {
+        id: "sfd_1",
+        spaceId: "spc_1",
+        targetPath: "/",
+        sourceKind: "worker_session",
+        config: { prompt: "Refresh chart metrics" },
+        intervalSec: 900,
+        status: "idle",
+        lastSyncedAt: null,
+        lastError: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    });
+    const spaceExportUrl = vi.fn((id: string, fmt: "md" | "html") => `/api/spaces/${id}/export?format=${fmt}`);
+
+    render(
+      <SpaceView
+        api={{ getSpace, getConnectors, updateSpace, createSpaceFeed, spaceExportUrl } as unknown as Api}
+        spaceId="spc_1"
+        rev={0}
+        changedSpaceId={null}
+        agents={[agent()]}
+        defaultAgentId="a1"
+        onUnauthorized={() => {}}
+        onNavigateSession={() => {}}
+      />,
+    );
+
+    const iframe = (await screen.findByTitle("Project Tracker")) as HTMLIFrameElement;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(screen.getByText(/cdn\.jsdelivr\.net/)).toBeTruthy();
+
+    // Allow CDN banner
+    fireEvent.click(screen.getByRole("button", { name: "Allow CDN libraries" }));
+    await waitFor(() => expect(updateSpace).toHaveBeenCalledWith("spc_1", { canvasAllowCdn: true }));
+
+    // Inspect source & export links in Space options dropdown
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    const exportMd = await screen.findByRole("menuitem", { name: "Export Markdown" });
+    expect(exportMd.getAttribute("href")).toBe("/api/spaces/spc_1/export?format=md");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Inspect source" }));
+    const sourceDialog = await screen.findByRole("dialog", { name: "Canvas source" });
+    expect(sourceDialog.textContent).toContain("cdn.jsdelivr.net/npm/chart.js");
+    fireEvent.click(within(sourceDialog).getAllByRole("button", { name: "Close" })[0]!);
+
+    // Details & tags: toggle Friday pin day + save pinScheduleJson
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Details & tags" }));
+    const detailsDialog = await screen.findByRole("dialog", { name: "Space details" });
+    fireEvent.click(within(detailsDialog).getByRole("button", { name: "Fri" }));
+    fireEvent.click(within(detailsDialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(updateSpace).toHaveBeenLastCalledWith(
+        "spc_1",
+        expect.objectContaining({
+          pinned: true,
+          pinScheduleJson: JSON.stringify({ days: [1, 3, 5], startTime: "09:00", endTime: "18:00" }),
+          canvasAllowCdn: true,
+        }),
+      ),
+    );
+
+    // Feeds modal: switch to Agent worker and create feed
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Feeds/ }));
+    const feedsDialog = await screen.findByRole("dialog", { name: "Space Feeds" });
+    fireEvent.click(within(feedsDialog).getByRole("button", { name: "Agent worker" }));
+    fireEvent.change(within(feedsDialog).getByLabelText("Worker prompt"), {
+      target: { value: "Refresh chart metrics" },
+    });
+    fireEvent.click(within(feedsDialog).getByRole("button", { name: "Add agent worker feed" }));
+    await waitFor(() =>
+      expect(createSpaceFeed).toHaveBeenCalledWith("spc_1", {
+        targetPath: "/",
+        sourceKind: "worker_session",
+        config: { prompt: "Refresh chart metrics" },
+        intervalSec: 900,
+      }),
+    );
   });
 });

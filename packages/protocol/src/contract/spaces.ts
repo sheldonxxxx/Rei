@@ -25,6 +25,8 @@ import type {
   SpaceActionRequest,
   SpaceActionResponse,
   SpaceActor,
+  SpaceBlueprintSummary,
+  SpaceBlueprintsResponse,
   SpaceDataOp,
   SpaceDetail,
   SpaceFeed,
@@ -53,7 +55,7 @@ import { A2uiActionSchema, A2uiComponentSchema } from "./surfaces.ts";
 const DataModelSchema = map(unknown());
 
 export const SpaceStatusSchema = oneOf(["active", "archived"]);
-export const SpaceViewKindSchema = oneOf(["a2ui"]);
+export const SpaceViewKindSchema = oneOf(["a2ui", "canvas"]);
 export const SpaceActorKindSchema = oneOf(["user", "agent", "trigger", "feed"]);
 export const SpaceDataOpKindSchema = oneOf(["set", "toggle", "append", "remove"]);
 
@@ -87,6 +89,7 @@ export const SpaceFeedConfigSchema = named(
     transformPath: opt(str()),
     agentId: opt(str()),
     sessionId: opt(str()),
+    prompt: opt(str()),
   }),
 );
 true satisfies Same<Static<typeof SpaceFeedConfigSchema>, SpaceFeedConfig>;
@@ -120,8 +123,10 @@ export const SpaceSummarySchema = named(
     pinned: bool(),
     pinScheduleJson: nullable(str()),
     viewKind: SpaceViewKindSchema,
+    canvasAllowCdn: bool(),
+    canvasCdnHosts: arr(str()),
     revision: int({ minimum: 1 }),
-    lastViewedRevision: int({ minimum: 1 }),
+    lastViewedRevision: int({ minimum: 0 }),
     hasUnreadChanges: bool(),
     taint: arr(TaintLabelSchema),
     pairedAgentId: nullable(str()),
@@ -149,6 +154,7 @@ export const SpaceRevisionSchema = named(
     createdAt: num(),
     components: opt(arr(A2uiComponentSchema)),
     dataModel: opt(DataModelSchema),
+    canvasHtml: opt(nullable(str())),
   }),
 );
 true satisfies Same<Static<typeof SpaceRevisionSchema>, SpaceRevision>;
@@ -161,6 +167,7 @@ export const SpaceDetailSchema = named(
     protocolVersion: str(),
     components: arr(A2uiComponentSchema),
     dataModel: DataModelSchema,
+    canvasHtml: opt(nullable(str())),
     fallback: str(),
     revisions: arr(SpaceRevisionSchema),
     feeds: arr(SpaceFeedSchema),
@@ -196,9 +203,15 @@ export const CreateSpaceRequestSchema = obj({
   description: opt(str({ maxLength: 500 })),
   tags: opt(arr(str({ minLength: 1, maxLength: 40 }), { maxItems: 20 })),
   pinned: opt(bool()),
+  pinScheduleJson: opt(nullable(str({ maxLength: 2000 }))),
   pairedAgentId: opt(nullable(str())),
+  viewKind: opt(SpaceViewKindSchema),
+  blueprintId: opt(str({ minLength: 1, maxLength: 160 })),
   components: opt(arr(A2uiComponentSchema)),
   dataModel: opt(DataModelSchema),
+  canvasHtml: opt(str({ maxLength: 131_072 })),
+  canvasAllowCdn: opt(bool()),
+  fallback: opt(str({ maxLength: 8_000 })),
 });
 true satisfies Same<Static<typeof CreateSpaceRequestSchema>, CreateSpaceRequest>;
 
@@ -210,6 +223,7 @@ export const UpdateSpaceRequestSchema = obj({
   pinned: opt(bool()),
   pinScheduleJson: opt(nullable(str({ maxLength: 2000 }))),
   pairedAgentId: opt(nullable(str())),
+  canvasAllowCdn: opt(bool()),
 });
 true satisfies Same<Static<typeof UpdateSpaceRequestSchema>, UpdateSpaceRequest>;
 
@@ -281,11 +295,30 @@ true satisfies Same<Static<typeof SpaceFeedsResponseSchema>, SpaceFeedsResponse>
 
 export const CreateSpaceFeedRequestSchema = obj({
   targetPath: str({ minLength: 1, maxLength: 500 }),
-  sourceKind: oneOf(["connector_tool"]),
+  sourceKind: oneOf(["connector_tool", "worker_session"]),
   config: SpaceFeedConfigSchema,
   intervalSec: opt(nullable(int({ minimum: 60, maximum: 86_400 }))),
 });
 true satisfies Same<Static<typeof CreateSpaceFeedRequestSchema>, CreateSpaceFeedRequest>;
+
+export const SpaceBlueprintSummarySchema = named(
+  "SpaceBlueprintSummary",
+  obj({
+    id: str(),
+    source: oneOf(["builtin", "skill"]),
+    skillId: opt(str()),
+    name: str(),
+    description: str(),
+    viewKind: SpaceViewKindSchema,
+    tags: arr(str()),
+  }),
+);
+true satisfies Same<Static<typeof SpaceBlueprintSummarySchema>, SpaceBlueprintSummary>;
+
+export const SpaceBlueprintsResponseSchema = obj({
+  blueprints: arr(SpaceBlueprintSummarySchema),
+});
+true satisfies Same<Static<typeof SpaceBlueprintsResponseSchema>, SpaceBlueprintsResponse>;
 
 export const SpaceFeedResponseSchema = obj({
   feed: SpaceFeedSchema,
@@ -310,6 +343,13 @@ export const listSpacesRoute = defineRoute({
   summary: "List live Spaces filtered by status, search query, or tag.",
   query: SpaceListQuerySchema,
   response: SpaceListResponseSchema,
+});
+export const listSpaceBlueprintsRoute = defineRoute({
+  method: "GET",
+  path: "/api/spaces/blueprints",
+  tag: "spaces",
+  summary: "List built-in and skill-provided Space starter blueprints.",
+  response: SpaceBlueprintsResponseSchema,
 });
 export const spaceTrashRoute = defineRoute({
   method: "GET",
@@ -340,6 +380,26 @@ export const getSpaceRoute = defineRoute({
   tag: "spaces",
   summary: "Get one Space with its components, dataModel, fallback, revisions, and feeds.",
   response: SpaceResponseSchema,
+});
+export const getSpaceCanvasFrameRoute = defineRoute({
+  method: "GET",
+  path: "/api/spaces/:id/canvas",
+  tag: "spaces",
+  summary: "Render a Canvas Space document with isolated HTTP CSP for sandboxed iframe embedding.",
+  query: obj({
+    nonce: str({ minLength: 8, maxLength: 120 }),
+    k: opt(str({ maxLength: 120 })),
+    scheme: opt(oneOf(["light", "dark"])),
+  }),
+  raw: { kind: "binary", contentType: "text/html; charset=utf-8" },
+});
+export const exportSpaceRoute = defineRoute({
+  method: "GET",
+  path: "/api/spaces/:id/export",
+  tag: "spaces",
+  summary: "Export a Space as a Markdown document or standalone offline HTML snapshot.",
+  query: obj({ format: opt(oneOf(["md", "html"])) }),
+  raw: { kind: "binary", contentType: "application/octet-stream" },
 });
 export const getSpaceRevisionRoute = defineRoute({
   method: "GET",
@@ -465,10 +525,13 @@ export const ensureSpacePairedSessionRoute = defineRoute({
 
 export const spaceRoutes = [
   listSpacesRoute,
+  listSpaceBlueprintsRoute,
   spaceTrashRoute,
   spaceTagsRoute,
   createSpaceRoute,
   getSpaceRoute,
+  getSpaceCanvasFrameRoute,
+  exportSpaceRoute,
   getSpaceRevisionRoute,
   updateSpaceRoute,
   mutateSpaceRoute,

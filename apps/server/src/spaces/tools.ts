@@ -11,10 +11,12 @@ import { arr, bool, int, map, obj, opt, str, unknown } from "@earendil-works/pi-
 import {
   type A2uiComponent,
   pointerGet,
+  SPACE_CANVAS_CDN_ORIGINS,
   type SpaceDataOp,
   type SpaceDetail,
   type SpaceStatus,
   type SpaceSummary,
+  type SpaceViewKind,
   type SurfaceDataModel,
   type TaintLabel,
 } from "@rei/protocol";
@@ -36,10 +38,11 @@ import {
 export const SPACES_CONNECTOR = "spaces";
 
 export const SPACES_NOTE = [
-  "Spaces are persistent, interactive A2UI workspaces across chats (trip planners, project trackers, recurring dashboards).",
+  "Spaces are persistent, interactive workspaces across chats (trip planners, project trackers, calculators, dashboards).",
+  'A Space renders either as structured A2UI (`viewKind: "a2ui"`) or as a sandboxed HTML/CSS/JS Canvas (`viewKind: "canvas"`).',
   "Use space_list or space_search before creating a Space so you update an existing one instead of duplicating.",
   "Load the rei-spaces skill before creating or restructuring a Space.",
-  "Prefer surgical dataOps updates on space_update over rewriting components, and pass baseRevision from your last space_read.",
+  "Prefer surgical dataOps updates on space_update over rewriting components or canvasHtml, and pass baseRevision from your last space_read.",
 ].join(" ");
 
 export const SPACES_READ_ONLY_NOTE = [
@@ -66,6 +69,7 @@ export interface SpaceToolsDeps {
 
 function formatSpaceLine(s: SpaceSummary): string {
   const flags = [
+    s.viewKind === "canvas" ? "canvas" : "",
     s.pinned ? "pinned" : "",
     s.status === "archived" ? "archived" : "",
     s.taint.includes("external") ? "outside content" : "",
@@ -195,11 +199,14 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
       name: "space_read",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Read one accessible Space: metadata, revision (pass back as baseRevision to space_update), dataModel (or a JSON Pointer path), plain-text fallback, and optionally its A2UI components.",
+        "Read one accessible Space: metadata (including viewKind and CDN status), revision (pass back as baseRevision to space_update), dataModel (or a JSON Pointer path), plain-text fallback, and optionally its A2UI components or Canvas HTML.",
       parameters: obj({
         spaceId: str({ description: "The Space ID (e.g. spc_...)." }),
         path: opt(str({ description: 'Optional JSON Pointer path into dataModel (e.g. "/tasks").' })),
         includeComponents: opt(bool({ description: "Include full A2UI component definitions (default false)." })),
+        includeCanvas: opt(
+          bool({ description: "Include full Canvas HTML source when viewKind is canvas (default false)." }),
+        ),
       }),
       replay: "safe",
       execute: async (args, api) =>
@@ -215,23 +222,33 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
           readIntoSession(store, session, detail.space);
           const dataView = args.path?.startsWith("/") ? pointerGet(detail.dataModel, args.path) : detail.dataModel;
           const lines = [
-            `# ${detail.space.title} (${detail.space.id}, revision ${detail.space.revision}, ${detail.space.status})`,
+            `# ${detail.space.title} (${detail.space.id}, ${detail.space.viewKind}, revision ${detail.space.revision}, ${detail.space.status})`,
             ...(detail.space.description ? [`Description: ${detail.space.description}`] : []),
             ...(detail.space.tags.length ? [`Tags: ${detail.space.tags.join(", ")}`] : []),
+            ...(detail.space.viewKind === "canvas"
+              ? [
+                  `Canvas CDN: ${detail.space.canvasAllowCdn ? "enabled" : "blocked by default"}${detail.space.canvasCdnHosts.length ? ` (hosts: ${detail.space.canvasCdnHosts.join(", ")})` : ""}`,
+                ]
+              : []),
             `Link: [${flat(detail.space.title).replace(/[[\]]/g, "")}](space:${detail.space.id})`,
             "",
             `Data${args.path ? ` (${args.path})` : ""}:`,
             clip(JSON.stringify(dataView ?? null, null, 2), 16_000),
           ];
-          if (args.includeComponents) {
+          if (args.includeComponents && detail.components.length > 0) {
             lines.push("", "Components:", clip(JSON.stringify(detail.components, null, 2), 16_000));
-          } else {
+          }
+          if (args.includeCanvas && detail.canvasHtml) {
+            lines.push("", "Canvas HTML:", clip(detail.canvasHtml, 24_000));
+          }
+          if (!args.includeComponents && !args.includeCanvas) {
             lines.push("", "Rendered fallback:", clip(detail.fallback, 4_000));
           }
           return ok(lines.join("\n"), {
             space: detail.space,
             data: dataView ?? null,
             ...(args.includeComponents ? { components: detail.components } : {}),
+            ...(args.includeCanvas ? { canvasHtml: detail.canvasHtml } : {}),
             fallback: detail.fallback,
           });
         }),
@@ -333,13 +350,20 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
     {
       name: "space_create",
       callers: MODEL_AND_SCRIPTS,
-      description: `Create a new persistent A2UI Space. Load the rei-spaces skill first for layout guidance.\n\n${catalogNote()}`,
+      description: `Create a new persistent Space (A2UI by default, or interactive HTML/CSS/JS Canvas when viewKind="canvas"). Load the rei-spaces skill first for layout & window.rei bridge guidance.\n\n${catalogNote()}`,
       parameters: obj({
         title: str(),
         description: opt(str()),
         tags: opt(arr(str(), { maxItems: 20 })),
         pinned: opt(bool()),
-        components: COMPONENTS_PARAM,
+        viewKind: opt(StringEnum(["a2ui", "canvas"])),
+        components: opt(COMPONENTS_PARAM),
+        canvasHtml: opt(
+          str({
+            description: `Self-contained HTML/CSS/JS fragment or document when viewKind="canvas". Reads/writes dataModel via window.rei. Curated CDN hosts (${SPACE_CANVAS_CDN_ORIGINS.join(", ")}) require user opt-in per Space.`,
+          }),
+        ),
+        fallback: opt(str({ description: "Optional plain-text/Markdown summary for Canvas search & text views." })),
         dataModel: opt(map(unknown())),
       }),
       replay: "safe",
@@ -357,18 +381,27 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
             const cached = spaces.getCachedToolCall<ToolText>(callKey);
             if (cached) return cached;
           }
+          const viewKind = (args.viewKind ?? (args.canvasHtml ? "canvas" : "a2ui")) as SpaceViewKind;
           const created = spaces.create({
             title: args.title,
             ...(args.description !== undefined ? { description: args.description } : {}),
             ...(args.tags !== undefined ? { tags: args.tags } : {}),
             ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
+            viewKind,
             pairedAgentId: session.agent_id,
-            components: args.components as A2uiComponent[],
+            ...(args.components !== undefined ? { components: args.components as A2uiComponent[] } : {}),
+            ...(args.canvasHtml !== undefined ? { canvasHtml: args.canvasHtml } : {}),
+            ...(args.fallback !== undefined ? { fallback: args.fallback } : {}),
+            canvasAllowCdn: false,
             dataModel: (args.dataModel ?? {}) as SurfaceDataModel,
             context: writeContextOf(store, session, api.callId),
           });
+          const cdnNote =
+            created.space.canvasCdnHosts.length > 0 && !created.space.canvasAllowCdn
+              ? `\nNote: Canvas references CDN host(s) (${created.space.canvasCdnHosts.join(", ")}). They stay blocked until the user clicks "Allow CDN libraries" in the Space.`
+              : "";
           const res = ok(
-            `Created Space "${created.space.title}" (${created.space.id}, revision ${created.space.revision}).\nLink: [${flat(created.space.title).replace(/[[\]]/g, "")}](space:${created.space.id})`,
+            `Created ${created.space.viewKind === "canvas" ? "Canvas " : ""}Space "${created.space.title}" (${created.space.id}, revision ${created.space.revision}).\nLink: [${flat(created.space.title).replace(/[[\]]/g, "")}](space:${created.space.id})${cdnNote}`,
             { space: created.space },
           );
           if (callKey) spaces.saveToolCall(callKey, created.space.id, created.space.revision, res);
@@ -390,7 +423,7 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
       name: "space_update",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Update an accessible Space against baseRevision. Prefer dataOps (set, toggle, append, remove by JSON Pointer) over replacing components or the entire dataModel.",
+        "Update an accessible Space against baseRevision. Prefer dataOps (set, toggle, append, remove by JSON Pointer) over replacing components, canvasHtml, or the entire dataModel.",
       parameters: obj({
         spaceId: str(),
         baseRevision: int({ minimum: 1 }),
@@ -398,7 +431,10 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
         description: opt(str()),
         tags: opt(arr(str(), { maxItems: 20 })),
         status: opt(StringEnum(["active", "archived"])),
+        viewKind: opt(StringEnum(["a2ui", "canvas"])),
         components: opt(COMPONENTS_PARAM),
+        canvasHtml: opt(str({ description: "Self-contained HTML/CSS/JS source when viewKind is canvas." })),
+        fallback: opt(str({ description: "Optional plain-text summary for Canvas search & fallback." })),
         dataOps: opt(arr(DATA_OP_PARAM, { maxItems: 50 })),
         dataModel: opt(map(unknown())),
         summary: opt(str({ description: "One-line summary of this revision." })),
@@ -424,14 +460,21 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
             ...(args.description !== undefined ? { description: args.description } : {}),
             ...(args.tags !== undefined ? { tags: args.tags } : {}),
             ...(args.status !== undefined ? { status: args.status as SpaceStatus } : {}),
+            ...(args.viewKind !== undefined ? { viewKind: args.viewKind as SpaceViewKind } : {}),
             ...(args.components !== undefined ? { components: args.components as A2uiComponent[] } : {}),
+            ...(args.canvasHtml !== undefined ? { canvasHtml: args.canvasHtml } : {}),
+            ...(args.fallback !== undefined ? { fallback: args.fallback } : {}),
             ...(args.dataOps !== undefined ? { dataOps: args.dataOps as SpaceDataOp[] } : {}),
             ...(args.dataModel !== undefined ? { dataModel: args.dataModel as SurfaceDataModel } : {}),
             ...(args.summary !== undefined ? { summary: args.summary } : {}),
             context: writeContextOf(store, session, api.callId),
           });
+          const cdnNote =
+            updated.space.canvasCdnHosts.length > 0 && !updated.space.canvasAllowCdn
+              ? `\nNote: Canvas references CDN host(s) (${updated.space.canvasCdnHosts.join(", ")}), currently blocked until the user enables CDN libraries.`
+              : "";
           const res = ok(
-            `Updated "${updated.space.title}" (${updated.space.id}) to revision ${updated.space.revision}.`,
+            `Updated "${updated.space.title}" (${updated.space.id}) to revision ${updated.space.revision}.${cdnNote}`,
             { space: updated.space },
           );
           if (callKey) spaces.saveToolCall(callKey, updated.space.id, updated.space.revision, res);

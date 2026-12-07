@@ -4375,6 +4375,51 @@
         "additionalProperties": false,
         "title": "SpaceActor"
       },
+      "SpaceBlueprintSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "builtin",
+              "skill"
+            ]
+          },
+          "skillId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "viewKind": {
+            "enum": [
+              "a2ui",
+              "canvas"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "name",
+          "description",
+          "viewKind",
+          "tags"
+        ],
+        "additionalProperties": false,
+        "title": "SpaceBlueprintSummary"
+      },
       "SpaceDetail": {
         "type": "object",
         "properties": {
@@ -4396,6 +4441,16 @@
           "dataModel": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "canvasHtml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "fallback": {
             "type": "string"
@@ -4529,6 +4584,9 @@
           },
           "sessionId": {
             "type": "string"
+          },
+          "prompt": {
+            "type": "string"
           }
         },
         "additionalProperties": false,
@@ -4611,6 +4669,16 @@
           "dataModel": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "canvasHtml": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -4668,8 +4736,18 @@
           },
           "viewKind": {
             "enum": [
-              "a2ui"
+              "a2ui",
+              "canvas"
             ]
+          },
+          "canvasAllowCdn": {
+            "type": "boolean"
+          },
+          "canvasCdnHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "revision": {
             "type": "integer",
@@ -4677,7 +4755,7 @@
           },
           "lastViewedRevision": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "hasUnreadChanges": {
             "type": "boolean"
@@ -4737,6 +4815,8 @@
           "pinned",
           "pinScheduleJson",
           "viewKind",
+          "canvasAllowCdn",
+          "canvasCdnHosts",
           "revision",
           "lastViewedRevision",
           "hasUnreadChanges",
@@ -36426,6 +36506,17 @@
                   "pinned": {
                     "type": "boolean"
                   },
+                  "pinScheduleJson": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "pairedAgentId": {
                     "anyOf": [
                       {
@@ -36436,6 +36527,17 @@
                       }
                     ]
                   },
+                  "viewKind": {
+                    "enum": [
+                      "a2ui",
+                      "canvas"
+                    ]
+                  },
+                  "blueprintId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 160
+                  },
                   "components": {
                     "type": "array",
                     "items": {
@@ -36445,6 +36547,17 @@
                   "dataModel": {
                     "type": "object",
                     "additionalProperties": {}
+                  },
+                  "canvasHtml": {
+                    "type": "string",
+                    "maxLength": 131072
+                  },
+                  "canvasAllowCdn": {
+                    "type": "boolean"
+                  },
+                  "fallback": {
+                    "type": "string",
+                    "maxLength": 8000
                   }
                 },
                 "required": [
@@ -36727,6 +36840,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "canvasAllowCdn": {
+                    "type": "boolean"
                   }
                 },
                 "additionalProperties": false
@@ -37272,6 +37388,241 @@
         }
       }
     },
+    "/api/spaces/{id}/canvas": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Render a Canvas Space document with isolated HTTP CSP for sandboxed iframe embedding.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "nonce",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "k",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          {
+            "name": "scheme",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File bytes.",
+            "content": {
+              "text/html; charset=utf-8": {}
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1
+      }
+    },
+    "/api/spaces/{id}/export": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "Export a Space as a Markdown document or standalone offline HTML snapshot.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "md",
+                "html"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File bytes.",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1
+      }
+    },
     "/api/spaces/{id}/feeds": {
       "get": {
         "tags": [
@@ -37505,7 +37856,8 @@
                   },
                   "sourceKind": {
                     "enum": [
-                      "connector_tool"
+                      "connector_tool",
+                      "worker_session"
                     ]
                   },
                   "config": {
@@ -38557,6 +38909,109 @@
                   },
                   "required": [
                     "space"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1
+      }
+    },
+    "/api/spaces/blueprints": {
+      "get": {
+        "tags": [
+          "spaces"
+        ],
+        "summary": "List built-in and skill-provided Space starter blueprints.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "blueprints": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SpaceBlueprintSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "blueprints"
                   ],
                   "additionalProperties": false
                 }

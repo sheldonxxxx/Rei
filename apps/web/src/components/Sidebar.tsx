@@ -1,4 +1,4 @@
-import type { Agent, Session, SpaceSummary } from "@rei/protocol";
+import { type Agent, isPinScheduleActive, type Session, type SpaceSummary } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
@@ -464,13 +464,16 @@ export function Sidebar({
           </ul>
         )}
 
-        {spaces.some((s) => s.pinned && s.status === "active") && (
-          <section className="pinned-spaces mb-2 border-b border-sidebar-border pb-2" aria-label="Pinned Spaces">
-            <h2 className={cn(SECTION_LABEL, "pb-0.5 pt-2")}>Pinned Spaces</h2>
-            <ul className="flex flex-col gap-0.5">
-              {spaces
-                .filter((s) => s.pinned && s.status === "active")
-                .map((s) => (
+        {(() => {
+          const pinnedSpaces = spaces.filter(
+            (s) => s.pinned && s.status === "active" && isPinScheduleActive(s.pinScheduleJson, now),
+          );
+          if (pinnedSpaces.length === 0) return null;
+          return (
+            <section className="pinned-spaces mb-2 border-b border-sidebar-border pb-2" aria-label="Pinned Spaces">
+              <h2 className={cn(SECTION_LABEL, "pb-0.5 pt-2")}>Pinned Spaces</h2>
+              <ul className="flex flex-col gap-0.5">
+                {pinnedSpaces.map((s) => (
                   <li key={s.id}>
                     <a href={spaceHref(s.id)} className={ROW_CLASS}>
                       <Icon name="spaces" size={16} className="shrink-0 text-muted-foreground" />
@@ -485,9 +488,10 @@ export function Sidebar({
                     </a>
                   </li>
                 ))}
-            </ul>
-          </section>
-        )}
+              </ul>
+            </section>
+          );
+        })()}
 
         <div className="chats-head flex items-center justify-between pr-1">
           <h2 className={cn(SECTION_LABEL, "pb-0.5 pt-2")}>Chats</h2>

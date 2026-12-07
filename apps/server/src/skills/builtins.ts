@@ -31,15 +31,21 @@ export const SPACES_SKILL_NAME = "rei-spaces";
 export const SPACES_SKILL_ID = "builtin_spaces";
 
 const spacesDescription =
-  "Create and maintain persistent A2UI Spaces: layout patterns, clean data models, direct zero-LLM user mutations (rei:mutate), agent actions, and surgical updates. Load before creating or restructuring a Space.";
+  "Create and maintain persistent Spaces (structured A2UI or custom HTML/CSS/JS Canvas): layout patterns, clean data models, direct zero-LLM mutations, window.rei Canvas bridge, and surgical updates. Load before creating or restructuring a Space.";
 const spacesBody = [
   "# Spaces",
-  "A Space is a persistent, interactive A2UI v1.0 workspace that stays alive across chats. Users edit quick items directly in the UI with zero LLM calls, and steer deeper research or layout changes through the Space's paired chat or from any session via @Space mentions.",
-  "## Layout Patterns",
+  'A Space is a persistent, interactive workspace that stays alive across chats. Choose `viewKind: "a2ui"` (default) for forms, checklists, tables, timelines, charts, maps, and boards, or `viewKind: "canvas"` for custom calculators, simulators, interactive visualizations, and mini-apps rendered in a sandboxed HTML/CSS/JS iframe.',
+  "## Mode Selection & Data-First Separation",
+  "- Default to `a2ui` whenever built-in components express the UI cleanly.\\n- Pick `canvas` when custom layout, SVG/Canvas graphics, bespoke calculators, or client-side interactivity is needed.\\n- Keep persistent state in `dataModel` rather than hardcoding values into HTML or `components` so both the user and agents can inspect and surgically update via `dataOps`.",
+  "## A2UI Layout & Direct Mutations (`rei:mutate`)",
   "- Prefer calm, spacious layouts built for ~960px desktop content width and phone screens.\n- Group multi-section Spaces with top-level `Tabs` or `Steps` rather than cramming everything into a tall card wall.\n- Use `Column` and `Row` for structure, `Card` to group a logical unit, and `Table`, `Timeline`, `Map`, `Gallery`, `Links`, `Chart`, `Markdown`, `Metric`, `Board`, and `PageEmbed` for rich content.",
   "## Data Model & Direct Mutations (`rei:mutate`)",
   '- Put mutable state in `dataModel` and bind with `{"@path": "/..."}` or template lists (`{"componentId": "...", "path": "/items"}`).\n- Bound CheckBoxes auto-mutate in Space mode; wire quick-toggle and quick-add Buttons to `rei:mutate` so the UI updates with zero LLM calls (`op`: `set` | `toggle` | `append` | `remove`, plus optional `clearPath`).\n- Wire reasoning buttons to descriptive named actions so clicking them starts a run in the Space\'s paired chat.',
+  "- Bound CheckBoxes auto-mutate in Space mode; wire quick-toggle and quick-add Buttons to `rei:mutate` so the UI updates with zero LLM calls (`op`: `set` | `toggle` | `append` | `remove`, plus optional `clearPath`).\\n- Wire reasoning buttons to descriptive named actions so clicking them starts a run in the Space's paired chat.",
+  '## Canvas Authoring & `window.rei` Bridge (`viewKind: "canvas"`)',
+  "- Author a self-contained HTML fragment or document with `<style>` and `<script>`. Pass `fallback` as a plain-text/Markdown summary for search and text inspection.\\n- Reuse Engawa CSS custom properties (`--bg`, `--bg-elevated`, `--surface`, `--fg`, `--fg-muted`, `--border`, `--accent`, `--accent-fg`, `--danger`) so light and dark themes switch seamlessly.\\n- Communicate with Rei through the injected `window.rei` helper (never `localStorage` or direct `fetch` — `connect-src 'none'` is enforced):\\n  - `await window.rei.getData()` / `window.rei.onData((data, rev) => ...)` — read and subscribe to `dataModel` revisions.\\n  - `await window.rei.mutate(op, path, value?, clearPath?)` — zero-LLM direct persistence (`set`, `toggle`, `append`, `remove`).\\n  - `await window.rei.action(name, context?)` — dispatch a structured action to the paired chat.\\n  - `window.rei.openLink(url)` — open an `https:`, `space:<id>`, or `page:<id>` link safely.\\n  - `window.rei.getTheme()` / `window.rei.onTheme((theme) => ...)` — inspect or watch `{ scheme, tokens }`.\\n- Curated CDN libraries (`cdn.jsdelivr.net`, `unpkg.com`, `esm.sh`, `cdnjs.cloudflare.com`) are supported via standard `<script src>` / `<link href>`, blocked by default until the user clicks \"Allow CDN libraries\". Include sensible offline fallback styling.",
   "## Editing & Linking",
+  "- Always read the Space first (`space_read`) to obtain `baseRevision`.\\n- Prefer surgical `dataOps` over replacing `components` or `canvasHtml`.\\n- Link Spaces in chat/Knowledge with `[Title](space:<spaceId>)`.",
   "- Always read the Space first (`space_read`) to obtain `baseRevision`.\n- Prefer surgical `dataOps` over replacing `components`.\n- Link Spaces in chat/Knowledge with `[Title](space:<spaceId>)`.",
 ].join("\n\n");
 

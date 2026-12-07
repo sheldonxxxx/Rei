@@ -24,6 +24,8 @@ const summary = (id: string, title: string, over: Partial<SpaceSummary> = {}): S
   pinned: false,
   pinScheduleJson: null,
   viewKind: "a2ui",
+  canvasAllowCdn: false,
+  canvasCdnHosts: [],
   revision: 1,
   lastViewedRevision: 1,
   hasUnreadChanges: false,
@@ -122,5 +124,62 @@ describe("SpacesPage", () => {
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete forever" }));
     await waitFor(() => expect(purgeSpace).toHaveBeenCalledWith("spc_old"));
+  });
+
+  it("renders Canvas and Scheduled badges and supports creating a Space from a Canvas starter blueprint", async () => {
+    const budget = summary("spc_c1", "Budget Calc", {
+      viewKind: "canvas",
+      pinned: true,
+      pinScheduleJson: JSON.stringify({ days: [1, 2, 3, 4, 5] }),
+    });
+    const listSpaces = vi.fn().mockResolvedValue({ spaces: [budget], trashedCount: 0 });
+    const spaceTags = vi.fn().mockResolvedValue({ tags: [] });
+    const listSpaceBlueprints = vi.fn().mockResolvedValue({
+      blueprints: [
+        {
+          id: "builtin:budget-calculator",
+          source: "builtin",
+          name: "Budget Calculator (Canvas)",
+          description: "Interactive split & expense calculator",
+          viewKind: "canvas",
+          tags: ["finance"],
+        },
+      ],
+    });
+    const createSpace = vi.fn().mockResolvedValue({ space: detail(summary("spc_new", "Budget Calculator")) });
+
+    render(
+      <SpacesPage
+        api={{ listSpaces, spaceTags, listSpaceBlueprints, createSpace } as unknown as Api}
+        spaceId={null}
+        rev={0}
+        changedSpaceId={null}
+        agents={[agent()]}
+        defaultAgentId="a1"
+        onUnauthorized={() => {}}
+        onNavigateSession={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("Canvas")).toBeTruthy();
+    expect(screen.getByText("Scheduled")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "New Space" }));
+    const dialog = await screen.findByRole("dialog");
+    const bpBtn = await within(dialog).findByRole("button", { name: /Budget Calculator \(Canvas\)/ });
+    fireEvent.click(bpBtn);
+    fireEvent.click(within(dialog).getByLabelText(/Allow curated CDN libraries/));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Space" }));
+
+    await waitFor(() =>
+      expect(createSpace).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Budget Calculator",
+          blueprintId: "builtin:budget-calculator",
+          canvasAllowCdn: true,
+        }),
+      ),
+    );
   });
 });

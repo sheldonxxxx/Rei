@@ -6,9 +6,21 @@ import type { AgentId, MessageId, RunId, SessionId, TaintLabel } from "./entitie
 import type { A2uiAction, A2uiComponent, SurfaceDataModel } from "./surfaces.ts";
 
 export type SpaceStatus = "active" | "archived";
-export type SpaceViewKind = "a2ui";
+export type SpaceViewKind = "a2ui" | "canvas";
 export type SpaceActorKind = "user" | "agent" | "trigger" | "feed";
 export type SpaceDataOpKind = "set" | "toggle" | "append" | "remove";
+
+export const SPACE_CANVAS_LIMITS = {
+  htmlBytes: 128_000,
+  fallbackChars: 8_000,
+} as const;
+
+export const SPACE_CANVAS_CDN_ORIGINS = [
+  "https://cdn.jsdelivr.net",
+  "https://unpkg.com",
+  "https://esm.sh",
+  "https://cdnjs.cloudflare.com",
+] as const;
 
 export interface SpaceActor {
   kind: SpaceActorKind;
@@ -37,6 +49,8 @@ export interface SpaceFeedConfig {
   transformPath?: string;
   agentId?: AgentId;
   sessionId?: SessionId;
+  /** Prompt for scheduled or manual `worker_session` feeds. */
+  prompt?: string;
 }
 
 export interface SpaceFeed {
@@ -62,6 +76,8 @@ export interface SpaceSummary {
   pinned: boolean;
   pinScheduleJson: string | null;
   viewKind: SpaceViewKind;
+  canvasAllowCdn: boolean;
+  canvasCdnHosts: string[];
   revision: number;
   lastViewedRevision: number;
   hasUnreadChanges: boolean;
@@ -89,6 +105,8 @@ export interface SpaceRevision {
   components?: A2uiComponent[];
   /** Present for revisions within the kept snapshot window. */
   dataModel?: SurfaceDataModel;
+  /** Present for canvas revisions within the kept snapshot window. */
+  canvasHtml?: string | null;
 }
 
 export interface SpaceDetail {
@@ -97,6 +115,7 @@ export interface SpaceDetail {
   protocolVersion: string;
   components: A2uiComponent[];
   dataModel: SurfaceDataModel;
+  canvasHtml?: string | null;
   fallback: string;
   revisions: SpaceRevision[];
   feeds: SpaceFeed[];
@@ -128,9 +147,15 @@ export interface CreateSpaceRequest {
   description?: string;
   tags?: string[];
   pinned?: boolean;
+  pinScheduleJson?: string | null;
   pairedAgentId?: AgentId | null;
+  viewKind?: SpaceViewKind;
+  blueprintId?: string;
   components?: A2uiComponent[];
   dataModel?: SurfaceDataModel;
+  canvasHtml?: string;
+  canvasAllowCdn?: boolean;
+  fallback?: string;
 }
 
 export interface UpdateSpaceRequest {
@@ -141,6 +166,7 @@ export interface UpdateSpaceRequest {
   pinned?: boolean;
   pinScheduleJson?: string | null;
   pairedAgentId?: AgentId | null;
+  canvasAllowCdn?: boolean;
 }
 
 export interface SpaceMutateRequest {
@@ -200,9 +226,23 @@ export interface SpaceFeedsResponse {
 
 export interface CreateSpaceFeedRequest {
   targetPath: string;
-  sourceKind: "connector_tool";
+  sourceKind: SpaceFeedSourceKind;
   config: SpaceFeedConfig;
   intervalSec?: number | null;
+}
+
+export interface SpaceBlueprintSummary {
+  id: string;
+  source: "builtin" | "skill";
+  skillId?: string;
+  name: string;
+  description: string;
+  viewKind: SpaceViewKind;
+  tags: string[];
+}
+
+export interface SpaceBlueprintsResponse {
+  blueprints: SpaceBlueprintSummary[];
 }
 
 export interface SpaceFeedResponse {

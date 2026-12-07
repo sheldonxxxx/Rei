@@ -112,6 +112,7 @@ import type {
   SpaceAccessResponse,
   SpaceActionRequest,
   SpaceActionResponse,
+  SpaceBlueprintsResponse,
   SpaceFeedResponse,
   SpaceFeedsResponse,
   SpaceListResponse,
@@ -433,6 +434,10 @@ export function createApi(options: ApiOptions = {}) {
       const suffix = qs.toString();
       return request<SpaceListResponse>("GET", `/api/spaces${suffix ? `?${suffix}` : ""}`);
     },
+    listSpaceBlueprints: () => request<SpaceBlueprintsResponse>("GET", "/api/spaces/blueprints"),
+    spaceCanvasFrameUrl: (id: string, nonce: string, key: string, scheme: "light" | "dark") =>
+      `/api/spaces/${enc(id)}/canvas?nonce=${enc(nonce)}&k=${enc(key)}&scheme=${scheme}`,
+    spaceExportUrl: (id: string, format: "md" | "html") => `/api/spaces/${enc(id)}/export?format=${format}`,
     spaceTrash: () => request<SpaceTrashResponse>("GET", "/api/spaces/trash"),
     spaceTags: () => request<SpaceTagsResponse>("GET", "/api/spaces/tags"),
     createSpace: (req: CreateSpaceRequest) => post<SpaceResponse>("/api/spaces", req),

@@ -1,7 +1,8 @@
-import type { Agent, SpaceSummary } from "@rei/protocol";
+import type { Agent, SpaceBlueprintSummary, SpaceSummary } from "@rei/protocol";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
+import { Checkbox } from "@/components/primitives/checkbox.tsx";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/primitives/empty.tsx";
 import { Field } from "@/components/primitives/field.tsx";
@@ -57,10 +58,13 @@ export function SpacesPage({
   const [tagFilter, setTagFilter] = useState("");
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [starterChoice, setStarterChoice] = useState<string>("blank:a2ui");
+  const [blueprints, setBlueprints] = useState<SpaceBlueprintSummary[]>([]);
   const [newTitle, setNewTitle] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newTags, setNewTags] = useState<string[]>([]);
   const [newAgentId, setNewAgentId] = useState("");
+  const [newAllowCdn, setNewAllowCdn] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -71,6 +75,7 @@ export function SpacesPage({
   const titleInputId = useId();
   const descInputId = useId();
   const agentSelectId = useId();
+  const cdnCheckId = useId();
 
   const loadOverview = useCallback(async () => {
     setError(null);
@@ -116,6 +121,42 @@ export function SpacesPage({
     }
   }, [spaceId, rev, loadOverview, loadTrash]);
 
+  useEffect(() => {
+    if (!createOpen) return;
+    let cancelled = false;
+    const fetchBlueprints = api.listSpaceBlueprints;
+    if (!fetchBlueprints) {
+      setBlueprints([]);
+      return;
+    }
+    fetchBlueprints()
+      .then((res) => {
+        if (!cancelled) setBlueprints(res.blueprints);
+      })
+      .catch(() => {
+        if (!cancelled) setBlueprints([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, createOpen]);
+
+  const selectedBlueprint = useMemo(
+    () => blueprints.find((b) => b.id === starterChoice) ?? null,
+    [blueprints, starterChoice],
+  );
+  const isCanvasStarter = starterChoice === "blank:canvas" || selectedBlueprint?.viewKind === "canvas";
+
+  function selectStarter(choice: string) {
+    setStarterChoice(choice);
+    const bp = blueprints.find((b) => b.id === choice);
+    if (bp) {
+      if (!newTitle.trim()) setNewTitle(bp.name.replace(/\s*\(Canvas\)$/i, ""));
+      if (!newDesc.trim()) setNewDesc(bp.description);
+      if (newTags.length === 0 && bp.tags.length > 0) setNewTags(bp.tags);
+    }
+  }
+
   async function createSpace() {
     if (!newTitle.trim()) {
       setCreateError("Enter a title.");
@@ -129,11 +170,19 @@ export function SpacesPage({
         ...(newDesc.trim() ? { description: newDesc.trim() } : {}),
         ...(newTags.length ? { tags: newTags } : {}),
         ...(newAgentId ? { pairedAgentId: newAgentId } : {}),
+        ...(selectedBlueprint
+          ? { blueprintId: selectedBlueprint.id }
+          : starterChoice === "blank:canvas"
+            ? { viewKind: "canvas" as const }
+            : {}),
+        ...(isCanvasStarter && newAllowCdn ? { canvasAllowCdn: true } : {}),
       });
       setCreateOpen(false);
+      setStarterChoice("blank:a2ui");
       setNewTitle("");
       setNewDesc("");
       setNewTags([]);
+      setNewAllowCdn(false);
       onSpacesChanged?.();
       navigate(spaceHref(res.space.space.id));
     } catch (e) {
@@ -386,6 +435,8 @@ export function SpacesPage({
                           aria-label="Unread changes"
                         />
                       )}
+                      {s.viewKind === "canvas" && <Badge variant="secondary">Canvas</Badge>}
+                      {s.pinned && s.pinScheduleJson && <Badge variant="outline">Scheduled</Badge>}
                       {s.status === "archived" && <Badge variant="secondary">Archived</Badge>}
                       {s.taint.length > 0 && <Badge variant="outline">Outside content</Badge>}
                       <span className="text-xs text-muted-foreground">r{s.revision}</span>
@@ -421,11 +472,53 @@ export function SpacesPage({
       </main>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>New Space</DialogTitle>
           </DialogHeader>
-          <div className="flex flex-col gap-3">
+          <div className="flex max-h-[70dvh] flex-col gap-3 overflow-y-auto pr-1">
+            <Field>
+              <Label>Starter</Label>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {[
+                  { id: "blank:a2ui", name: "Blank A2UI", desc: "Clean structured layout", viewKind: "a2ui" as const },
+                  {
+                    id: "blank:canvas",
+                    name: "Blank Canvas",
+                    desc: "Custom HTML/CSS/JS mini-app",
+                    viewKind: "canvas" as const,
+                  },
+                  ...blueprints.map((b) => ({
+                    id: b.id,
+                    name: b.name,
+                    desc: b.description,
+                    viewKind: b.viewKind,
+                  })),
+                ].map((item) => {
+                  const selected = starterChoice === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectStarter(item.id)}
+                      className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
+                        selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1.5">
+                        <span className="truncate font-medium text-foreground">{item.name}</span>
+                        {item.viewKind === "canvas" && (
+                          <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                            Canvas
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="line-clamp-1 text-[11px] text-muted-foreground">{item.desc}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
             <Field>
               <Label htmlFor={titleInputId}>Title</Label>
               <Input
@@ -465,6 +558,18 @@ export function SpacesPage({
                 ))}
               </NativeSelect>
             </Field>
+            {isCanvasStarter && (
+              <div className="flex items-center gap-2 pt-1">
+                <Checkbox
+                  id={cdnCheckId}
+                  checked={newAllowCdn}
+                  onCheckedChange={(checked) => setNewAllowCdn(Boolean(checked))}
+                />
+                <label htmlFor={cdnCheckId} className="text-xs text-foreground">
+                  Allow curated CDN libraries (jsdelivr, unpkg, esm.sh, cdnjs)
+                </label>
+              </div>
+            )}
             {createError && <DialogError>{createError}</DialogError>}
           </div>
           <DialogFooter>

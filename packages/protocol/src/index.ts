@@ -41,6 +41,7 @@ export type {
 } from "./library.ts";
 export * from "./memory.ts";
 export * from "./network.ts";
+export * from "./pin-schedule.ts";
 export * from "./plugins.ts";
 export * from "./read.ts";
 export { sectionsOf, slug as sectionSlug, TOP_SECTION } from "./read-sections.ts";

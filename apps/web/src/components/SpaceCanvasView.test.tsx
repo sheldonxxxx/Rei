@@ -1,0 +1,169 @@
+import { SPACE_CANVAS_CDN_ORIGINS, type SpaceSummary } from "@rei/protocol";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { buildCanvasCsp, SpaceCanvasView } from "./SpaceCanvasView.tsx";
+
+function canvasSpace(over: Partial<SpaceSummary> = {}): SpaceSummary {
+  return {
+    id: "spc_canvas",
+    title: "Budget Calculator",
+    description: "Split expenses",
+    tags: ["finance"],
+    status: "active",
+    pinned: false,
+    pinScheduleJson: null,
+    viewKind: "canvas",
+    canvasAllowCdn: false,
+    canvasCdnHosts: [],
+    revision: 2,
+    lastViewedRevision: 2,
+    hasUnreadChanges: false,
+    taint: [],
+    pairedAgentId: null,
+    pairedSessionId: null,
+    createdAt: 1000,
+    updatedAt: 2000,
+    trashedAt: null,
+    ...over,
+  };
+}
+
+function extractNonce(srcUrl: string): string {
+  const url = new URL(srcUrl, "http://localhost");
+  const nonce = url.searchParams.get("nonce");
+  if (!nonce) throw new Error("Nonce not found in iframe src URL");
+  return nonce;
+}
+
+describe("SpaceCanvasView", () => {
+  it("renders sandboxed iframe pointing to /api/spaces/:id/canvas, updates src on allowCdn change, and preserves src on dataModel mutations", () => {
+    expect(buildCanvasCsp(false)).toContain("script-src 'unsafe-inline';");
+    expect(buildCanvasCsp(false)).toContain("connect-src 'none'");
+    expect(buildCanvasCsp(false)).toContain("frame-ancestors 'self'");
+    for (const origin of SPACE_CANVAS_CDN_ORIGINS) {
+      expect(buildCanvasCsp(false)).not.toContain(origin);
+      expect(buildCanvasCsp(true)).toContain(origin);
+    }
+    expect(buildCanvasCsp(true)).toContain("connect-src 'none'");
+
+    const { rerender } = render(
+      <SpaceCanvasView
+        space={canvasSpace({ canvasAllowCdn: false, revision: 2 })}
+        canvasHtml="<div>Calc</div>"
+        dataModel={{ count: 1 }}
+        fallback="Plain summary fallback"
+        onMutate={async () => 3}
+        onAction={async () => {}}
+        onNavigateSpace={() => {}}
+        onNavigatePage={() => {}}
+      />,
+    );
+
+    const iframe = screen.getByTitle("Budget Calculator") as HTMLIFrameElement;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(iframe.getAttribute("srcdoc")).toBeNull();
+    const initialSrc = iframe.getAttribute("src") ?? "";
+    expect(initialSrc).toMatch(/^\/api\/spaces\/spc_canvas\/canvas\?nonce=.+&k=.+&scheme=/);
+
+    // dataModel / revision update must NOT change src or reload the iframe
+    rerender(
+      <SpaceCanvasView
+        space={canvasSpace({ canvasAllowCdn: false, revision: 3 })}
+        canvasHtml="<div>Calc</div>"
+        dataModel={{ count: 2 }}
+        fallback="Plain summary fallback"
+        onMutate={async () => 4}
+        onAction={async () => {}}
+        onNavigateSpace={() => {}}
+        onNavigatePage={() => {}}
+      />,
+    );
+    expect(iframe.getAttribute("src")).toBe(initialSrc);
+
+    // Toggling canvasAllowCdn mints a new src + cache key
+    rerender(
+      <SpaceCanvasView
+        space={canvasSpace({ canvasAllowCdn: true, revision: 3 })}
+        canvasHtml="<div>Calc</div>"
+        dataModel={{ count: 2 }}
+        fallback="Plain summary fallback"
+        onMutate={async () => 4}
+        onAction={async () => {}}
+        onNavigateSpace={() => {}}
+        onNavigatePage={() => {}}
+      />,
+    );
+    expect(iframe.getAttribute("src")).not.toBe(initialSrc);
+  });
+
+  it("handles nonce-verified postMessage bridge (mutate, action, openLink, error fallback) and rejects wrong nonce/source", async () => {
+    const onMutate = vi.fn().mockResolvedValue(3);
+    const onAction = vi.fn().mockResolvedValue(undefined);
+    const onNavigateSpace = vi.fn();
+    const onNavigatePage = vi.fn();
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+
+    try {
+      render(
+        <SpaceCanvasView
+          space={canvasSpace()}
+          canvasHtml="<div>Interactive</div>"
+          dataModel={{ count: 1 }}
+          fallback="Offline summary for Budget Calculator"
+          onMutate={onMutate}
+          onAction={onAction}
+          onNavigateSpace={onNavigateSpace}
+          onNavigatePage={onNavigatePage}
+        />,
+      );
+
+      const iframe = screen.getByTitle("Budget Calculator") as HTMLIFrameElement;
+      const nonce = extractNonce(iframe.getAttribute("src") ?? "");
+      const contentWin = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { value: contentWin, configurable: true });
+      const postFromIframe = (data: unknown, source: Window | null = contentWin) => {
+        window.dispatchEvent(new MessageEvent("message", { data, source: source as MessageEventSource }));
+      };
+
+      // Spoofed wrong nonce or wrong source are ignored
+      await act(async () => {
+        postFromIframe({ type: "rei:mutate", nonce: "wrong", callId: "1", op: "set", path: "/x", value: 1 });
+        postFromIframe({ type: "rei:mutate", nonce, callId: "1", op: "set", path: "/x", value: 1 }, window);
+      });
+      expect(onMutate).not.toHaveBeenCalled();
+
+      // Valid mutate & action
+      await act(async () => {
+        postFromIframe({ type: "rei:mutate", nonce, callId: "c1", op: "set", path: "/count", value: 5 });
+        postFromIframe({ type: "rei:action", nonce, callId: "c2", name: "recalc", context: { count: 5 } });
+      });
+      await waitFor(() =>
+        expect(onMutate).toHaveBeenCalledWith({ op: "set", path: "/count", value: 5, clearPath: undefined }),
+      );
+      expect(onAction).toHaveBeenCalledWith("recalc", { count: 5 });
+
+      // openLink filters unsafe schemes and routes internal links
+      await act(async () => {
+        postFromIframe({ type: "rei:open-link", nonce, url: "javascript:alert(1)" });
+        postFromIframe({ type: "rei:open-link", nonce, url: "space:spc_other" });
+        postFromIframe({ type: "rei:open-link", nonce, url: "page:pg_notes" });
+        postFromIframe({ type: "rei:open-link", nonce, url: "https://example.com/docs" });
+      });
+      expect(onNavigateSpace).toHaveBeenCalledWith("spc_other");
+      expect(onNavigatePage).toHaveBeenCalledWith("pg_notes");
+      expect(openSpy).toHaveBeenCalledWith("https://example.com/docs", "_blank", "noopener,noreferrer");
+
+      // Error displays alert + fallback view
+      await act(async () => {
+        postFromIframe({ type: "rei:error", nonce, message: "ReferenceError: boom" });
+      });
+      expect(screen.getByRole("alert").textContent).toContain("ReferenceError: boom");
+      fireEvent.click(screen.getByRole("button", { name: "Show text fallback" }));
+      expect(screen.getByText("Offline summary for Budget Calculator")).toBeTruthy();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+});
