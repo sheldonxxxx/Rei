@@ -54,7 +54,8 @@ CREATE TABLE agents (
         network_mode TEXT NOT NULL DEFAULT 'block' CHECK (network_mode IN ('block', 'whitelist', 'any')),
         can_create_triggers_for_other_agents INTEGER NOT NULL DEFAULT 0 CHECK (can_create_triggers_for_other_agents IN (0, 1)),
         capabilities_json TEXT,
-        allowed_knowledge_page_ids TEXT);
+        allowed_knowledge_page_ids TEXT,
+        allowed_space_ids TEXT);
 
 CREATE TABLE session_trees (
         id TEXT PRIMARY KEY,
@@ -391,7 +392,7 @@ CREATE TABLE triggers (
         created_by_session_id TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
-      , catch_up TEXT NOT NULL DEFAULT 'once', overlap TEXT NOT NULL DEFAULT 'skip');
+      , catch_up TEXT NOT NULL DEFAULT 'once', overlap TEXT NOT NULL DEFAULT 'skip', space_id TEXT);
 
 CREATE TABLE trigger_runs (
         id TEXT PRIMARY KEY,
@@ -1051,6 +1052,98 @@ CREATE INDEX IF NOT EXISTS knowledge_mcp_token_roots_page
   ON knowledge_mcp_token_roots (page_id);
 `;
 
+/** Spaces (docs/spaces.md). Additive and idempotent. */
+const SPACES_SCHEMA = `
+CREATE TABLE IF NOT EXISTS spaces (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+  pin_schedule_json TEXT,
+  view_kind TEXT NOT NULL DEFAULT 'a2ui' CHECK (view_kind IN ('a2ui')),
+  catalog_id TEXT NOT NULL,
+  protocol_version TEXT NOT NULL,
+  components_json TEXT NOT NULL,
+  data_model_json TEXT NOT NULL,
+  fallback_text TEXT NOT NULL DEFAULT '',
+  revision INTEGER NOT NULL DEFAULT 1,
+  last_viewed_revision INTEGER NOT NULL DEFAULT 1,
+  paired_agent_id TEXT,
+  paired_session_id TEXT,
+  taint_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  trashed_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS spaces_status_updated ON spaces (trashed_at, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS spaces_pinned ON spaces (pinned, trashed_at, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS space_revisions (
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL,
+  actor_kind TEXT NOT NULL CHECK (actor_kind IN ('user', 'agent', 'trigger', 'feed')),
+  actor_id TEXT,
+  session_id TEXT,
+  run_id TEXT,
+  tool_call_id TEXT,
+  had_outside_content INTEGER NOT NULL DEFAULT 0 CHECK (had_outside_content IN (0, 1)),
+  summary TEXT NOT NULL,
+  changed_paths_json TEXT NOT NULL DEFAULT '[]',
+  components_json TEXT,
+  data_model_json TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (space_id, revision)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS space_revisions_session ON space_revisions (session_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS space_calls (
+  tool_call_id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS space_requests (
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('mutate', 'action')),
+  request_id TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (space_id, kind, request_id)
+) WITHOUT ROWID;
+
+CREATE VIRTUAL TABLE IF NOT EXISTS space_fts USING fts5(
+  space_id UNINDEXED,
+  title,
+  description,
+  tags,
+  fallback_text,
+  tokenize = 'unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS space_feeds (
+  id TEXT PRIMARY KEY,
+  space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+  target_path TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('connector_tool', 'worker_session')),
+  config_json TEXT NOT NULL,
+  interval_sec INTEGER,
+  status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'syncing', 'error', 'paused')),
+  last_synced_at INTEGER,
+  last_hash TEXT,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS space_feeds_space ON space_feeds (space_id);
+`;
+
 export const SCHEMA_VERSION = 20;
 /**
  * The oldest schema this release upgrades in place. Each release upgrades a database from at least the previous minor
@@ -1267,6 +1360,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       db.exec(NOTIFY_DEVICE_SCHEMA);
       db.exec(KNOWLEDGE_MCP_SCHEMA);
       db.exec(WORKER_ASSIGNMENTS_SCHEMA);
+      db.exec(SPACES_SCHEMA);
       if (
         !db
           .all<{ name: string }>("PRAGMA table_info(agents)")
@@ -1278,6 +1372,10 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
         db.exec("ALTER TABLE agents ADD COLUMN capabilities_json TEXT");
       if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_knowledge_page_ids"))
         db.exec("ALTER TABLE agents ADD COLUMN allowed_knowledge_page_ids TEXT");
+      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_space_ids"))
+        db.exec("ALTER TABLE agents ADD COLUMN allowed_space_ids TEXT");
+      if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "space_id"))
+        db.exec("ALTER TABLE triggers ADD COLUMN space_id TEXT");
       return false;
     }
     if (version !== 0) throw new Error(refusal(version));
@@ -1305,6 +1403,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
     db.exec(NOTIFY_DEVICE_SCHEMA);
     db.exec(KNOWLEDGE_MCP_SCHEMA);
     db.exec(WORKER_ASSIGNMENTS_SCHEMA);
+    db.exec(SPACES_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     return true;
   });

@@ -10,6 +10,7 @@ import { memoryRoutes } from "./memory.ts";
 import { operationRoutes } from "./operations.ts";
 import { sessionExtraRoutes } from "./sessions.ts";
 import { settingsRoutes } from "./settings.ts";
+import { spaceRoutes } from "./spaces.ts";
 import { streamContracts } from "./stream.ts";
 import { surfaceRoutes } from "./surfaces.ts";
 import { systemRoutes } from "./system.ts";
@@ -31,6 +32,7 @@ export const CONTRACT_ROUTES: readonly AnyRouteContract[] = [
   ...operationRoutes,
   ...sessionExtraRoutes,
   ...surfaceRoutes,
+  ...spaceRoutes,
   ...importRoutes,
 ];
 

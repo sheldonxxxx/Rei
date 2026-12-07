@@ -1251,6 +1251,7 @@ export function ChatView({
                   capabilities={agent?.capabilities}
                   allowedConnectorIds={agent?.allowedConnectorIds}
                   allowedKnowledgePageIds={agent?.allowedKnowledgePageIds}
+                  allowedSpaceIds={agent?.allowedSpaceIds}
                   onSend={send}
                   whenBusy={whenBusy}
                   onCompact={compact}

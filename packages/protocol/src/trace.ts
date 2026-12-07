@@ -331,6 +331,8 @@ export interface AgentSettingsPatch {
   allowedConnectorIds?: string[] | null;
   /** Null allows all Knowledge; a list limits access to those pages and their live descendants; empty disables pages. */
   allowedKnowledgePageIds?: string[] | null;
+  /** Null allows all Spaces; a list limits access to those Space IDs; empty disables Spaces. */
+  allowedSpaceIds?: string[] | null;
   canCreateTriggersForOtherAgents?: boolean;
   capabilities?: import("./capabilities.ts").AgentCapabilitiesPatch;
   /** The agent's system instructions; applied from its next model call. */

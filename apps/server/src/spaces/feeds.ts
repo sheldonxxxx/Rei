@@ -1,0 +1,290 @@
+// Zero-LLM deterministic Connector Feeds for Spaces (Phase 2).
+// Polls read-only MCP connector tools on an interval or manual refresh, hashes extracted results,
+// and writes dataModel updates at `targetPath` only when the payload changes.
+
+import { pointerGet, type SpaceFeed, type SpaceFeedConfig, type SpaceFeedStatus } from "@rei/protocol";
+import type { Db } from "../db/db.ts";
+import type { McpService } from "../mcp/service.ts";
+import { GLOBAL_STREAM } from "../store/events.ts";
+import type { AppStore } from "../store/store.ts";
+import { badRequest, HttpError, Invalid, notFound } from "../util/errors.ts";
+import { newId } from "../util/ids.ts";
+import type { Logger } from "../util/log.ts";
+import { parsePointer } from "./pointer.ts";
+import type { SpaceService } from "./service.ts";
+
+interface SpaceFeedRow {
+  id: string;
+  space_id: string;
+  target_path: string;
+  source_kind: "connector_tool" | "worker_session";
+  config_json: string;
+  interval_sec: number | null;
+  status: SpaceFeedStatus;
+  last_synced_at: number | null;
+  last_hash: string | null;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+function extractByPath(root: unknown, path: string | undefined): unknown {
+  if (!path || path.trim() === "" || path.trim() === "/") return root;
+  const trimmed = path.trim();
+  if (trimmed.startsWith("/")) return pointerGet(root, trimmed);
+  let cur: unknown = root;
+  for (const part of trimmed.split(".")) {
+    if (cur === null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+async function hashPayload(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(value) ?? "null");
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export class SpaceFeedRunner {
+  readonly #db: Db;
+  readonly #store: AppStore;
+  readonly #spaces: SpaceService;
+  readonly #mcp: McpService | undefined;
+  readonly #log: Logger;
+  #timer: ReturnType<typeof setInterval> | undefined;
+  #running = new Set<string>();
+
+  constructor(deps: {
+    store: AppStore;
+    spaces: SpaceService;
+    mcp?: McpService;
+    log: Logger;
+  }) {
+    this.#db = deps.store.db;
+    this.#store = deps.store;
+    this.#spaces = deps.spaces;
+    this.#mcp = deps.mcp;
+    this.#log = deps.log;
+  }
+
+  start(tickMs = 30_000): void {
+    if (this.#timer) return;
+    this.#timer = setInterval(() => {
+      void this.tickDue();
+    }, tickMs);
+    this.#timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = undefined;
+  }
+
+  list(spaceId: string): SpaceFeed[] {
+    if (!this.#spaces.liveRow(spaceId)) throw notFound("Space not found.");
+    return this.#spaces.feedsFor(spaceId);
+  }
+
+  async create(
+    spaceId: string,
+    input: {
+      targetPath: string;
+      sourceKind: "connector_tool";
+      config: SpaceFeedConfig;
+      intervalSec?: number | null;
+    },
+  ): Promise<SpaceFeed> {
+    const space = this.#spaces.liveRow(spaceId);
+    if (!space) throw notFound("Space not found.");
+    parsePointer(input.targetPath);
+    if (input.targetPath === "/") throw new Invalid('Feed targetPath must point inside dataModel (not "/").');
+    const connectorId = input.config.connectorId?.trim();
+    const toolName = input.config.tool?.trim();
+    if (!connectorId || !toolName) {
+      throw new Invalid("Connector feed config requires connectorId and tool.");
+    }
+    if (input.intervalSec !== undefined && input.intervalSec !== null) {
+      if (!Number.isInteger(input.intervalSec) || input.intervalSec < 60 || input.intervalSec > 86_400) {
+        throw new Invalid("intervalSec must be between 60 and 86400 seconds.");
+      }
+    }
+    await this.#assertReadOnlyConnectorTool(space.paired_agent_id, connectorId, toolName);
+
+    const now = this.#store.clock.now();
+    const id = newId("sfd", now);
+    const config: SpaceFeedConfig = {
+      connectorId,
+      tool: toolName,
+      ...(input.config.args ? { args: input.config.args } : {}),
+      ...(input.config.transformPath?.trim() ? { transformPath: input.config.transformPath.trim() } : {}),
+      ...(input.config.agentId ? { agentId: input.config.agentId } : {}),
+    };
+    this.#db.run(
+      `INSERT INTO space_feeds (
+        id, space_id, target_path, source_kind, config_json, interval_sec, status,
+        last_synced_at, last_hash, last_error, created_at, updated_at
+      ) VALUES (?, ?, ?, 'connector_tool', ?, ?, ?, NULL, NULL, NULL, ?, ?)`,
+      id,
+      spaceId,
+      input.targetPath,
+      JSON.stringify(config),
+      input.intervalSec ?? null,
+      space.status === "archived" ? "paused" : "idle",
+      now,
+      now,
+    );
+    this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId });
+    return this.#getFeed(spaceId, id);
+  }
+
+  remove(spaceId: string, feedId: string): void {
+    const changes = this.#db.run("DELETE FROM space_feeds WHERE id = ? AND space_id = ?", feedId, spaceId).changes;
+    if (changes === 0) throw notFound("Feed not found.");
+    this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId });
+  }
+
+  async refresh(spaceId: string, feedId: string): Promise<SpaceFeed> {
+    const space = this.#spaces.liveRow(spaceId);
+    if (!space) throw notFound("Space not found.");
+    if (space.status === "archived") {
+      throw new HttpError(409, "space_archived", "Cannot refresh feeds on an archived Space.");
+    }
+    const row = this.#db.get<SpaceFeedRow>("SELECT * FROM space_feeds WHERE id = ? AND space_id = ?", feedId, spaceId);
+    if (!row) throw notFound("Feed not found.");
+    return this.#syncRow(row);
+  }
+
+  async tickDue(): Promise<void> {
+    const now = this.#store.clock.now();
+    const rows = this.#db.all<SpaceFeedRow>(
+      `SELECT f.* FROM space_feeds f
+       JOIN spaces s ON s.id = f.space_id
+       WHERE s.trashed_at IS NULL AND s.status = 'active'
+         AND f.source_kind = 'connector_tool'
+         AND f.interval_sec IS NOT NULL
+         AND f.status != 'paused'
+         AND (f.last_synced_at IS NULL OR f.last_synced_at + f.interval_sec * 1000 <= ?)`,
+      now,
+    );
+    for (const row of rows) {
+      if (this.#running.has(row.id)) continue;
+      await this.#syncRow(row).catch(() => {});
+    }
+  }
+
+  #getFeed(spaceId: string, feedId: string): SpaceFeed {
+    const row = this.#db.get<SpaceFeedRow>("SELECT * FROM space_feeds WHERE id = ? AND space_id = ?", feedId, spaceId);
+    if (!row) throw notFound("Feed not found.");
+    return this.#spaces.toFeed(row);
+  }
+
+  async #assertReadOnlyConnectorTool(
+    agentId: string | null,
+    connectorId: string,
+    toolName: string,
+  ): Promise<{
+    connector: Awaited<ReturnType<McpService["list"]>>[number];
+    definition: Awaited<ReturnType<McpService["tools"]>>["tools"][number];
+  }> {
+    if (!this.#mcp) throw new HttpError(503, "unavailable", "MCP connectors are unavailable.");
+    if (agentId && !this.#store.agentCanUseConnector(agentId, connectorId)) {
+      throw badRequest("forbidden", "This Space's agent does not have access to that connector.");
+    }
+    const connectors = await this.#mcp.list();
+    const connector = connectors.find((c) => c.id === connectorId);
+    if (!connector) throw notFound("Connector not found.");
+    const { tools } = await this.#mcp.tools(connectorId, false);
+    const definition = tools.find((t) => t.name === toolName);
+    if (!definition) throw notFound(`Tool "${toolName}" was not found on connector "${connector.name}".`);
+    const isReadOnly = definition.annotations.readOnlyHint === true || definition.effectiveClass === "read_external";
+    if (!isReadOnly) {
+      throw badRequest(
+        "bad_request",
+        `Connector tool "${toolName}" is not read-only and cannot be used as a Space feed.`,
+      );
+    }
+    return { connector, definition };
+  }
+
+  async #syncRow(row: SpaceFeedRow): Promise<SpaceFeed> {
+    if (this.#running.has(row.id)) return this.#getFeed(row.space_id, row.id);
+    this.#running.add(row.id);
+    const now = this.#store.clock.now();
+    this.#db.run("UPDATE space_feeds SET status = 'syncing', updated_at = ? WHERE id = ?", now, row.id);
+    try {
+      const space = this.#spaces.liveRow(row.space_id);
+      if (!space || space.status === "archived") {
+        this.#db.run("UPDATE space_feeds SET status = 'paused', updated_at = ? WHERE id = ?", now, row.id);
+        return this.#getFeed(row.space_id, row.id);
+      }
+      const config = JSON.parse(row.config_json) as SpaceFeedConfig;
+      const connectorId = config.connectorId ?? "";
+      const toolName = config.tool ?? "";
+      const agentId = config.agentId ?? space.paired_agent_id;
+      const { connector, definition } = await this.#assertReadOnlyConnectorTool(agentId, connectorId, toolName);
+      const res = await this.#mcp!.call(connector, toolName, config.args ?? {}, undefined, {
+        definition,
+        beforeDispatch: () => {},
+      });
+      if ("confirmation" in res) {
+        throw new Error("Connector tool requested interactive confirmation.");
+      }
+      if (res.isError) {
+        throw new Error(res.text || "Connector tool returned an error.");
+      }
+      let payload: unknown = res.structured;
+      if (payload === null || payload === undefined) {
+        try {
+          payload = JSON.parse(res.text);
+        } catch {
+          payload = res.text;
+        }
+      }
+      const extracted = extractByPath(payload, config.transformPath);
+      const nextValue = extracted === undefined ? null : extracted;
+      const digest = await hashPayload(nextValue);
+      const syncedAt = this.#store.clock.now();
+
+      if (digest !== row.last_hash) {
+        const latest = this.#spaces.liveRow(row.space_id);
+        if (latest && latest.status === "active") {
+          this.#spaces.update(row.space_id, {
+            baseRevision: latest.revision,
+            dataOps: [{ op: "set", path: row.target_path, value: nextValue }],
+            summary: `Feed synced ${row.target_path}`,
+            context: {
+              actorKind: "feed",
+              actorId: row.id,
+              hadOutsideContent: true,
+            },
+          });
+        }
+      }
+
+      this.#db.run(
+        "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_hash = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+        syncedAt,
+        digest,
+        syncedAt,
+        row.id,
+      );
+      this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+      return this.#getFeed(row.space_id, row.id);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Feed sync failed.";
+      const failedAt = this.#store.clock.now();
+      this.#log.warn("spaces.feed_failed", { feedId: row.id, spaceId: row.space_id });
+      this.#db.run(
+        "UPDATE space_feeds SET status = 'error', last_error = ?, updated_at = ? WHERE id = ?",
+        msg.slice(0, 500),
+        failedAt,
+        row.id,
+      );
+      this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+      return this.#getFeed(row.space_id, row.id);
+    } finally {
+      this.#running.delete(row.id);
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import type { Agent, Session } from "@rei/protocol";
+import type { Agent, Session, SpaceSummary } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
@@ -17,7 +17,7 @@ import { describeError } from "../api/client.ts";
 import { approvalGroups } from "../lib/approvals.ts";
 import { APP_VERSION } from "../lib/brand.ts";
 import { effectiveStatus } from "../lib/policy.ts";
-import { SETTINGS_PATH } from "../lib/route.ts";
+import { SETTINGS_PATH, spaceHref } from "../lib/route.ts";
 import { dateGroup } from "../lib/time.ts";
 import { useNow } from "../lib/useNow.ts";
 import type { GlobalState } from "../state/global.ts";
@@ -39,7 +39,9 @@ interface Props {
   settingsOpen?: boolean;
   libraryOpen?: boolean;
   knowledgeOpen?: boolean;
+  spacesOpen?: boolean;
   backgroundOpen?: boolean;
+  spaces?: SpaceSummary[];
   creating: boolean;
   /** Starts a chat with the listed agent (the active one). */
   onNewChat: () => void;
@@ -74,7 +76,9 @@ export function Sidebar({
   settingsOpen = false,
   libraryOpen = false,
   knowledgeOpen = false,
+  spacesOpen = false,
   backgroundOpen = false,
+  spaces = [],
   creating,
   onNewChat,
   showTriggers = false,
@@ -258,6 +262,7 @@ export function Sidebar({
         hidden={hidden}
         libraryOpen={libraryOpen}
         knowledgeOpen={knowledgeOpen}
+        spacesOpen={spacesOpen}
         backgroundOpen={backgroundOpen}
         settingsOpen={settingsOpen}
         agents={global.agents}
@@ -337,6 +342,14 @@ export function Sidebar({
       >
         <Icon name="knowledge" size={18} />
         Knowledge
+      </a>
+      <a
+        className={cn("sidebar-spaces", ROW_CLASS, "mx-2.5 mb-1 w-auto whitespace-nowrap")}
+        href="/spaces"
+        aria-current={spacesOpen ? "page" : undefined}
+      >
+        <Icon name="spaces" size={18} />
+        Spaces
       </a>
       <a
         className={cn(ROW_CLASS, "mx-2.5 mb-1 w-auto whitespace-nowrap")}
@@ -422,7 +435,7 @@ export function Sidebar({
               const s = homeOf(a);
               // "page" when its home chat is open; "true" when it is the agent whose chats are listed below.
               const current =
-                knowledgeOpen || backgroundOpen
+                knowledgeOpen || spacesOpen || backgroundOpen
                   ? undefined
                   : selectedId === a.homeSessionId
                     ? "page"
@@ -449,6 +462,31 @@ export function Sidebar({
               );
             })}
           </ul>
+        )}
+
+        {spaces.some((s) => s.pinned && s.status === "active") && (
+          <section className="pinned-spaces mb-2 border-b border-sidebar-border pb-2" aria-label="Pinned Spaces">
+            <h2 className={cn(SECTION_LABEL, "pb-0.5 pt-2")}>Pinned Spaces</h2>
+            <ul className="flex flex-col gap-0.5">
+              {spaces
+                .filter((s) => s.pinned && s.status === "active")
+                .map((s) => (
+                  <li key={s.id}>
+                    <a href={spaceHref(s.id)} className={ROW_CLASS}>
+                      <Icon name="spaces" size={16} className="shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{s.title}</span>
+                      {s.hasUnreadChanges && (
+                        <span
+                          className="inline-block size-2 shrink-0 rounded-full bg-primary"
+                          role="img"
+                          aria-label="Unread changes"
+                        />
+                      )}
+                    </a>
+                  </li>
+                ))}
+            </ul>
+          </section>
         )}
 
         <div className="chats-head flex items-center justify-between pr-1">
@@ -607,6 +645,7 @@ function SidebarRail({
   hidden,
   libraryOpen,
   knowledgeOpen,
+  spacesOpen,
   backgroundOpen,
   settingsOpen,
   agents,
@@ -616,6 +655,7 @@ function SidebarRail({
   hidden: boolean;
   libraryOpen: boolean;
   knowledgeOpen: boolean;
+  spacesOpen: boolean;
   backgroundOpen: boolean;
   settingsOpen: boolean;
   agents: Agent[];
@@ -648,6 +688,7 @@ function SidebarRail({
         <div className="mt-3 flex flex-col items-center gap-1">
           <RailLink href="/library" label="Library" icon="library" current={libraryOpen} />
           <RailLink href="/knowledge" label="Knowledge" icon="knowledge" current={knowledgeOpen} />
+          <RailLink href="/spaces" label="Spaces" icon="spaces" current={spacesOpen} />
           <RailLink href="/background" label="Background Activity" icon="activity" current={backgroundOpen} />
           {agents.map((a) => (
             <Tip key={a.id} side="right" label={a.name}>

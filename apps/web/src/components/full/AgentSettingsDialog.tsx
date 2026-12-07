@@ -8,6 +8,7 @@ import type {
   ModelsResponse,
   ReadWriteAccess,
   ScopeAccess,
+  SpaceSummary,
   UpdateAgentRequest,
 } from "@rei/protocol";
 import {
@@ -88,6 +89,11 @@ const KNOWLEDGE_HELP: Record<ReadWriteAccess, string> = {
   off: "Hides Knowledge tools, prompt index, and @page mentions.",
   read: "Allows browsing, searching, and reading Knowledge pages without editing them.",
   read_write: "Allows reading, creating, editing, moving, and archiving Knowledge pages.",
+};
+const SPACES_HELP: Record<ReadWriteAccess, string> = {
+  off: "Hides Space tools, prompt index, and @Space mentions.",
+  read: "Allows listing, reading, and searching accessible Spaces without creating or editing them.",
+  read_write: "Allows reading and updating accessible Spaces (only unscoped agents can create or trash Spaces).",
 };
 const MEMORY_HELP: Record<ReadWriteAccess, string> = {
   off: "Omits user profile & agent notes from context and disables memory tools and background review.",
@@ -234,6 +240,11 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   );
   const [knowledgeTreeNodes, setKnowledgeTreeNodes] = useState<KnowledgeTreeNode[] | null>(null);
   const [knowledgeTreeError, setKnowledgeTreeError] = useState("");
+  const spacesId = useId();
+  const spacesScopeId = useId();
+  const [allowedSpaceIds, setAllowedSpaceIds] = useState<string[] | null>(agent.allowedSpaceIds ?? null);
+  const [availableSpaces, setAvailableSpaces] = useState<SpaceSummary[] | null>(null);
+  const [spacesError, setSpacesError] = useState("");
   const nameId = useId();
   const modelId = useId();
   const effortId = useId();
@@ -338,6 +349,25 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
     };
   }, [api, mode, capabilities.knowledge, allowedKnowledgePageIds, knowledgeTreeNodes]);
 
+  useEffect(() => {
+    if (mode !== "agent" || capabilities.spaces === "off" || allowedSpaceIds === null) return;
+    if (availableSpaces !== null || !api.listSpaces) return;
+    let cancelled = false;
+    api.listSpaces({ status: "all" }).then(
+      (res) => {
+        if (cancelled) return;
+        setAvailableSpaces(res.spaces);
+        setSpacesError("");
+      },
+      (e) => {
+        if (!cancelled) setSpacesError(describeError(e));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, mode, capabilities.spaces, allowedSpaceIds, availableSpaces]);
+
   const knowledgeTree = useMemo(() => indexKnowledgeTree(knowledgeTreeNodes ?? []), [knowledgeTreeNodes]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Reset scroll position when switching sections.
@@ -361,6 +391,11 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
       JSON.stringify(agent.allowedKnowledgePageIds?.toSorted() ?? null)
   )
     patch.allowedKnowledgePageIds = allowedKnowledgePageIds;
+  if (
+    mode === "agent" &&
+    JSON.stringify(allowedSpaceIds?.toSorted() ?? null) !== JSON.stringify(agent.allowedSpaceIds?.toSorted() ?? null)
+  )
+    patch.allowedSpaceIds = allowedSpaceIds;
   if (mode === "agent" && networkMode !== agent.networkMode) patch.networkMode = networkMode;
   if (mode === "agent") {
     const capPatch: AgentCapabilitiesPatch = {};
@@ -370,6 +405,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
     if (capabilities.library !== initialCapabilities.library) capPatch.library = capabilities.library;
     if (capabilities.images !== initialCapabilities.images) capPatch.images = capabilities.images;
     if (capabilities.knowledge !== initialCapabilities.knowledge) capPatch.knowledge = capabilities.knowledge;
+    if (capabilities.spaces !== initialCapabilities.spaces) capPatch.spaces = capabilities.spaces;
     if (capabilities.memory !== initialCapabilities.memory) capPatch.memory = capabilities.memory;
     if (capabilities.chatHistory !== initialCapabilities.chatHistory) capPatch.chatHistory = capabilities.chatHistory;
     if (capabilities.triggers !== initialCapabilities.triggers) capPatch.triggers = capabilities.triggers;
@@ -729,6 +765,81 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                     emptySelectionNote="No allowed folders selected — this agent cannot access any Knowledge pages."
                     onChange={setAllowedKnowledgePageIds}
                   />
+                </div>
+              )}
+            </SettingSelectRow>
+          )}
+          <SettingSelectRow
+            id={spacesId}
+            label="Spaces"
+            help={SPACES_HELP[capabilities.spaces]}
+            value={capabilities.spaces}
+            disabled={busy}
+            options={READ_WRITE_ACCESS}
+            optionLabel={(v) => READ_WRITE_LABEL[v]}
+            onChange={(spaces) => setCapabilities((c) => ({ ...c, spaces }))}
+          />
+          {capabilities.spaces !== "off" && (
+            <SettingSelectRow
+              id={spacesScopeId}
+              label="Spaces scope"
+              help={
+                allowedSpaceIds === null
+                  ? "Allows all Spaces, including Spaces created in the future."
+                  : "Restricts Space tools, prompt index, and @Space mentions to checked Spaces."
+              }
+              value={allowedSpaceIds === null ? "all" : "selected"}
+              disabled={busy}
+              options={["all", "selected"] as const}
+              optionLabel={(v) => (v === "all" ? "All Spaces" : "Selected Spaces")}
+              className="sm:pl-4"
+              onChange={(v) => setAllowedSpaceIds(v === "all" ? null : [])}
+            >
+              {allowedSpaceIds !== null && (
+                <div className="pt-1 pb-5">
+                  {spacesError ? (
+                    <p className="m-0 text-xs text-destructive">{spacesError}</p>
+                  ) : availableSpaces === null ? (
+                    <p className="m-0 text-xs text-muted-foreground">Loading Spaces…</p>
+                  ) : availableSpaces.length === 0 ? (
+                    <p className="m-0 text-xs text-muted-foreground">No Spaces exist yet.</p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {allowedSpaceIds.length === 0 && (
+                        <p className="m-0 text-xs text-muted-foreground">
+                          No allowed Spaces selected — this agent cannot access any Spaces.
+                        </p>
+                      )}
+                      <ul className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto rounded-xl border p-2">
+                        {availableSpaces.map((sp) => {
+                          const checked = allowedSpaceIds.includes(sp.id);
+                          const itemId = `${spacesScopeId}-${sp.id}`;
+                          return (
+                            <li key={sp.id}>
+                              <label
+                                htmlFor={itemId}
+                                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-muted/50"
+                              >
+                                <Checkbox
+                                  id={itemId}
+                                  checked={checked}
+                                  disabled={busy}
+                                  onCheckedChange={(on) =>
+                                    setAllowedSpaceIds((prev) => {
+                                      const base = prev ?? [];
+                                      if (on === true) return base.includes(sp.id) ? base : [...base, sp.id];
+                                      return base.filter((x) => x !== sp.id);
+                                    })
+                                  }
+                                />
+                                <span className="min-w-0 flex-1 truncate">{sp.title}</span>
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
             </SettingSelectRow>

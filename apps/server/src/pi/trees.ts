@@ -48,6 +48,8 @@ import { createPluginsExtension } from "../plugins/tools.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { SkillStore } from "../skills/store.ts";
 import { createSkillsExtension } from "../skills/tools.ts";
+import type { SpaceService } from "../spaces/service.ts";
+import { createSpaceExtension, createSpaceWriteExtension } from "../spaces/tools.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
 import { runWaitTime } from "../store/run-waits.ts";
@@ -146,6 +148,8 @@ export interface TreeManagerDeps {
   memory?: MemoryService;
   /** Knowledge: its tools and prompt pointer are installed in every tree. */
   knowledge?: KnowledgeService;
+  /** Spaces: persistent cross-session A2UI workspaces. */
+  spaces?: SpaceService;
   /** The web tools (always installed): what they need besides the tree's own store and catalog. */
   web: Omit<WebToolsDeps, "treeId" | "store" | "approvals" | "catalog" | "log">;
   /** Triggers and skills: their extensions are installed in every tree. */
@@ -654,6 +658,10 @@ export class TreeManager {
       install(createKnowledgeExtension({ treeId, store: d.store, knowledge: d.knowledge, catalog: d.catalog }));
       install(createKnowledgeWriteExtension({ treeId, store: d.store, knowledge: d.knowledge, catalog: d.catalog }));
     }
+    if (d.spaces) {
+      install(createSpaceExtension({ treeId, store: d.store, spaces: d.spaces, catalog: d.catalog }));
+      install(createSpaceWriteExtension({ treeId, store: d.store, spaces: d.spaces, catalog: d.catalog }));
+    }
     install(createSurfaceExtension({ treeId, store: d.store, catalog: d.catalog, now: () => d.clock.now() }));
     if (d.plugins) install(createPluginsExtension({ treeId, store: d.store, plugins: d.plugins, catalog: d.catalog }));
     if (d.skills) install(createSkillsExtension({ treeId, store: d.store, skills: d.skills, catalog: d.catalog }));
@@ -682,6 +690,7 @@ export class TreeManager {
         store: d.store,
         memory: Boolean(d.memory),
         knowledge: Boolean(d.knowledge),
+        spaces: Boolean(d.spaces),
       }),
     );
     // Code mode, when its setting is on: the tool and its prompt section. Here so the policy declaration is in the

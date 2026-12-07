@@ -17,6 +17,7 @@ export type Inline =
   | { t: "strong" | "em" | "del"; children: Inline[] }
   | { t: "link"; href: string; children: Inline[] }
   | { t: "page"; pageId: string; anchor?: string; children: Inline[] }
+  | { t: "space"; spaceId: string; children: Inline[] }
   | { t: "file"; fileId: string; versionId: string | null; children: Inline[] }
   | { t: "image"; fileId: string; versionId: string | null; alt: string }
   /** An image from the web (`![alt](https://…)`); only http(s) sources become one. */
@@ -191,6 +192,7 @@ const CALLOUT = /^\[!(note|tip|important|warning|caution)\]([+-]?)[ \t]*(.*)$/i;
 const TASK_ITEM = /^\[([ xX])\]\s*(.*)$/;
 const FILE_REF = /^file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?$/;
 const PAGE_REF = /^page:([A-Za-z0-9_-]+)(?:#(.*))?$/;
+const SPACE_REF = /^space:([A-Za-z0-9_-]+)$/;
 
 function startsBlock(lines: string[], i: number): boolean {
   const line = lines[i] ?? "";
@@ -590,6 +592,7 @@ export function parseInline(src: string): Inline[] {
       if (m) {
         const href = safeHref(m[2]!);
         const page = PAGE_REF.exec(m[2]!.trim());
+        const space = SPACE_REF.exec(m[2]!.trim());
         const file = FILE_REF.exec(m[2]!.trim());
         flush();
         if (page) {
@@ -600,7 +603,13 @@ export function parseInline(src: string): Inline[] {
             ...(anchor ? { anchor } : {}),
             children: withoutNotes(() => parseInline(m[1]!)),
           });
-        } else if (file)
+        } else if (space)
+          out.push({
+            t: "space",
+            spaceId: space[1]!,
+            children: withoutNotes(() => parseInline(m[1]!)),
+          });
+        else if (file)
           out.push({
             t: "file",
             fileId: file[1]!,

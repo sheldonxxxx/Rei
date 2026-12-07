@@ -8,6 +8,7 @@ import {
   BROWSER_SKILL_NAME,
   KNOWLEDGE_SKILL_ID,
   KNOWLEDGE_SKILL_NAME,
+  SPACES_SKILL_ID,
 } from "../src/skills/builtins.ts";
 import { unifiedDiff } from "../src/skills/diff.ts";
 import { buildSkillMd, parseSkillMd, readFrontmatter, toBase64, validateFiles } from "../src/skills/parse.ts";
@@ -92,6 +93,7 @@ describe("built-in browser skill", () => {
     const off = await start();
     expect((await off.client.get("/api/skills")).body.skills.map((k: { id: string }) => k.id)).toEqual([
       KNOWLEDGE_SKILL_ID,
+      SPACES_SKILL_ID,
     ]);
     expect((await off.client.get(`/api/skills/${BROWSER_SKILL_ID}`)).status).toBe(404);
   });
@@ -540,7 +542,7 @@ describe("use_skill, read_skill_file and save_skill in a chat", () => {
     await say(s, id, tool("use_skill", { name: "nope" }));
     await settled(s, id, 2);
     expect(toolResults(s, id).at(-1)).toMatchObject({ isError: true });
-    expect(toolResults(s, id).at(-1)!.text).toContain("Available skills: rei-knowledge, weekly-report.");
+    expect(toolResults(s, id).at(-1)!.text).toContain("Available skills: rei-knowledge, rei-spaces, weekly-report.");
   });
 
   it("use_skill copies the files into the sandbox, replacing an older copy", async () => {

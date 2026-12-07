@@ -26,6 +26,7 @@ export const GLOBAL_EPHEMERAL_TYPES = [
   "skills.changed",
   "plugins.changed",
   "knowledge.changed",
+  "spaces.changed",
   "background.changed",
 ] as const;
 // An event type missing from both lists is never delivered: this fails to compile until a new one is listed.
@@ -59,8 +60,19 @@ export interface PageRev {
   /** Rises on every knowledge.changed (and fresh snapshot); `knowledgePage` names the page that changed last. */
   knowledge: number;
   knowledgePage: string | null;
+  /** Rises on every spaces.changed (and fresh snapshot); `spaceId` names the Space that changed last. */
+  spaces: number;
+  spaceId: string | null;
 }
-const initialPageRev: PageRev = { background: 0, triggers: 0, skills: 0, knowledge: 0, knowledgePage: null };
+const initialPageRev: PageRev = {
+  background: 0,
+  triggers: 0,
+  skills: 0,
+  knowledge: 0,
+  knowledgePage: null,
+  spaces: 0,
+  spaceId: null,
+};
 
 export function useGlobalStream(api: Api, onUnauthorized: () => void) {
   const [state, dispatch] = useReducer(globalReducer, initialGlobalState);
@@ -88,6 +100,11 @@ export function useGlobalStream(api: Api, onUnauthorized: () => void) {
         if (type === "knowledge.changed") {
           const pageId = (data as { pageId?: string }).pageId ?? null;
           setPageRev((r) => ({ ...r, knowledge: r.knowledge + 1, knowledgePage: pageId }));
+          return;
+        }
+        if (type === "spaces.changed") {
+          const spaceId = (data as { spaceId?: string }).spaceId ?? null;
+          setPageRev((r) => ({ ...r, spaces: r.spaces + 1, spaceId }));
           return;
         }
         if (type === "background.changed") {

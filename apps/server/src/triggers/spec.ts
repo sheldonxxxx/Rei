@@ -27,6 +27,7 @@ export interface TriggerFields {
   overlap: "skip" | "queue";
   profile: ProfileName;
   allow: TriggerAllow[];
+  spaceId?: string | null;
 }
 
 /** What the rules need to know about event sources (an event trigger needs a source that exists). */
@@ -45,6 +46,8 @@ export interface SpecContext {
   sources?: EventSourceLookup | undefined;
   /** The agent's own default level: a new trigger's runs get it when the draft names none. */
   agentProfile: ProfileName;
+  /** Checks whether the target agent can write to a live Space. */
+  checkSpace?: (spaceId: string) => void;
 }
 
 /** The zone a schedule gets when it names none: the process's. */
@@ -69,6 +72,14 @@ export function specContext(
     skills: input.skills,
     sources: input.sources,
     agentProfile: store.getAgent(input.agentId)?.defaultProfile ?? "standard",
+    checkSpace: (spaceId: string) => {
+      const caps = store.agentCapabilities(input.agentId);
+      const allowed = store.agentAllowedSpaceIds(input.agentId);
+      const row = store.db.get<{ id: string }>("SELECT id FROM spaces WHERE id = ? AND trashed_at IS NULL", spaceId);
+      if (!row || caps.spaces !== "read_write" || (allowed !== null && !allowed.includes(spaceId))) {
+        throw new Invalid(`Space ${spaceId} is not accessible for this agent.`);
+      }
+    },
   };
 }
 
@@ -229,6 +240,15 @@ function scheduleOnly(start: TriggerStart, o: Record<string, unknown>): void {
 
 const field = (o: Record<string, unknown>, key: string): unknown => (o[key] === null ? undefined : o[key]);
 
+function checkSpaceId(value: unknown, ctx: SpecContext): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") throw new Invalid("spaceId must be a Space ID string or null.");
+  const id = value.trim();
+  if (!id) return null;
+  ctx.checkSpace?.(id);
+  return id;
+}
+
 /** A new trigger from a draft (the create_trigger arguments): checked, with the defaults filled in. */
 export function buildNew(input: unknown, ctx: SpecContext): TriggerFields {
   if (typeof input !== "object" || input === null) throw new Invalid("The trigger must be an object.");
@@ -236,6 +256,7 @@ export function buildNew(input: unknown, ctx: SpecContext): TriggerFields {
   const start = checkStart(o.start, ctx);
   scheduleOnly(start, o);
   const action = checkAction(o.action, ctx);
+  const spaceId = checkSpaceId(o.spaceId, ctx);
   const gap = start.kind === "schedule" ? minGapMs(start.schedule, ctx.now) : null;
   const cap =
     gap === null
@@ -255,6 +276,7 @@ export function buildNew(input: unknown, ctx: SpecContext): TriggerFields {
     overlap: field(o, "overlap") === undefined ? "skip" : checkOverlap(o.overlap),
     profile: field(o, "profile") === undefined ? ctx.agentProfile : checkProfile(o.profile),
     allow: field(o, "allow") === undefined ? [] : checkAllow(o.allow, ctx.catalog),
+    spaceId,
   };
 }
 
@@ -279,6 +301,7 @@ export function applyPatch(
   if (field(patch, "catchUp") !== undefined) next.catchUp = checkCatchUp(patch.catchUp);
   if (field(patch, "overlap") !== undefined) next.overlap = checkOverlap(patch.overlap);
   if (field(patch, "profile") !== undefined) next.profile = checkProfile(patch.profile);
+  if (Object.hasOwn(patch, "spaceId")) next.spaceId = checkSpaceId(patch.spaceId, ctx);
   if (field(patch, "allow") !== undefined) {
     if (opts.allowOnlyRemove) {
       // From the page: what is kept must already be on the list (so no look-up in the tool catalog, which is only filled

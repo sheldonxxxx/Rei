@@ -885,4 +885,21 @@ describe("imported messages", () => {
     expect(screen.queryByRole("figure")).toBeNull();
     expect(screen.getByRole("button", { name: "Preview kept.png" })).toBeTruthy();
   });
+
+  it("renders clickable @Space mention pills linking to /spaces/:id", () => {
+    render(
+      <ul>
+        <MessageItem
+          message={message({
+            id: "u_spc",
+            role: "user",
+            status: "complete",
+            text: "Check @Kyoto Trip please",
+            mentions: [{ kind: "space", id: "spc 1", label: "Kyoto Trip", start: 6, end: 17 }],
+          })}
+        />
+      </ul>,
+    );
+    expect(screen.getByRole("link", { name: "@Kyoto Trip" }).getAttribute("href")).toBe("/spaces/spc%201");
+  });
 });

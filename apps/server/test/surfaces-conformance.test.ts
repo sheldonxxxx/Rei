@@ -4,7 +4,8 @@ import { compile } from "@earendil-works/pi-schema";
 import type { A2uiComponent, A2uiMessage } from "@rei/protocol";
 import { A2UI_BASE, a2uiSchemas, reiCatalog1 } from "@rei/protocol/surface-schemas";
 import { describe, expect, it } from "vitest";
-import { DEMO_FORM, DEMO_TRIP, liveSurface } from "../src/pi/faux-surfaces.ts";
+import { DEMO_FORM, DEMO_SPACE, DEMO_TRIP, liveSurface } from "../src/pi/faux-surfaces.ts";
+import { surfaceFallback } from "../src/surfaces/fallback.ts";
 import { checkMessages, checkSurface, messageValidator } from "../src/surfaces/validate.ts";
 
 type Json = Record<string, unknown>;
@@ -51,6 +52,43 @@ describe("A2UI v1.0 conformance", () => {
       expect(checkMessages([msg]), s.title).toEqual([]);
       expect(checkSurface(s.components as A2uiComponent[], data), s.title).toEqual([]);
     }
+    const spaceMsg = create(DEMO_SPACE.components, DEMO_SPACE.dataModel as Json);
+    expect(messageValidator().check(spaceMsg as unknown), "DEMO_SPACE").toBe(true);
+    expect(checkMessages([spaceMsg]), "DEMO_SPACE").toEqual([]);
+    expect(checkSurface(DEMO_SPACE.components as A2uiComponent[], DEMO_SPACE.dataModel as Json), "DEMO_SPACE").toEqual(
+      [],
+    );
+  });
+
+  it("validates Space catalog extensions (Markdown, Metric, Board, PageEmbed) and generates fallbacks", () => {
+    const components: A2uiComponent[] = [
+      { id: "root", component: "Column", children: ["md", "kpi", "board", "embed"] },
+      { id: "md", component: "Markdown", text: "## Notes\nSee [Plan](page:pg_1)." },
+      { id: "kpi", component: "Metric", label: "Budget", value: "$1,200", delta: "-5%", tone: "positive" },
+      {
+        id: "board",
+        component: "Board",
+        title: "Tasks",
+        columns: { "@path": "/columns" },
+        items: { "@path": "/tasks" },
+      },
+      { id: "embed", component: "PageEmbed", pageId: "pg_1", section: "itinerary", maxLines: 12 },
+    ];
+    const data: Json = {
+      columns: [
+        { id: "todo", title: "To Do" },
+        { id: "done", title: "Done" },
+      ],
+      tasks: [{ id: "t1", columnId: "todo", title: "Book train", subtitle: "JR Pass" }],
+    };
+    const msg = create(components, data);
+    expect(messageValidator().check(msg as unknown)).toBe(true);
+    expect(checkMessages([msg])).toEqual([]);
+    expect(checkSurface(components, data)).toEqual([]);
+    const fb = surfaceFallback("Trip", components, data);
+    expect(fb).toContain("Budget: $1,200 (-5%)");
+    expect(fb).toContain("[To Do] Book train — JR Pass");
+    expect(fb).toContain("[Knowledge page: pg_1#itinerary]");
   });
 
   // Rei leaves out Video, AudioPlayer and Modal (docs/surfaces.md); every basic component it keeps is copied verbatim.

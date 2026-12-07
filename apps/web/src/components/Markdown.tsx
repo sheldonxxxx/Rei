@@ -26,6 +26,8 @@ export interface MarkdownRefs {
   openFile?: (fileId: string, versionId: string | null) => void;
   /** Opens a Knowledge page (quick view); without it, page links go to Knowledge. */
   openPage?: (pageId: string, anchor: string | null) => void;
+  /** Opens a Space; without it, space links navigate to /spaces/:id. */
+  openSpace?: (spaceId: string) => void;
 }
 
 /** The element id of a section's heading on a Knowledge page; the address's fragment is the bare slug. */
@@ -434,6 +436,29 @@ function renderer(
             </a>
           );
         }
+        case "space": {
+          const label = node.children.length > 0 ? inlines(node.children, false) : "Space";
+          return (
+            <a
+              key={i}
+              className="md-ref"
+              href={`/spaces/${encodeURIComponent(node.spaceId)}`}
+              onClick={
+                refs.openSpace
+                  ? (e) => {
+                      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+                        return;
+                      e.preventDefault();
+                      refs.openSpace!(node.spaceId);
+                    }
+                  : undefined
+              }
+            >
+              <Icon name="spaces" size={14} />
+              {label}
+            </a>
+          );
+        }
         case "file":
           return fileLink(i, node.fileId, node.versionId, inlines(node.children, false));
         case "image": {
@@ -516,7 +541,7 @@ function renderer(
                       <span>{title && title !== href ? title : label}</span>
                       <span className="md-citation-url">{href}</span>
                     </a>
-                  ) : node.t === "page" ? (
+                  ) : node.t === "page" || node.t === "space" ? (
                     inlines([node], false)
                   ) : node.t === "file" || node.t === "image" ? (
                     fileLink(0, node.fileId, node.versionId, label)
@@ -536,7 +561,7 @@ function renderer(
   return { block, blocks };
 }
 
-type NoteLink = Extract<Inline, { t: "link" | "file" | "page" | "image" | "webimage" }>;
+type NoteLink = Extract<Inline, { t: "link" | "file" | "page" | "space" | "image" | "webimage" }>;
 type CitationSource = { id: string; label: string; node: NoteLink };
 
 function describeSource(node: NoteLink, refs: MarkdownRefs): CitationSource | null {
@@ -555,6 +580,12 @@ function describeSource(node: NoteLink, refs: MarkdownRefs): CitationSource | nu
         label: refs.pageTitle?.(node.pageId) || title || "Knowledge page",
         node,
       };
+    case "space":
+      return {
+        id: `space:${node.spaceId}`,
+        label: title || "Space",
+        node,
+      };
     case "file":
     case "image":
       return {
@@ -567,7 +598,14 @@ function describeSource(node: NoteLink, refs: MarkdownRefs): CitationSource | nu
 
 function noteLinks(nodes: Inline[]): NoteLink[] {
   return nodes.flatMap((node) => {
-    if (node.t === "link" || node.t === "file" || node.t === "page" || node.t === "image" || node.t === "webimage")
+    if (
+      node.t === "link" ||
+      node.t === "file" ||
+      node.t === "page" ||
+      node.t === "space" ||
+      node.t === "image" ||
+      node.t === "webimage"
+    )
       return [node];
     return "children" in node ? noteLinks(node.children) : [];
   });

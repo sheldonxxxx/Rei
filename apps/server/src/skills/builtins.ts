@@ -27,10 +27,27 @@ const body = [
 export const KNOWLEDGE_SKILL_NAME = "rei-knowledge";
 export const KNOWLEDGE_SKILL_ID = "builtin_knowledge";
 
+export const SPACES_SKILL_NAME = "rei-spaces";
+export const SPACES_SKILL_ID = "builtin_spaces";
+
+const spacesDescription =
+  "Create and maintain persistent A2UI Spaces: layout patterns, clean data models, direct zero-LLM user mutations (rei:mutate), agent actions, and surgical updates. Load before creating or restructuring a Space.";
+const spacesBody = [
+  "# Spaces",
+  "A Space is a persistent, interactive A2UI v1.0 workspace that stays alive across chats. Users edit quick items directly in the UI with zero LLM calls, and steer deeper research or layout changes through the Space's paired chat or from any session via @Space mentions.",
+  "## Layout Patterns",
+  "- Prefer calm, spacious layouts built for ~960px desktop content width and phone screens.\n- Group multi-section Spaces with top-level `Tabs` or `Steps` rather than cramming everything into a tall card wall.\n- Use `Column` and `Row` for structure, `Card` to group a logical unit, and `Table`, `Timeline`, `Map`, `Gallery`, `Links`, `Chart`, `Markdown`, `Metric`, `Board`, and `PageEmbed` for rich content.",
+  "## Data Model & Direct Mutations (`rei:mutate`)",
+  '- Put mutable state in `dataModel` and bind with `{"@path": "/..."}` or template lists (`{"componentId": "...", "path": "/items"}`).\n- Bound CheckBoxes auto-mutate in Space mode; wire quick-toggle and quick-add Buttons to `rei:mutate` so the UI updates with zero LLM calls (`op`: `set` | `toggle` | `append` | `remove`, plus optional `clearPath`).\n- Wire reasoning buttons to descriptive named actions so clicking them starts a run in the Space\'s paired chat.',
+  "## Editing & Linking",
+  "- Always read the Space first (`space_read`) to obtain `baseRevision`.\n- Prefer surgical `dataOps` over replacing `components`.\n- Link Spaces in chat/Knowledge with `[Title](space:<spaceId>)`.",
+].join("\n\n");
+
 /** Every built-in skill's id and name: both are reserved. */
 export const BUILTIN_SKILLS = [
   { id: BROWSER_SKILL_ID, name: BROWSER_SKILL_NAME },
   { id: KNOWLEDGE_SKILL_ID, name: KNOWLEDGE_SKILL_NAME },
+  { id: SPACES_SKILL_ID, name: SPACES_SKILL_NAME },
 ];
 export const isBuiltInId = (id: string | undefined): boolean => BUILTIN_SKILLS.some((s) => s.id === id);
 export const isBuiltInName = (name: string | undefined): boolean => BUILTIN_SKILLS.some((s) => s.name === name);
@@ -47,6 +64,17 @@ export function knowledgeSkill(): SkillResponse {
   const files: SkillFile[] = KNOWLEDGE_SKILL_FILES.map((f) => ({ path: f.path, encoding: "text", content: f.content }));
   const parsed = parseSkillMd(files.find((f) => f.path === "SKILL.md")!.content);
   return builtIn(KNOWLEDGE_SKILL_ID, KNOWLEDGE_SKILL_NAME, parsed.description, files);
+}
+
+/** Shipped with the app for building and updating persistent A2UI Spaces. */
+export function spacesSkill(): SkillResponse {
+  return builtIn(SPACES_SKILL_ID, SPACES_SKILL_NAME, spacesDescription, [
+    {
+      path: "SKILL.md",
+      encoding: "text",
+      content: buildSkillMd({ name: SPACES_SKILL_NAME, description: spacesDescription, body: spacesBody }),
+    },
+  ]);
 }
 
 function builtIn(id: string, name: string, description: string, files: SkillFile[]): SkillResponse {

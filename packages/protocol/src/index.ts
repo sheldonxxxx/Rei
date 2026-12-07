@@ -46,6 +46,7 @@ export * from "./read.ts";
 export { sectionsOf, slug as sectionSlug, TOP_SECTION } from "./read-sections.ts";
 export * from "./skills.ts";
 export * from "./slug.ts";
+export * from "./spaces.ts";
 export * from "./stream.ts";
 export * from "./surface-eval.ts";
 export * from "./surfaces.ts";

@@ -1,0 +1,126 @@
+import type { Agent, SpaceDetail, SpaceSummary } from "@rei/protocol";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Api } from "../api/client.ts";
+import { SPACES_TRASH_ROUTE, SpacesPage } from "./SpacesPage.tsx";
+
+const agent = (id = "a1", name = "Rei"): Agent => ({
+  id,
+  name,
+  avatar: "R",
+  model: null,
+  thinkingLevel: "off",
+  networkMode: "block",
+  defaultProfile: "standard",
+  homeSessionId: `home_${id}`,
+});
+
+const summary = (id: string, title: string, over: Partial<SpaceSummary> = {}): SpaceSummary => ({
+  id,
+  title,
+  description: "",
+  tags: [],
+  status: "active",
+  pinned: false,
+  pinScheduleJson: null,
+  viewKind: "a2ui",
+  revision: 1,
+  lastViewedRevision: 1,
+  hasUnreadChanges: false,
+  taint: [],
+  pairedAgentId: null,
+  pairedSessionId: null,
+  createdAt: 1000,
+  updatedAt: 2000,
+  trashedAt: null,
+  ...over,
+});
+
+const detail = (s: SpaceSummary): SpaceDetail => ({
+  space: s,
+  catalogId: "rei/catalog/1",
+  protocolVersion: "1.0",
+  components: [{ id: "root", component: "Column", children: [] }],
+  dataModel: {},
+  fallback: s.title,
+  revisions: [],
+  feeds: [],
+});
+
+beforeEach(() => {
+  window.history.replaceState(null, "", "/spaces");
+});
+
+describe("SpacesPage", () => {
+  it("lists pinned Spaces first, filters by search/status, creates a Space, and toggles pin", async () => {
+    const trip = summary("spc_1", "Kyoto Trip", { pinned: true, tags: ["travel"], hasUnreadChanges: true });
+    const sprint = summary("spc_2", "Q2 Sprint", { description: "Roadmap items" });
+    const listSpaces = vi.fn().mockResolvedValue({ spaces: [sprint, trip], trashedCount: 1 });
+    const spaceTags = vi.fn().mockResolvedValue({ tags: ["travel"] });
+    const createSpace = vi.fn().mockResolvedValue({ space: detail(summary("spc_3", "New Workspace")) });
+    const updateSpace = vi.fn().mockResolvedValue({ space: detail({ ...sprint, pinned: true }) });
+
+    render(
+      <SpacesPage
+        api={{ listSpaces, spaceTags, createSpace, updateSpace } as unknown as Api}
+        spaceId={null}
+        rev={0}
+        changedSpaceId={null}
+        agents={[agent()]}
+        defaultAgentId="a1"
+        onUnauthorized={() => {}}
+        onNavigateSession={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    const items = await screen.findAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.textContent).toContain("Kyoto Trip");
+    expect(screen.getByLabelText("Unread changes")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pin Q2 Sprint" }));
+    await waitFor(() => expect(updateSpace).toHaveBeenCalledWith("spc_2", { pinned: true }));
+
+    fireEvent.change(screen.getByLabelText("Filter status"), { target: { value: "archived" } });
+    fireEvent.change(screen.getByLabelText("Search Spaces"), { target: { value: "Kyoto" } });
+    await waitFor(() => expect(listSpaces).toHaveBeenCalledWith({ status: "archived", q: "Kyoto" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "New Space" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "New Workspace" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create Space" }));
+    await waitFor(() => expect(createSpace).toHaveBeenCalledWith({ title: "New Workspace" }));
+    expect(window.location.pathname).toBe("/spaces/spc_3");
+  });
+
+  it("renders Trash and supports Restore and Delete forever", async () => {
+    const old = summary("spc_old", "Old Plan", { trashedAt: 3000 });
+    const spaceTrash = vi.fn().mockResolvedValue({ spaces: [old] });
+    const restoreSpace = vi.fn().mockResolvedValue({ space: detail({ ...old, trashedAt: null }) });
+    const purgeSpace = vi.fn().mockResolvedValue({ ok: true });
+
+    render(
+      <SpacesPage
+        api={{ spaceTrash, restoreSpace, purgeSpace } as unknown as Api}
+        spaceId={SPACES_TRASH_ROUTE}
+        rev={0}
+        changedSpaceId={null}
+        agents={[agent()]}
+        defaultAgentId="a1"
+        onUnauthorized={() => {}}
+        onNavigateSession={() => {}}
+        onBack={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("Old Plan")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(restoreSpace).toHaveBeenCalledWith("spc_old"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete forever" }));
+    await waitFor(() => expect(purgeSpace).toHaveBeenCalledWith("spc_old"));
+  });
+});

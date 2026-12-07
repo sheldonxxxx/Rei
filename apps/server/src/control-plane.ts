@@ -51,6 +51,8 @@ import { ProviderService } from "./providers/service.ts";
 import type { RetrievalStore } from "./retrieval/retrieval-store.ts";
 import { SkillPreparer } from "./skills/prepare.ts";
 import { SkillStore } from "./skills/store.ts";
+import { SpaceFeedRunner } from "./spaces/feeds.ts";
+import { SpaceService } from "./spaces/service.ts";
 import type { FileObjectStore } from "./storage/file-object-store.ts";
 import { StorageMaintenance } from "./storage/maintenance.ts";
 import { ObjectRegistry } from "./storage/registry.ts";
@@ -251,6 +253,10 @@ export interface ControlPlane {
   knowledge: KnowledgeService;
   /** Knowledge MCP tokens (Settings → MCP). */
   knowledgeMcpTokens: KnowledgeMcpTokenStore;
+  /** Spaces: persistent cross-session A2UI workspaces. */
+  spaces: SpaceService;
+  /** Space connector feeds runner. */
+  spaceFeeds: SpaceFeedRunner;
   memoryMaintenance: BackgroundMemoryReview;
   background: BackgroundTaskService;
   /** The file store: SQLite's ledger of the objects, the worker that deletes them, and the service itself. */
@@ -364,6 +370,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   attachments.library = library;
   const knowledge = new KnowledgeService(store);
   const knowledgeMcpTokens = new KnowledgeMcpTokenStore({ db, knowledge, clock, log });
+  const spaces = new SpaceService(store);
   const recorder = new StepRecorder(db, deps.traceBlobs, clock, log);
   const sessionHost: SessionHostRef = { current: undefined };
   const browserRef: BrowserRef = { current: undefined };
@@ -447,6 +454,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     ...(deps.images ? { images: deps.images } : {}),
     memory,
     knowledge,
+    spaces,
     demoTools: config.demoTools ?? config.mode === "faux",
     ...(deps.exec
       ? {
@@ -496,6 +504,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     attachments,
     new SkillPreparer({ skills: skillStore, plugins, workspaces }),
   );
+  const spaceFeeds = new SpaceFeedRunner({ store, spaces, mcp, log });
   // Triggers: the runner starts and ends runs through the adapter, and hears when a run of a trigger ends.
   const triggerRunner = new TriggerRunner({
     store: triggerStore,
@@ -506,6 +515,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       noteInHome: (id, requestId, text, trigger) => adapter.noteInHome(id, requestId, text, trigger),
     },
     skills: skillStore,
+    spaces,
     clock,
     log,
   });
@@ -666,6 +676,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     memory,
     knowledge,
     knowledgeMcpTokens,
+    spaces,
+    spaceFeeds,
     triggers: { store: triggerStore, scheduler: triggerScheduler, catalog },
     skills: skillStore,
     traceBlobs: deps.traceBlobs,
@@ -692,6 +704,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     memory,
     knowledge,
     knowledgeMcpTokens,
+    spaces,
+    spaceFeeds,
     memoryMaintenance,
     background,
     storage: { registry, maintenance: storage, objects: deps.fileObjects },
@@ -726,6 +740,11 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
         } catch {
           log.warn("knowledge.purge_failed");
         }
+        try {
+          spaces.purgeExpiredTrash();
+        } catch {
+          log.warn("spaces.purge_failed");
+        }
       };
       purgeKnowledge();
       try {
@@ -745,6 +764,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       }
       // After the trees are recovered: the first tick catches up on triggers missed while the process was down.
       triggerScheduler.start();
+      spaceFeeds.start();
       notifications.start();
       backup.begin();
       log.info("control_plane.started", { mode: config.mode, exec: config.exec.mode, browser: config.browser.mode });
@@ -752,6 +772,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     async stop() {
       await deps.egressListener?.stop();
       triggerScheduler.stop();
+      spaceFeeds.stop();
       await backup.end();
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();

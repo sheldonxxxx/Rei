@@ -22,6 +22,8 @@ const SANDBOX_TOOLS = new Set(["read", "write", "edit", "bash"]);
 const WEB_TOOLS = new Set(["web_search", "web_fetch"]);
 const LIBRARY_READ_TOOLS = new Set(["search_library", "read_library_file"]);
 const KNOWLEDGE_READ_TOOLS = new Set(["knowledge_browse", "knowledge_read", "knowledge_search"]);
+const SPACE_READ_TOOLS = new Set(["space_list", "space_read", "space_search"]);
+const SPACE_WRITE_TOOLS = new Set(["space_create", "space_update", "space_archive"]);
 const MEMORY_WRITE_TOOLS = new Set(["memory_add", "memory_replace", "memory_remove", "memory_confirm"]);
 const CHAT_HISTORY_TOOLS = new Set(["search_history", "history_context", "read_chat"]);
 const TRIGGER_MANAGE_TOOLS = new Set(["list_triggers", "create_trigger", "update_trigger", "delete_trigger"]);
@@ -37,6 +39,8 @@ export function agentAllowsTool(caps: AgentCapabilities, toolName: string): bool
   if (toolName === "image_generate") return caps.images;
   if (KNOWLEDGE_READ_TOOLS.has(toolName)) return caps.knowledge !== "off";
   if (toolName === "knowledge_write") return caps.knowledge === "read_write";
+  if (SPACE_READ_TOOLS.has(toolName)) return caps.spaces !== "off";
+  if (SPACE_WRITE_TOOLS.has(toolName)) return caps.spaces === "read_write";
   if (MEMORY_WRITE_TOOLS.has(toolName)) return caps.memory === "read_write";
   if (CHAT_HISTORY_TOOLS.has(toolName)) return caps.chatHistory !== "off";
   if (TRIGGER_MANAGE_TOOLS.has(toolName)) return caps.triggers !== "off";
@@ -62,6 +66,8 @@ export function capabilityDroppedExtensions(caps: AgentCapabilities): string[] {
   if (!caps.images) drop.push("codex-images");
   if (caps.knowledge === "off") drop.push("knowledge", "knowledge_write");
   else if (caps.knowledge === "read") drop.push("knowledge_write");
+  if (caps.spaces === "off") drop.push("spaces", "spaces_write");
+  else if (caps.spaces === "read") drop.push("spaces_write");
   if (caps.memory === "off") drop.push("memory", "memory_write");
   else if (caps.memory === "read") drop.push("memory_write");
   if (caps.chatHistory === "off") drop.push("history", "chat_references");

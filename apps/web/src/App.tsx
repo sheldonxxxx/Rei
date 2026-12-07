@@ -1,4 +1,4 @@
-import type { Attachment } from "@rei/protocol";
+import type { Attachment, SpaceSummary } from "@rei/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Api } from "./api/client.ts";
 import { ApiError, createApi, describeError } from "./api/client.ts";
@@ -14,6 +14,7 @@ import { LoginForm } from "./components/LoginForm.tsx";
 import { SettingsWindow } from "./components/SettingsWindow.tsx";
 import { AuthCard, SetupFlow } from "./components/SetupFlow.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { SpacesPage } from "./components/SpacesPage.tsx";
 import { saveBrowserTimeZoneIfUnset } from "./components/TimeZoneSetting.tsx";
 import { APP_TITLE } from "./lib/brand.ts";
 import { saveComposerDraft } from "./lib/composerDraft.ts";
@@ -118,6 +119,8 @@ export function Main({
     libraryFileId,
     knowledge,
     knowledgePageId,
+    spaces: spacesRoute,
+    spaceId,
     background,
     backgroundRoute,
     go,
@@ -153,6 +156,20 @@ export function Main({
       cancelled = true;
     };
   }, [api, settingsOpen]);
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
+  const refreshSpaces = useCallback(
+    (_rev = 0) => {
+      if (!global.ready) return;
+      api.listSpaces?.({ status: "active" })?.then(
+        (r) => setSpaces(r.spaces),
+        () => {},
+      );
+    },
+    [api, global.ready],
+  );
+  useEffect(() => {
+    refreshSpaces(pageRev.spaces);
+  }, [refreshSpaces, pageRev.spaces]);
   const [creating, setCreating] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
@@ -168,7 +185,8 @@ export function Main({
   const behindId =
     sessionId ??
     (settings && lastChat.current && !global.removedSessionIds?.includes(lastChat.current) ? lastChat.current : null);
-  const sidebarHidden = wide && !background && !library && !knowledge && !!behindId && sidebarHiddenForPanel;
+  const sidebarHidden =
+    wide && !background && !library && !knowledge && !spacesRoute && !!behindId && sidebarHiddenForPanel;
   const sidebarState = sidebarHidden ? "hidden" : sidebarCollapsed ? "collapsed" : "open";
   const closeSettings = useCallback(() => go(behindId), [go, behindId]);
   // The sidebar's chat list follows this agent.
@@ -206,10 +224,10 @@ export function Main({
   // On wide screens open the default agent's home chat when nothing is selected.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the route empties, not whenever agents change.
   useEffect(() => {
-    if (!wide || sessionId || settings || library || knowledge || background || !global.ready) return;
+    if (!wide || sessionId || settings || library || knowledge || spacesRoute || background || !global.ready) return;
     const agent = global.agents.find((a) => a.id === global.defaultAgentId) ?? global.agents[0];
     if (agent) go(agent.homeSessionId);
-  }, [wide, sessionId, settings, library, knowledge, background, global.ready]);
+  }, [wide, sessionId, settings, library, knowledge, spacesRoute, background, global.ready]);
 
   // Ctrl/Cmd+\ folds the sidebar. The live browser frame owns the keyboard during a takeover, so a key typed there is left alone.
   useEffect(() => {
@@ -379,7 +397,7 @@ export function Main({
         >
           <div
             className="app grid grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)] md:data-[sidebar=hidden]:grid-cols-[0px_minmax(0,1fr)]"
-            data-view={library || knowledge || background || behindId ? "chat" : "list"}
+            data-view={library || knowledge || spacesRoute || background || behindId ? "chat" : "list"}
             data-sidebar={sidebarState}
           >
             <div
@@ -404,7 +422,9 @@ export function Main({
               settingsOpen={settings !== null}
               libraryOpen={library}
               knowledgeOpen={knowledge}
+              spacesOpen={spacesRoute}
               backgroundOpen={background}
+              spaces={spaces}
               creating={creating}
               onNewChat={() => void newChat()}
               showTriggers={showTriggers}
@@ -442,6 +462,19 @@ export function Main({
                   agents={global.agents}
                   defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
                   onAsk={askAboutPage}
+                  onBack={() => go(null)}
+                />
+              ) : spacesRoute ? (
+                <SpacesPage
+                  api={api}
+                  spaceId={spaceId}
+                  rev={pageRev.spaces}
+                  changedSpaceId={pageRev.spaceId}
+                  agents={global.agents}
+                  defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
+                  onUnauthorized={onUnauthorized}
+                  onNavigateSession={go}
+                  onSpacesChanged={refreshSpaces}
                   onBack={() => go(null)}
                 />
               ) : behindId ? (

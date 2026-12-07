@@ -242,6 +242,9 @@ import { canonicalProfile, PROFILE_LABEL } from "../policy/decision.ts";
 import type { ProviderService } from "../providers/service.ts";
 import type { SkillStore } from "../skills/store.ts";
 import { exportZip, importZip } from "../skills/zip.ts";
+import type { SpaceFeedRunner } from "../spaces/feeds.ts";
+import { spaceRoutes } from "../spaces/routes.ts";
+import type { SpaceService } from "../spaces/service.ts";
 import type { FileObjectStore } from "../storage/file-object-store.ts";
 import type { StorageMaintenance } from "../storage/maintenance.ts";
 import type { ObjectRegistry } from "../storage/registry.ts";
@@ -296,6 +299,10 @@ export interface AppDeps {
   knowledge?: KnowledgeService;
   /** Knowledge MCP access tokens. */
   knowledgeMcpTokens?: KnowledgeMcpTokenStore;
+  /** Spaces: persistent cross-session A2UI workspaces. */
+  spaces?: SpaceService;
+  /** Phase 2 Space connector feeds runner. */
+  spaceFeeds?: SpaceFeedRunner;
   /** Backups (Settings > Backups). */
   backup?: BackupService;
   /** Receives signed outside events (POST /api/events/:source); without it every source is unknown. */
@@ -525,6 +532,7 @@ export function createApp(deps: AppDeps): Hono {
   const contract = { checkResponses: deps.checkContract === true };
   libraryRoutes(app, deps, contract);
   knowledgeRoutes(app, deps, contract);
+  spaceRoutes(app, deps, contract);
   knowledgeMcpRoutes(app, deps, contract);
   mountKnowledgeMcpServer(app, deps);
   if (deps.plugins) pluginRoutes(app, deps.plugins, contract);
@@ -763,6 +771,31 @@ export function createApp(deps: AppDeps): Hono {
           }
         }
         settings.allowedKnowledgePageIds = normalized;
+      }
+    }
+    if (b.allowedSpaceIds !== undefined) {
+      if (b.allowedSpaceIds === null) {
+        settings.allowedSpaceIds = null;
+      } else {
+        const seen = new Set<string>();
+        const normalized: string[] = [];
+        for (const rawId of b.allowedSpaceIds) {
+          const trimmed = rawId.trim();
+          if (!trimmed) throw badRequest("bad_request", "Allowed Space IDs must be non-empty strings.");
+          if (seen.has(trimmed)) continue;
+          seen.add(trimmed);
+          normalized.push(trimmed);
+        }
+        if (normalized.length > 200)
+          throw badRequest("bad_request", "At most 200 allowed Spaces may be assigned per agent.");
+        if (deps.spaces) {
+          const existing = new Set(store.agentAllowedSpaceIds(id) ?? []);
+          for (const spaceId of normalized) {
+            if (existing.has(spaceId)) continue;
+            if (!deps.spaces.liveRow(spaceId)) throw badRequest("bad_request", `Space ${spaceId} is not a live Space.`);
+          }
+        }
+        settings.allowedSpaceIds = normalized;
       }
     }
     if (b.instructions !== undefined) {

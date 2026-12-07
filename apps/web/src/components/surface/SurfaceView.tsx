@@ -6,18 +6,21 @@
 import {
   type A2uiComponent,
   absolutePath,
+  type EvalContext,
   failingChecks,
   pointerGet,
   pointerSet,
   resolveContext,
   resolveDynamic,
   resolveText,
+  type SpaceDataOp,
+  type SpaceDataOpKind,
   SURFACE_CATALOGS,
   type Surface,
   type SurfaceData,
 } from "@rei/protocol";
 import type { ReactNode } from "react";
-import { Component, createContext, useContext, useId, useMemo, useRef, useState } from "react";
+import { Component, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -32,15 +35,18 @@ import type { IconName } from "../Icon.tsx";
 import { Icon } from "../Icon.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Tip } from "../Tip.tsx";
+import { BoardView } from "./BoardView.tsx";
 import { ChartView } from "./ChartView.tsx";
 import { useSurfaceContext } from "./context.tsx";
 import { GalleryView } from "./GalleryView.tsx";
 import { LinksView } from "./LinksView.tsx";
 import { MapView } from "./MapView.tsx";
+import { MetricView } from "./MetricView.tsx";
+import { PageEmbedView } from "./PageEmbedView.tsx";
 import { UiFrame } from "./shared.tsx";
 import { TableView } from "./TableView.tsx";
 import { TimelineView } from "./TimelineView.tsx";
-import type { ChartProps, GalleryProps, LinksProps, MapProps, TableProps, TimelineProps } from "./types.ts";
+import type { BoardProps, ChartProps, GalleryProps, LinksProps, MapProps, TableProps, TimelineProps } from "./types.ts";
 import { UiImage } from "./UiImage.tsx";
 
 type Json = Record<string, unknown>;
@@ -115,36 +121,44 @@ function StateLabel({ surface }: { surface: Surface }) {
   );
 }
 
-/** A surface in a reply: its title, state and content, or its fallback text when it cannot be drawn. */
-export function SurfaceView({ surface }: { surface: Surface }) {
+/** A surface in a reply or Space: its title, state and content, or its fallback text when it cannot be drawn. */
+export function SurfaceView({ surface, hideHeader = false }: { surface: Surface; hideHeader?: boolean }) {
   const ctx = useSurfaceContext();
   const drawable = canDraw(surface);
   const fallback = <p className="srf-fallback">{surface.fallback}</p>;
   return (
-    <section className="srf" data-state={surface.state} aria-label={surface.title} data-surface-id={surface.surfaceId}>
-      <header className="srf-head">
-        <h3 className="srf-title">{surface.title}</h3>
-        <StateLabel surface={surface} />
-        {ctx.inspect && (
-          <Tip label="Inspect surface">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="srf-inspect text-muted-foreground"
-              aria-label={`Inspect surface: ${surface.title}`}
-              onClick={() => ctx.inspect?.(surface.surfaceId)}
-            >
-              <Icon name="eye" size={15} />
-            </Button>
-          </Tip>
-        )}
-      </header>
+    <section
+      className="srf"
+      data-state={surface.state}
+      data-headless={hideHeader ? "true" : undefined}
+      aria-label={surface.title}
+      data-surface-id={surface.surfaceId}
+    >
+      {!hideHeader && (
+        <header className="srf-head">
+          <h3 className="srf-title">{surface.title}</h3>
+          <StateLabel surface={surface} />
+          {ctx.inspect && (
+            <Tip label="Inspect surface">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="srf-inspect text-muted-foreground"
+                aria-label={`Inspect surface: ${surface.title}`}
+                onClick={() => ctx.inspect?.(surface.surfaceId)}
+              >
+                <Icon name="eye" size={15} />
+              </Button>
+            </Tip>
+          )}
+        </header>
+      )}
       {surface.state === "removed" || !drawable ? (
         fallback
       ) : (
         <SafeSurface fallback={fallback}>
-          <SurfaceBody key={`${surface.surfaceId}:${surface.revision}`} surface={surface} />
+          <SurfaceBody key={surface.surfaceId} surface={surface} />
         </SafeSurface>
       )}
     </section>
@@ -168,10 +182,12 @@ interface Engine {
   data: SurfaceData;
   set: (path: string, value: unknown) => void;
   interactive: boolean;
+  canSendAction: boolean;
+  mutate?: ((op: SpaceDataOp) => Promise<void>) | undefined;
   /** Inputs whose check messages show: touched by the reader, or revealed by Next or Submit. */
   shown: ReadonlySet<string>;
   touch: (ids: readonly string[]) => void;
-  send: (sourceId: string, event: Json) => Promise<void>;
+  send: (sourceId: string, event: Json, scope?: string, index?: number) => Promise<void>;
   base: string;
 }
 
@@ -179,9 +195,20 @@ const EngineContext = createContext<Engine | null>(null);
 const useEngine = () => useContext(EngineContext) as Engine;
 
 function actionError(e: unknown): string {
-  if (e instanceof ApiError && e.code === "stale_surface")
-    return "This surface changed since you saw it. Check the latest version and try again.";
+  if (e instanceof ApiError && (e.code === "stale_surface" || e.code === "stale_revision"))
+    return "This changed since you saw it. Check the latest version and try again.";
   return describeError(e);
+}
+
+/** Resolves dynamic `@path` / `@call` leaves recursively inside nested objects and arrays (used by `rei:mutate` payloads). */
+function resolveDeep(value: unknown, ctx: EvalContext, depth = 0): unknown {
+  if (depth > 8 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => resolveDeep(item, ctx, depth + 1));
+  const rec = value as Json;
+  if (typeof rec["@path"] === "string" || typeof rec["@call"] === "string") return resolveDynamic(rec, ctx);
+  const out: Json = {};
+  for (const [k, v] of Object.entries(rec)) out[k] = resolveDeep(v, ctx, depth + 1);
+  return out;
 }
 
 function SurfaceBody({ surface }: { surface: Surface }) {
@@ -191,23 +218,56 @@ function SurfaceBody({ surface }: { surface: Surface }) {
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
   const base = useId();
   const byId = useMemo(() => new Map((message.components ?? []).map((c) => [c.id, c])), [message.components]);
-  const interactive = !!ctx.sendAction && (surface.state === "idle" || surface.state === "live");
+  const interactive = (!!ctx.sendAction || !!ctx.mutate) && (surface.state === "idle" || surface.state === "live");
   const dataRef = useRef(data);
   dataRef.current = data;
+  const revisionRef = useRef(surface.revision);
+  useEffect(() => {
+    if (surface.revision !== revisionRef.current) {
+      revisionRef.current = surface.revision;
+      setData((message.dataModel ?? {}) as SurfaceData);
+      setShown(new Set());
+    }
+  }, [surface.revision, message.dataModel]);
 
   const engine: Engine = {
     surface,
     byId,
     data,
     interactive,
+    canSendAction: !!ctx.sendAction,
+    mutate: ctx.mutate,
     shown,
     base,
     set: (path, value) => setData((d) => pointerSet(d, path, value)),
     touch: (ids) => setShown((s) => new Set([...s, ...ids])),
-    send: async (sourceId, event) => {
-      if (!ctx.sendAction) return;
+    send: async (sourceId, event, scope, index) => {
       const now = dataRef.current;
-      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, { data: now }) : "";
+      const evalCtx: EvalContext = {
+        data: now,
+        ...(scope !== undefined ? { scope } : {}),
+        ...(index !== undefined ? { index } : {}),
+      };
+      const eventName = String(event.name ?? "");
+      if (eventName === "rei:mutate" && ctx.mutate) {
+        const raw = (event.context ?? {}) as Json;
+        const op = String(resolveDynamic(raw.op, evalCtx) ?? raw.op ?? "") as SpaceDataOpKind;
+        const rawPath = resolveDynamic(raw.path, evalCtx) ?? raw.path;
+        const path = absolutePath(String(rawPath ?? ""), scope);
+        const value = raw.value !== undefined ? resolveDeep(raw.value, evalCtx) : undefined;
+        const rawClear =
+          raw.clearPath !== undefined ? (resolveDynamic(raw.clearPath, evalCtx) ?? raw.clearPath) : undefined;
+        const clearPath = typeof rawClear === "string" && rawClear ? absolutePath(rawClear, scope) : undefined;
+        await ctx.mutate({
+          op,
+          path,
+          ...(value !== undefined ? { value } : {}),
+          ...(clearPath ? { clearPath } : {}),
+        });
+        return;
+      }
+      if (!ctx.sendAction) return;
+      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, evalCtx) : "";
       await ctx.sendAction(surface, {
         requestId: newId(),
         revision: surface.revision,
@@ -215,11 +275,11 @@ function SurfaceBody({ surface }: { surface: Surface }) {
         action: {
           version: "1.0",
           action: {
-            name: String(event.name),
+            name: eventName,
             surfaceId: surface.surfaceId,
             sourceComponentId: sourceId,
             timestamp: new Date().toISOString(),
-            context: resolveContext(event.context, { data: now }),
+            context: resolveContext(event.context, evalCtx),
             ...(userMessage ? { userMessage } : {}),
           },
         },
@@ -412,6 +472,61 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
       ) : (
         <StepsForm c={c} scope={scope} index={index} depth={depth} />
       );
+    case "Markdown":
+      return (
+        <div className="srf-text" style={style}>
+          <Markdown text={text(c.text) ?? ""} />
+        </div>
+      );
+    case "Metric":
+      return (
+        <div style={style}>
+          <MetricView
+            props={{
+              label: text(c.label) ?? "",
+              value: text(c.value) ?? "",
+              delta: text(c.delta),
+              tone: (c.tone as "neutral" | "attention" | "positive" | undefined) ?? "neutral",
+            }}
+          />
+        </div>
+      );
+    case "Board": {
+      const itemsPath =
+        c.items &&
+        typeof c.items === "object" &&
+        !Array.isArray(c.items) &&
+        typeof (c.items as Json)["@path"] === "string"
+          ? absolutePath((c.items as Json)["@path"] as string, scope)
+          : undefined;
+      return (
+        <BoardView
+          props={{
+            title: text(c.title),
+            columns: list<BoardProps["columns"][number]>(c.columns),
+            items: list<BoardProps["items"][number]>(c.items),
+            itemsPath,
+            interactive: e.interactive && !!e.mutate,
+            onMove:
+              itemsPath && e.mutate
+                ? async (itemIndex, nextColumnId) => {
+                    await e.mutate!({ op: "set", path: `${itemsPath}/${itemIndex}/columnId`, value: nextColumnId });
+                  }
+                : undefined,
+          }}
+        />
+      );
+    }
+    case "PageEmbed":
+      return (
+        <PageEmbedView
+          props={{
+            pageId: text(c.pageId) ?? "",
+            section: text(c.section),
+            maxLines: typeof c.maxLines === "number" ? c.maxLines : undefined,
+          }}
+        />
+      );
     default:
       return null;
   }
@@ -517,16 +632,18 @@ function ButtonNode({
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const event = (c.action as Json | undefined)?.event as Json | undefined;
+  const isMutate = String(event?.name ?? "") === "rei:mutate";
+  const canTrigger = isMutate ? !!e.mutate : e.canSendAction;
   const ctx = { data: e.data, ...(scope !== undefined ? { scope } : {}) };
   const blocked = failingChecks(c as Json, ctx);
-  const disabled = !e.interactive || !event || busy || blocked.length > 0;
+  const disabled = !e.interactive || !event || !canTrigger || busy || blocked.length > 0;
   async function press() {
     if (disabled || !event) return;
     setBusy(true);
     setError(null);
     try {
-      await e.send(c.id, event);
-      setSent(true);
+      await e.send(c.id, event, scope, index);
+      if (!isMutate) setSent(true);
     } catch (err) {
       setError(actionError(err));
     } finally {
@@ -559,6 +676,7 @@ function ButtonNode({
 
 function InputNode({ c, scope, index }: { c: A2uiComponent; scope?: string | undefined; index?: number | undefined }) {
   const e = useEngine();
+  const [mutateError, setMutateError] = useState<string | null>(null);
   const ctx = { data: e.data, ...(scope !== undefined ? { scope } : {}), ...(index !== undefined ? { index } : {}) };
   const key = `${scope ?? ""}#${c.id}`;
   const fid = `${e.base}-${key}`;
@@ -602,7 +720,7 @@ function InputNode({ c, scope, index }: { c: A2uiComponent; scope?: string | und
     }
     case "CheckBox":
       return (
-        <div className="srf-field" data-invalid={errors.length > 0 || undefined}>
+        <div className="srf-field" data-invalid={errors.length > 0 || !!mutateError || undefined}>
           <label className="srf-check" htmlFor={fid}>
             <Checkbox
               id={fid}
@@ -610,13 +728,27 @@ function InputNode({ c, scope, index }: { c: A2uiComponent; scope?: string | und
               disabled={disabled}
               aria-describedby={errorId}
               onCheckedChange={(v) => {
-                set(v === true);
+                const next = v === true;
+                const prev = value === true;
+                set(next);
                 touch();
+                if (binding && e.mutate) {
+                  setMutateError(null);
+                  void e.mutate({ op: "set", path: binding, value: next }).catch((err) => {
+                    set(prev);
+                    setMutateError(actionError(err));
+                  });
+                }
               }}
             />
             <span>{label}</span>
           </label>
           <FieldErrors id={errorId} errors={errors} />
+          {mutateError ? (
+            <p className="form-error" role="alert">
+              {mutateError}
+            </p>
+          ) : null}
         </div>
       );
     case "ChoicePicker": {

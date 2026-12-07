@@ -126,6 +126,8 @@ export interface Trigger {
   nextRunAt: number | null;
   /** When the newest event that started or joined one of its runs arrived (event triggers; null otherwise). */
   lastEventAt: number | null;
+  /** Optional Space target: when set, trigger runs update this Space. */
+  spaceId?: string | null;
   lastRun: TriggerRunSummary | null;
   createdAt: number;
   updatedAt: number;
@@ -207,6 +209,8 @@ export interface CreateTriggerRequest {
   overlap?: "skip" | "queue";
   /** "relaxed" is accepted as an older name for "standard". */
   profile?: ProfileInput;
+  /** Optional Space target: when set, trigger runs update this Space. */
+  spaceId?: string | null;
 }
 export interface TriggerCreatedResponse {
   trigger: Trigger;
@@ -238,6 +242,8 @@ export interface UpdateTriggerRequest {
   /** Replaces the allow list; the page can only remove entries (adding one is the agent's card, or an approval). */
   allow?: TriggerAllow[];
   paused?: boolean;
+  /** Optional Space target; null clears it. */
+  spaceId?: string | null;
 }
 export interface TriggerUpdatedResponse {
   trigger: Trigger;

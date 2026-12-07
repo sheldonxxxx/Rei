@@ -4,6 +4,7 @@ import type {
   EventSourceView,
   ReportSetting,
   SkillSummary,
+  SpaceSummary,
   Trigger,
   TriggerAction,
   TriggerAllow,
@@ -61,6 +62,7 @@ interface Form {
   overlap: Trigger["overlap"];
   profile: Trigger["profile"];
   allow: Trigger["allow"];
+  spaceId: string;
 }
 
 function formFromTrigger(t: Trigger): Form {
@@ -83,6 +85,7 @@ function formFromTrigger(t: Trigger): Form {
     overlap: t.overlap,
     profile: t.profile,
     allow: t.allow,
+    spaceId: t.spaceId ?? "",
   };
 }
 
@@ -110,6 +113,7 @@ function newForm(agent: Agent | undefined): Form {
     overlap: "skip",
     profile: triggerProfile(agent),
     allow: [],
+    spaceId: "",
   };
 }
 
@@ -179,11 +183,26 @@ function buildSubmission(
   if (f.report !== trigger?.report) patch.report = f.report;
   if (f.hideInList !== trigger?.hideInList) patch.hideInList = f.hideInList;
   if (f.profile !== trigger?.profile) patch.profile = f.profile;
+  const nextSpaceId = f.spaceId || null;
+  if (nextSpaceId !== (trigger?.spaceId ?? null)) patch.spaceId = nextSpaceId;
   if (!trigger) {
     if (!agentId) return { error: "Choose an agent." };
     const { landing, report, hideInList, profile, latenessMinutes, catchUp, overlap } = patch;
     return {
-      create: { agentId, name, start, action, landing, report, hideInList, profile, latenessMinutes, catchUp, overlap },
+      create: {
+        agentId,
+        name,
+        start,
+        action,
+        landing,
+        report,
+        hideInList,
+        profile,
+        latenessMinutes,
+        catchUp,
+        overlap,
+        ...(nextSpaceId ? { spaceId: nextSpaceId } : {}),
+      },
     };
   }
 
@@ -209,6 +228,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
   const availableSkills =
     skills?.filter((s) => s.agents === null || s.agents.includes(agentId)).map((s) => s.name) ?? [];
   const ids = useId();
@@ -231,6 +251,21 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
       live = false;
     };
   }, [api, form.kind, skills]);
+
+  useEffect(() => {
+    let live = true;
+    Promise.resolve()
+      .then(() => api.listSpaces?.({ status: "active" }))
+      .then(
+        (r) => {
+          if (live && r) setSpaces(r.spaces);
+        },
+        () => {},
+      );
+    return () => {
+      live = false;
+    };
+  }, [api]);
 
   // The server's copy changed (a run finished, someone paused it): follow it unless you are in the middle of an edit.
   if (trigger && synced && trigger !== synced) {
@@ -461,6 +496,28 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
         >
           <legend>Runs</legend>
           {kind !== "notify" && (
+            <Field>
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-space`}>
+                Target Space (optional)
+                <NativeSelect
+                  id={`${ids}-space`}
+                  value={form.spaceId}
+                  onChange={(e) => set({ spaceId: e.target.value })}
+                >
+                  <option value="">None</option>
+                  {spaces.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.title}
+                    </option>
+                  ))}
+                  {form.spaceId && !spaces.some((sp) => sp.id === form.spaceId) && (
+                    <option value={form.spaceId}>{form.spaceId}</option>
+                  )}
+                </NativeSelect>
+              </label>
+            </Field>
+          )}
+          {kind !== "notify" && (
             <div className="cfg-row flex flex-wrap gap-3 [&>[data-slot=field]]:min-w-0 [&>[data-slot=field]]:flex-[1_1_9rem]">
               <Field>
                 <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-landing`}>
@@ -502,6 +559,28 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
                 </label>
               </Field>
             </div>
+          )}
+          {kind !== "notify" && (
+            <Field>
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-space`}>
+                Target Space (optional)
+                <NativeSelect
+                  id={`${ids}-space`}
+                  value={form.spaceId}
+                  onChange={(e) => set({ spaceId: e.target.value })}
+                >
+                  <option value="">None</option>
+                  {spaces.map((sp) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.title}
+                    </option>
+                  ))}
+                  {form.spaceId && !spaces.some((sp) => sp.id === form.spaceId) && (
+                    <option value={form.spaceId}>{form.spaceId}</option>
+                  )}
+                </NativeSelect>
+              </label>
+            </Field>
           )}
           {kind !== "notify" && (
             <div className="cfg-row flex flex-wrap gap-3 [&>[data-slot=field]]:min-w-0 [&>[data-slot=field]]:flex-[1_1_9rem]">

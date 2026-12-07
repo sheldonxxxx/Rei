@@ -255,7 +255,49 @@ export const liveSurface = (session: string) => ({
   feed: { session },
 });
 
-/** The show_surface calls behind `/demo ui`, `/demo form` and `/demo ui bad`. */
+export const DEMO_SPACE = {
+  title: "Kyoto Spring Trip",
+  description: "Itinerary, checklist, and notes",
+  tags: ["travel"],
+  pinned: true,
+  components: [
+    {
+      id: "root",
+      component: "Tabs",
+      tabs: [
+        { title: "Overview", child: "overview" },
+        { title: "Checklist", child: "checklist" },
+      ],
+    },
+    { id: "overview", component: "Column", children: ["summary", "replanBtn"] },
+    { id: "summary", component: "Text", text: { "@path": "/summary" } },
+    { id: "replanBtn", component: "Button", child: "replanLabel", action: { event: { name: "replan_rain" } } },
+    { id: "replanLabel", component: "Text", text: "Suggest rainy-day plan" },
+    { id: "checklist", component: "Column", children: ["bookedBox", "newItem", "addBtn"] },
+    {
+      id: "bookedBox",
+      component: "CheckBox",
+      label: "Book flights",
+      value: { "@path": "/booked" },
+    },
+    { id: "newItem", component: "TextField", label: "Note", value: { "@path": "/note" } },
+    {
+      id: "addBtn",
+      component: "Button",
+      child: "addLabel",
+      action: {
+        event: {
+          name: "rei:mutate",
+          context: { op: "set", path: "/summary", value: { "@path": "/note" }, clearPath: "/note" },
+        },
+      },
+    },
+    { id: "addLabel", component: "Text", text: "Save note" },
+  ],
+  dataModel: { summary: "April 10–18 in Kyoto", booked: false, note: "" },
+};
+
+/** The show_surface and space calls behind `/demo ui`, `/demo form`, `/demo ui bad`, and `/demo space`. */
 export function surfaceDirectives(prompt: string): { name: string; args: Record<string, unknown> }[] {
   if (/\/demo ui bad\b/.test(prompt))
     return [
@@ -264,5 +306,14 @@ export function surfaceDirectives(prompt: string): { name: string; args: Record<
     ];
   if (/\/demo ui\b/.test(prompt)) return [{ name: "show_surface", args: DEMO_TRIP }];
   if (/\/demo form\b/.test(prompt)) return [{ name: "show_surface", args: DEMO_FORM }];
+  if (/\/demo space bad\b/.test(prompt))
+    return [
+      {
+        name: "space_create",
+        args: { title: "Bad space", components: [{ id: "wrong", component: "Text", text: "x" }] },
+      },
+      { name: "space_create", args: DEMO_SPACE },
+    ];
+  if (/\/demo space\b/.test(prompt)) return [{ name: "space_create", args: DEMO_SPACE }];
   return [];
 }

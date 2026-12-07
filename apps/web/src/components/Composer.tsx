@@ -11,6 +11,7 @@ import type {
   SendWhenBusy,
   Session,
   SessionSkillOption,
+  SpaceSummary,
 } from "@rei/protocol";
 import {
   COMPACT_INSTRUCTIONS_MAX,
@@ -90,9 +91,10 @@ interface Props {
   capabilities?: AgentCapabilities | undefined;
   allowedConnectorIds?: string[] | null;
   allowedKnowledgePageIds?: string[] | null;
+  allowedSpaceIds?: string[] | null;
 }
 interface Choice {
-  kind: "upload" | "library" | "connector" | "chat" | "page" | "command" | "skill";
+  kind: "upload" | "library" | "connector" | "chat" | "page" | "space" | "command" | "skill";
   /** A skill choice carries the option it adds. */
   skill?: SessionSkillOption;
   id: string;
@@ -122,6 +124,7 @@ export function Composer({
   capabilities,
   allowedConnectorIds,
   allowedKnowledgePageIds,
+  allowedSpaceIds,
 }: Props) {
   const caps = resolveAgentCapabilities(capabilities);
   const [restored, setRestored] = useState(!sessionId || typeof indexedDB === "undefined");
@@ -152,6 +155,7 @@ export function Composer({
   const [moved, setActive] = useState<number | null>(null);
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [pages, setPages] = useState<KnowledgeTreeNode[]>([]);
+  const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
   const [connectorError, setConnectorError] = useState("");
   const [loading, setLoading] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -308,10 +312,18 @@ export function Composer({
     } else {
       setPages([]);
     }
+    if (caps.spaces !== "off") {
+      api.listSpaces?.({ status: "active" }).then(
+        (r) => !cancelled && setSpaces(r.spaces),
+        () => {},
+      );
+    } else {
+      setSpaces([]);
+    }
     return () => {
       cancelled = true;
     };
-  }, [api, open, slashOpen, caps.knowledge]);
+  }, [api, open, slashOpen, caps.knowledge, caps.spaces]);
   useEffect(() => {
     if (picker?.source === "plus") searchRef.current?.focus();
   }, [picker?.source]);
@@ -455,6 +467,23 @@ export function Composer({
               id: p.id,
               label: p.title,
               detail: p.description ? `Knowledge page · ${p.description}` : "Knowledge page",
+            }),
+          )),
+    ...(caps.spaces === "off"
+      ? []
+      : spaces
+          .filter(
+            (s) =>
+              (!allowedSpaceIds || allowedSpaceIds.includes(s.id)) &&
+              (!query || `${s.title} ${s.description}`.toLocaleLowerCase().includes(query)),
+          )
+          .slice(0, query ? 8 : 5)
+          .map(
+            (s): Choice => ({
+              kind: "space",
+              id: s.id,
+              label: s.title,
+              detail: s.description ? `Space · ${s.description}` : "Space",
             }),
           )),
   ].filter((c) => !query || `${c.label} ${c.detail}`.toLocaleLowerCase().includes(query));
@@ -801,7 +830,9 @@ export function Composer({
                               ? "Connectors"
                               : choice.kind === "page"
                                 ? "Knowledge pages"
-                                : "Chats"}
+                                : choice.kind === "space"
+                                  ? "Spaces"
+                                  : "Chats"}
                     </div>
                   )}
                   <button
@@ -833,7 +864,9 @@ export function Composer({
                                   ? "globe"
                                   : choice.kind === "page"
                                     ? "page"
-                                    : "chat"
+                                    : choice.kind === "space"
+                                      ? "spaces"
+                                      : "chat"
                       }
                       size={18}
                     />
@@ -846,7 +879,9 @@ export function Composer({
               ))}
               {!choices.length && (
                 <p className="px-3 py-3 text-center text-sm text-muted-foreground">
-                  {picker.source === "slash" ? "No matching skills." : "No matching connectors, chats or pages."}
+                  {picker.source === "slash"
+                    ? "No matching skills."
+                    : "No matching connectors, chats, pages or spaces."}
                 </p>
               )}
             </div>

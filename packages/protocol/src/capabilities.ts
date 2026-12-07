@@ -12,6 +12,7 @@ export interface AgentCapabilities {
   library: ReadWriteAccess;
   images: boolean;
   knowledge: ReadWriteAccess;
+  spaces: ReadWriteAccess;
   memory: ReadWriteAccess;
   chatHistory: ScopeAccess;
   triggers: ScopeAccess;
@@ -27,6 +28,7 @@ export const DEFAULT_AGENT_CAPABILITIES: Readonly<AgentCapabilities> = {
   library: "read_write",
   images: true,
   knowledge: "read_write",
+  spaces: "read_write",
   memory: "read_write",
   chatHistory: "all",
   triggers: "own",
@@ -45,6 +47,7 @@ export function resolveAgentCapabilities(
     library: capabilities?.library ?? DEFAULT_AGENT_CAPABILITIES.library,
     images: capabilities?.images ?? DEFAULT_AGENT_CAPABILITIES.images,
     knowledge: capabilities?.knowledge ?? DEFAULT_AGENT_CAPABILITIES.knowledge,
+    spaces: capabilities?.spaces ?? DEFAULT_AGENT_CAPABILITIES.spaces,
     memory: capabilities?.memory ?? DEFAULT_AGENT_CAPABILITIES.memory,
     chatHistory: capabilities?.chatHistory ?? DEFAULT_AGENT_CAPABILITIES.chatHistory,
     triggers:

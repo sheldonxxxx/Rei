@@ -3,6 +3,7 @@
 // (kick a session, tell the home conversation) and the skill lookup.
 import { TRIGGER_LIMITS, type TriggerAction, type TriggerMessage, type TriggerRunEvent } from "@rei/protocol";
 import { suggestionsLine } from "../memory/rows.ts";
+import type { SpaceService } from "../spaces/service.ts";
 import type { AppStore, OutboxRow } from "../store/store.ts";
 import { REPORT_SUMMARY_MAX, SEEN_SUFFIX } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
@@ -25,6 +26,7 @@ export interface RunnerDeps {
   app: AppStore;
   host: TriggerHost;
   skills: SkillLookup;
+  spaces?: SpaceService;
   clock: Clock;
   log: Logger;
 }
@@ -149,12 +151,30 @@ export class TriggerRunner {
       skillVersion = skill.version;
     }
     const start = store.start(trigger);
-    const brief = briefOf(
+    let brief = briefOf(
       action,
       start.kind === "event"
         ? { source: start.source, events: store.runEvents(run.id), dropped: run.dropped_events }
         : undefined,
     );
+    if (trigger.space_id) {
+      const spaceService = this.#d.spaces;
+      if (!spaceService?.isAccessible(trigger.agent_id, trigger.space_id)) {
+        this.#fail(run, trigger, `Target Space ${trigger.space_id} is not accessible.`, false);
+        return;
+      }
+      const scope = spaceService.resolveScope(trigger.agent_id);
+      if (scope.access !== "read_write") {
+        this.#fail(run, trigger, `Agent does not have write access to Space ${trigger.space_id}.`, false);
+        return;
+      }
+      const detail = spaceService.get(trigger.space_id);
+      if (detail.space.status === "archived") {
+        this.#fail(run, trigger, `Target Space "${detail.space.title}" is archived.`, false);
+        return;
+      }
+      brief += `\n\nTarget Space: "${detail.space.title}" (${detail.space.id}, current revision ${detail.space.revision}). Read with space_read if needed and update it via space_update with baseRevision: ${detail.space.revision}.`;
+    }
     let treeId: string | undefined;
     let sessionId = "";
     let runId = "";

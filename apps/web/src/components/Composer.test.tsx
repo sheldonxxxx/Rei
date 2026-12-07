@@ -197,7 +197,7 @@ describe("composer context", () => {
     const text = '// @options: {"timeout": 5}';
     fireEvent.change(input, { target: { value: text } });
     input.setSelectionRange(text.length, text.length);
-    expect(await screen.findByText("No matching connectors, chats or pages.")).toBeTruthy();
+    expect(await screen.findByText("No matching connectors, chats, pages or spaces.")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith(text);
   });
@@ -378,5 +378,31 @@ describe("composer agent capabilities", () => {
     expect(await screen.findByRole("option", { name: /BetaSpec/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /AlphaFolder/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /SecretPersonal/ })).toBeNull();
+  });
+
+  it("includes accessible Spaces in @ mentions and filters by allowedSpaceIds", async () => {
+    const api = mockApi({
+      listSpaces: vi.fn().mockResolvedValue({
+        spaces: [
+          { id: "spc_1", title: "Kyoto Trip", description: "Hotels and trains" },
+          { id: "spc_secret", title: "Private Tax", description: "Hidden" },
+        ],
+        trashedCount: 0,
+      }),
+    });
+    const { input, onSend } = setup({
+      api,
+      sessionId: "current",
+      allowedSpaceIds: ["spc_1"],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add attachments and context" }));
+    const opt = await screen.findByRole("option", { name: /Kyoto Trip/ });
+    expect(screen.queryByRole("option", { name: /Private Tax/ })).toBeNull();
+    fireEvent.click(opt);
+    fireEvent.change(input, { target: { value: "@Kyoto Trip check dates" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("@Kyoto Trip check dates", {
+      mentions: [{ kind: "space", id: "spc_1", label: "Kyoto Trip", start: 0, end: 11 }],
+    });
   });
 });

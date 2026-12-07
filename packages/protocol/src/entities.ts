@@ -45,6 +45,8 @@ export interface Agent {
   allowedConnectorIds?: string[] | null;
   /** Null or omitted allows all Knowledge; a list limits access to those pages and their live descendants; empty disables pages. */
   allowedKnowledgePageIds?: string[] | null;
+  /** Null or omitted allows all Spaces; a list limits access to those Space IDs; empty disables Spaces. */
+  allowedSpaceIds?: string[] | null;
   /** Whether this agent can create, change, pause and delete the triggers of other agents. Defaults to false. */
   canCreateTriggersForOtherAgents?: boolean;
   /** Per-agent capability switches (workspace, web, browser, library, images, knowledge, memory, history, triggers, delegation). */
@@ -360,8 +362,8 @@ export interface Attachment {
 
 /** UTF-16 offsets into Message.text, as used by browser selection APIs. */
 export interface MessageMention {
-  /** "page": a Knowledge page; the agent reads its latest revision (the message keeps no revision). */
-  kind: "connector" | "chat" | "page";
+  /** "page": a Knowledge page; "space": a Space; the agent reads its latest revision. */
+  kind: "connector" | "chat" | "page" | "space";
   id: string;
   label: string;
   start: number;

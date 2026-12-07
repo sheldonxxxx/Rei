@@ -87,6 +87,11 @@ export interface KnowledgeChanged {
   type: "knowledge.changed";
   pageId: string | null;
 }
+/** A Space changed (or several did: spaceId null); the Spaces view refetches what it shows. */
+export interface SpacesChanged {
+  type: "spaces.changed";
+  spaceId: string | null;
+}
 /** The companion agent changed: the user picked another, its agent was deleted, or its home chat was replaced. */
 export interface CompanionChanged {
   type: "companion.changed";
@@ -106,6 +111,7 @@ export type GlobalEvent =
   | SkillsChanged
   | PluginsChanged
   | KnowledgeChanged
+  | SpacesChanged
   | CompanionChanged;
 
 // ---- session stream: the Conversation View ----------------------------------------------------------------------------

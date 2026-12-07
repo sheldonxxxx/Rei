@@ -86,6 +86,7 @@ export const AgentCapabilitiesSchema = named(
     library: ReadWriteAccessSchema,
     images: bool(),
     knowledge: ReadWriteAccessSchema,
+    spaces: ReadWriteAccessSchema,
     memory: ReadWriteAccessSchema,
     chatHistory: ScopeAccessSchema,
     triggers: ScopeAccessSchema,
@@ -99,6 +100,7 @@ export const AgentCapabilitiesPatchSchema = obj({
   library: opt(ReadWriteAccessSchema),
   images: opt(bool()),
   knowledge: opt(ReadWriteAccessSchema),
+  spaces: opt(ReadWriteAccessSchema),
   memory: opt(ReadWriteAccessSchema),
   chatHistory: opt(ScopeAccessSchema),
   triggers: opt(ScopeAccessSchema),
@@ -117,6 +119,7 @@ export const AgentSchema = named(
     defaultProfile: ProfileNameSchema,
     allowedConnectorIds: opt(nullable(arr(str()))),
     allowedKnowledgePageIds: opt(nullable(arr(str()))),
+    allowedSpaceIds: opt(nullable(arr(str()))),
     canCreateTriggersForOtherAgents: opt(bool()),
     capabilities: opt(AgentCapabilitiesSchema),
     homeSessionId: str({ description: "The agent's pinned home chat." }),
@@ -346,7 +349,7 @@ true satisfies Same<Static<typeof AttachmentSchema>, Attachment>;
 export const MessageMentionSchema = named(
   "MessageMention",
   obj({
-    kind: oneOf(["connector", "chat", "page"]),
+    kind: oneOf(["connector", "chat", "page", "space"]),
     id: str(),
     label: str(),
     start: int({ minimum: 0, description: "UTF-16 offset into the message text." }),

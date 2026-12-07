@@ -29,6 +29,8 @@ import type {
   CreateKnowledgeMcpTokenRequest,
   CreateSessionRequest,
   CreateSessionResponse,
+  CreateSpaceFeedRequest,
+  CreateSpaceRequest,
   CreateTriggerRequest,
   DecideApprovalGroupRequest,
   DecideApprovalRequest,
@@ -43,6 +45,7 @@ import type {
   EditMessageResponse,
   EndTakeoverRequest,
   EndTakeoverResponse,
+  EnsureSpacePairedSessionRequest,
   ErrorBody,
   ErrorInfo,
   EventSourcesResponse,
@@ -106,6 +109,19 @@ import type {
   SkillResponse,
   SkillSavedResponse,
   SkillsResponse,
+  SpaceAccessResponse,
+  SpaceActionRequest,
+  SpaceActionResponse,
+  SpaceFeedResponse,
+  SpaceFeedsResponse,
+  SpaceListResponse,
+  SpaceMutateRequest,
+  SpaceMutateResponse,
+  SpacePairedSessionResponse,
+  SpaceResponse,
+  SpaceRevisionResponse,
+  SpaceTagsResponse,
+  SpaceTrashResponse,
   StartTakeoverResponse,
   StepDetailResponse,
   SurfaceActionRequest,
@@ -138,6 +154,8 @@ import type {
   UpdateSessionRequest,
   UpdateSessionResponse,
   UpdateSkillRequest,
+  UpdateSpaceAccessRequest,
+  UpdateSpaceRequest,
   UpdateTimeZoneRequest,
   UpdateTitleSettingsRequest,
   UpdateTriggerRequest,
@@ -405,6 +423,47 @@ export function createApi(options: ApiOptions = {}) {
     rotateKnowledgeMcpToken: (id: string) =>
       post<KnowledgeMcpSecretResponse>(`/api/knowledge/mcp/tokens/${enc(id)}/rotate`),
     revokeKnowledgeMcpToken: (id: string) => request<OkResponse>("DELETE", `/api/knowledge/mcp/tokens/${enc(id)}`),
+
+    // ---- spaces ----
+    listSpaces: (query?: { status?: "active" | "archived" | "all"; q?: string; tag?: string }) => {
+      const qs = new URLSearchParams();
+      if (query?.status) qs.set("status", query.status);
+      if (query?.q) qs.set("q", query.q);
+      if (query?.tag) qs.set("tag", query.tag);
+      const suffix = qs.toString();
+      return request<SpaceListResponse>("GET", `/api/spaces${suffix ? `?${suffix}` : ""}`);
+    },
+    spaceTrash: () => request<SpaceTrashResponse>("GET", "/api/spaces/trash"),
+    spaceTags: () => request<SpaceTagsResponse>("GET", "/api/spaces/tags"),
+    createSpace: (req: CreateSpaceRequest) => post<SpaceResponse>("/api/spaces", req),
+    getSpace: (id: string) => request<SpaceResponse>("GET", `/api/spaces/${enc(id)}`),
+    getSpaceRevision: (id: string, revision: number) =>
+      request<SpaceRevisionResponse>("GET", `/api/spaces/${enc(id)}/revisions/${revision}`),
+    updateSpace: (id: string, req: UpdateSpaceRequest) =>
+      request<SpaceResponse>("PATCH", `/api/spaces/${enc(id)}`, req),
+    mutateSpace: (id: string, req: SpaceMutateRequest) =>
+      post<SpaceMutateResponse>(`/api/spaces/${enc(id)}/mutate`, req),
+    spaceAction: (id: string, req: SpaceActionRequest) =>
+      post<SpaceActionResponse>(`/api/spaces/${enc(id)}/actions`, req),
+    markSpaceViewed: (id: string) => post<SpaceResponse>(`/api/spaces/${enc(id)}/viewed`, {}),
+    restoreSpaceRevision: (id: string, revision: number) =>
+      post<SpaceResponse>(`/api/spaces/${enc(id)}/restore-revision`, { revision }),
+    trashSpace: (id: string) => post<SpaceResponse>(`/api/spaces/${enc(id)}/trash`, {}),
+    restoreSpace: (id: string) => post<SpaceResponse>(`/api/spaces/${enc(id)}/restore`, {}),
+    purgeSpace: (id: string) => request<OkResponse>("DELETE", `/api/spaces/${enc(id)}`, { confirm: true }),
+    getSpaceAccess: (id: string) => request<SpaceAccessResponse>("GET", `/api/spaces/${enc(id)}/access`),
+    updateSpaceAccess: (id: string, req: UpdateSpaceAccessRequest) =>
+      request<SpaceAccessResponse>("PATCH", `/api/spaces/${enc(id)}/access`, req),
+    ensureSpacePairedSession: (id: string, req: EnsureSpacePairedSessionRequest = {}) =>
+      post<SpacePairedSessionResponse>(`/api/spaces/${enc(id)}/paired-session`, req),
+    getSpaceFeeds: (id: string) => request<SpaceFeedsResponse>("GET", `/api/spaces/${enc(id)}/feeds`),
+    createSpaceFeed: (id: string, req: CreateSpaceFeedRequest) =>
+      post<SpaceFeedResponse>(`/api/spaces/${enc(id)}/feeds`, req),
+    deleteSpaceFeed: (id: string, feedId: string) =>
+      request<OkResponse>("DELETE", `/api/spaces/${enc(id)}/feeds/${enc(feedId)}`),
+    refreshSpaceFeed: (id: string, feedId: string) =>
+      post<SpaceFeedResponse>(`/api/spaces/${enc(id)}/feeds/${enc(feedId)}/refresh`, {}),
+
     listFiles: (query: Record<string, string> = {}) =>
       request<LibraryList>("GET", `/api/files?${new URLSearchParams(query)}`),
     getFile: (id: string) => request<LibraryDetail>("GET", `/api/files/${enc(id)}`),

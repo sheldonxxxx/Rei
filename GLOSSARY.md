@@ -83,6 +83,10 @@ _Avoid_: Category, folder
 A top-level page that the user or an agent can deliberately choose as the place for something not yet filed. Nothing is ever placed there automatically.
 _Avoid_: Default folder, unsorted
 
+**Space**:
+A persistent, cross-session interactive workspace maintained jointly by the owner and agents (`/spaces/:id`), backed by an A2UI v1.0 component tree and JSON data model (`rei/catalog/1`), numbered revision history with one-click Restore, 30-day Trash, optional Live Connector Feeds, and a lazy paired chat session. See [`docs/spaces.md`](docs/spaces.md).
+_Avoid_: Dashboard (alone), Knowledge page (Spaces hold structured live UI state rather than Markdown prose)
+
 **OAuth attempt**:
 One ChatGPT sign-in in progress, from starting authorization through completion, explicit cancellation, or expiry. Leaving and reopening Rei’s provider settings can resume the same attempt.
 _Avoid_: Provider connection (the saved result of a successful attempt)
