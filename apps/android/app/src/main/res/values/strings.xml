@@ -1498,7 +1498,7 @@
     <string name="settings_providers_endpoint_group">Endpoint</string>
     <string name="settings_providers_base_url">Base URL</string>
     <string name="settings_providers_base_url_placeholder">https://api.example.com/v1</string>
-    <string name="settings_providers_base_url_hint">HTTPS endpoints are supported. HTTP works for localhost and host.docker.internal.</string>
+    <string name="settings_providers_base_url_hint">Use an HTTP or HTTPS URL without credentials, query parameters or fragments.</string>
     <string name="settings_providers_api_label">API</string>
     <string name="settings_providers_api_chat">Chat Completions</string>
     <string name="settings_providers_api_responses">Responses</string>
