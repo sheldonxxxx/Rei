@@ -16,18 +16,26 @@ let tokenizer: Tiktoken | undefined;
 // Opaque values a provider hands back so that a reply can be replayed, such as encrypted reasoning. The model does not
 // read them as text, and counting their characters can nearly double the estimate of a reasoning chat.
 const REPLAY_SIGNATURES = new Set(["textSignature", "thinkingSignature", "thoughtSignature"]);
-const tokens = (value: unknown) => {
-  tokenizer ??= new Tiktoken(o200k);
-  const text =
-    JSON.stringify(value, (key, v) => {
-      if (REPLAY_SIGNATURES.has(key)) return undefined;
-      return key === "data" && typeof v === "string" ? "[binary]" : v;
-    }) ?? "";
-  // Bound BPE work on unusually long, repetitive reports. Chunk boundaries conservatively overestimate tokens.
-  let count = 0;
-  for (let at = 0; at < text.length; at += 2048) count += tokenizer.encode(text.slice(at, at + 2048)).length;
-  return count;
-};
+type TokenCountSource = "message" | "system_prompt" | "other_context";
+type TokenCountFailure = (error: unknown, source: TokenCountSource, role?: string) => void;
+
+function tokens(value: unknown, source: TokenCountSource, report?: TokenCountFailure, role?: string): number {
+  try {
+    tokenizer ??= new Tiktoken(o200k);
+    const text =
+      JSON.stringify(value, (key, v) => {
+        if (REPLAY_SIGNATURES.has(key)) return undefined;
+        return key === "data" && typeof v === "string" ? "[binary]" : v;
+      }) ?? "";
+    // Bound BPE work on long reports. Count reserved marker spellings as ordinary text in arbitrary chat content.
+    let count = 0;
+    for (let at = 0; at < text.length; at += 2048) count += tokenizer.encode(text.slice(at, at + 2048), [], []).length;
+    return count;
+  } catch (error) {
+    report?.(error, source, role);
+    throw error;
+  }
+}
 const textOf = (m: Entry): string =>
   typeof m.content === "string"
     ? m.content
@@ -65,6 +73,7 @@ interface HomeProjection {
   midConversationSystem?: boolean;
   windowBudget?: number;
   compact?: () => void;
+  tokenCountFailed?: TokenCountFailure;
 }
 
 /**
@@ -91,8 +100,12 @@ export function selectHomeMessages<T extends Entry>(
   // Providers without mid-conversation system updates replay section replacements and tool changes into a single
   // prompt. Count that effective state while leaving the original messages for the transport to render.
   const folded = projection.midConversationSystem === false;
-  const mandatorySystem = folded ? tokens(getCurrentSystemMessage(messages as unknown as Message[])) : 0;
-  const counts = messages.map((m) => (folded && system(m) ? 0 : tokens(m)));
+  const mandatorySystem = folded
+    ? tokens(getCurrentSystemMessage(messages as unknown as Message[]), "system_prompt", projection.tokenCountFailed)
+    : 0;
+  const counts = messages.map((m) =>
+    folded && system(m) ? 0 : tokens(m, "message", projection.tokenCountFailed, m.role),
+  );
   const total = mandatorySystem + counts.reduce((sum, count) => sum + count, 0);
   const removable = (i: number) => i !== summary && !system(messages[i]!);
 
@@ -147,7 +160,9 @@ export function homeMessages(
         (r.created_at < run.created_at || (r.created_at === run.created_at && r.id <= runId)),
     );
   const lastHuman = humans.at(-1);
-  const windowBudget = contextWindow ? Math.max(1, Math.floor(contextWindow * 0.75) - tokens(otherContext)) : undefined;
+  const windowBudget = contextWindow
+    ? Math.max(1, Math.floor(contextWindow * 0.75) - tokens(otherContext, "other_context", projection.tokenCountFailed))
+    : undefined;
   const budget = Math.min(config.maxTokens, windowBudget ?? Infinity);
   // The user's latest message stays in view, so a large report or tool result never hides the question it answers.
   const humanDigest = lastHuman?.input_digest;
@@ -162,6 +177,7 @@ export function homeMessages(
         : {}),
       ...(windowBudget !== undefined ? { windowBudget } : {}),
       ...(projection.compact ? { compact: projection.compact } : {}),
+      ...(projection.tokenCountFailed ? { tokenCountFailed: projection.tokenCountFailed } : {}),
     },
   );
   // The run's later calls keep this start while it fits, so their requests share one prefix.

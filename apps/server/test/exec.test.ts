@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { Tiktoken } from "js-tiktoken/lite";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { tool } from "./helpers/approvals.ts";
 import { until } from "./helpers/client.ts";
 import { bash, type ExecServer, lastAssistant, run, startExecServer } from "./helpers/exec.ts";
@@ -19,6 +20,63 @@ const start = async (...args: Parameters<typeof startExecServer>): Promise<ExecS
 };
 
 describe("sandbox tools", () => {
+  it("continues a Home chat after bash returns a literal reserved token", async () => {
+    const s = await start();
+    const home = homeChat(s);
+    const result = await run(s, home, bash("printf '%s%s' '<|endo' 'ftext|>'"));
+    expect(result.runs.at(-1)?.status).toBe("completed");
+    expect(lastAssistant(result)).toContain("<|endoftext|>");
+    const followUp = await run(s, home, "Continue");
+    expect(followUp.runs.at(-1)?.status).toBe("completed");
+  });
+
+  it("logs a context count fault with run and task metadata while keeping tool output private", async () => {
+    const s = await start();
+    const home = homeChat(s);
+    const privateOutput = "private-tool-output-marker";
+    const encode = Tiktoken.prototype.encode;
+    const spy = vi.spyOn(Tiktoken.prototype, "encode").mockImplementation(function (this: Tiktoken, text, ...options) {
+      if (text.includes(privateOutput)) {
+        throw new Error(`The text contains a special token that is not allowed: ${privateOutput}`);
+      }
+      return encode.call(this, text, ...options);
+    });
+    try {
+      const result = await run(s, home, bash("printf '%s%s' 'private-tool-' 'output-marker'"));
+      const failed = result.runs.at(-1);
+      const treeId = treeOf(s, home);
+      expect(failed).toMatchObject({ status: "failed", error: { code: "faulted" } });
+      const logs = s.logs.map((line) => JSON.parse(line));
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          event: "context.token_count_failed",
+          treeId,
+          sessionId: home,
+          runId: failed!.id,
+          source: "message",
+          messageRole: "toolResult",
+          errorCode: "reserved_token",
+          errorClass: "Error",
+        }),
+      );
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          event: "pi.report",
+          treeId,
+          kind: "task_faulted",
+          reason: "threw",
+          taskId: expect.any(Number),
+          taskKind: "pi.generation",
+          conversationId: expect.any(Number),
+          errorClass: "Error",
+        }),
+      );
+      expect(s.logs.join("\n")).not.toContain(privateOutput);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("run read, write, edit and bash in a workspace of the chat's agent", async () => {
     const s = await start();
     const id = await chat(s);
