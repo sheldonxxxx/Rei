@@ -511,6 +511,21 @@ export class TreeManager {
           this.#pins,
           {
             midConversationSystem: midConversationSystem === true,
+            tokenCountFailed: (error, source, role) => {
+              d.log.warn("context.token_count_failed", {
+                treeId,
+                sessionId,
+                runId,
+                source,
+                messageRole: role && /^(system|user|assistant|toolResult)$/.test(role) ? role : undefined,
+                ...classifyError(error, (cause) =>
+                  cause instanceof Error &&
+                  cause.message.startsWith("The text contains a special token that is not allowed:")
+                    ? "reserved_token"
+                    : undefined,
+                ),
+              });
+            },
             ...(ts?.home && runId ? { compact: () => this.#checkHomeBudget(ts, true) } : {}),
           },
         );
@@ -731,8 +746,16 @@ export class TreeManager {
             : {}),
         }),
         onReport: (report) => {
-          const error = "error" in report ? report.error : undefined;
-          d.log.warn("pi.report", { treeId, kind: report.kind, error: error instanceof Error ? error.name : "error" });
+          const task = "task" in report ? report.task : undefined;
+          d.log.warn("pi.report", {
+            treeId,
+            kind: report.kind,
+            taskId: task?.id,
+            taskKind: task?.kind,
+            conversationId: task?.conversationId,
+            reason: "reason" in report ? report.reason : undefined,
+            ...classifyError(report.error),
+          });
         },
       },
       context,
