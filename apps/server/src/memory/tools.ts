@@ -21,7 +21,6 @@ import { replyText } from "../surfaces/text.ts";
 import { HttpError } from "../util/errors.ts";
 import { localDay, localDayRange } from "../util/time.ts";
 import { formatMemoryDoc } from "./format.ts";
-import { looksSecret, SECRET_REFUSAL } from "./guard.ts";
 import type { MemoryService } from "./service.ts";
 
 export const MEMORY_CONNECTOR = "memory";
@@ -251,7 +250,6 @@ export function createMemoryWriteExtension(deps: MemoryToolsDeps): Extension {
       replay: "safe",
       execute: async (args, api) =>
         withWriter(api.conversationId, (session, run, direct) => {
-          if (looksSecret(args.text)) return fail(SECRET_REFUSAL);
           const doc = (args.doc ?? "profile") as MemoryDoc;
           if (!direct) {
             memory.lines.suggest({ doc, agentId: session.agent_id, op: "add", text: args.text, sessionId: session.id });
@@ -291,7 +289,6 @@ export function createMemoryWriteExtension(deps: MemoryToolsDeps): Extension {
       replay: "safe",
       execute: async (args, api) =>
         withWriter(api.conversationId, (session, run, direct) => {
-          if (looksSecret(args.text)) return fail(SECRET_REFUSAL);
           const found = editable(args.id, session);
           if (found.error) return found.error;
           if (args.doc !== undefined && args.doc !== found.line.doc)

@@ -3,7 +3,6 @@
 // memory tools work either way; this only decides whether completed chats are reviewed in the background.
 import type { FinishedInput } from "../store/store.ts";
 import type { Logger } from "../util/log.ts";
-import { looksSecret } from "./guard.ts";
 import { reviewCandidate, reviewSource } from "./review-source.ts";
 import { type ReviewerDeps, type ReviewJob, type ReviewOutcome, runMemoryReview } from "./reviewer.ts";
 
@@ -156,7 +155,7 @@ export class MemoryMaintainer {
           job.source_run_id,
         );
         const source = row ? reviewSource(store, row.run_id) : undefined;
-        return source && !looksSecret(source.text) ? [source] : [];
+        return source ? [source] : [];
       });
       if (signal.aborted) result = { status: "failed", diagnostic: "STOPPED" };
       else if (this.#d.lines.revision() !== job.memory_revision)

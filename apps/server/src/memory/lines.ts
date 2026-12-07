@@ -17,7 +17,6 @@ import type { AppStore } from "../store/store.ts";
 import { HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { memoryDocTokens } from "./format.ts";
-import { looksSecret } from "./guard.ts";
 import { reviewSource } from "./review-source.ts";
 import type { ReviewAuthority, ReviewChange, ReviewResult } from "./review-types.ts";
 import { lineId, parseLineId, type SuggestionRow, toSuggestion } from "./rows.ts";
@@ -518,7 +517,6 @@ export class MemoryLines {
             return fail("INVALID_FORMAT");
           const source = allowed.get(c.sourceMessageId);
           if (!source || source.agentId !== authority.agentId) return fail("UNAUTHORIZED_SOURCE");
-          if (looksSecret(source.text)) return fail("SECRET");
           const corrected = this.#db.get(
             "SELECT 1 FROM memory_changes WHERE (doc = 'profile' OR agent_id = ?) AND (by = 'user' OR undone_at IS NOT NULL) AND (at >= ? OR undone_at >= ?) LIMIT 1",
             authority.agentId,
@@ -537,7 +535,6 @@ export class MemoryLines {
           if (corrected) return fail("USER_CORRECTION");
           if (c.op === "add" || c.op === "replace") {
             if (typeof c.text !== "string") return fail("INVALID_FORMAT");
-            if (looksSecret(c.text)) return fail("SECRET");
             if (
               // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point of this check.
               /[\u0000-\u001f\u007f]/u.test(c.text) ||

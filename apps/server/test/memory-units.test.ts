@@ -10,7 +10,6 @@ import {
   vectorToBlob,
 } from "../src/memory/embedder.ts";
 import { FUSION, fuse } from "../src/memory/fusion.ts";
-import { looksSecret, SECRET_REFUSAL } from "../src/memory/guard.ts";
 import { bigramTokens, ftsText, hasIdLikeToken, matchExpr, queryTerms } from "../src/memory/keyword.ts";
 import { CHUNK_TOKENS, chunkText, estimateTokens, snippetAround } from "../src/memory/text.ts";
 import { VectorCache } from "../src/memory/vectors.ts";
@@ -249,29 +248,6 @@ describe("the fake embedder's meaning", () => {
     };
     expect(dot(fakeVector("my car"), fakeVector("my automobile"))).toBeGreaterThan(0.9);
     expect(dot(fakeVector("my car"), fakeVector("dentist appointment"))).toBeLessThan(0.1);
-  });
-});
-
-describe("the secret guard", () => {
-  it("refuses keys, passwords, one-time codes and card numbers", () => {
-    for (const t of [
-      "my password is hunter2hunter2",
-      "api key sk-abcdefghijklmnopqrstuvwxyz0123456789",
-      "card 4111 1111 1111 1111",
-      "the one-time code is 482913",
-      "token ghp_abcdefghijklmnopqrstuvwxyz0123456789",
-    ])
-      expect(looksSecret(t), t).toBe(true);
-    expect(SECRET_REFUSAL).toMatch(/never holds passwords/);
-  });
-  it("lets ordinary facts through", () => {
-    for (const t of [
-      "Prefers aisle seats",
-      "Lives in Osaka",
-      "Daughter's birthday is 3 March",
-      "Phone number ends in 42",
-    ])
-      expect(looksSecret(t), t).toBe(false);
   });
 });
 
