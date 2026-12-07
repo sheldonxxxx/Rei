@@ -22,6 +22,8 @@ In **Chat options** or **Settings → General**, turn **Show details** on for De
 
 The composer's context indicator shows the latest model call's reported usage and capacity when available. It is a snapshot of that call; an unsent draft is not included. **Settings → Usage** shows recorded model usage by period, purpose, model, and agent.
 
+When a reply has a throughput measurement, its **Finished** timestamp also shows output tokens per second. **Usage → Rei → By model** shows the same measure per provider and model for the selected period, with the number of measured calls. Rei divides validated output tokens by total time spent in the measured model calls, including the wait for a response. Tool and approval time are excluded. Usage measures new calls after the upgrade. A historical reply can show throughput when its trace still has the required data.
+
 The first time you open Rei, your browser's time zone is saved as yours. The assistant is told today's date and your time zone, so "today" and clock times follow you. To change it, use **Settings → General → Time zone**.
 
 ## Configure model providers

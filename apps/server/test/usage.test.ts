@@ -122,6 +122,61 @@ function fixture() {
 }
 
 describe("permanent daily usage", () => {
+  it("weights throughput by measured call time and preserves it outside trace retention", () => {
+    const f = fixture();
+    const finish = (start: number, ms: number, output: number, status: "ok" | "aborted", ev: UsageEvidence | null) => {
+      f.at(start);
+      const step = f.begin();
+      step.usageEvidence = ev;
+      f.at(start + ms);
+      step.finish(status, message({ output }));
+      return step;
+    };
+    try {
+      const first = finish(activation, 2000, 100, "ok", { ...evidence, output: 100 });
+      const day2 = activation + 86_400_000;
+      finish(day2, 9000, 900, "ok", { ...evidence, output: 900 });
+      finish(day2 + 10_000, 1000, 150, "aborted", evidence);
+      finish(day2 + 11_000, 1000, 150, "ok", null);
+      finish(day2 + 12_000, 0, 150, "ok", evidence);
+      finish(day2 + 13_000, 1000, 0, "ok", { ...evidence, output: 0 });
+      first.finish("ok", message({ output: 100 }));
+      f.db.run("DELETE FROM steps");
+      f.reopen();
+      const row = f.read().byModel[0]!;
+      expect(row.usage.modelCalls).toBe(6);
+      expect(row.outputThroughput?.measuredCalls).toBe(2);
+      expect(row.outputThroughput?.tokensPerSecond).toBeCloseTo(1000 / 11);
+      expect(f.read("today").byModel[0]!.outputThroughput).toEqual({ tokensPerSecond: 100, measuredCalls: 1 });
+    } finally {
+      f.close();
+    }
+  });
+
+  it("upgrades older usage buckets without deriving throughput from their token totals", () => {
+    const f = fixture();
+    try {
+      f.finish();
+      f.db.exec(
+        "ALTER TABLE usage_daily DROP COLUMN throughput_output_tokens; " +
+          "ALTER TABLE usage_daily DROP COLUMN throughput_ms; " +
+          "ALTER TABLE usage_daily DROP COLUMN throughput_calls;",
+      );
+      expect(initializeDatabase(f.db)).toBe(false);
+      const row = f.read().byModel[0]!;
+      expect(row.usage.tokens.outputTotal).toBe(150);
+      expect(row.outputThroughput).toEqual({ tokensPerSecond: null, measuredCalls: 0 });
+      const next = f.begin();
+      next.usageEvidence = evidence;
+      f.at(activation + 2000);
+      next.finish("ok", message());
+      expect(initializeDatabase(f.db)).toBe(false);
+      expect(f.read().byModel[0]!.outputThroughput).toEqual({ tokensPerSecond: 75, measuredCalls: 1 });
+    } finally {
+      f.close();
+    }
+  });
+
   it("starts usage tracking at installation and preserves it on restart", () => {
     const f = fixture();
     try {

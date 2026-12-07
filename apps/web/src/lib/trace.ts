@@ -11,6 +11,12 @@ export function duration(ms: number | null | undefined): string {
   return `${m} min ${Math.round(s - m * 60)} s`;
 }
 
+const throughputNumber = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+export function formatOutputThroughput(tokensPerSecond: number): string {
+  return `${throughputNumber.format(tokensPerSecond)} tok/s`;
+}
+
 const n = (v: number | null | undefined) => (v === null || v === undefined ? "?" : v.toLocaleString());
 
 /** "1,234 → 321 tokens" */

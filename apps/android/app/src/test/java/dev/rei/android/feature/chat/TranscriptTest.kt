@@ -43,6 +43,15 @@ class TranscriptTest {
     }
 
     @Test
+    fun repliesUseThroughputFromTheirOwnRunEvenWithoutActivity() {
+        val replies = listOf(reply("a1", "r1"), reply("a2", "r2"))
+        val traces = listOf(run("r1", null).copy(steps = emptyList(), outputTokensPerSecond = 84.3))
+        val items = buildTranscript(replies, traces, null, false).filterIsInstance<TranscriptItem.Reply>()
+        assertEquals(84.3, items.first().outputTokensPerSecond)
+        assertNull(items.last().outputTokensPerSecond)
+    }
+
+    @Test
     fun homeResultsUseStableMessageKeysInReadingOrder() {
         val events = TriggerMessage.Kind.entries.map { kind ->
             Message(kind.name, "trigger", "Update", "complete", trigger = TriggerMessage(kind, "t1", "Weather", null, "Update"))

@@ -20,6 +20,7 @@ import { providerDisplayName } from "./providers/names.ts";
 import { approvalWaitTimes } from "./store/approvals.ts";
 import { type AppStore, toRun } from "./store/store.ts";
 import { offeredToolChanges } from "./trace-tools.ts";
+import { outputThroughputSample, outputTokensPerSecond } from "./usage/accounting.ts";
 import { fromUtf8 } from "./util/encoding.ts";
 import { HttpError, notFound } from "./util/errors.ts";
 
@@ -42,6 +43,7 @@ interface StepRow {
   latency_ms: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  context_output: number | null;
   cached_tokens: number | null;
   reasoning_tokens: number | null;
   total_tokens: number | null;
@@ -181,10 +183,10 @@ export function sessionTrace(
           "SELECT * FROM steps WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY started_at, id",
           JSON.stringify(page.map((r) => r.id)),
         );
-  const byRun = new Map<string, StepSummary[]>();
+  const byRun = new Map<string, StepRow[]>();
   for (const s of steps) {
     const list = byRun.get(s.run_id!) ?? [];
-    list.push(withPage(db, s, toStep(s, sessionId, providerNames)));
+    list.push(s);
     byRun.set(s.run_id!, list);
   }
   // A failed run the user went on from (Continue): the next run of the session is a continue. It has its own trace.
@@ -192,10 +194,12 @@ export function sessionTrace(
     everyRun.flatMap((r, i) => (r.kind === "continue" && i > 0 ? [everyRun[i - 1]!.id] : [])),
   );
   const runs: RunTrace[] = page.map((r) => {
-    const list = byRun.get(r.id) ?? [];
+    const rows = byRun.get(r.id) ?? [];
+    const list = rows.map((s) => withPage(db, s, toStep(s, sessionId, providerNames)));
     const llm = list.filter((s) => s.type === "llm.call");
     const durationMs = r.ended_at === null ? null : r.ended_at - r.started_at;
     const approvalWaitMs = Math.min(Math.max(0, durationMs ?? 0), waitTimes.get(r.id) ?? 0);
+    const throughput = durationMs === null ? null : runOutputThroughput(rows);
     return {
       run: toRun(r),
       // A continue has no input of its own: it belongs under the message whose reply it went on with.
@@ -207,11 +211,25 @@ export function sessionTrace(
         toolCalls: list.filter((s) => s.type === "tool.call").length,
         tokens: llm.reduce((n, s) => n + (s.tokens?.total ?? 0), 0),
         durationMs,
+        ...(throughput !== null ? { outputTokensPerSecond: throughput } : {}),
         ...(approvalWaitMs > 0 ? { approvalWaitMs } : {}),
       },
     };
   });
   return { session, runs, next: more ? page[page.length - 1]!.id : null };
+}
+
+function runOutputThroughput(rows: StepRow[]): number | null {
+  let outputTokens = 0;
+  let durationMs = 0;
+  for (const row of rows) {
+    if (row.type !== "llm.call") continue;
+    const sample = outputThroughputSample(row.status, row.context_output, row.latency_ms);
+    if (!sample) continue;
+    outputTokens += sample.outputTokens;
+    durationMs += sample.durationMs;
+  }
+  return outputTokensPerSecond(outputTokens, durationMs);
 }
 
 /** Cuts every string over the limit; returns the value and whether anything was cut. */

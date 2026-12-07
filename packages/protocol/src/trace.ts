@@ -102,6 +102,8 @@ export interface RunTrace {
     toolCalls: number;
     tokens: number;
     durationMs: number | null;
+    /** Validated output tokens per second of measured model calls in a finished run. */
+    outputTokensPerSecond?: number;
     /** Time spent waiting for decisions in this run. */
     approvalWaitMs?: number;
   };

@@ -3733,6 +3733,9 @@
               },
               "approvalWaitMs": {
                 "type": "number"
+              },
+              "outputTokensPerSecond": {
+                "type": "number"
               }
             },
             "required": [
@@ -37604,6 +37607,29 @@
                           },
                           "usage": {
                             "$ref": "#/components/schemas/UsageTotals"
+                          },
+                          "outputThroughput": {
+                            "type": "object",
+                            "properties": {
+                              "tokensPerSecond": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "measuredCalls": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "tokensPerSecond",
+                              "measuredCalls"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [

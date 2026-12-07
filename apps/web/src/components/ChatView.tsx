@@ -457,6 +457,10 @@ export function ChatView({
     [state.messages, state.runs],
   );
   const trace = useTrace(api, sessionId, state.ready, traceRev);
+  const runThroughput = useMemo(
+    () => new Map(trace.runs.map(({ run, totals }) => [run.id, totals.outputTokensPerSecond])),
+    [trace.runs],
+  );
   // The transcript and its run traces are one region, held shut until both have landed: what arrives with them was already
   // there, while anything a run produces afterwards arrives.
   const regionLive = useRegionLive(sessionId, !state.ready || !trace.loaded);
@@ -1146,6 +1150,7 @@ export function ChatView({
                               memory={memory}
                               onOpenPage={openKnowledge}
                               latest={g.message.id === latestReplyId}
+                              outputTokensPerSecond={g.message.runId ? runThroughput.get(g.message.runId) : undefined}
                             />
                             {stepRuns
                               .get(g.message.id)

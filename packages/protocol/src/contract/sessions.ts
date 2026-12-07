@@ -227,6 +227,7 @@ export const RunTraceSchema = named(
       tokens: num(),
       durationMs: nullable(num()),
       approvalWaitMs: opt(num()),
+      outputTokensPerSecond: opt(num()),
     }),
   }),
 );
