@@ -142,7 +142,7 @@ Service logs are JSON lines with ids and codes, never message text. [Service log
 
 In the web app, open **Settings → Providers** and choose **Custom OpenAI-compatible endpoint**. For oMLX running on the same Mac as Docker, use `http://host.docker.internal:18000/v1` when Rei runs in local Docker (adjust the port to match oMLX). Enter the oMLX API key, then click **Scan models**. Review the returned model IDs and keep the chat models you want to offer; a server's model list can also include speech and embedding models. Save the connection, then choose the chat and background defaults in **Settings → Models**.
 
-Custom providers default to Chat Completions; choose Responses if the endpoint serves `/responses`. Scanning requests the endpoint's `/models` list through Rei's gateway. When editing a saved connection, a blank API-key field keeps its key for scans against the same URL. Credentials are never returned to the browser. HTTPS is supported for remote providers; plain HTTP is limited to localhost and the `host.docker.internal` container-to-host bridge.
+Custom providers default to Chat Completions; choose Responses if the endpoint serves `/responses`. Scanning requests the endpoint's `/models` list through Rei's gateway. When editing a saved connection, a blank API-key field keeps its key for scans against the same URL. Credentials are never returned to the browser. Custom endpoints accept HTTP and HTTPS URLs without embedded credentials, query parameters, or fragments.
 
 ## Set up Memory
 

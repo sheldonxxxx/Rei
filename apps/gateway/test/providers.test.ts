@@ -106,29 +106,36 @@ describe("gateway provider settings", () => {
       expect(JSON.stringify(status)).not.toContain(privateValue);
   });
 
-  it("scans the container host endpoint and reuses keys only for the saved URL", async () => {
-    const saved = await providers.save({
-      kind: "openai-compatible",
-      name: "oMLX",
-      baseUrl: "http://host.docker.internal:18000/v1",
-      apiKey: "local-test-key",
-      models: ["small-model"],
-    });
-    const fetch = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(Response.json({ data: [{ id: "small-model" }, { id: "small-model" }, { id: 23 }] }));
-    expect(await providers.scanModels({ id: saved.id, baseUrl: saved.baseUrl! })).toEqual({ models: ["small-model"] });
-    expect(fetch).toHaveBeenLastCalledWith(
-      `${saved.baseUrl}/models`,
-      expect.objectContaining({ headers: { authorization: "Bearer local-test-key" }, redirect: "error" }),
-    );
-    fetch.mockResolvedValueOnce(Response.json({ data: [] }));
-    await providers.scanModels({ id: saved.id, baseUrl: "https://another.example/v1" });
-    expect(fetch).toHaveBeenLastCalledWith(
-      "https://another.example/v1/models",
-      expect.objectContaining({ headers: {} }),
-    );
-  });
+  it.each(["http://host.docker.internal:18000/v1", "http://192.0.2.5:18000/v1", "http://llm.example/v1"])(
+    "saves and scans %s and reuses keys only for the saved URL",
+    async (baseUrl) => {
+      const saved = await providers.save({
+        kind: "openai-compatible",
+        name: "oMLX",
+        baseUrl,
+        apiKey: "local-test-key",
+        models: ["small-model"],
+      });
+      expect(saved.baseUrl).toBe(baseUrl);
+      expect(await providers.token(saved.id)).toBe("local-test-key");
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(Response.json({ data: [{ id: "small-model" }, { id: "small-model" }, { id: 23 }] }));
+      expect(await providers.scanModels({ id: saved.id, baseUrl: saved.baseUrl! })).toEqual({
+        models: ["small-model"],
+      });
+      expect(fetch).toHaveBeenLastCalledWith(
+        `${saved.baseUrl}/models`,
+        expect.objectContaining({ headers: { authorization: "Bearer local-test-key" }, redirect: "error" }),
+      );
+      fetch.mockResolvedValueOnce(Response.json({ data: [] }));
+      await providers.scanModels({ id: saved.id, baseUrl: "https://another.example/v1" });
+      expect(fetch).toHaveBeenLastCalledWith(
+        "https://another.example/v1/models",
+        expect.objectContaining({ headers: {} }),
+      );
+    },
+  );
 
   it("reads each model's context and output limits from the endpoint and keeps only the saved, valid ones", async () => {
     const saved = await providers.save({
@@ -183,15 +190,8 @@ describe("gateway provider settings", () => {
     });
   });
 
-  it("rejects unsafe scan URLs and hides upstream authentication error bodies", async () => {
+  it("hides upstream authentication error bodies", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("secret-detail", { status: 401 }));
-    for (const baseUrl of [
-      "http://192.168.1.5/v1",
-      "https://user:password@example.com/v1",
-      "https://example.com/v1?api_key=secret",
-    ])
-      await expect(providers.scanModels({ baseUrl })).rejects.toThrow("Use HTTPS");
-    expect(fetch).not.toHaveBeenCalled();
     await expect(providers.scanModels({ baseUrl: "https://example.com/v1" })).rejects.toThrow("HTTP 401");
     fetch.mockResolvedValueOnce(Response.json({ wrong: [] }));
     await expect(providers.scanModels({ baseUrl: "https://example.com/v1" })).rejects.toThrow(
@@ -260,9 +260,6 @@ describe("gateway provider settings", () => {
       providers.save({ kind: "openai-compatible", name: "Bad", baseUrl: "https://llm.example/v1", models: [] }),
     ).rejects.toThrow("at least one model ID");
     await expect(
-      providers.save({ kind: "openai-compatible", name: "Bad", baseUrl: "http://192.168.1.5/v1", models: ["model-a"] }),
-    ).rejects.toThrow("Use HTTPS");
-    await expect(
       providers.save({
         kind: "openai-compatible",
         id: "openai",
@@ -271,6 +268,25 @@ describe("gateway provider settings", () => {
         models: ["model-a"],
       }),
     ).rejects.toThrow("reserved");
+  });
+
+  it.each([
+    "ftp://llm.example/v1",
+    "http://user:password@llm.example/v1",
+    "http://llm.example/v1?key=value",
+    "http://llm.example/v1#fragment",
+    "http://llm.example/v1?",
+    "http://llm.example/v1#",
+    "https://user:password@example.com/v1",
+    "https://example.com/v1?api_key=secret",
+  ])("rejects invalid provider endpoint %s", async (baseUrl) => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const message = "Use an HTTP or HTTPS URL without credentials, query parameters or fragments.";
+    await expect(
+      providers.save({ kind: "openai-compatible", name: "Bad", baseUrl, models: ["model-a"] }),
+    ).rejects.toThrow(message);
+    await expect(providers.scanModels({ baseUrl })).rejects.toThrow(message);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("stores the Responses API choice only for custom endpoints and defaults to Chat Completions", async () => {

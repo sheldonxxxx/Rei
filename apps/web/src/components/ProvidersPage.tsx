@@ -365,7 +365,7 @@ export function ProvidersPage({
                 <FieldDescription>
                   {go
                     ? "OpenCode Go's fixed endpoint. Requests go to /chat/completions or /responses."
-                    : "HTTPS endpoints are supported. HTTP supports localhost and host.docker.internal for local servers."}
+                    : "Use an HTTP or HTTPS URL without credentials, query parameters or fragments."}
                 </FieldDescription>
               </Field>
               <Field className="gap-2">

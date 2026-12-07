@@ -81,26 +81,19 @@ function keepLimits(raw: Record<string, ModelLimits>, models: string[]): Record<
   return out;
 }
 
-/** Plain HTTP is allowed only for local inference, including the container-to-host bridge. */
 function endpointUrl(raw: string): string {
   try {
     const url = new URL(raw);
     if (
-      !(
-        url.protocol === "https:" ||
-        (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]", "host.docker.internal"].includes(url.hostname))
-      ) ||
+      (url.protocol !== "https:" && url.protocol !== "http:") ||
       url.username ||
       url.password ||
-      url.search ||
-      url.hash
+      /[?#]/.test(url.href)
     )
       throw new Error();
     return url.href.replace(/\/+$/, "");
   } catch {
-    throw new Error(
-      "Use HTTPS, or HTTP on localhost or host.docker.internal, without credentials, query parameters or fragments.",
-    );
+    throw new Error("Use an HTTP or HTTPS URL without credentials, query parameters or fragments.");
   }
 }
 
