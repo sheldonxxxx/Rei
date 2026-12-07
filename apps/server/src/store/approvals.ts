@@ -9,6 +9,7 @@ import type {
   GrantLength,
   TaintLabel,
 } from "@rei/protocol";
+import { MCP_CONFIRMATION_OPERATION } from "@rei/protocol";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { GLOBAL_STREAM } from "./events.ts";
@@ -47,6 +48,7 @@ export interface ApprovalRow {
   group_id: string | null;
   tool_call_id: string | null;
   tool_task_id: string | null;
+  provider_task_id: string | null;
   execution: Exclude<Approval["execution"], "interrupted" | undefined> | null;
   execution_interrupted: number;
   parent_call_id: string | null;
@@ -108,7 +110,7 @@ export const toApproval = (r: ApprovalRow): Approval => ({
   lengths: JSON.parse(r.lengths) as GrantLength[],
   status: r.status as ApprovalStatus,
   ...(r.group_id ? { groupId: r.group_id } : {}),
-  ...(r.tool_task_id ? { resumesTool: true } : {}),
+  ...(r.tool_task_id || r.provider_task_id ? { resumesTool: true } : {}),
   ...(r.parent_call_id ? { parentCallId: r.parent_call_id } : {}),
   ...(r.cancel_reason ? { cancelReason: r.cancel_reason } : {}),
   ...(r.execution ? { execution: r.execution_interrupted ? "interrupted" : r.execution } : {}),
@@ -135,12 +137,12 @@ export const HOUR_MS = 3_600_000;
 export const MAX_GRANT_HOURS = 168;
 
 export function resumesTool(row: ApprovalRow): boolean {
-  return row.group_id !== null || row.tool_task_id !== null;
+  return row.group_id !== null || row.tool_task_id !== null || row.provider_task_id !== null;
 }
 
 /** Each decided approval (or group of grouped reads) of the runs that waited for a person: when it was asked and decided. */
 const APPROVAL_WAITS = `SELECT run_id, MIN(created_at) AS asked, MAX(decided_at) AS decided FROM approvals
-       WHERE run_id IN (SELECT value FROM json_each(?)) AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL)
+       WHERE run_id IN (SELECT value FROM json_each(?)) AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL)
        GROUP BY run_id, COALESCE(group_id, id) HAVING COUNT(*) = COUNT(decided_at)`;
 
 export function approvalWaitTimes(db: AppStore["db"], runIds: readonly string[]): Map<string, number> {
@@ -255,7 +257,7 @@ export class ApprovalStore {
   /** Denied or expired approvals whose outcome the agent has not been told yet. */
   unnotified(): ApprovalRow[] {
     return this.#db.all<ApprovalRow>(
-      "SELECT * FROM approvals WHERE status IN ('denied', 'expired') AND notified_at IS NULL AND group_id IS NULL AND tool_task_id IS NULL ORDER BY seq",
+      "SELECT * FROM approvals WHERE status IN ('denied', 'expired') AND notified_at IS NULL AND group_id IS NULL AND tool_task_id IS NULL AND provider_task_id IS NULL ORDER BY seq",
     );
   }
   markNotified(id: string): void {
@@ -279,13 +281,18 @@ export class ApprovalStore {
   findOrCreate(input: ApprovalDraft): { approval: Approval; number: number; created: boolean } {
     const result = this.app.tx(() => {
       const now = this.#now;
-      const checkpoint = input.taskId ? this.forTask(input.session.id, input.taskId) : undefined;
+      const providerConfirmation = input.operation === MCP_CONFIRMATION_OPERATION;
+      const checkpoint = !input.taskId
+        ? undefined
+        : providerConfirmation
+          ? this.confirmationsForTask(input.session.id, input.taskId).find((row) => row.args_hash === input.argsHash)
+          : this.forTask(input.session.id, input.taskId);
       if (checkpoint) return { approval: toApproval(checkpoint), number: checkpoint.seq, created: false };
       // An existing legacy request keeps its original approval and retry flow.
       let existing = input.group
         ? undefined
         : this.#db.get<ApprovalRow>(
-            "SELECT * FROM approvals WHERE session_id = ? AND tool = ? AND args_hash = ? AND status = 'pending' AND group_id IS NULL AND tool_task_id IS NULL",
+            "SELECT * FROM approvals WHERE session_id = ? AND tool = ? AND args_hash = ? AND status = 'pending' AND group_id IS NULL AND tool_task_id IS NULL AND provider_task_id IS NULL",
             input.session.id,
             input.tool,
             input.argsHash,
@@ -299,8 +306,8 @@ export class ApprovalStore {
       this.#db.run(
         `INSERT INTO approvals (id, session_id, session_title, agent_id, run_id, run_assigned_by, tool, args_json, args_hash, connector, operation, action_class,
            destination, summary, args_preview, taint, lengths, status, created_at, expires_at, preview_json, group_id, tool_call_id, tool_task_id,
-           parent_call_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+           parent_call_id, provider_task_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         input.session.id,
         input.session.title,
@@ -323,8 +330,9 @@ export class ApprovalStore {
         input.preview ? JSON.stringify(input.preview) : null,
         input.group?.id ?? null,
         input.group?.callId ?? null,
-        input.taskId ?? null,
+        providerConfirmation ? null : (input.taskId ?? null),
         input.taskId ? (input.parentCallId ?? null) : null,
+        providerConfirmation ? (input.taskId ?? null) : null,
       );
       const row = this.row(id)!;
       const approval = toApproval(row);
@@ -365,6 +373,14 @@ export class ApprovalStore {
   forTask(sessionId: string, taskId: string): ApprovalRow | undefined {
     return this.#db.get<ApprovalRow>(
       "SELECT * FROM approvals WHERE session_id = ? AND tool_task_id = ?",
+      sessionId,
+      taskId,
+    );
+  }
+
+  confirmationsForTask(sessionId: string, taskId: string): ApprovalRow[] {
+    return this.#db.all<ApprovalRow>(
+      "SELECT * FROM approvals WHERE session_id = ? AND provider_task_id = ? ORDER BY seq",
       sessionId,
       taskId,
     );
@@ -415,7 +431,7 @@ export class ApprovalStore {
     this.app.tx(() => {
       const changed = this.#db.run(
         `UPDATE approvals SET execution = ?, execution_interrupted = ?
-         WHERE id = ? AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL) AND status = 'approved' AND execution IS NULL`,
+         WHERE id = ? AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL) AND status = 'approved' AND execution IS NULL`,
         execution === "interrupted" ? "failed" : execution,
         Number(execution === "interrupted"),
         id,
@@ -428,7 +444,7 @@ export class ApprovalStore {
   settleRun(runId: string): void {
     this.app.tx(() => {
       const rows = this.#db.all<ApprovalRow>(
-        `SELECT * FROM approvals WHERE run_id = ? AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL)
+        `SELECT * FROM approvals WHERE run_id = ? AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL)
          AND execution IS NULL AND status IN ('pending', 'approved')`,
         runId,
       );
@@ -647,7 +663,7 @@ export class ApprovalStore {
     return this.app.tx(() => {
       const again = this.#db.get<ApprovalRow>(
         `SELECT * FROM approvals WHERE session_id = ? AND tool = ? AND args_hash = ? AND consumed_by = ?
-         AND ((group_id IS NULL AND tool_task_id IS NULL) OR id = ?) AND (? IS NULL OR id = ?)`,
+         AND ((group_id IS NULL AND tool_task_id IS NULL AND provider_task_id IS NULL) OR id = ?) AND (? IS NULL OR id = ?)`,
         sessionId,
         tool,
         argsHash,
@@ -665,7 +681,7 @@ export class ApprovalStore {
       const row = this.#db.get<ApprovalRow>(
         `SELECT * FROM approvals WHERE session_id = ? AND tool = ? AND args_hash = ? AND status = 'approved'
          AND consumed_by IS NULL AND once_expires_at > ? AND (? = 0 OR grant_length = 'once')
-         AND ((group_id IS NULL AND tool_task_id IS NULL) OR id = ?) AND (? IS NULL OR id = ?) ORDER BY seq LIMIT 1`,
+         AND ((group_id IS NULL AND tool_task_id IS NULL AND provider_task_id IS NULL) OR id = ?) AND (? IS NULL OR id = ?) ORDER BY seq LIMIT 1`,
         sessionId,
         tool,
         argsHash,

@@ -7,6 +7,7 @@ export interface McpCallSeen {
   args: unknown;
   stepId: string | undefined;
   auth: string | null;
+  confirmationId?: string;
 }
 
 export const tool = (
@@ -110,7 +111,14 @@ export class FakeMcpGateway {
         return json({ tools: this.tools.get(id) ?? [], fetchedAt: 5 });
       }
       if (m[2] === "/call") {
-        const seen: McpCallSeen = { connector: id, tool: body.tool, args: body.arguments, stepId: body.stepId, auth };
+        const seen: McpCallSeen = {
+          connector: id,
+          tool: body.tool,
+          args: body.arguments,
+          stepId: body.stepId,
+          auth,
+          ...(body.confirmationId ? { confirmationId: body.confirmationId } : {}),
+        };
         this.calls.push(seen);
         const r = this.callReply(seen);
         return json(r.json, r.status ?? 200);

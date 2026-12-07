@@ -637,6 +637,7 @@ export class TreeManager {
             catalog: d.catalog,
             directory,
             library: d.attachments?.library,
+            approvals: d.approvals,
             entries,
           }),
         );

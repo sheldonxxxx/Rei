@@ -1978,7 +1978,7 @@ export class AppStore {
         const moved = this.db.run(
           `UPDATE overlays SET run_id = ? WHERE session_id = ? AND kind = 'approval' AND run_id IS NULL
            AND ref_id IN (SELECT id FROM approvals WHERE session_id = ? AND run_id = ?
-                          AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL))`,
+                          AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL))`,
           reportRunId,
           parentId,
           report.sessionId,
@@ -2444,7 +2444,7 @@ export class AppStore {
     if (!row) return;
     const active = this.runs.nonTerminal(sessionId).length;
     const approvals = this.db.get<{ n: number; checkpoint: number | null }>(
-      `SELECT COUNT(*) AS n, MAX(group_id IS NOT NULL OR tool_task_id IS NOT NULL) AS checkpoint
+      `SELECT COUNT(*) AS n, MAX(group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL) AS checkpoint
        FROM approvals WHERE session_id = ? AND status = 'pending'`,
       sessionId,
     );

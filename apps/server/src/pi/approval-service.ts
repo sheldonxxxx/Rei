@@ -157,8 +157,9 @@ export class ApprovalService {
       try {
         const session = this.#store.getSessionRowAny(row.session_id);
         if (!session) continue;
-        if (row.tool_task_id !== null && row.status !== "pending") {
-          await this.#signal(session.tree_id, row.tool_task_id, ApprovalWake, row.id, context, options);
+        const taskId = row.tool_task_id ?? row.provider_task_id;
+        if (taskId !== null && row.status !== "pending") {
+          await this.#signal(session.tree_id, taskId, ApprovalWake, row.id, context, options);
           continue;
         }
         if (row.group_id === null || groups.has(row.group_id)) continue;

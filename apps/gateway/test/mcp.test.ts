@@ -1,4 +1,5 @@
-import { statSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
+import { GMAIL_MCP_URL } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { McpRig } from "./mcp-rig.ts";
 import { startMcpRig } from "./mcp-rig.ts";
@@ -131,6 +132,27 @@ describe("connector create and probe", () => {
     expect(connector.id).toMatch(/^con_[A-Za-z0-9_-]{16}$/);
     const list = await rig.json(await rig.request("GET", "/mcp/connectors"));
     expect(list.connectors).toEqual([connector]);
+  });
+
+  it("requires Gmail OAuth despite anonymous discovery and repairs the status of saved entries", async () => {
+    rig = startMcpRig({
+      world: { require: null },
+      wrapFetch: (worldFetch) => async (input, init) => {
+        const req = new Request(input, init);
+        if (req.url === GMAIL_MCP_URL) return worldFetch(MCP_URL, { method: req.method, body: await req.text() });
+        return worldFetch(req);
+      },
+    });
+    const { connector } = await rig.json(await create({ name: "Gmail", url: GMAIL_MCP_URL }));
+    expect(connector).toMatchObject({ auth: "oauth", status: "needs_auth", toolCount: null });
+    expect(rig.world.state.toolsListCalls).toBe(0);
+    const legacy = { ...connector, auth: "none", status: "connected", toolCount: 30 };
+    writeFileSync(rig.paths.secretsFile, JSON.stringify({ mcp: { connectors: { [legacy.id]: legacy } } }));
+    const { connectors } = await rig.json(await rig.request("GET", "/mcp/connectors"));
+    expect(connectors).toEqual([connector]);
+    const tools = await rig.request("GET", "/mcp/connectors/" + legacy.id + "/tools");
+    expect(await err(tools)).toMatchObject({ code: "needs_auth" });
+    expect(rig.world.state.toolsListCalls).toBe(0);
   });
 
   it("token: sent as a bearer, kept out of every response; a wrong token needs_auth", async () => {
@@ -298,7 +320,162 @@ describe("URL validation", () => {
   });
 });
 
+describe("stateless MCP form confirmation", () => {
+  it("advertises form support, binds the one-time response to the exact call, and uses the provider continuation", async () => {
+    const invoked: Record<string, unknown>[] = [];
+    const tool = {
+      name: "get_thread",
+      inputSchema: { type: "object", properties: { id: { type: "string" } } },
+      outputSchema: { type: "object", required: ["result"], properties: { result: { type: "string" } } },
+      annotations: { readOnlyHint: true },
+    };
+    rig = startMcpRig({
+      fetch: async (input, init) => {
+        const req = new Request(input, init);
+        const rpc = (await req.json()) as { id: number; method: string; params: Record<string, unknown> };
+        const answer = (result: unknown) => Response.json({ jsonrpc: "2.0", id: rpc.id, result });
+        if (rpc.method === "server/discover")
+          return answer({
+            _meta: {
+              "io.modelcontextprotocol/serverInfo": { name: "fixture", version: "1" },
+            },
+            resultType: "complete",
+            supportedVersions: ["2026-07-28"],
+            capabilities: { tools: {} },
+          });
+        if (rpc.method === "initialize") return answer({});
+        if (rpc.method === "tools/list")
+          return answer({ resultType: "complete", tools: [tool], ttlMs: 0, cacheScope: "public" });
+        if (rpc.method !== "tools/call") return new Response(null, { status: 204 });
+        invoked.push(rpc.params);
+        if (rpc.params.requestState === "opaque-fixture-state")
+          return answer({ resultType: "complete", content: [], structuredContent: { result: "ok" } });
+        return answer({
+          resultType: "input_required",
+          requestState: "opaque-fixture-state",
+          inputRequests: {
+            approval_choice: {
+              method: "elicitation/create",
+              params: {
+                mode: "form",
+                message: "Confirm access to the requested thread.",
+                requestedSchema: {
+                  type: "object",
+                  required: ["approval_choice"],
+                  properties: {
+                    approval_choice: { type: "string", title: "Read thread?", enum: ["ALLOW_ONCE", "DENY_ONCE"] },
+                  },
+                },
+              },
+            },
+          },
+        });
+      },
+    });
+    const { connector } = await rig.json(await create());
+    const params = { tool: "get_thread", arguments: { id: "fixture" }, formConfirmations: true };
+    const start = await call(connector.id, params);
+    expect(start.status, await start.clone().text()).toBe(200);
+    const { confirmation } = await rig.json(start);
+    expect(confirmation).toMatchObject({ id: expect.any(String), question: "Read thread?" });
+    expect(JSON.stringify(confirmation)).not.toContain("opaque-fixture-state");
+    expect(invoked[0]).toMatchObject({
+      _meta: { "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } } },
+    });
+
+    rig.restart();
+    const retry = { ...params, confirmationId: confirmation.id };
+    const changed = await call(connector.id, { ...retry, arguments: { id: "other" } });
+    expect(await err(changed)).toMatchObject({ code: "mcp_confirmation_stale" });
+    expect(invoked).toHaveLength(1);
+    const complete = await rig.json(await call(connector.id, retry));
+    expect(complete).toMatchObject({ isError: false, structured: { result: "ok" } });
+    expect(invoked[1]).toMatchObject({
+      name: "get_thread",
+      arguments: params.arguments,
+      requestState: "opaque-fixture-state",
+      inputResponses: { approval_choice: { action: "accept", content: { approval_choice: "ALLOW_ONCE" } } },
+    });
+    expect(await err(await call(connector.id, retry))).toMatchObject({ code: "mcp_confirmation_stale" });
+    expect(invoked).toHaveLength(2);
+  });
+});
+
 describe("OAuth", () => {
+  it("keeps separate Gmail records at one endpoint and deduplicates retries of one create request", async () => {
+    rig = startMcpRig({ fetch: async () => Response.json({}) });
+    const url = GMAIL_MCP_URL;
+    const home = { name: "Gmail Home", url, ownerKey: "connector-create/home-fixture" };
+    const work = { name: "Gmail Work", url, ownerKey: "connector-create/work-fixture" };
+    const [homeCreated, workCreated, workRetried] = await Promise.all(
+      [home, work, work].map(async (request) => (await rig.json(await create(request))).connector),
+    );
+    expect(homeCreated.id).not.toBe(workCreated.id);
+    expect(workRetried).toEqual(workCreated);
+    expect(homeCreated).toMatchObject({ name: "Gmail Home", auth: "oauth", status: "needs_auth" });
+    expect(workCreated).toMatchObject({ name: "Gmail Work", auth: "oauth", status: "needs_auth" });
+    const { connectors } = await rig.json(await rig.request("GET", "/mcp/connectors"));
+    expect(connectors).toHaveLength(2);
+    expect(connectors).toEqual(expect.arrayContaining([homeCreated, workCreated]));
+  });
+
+  it("starts Gmail OAuth with an explicit Google client and scopes for mail search and drafts", async () => {
+    rig = startMcpRig({
+      fetch: async (input, init) => {
+        const req = new Request(input, init);
+        switch (req.url) {
+          case GMAIL_MCP_URL:
+            return Response.json({ jsonrpc: "2.0", id: 1, result: {} });
+          case "https://gmailmcp.googleapis.com/.well-known/oauth-protected-resource/mcp/v1":
+            return Response.json({
+              resource: GMAIL_MCP_URL,
+              authorization_servers: ["https://accounts.google.com/"],
+              scopes_supported: ["https://mail.google.com/"],
+            });
+          case "https://accounts.google.com/.well-known/oauth-authorization-server":
+            return Response.json({
+              issuer: "https://accounts.google.com",
+              authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+              token_endpoint: "https://oauth2.googleapis.com/token",
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+            });
+          default:
+            return new Response(null, { status: 404 });
+        }
+      },
+    });
+    const { connector } = await rig.json(await create({ name: "Gmail", url: GMAIL_MCP_URL }));
+    const path = "/mcp/connectors/" + connector.id + "/oauth/start";
+    expect(await err(await rig.request("POST", path, { redirectUri: REDIRECT }))).toMatchObject({
+      code: "client_id_required",
+    });
+    const response = await rig.request("POST", path, {
+      redirectUri: REDIRECT,
+      clientId: "test-google-client",
+      clientSecret: "test-google-secret",
+    });
+    expect(response.status).toBe(200);
+    const { authorizationUrl } = await rig.json(response);
+    const url = new URL(authorizationUrl);
+    expect(url.origin).toBe("https://accounts.google.com");
+    expect(url.pathname).toBe("/o/oauth2/v2/auth");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: "test-google-client",
+      redirect_uri: REDIRECT,
+      code_challenge_method: "S256",
+      access_type: "offline",
+      prompt: "consent select_account",
+    });
+    expect(url.searchParams.get("scope")?.split(" ")).toEqual([
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/gmail.drafts",
+    ]);
+    expect(authorizationUrl).not.toContain("test-google-secret");
+    const { connectors } = await rig.json(await rig.request("GET", "/mcp/connectors"));
+    expect(connectors).toEqual([connector]);
+  });
+
   it("start, callback, token exchange, tools/list and tools/call", async () => {
     rig = startMcpRig();
     const { id, authorizationUrl, done } = await signIn();

@@ -145,28 +145,98 @@ describe("Connectors list", () => {
     expect(screen.queryByRole("button", { name: "Add connector" })).toBeNull();
   });
 
-  it("explains Gmail prerequisites, then asks for OAuth credentials only when the server needs them", async () => {
+  it("sets up Gmail only after collecting the Google client and retries without adding it twice", async () => {
     const api = makeApi({
       startConnectorSignIn: vi
         .fn()
-        .mockRejectedValueOnce(new ApiError(400, "client_id_required", "x"))
-        .mockResolvedValue({ authorizationUrl: "https://auth.example/google" }),
+        .mockRejectedValueOnce(new ApiError(502, "oauth_failed", "x"))
+        .mockResolvedValue({ authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth" }),
     });
     const navigate = renderPage(api);
     fireEvent.click(await screen.findByRole("button", { name: "Set up Gmail" }));
-    expect(screen.getByText(/Requires Google Workspace Developer Preview access/).textContent).toContain(
-      "/api/mcp/oauth/callback",
-    );
-    expect(api.createConnector).toHaveBeenCalledWith({ name: "Gmail", url: "https://gmailmcp.googleapis.com/mcp/v1" });
+    expect(screen.getByText(window.location.origin + "/api/mcp/oauth/callback")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy redirect URI" })).toBeTruthy();
+    expect(api.createConnector).not.toHaveBeenCalled();
+    expect(api.startConnectorSignIn).not.toHaveBeenCalled();
     fireEvent.change(await screen.findByLabelText("Client ID"), { target: { value: "google-client" } });
-    fireEvent.change(screen.getByLabelText(/Client secret/), { target: { value: "fixture-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue to sign in" }));
-    await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://auth.example/google"));
-    expect(api.createConnector).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "fixture-secret" } });
+    const submit = screen.getByRole("button", { name: "Continue to Google" });
+    fireEvent.click(submit);
+    await screen.findByRole("alert");
+    fireEvent.click(submit);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://accounts.google.com/o/oauth2/v2/auth"));
+    expect(api.createConnector).toHaveBeenCalledExactlyOnceWith({
+      name: "Gmail",
+      url: "https://gmailmcp.googleapis.com/mcp/v1",
+      requestId: expect.any(String),
+    });
     expect(api.startConnectorSignIn).toHaveBeenLastCalledWith("con_9", {
       clientId: "google-client",
       clientSecret: "fixture-secret",
     });
+  });
+
+  it("adds a second named Gmail connection from its card and reuses the request when creation is retried", async () => {
+    const url = "https://gmailmcp.googleapis.com/mcp/v1";
+    const home = conn({ id: "con_home", name: "Gmail Home", url });
+    const work = conn({ id: "con_work", name: "Gmail Work", url, status: "needs_auth" });
+    const api = makeApi({
+      getConnectors: vi.fn().mockResolvedValue({ connectors: [home] }),
+      createConnector: vi.fn().mockRejectedValueOnce(new Error("Network disconnected")).mockResolvedValue({
+        connector: work,
+      }),
+    });
+    const navigate = renderPage(api);
+    const accounts = await screen.findByRole("list", { name: "Gmail accounts" });
+    expect(within(accounts).getByRole("link", { name: "Manage Gmail Home" }).getAttribute("href")).toBe(
+      "/settings/connectors/con_home",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add Gmail account" }));
+    expect(screen.queryByLabelText("Address")).toBeNull();
+    const name = screen.getByLabelText("Account name");
+    fireEvent.change(name, { target: { value: "Gmail Home" } });
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "work-client" } });
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "fixture-secret" } });
+    const submit = screen.getByRole("button", { name: "Continue to Google" });
+    fireEvent.click(submit);
+    expect((await screen.findByRole("alert")).textContent).toContain("Choose a different name");
+    expect(api.createConnector).not.toHaveBeenCalled();
+
+    fireEvent.change(name, { target: { value: "Gmail Work" } });
+    fireEvent.click(submit);
+    await screen.findByRole("alert");
+    fireEvent.click(submit);
+    await waitFor(() => expect(navigate).toHaveBeenCalled());
+    const [first, retry] = api.createConnector.mock.calls;
+    expect(first).toEqual([{ name: "Gmail Work", url, requestId: expect.any(String) }]);
+    expect(retry).toEqual(first);
+    expect(api.startConnectorSignIn).toHaveBeenCalledExactlyOnceWith("con_work", {
+      clientId: "work-client",
+      clientSecret: "fixture-secret",
+    });
+  });
+
+  it("resumes an existing Gmail connector from its details", async () => {
+    const gmail = conn({
+      name: "My mail",
+      url: "https://gmailmcp.googleapis.com/mcp/v1/",
+      status: "needs_auth",
+      toolCount: null,
+    });
+    const api = makeApi({
+      getConnectors: vi.fn().mockResolvedValue({ connectors: [gmail] }),
+      startConnectorSignIn: vi.fn().mockRejectedValue(new ApiError(400, "client_id_required", "x")),
+    });
+    renderPage(api);
+    expect((await screen.findByRole("link", { name: "Finish My mail setup" })).getAttribute("href")).toBe(
+      "/settings/connectors/con_1",
+    );
+    cleanup();
+    renderPage(api, gmail.id);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with Google" }));
+    expect(await screen.findByRole("button", { name: "Continue to Google" })).toBeTruthy();
+    expect(api.startConnectorSignIn).toHaveBeenCalledExactlyOnceWith(gmail.id, {});
+    expect(api.createConnector).not.toHaveBeenCalled();
   });
 
   it("opens an existing catalog connector even when it is renamed or needs sign-in", async () => {
@@ -183,15 +253,15 @@ describe("Connectors list", () => {
     expect(api.createConnector).not.toHaveBeenCalled();
   });
 
-  it("clears a catalog pick's values when switching to a custom connector", async () => {
+  it("returns from Gmail setup to the custom connector form", async () => {
     renderPage(
       makeApi({ startConnectorSignIn: vi.fn().mockRejectedValue(new ApiError(400, "client_id_required", "x")) }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Set up Gmail" }));
     await screen.findByLabelText("Client ID");
-    fireEvent.click(screen.getByRole("button", { name: "Use a custom connector" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to Connectors" }));
     expect((screen.getByLabelText("Address") as HTMLInputElement).value).toBe("");
-    expect(screen.queryByText(/Requires Google Workspace Developer Preview access/)).toBeNull();
+    expect(screen.queryByRole("form", { name: "Google OAuth client" })).toBeNull();
   });
 
   it("retries failed sign-in without creating the connector twice", async () => {

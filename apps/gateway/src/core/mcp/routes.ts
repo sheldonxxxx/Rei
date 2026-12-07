@@ -59,6 +59,10 @@ export function registerMcpRoutes(app: Hono, service: ConnectorService | null): 
   app.get("/mcp/connectors/:id/tools", async (c) =>
     jsonResponse(await svc().tools(c.req.param("id"), c.req.query("refresh") === "1")),
   );
+  app.delete("/mcp/connectors/:id/confirmations/:confirmationId", async (c) => {
+    await svc().dismissConfirmation(c.req.param("id"), c.req.param("confirmationId"));
+    return new Response(null, { status: 204 });
+  });
   app.post("/mcp/connectors/:id/call", async (c) => {
     const body = await readJsonObject(c.req.raw, MCP_CALL_MAX_BODY_BYTES);
     return jsonResponse(
@@ -67,6 +71,8 @@ export function registerMcpRoutes(app: Hono, service: ConnectorService | null): 
         arguments: body.arguments,
         stepId: body.stepId,
         expected: body.expected,
+        formConfirmations: body.formConfirmations,
+        confirmationId: body.confirmationId,
       }),
     );
   });

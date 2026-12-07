@@ -612,6 +612,8 @@ export interface ConnectorsResponse {
 export interface CreateConnectorRequest {
   name: string;
   url: string;
+  /** Reuse for retries of the same create request. */
+  requestId?: string;
   token?: string;
   /** Send the token as this header's value. Omit for Authorization: Bearer. */
   tokenHeader?: string;

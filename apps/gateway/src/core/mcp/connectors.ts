@@ -33,13 +33,15 @@ import type {
   ConnectorStatus,
   GatewayCallRecord,
   GatewayConnector,
-  McpCallResult,
+  McpConnectorCallResult,
   McpToolInfo,
 } from "@rei/protocol";
+import { GMAIL_MCP_URL } from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { CallLog } from "../types.ts";
+import { callWithConfirmation, createConfirmationStore, MAX_CONFIRMATION_ROUNDS } from "./confirmations.ts";
 import { flattenResult, toToolInfo } from "./flatten.ts";
 import { checkFetchableUrl, parseRedirectUri, requireFetchableUrl } from "./urls.ts";
 
@@ -52,6 +54,11 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const NAME_MAX = 80;
+const GMAIL_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.drafts",
+].join(" ");
+const isGmail = (url: string) => url === GMAIL_MCP_URL || url === `${GMAIL_MCP_URL}/`;
 const RESERVED_TOKEN_HEADER =
   /^(?:accept|accept-encoding|connection|content-.*|cookie2?|date|expect|forwarded|host|keep-alive|origin|referer|te|trailer|transfer-encoding|upgrade|user-agent|via|(?:mcp|proxy|sec|x-forwarded)-.*)$/i;
 
@@ -72,6 +79,7 @@ interface OAuthRecord {
   metadata?: AuthorizationServerMetadata;
   resource: string;
   client?: StoredClient;
+  authorizationId?: string;
   tokens?: { accessToken: string; refreshToken?: string; expiresAt: number | null; scope?: string };
   pending: PendingAuth[];
 }
@@ -107,6 +115,18 @@ export interface ConnectorServiceDeps {
   /** Hosts exempt from the https and public-host rules (tests; a local MCP server). */
   devHosts: readonly string[];
   callTimeoutMs?: number;
+}
+
+/** Gmail allows anonymous discovery, including for connectors saved before OAuth was required. */
+function requireGmailSignIn(rec: ConnectorRecord): ConnectorRecord {
+  if (rec.auth !== "none" || !isGmail(rec.url)) return rec;
+  return {
+    ...rec,
+    auth: "oauth",
+    status: "needs_auth",
+    error: "Sign in to use this connector.",
+    toolCount: null,
+  };
 }
 
 const toPublic = (r: ConnectorRecord): GatewayConnector => ({
@@ -172,6 +192,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     { authentication: TokenAuthentication; tools: McpToolInfo[]; fetchedAt: number; expiresAt: number }
   >();
   const refreshing = new Map<string, Promise<void>>();
+  const confirmations = createConfirmationStore(deps.secrets, now);
   const listing = new Map<string, { connector: ConnectorRecord; result: Promise<ToolCatalog> }>();
   const safe = (text: string) => redactor.redact(text).slice(0, 500);
   /** The provider's structured content, with every string (and key) redacted as the text is: scripts read it directly. */
@@ -188,8 +209,14 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
 
   async function load(): Promise<McpState> {
     const state = (await deps.secrets.read<McpState>(STATE_KEY)) ?? { connectors: {} };
-    for (const r of Object.values(state.connectors)) redactor.add(...secretsOf(r));
-    return state;
+    return {
+      connectors: Object.fromEntries(
+        Object.entries(state.connectors).map(([id, rec]) => {
+          redactor.add(...secretsOf(rec));
+          return [id, requireGmailSignIn(rec)];
+        }),
+      ),
+    };
   }
 
   async function get(id: string): Promise<ConnectorRecord> {
@@ -203,10 +230,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     let result: ConnectorRecord | undefined;
     await deps.secrets.modify<McpState>(STATE_KEY, (cur) => {
       const state = cur ?? { connectors: {} };
-      const rec = state.connectors[id];
-      if (!rec) return cur;
-      result = fn(rec);
-      if (result === rec) return cur;
+      const saved = state.connectors[id];
+      if (!saved) return cur;
+      result = fn(requireGmailSignIn(saved));
+      if (result === saved) return cur;
       redactor.add(...secretsOf(result));
       return { connectors: { ...state.connectors, [id]: result } };
     });
@@ -294,7 +321,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     if (body.clientSecret !== undefined && (typeof body.clientSecret !== "string" || body.clientSecret.length > 512))
       throw new HttpError(400, "bad_request", "clientSecret must be a string.");
     const found = await probe(rec.url);
-    let info;
+    let info: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
     try {
       info = await discoverOAuthServerInfo(rec.url, {
         ...(found.resourceMetadataUrl ? { resourceMetadataUrl: found.resourceMetadataUrl } : {}),
@@ -305,6 +332,17 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     }
     const metadata = info.authorizationServerMetadata;
     checkEndpoints(info.authorizationServerUrl, metadata);
+    const gmail = isGmail(rec.url);
+    if (
+      gmail &&
+      (!metadata ||
+        new URL(info.authorizationServerUrl).origin !== "https://accounts.google.com" ||
+        new URL(metadata.authorization_endpoint).origin !== "https://accounts.google.com" ||
+        !metadata.token_endpoint ||
+        new URL(metadata.token_endpoint).origin !== "https://oauth2.googleapis.com")
+    ) {
+      throw new HttpError(502, "oauth_failed", "Gmail did not advertise Google's expected sign-in endpoints.");
+    }
     if (!metadata && !info.resourceMetadata)
       throw new HttpError(400, "oauth_unsupported", "The server does not advertise OAuth sign-in.");
 
@@ -359,8 +397,8 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     redactor.add(client.clientSecret);
 
     const state = randomId(32);
-    const scope = found.scope ?? info.resourceMetadata?.scopes_supported?.join(" ");
-    let started;
+    const scope = gmail ? GMAIL_SCOPES : (found.scope ?? info.resourceMetadata?.scopes_supported?.join(" "));
+    let started: Awaited<ReturnType<typeof startAuthorization>>;
     try {
       started = await startAuthorization(info.authorizationServerUrl, {
         ...(metadata ? { metadata } : {}),
@@ -384,7 +422,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           resource,
           client,
           ...(r.oauth && r.oauth.authServerUrl === info.authorizationServerUrl && r.oauth.tokens
-            ? { tokens: r.oauth.tokens }
+            ? {
+                tokens: r.oauth.tokens,
+                ...(r.oauth.authorizationId ? { authorizationId: r.oauth.authorizationId } : {}),
+              }
             : {}),
           pending: [
             ...(r.oauth?.pending ?? []).filter((p) => p.expiresAt > t),
@@ -394,6 +435,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       };
     });
     deps.log.info("mcp.oauth_started", { connectorId: id });
+    if (gmail) {
+      started.authorizationUrl.searchParams.set("access_type", "offline");
+      started.authorizationUrl.searchParams.set("prompt", "consent select_account");
+    }
     return started.authorizationUrl.href;
   }
 
@@ -450,6 +495,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         error: null,
         oauth: {
           ...r.oauth!,
+          authorizationId: randomId(16),
           tokens: {
             accessToken: tokens.access_token,
             ...(tokens.refresh_token ? { refreshToken: tokens.refresh_token } : {}),
@@ -537,6 +583,13 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     return rec.oauth.tokens.accessToken;
   }
 
+  async function boundOAuthToken(rec: ConnectorRecord): Promise<string | undefined> {
+    const token = await currentOAuthToken(rec.id);
+    if ((await get(rec.id)).oauth?.authorizationId !== rec.oauth?.authorizationId)
+      throw new HttpError(409, "connector_changed", "The connector signed in again before this request could run.");
+    return token;
+  }
+
   async function withClient<T>(rec: ConnectorRecord, fn: (client: Client) => Promise<T>): Promise<T> {
     const id = rec.id;
     let needsAuth = false;
@@ -545,7 +598,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         ? undefined
         : {
             token: () =>
-              (rec.auth === "token" ? Promise.resolve(rec.token) : currentOAuthToken(id)).catch((cause) => {
+              (rec.auth === "token" ? Promise.resolve(rec.token) : boundOAuthToken(rec)).catch((cause) => {
                 if (cause instanceof NeedsAuthError) needsAuth = true;
                 throw cause;
               }),
@@ -705,8 +758,15 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
 
   async function call(
     id: string,
-    input: { tool: unknown; arguments?: unknown; stepId?: unknown; expected: unknown },
-  ): Promise<McpCallResult> {
+    input: {
+      tool: unknown;
+      arguments?: unknown;
+      stepId?: unknown;
+      expected: unknown;
+      formConfirmations?: unknown;
+      confirmationId?: unknown;
+    },
+  ): Promise<McpConnectorCallResult> {
     if (typeof input.tool !== "string" || !input.tool || input.tool.length > 256)
       throw new HttpError(400, "bad_request", "tool must be a tool name.");
     const args = input.arguments ?? {};
@@ -717,6 +777,12 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     const rec = await get(id);
     if (rec.auth === "oauth" && (!rec.oauth?.tokens || rec.status === "needs_auth"))
       throw new HttpError(409, "needs_auth", rec.error ?? "Sign in to this connector first.");
+    const confirmationId = input.confirmationId;
+    if (confirmationId !== undefined && (input.formConfirmations !== true || typeof confirmationId !== "string"))
+      throw new HttpError(400, "bad_request", "Invalid MCP confirmation.");
+    const confirmation = typeof confirmationId === "string" ? await confirmations.get(confirmationId, id) : undefined;
+    if (confirmationId !== undefined && !confirmation)
+      throw new HttpError(409, "mcp_confirmation_stale", "The MCP confirmation expired or was already used.");
     const startedAt = now();
     const t0 = performance.now();
     let record: Pick<GatewayCallRecord, "status" | "error"> = { status: 200, error: null };
@@ -726,15 +792,16 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         {
           const expected = input.expected as { connector?: unknown; tool?: unknown } | null;
           const result = await client.listTools(undefined, { cacheMode: "bypass", timeout: CONNECT_TIMEOUT_MS });
-          const matches = result.tools.map(toToolInfo).filter((t) => t.name === input.tool);
+          const matches = result.tools.filter((t) => t.name === input.tool);
           const current = await get(id);
           if (
             !expected ||
             canonical(expected.connector) !== canonical(callIdentity(rec)) ||
             canonical(callIdentity(current)) !== canonical(callIdentity(rec)) ||
             current.token !== rec.token ||
+            current.oauth?.authorizationId !== rec.oauth?.authorizationId ||
             matches.length !== 1 ||
-            canonical(expected.tool) !== canonical(matches[0])
+            canonical(expected.tool) !== canonical(toToolInfo(matches[0]!))
           ) {
             throw new HttpError(
               409,
@@ -742,13 +809,64 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
               "The connector or tool definition changed after authorization. Nothing was executed; inspect and approve it again.",
             );
           }
+          const callArgs = args as Record<string, unknown>;
+          if (input.formConfirmations !== true)
+            return {
+              result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, { timeout: callTimeout }),
+            };
+
+          const binding = b64u.encode(
+            new Uint8Array(
+              await crypto.subtle.digest(
+                "SHA-256",
+                new TextEncoder().encode(
+                  canonical({
+                    expected,
+                    args,
+                    token: rec.token,
+                    authorizationId: rec.oauth?.authorizationId,
+                  }),
+                ),
+              ),
+            ),
+          );
+          if (confirmation && typeof confirmationId === "string") {
+            if (!(await confirmations.take(confirmationId, id, binding)))
+              throw new HttpError(
+                409,
+                "mcp_confirmation_stale",
+                "The MCP call or account changed. Request confirmation again.",
+              );
+            deps.log.info("mcp.confirmation_accepted", { connectorId: id, stepId });
+          }
+
+          const outcome = await callWithConfirmation(
+            client,
+            matches[0]!,
+            callArgs,
+            callTimeout,
+            confirmation?.response,
+          );
+          if ("result" in outcome) return outcome;
+          const { form } = outcome;
+          const round = (confirmation?.round ?? 0) + 1;
+          if (round > MAX_CONFIRMATION_ROUNDS)
+            throw new HttpError(422, "unsupported_mcp_form", "The MCP server requested too many confirmations.");
+          const key = randomId(24);
+          const expiresAt = await confirmations.save(key, id, binding, form, round);
+          deps.log.info("mcp.confirmation_requested", { connectorId: id, stepId });
+          return {
+            confirmation: {
+              id: key,
+              question: safe(form.question),
+              message: redactor.redact(form.message).slice(0, 4_000),
+              expiresAt,
+            },
+          };
         }
-        return client.callTool(
-          { name: input.tool as string, arguments: args as Record<string, unknown> },
-          { timeout: callTimeout },
-        );
       });
-      const result = flattenResult(raw);
+      if ("confirmation" in raw) return raw;
+      const result = flattenResult(raw.result);
       if (result.isError) record = { status: 200, error: { code: "tool_error" } };
       return { ...result, text: redactor.redact(result.text), structured: redactValue(result.structured) };
     } catch (cause) {
@@ -834,20 +952,25 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       if (prior) {
         if (prior.url !== url)
           throw new HttpError(409, "connector_changed", "Connector owner key belongs to another URL.");
-        return toPublic(prior);
+        return toPublic(requireGmailSignIn(prior));
       }
     }
     const found = await probe(url, token, tokenHeader);
     const auth: ConnectorAuth =
-      token || input.auth === "token" ? "token" : found.unauthorized || input.auth === "oauth" ? "oauth" : "none";
+      token || input.auth === "token"
+        ? "token"
+        : found.unauthorized || input.auth === "oauth" || isGmail(url)
+          ? "oauth"
+          : "none";
+    const needsSignIn = found.unauthorized || (auth === "oauth" && isGmail(url));
     const rec: ConnectorRecord = {
       ...(typeof ownerKey === "string" ? { ownerKey } : {}),
       id: `con_${randomId(12)}`,
       name,
       url,
       auth,
-      status: found.unauthorized ? "needs_auth" : "connected",
-      error: found.unauthorized
+      status: needsSignIn ? "needs_auth" : "connected",
+      error: needsSignIn
         ? token
           ? "The server rejected the token: set a new one."
           : "Sign in to use this connector."
@@ -867,8 +990,8 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       return { connectors: { ...(cur?.connectors ?? {}), [rec.id]: rec } };
     });
     if (actualId !== rec.id) return toPublic(await get(actualId));
-    deps.log.info("mcp.connector_added", { connectorId: rec.id, auth, status: rec.status });
-    if (!found.unauthorized) await tools(rec.id, true).catch(() => {}); // the status and error are kept on the record
+    deps.log.info("mcp.connector_added", { connectorId: rec.id, auth: rec.auth, status: rec.status });
+    if (rec.status === "connected") await tools(rec.id, true).catch(() => {}); // the status and error are kept on the record
     return toPublic(await get(rec.id));
   }
 
@@ -889,29 +1012,31 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     redactor.add(token);
     const found = await probe(rec.url, token, tokenHeader);
     toolCache.delete(id);
-    await update(id, (r) => {
+    const updated = await update(id, (r) => {
       if (!sameTokenAuthentication(r, rec))
         throw new HttpError(409, "connector_changed", "Authentication changed while saving. Reload and try again.");
       const { token: _old, tokenHeader: _oldHeader, oauth, ...rest } = r;
-      const auth: ConnectorAuth = token ? "token" : found.unauthorized ? "oauth" : "none";
+      const needsSignIn = !token && isGmail(r.url) && !oauth?.tokens;
+      const auth: ConnectorAuth = token ? "token" : found.unauthorized || isGmail(r.url) ? "oauth" : "none";
       // Dropping a token keeps an OAuth registration and sign-in the connector already had.
       return {
         ...rest,
         ...(name !== undefined ? { name } : {}),
         auth,
-        status: found.unauthorized ? "needs_auth" : "connected",
-        error: found.unauthorized
-          ? token
-            ? "The server rejected the token: set a new one."
-            : "Sign in to use this connector."
-          : null,
+        status: found.unauthorized || needsSignIn ? "needs_auth" : "connected",
+        error:
+          found.unauthorized || needsSignIn
+            ? token
+              ? "The server rejected the token: set a new one."
+              : "Sign in to use this connector."
+            : null,
         toolCount: null,
         ...(token ? { token } : {}),
         ...(tokenHeader ? { tokenHeader } : {}),
         ...(!token && oauth ? { oauth } : {}),
       };
     });
-    if (!found.unauthorized) await tools(id, true).catch(() => {});
+    if (updated?.status === "connected") await tools(id, true).catch(() => {});
     return toPublic(await get(id));
   }
 
@@ -938,6 +1063,9 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     recover,
     tools,
     call,
+    dismissConfirmation: async (connectorId: string, id: string): Promise<void> => {
+      await confirmations.take(id, connectorId);
+    },
   };
 }
 

@@ -28,6 +28,8 @@ For browser typing, Rei uses the chat's private-data flag. Knowledge and Library
 
 Connector calls start with the connector's **Always Ask**, **Read-only**, **Read and write**, or explicitly confirmed **YOLO** profile. When a connector tool asks, choose **Allow once** or **Allow for this chat**. The chat grant covers that tool on that connector, including later calls with different arguments. This includes sends, deletes and tools marked destructive. It also works for calls from scripts and applies to individual tools in grouped read requests. You can revoke the grant in **Settings → Permissions**. A change to the tool definition or connector authorization requires a fresh approval if the connector profile still asks. Workers and trigger runs use their own chat grants.
 
+Some MCP providers request their own one-time confirmation. Rei uses the original call's authorization to answer it for the same connector, tool, and arguments. **Read-only** runs qualifying reads automatically, **Read and write** also runs ordinary edits automatically, and **YOLO** also covers sends and destructive actions. Calls that require approval use the existing Rei card, and a valid chat grant continues to cover its tool.
+
 Sandbox commands use the agent's [network setting](sandbox-network.md).
 
 ## Workers and triggers
