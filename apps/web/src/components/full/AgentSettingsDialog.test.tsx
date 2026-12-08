@@ -211,3 +211,40 @@ it("scopes Knowledge to selected folders, hides scope when Knowledge is off, and
   fireEvent.click(screen.getAllByRole("button", { name: "Save" }).at(-1)!);
   await waitFor(() => expect(updateReset).toHaveBeenCalledWith(expect.any(String), { allowedKnowledgePageIds: null }));
 });
+
+it("scopes Spaces capability and allowedSpaceIds", async () => {
+  const updateAgent = vi.fn().mockResolvedValue({});
+  const listSpaces = vi.fn().mockResolvedValue({
+    spaces: [
+      { id: "spc_1", title: "Kyoto Trip" },
+      { id: "spc_2", title: "Sprint Board" },
+    ],
+    trashedCount: 0,
+  });
+  render(
+    <AgentSettingsDialog
+      agent={agent({ allowedSpaceIds: null })}
+      wide={true}
+      api={
+        {
+          updateAgent,
+          getConnectors: vi.fn().mockResolvedValue({ connectors: [] }),
+          listSpaces,
+        } as unknown as Api
+      }
+      onClose={() => {}}
+      onChangeLook={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Context & data" }));
+  fireEvent.change(screen.getByLabelText("Spaces"), { target: { value: "read" } });
+  fireEvent.change(screen.getByLabelText("Spaces scope"), { target: { value: "selected" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Kyoto Trip" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(updateAgent).toHaveBeenCalledWith(expect.any(String), {
+      allowedSpaceIds: ["spc_1"],
+      capabilities: { spaces: "read" },
+    }),
+  );
+});

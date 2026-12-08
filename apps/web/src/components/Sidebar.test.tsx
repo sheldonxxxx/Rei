@@ -444,3 +444,68 @@ describe("Sidebar: progressive history", () => {
     }
   });
 });
+
+describe("Sidebar: Spaces navigation & pinned list", () => {
+  it("renders Spaces link and pinned active Spaces with unread dot", () => {
+    render(
+      <Sidebar
+        global={{ ...initialGlobalState, ready: true, agents: [agent], sessions: [] }}
+        selectedId={null}
+        creating={false}
+        spacesOpen
+        spaces={[
+          {
+            id: "spc_1",
+            title: "Kyoto Trip",
+            description: "",
+            tags: [],
+            status: "active",
+            pinned: true,
+            pinScheduleJson: null,
+            viewKind: "a2ui",
+            canvasAllowCdn: false,
+            canvasCdnHosts: [],
+            revision: 2,
+            lastViewedRevision: 1,
+            hasUnreadChanges: true,
+            taint: [],
+            pairedAgentId: null,
+            pairedSessionId: null,
+            createdAt: 1000,
+            updatedAt: 2000,
+            trashedAt: null,
+          },
+          {
+            id: "spc_hidden",
+            title: "Off-Schedule Space",
+            description: "",
+            tags: [],
+            status: "active",
+            pinned: true,
+            pinScheduleJson: JSON.stringify({ days: [(new Date().getDay() + 3) % 7] }),
+            viewKind: "a2ui",
+            canvasAllowCdn: false,
+            canvasCdnHosts: [],
+            revision: 1,
+            lastViewedRevision: 1,
+            hasUnreadChanges: false,
+            taint: [],
+            pairedAgentId: null,
+            pairedSessionId: null,
+            createdAt: 1000,
+            updatedAt: 2000,
+            trashedAt: null,
+          },
+        ]}
+        onNewChat={() => {}}
+      />,
+    );
+    const spacesLink = screen.getByRole("link", { name: "Spaces" });
+    expect(spacesLink.getAttribute("href")).toBe("/spaces");
+    expect(spacesLink.getAttribute("aria-current")).toBe("page");
+    const pinned = within(screen.getByRole("region", { name: "Pinned Spaces" }));
+    expect(pinned.getByRole("link", { name: /Kyoto Trip/ }).getAttribute("href")).toBe("/spaces/spc_1");
+    expect(pinned.queryByRole("link", { name: /Off-Schedule Space/ })).toBeNull();
+    expect(pinned.getByRole("img", { name: "Unread changes" })).toBeTruthy();
+  });
+});

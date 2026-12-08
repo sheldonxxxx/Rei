@@ -217,6 +217,7 @@ describe("per-agent capability enforcement", () => {
       library: "off",
       images: false,
       knowledge: "off",
+      spaces: "off",
       memory: "off",
       chatHistory: "off",
       triggers: "off",
@@ -244,6 +245,12 @@ describe("per-agent capability enforcement", () => {
       "knowledge_read",
       "knowledge_search",
       "knowledge_write",
+      "space_list",
+      "space_read",
+      "space_search",
+      "space_create",
+      "space_update",
+      "space_archive",
       "memory_add",
       "memory_replace",
       "memory_remove",
@@ -265,6 +272,7 @@ describe("per-agent capability enforcement", () => {
       "browser",
       "library",
       "knowledge",
+      "spaces",
       "memory",
       "profile",
       "history",
@@ -283,6 +291,7 @@ describe("per-agent capability enforcement", () => {
     expect(homeSections.get("capabilities")).not.toContain("- triggers:");
     expect(server.host.plane.skills.names(agentId)).not.toContain("rei-browser");
     expect(server.host.plane.skills.names(agentId)).not.toContain("rei-knowledge");
+    expect(server.host.plane.skills.names(agentId)).not.toContain("rei-spaces");
 
     await say(server, chatId, tool("search_capabilities", { load: ["browser", "triggers"] }));
     await settled(server, chatId);

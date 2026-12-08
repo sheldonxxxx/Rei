@@ -5,7 +5,7 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
-import { arr, bool, int, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, nullable, obj, opt, str, union } from "@earendil-works/pi-schema";
 import type { ActionClass, Trigger, TriggerPreview } from "@rei/protocol";
 import { TRIGGER_LIMITS } from "@rei/protocol";
 import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "../pi/callers.ts";
@@ -182,6 +182,7 @@ const settings = {
         "What its runs may do without asking, beyond the profile: a tool, and a destination when it has one. Irreversible actions always ask.",
     }),
   ),
+  spaceId: opt(nullable(str({ description: "Optional Space ID this trigger updates when it runs." }))),
 };
 
 export function createTriggersExtension(deps: TriggerToolsDeps): Extension {

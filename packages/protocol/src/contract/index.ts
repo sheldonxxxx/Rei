@@ -15,6 +15,7 @@ export * from "./registry.ts";
 export type { Same } from "./same.ts";
 export * from "./sessions.ts";
 export * from "./settings.ts";
+export * from "./spaces.ts";
 export * from "./stream.ts";
 export * from "./surfaces.ts";
 export * from "./system.ts";

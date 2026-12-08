@@ -255,7 +255,173 @@ export const liveSurface = (session: string) => ({
   feed: { session },
 });
 
-/** The show_surface calls behind `/demo ui`, `/demo form` and `/demo ui bad`. */
+export const DEMO_SPACE = {
+  title: "Kyoto Spring Trip",
+  description: "Itinerary, checklist, and notes",
+  tags: ["travel"],
+  pinned: true,
+  components: [
+    {
+      id: "root",
+      component: "Tabs",
+      tabs: [
+        { title: "Overview", child: "overview" },
+        { title: "Checklist", child: "checklist" },
+      ],
+    },
+    { id: "overview", component: "Column", children: ["summary", "replanBtn"] },
+    { id: "summary", component: "Text", text: { "@path": "/summary" } },
+    { id: "replanBtn", component: "Button", child: "replanLabel", action: { event: { name: "replan_rain" } } },
+    { id: "replanLabel", component: "Text", text: "Suggest rainy-day plan" },
+    { id: "checklist", component: "Column", children: ["bookedBox", "newItem", "addBtn"] },
+    {
+      id: "bookedBox",
+      component: "CheckBox",
+      label: "Book flights",
+      value: { "@path": "/booked" },
+    },
+    { id: "newItem", component: "TextField", label: "Note", value: { "@path": "/note" } },
+    {
+      id: "addBtn",
+      component: "Button",
+      child: "addLabel",
+      action: {
+        event: {
+          name: "rei:mutate",
+          context: { op: "set", path: "/summary", value: { "@path": "/note" }, clearPath: "/note" },
+        },
+      },
+    },
+    { id: "addLabel", component: "Text", text: "Save note" },
+  ],
+  dataModel: { summary: "April 10–18 in Kyoto", booked: false, note: "" },
+};
+
+export const DEMO_CANVAS = {
+  title: "Trip Budget Calculator",
+  description: "Interactive budget split & currency planner",
+  tags: ["travel", "finance"],
+  pinned: true,
+  viewKind: "canvas",
+  fallback: "Trip Budget Calculator: Total budget, travelers, flights, hotel, daily spend, and per-person breakdown.",
+  dataModel: {
+    currency: "JPY",
+    ratePerUsd: 150,
+    travelers: 2,
+    days: 7,
+    budgetUsd: 3200,
+    expenses: [
+      { id: "flights", label: "Flights", usd: 1400 },
+      { id: "lodging", label: "Lodging", usd: 980 },
+      { id: "food", label: "Food & Transit", usd: 520 },
+    ],
+  },
+  canvasHtml: `<div class="budget-app">
+  <header class="budget-head">
+    <div>
+      <h2>Trip Budget Calculator</h2>
+      <p class="muted" id="budget-rev">Syncing…</p>
+    </div>
+    <button type="button" class="btn-secondary" id="suggest-btn">Optimize budget</button>
+  </header>
+  <section class="controls">
+    <label>Travelers <input id="travelers" type="number" min="1" max="20" /></label>
+    <label>Days <input id="days" type="number" min="1" max="60" /></label>
+    <label>Target budget (USD) <input id="budget" type="number" min="100" step="50" /></label>
+  </section>
+  <section class="stats">
+    <div class="stat"><span class="label">Total Planned</span><strong id="total-usd">—</strong></div>
+    <div class="stat"><span class="label">Per Person</span><strong id="per-person">—</strong></div>
+    <div class="stat"><span class="label">Remaining</span><strong id="remaining">—</strong></div>
+  </section>
+  <form class="add-row" id="add-form">
+    <input id="new-label" placeholder="Expense item (e.g. JR Pass)" required />
+    <input id="new-usd" type="number" min="1" placeholder="USD" required />
+    <button type="submit" class="btn-primary">Add</button>
+  </form>
+  <ul class="expense-list" id="expense-list"></ul>
+</div>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  .budget-app { display: grid; gap: 16px; max-width: 780px; margin: 0 auto; padding: 16px; color: var(--fg); font-family: inherit; }
+  .budget-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .budget-head h2 { margin: 0; font-size: 18px; }
+  .muted { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
+  .controls, .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .controls label, .stat { display: grid; gap: 4px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elevated); font-size: 12px; color: var(--fg-muted); }
+  .controls input, .add-row input { width: 100%; min-width: 0; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 14px; }
+  .stat strong { font-size: 20px; color: var(--fg); }
+  .add-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .add-row input { flex: 1 1 140px; }
+  .btn-primary, .btn-secondary { height: 34px; padding: 0 12px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .btn-primary { border: 1px solid transparent; background: var(--accent); color: var(--accent-fg); }
+  .btn-secondary { border: 1px solid var(--border); background: var(--surface); color: var(--fg); }
+  .expense-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .expense-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 14px; }
+  .expense-remove { border: none; background: transparent; color: var(--fg-muted); cursor: pointer; font-size: 12px; }
+</style>
+<script>
+  const rei = window.rei;
+  const revEl = document.getElementById("budget-rev");
+  const travelersEl = document.getElementById("travelers");
+  const daysEl = document.getElementById("days");
+  const budgetEl = document.getElementById("budget");
+  const listEl = document.getElementById("expense-list");
+  let current = {};
+
+  function render(data, rev) {
+    current = data || {};
+    const travelers = Math.max(1, Number(current.travelers || 1));
+    const days = Math.max(1, Number(current.days || 1));
+    const budget = Number(current.budgetUsd || 0);
+    const expenses = Array.isArray(current.expenses) ? current.expenses : [];
+    const total = expenses.reduce((sum, item) => sum + Number(item.usd || 0), 0);
+    const remaining = budget - total;
+    if (document.activeElement !== travelersEl) travelersEl.value = String(travelers);
+    if (document.activeElement !== daysEl) daysEl.value = String(days);
+    if (document.activeElement !== budgetEl) budgetEl.value = String(budget);
+    document.getElementById("total-usd").textContent = "$" + total.toLocaleString();
+    document.getElementById("per-person").textContent = "$" + Math.round(total / travelers).toLocaleString();
+    document.getElementById("remaining").textContent = (remaining >= 0 ? "$" : "-$") + Math.abs(remaining).toLocaleString();
+    revEl.textContent = "Revision " + (rev ?? 1) + " · " + days + " days · " + travelers + " travelers";
+    listEl.innerHTML = "";
+    expenses.forEach((item, idx) => {
+      const li = document.createElement("li");
+      li.className = "expense-row";
+      const label = document.createElement("span");
+      label.textContent = (item.label || "Item") + " — $" + Number(item.usd || 0).toLocaleString();
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "expense-remove";
+      rm.textContent = "Remove";
+      rm.addEventListener("click", () => rei.mutate("remove", "/expenses/" + idx));
+      li.append(label, rm);
+      listEl.appendChild(li);
+    });
+  }
+
+  rei.onData((data, rev) => render(data, rev));
+  rei.getData().then((data) => render(data, undefined)).catch(() => {});
+
+  travelersEl.addEventListener("change", () => rei.mutate("set", "/travelers", Math.max(1, Number(travelersEl.value || 1))));
+  daysEl.addEventListener("change", () => rei.mutate("set", "/days", Math.max(1, Number(daysEl.value || 1))));
+  budgetEl.addEventListener("change", () => rei.mutate("set", "/budgetUsd", Math.max(0, Number(budgetEl.value || 0))));
+  document.getElementById("add-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const label = document.getElementById("new-label").value.trim();
+    const usd = Number(document.getElementById("new-usd").value || 0);
+    if (!label || !(usd > 0)) return;
+    rei.mutate("append", "/expenses", { id: "item_" + Date.now(), label, usd });
+    document.getElementById("new-label").value = "";
+    document.getElementById("new-usd").value = "";
+  });
+  document.getElementById("suggest-btn").addEventListener("click", () => {
+    rei.action("optimize_budget", { travelers: current.travelers, budgetUsd: current.budgetUsd });
+  });
+</script>`,
+};
+
+/** The show_surface and space calls behind `/demo ui`, `/demo form`, `/demo ui bad`, `/demo space`, and `/demo canvas`. */
 export function surfaceDirectives(prompt: string): { name: string; args: Record<string, unknown> }[] {
   if (/\/demo ui bad\b/.test(prompt))
     return [
@@ -264,5 +430,15 @@ export function surfaceDirectives(prompt: string): { name: string; args: Record<
     ];
   if (/\/demo ui\b/.test(prompt)) return [{ name: "show_surface", args: DEMO_TRIP }];
   if (/\/demo form\b/.test(prompt)) return [{ name: "show_surface", args: DEMO_FORM }];
+  if (/\/demo canvas\b/.test(prompt)) return [{ name: "space_create", args: DEMO_CANVAS }];
+  if (/\/demo space bad\b/.test(prompt))
+    return [
+      {
+        name: "space_create",
+        args: { title: "Bad space", components: [{ id: "wrong", component: "Text", text: "x" }] },
+      },
+      { name: "space_create", args: DEMO_SPACE },
+    ];
+  if (/\/demo space\b/.test(prompt)) return [{ name: "space_create", args: DEMO_SPACE }];
   return [];
 }

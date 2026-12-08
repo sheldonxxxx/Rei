@@ -873,16 +873,16 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   },
                   "caption": {
                     "type": "string"
                   },
                   "link": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https/http URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   }
                 },
                 "required": ["url"],
@@ -922,8 +922,8 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https/http URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   },
                   "title": {
                     "type": "string"
@@ -936,8 +936,8 @@
                   },
                   "image": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   }
                 },
                 "required": ["url", "title"],
@@ -1080,6 +1080,139 @@
         }
       ],
       "required": ["component"]
+    },
+    "Markdown": {
+      "type": "object",
+      "description": "Rich Rei-dialect Markdown block (headings, tables, lists, callouts, page:/space:/file: links).",
+      "properties": {
+        "component": {
+          "const": "Markdown"
+        },
+        "text": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString",
+          "description": "Markdown content in Rei's dialect."
+        },
+        "weight": {
+          "$ref": "#/$defs/Weight"
+        }
+      },
+      "required": ["component", "text"]
+    },
+    "Metric": {
+      "type": "object",
+      "description": "A compact KPI or status figure with a label, value, and optional delta.",
+      "properties": {
+        "component": {
+          "const": "Metric"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "value": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "delta": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "tone": {
+          "description": "Visual emphasis tone: literal ('neutral', 'attention', 'positive', 'negative') or a DataBinding resolving to one of those values.",
+          "oneOf": [
+            { "type": "string", "enum": ["neutral", "attention", "positive", "negative"] },
+            { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+          ],
+          "default": "neutral"
+        },
+        "weight": {
+          "$ref": "#/$defs/Weight"
+        }
+      },
+      "required": ["component", "label", "value"]
+    },
+    "Board": {
+      "type": "object",
+      "description": "A column board grouping items by status/columnId.",
+      "properties": {
+        "component": {
+          "const": "Board"
+        },
+        "title": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "columns": {
+          "description": "Columns in order. A literal array or DataBinding.",
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string" }
+                },
+                "required": ["id", "title"],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "items": {
+          "description": "Board items. A literal array or DataBinding (when bound, Space mode allows zero-LLM column moves).",
+          "oneOf": [
+            {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "columnId": { "type": "string" },
+                  "title": { "type": "string" },
+                  "subtitle": { "type": "string" },
+                  "badge": { "type": "string" }
+                },
+                "required": ["id", "columnId", "title"],
+                "additionalProperties": false
+              }
+            },
+            {
+              "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding"
+            }
+          ]
+        },
+        "weight": {
+          "$ref": "#/$defs/Weight"
+        }
+      },
+      "required": ["component", "columns", "items"]
+    },
+    "PageEmbed": {
+      "type": "object",
+      "description": "Read-only live preview of a Knowledge page or section.",
+      "properties": {
+        "component": {
+          "const": "PageEmbed"
+        },
+        "pageId": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "section": {
+          "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
+        },
+        "maxLines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "weight": {
+          "$ref": "#/$defs/Weight"
+        }
+      },
+      "required": ["component", "pageId"]
     }
   },
   "functions": {
@@ -1393,6 +1526,18 @@
         },
         {
           "$ref": "#/components/Steps"
+        },
+        {
+          "$ref": "#/components/Markdown"
+        },
+        {
+          "$ref": "#/components/Metric"
+        },
+        {
+          "$ref": "#/components/Board"
+        },
+        {
+          "$ref": "#/components/PageEmbed"
         }
       ],
       "discriminator": {

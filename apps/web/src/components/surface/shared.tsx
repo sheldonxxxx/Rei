@@ -13,7 +13,18 @@ export function hostOf(url: string): string {
   }
 }
 
-export type ViewKind = "table" | "timeline" | "map" | "chart" | "gallery" | "links" | "progress" | "steps" | "form";
+export type ViewKind =
+  | "table"
+  | "timeline"
+  | "map"
+  | "chart"
+  | "gallery"
+  | "links"
+  | "progress"
+  | "steps"
+  | "form"
+  | "board"
+  | "page-embed";
 
 /** The box every component sits in: a titled section. */
 export function UiFrame({

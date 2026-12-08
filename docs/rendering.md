@@ -46,6 +46,7 @@ The parser treats every fence the same, so these need no dialect support. A clie
 ### Rei links
 
 - `[text](page:<pageId>)` opens a knowledge page. `[text](page:<pageId>#<slug>)` opens it at a section (see below).
+- `[text](space:<spaceId>)` opens a persistent Space at `/spaces/<spaceId>` (see [spaces.md](spaces.md)).
 - `[text](file:<fileId>)` opens a library file at its current version. `[text](file:<fileId>@<versionId>)` opens that exact version.
 - `![alt](file:<fileId>)` or `![alt](file:<fileId>@<versionId>)` shows a library image. `![alt](https://…)` shows an image from the web (see Safety rules).
 
@@ -94,7 +95,7 @@ Chips appear only in task items. Elsewhere `@name` and `📅` are plain text.
 
 ## Surfaces
 
-Rich, interactive content is a surface: an A2UI v1.0 message the agent sends with the `show_surface` tool, carried in the message's `parts` as a `surface` part. [surfaces.md](surfaces.md) is the contract. Models no longer write components in the text; a fenced block with the language `ui` is ordinary code.
+Rich, interactive content is a surface: an A2UI v1.0 message the agent sends with the `show_surface` tool, carried in the message's `parts` as a `surface` part, or rendered persistently inside a [Space](spaces.md). [surfaces.md](surfaces.md) is the contract (`rei/catalog/1` also includes `Markdown`, `Metric`, `Board`, and `PageEmbed` components for Space and surface views). Models no longer write components in the text; a fenced block with the language `ui` is ordinary code.
 
 Every surface part carries a `fallback`: plain text that holds everything the surface shows, cut at about 2,000 characters. A client that renders only Markdown text plus fallbacks loses no information it needs, so a thin client (a widget, a notification, a watch) may do exactly that. A client shows the fallback for a catalog it does not support.
 

@@ -38,6 +38,29 @@ export interface Viewport {
   width: number;
   height: number;
 }
+export interface HtmlPreviewOptions {
+  html: string;
+  width: number;
+  height: number;
+  fullPage?: boolean;
+  allowOrigins?: readonly string[];
+  timeoutMs?: number;
+}
+export interface HtmlPreviewResult {
+  screenshotBase64: string;
+  mimeType: "image/jpeg";
+  viewportWidth: number;
+  viewportHeight: number;
+  scrollWidth: number;
+  scrollHeight: number;
+  hasHorizontalOverflow: boolean;
+  bodyText: string;
+  emptyBody: boolean;
+  consoleErrors: string[];
+  pageErrors: string[];
+  blockedRequests: string[];
+  failedRequests: string[];
+}
 export interface PageInfo {
   url: string;
   title: string;
@@ -191,4 +214,6 @@ export interface BrowserDriver {
   /** With no window open, drops the connection to the browser without closing it; the next `openWindow` connects again. */
   release(): Promise<void>;
   close(): Promise<void>;
+  /** Renders isolated self-contained HTML inside a disposable incognito context and returns screenshot + diagnostics. */
+  previewHtml?(opts: HtmlPreviewOptions): Promise<HtmlPreviewResult>;
 }

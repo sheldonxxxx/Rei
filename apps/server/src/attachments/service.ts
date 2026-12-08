@@ -450,12 +450,13 @@ export class AttachmentService {
     const session = this.store.getSessionRow(sessionId);
     const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
     const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
     let end = 0;
     for (const value of (mentions ?? []) as unknown[]) {
       if (!value || typeof value !== "object") throw badRequest("bad_request", "Invalid mention.");
       const m = value as MessageMention;
       if (
-        (m.kind !== "chat" && m.kind !== "connector" && m.kind !== "page") ||
+        (m.kind !== "chat" && m.kind !== "connector" && m.kind !== "page" && m.kind !== "space") ||
         typeof m.id !== "string" ||
         m.id.length > 200 ||
         typeof m.label !== "string" ||
@@ -480,6 +481,13 @@ export class AttachmentService {
           throw badRequest("bad_mention", "The mentioned page is unavailable.");
         if (allowedKnowledgeRoots !== null && !isKnowledgePageInScope(this.store.db, m.id, allowedKnowledgeRoots))
           throw badRequest("bad_mention", "The mentioned page is unavailable.");
+      }
+      if (m.kind === "space") {
+        if (caps?.spaces === "off") throw badRequest("bad_mention", "Spaces are disabled for this agent.");
+        if (!this.store.db.get("SELECT 1 FROM spaces WHERE id = ? AND trashed_at IS NULL", m.id))
+          throw badRequest("bad_mention", "The mentioned Space is unavailable.");
+        if (allowedSpaces !== null && !allowedSpaces.includes(m.id))
+          throw badRequest("bad_mention", "The mentioned Space is unavailable.");
       }
       end = m.end;
     }
@@ -515,6 +523,7 @@ export class AttachmentService {
     const session = this.store.getSessionRow(message.sessionId);
     const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
     const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
     const context: string[] = [];
     const imageBlocks: ImageContent[] = [];
     for (const m of message.mentions ?? []) {
@@ -544,6 +553,20 @@ export class AttachmentService {
         } else {
           context.push(
             `Referenced Knowledge page ${JSON.stringify(m.label)} (page ID ${JSON.stringify(m.id)}): read its latest version with knowledge_read before answering.`,
+          );
+        }
+      } else if (m.kind === "space") {
+        if (caps?.spaces === "off") {
+          context.push(
+            `Referenced Space ${JSON.stringify(m.label)} (space ID ${JSON.stringify(m.id)}): Spaces are disabled for this agent.`,
+          );
+        } else if (allowedSpaces !== null && !allowedSpaces.includes(m.id)) {
+          context.push(
+            `Referenced Space ${JSON.stringify(m.label)} (space ID ${JSON.stringify(m.id)}): outside this agent's allowed Spaces.`,
+          );
+        } else {
+          context.push(
+            `Referenced Space ${JSON.stringify(m.label)} (space ID ${JSON.stringify(m.id)}): read its latest revision with space_read before answering.`,
           );
         }
       } else {

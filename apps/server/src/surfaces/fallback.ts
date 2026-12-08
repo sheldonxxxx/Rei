@@ -42,6 +42,30 @@ export function surfaceFallback(title: string, components: readonly A2uiComponen
       case "Text":
         push(str(c.text, scope));
         break;
+      case "Markdown":
+        push(str(c.text, scope));
+        break;
+      case "Metric": {
+        const delta = c.delta !== undefined ? str(c.delta, scope) : "";
+        push(`${str(c.label, scope)}: ${str(c.value, scope)}${delta ? ` (${delta})` : ""}`);
+        break;
+      }
+      case "Board": {
+        push(titleOf());
+        const cols = list(c.columns, scope);
+        const colNames = new Map(cols.map((col) => [String(col.id), String(col.title)]));
+        for (const it of list(c.items, scope).slice(0, MAX_ROWS)) {
+          const colLabel = colNames.get(String(it.columnId)) ?? String(it.columnId);
+          push(`[${colLabel}] ${text(it.title)}${it.subtitle ? ` — ${text(it.subtitle)}` : ""}`);
+        }
+        break;
+      }
+      case "PageEmbed": {
+        const pid = str(c.pageId, scope);
+        const sec = c.section !== undefined ? str(c.section, scope) : "";
+        push(`[Knowledge page: ${pid}${sec ? `#${sec}` : ""}]`);
+        break;
+      }
       case "Image":
         push(`[Image${c.description ? `: ${str(c.description, scope)}` : ""}] ${str(c.url, scope)}`);
         break;

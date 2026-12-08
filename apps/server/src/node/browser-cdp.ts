@@ -29,6 +29,8 @@ import type {
   DialogKind,
   DriverEvent,
   ElementInfo,
+  HtmlPreviewOptions,
+  HtmlPreviewResult,
   PageInfo,
   PointerInput,
   ScreenshotLabel,
@@ -1460,6 +1462,130 @@ export class CdpBrowserDriver implements BrowserDriver {
     const next = this.#chain.then(run, run);
     this.#chain = next.catch(() => undefined);
     return next;
+  }
+
+  /** Renders isolated self-contained HTML inside a disposable incognito context and captures screenshot + diagnostics. */
+  async previewHtml(opts: HtmlPreviewOptions): Promise<HtmlPreviewResult> {
+    await this.#ensure();
+    const browser = this.#browser;
+    if (!browser) throw new Error("The browser is not reachable.");
+    const allowSet = new Set(opts.allowOrigins ?? []);
+    const timeoutMs = opts.timeoutMs ?? 12_000;
+    const ctx = await browser.newContext({
+      viewport: { width: opts.width, height: opts.height },
+      deviceScaleFactor: 1,
+      javaScriptEnabled: true,
+    });
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const blockedRequests: string[] = [];
+    const failedRequests: string[] = [];
+
+    try {
+      const page = await ctx.newPage();
+      page.on("console", (msg) => {
+        const kind = msg.type();
+        if (kind !== "error" && kind !== "warning") return;
+        if (consoleErrors.length < 20) consoleErrors.push(`[${kind}] ${msg.text().slice(0, 300)}`);
+      });
+      page.on("pageerror", (err) => {
+        if (pageErrors.length < 20) pageErrors.push((err.message || String(err)).slice(0, 300));
+      });
+      page.on("requestfailed", (req) => {
+        const failure = req.failure()?.errorText ?? "failed";
+        if (failure === "net::ERR_BLOCKED_BY_CLIENT") return;
+        if (failedRequests.length < 15) {
+          failedRequests.push(`${req.resourceType()} ${req.url().slice(0, 200)} (${failure})`);
+        }
+      });
+
+      await page.route("**/*", (route) => {
+        const req = route.request();
+        const urlStr = req.url();
+        let parsed: URL;
+        try {
+          parsed = new URL(urlStr);
+        } catch {
+          return void route.abort("blockedbyclient");
+        }
+        if (parsed.protocol === "about:" || parsed.protocol === "data:" || parsed.protocol === "blob:") {
+          return void route.continue();
+        }
+        const rtype = req.resourceType();
+        const assetType = rtype === "script" || rtype === "stylesheet" || rtype === "font" || rtype === "image";
+        if ((parsed.protocol === "https:" || parsed.protocol === "http:") && allowSet.has(parsed.origin) && assetType) {
+          return void route.continue();
+        }
+        if (blockedRequests.length < 15) {
+          blockedRequests.push(`${rtype} ${parsed.origin}${parsed.pathname}`.slice(0, 200));
+        }
+        return void route.abort("blockedbyclient");
+      });
+
+      await page.setContent(opts.html, { waitUntil: "load", timeout: timeoutMs });
+      await page
+        .evaluate(
+          "new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,150);});});})",
+        )
+        .catch(() => undefined);
+
+      const metrics = (await page.evaluate(`(() => {
+        const de = document.documentElement;
+        const body = document.body;
+        const scrollWidth = Math.max(de ? de.scrollWidth : 0, body ? body.scrollWidth : 0);
+        const clientWidth = de ? de.clientWidth : ${opts.width};
+        const scrollHeight = Math.max(de ? de.scrollHeight : 0, body ? body.scrollHeight : 0);
+        const rawText = (body && typeof body.innerText === "string" ? body.innerText : "").trim();
+        const hasMedia = Boolean(document.querySelector("svg, canvas, img"));
+        return {
+          scrollWidth,
+          clientWidth,
+          scrollHeight,
+          bodyText: rawText.slice(0, 1200),
+          emptyBody: rawText.length === 0 && !hasMedia,
+        };
+      })()`)) as {
+        scrollWidth: number;
+        clientWidth: number;
+        scrollHeight: number;
+        bodyText: string;
+        emptyBody: boolean;
+      };
+
+      const shotBuffer = await page.screenshot({
+        type: "jpeg",
+        quality: 80,
+        ...(opts.fullPage
+          ? {
+              clip: {
+                x: 0,
+                y: 0,
+                width: opts.width,
+                height: Math.min(Math.max(metrics.scrollHeight, opts.height), 2_400),
+              },
+            }
+          : {}),
+      });
+
+      return {
+        screenshotBase64: shotBuffer.toString("base64"),
+        mimeType: "image/jpeg",
+        viewportWidth: opts.width,
+        viewportHeight: opts.height,
+        scrollWidth: metrics.scrollWidth,
+        scrollHeight: metrics.scrollHeight,
+        hasHorizontalOverflow: metrics.scrollWidth > metrics.clientWidth + 1,
+        bodyText: metrics.bodyText,
+        emptyBody: metrics.emptyBody,
+        consoleErrors,
+        pageErrors,
+        blockedRequests,
+        failedRequests,
+      };
+    } finally {
+      await ctx.close().catch(() => undefined);
+      if (this.#wins.size === 0) void this.release();
+    }
   }
 
   async close(): Promise<void> {

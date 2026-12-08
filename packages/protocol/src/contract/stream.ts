@@ -61,6 +61,7 @@ export const GlobalEventSchema = union([
   obj({ type: lit("skills.changed") }),
   obj({ type: lit("plugins.changed") }),
   obj({ type: lit("knowledge.changed"), pageId: nullable(str()) }),
+  obj({ type: lit("spaces.changed"), spaceId: nullable(str()) }),
   obj({ type: lit("background.changed") }),
   obj({ type: lit("companion.changed"), companion: CompanionSchema }),
 ]);

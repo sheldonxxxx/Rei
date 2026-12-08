@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
+import { libraryFileContentUrl, parseFileUri } from "../../lib/library.ts";
 import { Icon } from "../Icon.tsx";
 import { Tip } from "../Tip.tsx";
 
@@ -12,17 +13,28 @@ interface Props {
   openLabel?: string;
 }
 
-/** Only https addresses are drawn: an http image would be mixed content (and the page's policy only allows https). */
-export const isShowableImage = (url: string) => /^https:\/\//i.test(url);
+/** Resolves `https://` URLs directly or `file:<fileId>[@<versionId>]` Library URIs to same-origin inline thumbnails. */
+export function resolveImageSrc(url: string): string | null {
+  if (/^https:\/\//i.test(url)) return url;
+  const ref = parseFileUri(url);
+  if (ref) return libraryFileContentUrl(ref.fileId, ref.versionId, { thumbnail: true });
+  return null;
+}
+
+/** Whether an image URL is safe and renderable (`https://` or Library `file:<id>[@<ver>]`). */
+export const isShowableImage = (url: string) => resolveImageSrc(url) !== null;
 
 /**
- * An image a component shows: a plain <img> loaded straight from its https address, lazily, without a referrer. An http
- * address, or one that fails to load, shows a neutral box instead.
+ * An image a component shows: a plain <img> loaded from https:// or a same-origin Library file thumbnail, lazily,
+ * without a referrer. Other addresses, or ones that fail to load, show a neutral box instead.
  */
 export function UiImage({ url, alt = "", className = "", onOpen, openLabel }: Props) {
+  const src = resolveImageSrc(url);
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [url]);
-  if (failed || !isShowableImage(url)) {
+  useEffect(() => {
+    if (src) setFailed(false);
+  }, [src]);
+  if (failed || !src) {
     return (
       <div className={`ui-img ${className}`} data-state="error">
         <div
@@ -37,7 +49,7 @@ export function UiImage({ url, alt = "", className = "", onOpen, openLabel }: Pr
   }
   const img = (
     <img
-      src={url}
+      src={src}
       alt={alt}
       loading="lazy"
       decoding="async"

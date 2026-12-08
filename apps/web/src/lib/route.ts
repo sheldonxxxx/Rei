@@ -112,6 +112,11 @@ export const KNOWLEDGE_PATH = "/knowledge";
 export const knowledgeHref = (pageId?: string | null) =>
   pageId ? `${KNOWLEDGE_PATH}/${encodeURIComponent(pageId)}` : KNOWLEDGE_PATH;
 
+export const SPACES_PATH = "/spaces";
+/** The link to a Space, or to the overview (null). */
+export const spaceHref = (spaceId?: string | null) =>
+  spaceId ? `${SPACES_PATH}/${encodeURIComponent(spaceId)}` : SPACES_PATH;
+
 /** "/knowledge" is the overview; "/knowledge/trash" the Trash; "/knowledge/<id>" a page. */
 export function parseKnowledgeRoute(route: string): { knowledge: boolean; knowledgePageId: string | null } {
   const m = /^\/knowledge(?:\/([^?]*))?(?:\?.*)?$/.exec(pathOf(route));
@@ -120,6 +125,17 @@ export function parseKnowledgeRoute(route: string): { knowledge: boolean; knowle
     return { knowledge: true, knowledgePageId: m[1] ? decodeURIComponent(m[1]) : null };
   } catch {
     return { knowledge: true, knowledgePageId: null };
+  }
+}
+
+/** "/spaces" is the overview; "/spaces/trash" the Trash; "/spaces/<id>" a Space. */
+export function parseSpacesRoute(route: string): { spaces: boolean; spaceId: string | null } {
+  const m = /^\/spaces(?:\/([^?]*))?(?:\?.*)?$/.exec(pathOf(route));
+  if (!m) return { spaces: false, spaceId: null };
+  try {
+    return { spaces: true, spaceId: m[1] ? decodeURIComponent(m[1]) : null };
+  } catch {
+    return { spaces: true, spaceId: null };
   }
 }
 
@@ -238,6 +254,9 @@ export function useRoute(): {
   /** "/knowledge" (the overview) or "/knowledge/<pageId>". */
   knowledge: boolean;
   knowledgePageId: string | null;
+  /** "/spaces" (the overview) or "/spaces/<spaceId>". */
+  spaces: boolean;
+  spaceId: string | null;
   background: boolean;
   backgroundRoute: string;
   go: (id: string | null) => void;
@@ -249,6 +268,7 @@ export function useRoute(): {
     settings: parseSettingsRoute(route),
     ...parseLibraryRoute(route),
     ...parseKnowledgeRoute(route),
+    ...parseSpacesRoute(route),
     background: /^\/background(?:\/|\?|$)/.test(route),
     backgroundRoute: route,
     go,

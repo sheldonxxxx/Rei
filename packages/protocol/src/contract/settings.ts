@@ -96,6 +96,7 @@ export const UpdateAgentRequestSchema = obj({
   defaultProfile: opt(ProfileInputSchema),
   allowedConnectorIds: opt(nullable(arr(str({ minLength: 1, maxLength: 200 }), { maxItems: 1000 }))),
   allowedKnowledgePageIds: opt(nullable(arr(str({ minLength: 1, maxLength: 200 }), { maxItems: 100 }))),
+  allowedSpaceIds: opt(nullable(arr(str({ minLength: 1, maxLength: 200 }), { maxItems: 200 }))),
   canCreateTriggersForOtherAgents: opt(bool()),
   capabilities: opt(AgentCapabilitiesPatchSchema),
   instructions: opt(str()),

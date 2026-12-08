@@ -7,10 +7,12 @@ import {
   parseKnowledgeRoute,
   parseLibraryRoute,
   parseSettingsRoute,
+  parseSpacesRoute,
   redirectHashRoute,
   sessionHref,
   settingsHref,
   skillHref,
+  spaceHref,
   triggerHref,
   useRoute,
 } from "./route.ts";
@@ -23,12 +25,19 @@ describe("chat, knowledge and library routes", () => {
       expect(parseChatRoute(`${prefix}/s/ses_1`)).toEqual({ sessionId: "ses_1", messageId: null });
       expect(parseChatRoute(`${prefix}/s/ses%201?m=a%3Arun_1`)).toEqual({ sessionId: "ses 1", messageId: "a:run_1" });
       expect(parseKnowledgeRoute(`${prefix}/knowledge/pg_1`)).toEqual({ knowledge: true, knowledgePageId: "pg_1" });
+      expect(parseSpacesRoute(`${prefix}/spaces/spc_1`)).toEqual({ spaces: true, spaceId: "spc_1" });
       expect(parseLibraryRoute(`${prefix}/library/fil_1`)).toEqual({ library: true, libraryFileId: "fil_1" });
       expect(parseSettingsRoute(`${prefix}/settings/memory`)).toEqual({ section: "memory", id: null });
     }
     expect(parseChatRoute("/")).toEqual({ sessionId: null, messageId: null });
     expect(parseChatRoute("/s/%E0%A4%A")).toEqual({ sessionId: null, messageId: null });
     expect(parseKnowledgeRoute("/knowledge")).toEqual({ knowledge: true, knowledgePageId: null });
+    expect(parseSpacesRoute("/spaces")).toEqual({ spaces: true, spaceId: null });
+    expect(parseSpacesRoute("/spaces/trash")).toEqual({ spaces: true, spaceId: "trash" });
+    expect(parseSpacesRoute("/spaces/%E0%A4%A")).toEqual({ spaces: true, spaceId: null });
+    expect(parseSpacesRoute("/spacesx")).toEqual({ spaces: false, spaceId: null });
+    expect(spaceHref()).toBe("/spaces");
+    expect(spaceHref("spc 1")).toBe("/spaces/spc%201");
     expect(parseLibraryRoute("/library")).toEqual({ library: true, libraryFileId: null });
     expect(parseLibraryRoute("/libraryx")).toEqual({ library: false, libraryFileId: null });
   });

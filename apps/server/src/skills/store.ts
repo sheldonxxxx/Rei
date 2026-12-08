@@ -12,6 +12,8 @@ import {
   isBuiltInName,
   KNOWLEDGE_SKILL_ID,
   knowledgeSkill,
+  SPACES_SKILL_ID,
+  spacesSkill,
 } from "./builtins.ts";
 import { parseSkillMd, SKILL_MD, validateFiles } from "./parse.ts";
 
@@ -55,7 +57,7 @@ export class SkillStore {
 
   constructor(app: AppStore, options: { browser?: boolean } = {}) {
     this.app = app;
-    this.#builtins = [...(options.browser ? [browserSkill()] : []), knowledgeSkill()];
+    this.#builtins = [...(options.browser ? [browserSkill()] : []), knowledgeSkill(), spacesSkill()];
   }
   get #db() {
     return this.app.db;
@@ -92,6 +94,7 @@ export class SkillStore {
     const caps = this.app.agentCapabilities(agentId);
     if (id === BROWSER_SKILL_ID) return caps.browser;
     if (id === KNOWLEDGE_SKILL_ID) return caps.knowledge === "read_write";
+    if (id === SPACES_SKILL_ID) return caps.spaces === "read_write";
     return true;
   }
 

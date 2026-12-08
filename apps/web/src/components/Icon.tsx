@@ -136,6 +136,7 @@ const ICONS = {
   grid: LayoutGrid,
   list: List,
   knowledge: BookOpen,
+  spaces: LayoutGrid,
   page: FileText,
   mapPin: MapPin,
   undo: Undo2,

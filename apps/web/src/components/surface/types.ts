@@ -56,3 +56,38 @@ export interface LinksProps {
   title?: string | undefined;
   links: { url: string; title: string; description?: string; site?: string; image?: string }[];
 }
+
+export interface MetricProps {
+  label: string;
+  value: string;
+  delta?: string | undefined;
+  tone?: "neutral" | "attention" | "positive" | "negative" | undefined;
+}
+
+export interface BoardColumn {
+  id: string;
+  title: string;
+}
+
+export interface BoardItem {
+  id: string;
+  columnId: string;
+  title: string;
+  subtitle?: string | undefined;
+  badge?: string | undefined;
+}
+
+export interface BoardProps {
+  title?: string | undefined;
+  columns: BoardColumn[];
+  items: BoardItem[];
+  itemsPath?: string | undefined;
+  interactive?: boolean | undefined;
+  onMove?: ((index: number, nextColumnId: string) => Promise<void>) | undefined;
+}
+
+export interface PageEmbedProps {
+  pageId: string;
+  section?: string | undefined;
+  maxLines?: number | undefined;
+}

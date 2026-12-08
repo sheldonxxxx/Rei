@@ -45,6 +45,7 @@ export interface TriggerRow {
   failures: number;
   next_fire_at: number | null;
   created_by_session_id: string | null;
+  space_id: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -168,6 +169,7 @@ export class TriggerStore {
       overlap: r.overlap as TriggerFields["overlap"],
       profile: canonicalProfile(r.profile),
       allow: this.allow(r),
+      spaceId: r.space_id ?? null,
     };
   }
   allowViews(allow: readonly TriggerAllow[]): TriggerAllowView[] {
@@ -204,6 +206,7 @@ export class TriggerStore {
       pausedReason: r.paused_reason as Trigger["pausedReason"],
       failures: r.failures,
       nextRunAt: r.status === "active" ? r.next_fire_at : null,
+      spaceId: r.space_id ?? null,
       lastEventAt:
         this.#db.get<{ at: number | null }>(
           "SELECT MAX(e.received_at) AS at FROM trigger_run_events e JOIN trigger_runs r ON r.id = e.run_id WHERE r.trigger_id = ?",
@@ -449,8 +452,8 @@ export class TriggerStore {
       const id = newId("trg", now);
       const f = input.fields;
       this.#db.run(
-        `INSERT INTO triggers (id, agent_id, name, schedule_json, start_kind, event_json, action_json, landing, report, hide_in_list, lateness_minutes, catch_up, overlap, profile, allow_json, status, failures, next_fire_at, created_by_session_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?)`,
+        `INSERT INTO triggers (id, agent_id, name, schedule_json, start_kind, event_json, action_json, landing, report, hide_in_list, lateness_minutes, catch_up, overlap, profile, allow_json, status, failures, next_fire_at, created_by_session_id, space_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, ?, ?, ?)`,
         id,
         input.agentId,
         f.name,
@@ -468,6 +471,7 @@ export class TriggerStore {
         JSON.stringify(f.allow),
         f.start.kind === "schedule" ? (nextRuns(f.start.schedule, now, 1)[0] ?? null) : null,
         input.createdBySessionId,
+        f.spaceId ?? null,
         now,
         now,
       );
@@ -497,6 +501,7 @@ export class TriggerStore {
       diff("overlap", before.overlap, next.overlap);
       diff("profile", before.profile, next.profile);
       diff("allow", allowText(before.allow), allowText(next.allow));
+      diff("spaceId", before.spaceId ?? "", next.spaceId ?? "");
       if (changes.length === 0) return this.toTrigger(row);
       let status = row.status;
       let fire = row.next_fire_at;
@@ -510,7 +515,7 @@ export class TriggerStore {
         if (status === "paused") fire = null;
       }
       this.#db.run(
-        "UPDATE triggers SET name = ?, schedule_json = ?, start_kind = ?, event_json = ?, action_json = ?, landing = ?, report = ?, hide_in_list = ?, lateness_minutes = ?, catch_up = ?, overlap = ?, profile = ?, allow_json = ?, status = ?, next_fire_at = ?, updated_at = ? WHERE id = ?",
+        "UPDATE triggers SET name = ?, schedule_json = ?, start_kind = ?, event_json = ?, action_json = ?, landing = ?, report = ?, hide_in_list = ?, lateness_minutes = ?, catch_up = ?, overlap = ?, profile = ?, allow_json = ?, space_id = ?, status = ?, next_fire_at = ?, updated_at = ? WHERE id = ?",
         next.name,
         scheduleJson(next.start),
         next.start.kind,
@@ -524,6 +529,7 @@ export class TriggerStore {
         next.overlap,
         next.profile,
         JSON.stringify(next.allow),
+        next.spaceId ?? null,
         status,
         status === "active" ? fire : null,
         now,

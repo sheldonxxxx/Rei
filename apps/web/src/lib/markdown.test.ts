@@ -122,15 +122,20 @@ describe("safeHref", () => {
 });
 
 describe("Knowledge blocks", () => {
-  it("parses page and file links and file images, leaving other schemes as text", () => {
-    expect(parseInline("[Plan](page:p_1) and [deck](file:f_2@v_3) ![chart](file:f_4)")).toEqual([
-      { t: "page", pageId: "p_1", children: [{ t: "text", text: "Plan" }] },
-      { t: "text", text: " and " },
-      { t: "file", fileId: "f_2", versionId: "v_3", children: [{ t: "text", text: "deck" }] },
-      { t: "text", text: " " },
-      { t: "image", fileId: "f_4", versionId: null, alt: "chart" },
-    ]);
+  it("parses page, space, and file links and file images, leaving other schemes as text", () => {
+    expect(parseInline("[Plan](page:p_1) and [Trip](space:spc_1) and [deck](file:f_2@v_3) ![chart](file:f_4)")).toEqual(
+      [
+        { t: "page", pageId: "p_1", children: [{ t: "text", text: "Plan" }] },
+        { t: "text", text: " and " },
+        { t: "space", spaceId: "spc_1", children: [{ t: "text", text: "Trip" }] },
+        { t: "text", text: " and " },
+        { t: "file", fileId: "f_2", versionId: "v_3", children: [{ t: "text", text: "deck" }] },
+        { t: "text", text: " " },
+        { t: "image", fileId: "f_4", versionId: null, alt: "chart" },
+      ],
+    );
     expect(parseInline("[x](pages:nope)")).toEqual([{ t: "text", text: "x" }]);
+    expect(parseInline("[x](spaces:nope)")).toEqual([{ t: "text", text: "x" }]);
   });
 
   it("turns GitHub callouts into callouts, foldable with - and +", () => {

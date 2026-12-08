@@ -139,6 +139,7 @@ export const TriggerSchema = named(
     failures: int(),
     nextRunAt: nullable(num()),
     lastEventAt: nullable(num()),
+    spaceId: opt(nullable(str())),
     lastRun: nullable(TriggerRunSummarySchema),
     createdAt: num(),
     updatedAt: num(),
@@ -175,6 +176,7 @@ const triggerSettings = {
   catchUp: opt(oneOf(["once", "skip"])),
   overlap: opt(oneOf(["skip", "queue"])),
   profile: opt(ProfileInputSchema),
+  spaceId: opt(nullable(str())),
 };
 
 export const CreateTriggerRequestSchema = obj({

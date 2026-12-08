@@ -11,7 +11,7 @@ import { linkify } from "../lib/linkify.ts";
 import { imageEmbeds } from "../lib/markdown.ts";
 import { useArrival } from "../lib/motion.tsx";
 import { isApprovalEcho } from "../lib/policy.ts";
-import { sessionHref, triggerHref } from "../lib/route.ts";
+import { sessionHref, spaceHref, triggerHref } from "../lib/route.ts";
 import { formatOutputThroughput } from "../lib/trace.ts";
 import type { PendingMessage } from "../state/session.ts";
 import type { DecideFn } from "./ApprovalCard.tsx";
@@ -92,7 +92,9 @@ export function ContextText({ text, mentions = [] }: { text: string; mentions?: 
             ? "Open referenced chat"
             : m.kind === "page"
               ? "Open Knowledge page"
-              : "Open connector settings"
+              : m.kind === "space"
+                ? "Open Space"
+                : "Open connector settings"
         }
       >
         <a
@@ -102,7 +104,9 @@ export function ContextText({ text, mentions = [] }: { text: string; mentions?: 
               ? sessionHref(m.id)
               : m.kind === "page"
                 ? knowledgeHref(m.id)
-                : `/settings/connectors/${encodeURIComponent(m.id)}`
+                : m.kind === "space"
+                  ? spaceHref(m.id)
+                  : `/settings/connectors/${encodeURIComponent(m.id)}`
           }
         >
           {text.slice(m.start, m.end)}

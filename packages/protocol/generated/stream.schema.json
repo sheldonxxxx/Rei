@@ -196,6 +196,29 @@
           ],
           "additionalProperties": false
         },
+        "spaces.changed": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "spaces.changed"
+            },
+            "spaceId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "spaceId"
+          ],
+          "additionalProperties": false
+        },
         "background.changed": {
           "type": "object",
           "properties": {
@@ -507,6 +530,19 @@
             }
           ]
         },
+        "allowedSpaceIds": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "canCreateTriggersForOtherAgents": {
           "type": "boolean"
         },
@@ -560,6 +596,13 @@
             "read_write"
           ]
         },
+        "spaces": {
+          "enum": [
+            "off",
+            "read",
+            "read_write"
+          ]
+        },
         "memory": {
           "enum": [
             "off",
@@ -596,6 +639,7 @@
         "library",
         "images",
         "knowledge",
+        "spaces",
         "memory",
         "chatHistory",
         "triggers",
@@ -1731,7 +1775,8 @@
           "enum": [
             "connector",
             "chat",
-            "page"
+            "page",
+            "space"
           ]
         },
         "id": {

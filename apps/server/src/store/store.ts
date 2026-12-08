@@ -145,6 +145,7 @@ interface AgentRow {
   network_mode: SandboxNetworkMode;
   allowed_connector_ids: string | null;
   allowed_knowledge_page_ids: string | null;
+  allowed_space_ids: string | null;
   can_create_triggers_for_other_agents: number;
   capabilities_json: string | null;
   default_profile: string;
@@ -267,6 +268,7 @@ const toAgent = (r: AgentRow): Agent => {
     networkMode: r.network_mode,
     allowedConnectorIds: r.allowed_connector_ids === null ? null : JSON.parse(r.allowed_connector_ids),
     allowedKnowledgePageIds: r.allowed_knowledge_page_ids === null ? null : JSON.parse(r.allowed_knowledge_page_ids),
+    allowedSpaceIds: r.allowed_space_ids === null ? null : JSON.parse(r.allowed_space_ids),
     canCreateTriggersForOtherAgents: capabilities.triggers === "all",
     capabilities,
     defaultProfile: canonicalProfile(r.default_profile),
@@ -826,6 +828,38 @@ export class AppStore {
     }
   }
 
+  agentAllowedSpaceIds(agentId: string): string[] | null {
+    const row = this.getAgentRow(agentId);
+    if (!row || row.allowed_space_ids === null) return null;
+    try {
+      const parsed = JSON.parse(row.allowed_space_ids);
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : null;
+    } catch {
+      return null;
+    }
+  }
+
+  removeSpaceFromAgentAllowLists(spaceId: string): void {
+    this.tx(() => {
+      const rows = this.db.all<AgentRow>("SELECT * FROM agents WHERE allowed_space_ids IS NOT NULL");
+      for (const row of rows) {
+        let ids: string[];
+        try {
+          const parsed = JSON.parse(row.allowed_space_ids ?? "null");
+          if (!Array.isArray(parsed)) continue;
+          ids = parsed.filter((id): id is string => typeof id === "string");
+        } catch {
+          continue;
+        }
+        if (!ids.includes(spaceId)) continue;
+        const next = ids.filter((id) => id !== spaceId);
+        this.db.run("UPDATE agents SET allowed_space_ids = ? WHERE id = ?", JSON.stringify(next), row.id);
+        const agent = this.getAgent(row.id);
+        if (agent) this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
+      }
+    });
+  }
+
   updateAgentSettings(agentId: string, patch: AgentSettingsPatch): Agent | undefined {
     return this.tx(() => {
       const row = this.getAgentRow(agentId);
@@ -878,6 +912,16 @@ export class AppStore {
             : patch.allowedKnowledgePageIds === null
               ? null
               : JSON.stringify(patch.allowedKnowledgePageIds),
+        ],
+        [
+          "allowedSpaceIds",
+          "allowed_space_ids",
+          row.allowed_space_ids,
+          patch.allowedSpaceIds === undefined
+            ? undefined
+            : patch.allowedSpaceIds === null
+              ? null
+              : JSON.stringify(patch.allowedSpaceIds),
         ],
         ["model", "model", row.model, patch.model],
         ["thinkingLevel", "thinking_level", row.thinking_level, patch.thinkingLevel],
