@@ -2059,11 +2059,17 @@ details[open] > summary.md-callout-title::after {
   font-weight: 500;
   color: var(--muted-foreground);
 }
+.srf-metric[data-tone="positive"] .srf-metric-value,
 .srf-metric[data-tone="positive"] .srf-metric-delta {
-  color: var(--success);
+  color: var(--live, var(--success));
 }
+.srf-metric[data-tone="attention"] .srf-metric-value,
 .srf-metric[data-tone="attention"] .srf-metric-delta {
   color: var(--warning);
+}
+.srf-metric[data-tone="negative"] .srf-metric-value,
+.srf-metric[data-tone="negative"] .srf-metric-delta {
+  color: var(--destructive);
 }
 .srf-board {
   display: grid;

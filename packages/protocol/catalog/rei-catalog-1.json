@@ -1115,8 +1115,11 @@
           "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DynamicString"
         },
         "tone": {
-          "type": "string",
-          "enum": ["neutral", "attention", "positive"],
+          "description": "Visual emphasis tone: literal ('neutral', 'attention', 'positive', 'negative') or a DataBinding resolving to one of those values.",
+          "oneOf": [
+            { "type": "string", "enum": ["neutral", "attention", "positive", "negative"] },
+            { "$ref": "https://a2ui.org/specification/v1_0/common_types.json#/$defs/DataBinding" }
+          ],
           "default": "neutral"
         },
         "weight": {

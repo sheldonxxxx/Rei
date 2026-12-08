@@ -420,4 +420,59 @@ describe("SpaceView", () => {
       }),
     );
   });
+
+  it("renders dynamic data-bound Metric.tone and repeating List template children with relative @path bindings", async () => {
+    const base = sampleSpace();
+    base.components = [
+      { id: "root", component: "Column", children: ["hotel-kpi", "task-list"] },
+      {
+        id: "hotel-kpi",
+        component: "Metric",
+        label: "Hotel status",
+        value: { "@path": "/hotelStatus" },
+        tone: { "@path": "/hotelTone" },
+      },
+      { id: "task-list", component: "List", children: { componentId: "task-row", path: "/tasks" } },
+      { id: "task-row", component: "Row", children: ["task-chk", "task-badge"] },
+      { id: "task-chk", component: "CheckBox", label: { "@path": "title" }, value: { "@path": "done" } },
+      {
+        id: "task-badge",
+        component: "Metric",
+        label: "Priority",
+        value: { "@path": "priority" },
+        tone: { "@path": "tone" },
+      },
+    ];
+    base.dataModel = {
+      hotelStatus: "Pending",
+      hotelTone: "negative",
+      tasks: [
+        { title: "Reserve Shinkansen", done: true, priority: "High", tone: "positive" },
+        { title: "Confirm Ryokan", done: false, priority: "Urgent", tone: "negative" },
+      ],
+    };
+    const getSpace = vi.fn(async () => ({ space: base }));
+    const getConnectors = vi.fn(async () => []);
+    const updateSpace = vi.fn(async () => ({ space: base }));
+    render(
+      <SpaceView
+        api={{ getSpace, getConnectors, updateSpace } as unknown as Api}
+        spaceId="spc_1"
+        rev={0}
+        changedSpaceId={null}
+        agents={[agent()]}
+        defaultAgentId="a1"
+        onUnauthorized={() => {}}
+        onNavigateSession={() => {}}
+      />,
+    );
+
+    const kpiValue = await screen.findByText("Pending");
+    expect(kpiValue.closest(".srf-metric")?.getAttribute("data-tone")).toBe("negative");
+
+    expect(screen.getByText("Reserve Shinkansen")).toBeTruthy();
+    expect(screen.getByText("Confirm Ryokan")).toBeTruthy();
+    expect(screen.getByText("High").closest(".srf-metric")?.getAttribute("data-tone")).toBe("positive");
+    expect(screen.getByText("Urgent").closest(".srf-metric")?.getAttribute("data-tone")).toBe("negative");
+  });
 });

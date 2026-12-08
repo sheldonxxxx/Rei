@@ -8,6 +8,8 @@ import {
   type BrowserWait,
   type DriverEvent,
   type ElementInfo,
+  type HtmlPreviewOptions,
+  type HtmlPreviewResult,
   type PageInfo,
   type PointerInput,
   type ScreenshotLabel,
@@ -70,6 +72,8 @@ export class FakeBrowser implements BrowserDriver {
   /** What elementAt answers. */
   at: { role: string; name: string } | null = { role: "button", name: "Pay now" };
   focusedFieldValue: { role: string; name: string } | null = { role: "textbox", name: "Card number" };
+  previews: HtmlPreviewOptions[] = [];
+  previewResponder: ((opts: HtmlPreviewOptions) => Partial<HtmlPreviewResult>) | undefined;
   readonly #listeners = new Set<(e: DriverEvent) => void>();
 
   page(url: string, page: FakePage): this {
@@ -315,6 +319,28 @@ export class FakeBrowser implements BrowserDriver {
   }
   async focusedField(): Promise<{ role: string; name: string } | null> {
     return this.focusedFieldValue;
+  }
+  async previewHtml(opts: HtmlPreviewOptions): Promise<HtmlPreviewResult> {
+    this.calls.push(`previewHtml ${opts.width}x${opts.height}`);
+    this.previews.push(opts);
+    const over = this.previewResponder?.(opts) ?? {};
+    return {
+      screenshotBase64:
+        "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=",
+      mimeType: "image/jpeg",
+      viewportWidth: opts.width,
+      viewportHeight: opts.height,
+      scrollWidth: opts.width,
+      scrollHeight: 420,
+      hasHorizontalOverflow: false,
+      emptyBody: false,
+      pageErrors: [],
+      consoleErrors: [],
+      blockedRequests: [],
+      failedRequests: [],
+      bodyText: "Rendered Canvas Preview",
+      ...over,
+    };
   }
   async close(): Promise<void> {
     this.calls.push("close");

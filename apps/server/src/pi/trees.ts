@@ -22,6 +22,7 @@ import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit"
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import type { AgentCapabilities } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
+import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts";
 import type { BrowserService } from "../browser/service.ts";
 import type { TakeoverService } from "../browser/takeover-service.ts";
 import { createBrowserExtension } from "../browser/tools.ts";
@@ -150,6 +151,8 @@ export interface TreeManagerDeps {
   knowledge?: KnowledgeService;
   /** Spaces: persistent cross-session A2UI workspaces. */
   spaces?: SpaceService;
+  /** Isolated headless HTML preview runner for `space_preview`. */
+  spacesPreview?: (opts: HtmlPreviewOptions) => Promise<HtmlPreviewResult>;
   /** The web tools (always installed): what they need besides the tree's own store and catalog. */
   web: Omit<WebToolsDeps, "treeId" | "store" | "approvals" | "catalog" | "log">;
   /** Triggers and skills: their extensions are installed in every tree. */
@@ -659,7 +662,15 @@ export class TreeManager {
       install(createKnowledgeWriteExtension({ treeId, store: d.store, knowledge: d.knowledge, catalog: d.catalog }));
     }
     if (d.spaces) {
-      install(createSpaceExtension({ treeId, store: d.store, spaces: d.spaces, catalog: d.catalog }));
+      install(
+        createSpaceExtension({
+          treeId,
+          store: d.store,
+          spaces: d.spaces,
+          catalog: d.catalog,
+          ...(d.spacesPreview ? { previewHtml: d.spacesPreview } : {}),
+        }),
+      );
       install(createSpaceWriteExtension({ treeId, store: d.store, spaces: d.spaces, catalog: d.catalog }));
     }
     install(createSurfaceExtension({ treeId, store: d.store, catalog: d.catalog, now: () => d.clock.now() }));

@@ -455,6 +455,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     memory,
     knowledge,
     spaces,
+    ...(deps.browserDriver?.previewHtml && config.browser.mode !== "off"
+      ? { spacesPreview: (opts) => deps.browserDriver!.previewHtml!(opts) }
+      : {}),
     demoTools: config.demoTools ?? config.mode === "faux",
     ...(deps.exec
       ? {

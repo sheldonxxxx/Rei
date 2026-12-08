@@ -61,7 +61,7 @@ export interface MetricProps {
   label: string;
   value: string;
   delta?: string | undefined;
-  tone?: "neutral" | "attention" | "positive" | undefined;
+  tone?: "neutral" | "attention" | "positive" | "negative" | undefined;
 }
 
 export interface BoardColumn {

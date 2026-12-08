@@ -280,6 +280,14 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
 </script>`;
 }
 
+function buildCanvasTokensCss(backgroundCss: string, bodyPadding: string): string {
+  return [
+    ":root{--background:#f7f5f1;--foreground:#292725;--card:#fffefc;--card-foreground:var(--foreground);--primary:#736052;--primary-foreground:var(--card);--secondary:#eeeae5;--secondary-foreground:var(--foreground);--muted:#f2efeb;--muted-foreground:#716b65;--accent:#ded7cf;--accent-foreground:var(--foreground);--border:#dcd6ce;--destructive:#a93636;--radius:0.625rem;--bg:var(--background);--bg-elevated:var(--card);--surface:var(--card);--fg:var(--foreground);--fg-muted:var(--muted-foreground);--accent-fg:var(--accent-foreground);--danger:var(--destructive);color-scheme:light;}",
+    ':root[data-scheme="dark"]{--background:#1c1a19;--foreground:#eee9e2;--card:#302c29;--primary:#ae9680;--primary-foreground:var(--background);--secondary:var(--card);--muted:#242120;--muted-foreground:#b3aaa1;--accent:#544b45;--border:#49423d;--destructive:#ed998f;color-scheme:dark;}',
+    `html,body{margin:0;padding:${bodyPadding};background:${backgroundCss};color:var(--foreground);font-family:system-ui,-apple-system,sans-serif;}`,
+  ].join("");
+}
+
 /**
  * Renders the HTML document served from `GET /api/spaces/:id/canvas` inside `<iframe sandbox="allow-scripts">`.
  * Its security policy is enforced via the HTTP response `Content-Security-Policy` header rather than parent `WEB_CSP`.
@@ -289,15 +297,26 @@ export function renderCanvasFrameDocument(opts: {
   nonce: string;
   scheme: "light" | "dark";
 }): string {
-  const tokensCss = [
-    ":root{--background:#f7f5f1;--foreground:#292725;--card:#fffefc;--card-foreground:var(--foreground);--primary:#736052;--primary-foreground:var(--card);--secondary:#eeeae5;--secondary-foreground:var(--foreground);--muted:#f2efeb;--muted-foreground:#716b65;--accent:#ded7cf;--accent-foreground:var(--foreground);--border:#dcd6ce;--destructive:#a93636;--radius:0.625rem;--bg:var(--background);--bg-elevated:var(--card);--surface:var(--card);--fg:var(--foreground);--fg-muted:var(--muted-foreground);--accent-fg:var(--accent-foreground);--danger:var(--destructive);color-scheme:light;}",
-    ':root[data-scheme="dark"]{--background:#1c1a19;--foreground:#eee9e2;--card:#302c29;--primary:#ae9680;--primary-foreground:var(--background);--secondary:var(--card);--muted:#242120;--muted-foreground:#b3aaa1;--accent:#544b45;--border:#49423d;--destructive:#ed998f;color-scheme:dark;}',
-    "html,body{margin:0;padding:0;background:transparent;color:var(--foreground);font-family:system-ui,-apple-system,sans-serif;}",
-  ].join("");
   const headHtml = [
     '<meta name="referrer" content="no-referrer">',
-    `<style id="rei-theme-tokens">${tokensCss}</style>`,
+    `<style id="rei-theme-tokens">${buildCanvasTokensCss("transparent", "0")}</style>`,
     buildBridgeScript(opts.nonce, opts.detail.space.status === "archived"),
+  ].join("\n");
+  return injectCanvasHead(opts.detail.space.title, opts.detail.canvasHtml ?? "", headHtml, opts.scheme);
+}
+
+/**
+ * Renders a Canvas Space into an isolated, self-contained HTML document with read-only pre-populated `window.rei` state
+ * for headless screenshot & layout/runtime inspection (`space_preview`).
+ */
+export function renderCanvasPreviewDocument(opts: { detail: SpaceDetail; scheme: "light" | "dark" }): string {
+  const csp = buildCanvasCspDirectives(opts.detail.space.canvasAllowCdn, false);
+  const shim = `<script>(function(){var state={data:${safeJsonScript(opts.detail.dataModel)},revision:${opts.detail.space.revision}};var theme={scheme:${safeJsonScript(opts.scheme)},tokens:{}};var ro=function(){return Promise.resolve({ok:true,revision:state.revision});};window.rei={getData:function(){return Promise.resolve(structuredClone(state.data));},getRevision:function(){return state.revision;},onData:function(cb){if(typeof cb==="function")cb(structuredClone(state.data),state.revision);return function(){};},mutate:ro,action:function(){return Promise.resolve();},openLink:function(){},getTheme:function(){return structuredClone(theme);},onTheme:function(cb){if(typeof cb==="function")cb(structuredClone(theme));return function(){};}};})();</script>`;
+  const headHtml = [
+    `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">`,
+    '<meta name="referrer" content="no-referrer">',
+    `<style id="rei-theme-tokens">${buildCanvasTokensCss("var(--background)", "12px")}</style>`,
+    shim,
   ].join("\n");
   return injectCanvasHead(opts.detail.space.title, opts.detail.canvasHtml ?? "", headHtml, opts.scheme);
 }

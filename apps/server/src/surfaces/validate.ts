@@ -119,10 +119,16 @@ function schemaAt(root: Json, segments: readonly string[]): Json | undefined {
 }
 
 /** Spells out each error, and for a wrong or missing field says which fields that object accepts. */
-function describeFor(name: string, errors: readonly { path: string; message: string }[]): string {
+function describeFor(name: string, errors: readonly { path: string; message: string }[], comp?: Json): string {
   const root = catalog.components[name] as Json;
   return errors
     .map((e) => {
+      const templateHint =
+        /^\/children\/\d+$/.test(e.path) &&
+        Array.isArray(comp?.children) &&
+        comp.children.some((item) => item !== null && typeof item === "object")
+          ? '; hint: "children" must be either string[] of component IDs OR a template object {"componentId":"...","path":"/items"} directly (not inside an array — place the template on a dedicated List/Column/Row child).'
+          : "";
       const segments = e.path.split("/").filter(Boolean);
       const field = segments.pop() ?? "";
       const where =
@@ -142,8 +148,8 @@ function describeFor(name: string, errors: readonly { path: string; message: str
           : e.message === "missing"
             ? `"${field}" is required`
             : e.message;
-      if (!hint) return e.path ? `${e.path}: ${e.message}` : e.message;
-      return `${where ? `${where}: ` : ""}${msg}${hint}`;
+      if (!hint) return `${e.path ? `${e.path}: ${e.message}` : e.message}${templateHint}`;
+      return `${where ? `${where}: ` : ""}${msg}${hint}${templateHint}`;
     })
     .join("; ");
 }
@@ -161,7 +167,7 @@ export function checkComponent(c: unknown, index: number): string | undefined {
   const name = comp.component;
   const v = componentValidator(name);
   if (v.check(c)) return undefined;
-  return `component "${loose.id}" (${name}): ${describeFor(name, v.errors(c))}`;
+  return `component "${loose.id}" (${name}): ${describeFor(name, v.errors(c), loose)}`;
 }
 
 /** Checks A2UI messages against the official schema (the conformance gate). */

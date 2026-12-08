@@ -478,7 +478,12 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
           <Markdown text={text(c.text) ?? ""} />
         </div>
       );
-    case "Metric":
+    case "Metric": {
+      const rawTone = text(c.tone)?.trim();
+      const tone =
+        rawTone === "positive" || rawTone === "attention" || rawTone === "negative" || rawTone === "neutral"
+          ? rawTone
+          : "neutral";
       return (
         <div style={style}>
           <MetricView
@@ -486,11 +491,12 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
               label: text(c.label) ?? "",
               value: text(c.value) ?? "",
               delta: text(c.delta),
-              tone: (c.tone as "neutral" | "attention" | "positive" | undefined) ?? "neutral",
+              tone,
             }}
           />
         </div>
       );
+    }
     case "Board": {
       const itemsPath =
         c.items &&

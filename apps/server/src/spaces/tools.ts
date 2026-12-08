@@ -20,12 +20,14 @@ import {
   type SurfaceDataModel,
   type TaintLabel,
 } from "@rei/protocol";
+import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
 import { toJson } from "../pi/structured.ts";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import { catalogNote } from "../surfaces/tools.ts";
 import { HttpError } from "../util/errors.ts";
+import { renderCanvasPreviewDocument } from "./canvas.ts";
 import {
   inaccessibleSpace,
   SpaceConflictError,
@@ -43,6 +45,7 @@ export const SPACES_NOTE = [
   "Use space_list or space_search before creating a Space so you update an existing one instead of duplicating.",
   "Load the rei-spaces skill before creating or restructuring a Space.",
   "Prefer surgical dataOps updates on space_update over rewriting components or canvasHtml, and pass baseRevision from your last space_read.",
+  'After creating or updating a Canvas Space (`viewKind: "canvas"`), call space_preview to inspect its rendered screenshot, layout overflow, and console/JS errors before finishing.',
 ].join(" ");
 
 export const SPACES_READ_ONLY_NOTE = [
@@ -50,7 +53,8 @@ export const SPACES_READ_ONLY_NOTE = [
   "Use space_list, space_search, and space_read to inspect accessible Spaces.",
 ].join(" ");
 
-type ToolText = { output: { type: "text"; text: string }[]; isError?: true; structuredOutput?: JsonValue };
+type ToolPart = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+type ToolText = { output: ToolPart[]; isError?: true; structuredOutput?: JsonValue };
 const ok = (text: string, structuredOutput?: unknown): ToolText => ({
   output: [{ type: "text", text }],
   ...(structuredOutput !== undefined ? { structuredOutput: toJson(structuredOutput) } : {}),
@@ -65,6 +69,7 @@ export interface SpaceToolsDeps {
   store: AppStore;
   spaces: SpaceService;
   catalog: ToolCatalog;
+  previewHtml?: (opts: HtmlPreviewOptions) => Promise<HtmlPreviewResult>;
 }
 
 function formatSpaceLine(s: SpaceSummary): string {
@@ -138,7 +143,7 @@ function explainError(error: unknown): ToolText {
 }
 
 export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
-  const { treeId, store, spaces, catalog } = deps;
+  const { treeId, store, spaces, catalog, previewHtml } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
     store.sessionByConversation(treeId, String(conversationId));
   const guard = (run: () => ToolText): ToolText => {
@@ -293,10 +298,124 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
     },
   );
 
+  const previewTool = policyTool(
+    catalog,
+    {
+      actionClass: "read_internal",
+      connector: SPACES_CONNECTOR,
+      operation: "preview",
+      summary: (a: { spaceId?: string; viewport?: string }) =>
+        `Preview Canvas Space ${a.spaceId ?? ""}${a.viewport ? ` (${a.viewport})` : ""}`.trim(),
+    },
+    {
+      name: "space_preview",
+      callers: MODEL_AND_SCRIPTS,
+      description:
+        'Render a Canvas Space (viewKind: "canvas") in an isolated headless browser with zero host session access and return its screenshot plus layout/runtime diagnostics (scroll width vs viewport overflow, empty body check, console/JS errors, and blocked requests).',
+      parameters: obj({
+        spaceId: str({ description: "The Canvas Space ID (e.g. spc_...)." }),
+        viewport: opt(
+          StringEnum(["desktop", "mobile"], {
+            description: 'Viewport preset: "desktop" (960x720, default) or "mobile" (390x844).',
+          }),
+        ),
+        scheme: opt(StringEnum(["light", "dark"], { description: 'Engawa color scheme (default "light").' })),
+        fullPage: opt(bool({ description: "Capture full scrollable height up to 2400px (default false)." })),
+      }),
+      replay: "safe",
+      execute: async (args, api) => {
+        try {
+          const session = callerOf(api.conversationId);
+          if (!session) return fail("Session unavailable.");
+          const scope = spaces.resolveScope(session.agent_id);
+          if (scope.access === "off") return fail("Spaces are disabled for this agent.");
+          if (!spaces.isAccessible(session.agent_id, args.spaceId)) {
+            return fail(inaccessibleSpace(args.spaceId).message);
+          }
+          const detail: SpaceDetail = spaces.get(args.spaceId);
+          readIntoSession(store, session, detail.space);
+          if (detail.space.viewKind !== "canvas") {
+            return fail(
+              `Space "${detail.space.title}" uses viewKind "a2ui"; space_preview only renders viewKind "canvas" Spaces (use space_read to inspect A2UI components).`,
+            );
+          }
+          if (!previewHtml) {
+            return ok(
+              "Canvas browser preview is unavailable in this environment (no headless browser driver configured).",
+              { available: false },
+            );
+          }
+          const scheme = args.scheme === "dark" ? "dark" : "light";
+          const viewportPreset = args.viewport === "mobile" ? "mobile" : "desktop";
+          const width = viewportPreset === "mobile" ? 390 : 960;
+          const height = viewportPreset === "mobile" ? 844 : 720;
+          const html = renderCanvasPreviewDocument({ detail, scheme });
+          const res = await previewHtml({
+            html,
+            width,
+            height,
+            fullPage: args.fullPage === true,
+            ...(detail.space.canvasAllowCdn ? { allowOrigins: SPACE_CANVAS_CDN_ORIGINS } : {}),
+          });
+          const lines = [
+            `# Canvas Preview: ${detail.space.title} (${detail.space.id}, r${detail.space.revision})`,
+            `Viewport: ${res.viewportWidth}x${res.viewportHeight} (${viewportPreset}, ${scheme}) · Content: ${res.scrollWidth}x${res.scrollHeight}px`,
+            `Horizontal overflow: ${res.hasHorizontalOverflow ? "YES (content exceeds viewport width!)" : "no"} · Empty body: ${res.emptyBody ? "YES" : "no"}`,
+            ...(detail.space.canvasCdnHosts.length > 0 && !detail.space.canvasAllowCdn
+              ? [
+                  `Note: CDN hosts (${detail.space.canvasCdnHosts.join(", ")}) were blocked because canvasAllowCdn is false.`,
+                ]
+              : []),
+            ...(res.pageErrors.length > 0
+              ? ["", "Page JS Errors:", ...res.pageErrors.map((e) => `- ${e}`)]
+              : ["Page JS Errors: none"]),
+            ...(res.consoleErrors.length > 0
+              ? ["", "Console Errors/Warnings:", ...res.consoleErrors.map((e) => `- ${e}`)]
+              : ["Console Errors/Warnings: none"]),
+            ...(res.blockedRequests.length > 0
+              ? ["", "Blocked Network Requests:", ...res.blockedRequests.map((r) => `- ${r}`)]
+              : []),
+            ...(res.failedRequests.length > 0
+              ? ["", "Failed Asset Requests:", ...res.failedRequests.map((r) => `- ${r}`)]
+              : []),
+            ...(res.bodyText ? ["", "Visible Text Excerpt:", clip(res.bodyText, 800)] : []),
+          ];
+          return {
+            output: [
+              { type: "image", data: res.screenshotBase64, mimeType: res.mimeType },
+              { type: "text", text: lines.join("\n") },
+            ],
+            structuredOutput: toJson({
+              spaceId: detail.space.id,
+              revision: detail.space.revision,
+              viewport: viewportPreset,
+              scheme,
+              viewportWidth: res.viewportWidth,
+              viewportHeight: res.viewportHeight,
+              scrollWidth: res.scrollWidth,
+              scrollHeight: res.scrollHeight,
+              hasHorizontalOverflow: res.hasHorizontalOverflow,
+              emptyBody: res.emptyBody,
+              pageErrors: res.pageErrors,
+              consoleErrors: res.consoleErrors,
+              blockedRequests: res.blockedRequests,
+              failedRequests: res.failedRequests,
+            }),
+          } satisfies ToolText;
+        } catch (error) {
+          return explainError(error);
+        }
+      },
+    },
+  );
+
   return defineExtension({
     name: "spaces",
-    namespace: { name: "spaces", description: "Persistent A2UI Spaces: list, read, search, create, and update." },
-    tools: [listTool, readTool, searchTool],
+    namespace: {
+      name: "spaces",
+      description: "Persistent A2UI & Canvas Spaces: list, read, preview, search, create, and update.",
+    },
+    tools: [listTool, readTool, searchTool, previewTool],
     sections: [
       section("spaces", (input) => {
         const session = callerOf(input.conversationId);

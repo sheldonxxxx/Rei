@@ -22,23 +22,35 @@ A Space is a persistent, interactive workspace that stays alive across chats. Ch
 
 ## Data Model & Direct Mutations (`rei:mutate`)
 
-- Put all mutable state in `dataModel` and bind components with `{"@path": "/..."}` or template lists (`{"componentId": "...", "path": "/items"}`).
+- Put all mutable state in `dataModel` and bind components with `{"@path": "/..."}` or template lists (`"children": {"componentId": "...", "path": "/items"}`).
 - Wire checkboxes (`CheckBox` bound to `{"@path": "/..."}` automatically mutates in Space mode) and quick-toggle/quick-add `Button`s to the reserved `rei:mutate` action so the UI updates instantly with zero model tokens:
   - Toggle a boolean: `{"event": {"name": "rei:mutate", "context": {"op": "toggle", "path": "/booked"}}}`
   - Append an item and clear a draft input: `{"event": {"name": "rei:mutate", "context": {"op": "append", "path": "/tasks", "value": {"title": {"@path": "/newTask"}, "done": false}, "clearPath": "/newTask"}}}`
   - Remove an item: `{"event": {"name": "rei:mutate", "context": {"op": "remove", "path": "/tasks/0"}}}`
 - Wire reasoning buttons (e.g. "Suggest rainy-day alternatives", "Compare hotels") to descriptive named actions (e.g. `"replan_rain"`, `"compare_options"`) so clicking them sends a structured turn to the Space's paired chat.
+- `Metric.tone` accepts `"neutral" | "attention" | "positive" | "negative"` as a literal string OR a dynamic data binding `{"@path": "/statusTone"}` so status indicators update automatically when `dataModel` changes.
 
-## Canvas Authoring & `window.rei` Bridge (`viewKind: "canvas"`)
+## Template Lists (Repeating Components)
+
+- `List`, `Column`, and `Row` accept a `ChildList` object directly on `children` (never wrap the template object inside `[...]`; `children` is either `string[]` of IDs OR `{"componentId": "...", "path": "/..."}`):
+  ```json
+  { "id": "task-list", "component": "List", "children": { "componentId": "task-row", "path": "/tasks" } },
+  { "id": "task-row", "component": "CheckBox", "label": { "@path": "title" }, "value": { "@path": "done" } }
+  ```
+- Inside the template component (and its children), bind item fields with **relative** `@path` strings (no leading `/`, e.g. `{"@path": "title"}`, `{"@path": "tone"}`) so they resolve against `/tasks/0/title`, `/tasks/1/title`, etc.
+- To combine static header/footer components with a repeating list, place a parent `Column` whose `children` IDs include static sections plus a `List` / `Column` wrapper dedicated to the template object.
+
+## Canvas Authoring, Diagnostics & `window.rei` Bridge (`viewKind: "canvas"`)
 
 - Author a self-contained HTML fragment or document with `<style>` and `<script>`. Pass `fallback` as a plain-text/Markdown summary for search and text inspection.
 - Reuse Engawa CSS custom properties (`--bg`, `--bg-elevated`, `--surface`, `--fg`, `--fg-muted`, `--border`, `--accent`, `--accent-fg`, `--danger`) so light and dark themes switch seamlessly.
 - Communicate with Rei through `window.rei` (never `localStorage` or direct `fetch`; `connect-src 'none'` is enforced):
-  - `await window.rei.getData()` / `window.rei.onData((data, rev) => ...)`
+  - `await window.rei.getData()` / `await window.rei.onData((data, rev) => ...)`
   - `await window.rei.mutate(op, path, value?, clearPath?)`
   - `await window.rei.action(name, context?)`
   - `window.rei.openLink(url)`
   - `window.rei.getTheme()` / `window.rei.onTheme((theme) => ...)`
+- After saving or editing a Canvas Space, run `space_preview(spaceId)` to inspect the rendered screenshot (desktop `960px` or mobile `390px`, `light` or `dark` theme) and verify zero `consoleErrors`, `pageErrors`, `hasHorizontalOverflow`, or `emptyBody`.
 - Curated CDN libraries (`cdn.jsdelivr.net`, `unpkg.com`, `esm.sh`, `cdnjs.cloudflare.com`) require explicit per-Space user opt-in ("Allow CDN libraries"). Provide sensible offline fallback styling/UI.
 
 ## Editing & Linking

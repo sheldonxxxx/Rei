@@ -1,14 +1,17 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SPACE_CANVAS_LIMITS } from "@rei/protocol";
+import { SPACE_CANVAS_CDN_ORIGINS, SPACE_CANVAS_LIMITS } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { initializeDatabase } from "../src/db/schema.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
 import { detectCanvasCdnHosts, validateCanvasHtml } from "../src/spaces/canvas.ts";
+import { validateSpaceA2ui } from "../src/spaces/service.ts";
 import { sayAndSettle, tool } from "./helpers/approvals.ts";
+import { startBrowserServer } from "./helpers/browser.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat } from "./helpers/sessions.ts";
+import { toolResults } from "./helpers/web.ts";
 
 let server: (TestServer & { totpSecret: string }) | undefined;
 afterEach(async () => {
@@ -262,5 +265,136 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     const restoreRes = await server.client.post(`/api/spaces/${chartSpace.id}/restore-revision`, { revision: 1 });
     expect(restoreRes.status).toBe(200);
     expect(restoreRes.body.space.canvasHtml).toContain("cdn.jsdelivr.net");
+  });
+
+  it("validates template list hints, Metric.tone DataBinding & negative tone, and executes space_preview diagnostics", async () => {
+    // 1. Validator hint when template object is erroneously wrapped inside children: [...]
+    const badTemplateErrs = validateSpaceA2ui(
+      "spc_test",
+      [
+        { id: "root", component: "Column", children: [{ componentId: "row", path: "/tasks" }] as unknown as string[] },
+        { id: "row", component: "CheckBox", label: { "@path": "title" }, value: { "@path": "done" } },
+      ],
+      { tasks: [{ title: "Pack bag", done: false }] },
+    );
+    expect(
+      badTemplateErrs.some((e) => e.includes('template object {"componentId":"...","path":"/items"} directly')),
+    ).toBe(true);
+
+    // 2. Direct ChildList object + dynamic Metric.tone + "negative" pass cleanly
+    const goodErrs = validateSpaceA2ui(
+      "spc_test",
+      [
+        { id: "root", component: "Column", children: ["kpi", "list"] },
+        { id: "kpi", component: "Metric", label: "Hotel", value: "Pending", tone: { "@path": "/hotelTone" } },
+        { id: "list", component: "List", children: { componentId: "row", path: "/tasks" } },
+        { id: "row", component: "CheckBox", label: { "@path": "title" }, value: { "@path": "done" } },
+      ],
+      { hotelTone: "negative", tasks: [{ title: "Pack bag", done: false }] },
+    );
+    expect(goodErrs).toEqual([]);
+    expect(
+      validateSpaceA2ui(
+        "spc_test",
+        [{ id: "root", component: "Metric", label: "Hotel", value: "Pending", tone: "negative" }],
+        {},
+      ),
+    ).toEqual([]);
+    expect(
+      validateSpaceA2ui(
+        "spc_test",
+        [{ id: "root", component: "Metric", label: "Hotel", value: "Pending", tone: "bogus" as "neutral" }],
+        {},
+      ).length,
+    ).toBeGreaterThan(0);
+
+    // 3. space_preview renders Canvas HTML via BrowserDriver.previewHtml, respects canvasAllowCdn, and flags A2UI/scope
+    const browserServer = await startBrowserServer();
+    server = browserServer;
+    const { store, spaces } = browserServer.host.plane;
+    const sessionId = await chat(browserServer);
+
+    await sayAndSettle(
+      browserServer,
+      sessionId,
+      tool("space_create", {
+        title: "Chart Preview",
+        viewKind: "canvas",
+        canvasHtml: '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><main id="app">Loaded</main>',
+        dataModel: { total: 42 },
+        fallback: "Chart preview fallback",
+      }),
+    );
+    const canvasSpace = spaces.list().spaces.find((s) => s.title === "Chart Preview")!;
+
+    browserServer.fake.previewResponder = (opts) => ({
+      scrollWidth: opts.width + 48,
+      hasHorizontalOverflow: true,
+      pageErrors: ["ReferenceError: foo is not defined"],
+      consoleErrors: ["warning: deprecated"],
+      blockedRequests: ["https://cdn.jsdelivr.net/npm/chart.js (blocked by CSP/policy)"],
+    });
+
+    await sayAndSettle(
+      browserServer,
+      sessionId,
+      tool("space_preview", {
+        spaceId: canvasSpace.id,
+        viewport: "mobile",
+        scheme: "dark",
+        fullPage: true,
+      }),
+    );
+
+    expect(browserServer.fake.previews).toHaveLength(1);
+    const firstCall = browserServer.fake.previews[0]!;
+    expect(firstCall.width).toBe(390);
+    expect(firstCall.height).toBe(844);
+    expect(firstCall.fullPage).toBe(true);
+    expect(firstCall.allowOrigins).toBeUndefined();
+    expect(firstCall.html).toContain('data-scheme="dark"');
+    expect(firstCall.html).toContain('"total":42');
+    expect(firstCall.html).toContain("window.rei={");
+
+    const previewOut = toolResults(browserServer, sessionId)
+      .map((r) => r.text)
+      .join("\n");
+    expect(previewOut).toContain("Horizontal overflow: YES");
+    expect(previewOut).toContain("ReferenceError: foo is not defined");
+    expect(previewOut).toContain("cdn.jsdelivr.net");
+
+    // Pre-existing external/default canvas taint stays tracked cleanly; allowCdn unlocks curated origins
+    await browserServer.client.call("PATCH", `/api/spaces/${canvasSpace.id}`, {
+      body: { canvasAllowCdn: true },
+    });
+    browserServer.fake.previewResponder = undefined;
+    await sayAndSettle(browserServer, sessionId, tool("space_preview", { spaceId: canvasSpace.id }));
+    expect(browserServer.fake.previews).toHaveLength(2);
+    expect(browserServer.fake.previews[1]!.allowOrigins).toEqual(SPACE_CANVAS_CDN_ORIGINS);
+
+    // Rejects A2UI Spaces with actionable guidance
+    const a2uiRes = await browserServer.client.post("/api/spaces", {
+      title: "Plain A2UI",
+      components: [{ id: "root", component: "Column", children: [] }],
+    });
+    await sayAndSettle(browserServer, sessionId, tool("space_preview", { spaceId: a2uiRes.body.space.space.id }));
+    const a2uiOut = toolResults(browserServer, sessionId).at(-1)?.text ?? "";
+    expect(a2uiOut).toContain('only renders viewKind "canvas" Spaces');
+
+    // Out-of-scope agent gets uniform not-found error
+    const scopedAgent = await browserServer.client.post("/api/agents", {
+      name: "Scoped",
+      avatar: "bot:default",
+    });
+    expect(scopedAgent.status).toBe(200);
+    const scopedId = scopedAgent.body.agent.id as string;
+    await browserServer.client.call("PATCH", `/api/agents/${scopedId}`, {
+      body: { capabilities: { spaces: "read" }, allowedSpaceIds: [a2uiRes.body.space.space.id] },
+    });
+    const scopedSes = await browserServer.client.post("/api/sessions", { agentId: scopedId });
+    await sayAndSettle(browserServer, scopedSes.body.session.id, tool("space_preview", { spaceId: canvasSpace.id }));
+    const scopedOut = toolResults(browserServer, scopedSes.body.session.id).at(-1)?.text ?? "";
+    expect(scopedOut).toContain(`Space ${canvasSpace.id} is not accessible or does not exist.`);
+    expect(JSON.parse(store.getSessionRow(scopedSes.body.session.id)!.taint)).toEqual([]);
   });
 });
