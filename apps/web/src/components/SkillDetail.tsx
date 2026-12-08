@@ -120,13 +120,13 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
       <div className="cfg-actions flex flex-wrap items-center gap-2">
         {current && !editing && !skill.builtIn && (
           <Button variant="outline" size="sm" type="button" onClick={() => setEditing(true)}>
-            <Icon name="edit" />
+            <Icon name="edit" data-icon="inline-start" />
             Edit
           </Button>
         )}
         <Button asChild variant="outline" size="sm">
           <a href={skillExportHref(skill.id, current ? undefined : data.version)} download={`${skill.name}.zip`}>
-            <Icon name="down" />
+            <Icon name="download" data-icon="inline-start" />
             Export
           </a>
         </Button>
@@ -138,7 +138,7 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
             className="danger-text text-destructive"
             onClick={() => setConfirmDelete(true)}
           >
-            <Icon name="trash" />
+            <Icon name="trash" data-icon="inline-start" />
             Delete
           </Button>
         )}

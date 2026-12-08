@@ -31,6 +31,7 @@ import { MODES, parseMode, useTheme } from "../lib/theme.tsx";
 import { UnsavedChangesProvider, useAnyUnsaved } from "../lib/unsaved.tsx";
 import type { MemoryRev, PageRev } from "../stream/hooks.ts";
 import { AccountSecurity } from "./AccountSecurity.tsx";
+import { BackButton } from "./BackButton.tsx";
 import { BackupSettingsPage } from "./BackupSettingsPage.tsx";
 import { CapabilitiesPage } from "./CapabilitiesPage.tsx";
 import { CompanionSetting } from "./CompanionSetting.tsx";
@@ -321,13 +322,7 @@ function SettingsWindowBody({
       >
         <header className="settings-head flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2">
           {section && (section === "providers" || !route.id) ? (
-            <Tip label="Back to Settings">
-              <Button asChild variant="ghost" size="icon-sm">
-                <a className="back" href={SETTINGS_PATH} aria-label="Back to Settings">
-                  <Icon name="back" />
-                </a>
-              </Button>
-            </Tip>
+            <BackButton label="Back to Settings" href={SETTINGS_PATH} className="back" />
           ) : (
             <span className="w-8 shrink-0" aria-hidden="true" />
           )}

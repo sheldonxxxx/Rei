@@ -15,6 +15,7 @@ import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { indexKnowledgeTree, KnowledgeFolderTree } from "./KnowledgeFolderTree.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { Tip } from "./Tip.tsx";
@@ -159,7 +160,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
                 setEditing({ mode: "create" });
               }}
             >
-              <Icon name="plus" />
+              <Icon name="plus" data-icon="inline-start" />
               New token
             </Button>
           ) : undefined
@@ -351,42 +352,9 @@ function TokenRow({
               />
             </span>
           </Tip>
-          <Tip label="Edit">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Edit ${token.name}`}
-              onClick={onEdit}
-            >
-              <Icon name="edit" />
-            </Button>
-          </Tip>
-          <Tip label="Rotate secret">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Rotate secret for ${token.name}`}
-              onClick={onRotate}
-            >
-              <Icon name="reload" />
-            </Button>
-          </Tip>
-          <Tip label="Revoke">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Revoke ${token.name}`}
-              onClick={onRevoke}
-            >
-              <Icon name="trash" />
-            </Button>
-          </Tip>
+          <IconButton icon="edit" label={`Edit ${token.name}`} disabled={busy} onClick={onEdit} />
+          <IconButton icon="reload" label={`Rotate secret for ${token.name}`} disabled={busy} onClick={onRotate} />
+          <IconButton icon="trash" label={`Revoke ${token.name}`} disabled={busy} onClick={onRevoke} />
         </div>
       </div>
 

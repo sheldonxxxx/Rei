@@ -97,7 +97,7 @@ it("shows instructions, retryable setup and installation controls", async () => 
 });
 it("edits against the displayed revision and preserves supporting files", async () => {
   const api = setup("p1");
-  fireEvent.click(await screen.findByText("Edit plugin"));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit plugin" }));
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Updated" } });
   fireEvent.click(screen.getByText("Save plugin"));
   await waitFor(() =>
@@ -123,6 +123,6 @@ it("loads history and restores content as a new revision", async () => {
 it("keeps built-in plugins read only and reports fetch failures", async () => {
   setup("p1", { getPlugin: vi.fn().mockResolvedValue({ plugin: { ...detail, builtIn: true } }) });
   await screen.findByText("Read before writing.");
-  expect(screen.queryByText("Edit plugin")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit plugin" })).toBeNull();
   expect(screen.queryByText("Remove plugin")).toBeNull();
 });

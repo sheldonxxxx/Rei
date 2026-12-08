@@ -23,6 +23,7 @@ import { ConnectorMarketplace } from "./ConnectorMarketplace.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { InfoTip } from "./InfoTip.tsx";
 import { PageShell } from "./PageShell.tsx";
 
@@ -920,16 +921,7 @@ export function ConnectorDetail({
           ) : (
             <>
               <span>{connector.name}</span>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="Edit connector name"
-                title="Edit name"
-                onClick={() => setEditingName(true)}
-              >
-                <Icon name="edit" />
-              </Button>
+              <IconButton icon="edit" label="Edit connector name" size="icon-xs" onClick={() => setEditingName(true)} />
             </>
           )}
         </span>
@@ -1077,7 +1069,7 @@ export function ConnectorDetail({
             disabled={refreshing || (connector.status !== "connected" && connector.status !== "error")}
             onClick={() => loadTools(true)}
           >
-            <Icon name="reload" />
+            <Icon name="reload" data-icon="inline-start" />
             {refreshing ? "Refreshing…" : "Refresh tools"}
           </Button>
         </div>
