@@ -51,6 +51,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +71,20 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.io.IOException
 import java.util.UUID
+
+/** While a run is going, its trace is fetched again this often: tool calls do not upsert messages. Matches the web. */
+internal const val LiveTracePollMs = 3_000L
+
+/**
+ * Emits every [LiveTracePollMs] while a run is going, and stops as soon as it ends. The session stream carries messages
+ * but not steps, so a live run's activity group (Simple mode) and its tool call rows (Detail mode) depend on this.
+ */
+internal fun liveTracePoll(busy: Flow<Boolean>): Flow<Unit> = busy.distinctUntilChanged().transformLatest { running ->
+    while (running) {
+        delay(LiveTracePollMs)
+        emit(Unit)
+    }
+}
 
 /** A message that has been sent, or is being sent, and that the transcript does not show yet. */
 data class PendingSend(
@@ -174,6 +190,8 @@ class ChatViewModel(
     private val atBottom = MutableStateFlow(true)
     private var lastRead: String? = null
     private var resolving = false
+    /** The newest trace request wins: a slower earlier page must not overwrite fresher steps. */
+    private var traceGeneration = 0
     private val current get() = mutableState.value
 
     /**
@@ -319,12 +337,10 @@ class ChatViewModel(
                 }
         }
         launch {
-            // While a run is going, the meter follows it.
-            mutableState.map { it.busy }.distinctUntilChanged().collectLatest { busy ->
-                while (busy) {
-                    delay(3_000)
-                    refreshUsage(api, id)
-                }
+            // While a run is going, the meter and the trace follow it.
+            liveTracePoll(mutableState.map { it.busy }).collect {
+                refreshTrace(api, id)
+                refreshUsage(api, id)
             }
         }
         launch {
@@ -362,8 +378,10 @@ class ChatViewModel(
     }
 
     private suspend fun refreshTrace(api: ReiApi, id: String) {
+        val generation = ++traceGeneration
         try {
             val page = api.trace(id)
+            if (generation != traceGeneration) return
             mutableState.update { chat ->
                 if (chat.sessionId != id) return@update chat
                 val newest = page.runs.map { it.runId }.toSet()
