@@ -21,7 +21,8 @@ Add `data-enter="<kind>"` to the element that mounts. That is the whole API: no 
 
 - **Siblings in sequence**: `style={enterIndex(i)}`. The CSS stagger step and its cap do the rest; never compute a delay in JS.
 - **A region whose first paint must not replay**: wrap it in `<MotionRegion live={useRegionLive(key)}>` and pass a key that changes when the region becomes a different region — another chat, or the moment its first page of history lands. Rows inside a closed region get no `data-enter` at all, and the decision is taken at mount: a region that opens two frames later cannot start a late animation on content that was already there.
-- **Delayed exits**: dialogs, sheets, menus, popovers and tooltips animate through `tw-animate-css`; they take their durations from the same tokens (`duration-(--motion-slow)`, `data-closed:duration-(--motion-exit)`). A new overlay primitive must do the same.
+- **Modals, alert dialogs, and sheets**: `DialogContent`, `AlertDialogContent`, `SheetContent`, and their overlays animate through CSS rules in `apps/web/src/styles/motion.css` driven by `--motion-base` (overlay fade in), `--motion-slow` (surface arrival: `scale` from `768px` up, directional edge slide on `SheetContent` and below `768px` for dialogs), and `--motion-exit` (dismissal), all multiplied by `--motion-scale` so `data-motion="flat"` and `prefers-reduced-motion: reduce` take effect immediately.
+- **Popovers, menus, and tooltips**: lighter floating surfaces continue to animate through `tw-animate-css` using the same duration tokens (`duration-(--motion-slow)`, `data-closed:duration-(--motion-exit)`).
 
 ## Rules the tokens keep
 

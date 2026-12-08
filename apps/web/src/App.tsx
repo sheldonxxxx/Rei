@@ -7,6 +7,7 @@ import { ChatView } from "./components/ChatView.tsx";
 import { FirstTimeSetupDialog } from "./components/FirstTimeSetupDialog.tsx";
 import { NewAgentDialog } from "./components/full/NewAgentDialog.tsx";
 import { HistorySearchDialog } from "./components/HistorySearch.tsx";
+import { InlineAlert } from "./components/InlineAlert.tsx";
 import { KnowledgePage } from "./components/KnowledgePage.tsx";
 import { LibraryContext } from "./components/LibraryContext.tsx";
 import { LibraryPage } from "./components/LibraryPage.tsx";
@@ -439,11 +440,7 @@ export function Main({
               onCollapse={toggleSidebar}
             />
             <div className="main relative flex min-h-0 min-w-0 flex-col bg-background">
-              {error && (
-                <p role="alert" className="form-error banner">
-                  {error}
-                </p>
-              )}
+              {error && <InlineAlert className="mx-auto mt-2.5 w-[calc(100%-2rem)] max-w-(--col)">{error}</InlineAlert>}
               {background ? (
                 <BackgroundActivity
                   api={api}

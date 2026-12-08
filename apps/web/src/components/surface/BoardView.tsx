@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { NativeSelect, NativeSelectOption } from "@/components/primitives/native-select.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { UiFrame } from "./shared.tsx";
 import type { BoardProps } from "./types.ts";
 
@@ -44,9 +46,10 @@ export function BoardView({ props }: { props: BoardProps }) {
                       </div>
                       {item.subtitle ? <p className="srf-board-card-sub">{item.subtitle}</p> : null}
                       {canMove ? (
-                        <select
+                        <NativeSelect
+                          size="sm"
                           aria-label={`Move ${item.title} to column`}
-                          className="srf-board-move"
+                          className="srf-board-move w-full"
                           value={item.columnId}
                           disabled={movingId === item.id}
                           onChange={(ev) => {
@@ -56,11 +59,11 @@ export function BoardView({ props }: { props: BoardProps }) {
                           }}
                         >
                           {props.columns.map((target) => (
-                            <option key={target.id} value={target.id}>
+                            <NativeSelectOption key={target.id} value={target.id}>
                               {target.title}
-                            </option>
+                            </NativeSelectOption>
                           ))}
-                        </select>
+                        </NativeSelect>
                       ) : null}
                     </article>
                   ))
@@ -70,11 +73,7 @@ export function BoardView({ props }: { props: BoardProps }) {
           );
         })}
       </div>
-      {error ? (
-        <p className="form-error mt-2" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <InlineAlert className="mt-2">{error}</InlineAlert> : null}
     </UiFrame>
   );
 }

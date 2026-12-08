@@ -54,6 +54,11 @@
     opacity: 0;
   }
 }
+@keyframes motion-fade-out {
+  to {
+    opacity: 0;
+  }
+}
 @keyframes motion-card-in {
   from {
     opacity: 0;
@@ -66,6 +71,60 @@
     transform: translateY(var(--motion-rise-card)) scale(var(--motion-scale-from));
   }
 }
+@keyframes motion-scale-out {
+  to {
+    opacity: 0;
+    transform: translateY(var(--motion-rise-card)) scale(var(--motion-scale-from));
+  }
+}
+@keyframes motion-sheet-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+@keyframes motion-sheet-out-bottom {
+  to {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+@keyframes motion-sheet-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+@keyframes motion-sheet-out-top {
+  to {
+    opacity: 0;
+    transform: translateY(-16px);
+  }
+}
+@keyframes motion-sheet-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes motion-sheet-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes motion-sheet-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+@keyframes motion-sheet-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
 @keyframes motion-caret {
   0%,
   100% {
@@ -74,6 +133,58 @@
   50% {
     opacity: 0.65;
   }
+}
+
+/* Overlays, dialogs, alert dialogs, and sheets all read the single --motion-scale dial. */
+:is([data-slot="dialog-overlay"], [data-slot="alert-dialog-overlay"], [data-slot="sheet-overlay"])[data-state="open"] {
+  animation: motion-fade-in calc(var(--motion-base) * var(--motion-scale)) var(--motion-ease-in) both;
+}
+:is(
+  [data-slot="dialog-overlay"],
+  [data-slot="alert-dialog-overlay"],
+  [data-slot="sheet-overlay"]
+)[data-state="closed"] {
+  animation: motion-fade-out calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+}
+@media (min-width: 768px) {
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])[data-state="open"] {
+    animation: motion-scale-in calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])[data-state="closed"] {
+    animation: motion-scale-out calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+  }
+}
+@media (max-width: 767.98px) {
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])[data-state="open"] {
+    animation: motion-sheet-in-bottom calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+  }
+  :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"])[data-state="closed"] {
+    animation: motion-sheet-out-bottom calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+  }
+}
+[data-slot="sheet-content"][data-side="bottom"][data-state="open"] {
+  animation: motion-sheet-in-bottom calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+}
+[data-slot="sheet-content"][data-side="bottom"][data-state="closed"] {
+  animation: motion-sheet-out-bottom calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+}
+[data-slot="sheet-content"][data-side="top"][data-state="open"] {
+  animation: motion-sheet-in-top calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+}
+[data-slot="sheet-content"][data-side="top"][data-state="closed"] {
+  animation: motion-sheet-out-top calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+}
+[data-slot="sheet-content"][data-side="left"][data-state="open"] {
+  animation: motion-sheet-in-left calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+}
+[data-slot="sheet-content"][data-side="left"][data-state="closed"] {
+  animation: motion-sheet-out-left calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
+}
+[data-slot="sheet-content"][data-side="right"][data-state="open"] {
+  animation: motion-sheet-in-right calc(var(--motion-slow) * var(--motion-scale)) var(--motion-ease-in) both;
+}
+[data-slot="sheet-content"][data-side="right"][data-state="closed"] {
+  animation: motion-sheet-out-right calc(var(--motion-exit) * var(--motion-scale)) var(--motion-ease-exit) both;
 }
 
 [data-enter="rise"] {

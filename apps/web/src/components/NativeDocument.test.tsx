@@ -1,6 +1,6 @@
 import type { ViewerMountOptions } from "@file-viewer/core/browser";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { NativeDocument } from "./NativeDocument.tsx";
 
 const native = vi.hoisted(() => {

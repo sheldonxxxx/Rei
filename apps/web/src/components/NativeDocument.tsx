@@ -183,7 +183,7 @@ export function NativeDocument({
               disabled={!zoom?.canZoomOut}
               onClick={() => void control((controller) => controller.zoomOut())}
             >
-              <Icon name="minus" size={16} />
+              <Icon name="minus" />
             </Button>
           </Tip>
           {zoom && <output aria-label="Document zoom">{zoom.label}</output>}
@@ -196,7 +196,7 @@ export function NativeDocument({
               disabled={!zoom?.canZoomIn}
               onClick={() => void control((controller) => controller.zoomIn())}
             >
-              <Icon name="plus" size={16} />
+              <Icon name="plus" />
             </Button>
           </Tip>
           <Tip label="Fit to width">
@@ -229,7 +229,7 @@ export function NativeDocument({
             />
             <Tip label="Find">
               <Button type="submit" variant="ghost" size="icon-sm" aria-label="Find in document">
-                <Icon name="search" size={16} />
+                <Icon name="search" />
               </Button>
             </Tip>
             <output aria-label="Search matches" aria-live="polite">
@@ -246,7 +246,7 @@ export function NativeDocument({
                 disabled={!searchResult?.total}
                 onClick={() => void control((controller) => controller.previousSearchResult())}
               >
-                <Icon name="back" size={16} />
+                <Icon name="back" />
               </Button>
             </Tip>
             <Tip label="Next match">
@@ -258,7 +258,7 @@ export function NativeDocument({
                 disabled={!searchResult?.total}
                 onClick={() => void control((controller) => controller.nextSearchResult())}
               >
-                <Icon name="forward" size={16} />
+                <Icon name="forward" />
               </Button>
             </Tip>
           </form>
@@ -325,12 +325,12 @@ export function NativeDocument({
         {!!slideElements.length && navigationOpen && (
           <nav className="native-slide-rail" aria-label={/\.docx$/i.test(name) ? "Document pages" : "Slides"}>
             {slideElements.map((element, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Slide/page elements are rendered in fixed positional DOM order.
               <Tip key={index} label={`Go to ${/\.docx$/i.test(name) ? "page" : "slide"} ${index + 1}`}>
                 <Button
                   variant="outline"
                   type="button"
-                  className="block h-auto min-h-0 w-full rounded-xl p-1.5 text-left"
-                  key={index}
+                  className="block h-auto min-h-0 w-full rounded-2xl p-1.5 text-left"
                   aria-label={`Go to ${/\.docx$/i.test(name) ? "page" : "slide"} ${index + 1}`}
                   aria-current={slide === index + 1 ? "page" : undefined}
                   onClick={() => {

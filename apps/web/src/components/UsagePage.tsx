@@ -15,7 +15,6 @@ import {
   type UsageTotals,
 } from "@rei/protocol";
 import { useEffect, useId, useState } from "react";
-import { Button } from "@/components/primitives/button.tsx";
 import { Card } from "@/components/primitives/card.tsx";
 import { Empty, EmptyDescription } from "@/components/primitives/empty.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -28,7 +27,9 @@ import { navigate, settingsHref } from "../lib/route.ts";
 import { CallerUsageSection } from "./CallerUsageSection.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
+import { Tip } from "./Tip.tsx";
 import {
   cacheHitLabel,
   duration,
@@ -207,11 +208,17 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
             <TabsList aria-label="Usage caller" className="h-auto max-w-full flex-wrap">
               <TabsTrigger value="rei">Rei</TabsTrigger>
               {!compactCallers &&
-                visibleCallers.map((c) => (
-                  <TabsTrigger key={c.id} value={c.id} title={c.note || undefined}>
-                    {c.id}
-                  </TabsTrigger>
-                ))}
+                visibleCallers.map((c) =>
+                  c.note ? (
+                    <Tip key={c.id} label={c.note}>
+                      <TabsTrigger value={c.id}>{c.id}</TabsTrigger>
+                    </Tip>
+                  ) : (
+                    <TabsTrigger key={c.id} value={c.id}>
+                      {c.id}
+                    </TabsTrigger>
+                  ),
+                )}
               <TabsTrigger value="all">All</TabsTrigger>
             </TabsList>
           </Tabs>
@@ -284,19 +291,9 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
       </div>
 
       {rangeProblem ? (
-        <p role="alert" className="form-error m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-          {rangeProblem}
-        </p>
+        <InlineAlert>{rangeProblem}</InlineAlert>
       ) : error ? (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          Could not load usage.{" "}
-          <Button variant="ghost" size="sm" type="button" onClick={() => setRetry((n) => n + 1)}>
-            Try again
-          </Button>
-        </div>
+        <InlineAlert onRetry={() => setRetry((n) => n + 1)}>Could not load usage.</InlineAlert>
       ) : loading ? (
         <span className="spinner" role="status" aria-label="Loading usage" />
       ) : isRei && reiData ? (
@@ -529,10 +526,10 @@ function SearchProviderRow({ provider }: { provider: SearchUsageProvider }) {
         </span>
         <span
           aria-hidden="true"
-          className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-background/50 text-muted-foreground group-open:bg-accent group-open:text-foreground"
+          className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-background/50 text-muted-foreground group-open:bg-accent group-open:text-foreground"
         >
-          <Icon name="plus" size={12} className="group-open:hidden" />
-          <Icon name="minus" size={12} className="hidden group-open:block" />
+          <Icon name="plus" size="xs" className="group-open:hidden" />
+          <Icon name="minus" size="xs" className="hidden group-open:block" />
         </span>
       </summary>
       <div className="flex flex-col gap-3 border-t px-4 py-3 text-xs">

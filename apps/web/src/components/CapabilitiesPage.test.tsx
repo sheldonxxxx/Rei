@@ -1,5 +1,5 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { agent } from "../test/fixtures.ts";
 import { CapabilitiesPage } from "./CapabilitiesPage.tsx";

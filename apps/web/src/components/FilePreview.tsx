@@ -2,15 +2,15 @@ import type { Attachment, FileReference, LibraryDetail } from "@rei/protocol";
 import { filePreview, TEXT_PREVIEW_MAX_BYTES } from "@rei/protocol";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { describeError } from "../api/client.ts";
 import { attachmentUrl } from "../lib/composer.ts";
 import { decodePreview, htmlPreviewDocument, previewRows } from "../lib/filePreview.ts";
 import { fileBytes, fileContentUrl, versionAttachment } from "../lib/library.ts";
-import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { useLibrary } from "./LibraryContext.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { Modal } from "./Modal.tsx";
 import { Tip } from "./Tip.tsx";
 
 /** The largest file previewed in the browser, which holds it whole in memory. Larger files download. */
@@ -148,25 +148,20 @@ export function FilePreview({
   };
   const fail = (message: string) => setError(message);
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
+    <Modal
+      variant="viewer"
+      srTitle
+      title={detail?.file.name ?? file.name}
+      className="file-preview"
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        if (e.target instanceof HTMLElement) e.target.focus();
       }}
-    >
-      <DialogContent
-        size="full"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="file-preview flex h-[min(850px,calc(100dvh-3rem))] max-h-none flex-col gap-0 overflow-hidden p-0 max-md:top-0 max-md:h-dvh max-md:rounded-none max-md:pb-0"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          if (e.target instanceof HTMLElement) e.target.focus();
-        }}
-      >
+      customHeader={
         <header className="file-preview-head">
           <div>
-            <DialogTitle className="text-base">{detail?.file.name ?? file.name}</DialogTitle>
+            <h2>{detail?.file.name ?? file.name}</h2>
             <small>
               {fileBytes(file.size)}
               {version ? ` · Version ${version.number}` : ""}
@@ -187,396 +182,364 @@ export function FilePreview({
             </NativeSelect>
           )}
           {detail && (
-            <Tip label="File info">
-              <Button
-                variant={info ? "secondary" : "ghost"}
-                size="icon-sm"
-                type="button"
-                aria-label="File info"
-                aria-expanded={info}
-                onClick={() => setInfo(!info)}
-              >
-                <Icon name="info" size={18} />
-              </Button>
-            </Tip>
+            <IconButton icon="info" label="File info" pressed={info} expanded={info} onClick={() => setInfo(!info)} />
           )}
           {detail && (
-            <Tip label="History">
-              <Button
-                variant={history ? "secondary" : "ghost"}
-                size="icon-sm"
-                type="button"
-                aria-label="History"
-                aria-expanded={history}
-                onClick={() => setHistory(!history)}
-              >
-                <Icon name="history" size={18} />
-              </Button>
-            </Tip>
+            <IconButton
+              icon="history"
+              label="History"
+              pressed={history}
+              expanded={history}
+              onClick={() => setHistory(!history)}
+            />
           )}
-          <Tip label="Download">
-            <Button asChild variant="ghost" size="icon-sm">
-              <a href={contentUrl} download={file.name} aria-label="Download">
-                <Icon name="download" size={18} />
-              </a>
-            </Button>
-          </Tip>
+          <IconButton icon="download" label="Download" href={contentUrl} download={file.name} />
           {detail && library && !detail.file.trashedAt && (
-            <Tip label="Move to Trash">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                type="button"
-                aria-label="Move to Trash"
-                onClick={() =>
-                  void library.api.patchFile(detail.file.id, { trashed: true }).then(
-                    () => onClose(),
-                    (e) => setMetadataError(describeError(e)),
-                  )
-                }
-              >
-                <Icon name="trash" size={18} />
-              </Button>
-            </Tip>
-          )}
-          <Tip label="Close" shortcut="Esc">
-            <Button
-              ref={close}
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close preview"
-              onClick={onClose}
-            >
-              <Icon name="close" size={18} />
-            </Button>
-          </Tip>
-        </header>
-        {newer && (
-          <div className="file-preview-update" role="status">
-            A newer version is available. You are viewing v{version?.number}.{" "}
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              className=""
-              onClick={() => changeVersion(detail.file.current.versionId)}
-            >
-              View latest
-            </Button>
-          </div>
-        )}
-        {(canToggle || format.kind === "image" || format.kind === "text") && (
-          <div className="file-preview-tools" role="group" aria-label="Preview view">
-            {canToggle && (
-              <>
-                <Button
-                  variant="outline"
-                  type="button"
-                  className=""
-                  aria-pressed={!source}
-                  onClick={() => setSource(false)}
-                >
-                  Preview
-                </Button>
-                <Button
-                  variant="outline"
-                  type="button"
-                  className=""
-                  aria-pressed={source}
-                  onClick={() => setSource(true)}
-                >
-                  Source
-                </Button>
-              </>
-            )}
-            {format.kind === "html" && (
-              <Button variant="outline" type="button" className="" onClick={() => setAttempt((n) => n + 1)}>
-                Refresh preview
-              </Button>
-            )}
-            {(format.kind === "image" || format.kind === "text") && (
-              <>
-                <Tip label="Zoom out">
-                  <Button
-                    variant="outline"
-                    type="button"
-                    className=""
-                    aria-label="Zoom out"
-                    onClick={() => setScale((n) => Math.max(0.25, n - 0.25))}
-                  >
-                    −
-                  </Button>
-                </Tip>
-                <span>{Math.round(scale * 100)}%</span>
-                <Tip label="Zoom in">
-                  <Button
-                    variant="outline"
-                    type="button"
-                    className=""
-                    aria-label="Zoom in"
-                    onClick={() => setScale((n) => Math.min(4, n + 0.25))}
-                  >
-                    +
-                  </Button>
-                </Tip>
-                <Button variant="outline" type="button" className="" onClick={() => setScale(1)}>
-                  Fit
-                </Button>
-              </>
-            )}
-          </div>
-        )}
-        <div className="file-preview-workspace">
-          <div className="file-preview-body" aria-busy={!loaded && !error}>
-            {error ? (
-              <div className="file-preview-notice">
-                <p role="alert">{error}</p>
-                <Button variant="outline" type="button" className="" onClick={() => setAttempt((n) => n + 1)}>
-                  Retry preview
-                </Button>
-                {format.kind === "office" && !compatibility && (
-                  <Button variant="outline" type="button" className="" onClick={() => setCompatibility(true)}>
-                    Compatibility preview
-                  </Button>
-                )}
-                {compatibility && (
-                  <Button variant="outline" type="button" className="" onClick={() => setCompatibility(false)}>
-                    Try direct preview
-                  </Button>
-                )}
-              </div>
-            ) : !loaded ? (
-              <p className="file-preview-notice" role="status">
-                {compatibility ? "Preparing compatibility preview…" : "Loading preview…"}
-              </p>
-            ) : "text" in loaded ? (
-              source || format.kind === "text" ? (
-                <div style={{ fontSize: `${scale}em` }}>
-                  <SourcePreview text={loaded.text} name={file.name} />
-                </div>
-              ) : format.kind === "html" ? (
-                saved ? (
-                  <iframe
-                    key={attempt}
-                    title={`Preview of ${file.name}`}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    src={contentUrl.replace(/\/content$/, "/html")}
-                  />
-                ) : (
-                  <iframe
-                    title={`Preview of ${file.name}`}
-                    sandbox=""
-                    referrerPolicy="no-referrer"
-                    srcDoc={htmlPreviewDocument(loaded.text)}
-                  />
+            <IconButton
+              icon="trash"
+              label="Move to Trash"
+              onClick={() =>
+                void library.api.patchFile(detail.file.id, { trashed: true }).then(
+                  () => onClose(),
+                  (e) => setMetadataError(describeError(e)),
                 )
-              ) : format.kind === "markdown" ? (
-                <div className="file-preview-document">
-                  <Markdown text={loaded.text} />
-                </div>
-              ) : (
-                <DataPreview text={loaded.text} separator={format.kind === "tsv" ? "\t" : ","} />
-              )
-            ) : "bytes" in loaded ? (
-              <Suspense fallback={<p role="status">Loading document renderer…</p>}>
-                <NativeDocument
-                  bytes={loaded.bytes}
-                  name={
-                    compatibility
-                      ? "compatibility-preview.pdf"
-                      : file.name.toLowerCase().endsWith(`.${format.extension}`)
-                        ? file.name
-                        : `${file.name}.${format.extension}`
-                  }
-                  onError={fail}
-                  onLocation={setLocation}
-                />
-              </Suspense>
-            ) : format.kind === "image" ? (
-              <img
-                className="file-preview-image"
-                style={{ transform: `scale(${scale})`, transformOrigin: "top center" }}
-                src={loaded.url}
-                alt={file.name}
-                onError={() => fail("This image could not be displayed. Download the original to open it.")}
-              />
-            ) : format.kind === "audio" ? (
-              <audio
-                controls
-                src={loaded.url}
-                onError={() => fail("Your browser could not play this audio format. Download the original to open it.")}
-              />
-            ) : (
-              <video
-                controls
-                playsInline
-                src={loaded.url}
-                onError={() => fail("Your browser could not play this video format. Download the original to open it.")}
-              />
-            )}
-          </div>
-          {(info || history) && detail && (
-            <aside className="file-preview-info" aria-label={history ? "Version history" : "File information"}>
-              {info && (
-                <>
-                  <h3>File info</h3>
-                  <dl>
-                    <dt>Name</dt>
-                    <dd>{detail.file.name}</dd>
-                    <dt>Type</dt>
-                    <dd>{file.mediaType}</dd>
-                    <dt>Size</dt>
-                    <dd>{fileBytes(file.size)}</dd>
-                    <dt>Created</dt>
-                    <dd>
-                      {new Date(detail.file.createdAt).toLocaleString()} · {detail.file.creator}
-                    </dd>
-                    <dt>Updated</dt>
-                    <dd>{new Date(detail.file.updatedAt).toLocaleString()}</dd>
-                    <dt>Folder</dt>
-                    <dd>{detail.folder?.name ?? "Library"}</dd>
-                    <dt>Origin</dt>
-                    <dd>{detail.file.origin === "upload" ? "Uploaded" : "Agent-created"}</dd>
-                  </dl>
-                  <Button
-                    variant="outline"
-                    type="button"
-                    className=""
-                    onClick={() => {
-                      void library!.api.patchFile(detail.file.id, { favorite: !detail.file.favorite }).then(
-                        () => setRefresh((n) => n + 1),
-                        (e) => setMetadataError(describeError(e)),
-                      );
-                    }}
-                  >
-                    {detail.file.favorite ? "Remove favorite" : "Add to favorites"}
-                  </Button>
-                  <h3>Related chats</h3>
-                  {detail.chats.length ? (
-                    detail.chats.map((c) => (
-                      <a key={c.id} href={`/s/${encodeURIComponent(c.id)}`} onClick={onClose}>
-                        {c.title || "Untitled chat"}
-                      </a>
-                    ))
-                  ) : (
-                    <p>No remaining related chats.</p>
-                  )}
-                </>
+              }
+            />
+          )}
+          <IconButton
+            ref={close}
+            icon="close"
+            label="Close preview"
+            tooltip="Close"
+            shortcut="Esc"
+            data-modal-close=""
+            onClick={onClose}
+          />
+        </header>
+      }
+    >
+      {newer && (
+        <div className="file-preview-update" role="status">
+          A newer version is available. You are viewing v{version?.number}.{" "}
+          <Button
+            variant="ghost"
+            size="sm"
+            type="button"
+            className=""
+            onClick={() => changeVersion(detail.file.current.versionId)}
+          >
+            View latest
+          </Button>
+        </div>
+      )}
+      {(canToggle || format.kind === "image" || format.kind === "text") && (
+        // biome-ignore lint/a11y/useSemanticElements: Preview mode toolbar uses flex div layout rather than browser fieldset box.
+        <div className="file-preview-tools" role="group" aria-label="Preview view">
+          {canToggle && (
+            <>
+              <Button
+                variant="outline"
+                type="button"
+                className=""
+                aria-pressed={!source}
+                onClick={() => setSource(false)}
+              >
+                Preview
+              </Button>
+              <Button
+                variant="outline"
+                type="button"
+                className=""
+                aria-pressed={source}
+                onClick={() => setSource(true)}
+              >
+                Source
+              </Button>
+            </>
+          )}
+          {format.kind === "html" && (
+            <Button variant="outline" type="button" className="" onClick={() => setAttempt((n) => n + 1)}>
+              Refresh preview
+            </Button>
+          )}
+          {(format.kind === "image" || format.kind === "text") && (
+            <>
+              <Tip label="Zoom out">
+                <Button
+                  variant="outline"
+                  type="button"
+                  className=""
+                  aria-label="Zoom out"
+                  onClick={() => setScale((n) => Math.max(0.25, n - 0.25))}
+                >
+                  −
+                </Button>
+              </Tip>
+              <span>{Math.round(scale * 100)}%</span>
+              <Tip label="Zoom in">
+                <Button
+                  variant="outline"
+                  type="button"
+                  className=""
+                  aria-label="Zoom in"
+                  onClick={() => setScale((n) => Math.min(4, n + 0.25))}
+                >
+                  +
+                </Button>
+              </Tip>
+              <Button variant="outline" type="button" className="" onClick={() => setScale(1)}>
+                Fit
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      <div className="file-preview-workspace">
+        <div className="file-preview-body" aria-busy={!loaded && !error}>
+          {error ? (
+            <div className="file-preview-notice">
+              <p role="alert">{error}</p>
+              <Button variant="outline" type="button" className="" onClick={() => setAttempt((n) => n + 1)}>
+                Retry preview
+              </Button>
+              {format.kind === "office" && !compatibility && (
+                <Button variant="outline" type="button" className="" onClick={() => setCompatibility(true)}>
+                  Compatibility preview
+                </Button>
               )}
-              {history && (
-                <>
-                  <h3>Version history</h3>
-                  {!detail.file.trashedAt && (
-                    <>
-                      <Button
-                        variant="outline"
-                        type="button"
-                        className=""
-                        onClick={() => versionUpload.current?.click()}
-                      >
-                        Upload new version
-                      </Button>
-                      <input
-                        ref={versionUpload}
-                        type="file"
-                        hidden
-                        aria-label="Upload new file version"
-                        onChange={(e) => {
-                          const picked = e.target.files?.[0];
-                          e.target.value = "";
-                          if (picked)
-                            void library!.api
-                              .uploadLibraryFile(picked, {
-                                fileId: detail.file.id,
-                                baseVersionId: detail.file.current.versionId,
-                              })
-                              .then(
-                                () => setRefresh((n) => n + 1),
-                                (error) => setMetadataError(describeError(error)),
-                              );
-                        }}
-                      />
-                    </>
-                  )}
-                  {detail.versions.map((v) => (
-                    <div key={v.versionId} className="file-version-row">
+              {compatibility && (
+                <Button variant="outline" type="button" className="" onClick={() => setCompatibility(false)}>
+                  Try direct preview
+                </Button>
+              )}
+            </div>
+          ) : !loaded ? (
+            <p className="file-preview-notice" role="status">
+              {compatibility ? "Preparing compatibility preview…" : "Loading preview…"}
+            </p>
+          ) : "text" in loaded ? (
+            source || format.kind === "text" ? (
+              <div style={{ fontSize: `${scale}em` }}>
+                <SourcePreview text={loaded.text} name={file.name} />
+              </div>
+            ) : format.kind === "html" ? (
+              saved ? (
+                <iframe
+                  key={attempt}
+                  title={`Preview of ${file.name}`}
+                  sandbox="allow-scripts"
+                  referrerPolicy="no-referrer"
+                  src={contentUrl.replace(/\/content$/, "/html")}
+                />
+              ) : (
+                <iframe
+                  title={`Preview of ${file.name}`}
+                  sandbox=""
+                  referrerPolicy="no-referrer"
+                  srcDoc={htmlPreviewDocument(loaded.text)}
+                />
+              )
+            ) : format.kind === "markdown" ? (
+              <div className="file-preview-document">
+                <Markdown text={loaded.text} />
+              </div>
+            ) : (
+              <DataPreview text={loaded.text} separator={format.kind === "tsv" ? "\t" : ","} />
+            )
+          ) : "bytes" in loaded ? (
+            <Suspense fallback={<p role="status">Loading document renderer…</p>}>
+              <NativeDocument
+                bytes={loaded.bytes}
+                name={
+                  compatibility
+                    ? "compatibility-preview.pdf"
+                    : file.name.toLowerCase().endsWith(`.${format.extension}`)
+                      ? file.name
+                      : `${file.name}.${format.extension}`
+                }
+                onError={fail}
+                onLocation={setLocation}
+              />
+            </Suspense>
+          ) : format.kind === "image" ? (
+            <img
+              className="file-preview-image"
+              style={{ transform: `scale(${scale})`, transformOrigin: "top center" }}
+              src={loaded.url}
+              alt={file.name}
+              onError={() => fail("This image could not be displayed. Download the original to open it.")}
+            />
+          ) : format.kind === "audio" ? (
+            // biome-ignore lint/a11y/useMediaCaption: Uploaded audio previews have no caption tracks.
+            <audio
+              controls
+              src={loaded.url}
+              onError={() => fail("Your browser could not play this audio format. Download the original to open it.")}
+            />
+          ) : (
+            // biome-ignore lint/a11y/useMediaCaption: Uploaded video previews have no caption tracks.
+            <video
+              controls
+              playsInline
+              src={loaded.url}
+              onError={() => fail("Your browser could not play this video format. Download the original to open it.")}
+            />
+          )}
+        </div>
+        {(info || history) && detail && (
+          <aside className="file-preview-info" aria-label={history ? "Version history" : "File information"}>
+            {info && (
+              <>
+                <h3>File info</h3>
+                <dl>
+                  <dt>Name</dt>
+                  <dd>{detail.file.name}</dd>
+                  <dt>Type</dt>
+                  <dd>{file.mediaType}</dd>
+                  <dt>Size</dt>
+                  <dd>{fileBytes(file.size)}</dd>
+                  <dt>Created</dt>
+                  <dd>
+                    {new Date(detail.file.createdAt).toLocaleString()} · {detail.file.creator}
+                  </dd>
+                  <dt>Updated</dt>
+                  <dd>{new Date(detail.file.updatedAt).toLocaleString()}</dd>
+                  <dt>Folder</dt>
+                  <dd>{detail.folder?.name ?? "Library"}</dd>
+                  <dt>Origin</dt>
+                  <dd>{detail.file.origin === "upload" ? "Uploaded" : "Agent-created"}</dd>
+                </dl>
+                <Button
+                  variant="outline"
+                  type="button"
+                  className=""
+                  onClick={() => {
+                    void library!.api.patchFile(detail.file.id, { favorite: !detail.file.favorite }).then(
+                      () => setRefresh((n) => n + 1),
+                      (e) => setMetadataError(describeError(e)),
+                    );
+                  }}
+                >
+                  {detail.file.favorite ? "Remove favorite" : "Add to favorites"}
+                </Button>
+                <h3>Related chats</h3>
+                {detail.chats.length ? (
+                  detail.chats.map((c) => (
+                    <a key={c.id} href={`/s/${encodeURIComponent(c.id)}`} onClick={onClose}>
+                      {c.title || "Untitled chat"}
+                    </a>
+                  ))
+                ) : (
+                  <p>No remaining related chats.</p>
+                )}
+              </>
+            )}
+            {history && (
+              <>
+                <h3>Version history</h3>
+                {!detail.file.trashedAt && (
+                  <>
+                    <Button variant="outline" type="button" className="" onClick={() => versionUpload.current?.click()}>
+                      Upload new version
+                    </Button>
+                    <input
+                      ref={versionUpload}
+                      type="file"
+                      hidden
+                      aria-label="Upload new file version"
+                      onChange={(e) => {
+                        const picked = e.target.files?.[0];
+                        e.target.value = "";
+                        if (picked)
+                          void library!.api
+                            .uploadLibraryFile(picked, {
+                              fileId: detail.file.id,
+                              baseVersionId: detail.file.current.versionId,
+                            })
+                            .then(
+                              () => setRefresh((n) => n + 1),
+                              (error) => setMetadataError(describeError(error)),
+                            );
+                      }}
+                    />
+                  </>
+                )}
+                {detail.versions.map((v) => (
+                  <div key={v.versionId} className="file-version-row">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      type="button"
+                      className=""
+                      onClick={() => changeVersion(v.versionId)}
+                    >
+                      v{v.number} · {v.creator}
+                    </Button>
+                    <small>{new Date(v.createdAt).toLocaleString()}</small>
+                    {v.versionId !== detail.file.current.versionId && !detail.file.trashedAt && (
                       <Button
                         variant="ghost"
                         size="sm"
                         type="button"
                         className=""
-                        onClick={() => changeVersion(v.versionId)}
+                        onClick={() => {
+                          void library!.api
+                            .restoreFileVersion(detail.file.id, v.versionId, detail.file.current.versionId)
+                            .then(
+                              () => setRefresh((n) => n + 1),
+                              (e) => setMetadataError(describeError(e)),
+                            );
+                        }}
                       >
-                        v{v.number} · {v.creator}
+                        Restore as new version
                       </Button>
-                      <small>{new Date(v.createdAt).toLocaleString()}</small>
-                      {v.versionId !== detail.file.current.versionId && !detail.file.trashedAt && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          type="button"
-                          className=""
-                          onClick={() => {
-                            void library!.api
-                              .restoreFileVersion(detail.file.id, v.versionId, detail.file.current.versionId)
-                              .then(
-                                () => setRefresh((n) => n + 1),
-                                (e) => setMetadataError(describeError(e)),
-                              );
-                          }}
-                        >
-                          Restore as new version
-                        </Button>
-                      )}
-                    </div>
-                  ))}
-                </>
-              )}
-            </aside>
+                    )}
+                  </div>
+                ))}
+              </>
+            )}
+          </aside>
+        )}
+      </div>
+      {metadataError && (
+        <p className="file-preview-metadata-error" role="alert">
+          {metadataError}
+        </p>
+      )}
+      {saved && library && !sessionId && (
+        <div className="file-preview-ask">
+          <NativeSelect aria-label="Agent for file" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+            {library.agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </NativeSelect>
+          {library.reuse && (
+            <Button
+              variant="outline"
+              type="button"
+              className=""
+              disabled={reusing || !!detail?.file.trashedAt}
+              onClick={() => {
+                setReusing(true);
+                setChatNote("");
+                void library.reuse!({ ...file, location }, agentId)
+                  .catch((e) => setChatNote(describeError(e)))
+                  .finally(() => setReusing(false));
+              }}
+            >
+              Use in chat
+            </Button>
+          )}
+          {chatNote && (
+            <small role="alert" className="file-preview-ask-note">
+              {chatNote}
+            </small>
           )}
         </div>
-        {metadataError && (
-          <p className="file-preview-metadata-error" role="alert">
-            {metadataError}
-          </p>
-        )}
-        {saved && library && !sessionId && (
-          <div className="file-preview-ask">
-            <NativeSelect aria-label="Agent for file" value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-              {library.agents.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </NativeSelect>
-            {library.reuse && (
-              <Button
-                variant="outline"
-                type="button"
-                className=""
-                disabled={reusing || !!detail?.file.trashedAt}
-                onClick={() => {
-                  setReusing(true);
-                  setChatNote("");
-                  void library.reuse!({ ...file, location }, agentId)
-                    .catch((e) => setChatNote(describeError(e)))
-                    .finally(() => setReusing(false));
-                }}
-              >
-                Use in chat
-              </Button>
-            )}
-            {chatNote && (
-              <small role="alert" className="file-preview-ask-note">
-                {chatNote}
-              </small>
-            )}
-          </div>
-        )}
-      </DialogContent>
-    </Dialog>
+      )}
+    </Modal>
   );
 }
 function SourcePreview({ text, name }: { text: string; name: string }) {

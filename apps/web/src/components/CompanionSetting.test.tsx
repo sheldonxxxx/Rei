@@ -1,6 +1,6 @@
 import type { Agent } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { CompanionSetting } from "./CompanionSetting.tsx";
 
 const agent = (id: string, name: string): Agent => ({

@@ -23,7 +23,9 @@ import { ConnectorMarketplace } from "./ConnectorMarketplace.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { InfoTip } from "./InfoTip.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 
 type ConnectorsApi = Pick<
@@ -163,11 +165,15 @@ export function ConnectorsPage({ api, id, navigate = goTo }: Props) {
     );
   }, [api]);
 
-  const banner = notice && (
-    <p role={notice.ok ? "status" : "alert"} className={notice.ok ? "setting-help" : "form-error"}>
-      {notice.text}
-    </p>
-  );
+  const banner =
+    notice &&
+    (notice.ok ? (
+      <p role="status" className="setting-help">
+        {notice.text}
+      </p>
+    ) : (
+      <InlineAlert>{notice.text}</InlineAlert>
+    ));
   if (id) return <ConnectorDetail key={id} api={api} id={id} rev={rev} navigate={navigate} banner={banner} />;
   return <ConnectorList api={api} rev={rev} navigate={navigate} banner={banner} />;
 }
@@ -262,7 +268,7 @@ function ClientIdFields({
       )}
       <div className="flex min-w-0 flex-col gap-1.5">
         <span className="text-sm font-medium">Authorized redirect URI</span>
-        <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2 rounded-2xl border bg-muted/40 px-3 py-2">
           <code className="select-all min-w-0 flex-1 break-all text-xs">{redirectUri}</code>
           <CopyButton text={redirectUri} label="Copy redirect URI" />
         </div>
@@ -421,11 +427,7 @@ function PresetConnectorSetup({
           </Button>
         </form>
       )}
-      {error && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
     </PageShell>
   );
 }
@@ -480,17 +482,7 @@ function ConnectorList({
         it. Choose which agents may use each one in the agent's settings.
       </p>
       {banner}
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       {!connectors && !error && <span className="spinner" role="status" aria-label="Loading" />}
       {connectors && connectors.length === 0 && (
         <Empty className="page-empty border px-5 py-8">
@@ -529,7 +521,7 @@ function ConnectorList({
                     className="cfg-item-action absolute top-1/2 right-3 inline-grid -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   >
-                    <Icon name="forward" size={16} />
+                    <Icon name="forward" />
                   </span>
                 </a>
               </Item>
@@ -665,14 +657,7 @@ function AddConnector({
           </div>
         </form>
       )}
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
     </Field>
   );
 }
@@ -863,16 +848,7 @@ export function ConnectorDetail({
   if (!connector) {
     return (
       <PageShell title="Connector" backLabel={onBack ? "Back to plugin" : "Back to Connectors"} onBack={back}>
-        {error ? (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {error}
-          </p>
-        ) : (
-          <span className="spinner" role="status" aria-label="Loading" />
-        )}
+        {error ? <InlineAlert>{error}</InlineAlert> : <span className="spinner" role="status" aria-label="Loading" />}
       </PageShell>
     );
   }
@@ -920,16 +896,7 @@ export function ConnectorDetail({
           ) : (
             <>
               <span>{connector.name}</span>
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="Edit connector name"
-                title="Edit name"
-                onClick={() => setEditingName(true)}
-              >
-                <Icon name="edit" size={14} />
-              </Button>
+              <IconButton icon="edit" label="Edit connector name" size="icon-xs" onClick={() => setEditingName(true)} />
             </>
           )}
         </span>
@@ -939,14 +906,7 @@ export function ConnectorDetail({
       onBack={back}
     >
       {banner}
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       <Field
         orientation="horizontal"
         className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t"
@@ -1077,18 +1037,11 @@ export function ConnectorDetail({
             disabled={refreshing || (connector.status !== "connected" && connector.status !== "error")}
             onClick={() => loadTools(true)}
           >
-            <Icon name="reload" size={16} />
+            <Icon name="reload" data-icon="inline-start" />
             {refreshing ? "Refreshing…" : "Refresh tools"}
           </Button>
         </div>
-        {toolsError && (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {toolsError}
-          </p>
-        )}
+        {toolsError && <InlineAlert>{toolsError}</InlineAlert>}
         {tools && tools.length === 0 && (
           <Empty className="page-empty border px-5 py-8">
             <EmptyDescription>This connector has no tools.</EmptyDescription>
@@ -1160,7 +1113,7 @@ export function ConnectorDetail({
             className="danger-text text-destructive"
             onClick={() => setConfirmRemove(true)}
           >
-            <Icon name="trash" size={18} />
+            <Icon name="trash" />
             Remove connector
           </Button>
         </Field>

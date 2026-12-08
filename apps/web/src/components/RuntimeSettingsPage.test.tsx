@@ -4,8 +4,8 @@ import type {
   ContextSettings,
   UpdateModelSettingsRequest,
 } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { UnsavedChangesProvider, useAnyUnsaved } from "../lib/unsaved.tsx";
 import { RuntimeSettingsPage } from "./RuntimeSettingsPage.tsx";
 

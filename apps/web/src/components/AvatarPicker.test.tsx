@@ -1,6 +1,6 @@
 import type { Agent } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { AvatarPicker } from "./AvatarPicker.tsx";

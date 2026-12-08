@@ -199,7 +199,7 @@ export function KnowledgeFolderTree({
         <li key={node.id} className="min-w-0">
           <div
             className={cn(
-              "group/row flex min-h-8 items-center gap-1 rounded-lg pl-1 pr-2 transition-colors",
+              "group/row flex min-h-8 items-center gap-1 rounded-2xl pl-1 pr-2 transition-colors",
               isDirectlySelected
                 ? "bg-accent/70 ring-1 ring-inset ring-primary/25"
                 : isInherited
@@ -210,12 +210,12 @@ export function KnowledgeFolderTree({
             {hasChildren ? (
               <button
                 type="button"
-                className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={isExpanded ? `Collapse ${node.title}` : `Expand ${node.title}`}
                 aria-expanded={isExpanded}
                 onClick={() => toggleExpand(node.id)}
               >
-                <Icon name={isExpanded ? "chevron" : "forward"} size={14} />
+                <Icon name={isExpanded ? "chevron" : "forward"} size="sm" />
               </button>
             ) : (
               <span className="size-6 shrink-0" aria-hidden="true" />
@@ -231,7 +231,7 @@ export function KnowledgeFolderTree({
               />
               <Icon
                 name={folderIcon}
-                size={15}
+                size="sm"
                 className={cn("shrink-0", isDirectlySelected || isInherited ? "text-primary" : "text-muted-foreground")}
               />
               <span
@@ -245,7 +245,7 @@ export function KnowledgeFolderTree({
               </span>
             </label>
 
-            {node.locked && <Icon name="lock" size={12} className="shrink-0 text-muted-foreground" />}
+            {node.locked && <Icon name="lock" size="xs" className="shrink-0 text-muted-foreground" />}
             {isInherited && !isDirectlySelected ? (
               <span id={statusId} className="shrink-0 text-[11px] text-muted-foreground">
                 Included
@@ -305,7 +305,7 @@ export function KnowledgeFolderTree({
                 key={id}
                 className="inline-flex max-w-full items-center gap-1.5 rounded-3xl border bg-card py-1 pl-2.5 pr-1.5 text-xs"
               >
-                <Icon name="folder" size={12} className="shrink-0 text-muted-foreground" />
+                <Icon name="folder" size="xs" className="shrink-0 text-muted-foreground" />
                 <span className="min-w-0 truncate font-medium">{label}</span>
                 {status === "trashed" && <Badge variant="attention">In Trash</Badge>}
                 {status === "missing" && <Badge variant="destructive">Missing</Badge>}
@@ -324,7 +324,7 @@ export function KnowledgeFolderTree({
                     aria-label={`Remove ${label}`}
                     onClick={() => onChange(selectedIds.filter((x) => x !== id))}
                   >
-                    <Icon name="close" size={12} />
+                    <Icon name="close" />
                   </Button>
                 </Tip>
               </li>
@@ -335,7 +335,7 @@ export function KnowledgeFolderTree({
 
       <div className="overflow-hidden rounded-2xl border bg-sidebar/35">
         <div className="flex items-center gap-2 border-b bg-card/60 px-3 py-2">
-          <Icon name="search" size={14} className="shrink-0 text-muted-foreground" />
+          <Icon name="search" size="sm" className="shrink-0 text-muted-foreground" />
           <Label htmlFor={searchId} className="sr-only">
             Search Knowledge pages
           </Label>
@@ -358,7 +358,7 @@ export function KnowledgeFolderTree({
                 aria-label="Clear folder filter"
                 onClick={() => setSearch("")}
               >
-                <Icon name="close" size={14} />
+                <Icon name="close" />
               </Button>
             </Tip>
           )}
@@ -372,7 +372,7 @@ export function KnowledgeFolderTree({
                 aria-label={allExpanded ? "Collapse all folders" : "Expand all folders"}
                 onClick={toggleExpandAll}
               >
-                <Icon name={allExpanded ? "collapse" : "expand"} size={14} />
+                <Icon name={allExpanded ? "collapse" : "expand"} />
               </Button>
             </Tip>
           )}

@@ -1,6 +1,6 @@
 import type { ContextSettings } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { currentRoute, type SettingsRoute } from "../lib/route.ts";
 import { SettingsWindow } from "./SettingsWindow.tsx";
 

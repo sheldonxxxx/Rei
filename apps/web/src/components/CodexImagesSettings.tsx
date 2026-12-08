@@ -2,17 +2,10 @@ import type { CodexImagesStatus } from "@rei/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { CopyButton } from "./CopyButton.tsx";
+import { Modal } from "./Modal.tsx";
 
 type CodexImagesApi = Pick<
   Api,
@@ -98,11 +91,11 @@ export function CodexImagesSettings({ api }: { api: CodexImagesApi }) {
         </p>
       </div>
       {!status.enabled ? (
-        <p className="m-0 rounded-xl border p-4 text-sm text-muted-foreground">
+        <p className="m-0 rounded-2xl border p-4 text-sm text-muted-foreground">
           Codex Images needs the gateway, which this installation does not have connected.
         </p>
       ) : (
-        <div className="flex flex-col gap-3 rounded-xl border p-4">
+        <div className="flex flex-col gap-3 rounded-2xl border p-4">
           <div className="flex flex-wrap items-center gap-3">
             <p className="m-0 min-w-24 flex-1 text-sm font-medium">ChatGPT account for images</p>
             <Badge variant={status.signedIn ? "success" : "secondary"}>
@@ -134,41 +127,37 @@ export function CodexImagesSettings({ api }: { api: CodexImagesApi }) {
           {error}
         </p>
       )}
-      <Dialog
+      <Modal
         open={pending && !!status.userCode}
-        onOpenChange={(open) => {
-          if (!open && !busy) void cancel();
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Sign in to Codex Images</DialogTitle>
-            <DialogDescription>
-              Open the OpenAI page, then enter this code there. Rei finishes sign-in once you approve it.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex items-center justify-center gap-2">
-            <output
-              aria-label="Device code"
-              className="rounded-lg bg-muted px-4 py-3 font-mono text-2xl tracking-widest"
-            >
-              {status.userCode}
-            </output>
-            {status.userCode && <CopyButton text={status.userCode} label="Copy code" />}
-          </div>
-          <p role="status" className="m-0 text-center text-sm text-muted-foreground">
-            Waiting for approval…
-          </p>
-          <DialogFooter>
+        title="Sign in to Codex Images"
+        description="Open the OpenAI page, then enter this code there. Rei finishes sign-in once you approve it."
+        busy={busy}
+        onClose={() => void cancel()}
+        bodyClassName="flex flex-col gap-4"
+        footer={
+          <>
             <Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>
               Cancel
             </Button>
             <Button type="button" onClick={() => window.open(status.verificationUrl, "_blank", "noopener,noreferrer")}>
               Open OpenAI page
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <div className="flex items-center justify-center gap-2">
+          <output
+            aria-label="Device code"
+            className="rounded-2xl bg-muted px-4 py-3 font-mono text-2xl tracking-widest"
+          >
+            {status.userCode}
+          </output>
+          {status.userCode && <CopyButton text={status.userCode} label="Copy code" />}
+        </div>
+        <p role="status" className="m-0 text-center text-sm text-muted-foreground">
+          Waiting for approval…
+        </p>
+      </Modal>
     </section>
   );
 }

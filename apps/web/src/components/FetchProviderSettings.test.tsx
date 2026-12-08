@@ -1,6 +1,6 @@
 import type { FetchSetupSettings, SaveFetchSetupSettings } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
 

@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { TooltipProvider } from "./components/primitives/tooltip.tsx";
 import { navigate, redirectHashRoute } from "./lib/route.ts";
 import { ThemeProvider } from "./lib/theme.tsx";
 import { followVisibleViewport } from "./lib/viewport.ts";
@@ -15,7 +16,9 @@ followVisibleViewport();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
-      <App />
+      <TooltipProvider delayDuration={400}>
+        <App />
+      </TooltipProvider>
     </ThemeProvider>
   </StrictMode>,
 );

@@ -1,6 +1,6 @@
 import type { KnowledgeMcpToken, KnowledgeTreeNode } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
 import { KnowledgeMcpPage } from "./KnowledgeMcpPage.tsx";
 

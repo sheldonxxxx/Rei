@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@/test/render.tsx";
 import { run, runTrace, step, toolStep } from "../test/fixtures.ts";
 import { ToolActivity } from "./ToolActivity.tsx";
 

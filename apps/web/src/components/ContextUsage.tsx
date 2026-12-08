@@ -7,17 +7,17 @@ import { Popover, PopoverContent, PopoverTrigger } from "./primitives/popover.ts
 import { Tip } from "./Tip.tsx";
 
 const CATEGORY_COLOR: Record<ContextTokenCategory, string> = {
-  prompt: "bg-indigo-400",
-  capabilities: "bg-purple-400",
-  skills: "bg-violet-400",
-  tools: "bg-blue-400",
-  loaded_tools: "bg-cyan-400",
-  conversation: "bg-teal-400",
-  tool_calls: "bg-amber-400",
-  tool_results: "bg-orange-400",
-  mcp_calls: "bg-rose-400",
-  mcp_results: "bg-pink-400",
-  other: "bg-slate-400",
+  prompt: "bg-chart-1",
+  capabilities: "bg-chart-2",
+  skills: "bg-chart-3",
+  tools: "bg-chart-4",
+  loaded_tools: "bg-chart-5",
+  conversation: "bg-chart-6",
+  tool_calls: "bg-chart-7",
+  tool_results: "bg-chart-8",
+  mcp_calls: "bg-attention",
+  mcp_results: "bg-primary",
+  other: "bg-muted-foreground/50",
 };
 
 const compactNumber = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
@@ -108,7 +108,7 @@ export function ContextUsage({
                 (percent !== null && percent >= 90
                   ? "text-destructive"
                   : percent !== null && percent >= 75
-                    ? "text-amber-500"
+                    ? "text-attention-text"
                     : "")
               }
             >
@@ -149,9 +149,7 @@ export function ContextUsage({
         </dl>
         <section className="border-t border-border pt-3" aria-label="Input breakdown">
           <h3 className="mb-2 flex justify-between gap-3 text-xs font-medium">
-            <span title="Estimates use the o200k_base tokenizer and exclude provider formatting, media and encrypted reasoning.">
-              Estimated input breakdown
-            </span>
+            <span>Estimated input breakdown</span>
             {usage?.breakdown && (
               <span className="shrink-0 tabular-nums">~{number(usage.breakdown.estimatedTokens)}</span>
             )}
@@ -180,8 +178,8 @@ export function ContextUsage({
               </div>
               <div className="space-y-1">
                 {usage.breakdown.categories.map((category) => (
-                  <details key={category.id} className="group rounded-xl open:bg-muted/40">
-                    <summary className="flex cursor-pointer list-none items-center gap-3 rounded-xl px-2 py-2 text-xs outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                  <details key={category.id} className="group rounded-2xl open:bg-muted/40">
+                    <summary className="flex cursor-pointer list-none items-center gap-3 rounded-2xl px-2 py-2 text-xs outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
                       <span className="inline-flex min-w-0 flex-1 items-center gap-2">
                         <span
                           aria-hidden="true"
@@ -195,10 +193,10 @@ export function ContextUsage({
                       </span>
                       <span
                         aria-hidden="true"
-                        className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-background/50 text-muted-foreground group-open:bg-accent group-open:text-foreground"
+                        className="flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-background/50 text-muted-foreground group-open:bg-accent group-open:text-foreground"
                       >
-                        <Icon name="plus" size={12} className="group-open:hidden" />
-                        <Icon name="minus" size={12} className="hidden group-open:block" />
+                        <Icon name="plus" size="xs" className="group-open:hidden" />
+                        <Icon name="minus" size="xs" className="hidden group-open:block" />
                       </span>
                     </summary>
                     {category.details.length ? (
@@ -216,6 +214,9 @@ export function ContextUsage({
                   </details>
                 ))}
               </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Estimates use the o200k_base tokenizer and exclude provider formatting, media and encrypted reasoning.
+              </p>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">Detailed request breakdown unavailable.</p>

@@ -3,7 +3,7 @@ import { SPACE_CANVAS_CDN_ORIGINS } from "@rei/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { libraryFileContentUrl, libraryHref, parseFileUri } from "../lib/library.ts";
-import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 
 const CANVAS_BRIDGE_FILE_MAX_BYTES = 15 * 1024 * 1024;
 
@@ -363,27 +363,26 @@ export function SpaceCanvasView({
   return (
     <div className="flex flex-col gap-3">
       {runtimeError && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        <InlineAlert
+          icon
+          className="text-xs"
+          action={
+            <div className="flex items-center gap-1.5">
+              <Button type="button" size="xs" variant="outline" onClick={() => setShowFallback((v) => !v)}>
+                {showFallback ? "Hide fallback" : "Show text fallback"}
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setRuntimeError(null)}>
+                Dismiss
+              </Button>
+            </div>
+          }
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <Icon name="alert" size={14} className="shrink-0" />
-            <span className="truncate">Canvas script error: {runtimeError}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Button type="button" size="xs" variant="outline" onClick={() => setShowFallback((v) => !v)}>
-              {showFallback ? "Hide fallback" : "Show text fallback"}
-            </Button>
-            <Button type="button" size="xs" variant="ghost" onClick={() => setRuntimeError(null)}>
-              Dismiss
-            </Button>
-          </div>
-        </div>
+          <span className="block truncate">Canvas script error: {runtimeError}</span>
+        </InlineAlert>
       )}
 
       {showFallback ? (
-        <div className="rounded-xl border bg-muted/30 p-4 text-sm whitespace-pre-wrap text-foreground">
+        <div className="rounded-2xl border bg-muted/30 p-4 text-sm whitespace-pre-wrap text-foreground">
           {fallback || "No fallback summary provided."}
         </div>
       ) : (
@@ -407,7 +406,7 @@ export function SpaceCanvasView({
             });
           }}
           style={{ height: `${frameHeight}px` }}
-          className="w-full min-h-[300px] rounded-xl border bg-background"
+          className="w-full min-h-[300px] rounded-2xl border bg-background"
         />
       )}
     </div>

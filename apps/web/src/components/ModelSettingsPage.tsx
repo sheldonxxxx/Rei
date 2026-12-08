@@ -2,6 +2,7 @@ import type { CapabilitySource, ModelCapabilityPatch, ModelSettingsResponse, Mod
 import { useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
+import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
@@ -210,7 +211,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
               <TabsTrigger value="limits">Limits</TabsTrigger>
             </TabsList>
             <TabsContent value="defaults">
-              <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-defaults-heading">
+              <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-defaults-heading">
                 <h2 id="model-defaults-heading" className="m-0 text-sm font-medium">
                   Default models
                 </h2>
@@ -267,7 +268,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
             </TabsContent>
             <TabsContent value="limits">
               {limitModel && (
-                <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-limits-heading">
+                <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-limits-heading">
                   <h2 id="model-limits-heading" className="m-0 text-sm font-medium">
                     Model limits
                   </h2>
@@ -300,9 +301,9 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
                       <Field className="gap-2">
                         <Label htmlFor="limit-context">Context window</Label>
                         <div className="flex items-center gap-2">
-                          <input
+                          <Input
                             id="limit-context"
-                            className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
+                            className="w-32"
                             type="number"
                             min={1}
                             step="any"
@@ -323,9 +324,9 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
                       <Field className="gap-2">
                         <Label htmlFor="limit-max-tokens">Max output tokens</Label>
                         <div className="flex items-center gap-2">
-                          <input
+                          <Input
                             id="limit-max-tokens"
-                            className="h-9 w-32 rounded-md border bg-background px-3 text-sm"
+                            className="w-32"
                             type="number"
                             min={1}
                             step="any"

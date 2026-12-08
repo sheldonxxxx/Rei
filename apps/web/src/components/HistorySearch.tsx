@@ -2,7 +2,6 @@ import type { Agent, HistoryHit, IndexStatus, Session } from "@rei/protocol";
 import { useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Spinner } from "@/components/primitives/spinner.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
@@ -14,7 +13,9 @@ import { formatWhen } from "../lib/time.ts";
 import { Avatar } from "./Avatar.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
-import { Tip } from "./Tip.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
+import { Modal } from "./Modal.tsx";
 
 /** A snippet with the words you searched for marked. Plain text; the marks are elements, never HTML from the text. */
 export function Highlighted({ text, query }: { text: string; query: string }) {
@@ -103,26 +104,26 @@ export function HistorySearchDialog({
   const recent = sessions.slice(0, 8);
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="flex max-h-[min(40rem,76dvh)] flex-col gap-0 overflow-hidden p-0 md:top-[12vh] md:max-w-2xl md:translate-y-0 max-md:pb-[var(--safe-b)]"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          input.current?.focus();
-        }}
-      >
-        <DialogTitle className="sr-only">Search your history</DialogTitle>
+    <Modal
+      variant="viewer"
+      srTitle
+      title="Search your history"
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        input.current?.focus();
+      }}
+      customHeader={
+        // biome-ignore lint/a11y/useSemanticElements: Search form uses role="search" directly for compatibility.
         <form
-          className="search-bar flex items-center gap-1.5 py-2.5 pr-2.5 pl-5 text-muted-foreground"
+          className="search-bar flex shrink-0 items-center gap-1.5 border-b py-2.5 pr-2.5 pl-5 text-muted-foreground"
           role="search"
           onSubmit={(e) => {
             e.preventDefault();
             if (q) void run();
           }}
         >
-          <Icon name="search" size={18} />
+          <Icon name="search" size="lg" />
           <label htmlFor={queryId} className="sr-only">
             Search your history
           </label>
@@ -138,109 +139,111 @@ export function HistorySearchDialog({
             onChange={(e) => setQuery(e.target.value)}
           />
           {busy && <Spinner aria-label="Searching" />}
-          <Tip label="Filters">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className={filtered ? "text-foreground" : "text-muted-foreground"}
-              aria-label="Filters"
-              aria-expanded={filtersOpen}
-              aria-controls={filtersOpen ? filtersId : undefined}
-              data-active={filtered ? "true" : undefined}
-              onClick={() => setFiltersOpen((o) => !o)}
-            >
-              <Icon name="sliders" size={16} />
-            </Button>
-          </Tip>
-          <Tip label="Close" shortcut="Esc">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label="Close search"
-              onClick={onClose}
-            >
-              <Icon name="close" size={16} />
-            </Button>
-          </Tip>
+          <IconButton
+            icon="sliders"
+            label="Filters"
+            pressed={filtered}
+            expanded={filtersOpen}
+            aria-controls={filtersOpen ? filtersId : undefined}
+            data-active={filtered ? "true" : undefined}
+            className={filtered ? "text-foreground" : "text-muted-foreground"}
+            onClick={() => setFiltersOpen((o) => !o)}
+          />
+          <IconButton
+            icon="close"
+            label="Close search"
+            tooltip="Close"
+            shortcut="Esc"
+            data-modal-close=""
+            className="text-muted-foreground"
+            onClick={onClose}
+          />
         </form>
-        {filtersOpen && (
-          <div id={filtersId} className="search-filters flex flex-col gap-2 px-5 pb-2.5">
-            <div className="history-dates flex flex-wrap gap-x-3.5 gap-y-2 max-md:[&>label]:flex-[1_1_10rem]">
-              <label className="field-inline flex items-center gap-2 text-sm text-muted-foreground">
-                <span>From</span>
-                <Input
-                  type="date"
-                  className="w-auto flex-1"
-                  value={from}
-                  max={to || undefined}
-                  onChange={(e) => setFrom(e.target.value)}
-                />
-              </label>
-              <label className="field-inline flex items-center gap-2 text-sm text-muted-foreground">
-                <span>To</span>
-                <Input
-                  type="date"
-                  className="w-auto flex-1"
-                  value={to}
-                  min={from || undefined}
-                  onChange={(e) => setTo(e.target.value)}
-                />
-              </label>
-            </div>
-            {several && <AgentPicker agents={agents} value={agent} onChange={setAgent} />}
-          </div>
-        )}
-        <div className="search-body min-h-30 flex-1 overflow-y-auto px-2.5 pt-1 pb-3.5">
-          {error && <DialogError className="m-2 mb-0">{error}</DialogError>}
-          {!q && recent.length > 0 && (
-            <section aria-label="Recent chats">
-              <h3 className="mx-2 mt-2 mb-1.5 text-xs font-medium text-muted-foreground">Recent chats</h3>
-              <ul className="search-recent m-0 list-none p-0">
-                {recent.map((s) => (
-                  <li key={s.id}>
-                    <a
-                      className="search-recent-row flex min-h-11 items-center gap-3 rounded-2xl px-2.5 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30"
-                      href={`/s/${encodeURIComponent(s.id)}`}
-                      onClick={onClose}
-                    >
-                      <Icon name="chat" size={16} />
-                      <span className="row-title min-w-0 flex-1 truncate">{s.title}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {result && result.hits.length === 0 && (
-            <p className="m-2 mb-0 rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-              No sufficiently relevant matches in your history.
-            </p>
-          )}
-          {result && result.hits.length > 0 && result.hits.every((h) => h.relevance === "related") && (
-            <p className="mx-2 mt-2 mb-1.5 text-xs font-medium text-muted-foreground">Possible matches</p>
-          )}
-          {result && result.hits.length > 0 && (
-            <ul
-              className="hit-list m-0 flex list-none flex-col gap-0.5 p-0"
-              aria-label="Search results"
-              onClick={(e) => e.target instanceof Element && e.target.closest("a") && onClose()}
+      }
+    >
+      {filtersOpen && (
+        <div id={filtersId} className="search-filters flex shrink-0 flex-col gap-2 border-b px-5 py-2.5">
+          <div className="history-dates flex flex-wrap gap-x-3.5 gap-y-2 max-md:[&>label]:flex-[1_1_10rem]">
+            <label
+              htmlFor={`${filtersId}-from`}
+              className="field-inline flex items-center gap-2 text-sm text-muted-foreground"
             >
-              {result.hits.map((h) => (
-                <HitRow
-                  key={h.chunkId}
-                  hit={h}
-                  query={result.q}
-                  agent={several ? agents.find((a) => a.id === h.agentId) : undefined}
-                />
+              <span>From</span>
+              <Input
+                id={`${filtersId}-from`}
+                type="date"
+                className="w-auto flex-1"
+                value={from}
+                max={to || undefined}
+                onChange={(e) => setFrom(e.target.value)}
+              />
+            </label>
+            <label
+              htmlFor={`${filtersId}-to`}
+              className="field-inline flex items-center gap-2 text-sm text-muted-foreground"
+            >
+              <span>To</span>
+              <Input
+                id={`${filtersId}-to`}
+                type="date"
+                className="w-auto flex-1"
+                value={to}
+                min={from || undefined}
+                onChange={(e) => setTo(e.target.value)}
+              />
+            </label>
+          </div>
+          {several && <AgentPicker agents={agents} value={agent} onChange={setAgent} />}
+        </div>
+      )}
+      <div className="search-body min-h-30 flex-1 overflow-y-auto px-2.5 pt-1 pb-3.5">
+        {error && <DialogError className="m-2 mb-0">{error}</DialogError>}
+        {!q && recent.length > 0 && (
+          <section aria-label="Recent chats">
+            <h3 className="mx-2 mt-2 mb-1.5 text-xs font-medium text-muted-foreground">Recent chats</h3>
+            <ul className="search-recent m-0 list-none p-0">
+              {recent.map((s) => (
+                <li key={s.id}>
+                  <a
+                    className="search-recent-row flex min-h-11 items-center gap-3 rounded-2xl px-2.5 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30"
+                    href={`/s/${encodeURIComponent(s.id)}`}
+                    onClick={onClose}
+                  >
+                    <Icon name="chat" />
+                    <span className="row-title min-w-0 flex-1 truncate">{s.title}</span>
+                  </a>
+                </li>
               ))}
             </ul>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
+          </section>
+        )}
+        {result && result.hits.length === 0 && (
+          <p className="m-2 mb-0 rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+            No sufficiently relevant matches in your history.
+          </p>
+        )}
+        {result && result.hits.length > 0 && result.hits.every((h) => h.relevance === "related") && (
+          <p className="mx-2 mt-2 mb-1.5 text-xs font-medium text-muted-foreground">Possible matches</p>
+        )}
+        {result && result.hits.length > 0 && (
+          // biome-ignore lint/a11y/useKeyWithClickEvents: Delegated click handler only closes search when clicking a result anchor.
+          <ul
+            className="hit-list m-0 flex list-none flex-col gap-0.5 p-0"
+            aria-label="Search results"
+            onClick={(e) => e.target instanceof Element && e.target.closest("a") && onClose()}
+          >
+            {result.hits.map((h) => (
+              <HitRow
+                key={h.chunkId}
+                hit={h}
+                query={result.q}
+                agent={several ? agents.find((a) => a.id === h.agentId) : undefined}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
+    </Modal>
   );
 }
 
@@ -399,14 +402,7 @@ function IndexLine({ api, index, onIndex }: { api: Api; index: IndexStatus; onIn
       {index.state === "down" && index.lastError && (
         <p className="index-note m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{index.lastError}</p>
       )}
-      {error && !confirming && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && !confirming && <InlineAlert>{error}</InlineAlert>}
       <div>
         <Button
           type="button"

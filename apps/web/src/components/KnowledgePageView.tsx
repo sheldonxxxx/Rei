@@ -4,7 +4,6 @@ import { parseKnowledgeSource, serializeKnowledgeSource } from "@rei/protocol/kn
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,9 +25,13 @@ import { knowledgeHref, navigate, sessionHref, useHash } from "../lib/route.ts";
 import { ago, formatWhen } from "../lib/time.ts";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import type { KnowledgeTree } from "./KnowledgePage.tsx";
 import { KnowledgeTags } from "./KnowledgeTags.tsx";
 import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
+import { CompactModal, Modal } from "./Modal.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { Tip } from "./Tip.tsx";
 
 type Draft = {
@@ -195,7 +198,7 @@ export function KnowledgePageView({
               className="mr-1 inline-flex items-center gap-0.5 text-muted-foreground"
               aria-label={parent ? `Back to ${parent.title}` : "Back to overview"}
             >
-              <Icon name="back" size={14} />
+              <Icon name="back" size="sm" />
             </a>
           )}
           <a href={knowledgeHref()} className="text-muted-foreground">
@@ -293,22 +296,17 @@ export function KnowledgePageView({
               )}
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <Tip label="Page history">
-                  <button
-                    type="button"
-                    className="cursor-pointer rounded-md bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  <RowButton
+                    className="rounded-2xl bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:bg-transparent hover:text-foreground hover:underline"
                     onClick={() => setDialog({ kind: "history" })}
                   >
                     Updated by {page.updatedBy.name} · {ago(page.updatedAt)}
-                  </button>
+                  </RowButton>
                 </Tip>
                 {page.inbox && <Badge variant="secondary">Inbox</Badge>}
               </div>
             </header>
-            {error && (
-              <p role="alert" className="m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-                {error}
-              </p>
-            )}
+            {error && <InlineAlert>{error}</InlineAlert>}
             {detail.body.trim() ? (
               <Markdown text={detail.body} refs={refs} headingShift={1} sectionsOf={page.id} />
             ) : (
@@ -374,7 +372,7 @@ function Subpages({ pages, onAdd }: { pages: KnowledgeTreeNode[]; onAdd: () => v
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-sm font-semibold text-muted-foreground">Subpages</h2>
         <Button type="button" variant="ghost" size="xs" onClick={onAdd}>
-          <Icon name="plus" size={12} />
+          <Icon name="plus" />
           Add subpage
         </Button>
       </div>
@@ -386,9 +384,9 @@ function Subpages({ pages, onAdd }: { pages: KnowledgeTreeNode[]; onAdd: () => v
             <li key={c.id}>
               <a
                 href={knowledgeHref(c.id)}
-                className="flex min-w-0 items-start gap-2 rounded-xl border px-3 py-2 text-foreground no-underline hover:bg-muted"
+                className="flex min-w-0 items-start gap-2 rounded-2xl border px-3 py-2 text-foreground no-underline hover:bg-muted"
               >
-                <Icon name="page" size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+                <Icon name="page" className="mt-0.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{c.title}</span>
                   {c.description ? (
@@ -436,12 +434,12 @@ function PageActions({
           aria-label="Ask about this page"
           onClick={() => onDialog("ask")}
         >
-          <Icon name="chat" size={16} />
+          <Icon name="chat" />
         </Button>
       </Tip>
       <Tip label="Edit">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Edit" onClick={onEdit}>
-          <Icon name="edit" size={16} />
+          <Icon name="edit" />
         </Button>
       </Tip>
       <Tip
@@ -456,7 +454,7 @@ function PageActions({
           pressed={page.pinned}
           onPressedChange={(pinned) => void flag({ pinned })}
         >
-          <Icon name="pin" size={16} />
+          <Icon name="pin" />
         </Toggle>
       </Tip>
       <Tip
@@ -471,37 +469,35 @@ function PageActions({
           pressed={page.locked}
           onPressedChange={(locked) => void flag({ locked })}
         >
-          <Icon name="lock" size={16} />
+          <Icon name="lock" />
         </Toggle>
       </Tip>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="More page actions">
-            <Icon name="more" />
-          </Button>
+          <IconButton icon="more" label="More page actions" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onNewChild}>
-            <Icon name="plus" size={16} /> Add subpage
+            <Icon name="plus" /> Add subpage
           </DropdownMenuItem>
           {!page.inbox && (
             <DropdownMenuItem onSelect={() => onDialog("move")}>
-              <Icon name="forward" size={16} /> Move to…
+              <Icon name="forward" /> Move to…
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => onDialog("history")}>
-            <Icon name="history" size={16} /> History
+            <Icon name="history" /> History
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <a href={api.knowledgeMarkdownUrl(page.id)} download>
-              <Icon name="down" size={16} /> Download .md
+              <Icon name="down" /> Download .md
             </a>
           </DropdownMenuItem>
           {!page.inbox && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={() => onDialog("trash")}>
-                <Icon name="trash" size={16} /> Move to Trash
+                <Icon name="trash" /> Move to Trash
               </DropdownMenuItem>
             </>
           )}
@@ -522,9 +518,11 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
         <section className="flex flex-col gap-1" aria-label="Linked from">
           <h2 className="m-0 text-xs font-medium text-muted-foreground">Linked from</h2>
           {detail.backlinks.map((b) => (
-            <a key={b.id} href={knowledgeHref(b.id)} className="truncate" title={b.path}>
-              {b.title}
-            </a>
+            <Tip key={b.id} label={b.path}>
+              <a href={knowledgeHref(b.id)} className="truncate">
+                {b.title}
+              </a>
+            </Tip>
           ))}
         </section>
       )}
@@ -538,7 +536,7 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
                 href={`/library/${encodeURIComponent(f.fileId)}`}
                 className="flex min-w-0 items-center gap-1.5"
               >
-                <Icon name="file" size={14} className="shrink-0" />
+                <Icon name="file" size="sm" className="shrink-0" />
                 <span className="truncate">{f.name ?? f.fileId}</span>
                 {f.versionId && <span className="shrink-0 text-xs text-muted-foreground">pinned version</span>}
               </a>
@@ -547,7 +545,7 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
                 key={`${f.fileId}@${f.versionId ?? ""}`}
                 className="flex items-center gap-1.5 text-muted-foreground"
               >
-                <Icon name="file" size={14} />
+                <Icon name="file" size="sm" />
                 <span className="truncate line-through">{f.name ?? f.fileId}</span>
                 <span className="text-xs">File removed</span>
               </span>
@@ -572,50 +570,46 @@ function HistoryDialog({
   const [showAll, setShowAll] = useState(false);
   const history = showAll ? detail.revisions : detail.revisions.slice(0, 8);
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-md" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>History</DialogTitle>
-          <p className="m-0 text-xs text-muted-foreground">
-            Created by {page.createdBy.name}, {formatWhen(page.createdAt)}
-          </p>
-        </DialogHeader>
-        <ol className="m-0 flex min-h-0 list-none flex-col overflow-auto p-0 text-sm">
-          {history.map((r, i) => (
-            <li key={r.revision}>
-              <button
-                type="button"
-                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-lg px-2 py-1.5 text-left hover:bg-muted"
-                onClick={() => onOpenRevision(r)}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className="truncate font-medium">{r.actor.name}</span>
-                  {i === 0 && <Badge variant="secondary">Current</Badge>}
-                  {r.external &&
-                    (r.actor.kind === "mcp" ? (
-                      <Badge variant="attention">External</Badge>
-                    ) : (
-                      <Tip label="Written by a chat that had read outside content">
-                        <Icon name="globe" size={12} className="text-attention-text" />
-                      </Tip>
-                    ))}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {ago(r.updatedAt)}
-                  {r.note ? ` · ${r.note}` : ""}
-                  {r.sessionTitle ? ` · in “${r.sessionTitle}”` : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        {detail.revisions.length > history.length && (
-          <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => setShowAll(true)}>
-            Show all {detail.revisions.length}
-          </Button>
-        )}
-      </DialogContent>
-    </Dialog>
+    <Modal
+      title="History"
+      description={`Created by ${page.createdBy.name}, ${formatWhen(page.createdAt)}`}
+      onClose={onClose}
+      bodyClassName="flex flex-col gap-3"
+    >
+      <ol className="m-0 flex list-none flex-col p-0 text-sm">
+        {history.map((r, i) => (
+          <li key={r.revision}>
+            <RowButton
+              className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-2xl px-2 py-1.5 hover:bg-muted"
+              onClick={() => onOpenRevision(r)}
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="truncate font-medium">{r.actor.name}</span>
+                {i === 0 && <Badge variant="secondary">Current</Badge>}
+                {r.external &&
+                  (r.actor.kind === "mcp" ? (
+                    <Badge variant="attention">External</Badge>
+                  ) : (
+                    <Tip label="Written by a chat that had read outside content">
+                      <Icon name="globe" size="xs" className="text-attention-text" />
+                    </Tip>
+                  ))}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {ago(r.updatedAt)}
+                {r.note ? ` · ${r.note}` : ""}
+                {r.sessionTitle ? ` · in “${r.sessionTitle}”` : ""}
+              </span>
+            </RowButton>
+          </li>
+        ))}
+      </ol>
+      {detail.revisions.length > history.length && (
+        <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => setShowAll(true)}>
+          Show all {detail.revisions.length}
+        </Button>
+      )}
+    </Modal>
   );
 }
 
@@ -740,19 +734,19 @@ function Editor({
           </span>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Latest saved version</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {serializeKnowledgeSource(newer.page, newer.body)}
             </pre>
           </details>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Base version</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {serializeKnowledgeSource(page.page, page.body)}
             </pre>
           </details>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Your draft</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {draft.sourceMarkdown ??
                 serializeKnowledgeSource({ ...draft, metadata: { tags: draft.tags } }, draft.body)}
             </pre>
@@ -941,33 +935,34 @@ function MoveDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>Move “{detail.page.title}”</DialogTitle>
-        </DialogHeader>
-        <Field className="gap-2">
-          <Label htmlFor={selectId}>Put it inside</Label>
-          <NativeSelect id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
-            <option value="">Top level</option>
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        {error && <DialogError>{error}</DialogError>}
-        <DialogFooter>
+    <CompactModal
+      title={`Move “${detail.page.title}”`}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button type="button" disabled={busy || target === (detail.page.parentId ?? "")} onClick={() => void move()}>
             {busy ? "Moving…" : "Move"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <Field className="gap-2">
+        <Label htmlFor={selectId}>Put it inside</Label>
+        <NativeSelect id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
+          <option value="">Top level</option>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      {error && <DialogError>{error}</DialogError>}
+    </CompactModal>
   );
 }
 
@@ -1047,59 +1042,60 @@ function AskDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>Ask about “{page.title}”</DialogTitle>
-        </DialogHeader>
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (question.trim() && !busy) void ask();
-          }}
-        >
-          {agents.length > 1 && (
-            <Field className="gap-2">
-              <Label htmlFor={agentSelect}>Agent</Label>
-              <NativeSelect id={agentSelect} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          )}
+    <Modal
+      title={`Ask about “${page.title}”`}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !question.trim()} onClick={() => void ask()}>
+            {busy ? "Starting…" : "Ask"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (question.trim() && !busy) void ask();
+        }}
+      >
+        {agents.length > 1 && (
           <Field className="gap-2">
-            <Label htmlFor={questionId}>Question</Label>
-            <Textarea
-              id={questionId}
-              value={question}
-              autoFocus
-              disabled={busy}
-              placeholder="What would you like to know or change?"
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void ask();
-              }}
-            />
+            <Label htmlFor={agentSelect}>Agent</Label>
+            <NativeSelect id={agentSelect} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
-          <p className="m-0 text-xs text-muted-foreground">
-            Starts a new chat; the agent reads the page's latest version.
-          </p>
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !question.trim()}>
-              {busy ? "Starting…" : "Ask"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        )}
+        <Field className="gap-2">
+          <Label htmlFor={questionId}>Question</Label>
+          <Textarea
+            id={questionId}
+            value={question}
+            autoFocus
+            disabled={busy}
+            placeholder="What would you like to know or change?"
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void ask();
+            }}
+          />
+        </Field>
+        <p className="m-0 text-xs text-muted-foreground">
+          Starts a new chat; the agent reads the page's latest version.
+        </p>
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </Modal>
   );
 }
 
@@ -1147,52 +1143,27 @@ function RevisionDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{revision.title}</DialogTitle>
-          <p className="m-0 text-xs text-muted-foreground">
-            {revision.actor.name} · {formatWhen(revision.updatedAt)}
-            {revision.note ? ` · ${revision.note}` : ""}
-            {revision.sessionId && (
-              <>
-                {" · "}
-                <a href={sessionHref(revision.sessionId)}>
-                  {revision.sessionTitle ? `“${revision.sessionTitle}”` : "Open chat"}
-                </a>
-              </>
-            )}
-          </p>
-        </DialogHeader>
-        {revision.external && (
-          <DialogWarning>
-            {revision.actor.kind === "mcp"
-              ? "This version was written through an external MCP token."
-              : "This version was written by a chat that had read outside content."}
-          </DialogWarning>
-        )}
-        <div className="flex flex-col gap-1">
-          <strong>{revision.title}</strong>
-          {revision.description && <p>{revision.description}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            {revision.metadata.tags.map((tag) => (
-              <Badge variant="secondary" key={tag}>
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        </div>
-        <div className="min-h-0 overflow-auto rounded-2xl border px-4 py-3">
-          {body === null ? (
-            <p className="m-0 text-sm text-muted-foreground">Loading…</p>
-          ) : body.trim() ? (
-            <Markdown text={body} refs={{ ...refs, onTask: undefined }} headingShift={1} />
-          ) : (
-            <p className="m-0 text-sm text-muted-foreground">Empty.</p>
+    <Modal
+      title={revision.title}
+      description={
+        <span>
+          {revision.actor.name} · {formatWhen(revision.updatedAt)}
+          {revision.note ? ` · ${revision.note}` : ""}
+          {revision.sessionId && (
+            <>
+              {" · "}
+              <a href={sessionHref(revision.sessionId)}>
+                {revision.sessionTitle ? `“${revision.sessionTitle}”` : "Open chat"}
+              </a>
+            </>
           )}
-        </div>
-        {error && <DialogError>{error}</DialogError>}
-        <DialogFooter>
+        </span>
+      }
+      busy={busy}
+      onClose={onClose}
+      bodyClassName="flex flex-col gap-4"
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Close
           </Button>
@@ -1201,8 +1172,37 @@ function RevisionDialog({
               {busy ? "Restoring…" : "Restore this version"}
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {revision.external && (
+        <DialogWarning>
+          {revision.actor.kind === "mcp"
+            ? "This version was written through an external MCP token."
+            : "This version was written by a chat that had read outside content."}
+        </DialogWarning>
+      )}
+      <div className="flex flex-col gap-1">
+        <strong>{revision.title}</strong>
+        {revision.description && <p>{revision.description}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          {revision.metadata.tags.map((tag) => (
+            <Badge variant="secondary" key={tag}>
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border px-4 py-3">
+        {body === null ? (
+          <p className="m-0 text-sm text-muted-foreground">Loading…</p>
+        ) : body.trim() ? (
+          <Markdown text={body} refs={{ ...refs, onTask: undefined }} headingShift={1} />
+        ) : (
+          <p className="m-0 text-sm text-muted-foreground">Empty.</p>
+        )}
+      </div>
+      {error && <DialogError>{error}</DialogError>}
+    </Modal>
   );
 }

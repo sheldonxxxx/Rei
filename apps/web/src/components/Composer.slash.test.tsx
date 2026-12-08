@@ -1,6 +1,6 @@
 import type { SessionSkillOption } from "@rei/protocol";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import type { ComposerDraft } from "../lib/composerDraft.ts";
 import { Composer } from "./Composer.tsx";
@@ -330,7 +330,7 @@ describe("selected skills", () => {
     setup({ api });
     const chips = await screen.findByRole("list", { name: "Skills for this message" });
     await waitFor(() => expect(chips.textContent).toMatch(/retired\s*unavailable/));
-    expect(chips.querySelector('[title="review · version 4"]')).toBeTruthy();
+    expect(chips.textContent).toContain("review · version 4");
     expect(sendButton().disabled).toBe(true);
     expect(screen.getByText("Selected skill unavailable. Remove it to send.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove skill retired" }));

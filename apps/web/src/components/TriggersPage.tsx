@@ -3,10 +3,8 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Empty, EmptyDescription } from "@/components/primitives/empty.tsx";
-import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/primitives/popover.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeSetupError } from "../api/client.ts";
@@ -30,8 +28,12 @@ import {
   type TriggerStatusFilter,
 } from "../lib/triggers.ts";
 import { useNow } from "../lib/useNow.ts";
+import { FilterButton, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
+import { RowButton } from "./RowButton.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { TriggerDetail } from "./TriggerDetail.tsx";
 import { TriggerForm } from "./TriggerForm.tsx";
 
@@ -243,17 +245,7 @@ function TriggerList({
 
   const triggersBody = (
     <>
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       {!triggers && !error && <span className="spinner" role="status" aria-label="Loading" />}
       {triggers && triggers.length === 0 && (
         <Empty className="page-empty border px-5 py-8">
@@ -264,147 +256,100 @@ function TriggerList({
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative min-w-40 flex-1">
-                <Icon
-                  name="search"
-                  size={15}
-                  className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Search triggers"
-                  placeholder="Search triggers…"
-                  value={filters.query}
-                  onChange={(e) => setFilter({ query: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape" && filters.query !== "") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setFilter({ query: "" });
-                    }
-                  }}
-                  className="h-8 pr-8 pl-8 text-sm [&::-webkit-search-cancel-button]:hidden"
-                />
-                {filters.query !== "" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label="Clear search"
-                    className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground"
-                    onClick={() => setFilter({ query: "" })}
+              <SearchField
+                value={filters.query}
+                onChange={(query) => setFilter({ query })}
+                label="Search triggers"
+                placeholder="Search triggers…"
+                wrapperClassName="min-w-40 flex-1"
+              />
+
+              <FilterButton active={popoverFilterCount > 0}>
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${ids}-filter-start`} className="text-xs font-medium text-muted-foreground">
+                    Starts
+                  </Label>
+                  <NativeSelect
+                    id={`${ids}-filter-start`}
+                    size="sm"
+                    className="w-full"
+                    aria-label="Filter by start type"
+                    value={filters.start}
+                    onChange={(e) => setFilter({ start: e.target.value as TriggerStartFilter })}
                   >
-                    <Icon name="close" size={14} />
+                    <option value="">All</option>
+                    <option value="schedule">On a schedule</option>
+                    <option value="event">When an event arrives</option>
+                  </NativeSelect>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor={`${ids}-filter-action`} className="text-xs font-medium text-muted-foreground">
+                    Action
+                  </Label>
+                  <NativeSelect
+                    id={`${ids}-filter-action`}
+                    size="sm"
+                    className="w-full"
+                    aria-label="Filter by action"
+                    value={filters.action}
+                    onChange={(e) => setFilter({ action: e.target.value as TriggerActionFilter })}
+                  >
+                    <option value="">All actions</option>
+                    <option value="prompt">Prompt</option>
+                    <option value="skill">Skill</option>
+                    <option value="notify">Message</option>
+                  </NativeSelect>
+                </div>
+                {agents.length > 1 && (
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={`${ids}-filter-agent`} className="text-xs font-medium text-muted-foreground">
+                      Agent
+                    </Label>
+                    <NativeSelect
+                      id={`${ids}-filter-agent`}
+                      size="sm"
+                      className="w-full"
+                      aria-label="Filter by agent"
+                      value={filters.agentId}
+                      onChange={(e) => setFilter({ agentId: e.target.value })}
+                    >
+                      <option value="">All agents</option>
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                )}
+                {sourceOptions.length > 0 && (
+                  <div className="grid gap-1.5">
+                    <Label htmlFor={`${ids}-filter-source`} className="text-xs font-medium text-muted-foreground">
+                      Event source
+                    </Label>
+                    <NativeSelect
+                      id={`${ids}-filter-source`}
+                      size="sm"
+                      className="w-full"
+                      aria-label="Filter by event source"
+                      value={filters.source}
+                      onChange={(e) => setFilter({ source: e.target.value })}
+                    >
+                      <option value="">All sources</option>
+                      {sourceOptions.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </div>
+                )}
+                {hasAnyFilter && (
+                  <Button type="button" variant="outline" size="sm" onClick={resetAllFilters}>
+                    Reset filters
                   </Button>
                 )}
-              </div>
-
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant={popoverFilterCount > 0 ? "secondary" : "outline"}
-                    size="icon-sm"
-                    aria-label="Filters"
-                    title="Filters"
-                    className="relative"
-                  >
-                    <Icon name="filter" size={16} />
-                    {popoverFilterCount > 0 && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary"
-                      />
-                    )}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-64 gap-3">
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`${ids}-filter-start`} className="text-xs font-medium text-muted-foreground">
-                      Starts
-                    </Label>
-                    <NativeSelect
-                      id={`${ids}-filter-start`}
-                      size="sm"
-                      className="w-full"
-                      aria-label="Filter by start type"
-                      value={filters.start}
-                      onChange={(e) => setFilter({ start: e.target.value as TriggerStartFilter })}
-                    >
-                      <option value="">All</option>
-                      <option value="schedule">On a schedule</option>
-                      <option value="event">When an event arrives</option>
-                    </NativeSelect>
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label htmlFor={`${ids}-filter-action`} className="text-xs font-medium text-muted-foreground">
-                      Action
-                    </Label>
-                    <NativeSelect
-                      id={`${ids}-filter-action`}
-                      size="sm"
-                      className="w-full"
-                      aria-label="Filter by action"
-                      value={filters.action}
-                      onChange={(e) => setFilter({ action: e.target.value as TriggerActionFilter })}
-                    >
-                      <option value="">All actions</option>
-                      <option value="prompt">Prompt</option>
-                      <option value="skill">Skill</option>
-                      <option value="notify">Message</option>
-                    </NativeSelect>
-                  </div>
-                  {agents.length > 1 && (
-                    <div className="grid gap-1.5">
-                      <Label htmlFor={`${ids}-filter-agent`} className="text-xs font-medium text-muted-foreground">
-                        Agent
-                      </Label>
-                      <NativeSelect
-                        id={`${ids}-filter-agent`}
-                        size="sm"
-                        className="w-full"
-                        aria-label="Filter by agent"
-                        value={filters.agentId}
-                        onChange={(e) => setFilter({ agentId: e.target.value })}
-                      >
-                        <option value="">All agents</option>
-                        {agents.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                  )}
-                  {sourceOptions.length > 0 && (
-                    <div className="grid gap-1.5">
-                      <Label htmlFor={`${ids}-filter-source`} className="text-xs font-medium text-muted-foreground">
-                        Event source
-                      </Label>
-                      <NativeSelect
-                        id={`${ids}-filter-source`}
-                        size="sm"
-                        className="w-full"
-                        aria-label="Filter by event source"
-                        value={filters.source}
-                        onChange={(e) => setFilter({ source: e.target.value })}
-                      >
-                        <option value="">All sources</option>
-                        {sourceOptions.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.label}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </div>
-                  )}
-                  {hasAnyFilter && (
-                    <Button type="button" variant="outline" size="sm" onClick={resetAllFilters}>
-                      Reset filters
-                    </Button>
-                  )}
-                </PopoverContent>
-              </Popover>
+              </FilterButton>
 
               <NativeSelect
                 size="sm"
@@ -465,29 +410,11 @@ function TriggerList({
               </fieldset>
             )}
 
-            {activeChips.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {activeChips.map((chip) => (
-                  <Button
-                    key={chip.key}
-                    type="button"
-                    variant="secondary"
-                    size="xs"
-                    className="gap-1 rounded-full"
-                    aria-label={`Remove ${chip.label} filter`}
-                    onClick={chip.clear}
-                  >
-                    {chip.label}
-                    <Icon name="close" size={12} />
-                  </Button>
-                ))}
-                {(activeChips.length > 1 || filters.query.trim() !== "") && (
-                  <Button type="button" variant="ghost" size="xs" onClick={resetFilters}>
-                    Clear all
-                  </Button>
-                )}
-              </div>
-            )}
+            <FilterChips
+              chips={activeChips.map((c) => ({ key: c.key, label: c.label, onRemove: c.clear }))}
+              onClearAll={resetFilters}
+              showClearAll={activeChips.length > 1 || filters.query.trim() !== ""}
+            />
           </div>
 
           {hasAnyFilter && visible.length > 0 && (
@@ -512,17 +439,16 @@ function TriggerList({
                 return (
                   <section key={group.id} className="flex min-w-0 flex-col gap-2" aria-labelledby={headingId}>
                     {collapsibleDone ? (
-                      <button
+                      <RowButton
                         id={headingId}
-                        type="button"
                         aria-expanded={doneExpanded}
                         onClick={onToggleDone}
-                        className="flex w-fit items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                        className="flex w-fit items-center gap-1.5 rounded-2xl py-0.5 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
                       >
-                        <Icon name={doneExpanded ? "chevron" : "forward"} size={14} />
+                        <Icon name={doneExpanded ? "chevron" : "forward"} size="sm" />
                         <span>{group.label}</span>
                         <span className="tabular-nums">{group.triggers.length}</span>
-                      </button>
+                      </RowButton>
                     ) : (
                       <h4
                         id={headingId}
@@ -569,7 +495,7 @@ function TriggerList({
       className="triggers-page"
       actions={
         <Button size="sm" type="button" disabled={agents.length === 0} onClick={() => setCreating(true)}>
-          <Icon name="plus" size={16} />
+          <Icon name="plus" data-icon="inline-start" />
           New trigger
         </Button>
       }
@@ -748,7 +674,7 @@ function TriggerRow({ trigger: t, agentName, now }: { trigger: Trigger; agentNam
     >
       <Icon
         name={t.start.kind === "event" ? "zap" : "clock"}
-        size={15}
+        size="sm"
         className={attention ? "shrink-0 text-attention-text" : "shrink-0 text-muted-foreground"}
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -790,7 +716,7 @@ function TriggerRow({ trigger: t, agentName, now }: { trigger: Trigger; agentNam
           {agentName && <span>{agentName}</span>}
         </span>
       </span>
-      <Icon name="forward" size={15} className="shrink-0 text-muted-foreground" />
+      <Icon name="forward" size="sm" className="shrink-0 text-muted-foreground" />
     </a>
   );
 }

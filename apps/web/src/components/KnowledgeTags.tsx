@@ -44,7 +44,7 @@ export function KnowledgeTags({
               type="button"
               aria-label={`Remove tag ${tag}`}
               disabled={disabled}
-              className="ml-1 rounded px-1 focus-visible:outline-2"
+              className="ml-1 rounded-full px-1 focus-visible:outline-2"
               onClick={() => onChange(tags.filter((t) => t !== tag))}
             >
               ×

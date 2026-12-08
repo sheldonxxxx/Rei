@@ -168,20 +168,47 @@ const ICONS = {
 
 export type IconName = keyof typeof ICONS;
 
-export function Icon({ name, size = 20, className }: { name: IconName; size?: number; className?: string }) {
+export type IconSize = "xs" | "sm" | "md" | "lg";
+
+const ICON_SIZES: Record<IconSize, number> = {
+  xs: 12,
+  sm: 14,
+  md: 16,
+  lg: 20,
+};
+
+export function Icon({
+  name,
+  size = "md",
+  className,
+  "data-icon": dataIcon,
+}: {
+  name: IconName;
+  size?: IconSize;
+  className?: string;
+  "data-icon"?: "inline-start" | "inline-end";
+}) {
   const Glyph = ICONS[name];
+  const px = ICON_SIZES[size];
   // Stop is a solid square, drawn smaller than a full-size glyph so it sits level with the send arrow.
   if (name === "stop")
     return (
       <Glyph
-        size={Math.round(size * 0.65)}
+        size={Math.round(px * 0.65)}
         strokeWidth={2}
         fill="currentColor"
         aria-hidden="true"
+        data-icon={dataIcon}
         className={className ? `icon ${className}` : "icon"}
       />
     );
   return (
-    <Glyph size={size} strokeWidth={1.9} aria-hidden="true" className={className ? `icon ${className}` : "icon"} />
+    <Glyph
+      size={px}
+      strokeWidth={1.9}
+      aria-hidden="true"
+      data-icon={dataIcon}
+      className={className ? `icon ${className}` : "icon"}
+    />
   );
 }

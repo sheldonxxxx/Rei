@@ -6,13 +6,14 @@ import type { Api } from "../../api/client.ts";
 import { describeError } from "../../api/client.ts";
 import { formatWhen } from "../../lib/time.ts";
 import { Icon } from "../Icon.tsx";
+import { RowButton } from "../RowButton.tsx";
 import { SurfaceView } from "../surface/SurfaceView.tsx";
 import { FACTS, NOTE, NOTE_ERROR, QUIET, SECTION } from "./factStyles.ts";
 
 const ITEM =
-  "ctx-item mt-1.5 rounded-lg border bg-card text-sm [&>p]:m-2.5 [&>pre]:m-0 [&>pre]:max-h-80 [&>pre]:overflow-auto [&>pre]:p-2.5 [&>pre]:text-xs [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
+  "ctx-item mt-1.5 rounded-2xl border bg-card text-sm [&>p]:m-2.5 [&>pre]:m-0 [&>pre]:max-h-80 [&>pre]:overflow-auto [&>pre]:p-2.5 [&>pre]:text-xs [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
 const ROW =
-  "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-muted data-[active=true]:bg-muted";
+  "flex w-full items-baseline gap-2 rounded-2xl px-2.5 py-1.5 text-left text-sm hover:bg-muted data-[active=true]:bg-muted";
 
 const DECISION: Record<string, string> = {
   accepted: "Accepted",
@@ -72,13 +73,13 @@ export function SurfaceInspect({
         <ul className="m-0 list-none p-0">
           {surfaces.map((s) => (
             <li key={s.surfaceId}>
-              <button type="button" className={ROW} onClick={() => onSelect(s.surfaceId)}>
-                <Icon name="grid" size={14} />
+              <RowButton className={ROW} onClick={() => onSelect(s.surfaceId)}>
+                <Icon name="grid" size="sm" />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                 <span className="text-xs text-muted-foreground">
                   {s.state} · rev {s.revision}
                 </span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ul>
@@ -129,7 +130,7 @@ function SurfaceDetail({
   if (error)
     return (
       <p className={NOTE_ERROR} role="alert">
-        <Icon name="alert" size={16} />
+        <Icon name="alert" />
         <span>{error}</span>
       </p>
     );
@@ -193,8 +194,7 @@ function SurfaceDetail({
         <ol className="m-0 flex max-h-56 list-none flex-col overflow-y-auto p-0">
           {[...revisions].reverse().map((r) => (
             <li key={r.revision}>
-              <button
-                type="button"
+              <RowButton
                 className={ROW}
                 data-active={r.revision === shown.revision}
                 aria-current={r.revision === shown.revision ? "true" : undefined}
@@ -203,7 +203,7 @@ function SurfaceDetail({
                 <span className="w-8 shrink-0 tabular-nums text-muted-foreground">{r.revision}</span>
                 <span className="min-w-0 flex-1 truncate">{r.summary}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{authorLabel(r)}</span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ol>

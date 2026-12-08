@@ -1,6 +1,6 @@
 import { AGENT_BOT_AVATARS } from "@rei/protocol";
-import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { render, screen } from "@/test/render.tsx";
 import { Avatar } from "./Avatar.tsx";
 
 const PNG = "data:image/png;base64,iVBORw0KGgo=";

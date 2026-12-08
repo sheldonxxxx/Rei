@@ -1,7 +1,7 @@
 import type { SearchSetupSettings } from "@rei/protocol";
 import { SEARCH_PROVIDER_IDS } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { SearchProviderSettings } from "./SearchProviderSettings.tsx";
 
 function setup(patch: Partial<SearchSetupSettings> = {}) {

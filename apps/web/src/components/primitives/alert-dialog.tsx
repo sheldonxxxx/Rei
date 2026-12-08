@@ -23,10 +23,7 @@ function AlertDialogOverlay({ className, ...props }: React.ComponentProps<typeof
   return (
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
-      className={cn(
-        "fixed inset-0 z-40 bg-black/30 duration-(--motion-base) supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className,
-      )}
+      className={cn("fixed inset-0 z-40 bg-black/30 supports-backdrop-filter:backdrop-blur-sm", className)}
       {...props}
     />
   );
@@ -59,7 +56,7 @@ function AlertDialogContent({
         aria-modal="true"
         data-size={size}
         className={cn(
-          "group/alert-dialog-content fixed top-1/2 left-1/2 z-[41] grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 overflow-y-auto rounded-4xl bg-popover p-6 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/5 duration-(--motion-slow) ease-(--motion-ease-in) data-closed:duration-(--motion-exit) data-closed:ease-(--motion-ease-exit) outline-none data-[size=default]:md:max-w-md data-[size=sm]:md:max-w-xs dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "group/alert-dialog-content fixed top-1/2 left-1/2 z-[41] grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 overflow-y-auto rounded-4xl bg-popover p-6 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/5 outline-none data-[size=default]:md:max-w-md data-[size=sm]:md:max-w-xs dark:ring-foreground/10",
           DIALOG_SHEET,
           className,
         )}

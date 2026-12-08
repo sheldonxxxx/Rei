@@ -1,6 +1,6 @@
 import type { LibraryDetail, LibraryFile } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
 import { libraryAttachment } from "../lib/library.ts";
 import { agent } from "../test/fixtures.ts";
@@ -58,7 +58,7 @@ describe("Library UI", () => {
     render(<LibraryPage api={client} />);
     await screen.findByRole("button", { name: "Preview report.md" });
     fireEvent.click(screen.getByRole("radio", { name: "Favorites" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search library" }), { target: { value: "missing" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search library" }), { target: { value: "missing" } });
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by type" }), { target: { value: "pdf" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by origin" }), { target: { value: "upload" } });

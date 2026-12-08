@@ -1,6 +1,6 @@
 import { filePreview } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { decodePreview, previewRows } from "../lib/filePreview.ts";
 import { FilePreview } from "./FilePreview.tsx";
 import { MessageAttachments } from "./MessageItem.tsx";

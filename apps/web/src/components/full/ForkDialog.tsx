@@ -1,16 +1,9 @@
 import { useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import type { Api } from "../../api/client.ts";
 import { describeError } from "../../api/client.ts";
 import { DialogError } from "../dialogParts.tsx";
+import { Modal } from "../Modal.tsx";
 
 export type ForkAt = { messageId: string };
 
@@ -41,22 +34,23 @@ export function ForkDialog({ api, sessionId, at, onCancel, onForked }: Props) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onCancel()}>
-      <DialogContent size="lg" showCloseButton={false} onEscapeKeyDown={(e) => busy && e.preventDefault()}>
-        <DialogHeader>
-          <DialogTitle>Fork from here</DialogTitle>
-          <DialogDescription>The original stays as it is.</DialogDescription>
-        </DialogHeader>
-        {forkError && <DialogError>{forkError}</DialogError>}
-        <DialogFooter>
+    <Modal
+      title="Fork from here"
+      description="The original stays as it is."
+      busy={busy}
+      onClose={onCancel}
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
             Cancel
           </Button>
           <Button type="button" disabled={busy} aria-busy={busy} onClick={() => void fork()}>
             {busy ? "Forking…" : "Fork into a new chat"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {forkError && <DialogError>{forkError}</DialogError>}
+    </Modal>
   );
 }

@@ -14,6 +14,7 @@ import type { LiveStatus } from "../stream/browserLive.ts";
 import { useBrowserLive } from "../stream/browserLive.ts";
 import { PageDialog, SelectPicker } from "./BrowserDialogs.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { FULL_SHEET, PANEL_HEAD, PANEL_TITLE, SIDE_PANEL } from "./panelStyles.ts";
 import { Tip } from "./Tip.tsx";
 
@@ -317,7 +318,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
   const focus = layout === "focus";
   const side = layout === "side";
   const banner = cn(
-    "takeover-banner mx-2.5 mb-2 flex flex-col gap-2 rounded-xl border border-attention-border bg-attention-soft p-3 text-sm text-foreground",
+    "takeover-banner mx-2.5 mb-2 flex flex-col gap-2 rounded-2xl border border-attention-border bg-attention-soft p-3 text-sm text-foreground",
     focus && "m-0 flex-[1_1_30rem] flex-row flex-wrap items-center gap-x-3.5",
   );
   const line = cn(
@@ -403,7 +404,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 className="show-chat shrink-0"
                 onClick={onToggleExpand}
               >
-                <Icon name="collapse" size={16} />
+                <Icon name="collapse" />
                 Show chat
               </Button>
             </Tip>
@@ -432,7 +433,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
           {pending && (
             <div className={cn(banner, "pending")} role="group" aria-label="The assistant needs you">
               <p className={line}>
-                <Icon name="pointer" size={16} />
+                <Icon name="pointer" />
                 <span>
                   <strong className="font-semibold">The assistant needs you in the browser</strong>
                   {takeover?.reason ? `: ${takeover.reason}` : ""}
@@ -449,12 +450,9 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
             </div>
           )}
           {error && (
-            <p
-              role="alert"
-              className={cn("form-error banner mx-2.5 mt-0 mb-2 w-auto max-w-none", focus && "m-0 basis-full")}
-            >
+            <InlineAlert className={cn("mx-2.5 mt-0 mb-2 w-auto max-w-none", focus && "m-0 basis-full")}>
               {error}
-            </p>
+            </InlineAlert>
           )}
 
           <form
@@ -471,7 +469,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "back" })}
               >
-                <Icon name="back" size={18} />
+                <Icon name="back" />
               </Button>
             </Tip>
             <Tip label="Forward">
@@ -484,7 +482,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "forward" })}
               >
-                <Icon name="forward" size={18} />
+                <Icon name="forward" />
               </Button>
             </Tip>
             <Tip label="Reload">
@@ -497,7 +495,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "reload" })}
               >
-                <Icon name="reload" size={18} />
+                <Icon name="reload" />
               </Button>
             </Tip>
             <Input
@@ -540,7 +538,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
           <div
             ref={surface}
             className={cn(
-              "live-surface relative w-full overflow-hidden rounded-lg border bg-muted [&[data-status=closed]_.live-canvas]:opacity-45 [&[data-status=reconnecting]_.live-canvas]:opacity-45",
+              "live-surface relative w-full overflow-hidden rounded-2xl border bg-muted [&[data-status=closed]_.live-canvas]:opacity-45 [&[data-status=reconnecting]_.live-canvas]:opacity-45",
               !side && "w-[min(100cqw,calc(100cqh*var(--ar,1.4)))] rounded-[10px] border-0 ring-1 ring-input",
               canControl && "controlling cursor-default touch-none select-none",
               canControl &&
@@ -613,7 +611,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 aria-pressed={keyboardOn}
                 onClick={toggleKeyboard}
               >
-                <Icon name="keyboard" size={16} />
+                <Icon name="keyboard" />
                 Keyboard
               </Button>
             ) : active ? (

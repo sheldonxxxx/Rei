@@ -1,6 +1,6 @@
 import type { SkillPreview } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import { ConnectorNamesContext } from "../lib/connectors.tsx";
 import { approval, message, SKILL_MD, triggerPreview } from "../test/fixtures.ts";

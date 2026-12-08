@@ -3,14 +3,6 @@ import { BACKUP_RETENTION_MAX } from "@rei/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import { Field, FieldContent, FieldDescription } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
@@ -21,6 +13,7 @@ import { describeError } from "../api/client.ts";
 import { formatWhen } from "../lib/time.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { CompactModal } from "./Modal.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
 
@@ -364,26 +357,14 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
         </Tabs>
       )}
 
-      <Dialog open={password !== null} onOpenChange={(open) => !open && setPassword(null)}>
-        <DialogContent size="default" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Save this password</DialogTitle>
-            <DialogDescription>
-              It encrypts every backup. Rei shows it only now and cannot recover it: without it the backups cannot be
-              opened. Keep it in your password manager.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex min-w-0 items-center gap-2 rounded-xl bg-muted px-3 py-2">
-            <code className="min-w-0 flex-1 text-sm break-all select-all" data-testid="backup-password">
-              {password}
-            </code>
-            <CopyButton text={password ?? ""} label="Copy password" />
-          </div>
-          <div className="flex items-center gap-2 text-sm">
-            <Checkbox id={savedId} checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} />
-            <label htmlFor={savedId}>I saved this password</label>
-          </div>
-          <DialogFooter>
+      <CompactModal
+        open={password !== null}
+        showClose={false}
+        title="Save this password"
+        description="It encrypts every backup. Rei shows it only now and cannot recover it: without it the backups cannot be opened. Keep it in your password manager."
+        onClose={() => setPassword(null)}
+        footer={
+          <>
             <Button type="button" variant="outline" onClick={() => setPassword(null)}>
               Cancel
             </Button>
@@ -399,26 +380,29 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
             >
               Create repository
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <div className="flex min-w-0 items-center gap-2 rounded-2xl bg-muted px-3 py-2">
+          <code className="min-w-0 flex-1 text-sm break-all select-all" data-testid="backup-password">
+            {password}
+          </code>
+          <CopyButton text={password ?? ""} label="Copy password" />
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <Checkbox id={savedId} checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} />
+          <label htmlFor={savedId}>I saved this password</label>
+        </div>
+      </CompactModal>
 
-      <Dialog open={connecting} onOpenChange={(open) => !open && setConnecting(false)}>
-        <DialogContent size="default" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Connect an existing repository</DialogTitle>
-            <DialogDescription>
-              The folder already holds a repository from an earlier Rei. Enter the password it was made with.
-            </DialogDescription>
-          </DialogHeader>
-          <Input
-            type="password"
-            autoComplete="off"
-            aria-label="Repository password"
-            value={connectPassword}
-            onChange={(e) => setConnectPassword(e.target.value)}
-          />
-          <DialogFooter>
+      <CompactModal
+        open={connecting}
+        showClose={false}
+        title="Connect an existing repository"
+        description="The folder already holds a repository from an earlier Rei. Enter the password it was made with."
+        onClose={() => setConnecting(false)}
+        footer={
+          <>
             <Button type="button" variant="outline" onClick={() => setConnecting(false)}>
               Cancel
             </Button>
@@ -437,20 +421,27 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
             >
               Connect
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <Input
+          type="password"
+          autoComplete="off"
+          aria-label="Repository password"
+          value={connectPassword}
+          onChange={(e) => setConnectPassword(e.target.value)}
+        />
+      </CompactModal>
 
-      <Dialog open={forgetting} onOpenChange={(open) => !open && setForgetting(false)}>
-        <DialogContent size="default" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Forget this repository?</DialogTitle>
-            <DialogDescription>
-              Rei stops backing up and forgets the password. The backups stay in the folder, and you can connect to them
-              again with the password.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
+      <CompactModal
+        open={forgetting}
+        alert
+        showClose={false}
+        title="Forget this repository?"
+        description="Rei stops backing up and forgets the password. The backups stay in the folder, and you can connect to them again with the password."
+        onClose={() => setForgetting(false)}
+        footer={
+          <>
             <Button type="button" variant="outline" onClick={() => setForgetting(false)}>
               Keep it
             </Button>
@@ -467,9 +458,9 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
             >
               Forget
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      />
     </PageShell>
   );
 }

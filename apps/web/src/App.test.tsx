@@ -1,7 +1,7 @@
 import type { Agent, GlobalEvent, Session } from "@rei/protocol";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { Main } from "./App.tsx";
 import type { Api } from "./api/client.ts";
 import { currentRoute, navigate } from "./lib/route.ts";

@@ -27,9 +27,11 @@
     "check:architecture": "depcruise --config .dependency-cruiser.cjs apps/*/src packages/protocol/src packages/logging/src packages/network/src packages/forward-proxy/src",
     "check:dependencies": "knip --dependencies",
     "check:secrets": "secretlint \"**/*\"",
+    "check:ui": "node scripts/check-ui.mjs",
+    "check:ui:prune": "node scripts/check-ui.mjs --prune",
     "check:security": "npm audit --audit-level=low",
     "test:coverage": "vitest run --coverage",
-    "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets",
+    "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets && npm run check:ui",
     "verify": "npm run check:static && npm run test:coverage && npm run build",
     "prepare": "husky"
   },

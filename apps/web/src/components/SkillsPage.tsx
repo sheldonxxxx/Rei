@@ -15,6 +15,7 @@ import { importRequestFor } from "../lib/skills.ts";
 import { ago } from "../lib/time.ts";
 import { useNow } from "../lib/useNow.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SkillDetail } from "./SkillDetail.tsx";
 
@@ -174,7 +175,7 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
             <label className="file-btn cursor-pointer" aria-disabled={importing}>
-              <Icon name="upload" size={16} />
+              <Icon name="upload" data-icon="inline-start" />
               {importing ? "Importing…" : "Import a skill"}
               <input
                 ref={picker}
@@ -187,6 +188,7 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
             </label>
           </Button>
           <Button size="sm" type="button" onClick={() => setCreating(true)} disabled={creating}>
+            <Icon name="plus" data-icon="inline-start" />
             New skill
           </Button>
         </div>
@@ -197,25 +199,8 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
         named <code>plugin/skill</code>.
       </p>
       {creating && <NewSkill api={api} onCancel={() => setCreating(false)} />}
-      {importError && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {importError}
-        </p>
-      )}
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {importError && <InlineAlert>{importError}</InlineAlert>}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       {!skills && !error && <span className="spinner" role="status" aria-label="Loading" />}
       {skills && skills.length === 0 && (
         <Empty className="page-empty border px-5 py-8">
@@ -261,7 +246,7 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
                     className="cfg-item-action absolute top-1/2 right-3 inline-grid -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   >
-                    <Icon name="forward" size={16} />
+                    <Icon name="forward" />
                   </span>
                 </a>
               </Item>

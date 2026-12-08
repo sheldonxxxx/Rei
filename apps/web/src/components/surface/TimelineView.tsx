@@ -50,7 +50,7 @@ export function TimelineView({ props }: { props: TimelineProps }) {
             {g.items.map((it, i) => (
               <li key={i} className="ui-step" data-kind={it.kind ?? "other"}>
                 <span className="ui-step-icon" aria-hidden="true">
-                  <Icon name={KIND_ICON[it.kind ?? "other"]} size={16} />
+                  <Icon name={KIND_ICON[it.kind ?? "other"]} />
                 </span>
                 <div className="ui-step-main">
                   <p className="ui-step-title">
@@ -61,7 +61,7 @@ export function TimelineView({ props }: { props: TimelineProps }) {
                   {it.detail && <p className="ui-sub">{it.detail}</p>}
                   {it.location && (
                     <p className="ui-loc">
-                      <Icon name="mapPin" size={13} />
+                      <Icon name="mapPin" size="sm" />
                       <span>{it.location}</span>
                     </p>
                   )}

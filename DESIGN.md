@@ -23,7 +23,7 @@ Engawa is Rei's visual language. Give conversation and long-form reading a warm,
 
 Keep the main surfaces neutral and use taupe sparingly for actions and focus. Give selected rows the selected background and a visible outline. Mark completed work with a neutral checkmark. Use ochre for work that needs attention. Use the stronger supporting color on inset and selected surfaces, and use `attention-text` for readable ochre labels. Reserve low-contrast borders for separators and use `control-border` for fields, checkboxes, radio buttons and switches.
 
-Keep 16 px for conversation and reading, 12–14 px for metadata and 24–32 px for workspace titles. Use the system sans stack with CJK fallbacks. Apply tabular figures to counts, durations and numeric data. Use subtle separators for grouping and the stronger control border where an editable field needs a visible edge.
+Keep 16 px for conversation and reading, 12–14 px for metadata, compact bar-sized headings in `WorkspaceHeader`, and 24–32 px titles for document views (such as a Knowledge page). Use the system sans stack with CJK fallbacks. Apply tabular figures to counts, durations and numeric data. Use subtle separators for grouping and the stronger control border where an editable field needs a visible edge.
 
 ## Principles
 
@@ -33,19 +33,23 @@ Keep 16 px for conversation and reading, 12–14 px for metadata and 24–32 px 
 
 ## Buttons
 
-- **Prefer an icon to text.** A button is an icon button (`size="icon-sm"`, `variant="ghost"`) unless an icon cannot say it clearly. Use a text label only for a primary call to action, a dialog confirm (for example "Fork into a new chat"), or an action whose icon would be ambiguous.
-- **Every icon button has a name and a tooltip.** Give it an `aria-label` and wrap it in `Tip`. The accessible name stays the full word ("Download", "Move to Trash") so screen readers and tests find it the same way as a text button.
-- **Icons come from `components/Icon.tsx`.** Add a new name to that map instead of importing an icon library in a component.
+- **Prefer an icon to text.** A button is an icon button (`IconButton`, always `ghost` + `icon-sm` with a 44 px phone tap target) unless an icon cannot say it clearly. Use a text label only for a primary call to action, a dialog confirm (for example "Fork into a new chat"), or an action whose icon would be ambiguous.
+- **Every icon button uses `IconButton` and a tooltip.** Pass a required `label` (`aria-label`) so `IconButton` wraps `<Button>` inside `<Tip>` without clobbering trigger `data-state`. A single `TooltipProvider` is mounted in `main.tsx`. Never use HTML `title=` on controls (`<iframe>` is the only exception); status info needs visible text or `InfoTip`.
+- **Consistent navigation & create actions.** Use `BackButton` everywhere, including Settings (`PageShell`). Put the primary create action last at the right of the header as a pill button (`+ New X`, hiding its text label on phones; use a `New` menu only where several kinds exist, as in Library).
+- **Icons come from `components/Icon.tsx`.** Add new glyphs there instead of importing an icon library directly. Use the fixed `size` scale (`"xs" | "sm" | "md" | "lg"` for `12 / 14 / 16 / 20` px, default `"md"`). Inside `components/primitives/`, omit `size` so primitive CSS sizes the icon.
 - **Toggles show their state.** A toggle icon button sets `aria-expanded` or `aria-pressed` and changes variant when on.
 - **One placement per action.** Do not repeat the same action on every card or row. Put per-item actions in the item's detail view or menu, and keep list items quiet. The Library file modal is the example: info, history, download and delete are icons in its header; the cards carry none of them.
 - **Destructive means recoverable first.** The default delete moves the item to Trash. Permanent deletion needs a confirmation that says what will be lost and that it cannot be undone.
 
 ## Controls and layout
 
-- **Reuse the primitives** in `apps/web/src/components/primitives/` (button, input, select, dialog, sheet, switch, tabs and the rest). Use `NativeSelect` for dropdowns. Do not hand-style a raw `<select>`, `<input>` or `<button>`.
-- **Keep related controls on one row.** A search box, its filters and the page's main action share one aligned row at one height (`h-8` in page headers). Do not stack a small control above an input. Filters sit beside the search they filter, with active filters shown as removable chips next to them.
-- **Wrap, don't overflow.** Rows of controls wrap on narrow screens. Nothing scrolls the page sideways, and tap targets stay usable on a phone.
-- **Corners.** Cards and panels are rounded (`rounded-2xl`); pills, inputs and selects are fully rounded (`rounded-3xl`). Do not mix square corners in.
+- **Reuse the primitives and shared wrappers.** Build forms and controls from `apps/web/src/components/primitives/` (use `NativeSelect`, `Input`, `Textarea`, `Button`), `RowButton` for selectable list rows, `InlineEditTitle` for editable bar titles, and `InlineAlert` (`tone="error" | "attention"`, optional `"Try again"` action) for inline feedback. Never hand-style raw `<select>`, `<textarea>`, or text `<input>`.
+- **Workspace headers use `WorkspaceHeader`.** One compact `min-h-14 border-b` bar holding `back` (`BackButton`), bar `title`, `meta`, `toolbar` (`SearchField` at `h-8` + `FilterButton` with removable `FilterChips`), and `actions` (`+ New X` last). Rows wrap on narrow screens without horizontal overflow.
+- **Modals use `Modal` or `CompactModal`.**
+  - `Modal` is a fixed `min(60rem,92vw) × min(46rem,88dvh)` window from `768px` up and a full-height sheet on phones, with optional `nav` rail, `variant="viewer"` full-bleed mode, top-right Close (`Close · Esc`), divider footer, and `busy` blocking dismissal.
+  - `CompactModal` (`md:max-w-md` wide, bottom sheet on phones) handles `ConfirmDialog` confirmations and one-field prompts.
+  - Never mount `DialogContent` / `AlertDialogContent` directly outside `Modal.tsx` and `primitives/`, and never pass `max-w-*` width classes onto modals.
+- **Corners.** Cards, panels, rows, inputs, and alerts use `rounded-2xl`; pills, chips, avatars, and icon buttons use `rounded-3xl` or `rounded-full`. Do not introduce other corner radius tokens outside intentional inline text highlights.
 - **Spacing is consistent inside a group.** Items in a stack or toolbar use the same gap (`gap-2` for blocks of content, `gap-1.5` for tight control rows). A heading sits close to what it labels and further from the section above.
 
 ## Conversation
@@ -83,6 +87,7 @@ Follow [docs/motion.md](docs/motion.md). In short: motion says what happened, ne
 ## Copy
 
 - Plain words. Say what will happen ("The original stays as it is."), not what the system does.
+- One phrase per action: use `"Try again"` for retries, `"Delete permanently"` for irreversible Trash purge, and `"Reset filters"` for clearing active filters.
 - Use the terms in the glossary and keep each one identical everywhere (for example Knowledge, Memory review). The navigation names are Library, Knowledge and Background Activity; the recoverable bin is Trash.
 - Empty states say what goes here and how it gets filled.
 
@@ -91,4 +96,5 @@ Follow [docs/motion.md](docs/motion.md). In short: motion says what happened, ne
 - Reuse an existing primitive or pattern before writing a new one.
 - Add or update a focused test that finds the control by its accessible name.
 - Look at it in a live browser, light and dark, wide and phone width, and record anything you could not check.
+- Run `npm run check:ui` (included in `npm run check:static` and `npm run verify`) to ensure no disallowed controls, colors, radii, or direct modals were introduced.
 - Run `npm run verify` (see [AGENTS.md](AGENTS.md)).

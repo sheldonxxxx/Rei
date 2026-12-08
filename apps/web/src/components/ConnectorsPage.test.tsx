@@ -1,7 +1,7 @@
 import type { Connector, ConnectorTool } from "@rei/protocol";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import { currentRoute, navigate } from "../lib/route.ts";
 import { ConnectorsPage, nameFromUrl } from "./ConnectorsPage.tsx";

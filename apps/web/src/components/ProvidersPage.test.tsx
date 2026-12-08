@@ -1,6 +1,6 @@
 import type { ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 
 const endpoint: ProviderConnection = {

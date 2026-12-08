@@ -1,5 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { navigate } from "../lib/route.ts";
 import { ComposerSettings } from "./ComposerSettings.tsx";

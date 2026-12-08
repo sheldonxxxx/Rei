@@ -3,6 +3,7 @@ import { Badge } from "@/components/primitives/badge.tsx";
 import { Card } from "@/components/primitives/card.tsx";
 import { Empty, EmptyDescription } from "@/components/primitives/empty.tsx";
 import { InfoTip } from "./InfoTip.tsx";
+import { RowButton } from "./RowButton.tsx";
 import {
   cacheHitLabel,
   duration,
@@ -362,13 +363,12 @@ function ByCallerTable({
               return (
                 <tr key={r.caller}>
                   <th scope="row">
-                    <button
-                      type="button"
+                    <RowButton
                       onClick={() => onSelectCaller(r.caller)}
-                      className="cursor-pointer rounded-sm text-left font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="rounded-2xl font-medium text-foreground underline-offset-4 hover:bg-transparent hover:underline"
                     >
                       {label}
-                    </button>
+                    </RowButton>
                   </th>
                   <td>{formatTokenCount(r.inputTotal)}</td>
                   <td>{formatTokenCount(r.inputCached)}</td>

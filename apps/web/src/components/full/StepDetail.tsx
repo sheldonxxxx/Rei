@@ -31,7 +31,9 @@ import {
   systemSections,
 } from "../../lib/trace.ts";
 import { Icon } from "../Icon.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { CodeBlock } from "../Markdown.tsx";
+import { RowButton } from "../RowButton.tsx";
 import { Tip } from "../Tip.tsx";
 import { FACTS, NOTE, NOTE_ERROR, QUIET, SECTION } from "./factStyles.ts";
 import { Tabs } from "./Tabs.tsx";
@@ -55,7 +57,7 @@ interface Props {
 
 /** A collapsible block of recorded text: a summary row that opens to the text. */
 const ITEM =
-  "ctx-item mt-1.5 rounded-lg border bg-card text-sm [&>.long-text]:m-2.5 [&>p]:m-2.5 [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
+  "ctx-item mt-1.5 rounded-2xl border bg-card text-sm [&>.long-text]:m-2.5 [&>p]:m-2.5 [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
 /** The small label at the start of a summary row ("user", "tools"). */
 const ROLE = "ctx-role shrink-0 rounded-full bg-muted px-2 text-[0.6875rem] font-semibold tracking-wide uppercase";
 
@@ -83,17 +85,13 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
   return (
     <div className="step-detail flex min-w-0 flex-col gap-2.5">
       <p className="step-detail-title m-0 flex min-w-0 items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">
-        <Icon name={activityIcon(step, outcomes)} size={16} />
+        <Icon name={activityIcon(step, outcomes)} />
         <span>{activityLabel(step)}</span>
       </p>
-      {error && (
-        <p className="form-error m-0" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {detail?.llm?.error && (
         <p className={NOTE_ERROR} role="note">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{detail.llm.error.message}</span>
         </p>
       )}
@@ -386,7 +384,7 @@ function ToolDetail({
           {detail.truncated && <p className={NOTE}>Some long text was cut to 200,000 characters.</p>}
           {detail.tool.isError && (
             <p className={NOTE_ERROR} role="note">
-              <Icon name="alert" size={16} />
+              <Icon name="alert" />
               <span>The tool reported an error.</span>
             </p>
           )}
@@ -416,7 +414,7 @@ function ToolDetail({
                   rel="noopener noreferrer"
                 >
                   <img
-                    className="block max-w-full rounded-lg border"
+                    className="block max-w-full rounded-2xl border"
                     src={`/api/steps/${encodeURIComponent(step.id)}/images/${o.index}`}
                     alt={`Image ${o.index + 1} from ${step.toolName ?? "the tool"}`}
                     loading="lazy"
@@ -512,24 +510,20 @@ function ScriptCalls({
                   <span className="truncate font-mono text-xs text-muted-foreground">{c.args}</span>
                   {c.error && <span className="text-xs text-destructive [overflow-wrap:anywhere]">{c.error}</span>}
                 </span>
-                {nested && onOpenStep && <Icon name="forward" size={14} className="shrink-0 text-muted-foreground" />}
+                {nested && onOpenStep && <Icon name="forward" size="sm" className="shrink-0 text-muted-foreground" />}
               </>
             );
-            const row = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-sm";
+            const row = "flex min-w-0 items-center gap-2 rounded-2xl px-2 py-1 text-left text-sm";
             return (
               <li key={c.id}>
                 {nested && onOpenStep ? (
-                  <button
-                    type="button"
-                    className={cn(
-                      row,
-                      "w-full outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30",
-                    )}
+                  <RowButton
+                    className={cn(row, "w-full hover:bg-muted")}
                     aria-label={`Inspect call: ${c.name} — ${CALL_STATUS[c.status]}`}
                     onClick={() => onOpenStep(nested.id)}
                   >
                     {body}
-                  </button>
+                  </RowButton>
                 ) : (
                   <div className={row}>{body}</div>
                 )}
@@ -618,7 +612,7 @@ function WebFetch({ api, stepId, details: d }: { api: Api; stepId: string; detai
               aria-expanded={open}
               onClick={toggle}
             >
-              <Icon name="page" size={16} />
+              <Icon name="page" />
             </Button>
           </Tip>
         )}

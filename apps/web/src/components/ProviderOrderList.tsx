@@ -74,7 +74,7 @@ export function ProviderOrderList<Id extends string>({
                   move(id, index + (event.key === "ArrowUp" ? -1 : 1));
                 }}
               >
-                <Icon name="grip" size={14} />
+                <Icon name="grip" />
               </Button>
             </Tip>
             <div className="min-w-0 flex-1">
@@ -105,7 +105,7 @@ export function ProviderOrderList<Id extends string>({
                       disabled={busy || !rows[target]}
                       onClick={() => move(id, target)}
                     >
-                      <Icon name={direction} size={14} />
+                      <Icon name={direction} />
                     </Button>
                   </Tip>
                 );
@@ -122,7 +122,7 @@ export function ProviderOrderList<Id extends string>({
                     disabled={busy}
                     onClick={configuration.toggle}
                   >
-                    <Icon name="settings" size={14} />
+                    <Icon name="settings" />
                   </Button>
                 </Tip>
               )}

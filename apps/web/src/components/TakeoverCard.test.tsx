@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import { message, takeover } from "../test/fixtures.ts";
 import { MessageItem } from "./MessageItem.tsx";

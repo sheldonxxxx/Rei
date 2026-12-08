@@ -10,9 +10,12 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { navigate, sessionHref } from "../lib/route.ts";
 import { formatWhen } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { LineDiff } from "./MemoryCards.tsx";
-import { PageShell } from "./PageShell.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 function label(status: string) {
   if (status === "no_changes") return "No changes";
@@ -111,24 +114,21 @@ export function BackgroundActivity({
     }
   };
   return (
-    <div className="flex-1 overflow-y-auto p-5 md:p-8">
-      <div className="mx-auto max-w-4xl">
-        <PageShell
-          className="[&>.page-head>h3]:text-3xl max-md:[&>.page-head>h3]:text-2xl"
-          title={id ? "Background task" : "Background Activity"}
-          onBack={id ? () => navigate("/background") : onBack}
-          backLabel={id ? "Back to Background Activity" : "Back to chats"}
-          actions={
-            <Button variant="ghost" size="sm" onClick={() => setRefresh((r) => r + 1)}>
-              Refresh
-            </Button>
-          }
-        >
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <WorkspaceHeader
+        back={
+          id ? (
+            <BackButton label="Back to Background Activity" onClick={() => navigate("/background")} />
+          ) : onBack ? (
+            <BackButton label="Back to chats" onClick={onBack} className="md:hidden" />
+          ) : undefined
+        }
+        title={id ? "Background task" : "Background Activity"}
+        actions={<IconButton icon="reload" label="Refresh" onClick={() => setRefresh((r) => r + 1)} />}
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
+        <div className="mx-auto flex max-w-4xl flex-col gap-5">
+          {error && <InlineAlert>{error}</InlineAlert>}
           {id ? (
             detail && detail.job.id === id ? (
               <>
@@ -172,7 +172,7 @@ export function BackgroundActivity({
                 )}
                 {detail.job.status === "failed" && (
                   <Button className="w-fit" disabled={busy} onClick={() => void action(() => api.retryBackground(id))}>
-                    {isReview ? "Retry review" : "Retry"}
+                    {isReview ? "Retry review" : "Try again"}
                   </Button>
                 )}
                 {isReview && (
@@ -288,7 +288,7 @@ export function BackgroundActivity({
                   {list.jobs.map((job) => (
                     <li key={job.id} className="flex items-center gap-2 border-b">
                       <a
-                        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-4 no-underline hover:bg-muted"
+                        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 rounded-2xl px-3 py-4 no-underline hover:bg-muted"
                         href={`/background/${encodeURIComponent(job.id)}`}
                       >
                         <span className="flex min-w-0 flex-col gap-1">
@@ -327,7 +327,7 @@ export function BackgroundActivity({
                           aria-label={`Retry ${kindLabel(job.kind)}`}
                           onClick={() => void action(() => api.retryBackground(job.id))}
                         >
-                          Retry
+                          Try again
                         </Button>
                       )}
                     </li>
@@ -345,7 +345,7 @@ export function BackgroundActivity({
               )}
             </>
           )}
-        </PageShell>
+        </div>
       </div>
     </div>
   );

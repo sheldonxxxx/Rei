@@ -2,7 +2,6 @@ import type { Agent } from "@rei/protocol";
 import { AGENT_BOT_AVATARS } from "@rei/protocol";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
@@ -13,6 +12,7 @@ import { Avatar } from "./Avatar.tsx";
 import { BOT_NAMES, botIdOf } from "./BotAvatar.tsx";
 import { DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { Modal } from "./Modal.tsx";
 
 const TEXT_MAX = 8;
 const isBot = (v: string) => v.startsWith("bot:");
@@ -63,61 +63,58 @@ export function AvatarPicker({ agent, api, onClose }: Props) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent
-        ref={root}
-        size="lg"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="avatar-picker"
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          const selected = root.current?.querySelector<HTMLInputElement>("input[type=radio]:checked");
-          (selected ?? root.current?.querySelector<HTMLInputElement>("input[type=radio]"))?.focus();
-        }}
-      >
-        <DialogHeader>
-          <DialogTitle>Change {agent.name}'s look</DialogTitle>
-        </DialogHeader>
-        <div className="flex justify-center">
-          <Avatar value={choice.trim() || agent.avatar} size={72} label={`${agent.name}'s new look`} />
-        </div>
-
-        <AvatarChoices choice={choice} disabled={busy} onChange={setChoice}>
-          <div>
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/*"
-              hidden
-              aria-label="Picture file"
-              onChange={(e) => void pick(e.target.files?.[0])}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={busy || reading}
-              aria-busy={reading}
-              onClick={() => fileInput.current?.click()}
-            >
-              <Icon name="upload" size={16} />
-              {reading ? "Reading…" : "Upload a picture"}
-            </Button>
-          </div>
-        </AvatarChoices>
-
-        {error && <DialogError>{error}</DialogError>}
-        <DialogFooter>
+    <Modal
+      contentRef={root}
+      title={`Change ${agent.name}'s look`}
+      busy={busy}
+      className="avatar-picker"
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        const selected = root.current?.querySelector<HTMLInputElement>("input[type=radio]:checked");
+        (selected ?? root.current?.querySelector<HTMLInputElement>("input[type=radio]"))?.focus();
+      }}
+      bodyClassName="flex flex-col gap-4"
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button type="button" disabled={busy || reading || !changed} aria-busy={busy} onClick={() => void save()}>
             {busy ? "Saving…" : "Save"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <div className="flex justify-center">
+        <Avatar value={choice.trim() || agent.avatar} size={72} label={`${agent.name}'s new look`} />
+      </div>
+
+      <AvatarChoices choice={choice} disabled={busy} onChange={setChoice}>
+        <div>
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            hidden
+            aria-label="Picture file"
+            onChange={(e) => void pick(e.target.files?.[0])}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy || reading}
+            aria-busy={reading}
+            onClick={() => fileInput.current?.click()}
+          >
+            <Icon name="upload" />
+            {reading ? "Reading…" : "Upload a picture"}
+          </Button>
+        </div>
+      </AvatarChoices>
+
+      {error && <DialogError>{error}</DialogError>}
+    </Modal>
   );
 }
 
@@ -156,7 +153,7 @@ export function AvatarChoices({ choice, disabled, onChange, children }: AvatarCh
               />
               <Icon
                 name="check"
-                size={14}
+                size="sm"
                 className="absolute top-1.5 right-1.5 hidden text-accent-foreground peer-checked:block"
               />
               <Avatar value={value} size={52} />

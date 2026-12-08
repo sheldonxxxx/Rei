@@ -17,6 +17,7 @@ import { ApprovalPreview } from "./ApprovalPreview.tsx";
 import { ACTIONS, DONE, FACTS, HEAD, NEEDS_YOU, SUMMARY } from "./approvalStyles.ts";
 import type { IconName } from "./Icon.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { Tip } from "./Tip.tsx";
 
 const sessionHref = (id: string) => `/s/${encodeURIComponent(id)}`;
@@ -135,7 +136,8 @@ function Args({ text, id }: { text: string; id: string }) {
   return (
     <pre
       id={id}
-      className="approval-args m-0 max-h-64 overflow-auto rounded-xl border bg-muted p-3 font-mono text-xs leading-relaxed [.float-cards_&]:max-h-36"
+      className="approval-args m-0 max-h-64 overflow-auto rounded-2xl border bg-muted p-3 font-mono text-xs leading-relaxed [.float-cards_&]:max-h-36"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable preformatted arguments region must be keyboard-scrollable.
       tabIndex={0}
       role="group"
       aria-label="Exact arguments"
@@ -200,7 +202,7 @@ function PendingCard({
       <CardContent className="flex flex-col gap-2.5 max-md:px-3.5">
         <p className={HEAD}>
           <span className="approval-icon inline-grid shrink-0 text-attention-text" aria-hidden="true">
-            <Icon name="shield" size={18} />
+            <Icon name="shield" size="lg" />
           </span>
           <strong id={headId} className="font-semibold">
             Approval needed
@@ -215,7 +217,7 @@ function PendingCard({
         </p>
         {approval.parentCallId && (
           <p className="approval-script m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Icon name="code" size={14} />
+            <Icon name="code" size="sm" />
             Asked by a script
           </p>
         )}
@@ -245,10 +247,9 @@ function PendingCard({
           </p>
         )}
         {approval.actionClass === "irreversible" && (
-          <p className="m-0 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
-            <Icon name="alert" size={16} />
-            <span>This can't be undone.</span>
-          </p>
+          <InlineAlert icon className="py-2 font-semibold">
+            This can&apos;t be undone.
+          </InlineAlert>
         )}
         <Button
           type="button"
@@ -259,7 +260,7 @@ function PendingCard({
           aria-controls={argsId}
           onClick={() => setShowArgs((v) => !v)}
         >
-          <Icon name="chevron" size={14} />
+          <Icon name="chevron" />
           Details
         </Button>
         {showArgs && (
@@ -274,7 +275,7 @@ function PendingCard({
             <legend className="mb-1 p-0 text-xs font-medium text-muted-foreground">Allow</legend>
             {lengths.map((l) => (
               <div key={l} className="choice-row flex flex-wrap items-center gap-x-3 gap-y-1">
-                <label className="choice flex min-h-9 cursor-pointer items-center gap-2.5 rounded-xl px-2 text-sm has-checked:bg-attention-soft max-md:min-h-11">
+                <label className="choice flex min-h-9 cursor-pointer items-center gap-2.5 rounded-2xl px-2 text-sm has-checked:bg-attention-soft max-md:min-h-11">
                   <input
                     type="radio"
                     className="m-0 size-4 shrink-0 accent-primary"
@@ -324,11 +325,7 @@ function PendingCard({
           </fieldset>
         )}
 
-        {error && (
-          <p role="alert" className="form-error m-0">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
         <div className={ACTIONS}>
           <Button
             type="button"
@@ -418,7 +415,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
             className={cn("approval-icon mt-0.5 inline-grid shrink-0 text-muted-foreground", tone)}
             aria-hidden="true"
           >
-            <Icon name={icon} size={16} />
+            <Icon name={icon} />
           </span>
           <span className="approval-done-text min-w-0 flex-1 pt-px [overflow-wrap:anywhere]">
             <strong className="font-semibold text-foreground">{decisionLabel(approval)}</strong>
@@ -452,7 +449,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
               aria-controls={panelId}
               onClick={() => setOpen((v) => !v)}
             >
-              <Icon name="chevron" size={16} />
+              <Icon name="chevron" />
             </Button>
           </Tip>
         </div>
@@ -471,7 +468,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
                   aria-controls={argsId}
                   onClick={() => setShowRaw((v) => !v)}
                 >
-                  <Icon name="chevron" size={14} />
+                  <Icon name="chevron" />
                   Raw arguments
                 </Button>
                 {showRaw && <Args text={approval.argsPreview} id={argsId} />}

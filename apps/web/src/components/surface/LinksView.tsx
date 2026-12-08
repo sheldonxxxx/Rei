@@ -26,18 +26,18 @@ export function LinksView({ props }: { props: LinksProps }) {
                       onClick={() => ctx.openFile!(fileRef.fileId, fileRef.versionId)}
                     >
                       {l.title}
-                      <Icon name="file" size={13} />
+                      <Icon name="file" size="sm" />
                     </button>
                   ) : (
                     <a className="ui-link-title" href={libraryHref(fileRef.fileId)}>
                       {l.title}
-                      <Icon name="file" size={13} />
+                      <Icon name="file" size="sm" />
                     </a>
                   )
                 ) : href ? (
                   <a className="ui-link-title" href={href} target="_blank" rel="noopener noreferrer nofollow">
                     {l.title}
-                    <Icon name="external" size={13} />
+                    <Icon name="external" size="sm" />
                   </a>
                 ) : (
                   <p className="ui-row-title">{l.title}</p>

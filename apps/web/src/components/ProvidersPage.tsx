@@ -2,7 +2,6 @@ import type { CustomEndpointApi, ModelLimits, ProviderConnection, SaveProviderCo
 import { OPENCODE_GO_BASE_URL } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
@@ -11,6 +10,7 @@ import { TagInput } from "@/components/primitives/tag-input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { useOpenAiOAuth } from "../lib/useOpenAiOAuth.ts";
+import { Modal } from "./Modal.tsx";
 import { PageShell } from "./PageShell.tsx";
 
 type ProviderApi = Pick<
@@ -210,7 +210,7 @@ export function ProvidersPage({
             ? "Connect a provider, then choose your default models below."
             : "Connect a provider, then choose models in Settings → Models.")}
       </p>
-      <section className="divide-y rounded-xl border" aria-label="Saved providers">
+      <section className="divide-y rounded-2xl border" aria-label="Saved providers">
         {rows.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">No providers connected yet.</p>}
         {rows.map((row) => (
           <div key={row.id} className="flex flex-wrap items-center gap-3 p-4">
@@ -239,11 +239,11 @@ export function ProvidersPage({
         ))}
       </section>
       {notice && (
-        <p role="status" className="m-0 mt-4 rounded-lg bg-muted/50 p-3 text-sm">
+        <p role="status" className="m-0 mt-4 rounded-2xl bg-muted/50 p-3 text-sm">
           {notice}
         </p>
       )}
-      <form className="mt-6 grid gap-4 rounded-xl border p-4" onSubmit={(e) => void save(e)}>
+      <form className="mt-6 grid gap-4 rounded-2xl border p-4" onSubmit={(e) => void save(e)}>
         <h2 className="m-0 text-sm font-medium">{editingId ? "Edit provider" : "Add provider"}</h2>
         <fieldset className="grid min-w-0 gap-4 border-0 p-0">
           <legend className="mb-3 flex items-center gap-2 text-sm font-medium">
@@ -306,7 +306,7 @@ export function ProvidersPage({
             </Field>
           )}
           {kind === "openai" && auth === "oauth" && (
-            <div className="grid gap-3 rounded-lg bg-muted/50 p-3">
+            <div className="grid gap-3 rounded-2xl bg-muted/50 p-3">
               {!oauth.pending ? (
                 <Button
                   type="button"
@@ -467,49 +467,13 @@ export function ProvidersPage({
           )}
         </div>
       </form>
-      <Dialog open={oauthInstructionsOpen} onOpenChange={setOauthInstructionsOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Before you sign in</DialogTitle>
-          </DialogHeader>
-          <ol aria-label="ChatGPT sign-in steps" className="m-0 grid list-none gap-4 p-0">
-            <li className="flex items-start gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                1
-              </span>
-              <div className="grid gap-1">
-                <p className="m-0 text-sm font-medium">Sign in to ChatGPT</p>
-                <p className="m-0 text-sm text-muted-foreground">Continue opens ChatGPT in a new tab. Sign in there.</p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                2
-              </span>
-              <div className="grid gap-1">
-                <p className="m-0 text-sm font-medium">Copy the callback</p>
-                <p className="m-0 text-sm text-muted-foreground">
-                  If the final page cannot connect, copy its full URL from the address bar, including the question mark
-                  and everything after it.
-                </p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                3
-              </span>
-              <div className="grid gap-1">
-                <p className="m-0 text-sm font-medium">Return to Rei</p>
-                <p className="m-0 text-sm text-muted-foreground">
-                  Paste the URL into Redirect URL, then choose Finish sign-in.
-                </p>
-              </div>
-            </li>
-          </ol>
-          <p className="m-0 text-sm text-muted-foreground">
-            If sign-in returns automatically, Rei will finish connecting in the background.
-          </p>
-          <DialogFooter>
+      <Modal
+        open={oauthInstructionsOpen}
+        title="Before you sign in"
+        onClose={() => setOauthInstructionsOpen(false)}
+        bodyClassName="flex flex-col gap-4"
+        footer={
+          <>
             <Button type="button" variant="outline" onClick={() => setOauthInstructionsOpen(false)}>
               Cancel
             </Button>
@@ -522,9 +486,47 @@ export function ProvidersPage({
             >
               Continue to ChatGPT
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <ol aria-label="ChatGPT sign-in steps" className="m-0 grid list-none gap-4 p-0">
+          <li className="flex items-start gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+              1
+            </span>
+            <div className="grid gap-1">
+              <p className="m-0 text-sm font-medium">Sign in to ChatGPT</p>
+              <p className="m-0 text-sm text-muted-foreground">Continue opens ChatGPT in a new tab. Sign in there.</p>
+            </div>
+          </li>
+          <li className="flex items-start gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+              2
+            </span>
+            <div className="grid gap-1">
+              <p className="m-0 text-sm font-medium">Copy the callback</p>
+              <p className="m-0 text-sm text-muted-foreground">
+                If the final page cannot connect, copy its full URL from the address bar, including the question mark
+                and everything after it.
+              </p>
+            </div>
+          </li>
+          <li className="flex items-start gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+              3
+            </span>
+            <div className="grid gap-1">
+              <p className="m-0 text-sm font-medium">Return to Rei</p>
+              <p className="m-0 text-sm text-muted-foreground">
+                Paste the URL into Redirect URL, then choose Finish sign-in.
+              </p>
+            </div>
+          </li>
+        </ol>
+        <p className="m-0 text-sm text-muted-foreground">
+          If sign-in returns automatically, Rei will finish connecting in the background.
+        </p>
+      </Modal>
     </>
   );
   return embedded ? content : <PageShell title="Providers">{content}</PageShell>;

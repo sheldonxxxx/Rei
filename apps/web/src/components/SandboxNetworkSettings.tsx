@@ -129,7 +129,7 @@ export function SandboxNetworkSettings({ api }: { api: SandboxApi }) {
               The list is empty. Whitelist agents ask before reaching any site.
             </p>
           ) : (
-            <ul aria-label="Sandbox whitelist" className="m-0 flex list-none flex-col divide-y rounded-xl border p-0">
+            <ul aria-label="Sandbox whitelist" className="m-0 flex list-none flex-col divide-y rounded-2xl border p-0">
               {entries.map((entry) => (
                 <li key={entry} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="min-w-0 break-all font-mono text-sm">{entry}</span>

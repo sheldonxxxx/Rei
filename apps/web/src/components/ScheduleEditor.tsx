@@ -110,7 +110,7 @@ export function ScheduleEditor({ draft, onChange, disabled = false }: Props) {
                       aria-label={`Remove time ${i + 1}`}
                       onClick={() => set({ times: draft.times.filter((_, j) => j !== i) })}
                     >
-                      <Icon name="close" size={16} />
+                      <Icon name="close" />
                     </Button>
                   </Tip>
                 )}
@@ -125,7 +125,7 @@ export function ScheduleEditor({ draft, onChange, disabled = false }: Props) {
                 type="button"
                 onClick={() => set({ times: [...draft.times, "12:00"] })}
               >
-                <Icon name="plus" size={16} />
+                <Icon name="plus" />
                 Add a time
               </Button>
             </div>

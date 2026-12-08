@@ -9,7 +9,6 @@ import { cn } from "cn";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/primitives/empty.tsx";
 import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -18,10 +17,18 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { knowledgeHref, MCP_PATH, navigate, useMediaQuery } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InfoTip } from "./InfoTip.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { KnowledgePageView } from "./KnowledgePageView.tsx";
+import { CompactModal } from "./Modal.tsx";
+import { RowButton } from "./RowButton.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 /** "/knowledge/trash" opens the Trash instead of a page. */
 export const TRASH_ROUTE = "trash";
@@ -122,50 +129,47 @@ export function KnowledgePage({
         />
       )}
       <div className="knowledge-main flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="knowledge-header flex flex-wrap items-center gap-2 border-b px-5 py-3 pt-[calc(0.625rem+var(--safe-t))] max-md:px-3.5">
-          {!wide && onBack && (
-            <Tip label="Back">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                type="button"
-                className="size-11"
-                aria-label="Back"
-                onClick={onBack}
+        {view === "trash" ? (
+          <WorkspaceHeader
+            className="knowledge-header"
+            back={<BackButton label="Back to Knowledge" href={knowledgeHref()} />}
+            title="Trash"
+            meta={
+              <span className="text-xs text-muted-foreground">
+                Pages stay here for 30 days, then are deleted. A page moved to Trash takes its subpages with it.
+              </span>
+            }
+          />
+        ) : (
+          <WorkspaceHeader
+            className="knowledge-header"
+            back={!wide && onBack ? <BackButton onClick={onBack} /> : undefined}
+            title={
+              <a
+                href={knowledgeHref()}
+                className="shrink-0 text-base font-semibold tracking-tight text-foreground no-underline"
               >
-                <Icon name="back" />
-              </Button>
-            </Tip>
-          )}
-          <a
-            href={knowledgeHref()}
-            className="mr-2 shrink-0 text-xl font-semibold tracking-tight text-foreground no-underline"
-          >
-            Knowledge
-          </a>
-          <SearchBox key={pageId ?? "overview"} api={api} />
-          <Tip label="MCP access">
-            <Button asChild variant="ghost" size="icon-sm" className="max-sm:size-11">
-              <a href={MCP_PATH} aria-label="MCP access">
-                <Icon name="plug" size={16} />
+                Knowledge
               </a>
-            </Button>
-          </Tip>
-          <Button
-            type="button"
-            size="sm"
-            className="max-sm:size-11"
-            onClick={() => setCreating({ parentId: view === "page" ? pageId : null })}
-          >
-            <Icon name="plus" size={16} />
-            <span className="max-sm:sr-only">New page</span>
-          </Button>
-        </header>
-        {error && (
-          <p role="alert" className="form-error m-3 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-            {error}
-          </p>
+            }
+            toolbar={<SearchBox key={pageId ?? "overview"} api={api} />}
+            actions={
+              <>
+                <IconButton icon="plug" label="MCP access" href={MCP_PATH} />
+                <Button
+                  type="button"
+                  size="sm"
+                  className="max-sm:size-11 max-sm:px-0"
+                  onClick={() => setCreating({ parentId: view === "page" ? pageId : null })}
+                >
+                  <Icon name="plus" data-icon="inline-start" />
+                  <span className="max-sm:sr-only">New page</span>
+                </Button>
+              </>
+            }
+          />
         )}
+        {error && <InlineAlert className="m-3">{error}</InlineAlert>}
         <div className="knowledge-scroll min-h-0 flex-1 overflow-auto">
           {view === "overview" && (
             <Overview api={api} rev={rev} tree={tree} wide={wide} onNew={() => setCreating({ parentId: null })} />
@@ -209,7 +213,7 @@ export function KnowledgePage({
 // ---- tree ------------------------------------------------------------------------------------------------------------
 
 const ROW =
-  "flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm text-sidebar-foreground no-underline hover:bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium";
+  "flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-2xl px-2 text-sm text-sidebar-foreground no-underline hover:bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium";
 
 function TreePane({
   tree,
@@ -250,22 +254,21 @@ function TreePane({
       <li key={n.id}>
         <div className="group/row flex items-center" style={{ paddingLeft: depth * 12 }}>
           {n.childCount > 0 ? (
-            <button
-              type="button"
-              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted"
+            <RowButton
+              className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
               aria-label={expanded.has(n.id) ? `Collapse ${n.title}` : `Expand ${n.title}`}
               aria-expanded={expanded.has(n.id)}
               onClick={() => toggle(n.id)}
             >
-              <Icon name={expanded.has(n.id) ? "chevron" : "forward"} size={14} />
-            </button>
+              <Icon name={expanded.has(n.id) ? "chevron" : "forward"} size="sm" />
+            </RowButton>
           ) : (
             <span className="size-6 shrink-0" />
           )}
           <a href={knowledgeHref(n.id)} className={ROW} aria-current={currentId === n.id ? "page" : undefined}>
             <span className="min-w-0 flex-1 truncate">{n.title}</span>
-            {n.pinned && <Icon name="pin" size={12} className="shrink-0 text-muted-foreground" />}
-            {n.locked && <Icon name="lock" size={12} className="shrink-0 text-muted-foreground" />}
+            {n.pinned && <Icon name="pin" size="xs" className="shrink-0 text-muted-foreground" />}
+            {n.locked && <Icon name="lock" size="xs" className="shrink-0 text-muted-foreground" />}
           </a>
           <Tip label="Add subpage">
             <Button
@@ -276,7 +279,7 @@ function TreePane({
               className="ml-0.5 shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
               onClick={() => onNewChild(n.id)}
             >
-              <Icon name="plus" size={14} />
+              <Icon name="plus" />
             </Button>
           </Tip>
         </div>
@@ -290,7 +293,7 @@ function TreePane({
       aria-label="Pages"
     >
       <a href={knowledgeHref()} className={ROW} aria-current={currentId === null ? "page" : undefined}>
-        <Icon name="usage" size={16} className="text-muted-foreground" />
+        <Icon name="usage" className="text-muted-foreground" />
         Overview
       </a>
       {recent.length > 0 && (
@@ -312,7 +315,7 @@ function TreePane({
         <span>Pages</span>
         <Tip label="New top-level page">
           <Button type="button" size="icon-xs" variant="ghost" aria-label="New top-level page" onClick={onNew}>
-            <Icon name="plus" size={14} />
+            <Icon name="plus" />
           </Button>
         </Tip>
       </div>
@@ -326,7 +329,7 @@ function TreePane({
         className={cn(ROW, "mt-auto")}
         aria-current={currentId === TRASH_ROUTE ? "page" : undefined}
       >
-        <Icon name="trash" size={16} className="text-muted-foreground" />
+        <Icon name="trash" className="text-muted-foreground" />
         Trash
       </a>
     </nav>
@@ -364,30 +367,25 @@ function SearchBox({ api }: { api: Api }) {
     navigate(knowledgeHref(id));
   };
   return (
-    <div className="knowledge-search relative flex min-w-32 flex-1 flex-wrap items-center gap-1.5">
-      <Input
-        type="search"
-        aria-label="Search Knowledge"
-        placeholder="Search pages"
-        value={q}
-        aria-controls={listId}
-        aria-expanded={open && hits !== null}
-        role="combobox"
-        onChange={(e) => {
-          setQ(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            setOpen(false);
-            setQ("");
-          }
-          if (e.key === "Enter" && hits?.[0]) go(hits[0].pageId);
-        }}
-        className="h-8 max-w-md flex-1 max-sm:h-11"
-      />
+    <SearchField
+      value={q}
+      onChange={(next) => {
+        setQ(next);
+        setOpen(next.trim() !== "");
+      }}
+      label="Search Knowledge"
+      placeholder="Search pages"
+      wrapperClassName="knowledge-search"
+      aria-controls={listId}
+      aria-expanded={open && hits !== null}
+      role="combobox"
+      onFocus={() => setOpen(true)}
+      onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+      onEscape={() => setOpen(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && hits?.[0]) go(hits[0].pageId);
+      }}
+    >
       {open && hits !== null && (
         <div
           id={listId}
@@ -399,24 +397,18 @@ function SearchBox({ api }: { api: Api }) {
             <p className="m-0 px-3 py-2.5 text-sm text-muted-foreground">No pages match.</p>
           ) : (
             hits.map((h) => (
-              <button
+              <RowButton
                 key={`${h.pageId}:${h.section}`}
-                type="button"
                 role="option"
                 aria-selected={false}
-                className="block w-full rounded-xl px-3 py-2 text-left hover:bg-accent"
+                className="block w-full rounded-2xl px-3 py-2 hover:bg-accent"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => go(h.pageId)}
               >
                 <span className="flex items-baseline gap-2">
                   <strong className="block min-w-0 truncate text-sm font-medium">{h.title}</strong>
                   {h.matched.includes("meaning") && !h.matched.includes("keyword") && (
-                    <span
-                      className="shrink-0 text-[11px] text-muted-foreground"
-                      title="Shares no words with your search: found by similar meaning."
-                    >
-                      similar meaning
-                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">similar meaning</span>
                   )}
                 </span>
                 <small className="block truncate text-xs text-muted-foreground">
@@ -424,12 +416,12 @@ function SearchBox({ api }: { api: Api }) {
                   {h.section ? ` › ${h.section}` : ""}
                 </small>
                 {h.snippet && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{h.snippet}</span>}
-              </button>
+              </RowButton>
             ))
           )}
         </div>
       )}
-    </div>
+    </SearchField>
   );
 }
 
@@ -451,9 +443,9 @@ function PageList({
         <li key={p.id}>
           <a
             href={knowledgeHref(p.id)}
-            className="-mx-2 flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-foreground no-underline hover:bg-muted"
+            className="-mx-2 flex min-w-0 items-center gap-2.5 rounded-2xl px-2 py-1.5 text-foreground no-underline hover:bg-muted"
           >
-            <Icon name={p.inbox ? "upload" : "page"} size={16} className="shrink-0 text-muted-foreground" />
+            <Icon name={p.inbox ? "upload" : "page"} className="shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{p.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
@@ -462,8 +454,8 @@ function PageList({
                 {p.childCount > 0 ? ` · ${p.childCount} subpage${p.childCount === 1 ? "" : "s"}` : ""}
               </span>
             </span>
-            {p.pinned && <Icon name="pin" size={14} className="shrink-0 text-muted-foreground" />}
-            {p.locked && <Icon name="lock" size={14} className="shrink-0 text-muted-foreground" />}
+            {p.pinned && <Icon name="pin" size="sm" className="shrink-0 text-muted-foreground" />}
+            {p.locked && <Icon name="lock" size="sm" className="shrink-0 text-muted-foreground" />}
           </a>
         </li>
       ))}
@@ -540,8 +532,9 @@ function Overview({
           <strong className="text-2xl font-semibold tabular-nums text-foreground">{weekTotal}</strong>{" "}
           {weekTotal === 1 ? "change" : "changes"} this week
         </span>
-        <span className="ml-auto text-xs" title={data.meaning.lastError ?? undefined}>
-          {meaningText(data.meaning)}
+        <span className="ml-auto inline-flex items-center gap-1 text-xs">
+          <span>{meaningText(data.meaning)}</span>
+          {data.meaning.lastError && <InfoTip label="Indexing error">{data.meaning.lastError}</InfoTip>}
         </span>
       </div>
       {onlyInbox && (
@@ -554,7 +547,7 @@ function Overview({
             </EmptyDescription>
           </EmptyHeader>
           <Button type="button" onClick={onNew}>
-            <Icon name="plus" size={16} />
+            <Icon name="plus" />
             New page
           </Button>
         </Empty>
@@ -656,17 +649,7 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
   }
   return (
     <div className="knowledge-trash mx-auto flex max-w-3xl flex-col gap-4 p-5 max-md:p-3.5">
-      <header>
-        <h1 className="m-0 text-xl font-semibold">Trash</h1>
-        <p className="m-0 mt-1 text-sm text-muted-foreground">
-          Pages stay here for 30 days, then are deleted. A page moved to Trash takes its subpages with it.
-        </p>
-      </header>
-      {error && (
-        <p role="alert" className="m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {pages === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : pages.length === 0 ? (
@@ -761,61 +744,59 @@ function NewPageDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        aria-describedby={undefined}
-        onOpenAutoFocus={(e) => {
+    <CompactModal
+      title="New page"
+      busy={busy}
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        input.current?.focus();
+      }}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !title.trim()} onClick={() => void save()}>
+            {busy ? "Creating…" : "Create"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
           e.preventDefault();
-          input.current?.focus();
+          if (title.trim() && !busy) void save();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>New page</DialogTitle>
-        </DialogHeader>
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (title.trim() && !busy) void save();
-          }}
-        >
-          <Field className="gap-2">
-            <Label htmlFor={titleId}>Title</Label>
-            <Input
-              ref={input}
-              id={titleId}
-              value={title}
-              maxLength={200}
-              disabled={busy}
-              onChange={(e) => setTitle(e.target.value)}
+        <Field className="gap-2">
+          <Label htmlFor={titleId}>Title</Label>
+          <Input
+            ref={input}
+            id={titleId}
+            value={title}
+            maxLength={200}
+            disabled={busy}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </Field>
+        {parent && (
+          <label className="flex min-w-0 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              checked={!topLevel}
+              onChange={(e) => setTopLevel(!e.target.checked)}
             />
-          </Field>
-          {parent && (
-            <label className="flex min-w-0 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-primary"
-                checked={!topLevel}
-                onChange={(e) => setTopLevel(!e.target.checked)}
-              />
-              <span className="shrink-0">Inside</span>
-              <Badge variant="secondary" className="min-w-0 max-w-full justify-start" title={parent.title}>
-                <span className="truncate">{parent.title}</span>
-              </Badge>
-            </label>
-          )}
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !title.trim()}>
-              {busy ? "Creating…" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            <span className="shrink-0">Inside</span>
+            <Badge variant="secondary" className="min-w-0 max-w-full justify-start">
+              <span className="truncate">{parent.title}</span>
+            </Badge>
+          </label>
+        )}
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </CompactModal>
   );
 }

@@ -1,7 +1,7 @@
 import type { Agent } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { APP_VERSION } from "../lib/brand.ts";
 import type { GlobalState } from "../state/global.ts";
 import { initialGlobalState } from "../state/global.ts";

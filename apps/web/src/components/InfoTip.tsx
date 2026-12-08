@@ -12,7 +12,7 @@ export function InfoTip({ label, children }: { label: string; children: string }
         className="shrink-0 text-muted-foreground"
         aria-label={label}
       >
-        <Icon name="info" size={14} />
+        <Icon name="info" />
       </Button>
     </Tip>
   );

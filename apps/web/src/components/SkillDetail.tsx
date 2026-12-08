@@ -13,6 +13,7 @@ import { formatWhen } from "../lib/time.ts";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { PageShell } from "./PageShell.tsx";
 
@@ -80,15 +81,7 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
     return (
       <PageShell title="Skill" {...back}>
         {error ? (
-          <div
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            <span>{error}</span>
-            <Button variant="ghost" size="sm" type="button" onClick={load}>
-              Try again
-            </Button>
-          </div>
+          <InlineAlert onRetry={load}>{error}</InlineAlert>
         ) : (
           <span className="spinner" role="status" aria-label="Loading" />
         )}
@@ -120,13 +113,13 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
       <div className="cfg-actions flex flex-wrap items-center gap-2">
         {current && !editing && !skill.builtIn && (
           <Button variant="outline" size="sm" type="button" onClick={() => setEditing(true)}>
-            <Icon name="edit" size={16} />
+            <Icon name="edit" data-icon="inline-start" />
             Edit
           </Button>
         )}
         <Button asChild variant="outline" size="sm">
           <a href={skillExportHref(skill.id, current ? undefined : data.version)} download={`${skill.name}.zip`}>
-            <Icon name="down" size={16} />
+            <Icon name="download" data-icon="inline-start" />
             Export
           </a>
         </Button>
@@ -138,28 +131,25 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
             className="danger-text text-destructive"
             onClick={() => setConfirmDelete(true)}
           >
-            <Icon name="trash" size={16} />
+            <Icon name="trash" data-icon="inline-start" />
             Delete
           </Button>
         )}
       </div>
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {!current && (
-        <p className="cfg-banner m-0 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-attention-border bg-attention-soft px-3 py-2.5 text-sm">
-          <span>
-            Showing version {data.version}. The current one is version {skill.version}.
-          </span>
-          <Button variant="ghost" size="sm" type="button" onClick={() => setViewing(null)}>
-            Back to current
-          </Button>
-        </p>
+        <InlineAlert
+          tone="attention"
+          icon={false}
+          className="border border-attention-border text-foreground"
+          action={
+            <Button variant="ghost" size="sm" type="button" onClick={() => setViewing(null)}>
+              Back to current
+            </Button>
+          }
+        >
+          Showing version {data.version}. The current one is version {skill.version}.
+        </InlineAlert>
       )}
 
       <section className="cfg-section flex min-w-0 flex-col gap-3 border-t pt-5" aria-labelledby="skill-md-h">
@@ -261,7 +251,7 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
                       disabled={busy}
                       onClick={() => void restore(v.version)}
                     >
-                      <Icon name="undo" size={16} />
+                      <Icon name="undo" />
                       Restore
                     </Button>
                   )}
@@ -402,14 +392,7 @@ function SkillEditor({
       <InfoTip label="About editing skills">
         The name can't change here. Saving makes a new version; the old one stays in the list.
       </InfoTip>
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       <div className="cfg-save flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <Button variant="outline" type="button" disabled={busy} onClick={onCancel}>
           Cancel
@@ -485,14 +468,7 @@ function AgentAllow({
             <span>{a.name}</span>
           </label>
         ))}
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       <div>
         <Button variant="outline" size="sm" type="button" disabled={!changed || busy} onClick={() => void save()}>
           Save

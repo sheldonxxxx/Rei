@@ -1,6 +1,6 @@
 import type { Agent, Session } from "@rei/protocol";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { FullModeContext } from "../lib/fullMode.tsx";

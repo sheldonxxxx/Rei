@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@/test/render.tsx";
 import { MODE_KEY, parseMode, resolveScheme, ThemeProvider, useTheme } from "./theme.tsx";
 
 function Probe() {

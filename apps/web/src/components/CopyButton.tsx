@@ -39,7 +39,7 @@ export function CopyButton({
         onClick={() => void copy()}
         aria-label={copied ? "Copied" : label}
       >
-        <Icon name={copied ? "check" : "copy"} size={compact ? 14 : 16} />
+        <Icon name={copied ? "check" : "copy"} />
         {compact && <span>{copied ? "Copied" : "Copy"}</span>}
       </Button>
     </Tip>

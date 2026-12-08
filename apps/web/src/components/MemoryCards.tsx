@@ -108,14 +108,14 @@ function MemoryChip({
 
   return (
     <li
-      className="memory-chip group/chip flex max-w-full items-start gap-2 rounded-xl border bg-muted/50 py-1.5 pr-1.5 pl-2.5 text-sm text-foreground/80 data-[undone=true]:border-dashed data-[undone=true]:bg-transparent data-[undone=true]:text-muted-foreground"
+      className="memory-chip group/chip flex max-w-full items-start gap-2 rounded-2xl border bg-muted/50 py-1.5 pr-1.5 pl-2.5 text-sm text-foreground/80 data-[undone=true]:border-dashed data-[undone=true]:bg-transparent data-[undone=true]:text-muted-foreground"
       data-op={shown.op}
       data-undone={undone ? "true" : undefined}
       data-enter={arrival}
       style={enterIndex(index)}
     >
       <span className="memory-chip-icon mt-1 inline-grid shrink-0 text-muted-foreground" aria-hidden="true">
-        <Icon name={undone ? "undo" : "memory"} size={14} />
+        <Icon name={undone ? "undo" : "memory"} size="sm" />
       </span>
       <span className="memory-chip-body flex min-w-0 flex-wrap items-baseline gap-x-2 pt-0.5">
         <span className="memory-chip-label font-semibold whitespace-nowrap text-foreground group-data-[undone=true]/chip:text-muted-foreground">
@@ -142,7 +142,7 @@ function MemoryChip({
           aria-label={`Undo: ${clip(text)}`}
           onClick={() => void undo()}
         >
-          <Icon name="undo" size={14} />
+          <Icon name="undo" />
           Undo
         </Button>
       )}
@@ -170,7 +170,7 @@ export function MemorySuggestions({
   return (
     <div className="report-memory mt-2 border-t pt-2 text-sm text-muted-foreground">
       <p className="report-memory-line m-0 flex items-center gap-1.5">
-        <Icon name="memory" size={14} />
+        <Icon name="memory" size="sm" />
         <span>{`Suggested ${n} memory ${n === 1 ? "edit" : "edits"}`}</span>
         <Button
           type="button"

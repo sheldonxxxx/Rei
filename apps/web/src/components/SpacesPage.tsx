@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/primitives/empty.tsx";
 import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -15,10 +14,18 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { navigate, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
+import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
+import { Modal } from "./Modal.tsx";
+import { RowButton } from "./RowButton.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { SpaceView } from "./SpaceView.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 export const SPACES_TRASH_ROUTE = "trash";
 
@@ -252,26 +259,14 @@ export function SpacesPage({
   if (spaceId === SPACES_TRASH_ROUTE) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Back to Spaces"
-            onClick={() => navigate(spaceHref())}
-          >
-            <Icon name="back" size={16} />
-          </Button>
-          <h1 className="m-0 text-base font-semibold">Spaces Trash</h1>
-          <span className="text-xs text-muted-foreground">Items stay in Trash for 30 days.</span>
-        </header>
+        <WorkspaceHeader
+          back={<BackButton label="Back to Spaces" onClick={() => navigate(spaceHref())} />}
+          title="Spaces Trash"
+          meta={<span className="text-xs text-muted-foreground">Items stay in Trash for 30 days.</span>}
+        />
         <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-            {error && (
-              <p role="alert" className="form-error">
-                {error}
-              </p>
-            )}
+            {error && <InlineAlert>{error}</InlineAlert>}
             {loading ? (
               <p className="text-sm text-muted-foreground">Loading Trash…</p>
             ) : trashed.length === 0 ? (
@@ -300,7 +295,7 @@ export function SpacesPage({
                         Restore
                       </Button>
                       <Button type="button" size="sm" variant="destructive" onClick={() => setPurgeTarget(s)}>
-                        Delete forever
+                        Delete permanently
                       </Button>
                     </div>
                   </li>
@@ -311,9 +306,9 @@ export function SpacesPage({
         </main>
         {purgeTarget && (
           <ConfirmDialog
-            title={`Delete "${purgeTarget.title}" forever?`}
+            title={`Delete "${purgeTarget.title}" permanently?`}
             description="This permanently removes the Space and all of its revision history."
-            confirmLabel="Delete forever"
+            confirmLabel="Delete permanently"
             tone="destructive"
             busy={purging}
             onConfirm={() => void confirmPurge()}
@@ -324,79 +319,134 @@ export function SpacesPage({
     );
   }
 
+  const spaceFilterChips: FilterChip[] = [
+    ...(statusFilter !== "active"
+      ? [
+          {
+            key: "status",
+            label: `Status: ${statusFilter === "archived" ? "Archived" : "All"}`,
+            onRemove: () => setStatusFilter("active"),
+          },
+        ]
+      : []),
+    ...(tagFilter !== ""
+      ? [
+          {
+            key: "tag",
+            label: `Tag: ${tagFilter}`,
+            onRemove: () => setTagFilter(""),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
-        <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Back" onClick={onBack}>
-          <Icon name="back" size={16} />
-        </Button>
-        <h1 className="m-0 mr-auto text-base font-semibold">Spaces</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label="Search Spaces"
-            placeholder="Search Spaces…"
-            className="h-8 w-44 max-sm:w-36"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <NativeSelect
-            aria-label="Filter status"
-            className="h-8"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "active" | "archived" | "all")}
-          >
-            <NativeSelectOption value="active">Active</NativeSelectOption>
-            <NativeSelectOption value="archived">Archived</NativeSelectOption>
-            <NativeSelectOption value="all">All</NativeSelectOption>
-          </NativeSelect>
-          {tags.length > 0 && (
-            <NativeSelect
-              aria-label="Filter tag"
-              className="h-8"
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-            >
-              <NativeSelectOption value="">All tags</NativeSelectOption>
-              {tags.map((t) => (
-                <NativeSelectOption key={t} value={t}>
-                  {t}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5"
-            onClick={() => navigate(spaceHref(SPACES_TRASH_ROUTE))}
-          >
-            <Icon name="trash" size={14} />
-            <span>Trash</span>
-            {trashedCount > 0 && <Badge variant="secondary">{trashedCount}</Badge>}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="h-8 gap-1.5"
-            onClick={() => {
-              setCreateError(null);
-              setCreateOpen(true);
+      <WorkspaceHeader
+        back={<BackButton onClick={onBack} className="md:hidden" />}
+        title="Spaces"
+        toolbar={
+          <>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              label="Search Spaces"
+              placeholder="Search Spaces…"
+              wrapperClassName="w-48 max-w-xs"
+            />
+            <FilterButton active={statusFilter !== "active" || tagFilter !== ""}>
+              <div className="grid gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">Status</span>
+                <NativeSelect
+                  aria-label="Filter status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as "active" | "archived" | "all")}
+                >
+                  <NativeSelectOption value="active">Active</NativeSelectOption>
+                  <NativeSelectOption value="archived">Archived</NativeSelectOption>
+                  <NativeSelectOption value="all">All</NativeSelectOption>
+                </NativeSelect>
+              </div>
+              {tags.length > 0 && (
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">Tag</span>
+                  <NativeSelect
+                    aria-label="Filter tag"
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                  >
+                    <NativeSelectOption value="">All tags</NativeSelectOption>
+                    {tags.map((t) => (
+                      <NativeSelectOption key={t} value={t}>
+                        {t}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+              )}
+              {(statusFilter !== "active" || tagFilter !== "" || query !== "") && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("active");
+                    setTagFilter("");
+                    setQuery("");
+                  }}
+                >
+                  Reset filters
+                </Button>
+              )}
+            </FilterButton>
+          </>
+        }
+        chips={
+          <FilterChips
+            chips={spaceFilterChips}
+            onClearAll={() => {
+              setStatusFilter("active");
+              setTagFilter("");
+              setQuery("");
             }}
-          >
-            <Icon name="plus" size={14} />
-            New Space
-          </Button>
-        </div>
-      </header>
+          />
+        }
+        actions={
+          <>
+            <IconButton
+              icon="trash"
+              label="Trash"
+              className="relative"
+              onClick={() => navigate(spaceHref(SPACES_TRASH_ROUTE))}
+            >
+              {trashedCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0.5 top-0.5 h-4 min-w-4 rounded-full bg-secondary px-1 text-center text-[0.6875rem] font-semibold leading-4 text-secondary-foreground"
+                >
+                  {trashedCount}
+                </span>
+              )}
+            </IconButton>
+            <Button
+              type="button"
+              size="sm"
+              className="max-sm:size-11 max-sm:px-0"
+              onClick={() => {
+                setCreateError(null);
+                setCreateOpen(true);
+              }}
+            >
+              <Icon name="plus" data-icon="inline-start" />
+              <span className="max-sm:sr-only">New Space</span>
+            </Button>
+          </>
+        }
+      />
 
       <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-          {error && (
-            <p role="alert" className="form-error">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert>{error}</InlineAlert>}
           {loading ? (
             <p className="text-sm text-muted-foreground">Loading Spaces…</p>
           ) : orderedSpaces.length === 0 ? (
@@ -461,7 +511,7 @@ export function SpacesPage({
                       aria-label={s.pinned ? `Unpin ${s.title}` : `Pin ${s.title}`}
                       onClick={() => void togglePin(s)}
                     >
-                      <Icon name="pin" size={14} />
+                      <Icon name="pin" />
                     </Button>
                   </Tip>
                 </li>
@@ -471,117 +521,118 @@ export function SpacesPage({
         </div>
       </main>
 
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New Space</DialogTitle>
-          </DialogHeader>
-          <div className="flex max-h-[70dvh] flex-col gap-3 overflow-y-auto pr-1">
-            <Field>
-              <Label>Starter</Label>
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                {[
-                  { id: "blank:a2ui", name: "Blank A2UI", desc: "Clean structured layout", viewKind: "a2ui" as const },
-                  {
-                    id: "blank:canvas",
-                    name: "Blank Canvas",
-                    desc: "Custom HTML/CSS/JS mini-app",
-                    viewKind: "canvas" as const,
-                  },
-                  ...blueprints.map((b) => ({
-                    id: b.id,
-                    name: b.name,
-                    desc: b.description,
-                    viewKind: b.viewKind,
-                  })),
-                ].map((item) => {
-                  const selected = starterChoice === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => selectStarter(item.id)}
-                      className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
-                        selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
-                      }`}
-                    >
-                      <div className="flex w-full items-center justify-between gap-1.5">
-                        <span className="truncate font-medium text-foreground">{item.name}</span>
-                        {item.viewKind === "canvas" && (
-                          <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-                            Canvas
-                          </Badge>
-                        )}
-                      </div>
-                      <span className="line-clamp-1 text-[11px] text-muted-foreground">{item.desc}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </Field>
-            <Field>
-              <Label htmlFor={titleInputId}>Title</Label>
-              <Input
-                id={titleInputId}
-                placeholder="e.g. Kyoto Trip Plan"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void createSpace();
-                }}
-              />
-            </Field>
-            <Field>
-              <Label htmlFor={descInputId}>Description (optional)</Label>
-              <Textarea
-                id={descInputId}
-                rows={2}
-                placeholder="What should live here…"
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <Label>Tags</Label>
-              <TagInput value={newTags} onChange={setNewTags} placeholder="Add tag…" />
-            </Field>
-            <Field>
-              <Label htmlFor={agentSelectId}>Paired agent</Label>
-              <NativeSelect id={agentSelectId} value={newAgentId} onChange={(e) => setNewAgentId(e.target.value)}>
-                <NativeSelectOption value="">
-                  Default ({agents.find((a) => a.id === defaultAgentId)?.name ?? "Default"})
-                </NativeSelectOption>
-                {agents.map((a) => (
-                  <NativeSelectOption key={a.id} value={a.id}>
-                    {a.name}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-            </Field>
-            {isCanvasStarter && (
-              <div className="flex items-center gap-2 pt-1">
-                <Checkbox
-                  id={cdnCheckId}
-                  checked={newAllowCdn}
-                  onCheckedChange={(checked) => setNewAllowCdn(Boolean(checked))}
-                />
-                <label htmlFor={cdnCheckId} className="text-xs text-foreground">
-                  Allow curated CDN libraries (jsdelivr, unpkg, esm.sh, cdnjs)
-                </label>
-              </div>
-            )}
-            {createError && <DialogError>{createError}</DialogError>}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+      <Modal
+        open={createOpen}
+        title="New Space"
+        busy={creating}
+        onClose={() => setCreateOpen(false)}
+        footer={
+          <>
+            <Button type="button" variant="outline" disabled={creating} onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
             <Button type="button" disabled={creating} onClick={() => void createSpace()}>
               {creating ? "Creating…" : "Create Space"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <Field>
+            <Label>Starter</Label>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {[
+                { id: "blank:a2ui", name: "Blank A2UI", desc: "Clean structured layout", viewKind: "a2ui" as const },
+                {
+                  id: "blank:canvas",
+                  name: "Blank Canvas",
+                  desc: "Custom HTML/CSS/JS mini-app",
+                  viewKind: "canvas" as const,
+                },
+                ...blueprints.map((b) => ({
+                  id: b.id,
+                  name: b.name,
+                  desc: b.description,
+                  viewKind: b.viewKind,
+                })),
+              ].map((item) => {
+                const selected = starterChoice === item.id;
+                return (
+                  <RowButton
+                    key={item.id}
+                    onClick={() => selectStarter(item.id)}
+                    className={`flex flex-col items-start gap-0.5 rounded-2xl border px-2.5 py-2 text-xs ${
+                      selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <span className="truncate font-medium text-foreground">{item.name}</span>
+                      {item.viewKind === "canvas" && (
+                        <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                          Canvas
+                        </Badge>
+                      )}
+                    </div>
+                    <span className="line-clamp-1 text-[11px] text-muted-foreground">{item.desc}</span>
+                  </RowButton>
+                );
+              })}
+            </div>
+          </Field>
+          <Field>
+            <Label htmlFor={titleInputId}>Title</Label>
+            <Input
+              id={titleInputId}
+              placeholder="e.g. Kyoto Trip Plan"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void createSpace();
+              }}
+            />
+          </Field>
+          <Field>
+            <Label htmlFor={descInputId}>Description (optional)</Label>
+            <Textarea
+              id={descInputId}
+              rows={2}
+              placeholder="What should live here…"
+              value={newDesc}
+              onChange={(e) => setNewDesc(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <Label>Tags</Label>
+            <TagInput value={newTags} onChange={setNewTags} placeholder="Add tag…" />
+          </Field>
+          <Field>
+            <Label htmlFor={agentSelectId}>Paired agent</Label>
+            <NativeSelect id={agentSelectId} value={newAgentId} onChange={(e) => setNewAgentId(e.target.value)}>
+              <NativeSelectOption value="">
+                Default ({agents.find((a) => a.id === defaultAgentId)?.name ?? "Default"})
+              </NativeSelectOption>
+              {agents.map((a) => (
+                <NativeSelectOption key={a.id} value={a.id}>
+                  {a.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </Field>
+          {isCanvasStarter && (
+            <div className="flex items-center gap-2 pt-1">
+              <Checkbox
+                id={cdnCheckId}
+                checked={newAllowCdn}
+                onCheckedChange={(checked) => setNewAllowCdn(Boolean(checked))}
+              />
+              <label htmlFor={cdnCheckId} className="text-xs text-foreground">
+                Allow curated CDN libraries (jsdelivr, unpkg, esm.sh, cdnjs)
+              </label>
+            </div>
+          )}
+          {createError && <DialogError>{createError}</DialogError>}
+        </div>
+      </Modal>
     </div>
   );
 }

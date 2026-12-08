@@ -5,8 +5,7 @@ import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { addPasskey, PasskeyCancelled, passkeysSupported } from "../lib/passkeys.ts";
-import { Icon } from "./Icon.tsx";
-import { Tip } from "./Tip.tsx";
+import { IconButton } from "./IconButton.tsx";
 
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
 
@@ -83,11 +82,7 @@ export function PasskeySettings({ api }: { api: Api }) {
                   {p.synced ? " · synced" : ""}
                 </span>
               </span>
-              <Tip label="Remove">
-                <Button variant="ghost" size="icon-sm" aria-label={`Remove ${p.label}`} onClick={() => void remove(p)}>
-                  <Icon name="trash" size={16} />
-                </Button>
-              </Tip>
+              <IconButton icon="trash" label={`Remove ${p.label}`} onClick={() => void remove(p)} />
             </li>
           ))}
         </ul>

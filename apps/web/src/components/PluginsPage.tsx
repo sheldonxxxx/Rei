@@ -12,8 +12,11 @@ import { describeError } from "../api/client.ts";
 import { navigate, PLUGINS_PATH } from "../lib/route.ts";
 import { ConnectorDetail } from "./ConnectorsPage.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
+import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SkillMdView } from "./SkillDetail.tsx";
+import { Tip } from "./Tip.tsx";
 
 const href = (id?: string) => `${PLUGINS_PATH}${id ? `/${encodeURIComponent(id)}` : ""}`;
 const empty = (): PluginPackage => ({ formatVersion: 1, name: "", description: "", skills: [], mcp: [] });
@@ -111,7 +114,8 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
         !id ? (
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" asChild>
-              <label>
+              <label className="file-btn cursor-pointer">
+                <Icon name="upload" data-icon="inline-start" />
                 Import
                 <input
                   type="file"
@@ -135,10 +139,12 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
             </Button>
             <Button
               size="sm"
+              type="button"
               onClick={() => {
                 navigate(href("new"));
               }}
             >
+              <Icon name="plus" data-icon="inline-start" />
               New plugin
             </Button>
           </div>
@@ -186,16 +192,14 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
           <div className="flex flex-wrap items-center gap-2">
             <Badge>{kind(plugin)}</Badge>
             <Badge>Revision {plugin.revision}</Badge>
-            <Button asChild size="sm" variant="outline">
-              <a href={`/api/plugins/${encodeURIComponent(plugin.id)}/export`} download>
-                Export
-              </a>
-            </Button>
-            {!plugin.builtIn && (
-              <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-                Edit plugin
+            <Tip label="Export">
+              <Button asChild size="icon-sm" variant="ghost" className="max-md:size-11">
+                <a href={`/api/plugins/${encodeURIComponent(plugin.id)}/export`} download aria-label="Export">
+                  <Icon name="download" />
+                </a>
               </Button>
-            )}
+            </Tip>
+            {!plugin.builtIn && <IconButton icon="edit" label="Edit plugin" onClick={() => setEditing(true)} />}
           </div>
           {!plugin.builtIn && (
             <FieldGroup>

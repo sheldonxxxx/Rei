@@ -93,7 +93,7 @@ export function DecisionProviderSettings({
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
-      <section className="divide-y rounded-xl border" aria-label="Saved decision providers">
+      <section className="divide-y rounded-2xl border" aria-label="Saved decision providers">
         {!rows.length && <p className="m-0 p-4 text-sm text-muted-foreground">No decision providers connected.</p>}
         {rows.map((row) => (
           <div className="flex flex-wrap items-center gap-3 p-4" key={row.id}>
@@ -126,7 +126,7 @@ export function DecisionProviderSettings({
       <form
         method="post"
         aria-labelledby="decision-form-title"
-        className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border p-4"
+        className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border p-4"
         onSubmit={(event) => void save(event)}
       >
         <h2 id="decision-form-title" className="m-0 text-sm font-medium">

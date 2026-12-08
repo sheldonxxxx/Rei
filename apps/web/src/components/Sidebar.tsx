@@ -2,7 +2,6 @@ import { type Agent, isPinScheduleActive, type Session, type SpaceSummary } from
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -25,6 +24,9 @@ import { selectActiveAgentId, selectPendingTakeovers, selectSessions } from "../
 import { Avatar } from "./Avatar.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
+import { CompactModal } from "./Modal.tsx";
 import { ReiWordmark } from "./ReiWordmark.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { Tip } from "./Tip.tsx";
@@ -65,7 +67,7 @@ export const SIDEBAR_SHORTCUT = "Ctrl+\\";
 
 /** A row in a sidebar-style list (the current one is `aria-current="page"`). Phones get the taller touch target. */
 export const ROW_CLASS =
-  "flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-3 text-start text-sm text-sidebar-foreground no-underline outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground max-md:min-h-11 max-md:text-base";
+  "flex h-9 w-full min-w-0 items-center gap-2.5 rounded-2xl px-3 text-start text-sm text-sidebar-foreground no-underline outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground max-md:min-h-11 max-md:text-base";
 const SECTION_LABEL = "px-2.5 pb-1.5 pt-6 text-xs font-medium text-muted-foreground";
 
 export function Sidebar({
@@ -186,17 +188,17 @@ export function Sidebar({
         >
           {s.origin === "spawned" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="spawned" size={14} />
+              <Icon name="spawned" size="sm" />
             </span>
           )}
           {s.origin === "trigger" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="clock" size={14} />
+              <Icon name="clock" size="sm" />
             </span>
           )}
           {s.origin === "fork" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="branch" size={14} />
+              <Icon name="branch" size="sm" />
             </span>
           )}
           <span className="min-w-0 flex-1 truncate">{s.title}</span>
@@ -206,15 +208,12 @@ export function Sidebar({
         <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
+              <IconButton
+                icon="more"
+                label={`Actions for ${s.title}`}
                 className="text-muted-foreground opacity-0 group-hover/session:opacity-100 group-focus-within/session:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
-                aria-label={`Actions for ${s.title}`}
                 disabled={pinningId === s.id}
-              >
-                <Icon name="more" size={18} />
-              </Button>
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48" aria-label={`Actions for ${s.title}`}>
               <DropdownMenuItem
@@ -224,10 +223,10 @@ export function Sidebar({
                   setDialog({ kind: "rename", session: s });
                 }}
               >
-                <Icon name="edit" size={16} /> Rename
+                <Icon name="edit" /> Rename
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => togglePin(s)}>
-                <Icon name="pin" size={16} /> {s.pinned ? "Unpin" : "Pin"}
+                <Icon name="pin" /> {s.pinned ? "Unpin" : "Pin"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -237,18 +236,20 @@ export function Sidebar({
                   setDialog({ kind: "delete", session: s });
                 }}
               >
-                <Icon name="trash" size={16} /> Delete
+                <Icon name="trash" /> Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           {s.pinned && (
-            <span
-              className="inline-grid size-8 place-items-center text-muted-foreground"
-              aria-label="Pinned"
-              title="Pinned"
-            >
-              <Icon name="pin" size={15} />
-            </span>
+            <Tip label="Pinned">
+              <span
+                role="img"
+                className="inline-grid size-8 place-items-center text-muted-foreground"
+                aria-label="Pinned"
+              >
+                <Icon name="pin" size="sm" />
+              </span>
+            </Tip>
           )}
         </div>
       </li>
@@ -332,7 +333,7 @@ export function Sidebar({
         href="/library"
         aria-current={libraryOpen ? "page" : undefined}
       >
-        <Icon name="library" size={18} />
+        <Icon name="library" size="lg" />
         Library
       </a>
       <a
@@ -340,7 +341,7 @@ export function Sidebar({
         href="/knowledge"
         aria-current={knowledgeOpen ? "page" : undefined}
       >
-        <Icon name="knowledge" size={18} />
+        <Icon name="knowledge" size="lg" />
         Knowledge
       </a>
       <a
@@ -348,7 +349,7 @@ export function Sidebar({
         href="/spaces"
         aria-current={spacesOpen ? "page" : undefined}
       >
-        <Icon name="spaces" size={18} />
+        <Icon name="spaces" size="lg" />
         Spaces
       </a>
       <a
@@ -356,7 +357,7 @@ export function Sidebar({
         href="/background"
         aria-current={backgroundOpen ? "page" : undefined}
       >
-        <Icon name="activity" size={18} />
+        <Icon name="activity" size="lg" />
         Background Activity
       </a>
       <div ref={scrollRef} className="sidebar-scroll flex-1 overflow-y-auto px-2.5 pb-4 pt-2 [scrollbar-width:thin]">
@@ -380,7 +381,7 @@ export function Sidebar({
                       aria-current={selectedId === a.sessionId ? "page" : undefined}
                     >
                       <span className="mt-0.5 inline-grid shrink-0 text-attention-text" aria-hidden="true">
-                        <Icon name="shield" size={16} />
+                        <Icon name="shield" />
                       </span>
                       <WaitText
                         title={title}
@@ -400,7 +401,7 @@ export function Sidebar({
                       aria-current={selectedId === t.sessionId ? "page" : undefined}
                     >
                       <span className="mt-0.5 inline-grid shrink-0 text-attention-text" aria-hidden="true">
-                        <Icon name="pointer" size={16} />
+                        <Icon name="pointer" />
                       </span>
                       <WaitText
                         title={title}
@@ -476,7 +477,7 @@ export function Sidebar({
                 {pinnedSpaces.map((s) => (
                   <li key={s.id}>
                     <a href={spaceHref(s.id)} className={ROW_CLASS}>
-                      <Icon name="spaces" size={16} className="shrink-0 text-muted-foreground" />
+                      <Icon name="spaces" className="shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{s.title}</span>
                       {s.hasUnreadChanges && (
                         <span
@@ -521,11 +522,7 @@ export function Sidebar({
             </DropdownMenu>
           </div>
         </div>
-        {actionError && (
-          <p role="alert" className="mx-2.5 my-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
-            {actionError}
-          </p>
-        )}
+        {actionError && <InlineAlert className="mx-2.5 my-2 px-2.5 py-2 text-xs">{actionError}</InlineAlert>}
         {global.ready && sessions.length === 0 && !pagination?.loading && !pagination?.more ? (
           <p className="empty-hint px-2.5 py-6 text-sm text-muted-foreground">No chats yet. Start a chat to begin.</p>
         ) : (
@@ -576,7 +573,7 @@ export function Sidebar({
           className={cn("settings-row", ROW_CLASS)}
           aria-current={settingsOpen ? "page" : undefined}
         >
-          <Icon name="settings" size={18} />
+          <Icon name="settings" size="lg" />
           <span className="min-w-0 flex-1 truncate">Settings</span>
         </a>
         <span className="shrink-0 pr-2 text-xs tabular-nums text-muted-foreground">
@@ -584,48 +581,49 @@ export function Sidebar({
         </span>
       </div>
       {dialog?.kind === "rename" && (
-        <Dialog open onOpenChange={(open) => !open && !dialogBusy && setDialog(null)}>
-          <DialogContent
-            showCloseButton={false}
-            aria-describedby={undefined}
-            onEscapeKeyDown={(e) => dialogBusy && e.preventDefault()}
-            onOpenAutoFocus={(e) => {
+        <CompactModal
+          title="Rename chat"
+          busy={dialogBusy}
+          onClose={() => setDialog(null)}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            renameInput.current?.focus();
+            renameInput.current?.select();
+          }}
+          footer={
+            <>
+              <Button type="button" variant="outline" disabled={dialogBusy} onClick={() => setDialog(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={dialogBusy || !renameTitle.trim()}
+                onClick={() => void saveRename(renameTitle.replace(/\s+/g, " ").trim())}
+              >
+                {dialogBusy ? "Saving…" : "Save"}
+              </Button>
+            </>
+          }
+        >
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
               e.preventDefault();
-              renameInput.current?.focus();
-              renameInput.current?.select();
+              void saveRename(renameTitle.replace(/\s+/g, " ").trim());
             }}
           >
-            <DialogHeader>
-              <DialogTitle>Rename chat</DialogTitle>
-            </DialogHeader>
-            <form
-              className="grid gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveRename(renameTitle.replace(/\s+/g, " ").trim());
-              }}
-            >
-              <Input
-                ref={renameInput}
-                aria-label="Chat name"
-                value={renameTitle}
-                maxLength={80}
-                autoComplete="off"
-                disabled={dialogBusy}
-                onChange={(e) => setRenameTitle(e.target.value)}
-              />
-              {dialogError && <DialogError>{dialogError}</DialogError>}
-              <DialogFooter>
-                <Button type="button" variant="outline" disabled={dialogBusy} onClick={() => setDialog(null)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={dialogBusy || !renameTitle.trim()}>
-                  {dialogBusy ? "Saving…" : "Save"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+            <Input
+              ref={renameInput}
+              aria-label="Chat name"
+              value={renameTitle}
+              maxLength={80}
+              autoComplete="off"
+              disabled={dialogBusy}
+              onChange={(e) => setRenameTitle(e.target.value)}
+            />
+            {dialogError && <DialogError>{dialogError}</DialogError>}
+          </form>
+        </CompactModal>
       )}
       {dialog?.kind === "delete" && (
         <ConfirmDialog
@@ -700,7 +698,7 @@ function SidebarRail({
                 href={`/s/${encodeURIComponent(a.homeSessionId)}`}
                 aria-label={a.name}
                 aria-current={selectedId === a.homeSessionId ? "page" : undefined}
-                className="sidebar-rail-agent grid size-8 place-items-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
+                className="sidebar-rail-agent grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
               >
                 <Avatar value={a.avatar} size={24} />
               </a>
@@ -722,9 +720,9 @@ function RailLink({ href, label, icon, current }: { href: string; label: string;
         href={href}
         aria-label={label}
         aria-current={current ? "page" : undefined}
-        className="grid size-8 place-items-center rounded-lg text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"
+        className="grid size-8 place-items-center rounded-full text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"
       >
-        <Icon name={icon} size={18} />
+        <Icon name={icon} size="lg" />
       </a>
     </Tip>
   );

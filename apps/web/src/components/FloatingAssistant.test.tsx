@@ -1,6 +1,6 @@
 import type { Agent, Message } from "@rei/protocol";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@/test/render.tsx";
 import { approval, message, session, sessionBrowser, takeover } from "../test/fixtures.ts";
 import { FloatingAssistant } from "./FloatingAssistant.tsx";
 

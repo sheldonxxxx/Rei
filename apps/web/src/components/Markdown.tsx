@@ -184,15 +184,11 @@ function renderer(
             {img}
           </a>
         )}
-        <a
-          className="md-figure-download"
-          href={src}
-          download={name ?? ""}
-          aria-label={`Download ${label}`}
-          title="Download"
-        >
-          <Icon name="download" size={16} />
-        </a>
+        <Tip label="Download">
+          <a className="md-figure-download" href={src} download={name ?? ""} aria-label={`Download ${label}`}>
+            <Icon name="download" />
+          </a>
+        </Tip>
         {caption && <figcaption>{caption}</figcaption>}
       </figure>
     );
@@ -236,7 +232,7 @@ function renderer(
         const body = b.blocks.map((x, i) => block(x, i, chips));
         const head = (
           <>
-            <Icon name={meta.icon} size={16} />
+            <Icon name={meta.icon} />
             <span>{title}</span>
           </>
         );
@@ -370,12 +366,8 @@ function renderer(
         );
       const overdue = part.date < today();
       return (
-        <span
-          key={`${key}-${i}`}
-          className={`md-chip md-chip-date${overdue ? " overdue" : ""}`}
-          title={overdue ? "Past due" : undefined}
-        >
-          <Icon name="clock" size={12} />
+        <span key={`${key}-${i}`} className={`md-chip md-chip-date${overdue ? " overdue" : ""}`}>
+          <Icon name="clock" size="xs" />
           {part.date}
         </span>
       );
@@ -423,8 +415,8 @@ function renderer(
           const title = refs.pageTitle?.(node.pageId);
           if (title === null)
             return (
-              <span key={i} className="md-ref md-ref-gone" title="This page was moved to Trash or deleted">
-                <Icon name="file" size={14} />
+              <span key={i} className="md-ref md-ref-gone">
+                <Icon name="file" size="sm" />
                 {inlines(node.children, false)}
               </span>
             );
@@ -434,7 +426,6 @@ function renderer(
               key={i}
               className="md-ref"
               href={`/knowledge/${encodeURIComponent(node.pageId)}${node.anchor ? `#${encodeURIComponent(node.anchor)}` : ""}`}
-              title={title ?? undefined}
               onClick={
                 refs.openPage
                   ? (e) => {
@@ -446,7 +437,7 @@ function renderer(
                   : undefined
               }
             >
-              <Icon name="file" size={14} />
+              <Icon name="file" size="sm" />
               {label}
             </a>
           );
@@ -469,7 +460,7 @@ function renderer(
                   : undefined
               }
             >
-              <Icon name="spaces" size={14} />
+              <Icon name="spaces" size="sm" />
               {label}
             </a>
           );
@@ -513,8 +504,8 @@ function renderer(
     const shown = (Array.isArray(label) ? label.length > 0 : !!label) ? label : (f?.name ?? "File");
     if (f && !f.available)
       return (
-        <span key={key} className="md-ref md-ref-gone" title="This file was deleted from the Library">
-          <Icon name="file" size={14} />
+        <span key={key} className="md-ref md-ref-gone">
+          <Icon name="file" size="sm" />
           {shown} <span className="md-ref-note">File removed</span>
         </span>
       );
@@ -522,14 +513,14 @@ function renderer(
     if (refs.openFile)
       return (
         <button key={key} type="button" className="md-ref" onClick={() => refs.openFile!(fileId, versionId)}>
-          <Icon name="file" size={14} />
+          <Icon name="file" size="sm" />
           {shown}
           {version}
         </button>
       );
     return (
       <a key={key} className="md-ref" href={`/library/${encodeURIComponent(fileId)}`}>
-        <Icon name="file" size={14} />
+        <Icon name="file" size="sm" />
         {shown}
         {version}
       </a>
@@ -911,7 +902,7 @@ function MermaidBlock({ text }: { text: string }) {
               aria-pressed={source}
               onClick={() => setSource((v) => !v)}
             >
-              <Icon name="code" size={16} />
+              <Icon name="code" />
             </Button>
           </Tip>
           <CopyButton text={text} label="Copy code" />

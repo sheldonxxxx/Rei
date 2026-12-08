@@ -19,6 +19,7 @@ import {
 import { useNow } from "../lib/useNow.ts";
 import { ConfirmDialog, NATIVE_CHECK } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { TriggerForm } from "./TriggerForm.tsx";
 
@@ -131,15 +132,7 @@ export function TriggerDetail({ api, agents, id, rev, onBack, onDeleted }: Props
     return (
       <PageShell title="Trigger" {...back}>
         {error ? (
-          <div
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            <span>{error}</span>
-            <Button variant="ghost" size="sm" type="button" onClick={load}>
-              Try again
-            </Button>
-          </div>
+          <InlineAlert onRetry={load}>{error}</InlineAlert>
         ) : (
           <span className="spinner" role="status" aria-label="Loading" />
         )}
@@ -158,10 +151,9 @@ export function TriggerDetail({ api, agents, id, rev, onBack, onDeleted }: Props
         </p>
         <TriggerNext trigger={trigger} agentName={agents.length > 1 ? agent?.name : undefined} />
         {trigger.status === "paused" && trigger.pausedReason === "failures" && (
-          <p className="cfg-warn m-0 flex items-start gap-2 rounded-2xl bg-attention-soft px-3 py-2.5 text-sm text-attention-text [&_.icon]:mt-0.5">
-            <Icon name="alert" size={16} />
-            <span>Paused after {trigger.failures} failed runs in a row. Resume to try again.</span>
-          </p>
+          <InlineAlert tone="attention">
+            Paused after {trigger.failures} failed runs in a row. Resume to try again.
+          </InlineAlert>
         )}
       </div>
 
@@ -174,7 +166,7 @@ export function TriggerDetail({ api, agents, id, rev, onBack, onDeleted }: Props
           aria-busy={busy === "run"}
           onClick={() => void runNow()}
         >
-          <Icon name="forward" size={16} />
+          <Icon name="forward" />
           Run now
         </Button>
         {trigger.status !== "done" && (
@@ -196,7 +188,7 @@ export function TriggerDetail({ api, agents, id, rev, onBack, onDeleted }: Props
           className="danger-text text-destructive"
           onClick={() => setConfirmDelete(true)}
         >
-          <Icon name="trash" size={16} />
+          <Icon name="trash" />
           Delete
         </Button>
         {note && (
@@ -205,14 +197,7 @@ export function TriggerDetail({ api, agents, id, rev, onBack, onDeleted }: Props
           </span>
         )}
       </div>
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
 
       <section className="cfg-section flex min-w-0 flex-col gap-3 border-t pt-5" aria-labelledby="trigger-runs-h">
         <h4 id="trigger-runs-h" className="memory-h m-0 flex items-center gap-2 text-base font-semibold tracking-tight">
@@ -310,7 +295,7 @@ function RunRow({ run }: { run: TriggerRunSummary }) {
         {run.sessionId && (
           <a className="card-link" href={sessionHref(run.sessionId)}>
             Open chat
-            <Icon name="external" size={14} />
+            <Icon name="external" size="sm" />
           </a>
         )}
       </li>

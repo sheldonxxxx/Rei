@@ -42,7 +42,7 @@ export function UiImage({ url, alt = "", className = "", onOpen, openLabel }: Pr
           role="img"
           aria-label={alt ? `Image not available: ${alt}` : "Image not available"}
         >
-          <Icon name="image" size={18} />
+          <Icon name="image" size="lg" />
         </div>
       </div>
     );

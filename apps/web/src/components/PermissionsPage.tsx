@@ -10,7 +10,7 @@ import { ApiError, describeError } from "../api/client.ts";
 import { mcpTarget, useConnectorNames } from "../lib/connectors.tsx";
 import { PROFILE_HELP, PROFILE_LABEL, PROFILES } from "../lib/policy.ts";
 import { formatWhen } from "../lib/time.ts";
-import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SandboxNetworkSettings } from "./SandboxNetworkSettings.tsx";
 
@@ -98,7 +98,7 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
           </TabsTrigger>
         </TabsList>
         <TabsContent value="defaults">
-          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-new-chats">
+          <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="perm-new-chats">
             <h2 id="perm-new-chats" className="m-0 text-sm font-medium">
               New chats
             </h2>
@@ -110,7 +110,7 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
           </section>
         </TabsContent>
         <TabsContent value="sandbox">
-          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-sandbox">
+          <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="perm-sandbox">
             <h2 id="perm-sandbox" className="m-0 text-sm font-medium">
               Sandbox network
             </h2>
@@ -118,21 +118,11 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
           </section>
         </TabsContent>
         <TabsContent value="grants">
-          <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="perm-grants">
+          <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="perm-grants">
             <h2 id="perm-grants" className="m-0 text-sm font-medium">
               Allowed in advance
             </h2>
-            {error && (
-              <div
-                role="alert"
-                className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-              >
-                <span>{error}</span>
-                <Button variant="ghost" size="sm" type="button" onClick={load}>
-                  Try again
-                </Button>
-              </div>
-            )}
+            {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
             {!grants && !error && <span className="spinner" role="status" aria-label="Loading" />}
             {grants && grants.length === 0 && (
               <p className="m-0 text-sm text-muted-foreground">Nothing allowed in advance.</p>
@@ -199,14 +189,7 @@ function GrantRow({
           <span>{description}</span>
           <span>Allowed {formatWhen(grant.createdAt)}</span>
         </p>
-        {error && (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
       </div>
       <div className="grant-actions flex flex-wrap items-center gap-2">
         {confirming ? (
@@ -288,21 +271,11 @@ function DefaultProfileRow({ api, agent, showName }: { api: Api; agent: Agent; s
         </NativeSelect>
       </Field>
       {agent.defaultProfile === "yolo" && (
-        <p className="approval-warn strong yolo-warn rounded-2xl bg-attention-soft px-3 py-2.5 text-attention-text">
-          <Icon name="alert" size={16} />
-          <span>
-            YOLO skips most approvals. Content the agent reads on the web could talk it into things you wouldn't choose.
-          </span>
-        </p>
+        <InlineAlert tone="attention" className="approval-warn strong yolo-warn">
+          YOLO skips most approvals. Content the agent reads on the web could talk it into things you wouldn't choose.
+        </InlineAlert>
       )}
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
     </li>
   );
 }

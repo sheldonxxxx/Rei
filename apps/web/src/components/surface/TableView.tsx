@@ -73,7 +73,7 @@ export function TableView({ props }: { props: TableProps }) {
     <UiFrame kind="table" title={props.title}>
       {props.filterable && (
         <div className="ui-table-tools">
-          <Icon name="search" size={14} />
+          <Icon name="search" size="sm" />
           <Input
             type="search"
             className="h-8"
@@ -115,7 +115,7 @@ export function TableView({ props }: { props: TableProps }) {
                         {c.label}
                         <Icon
                           name="chevron"
-                          size={12}
+                          size="xs"
                           className={dir === 0 ? "opacity-30" : dir === -1 ? "rotate-180" : ""}
                         />
                       </button>
@@ -159,7 +159,7 @@ export function TableView({ props }: { props: TableProps }) {
               disabled={current === 0}
               onClick={() => setPage(current - 1)}
             >
-              <Icon name="back" size={14} />
+              <Icon name="back" />
             </Button>
           </Tip>
           <span className="ui-sub" aria-live="polite">
@@ -174,7 +174,7 @@ export function TableView({ props }: { props: TableProps }) {
               disabled={current >= pages - 1}
               onClick={() => setPage(current + 1)}
             >
-              <Icon name="forward" size={14} />
+              <Icon name="forward" />
             </Button>
           </Tip>
         </div>

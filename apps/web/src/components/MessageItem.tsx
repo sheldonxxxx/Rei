@@ -212,7 +212,7 @@ export function MessageAttachments({
               // An imported message's file the import did not carry: its name and why, nothing to open.
               <div className="attachment-card attachment-unavailable">
                 <span className="attachment-open">
-                  <Icon name="upload" size={20} />
+                  <Icon name="upload" size="lg" />
                   <span className="attachment-info">
                     <strong>{file.name}</strong>
                     <small>
@@ -240,26 +240,27 @@ export function MessageAttachments({
                       loading="lazy"
                     />
                   ) : (
-                    <Icon name="upload" size={20} />
+                    <Icon name="upload" size="lg" />
                   )}
                   <span className="attachment-info">
                     <strong>{file.name}</strong>
                     <small>{(file.size / 1024).toFixed(1)} KiB · Preview</small>
                   </span>
                 </button>
-                <a
-                  className="attachment-download"
-                  href={
-                    file.fileId && file.versionId
-                      ? fileContentUrl({ fileId: file.fileId, versionId: file.versionId })
-                      : attachmentUrl(sessionId, file.id)
-                  }
-                  download={file.name}
-                  aria-label={`Download ${file.name}`}
-                  title="Download"
-                >
-                  <Icon name="download" size={16} />
-                </a>
+                <Tip label="Download">
+                  <a
+                    className="attachment-download"
+                    href={
+                      file.fileId && file.versionId
+                        ? fileContentUrl({ fileId: file.fileId, versionId: file.versionId })
+                        : attachmentUrl(sessionId, file.id)
+                    }
+                    download={file.name}
+                    aria-label={`Download ${file.name}`}
+                  >
+                    <Icon name="download" />
+                  </a>
+                </Tip>
               </div>
             )}
           </li>
@@ -281,7 +282,7 @@ const knowledgeHref = (id: string) => `/knowledge/${encodeURIComponent(id)}`;
 
 /** An inline error under a message, and a quiet note ("Stopped"). */
 const NOTE_ERROR =
-  "note note-error mt-2 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";
+  "note note-error mt-2 flex items-start gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";
 const NOTE = "note mt-2.5 inline-flex items-center gap-1.5 text-xs text-muted-foreground";
 /** Edit, Copy, Fork, Inspect under a message: faint until you point at the message (touch keeps them visible). The hover rule is in styles/app.css. */
 const ACTIONS = "msg-actions mt-1.5 -ml-1.5 flex gap-0.5 transition-opacity";
@@ -413,7 +414,7 @@ export function MessageItem({
     if (!full) return null;
     return (
       <li className="msg msg-trigger text-sm text-muted-foreground" data-msg-id={message.id} data-enter={fade}>
-        <div className="flex items-center gap-3 rounded-xl bg-muted px-3 py-2">
+        <div className="flex items-center gap-3 rounded-2xl bg-muted px-3 py-2">
           <span className="min-w-0 flex-1 truncate">Background result · {message.trigger.triggerName}</span>
           {message.trigger.sessionId && (
             <a className="shrink-0 underline" href={sessionHref(message.trigger.sessionId)}>
@@ -488,7 +489,7 @@ function TriggerLine({
       className="trigger-icon inline-grid self-center text-muted-foreground group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:text-attention-text"
       aria-hidden="true"
     >
-      <Icon name={t.kind === "notify" ? "bell" : "clock"} size={14} />
+      <Icon name={t.kind === "notify" ? "bell" : "clock"} size="sm" />
     </span>
   );
   const name = (
@@ -502,7 +503,7 @@ function TriggerLine({
   if (t.kind === "notify") {
     return (
       <li className="msg msg-trigger group/trig text-center" data-kind={t.kind} data-enter={fade}>
-        <p className="trigger-line m-0 inline-flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 rounded-xl bg-muted px-3 py-1 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
+        <p className="trigger-line m-0 inline-flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 rounded-2xl bg-muted px-3 py-1 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
           {icon}
           {name}
           <span className="trigger-text min-w-0">{t.text}</span>
@@ -512,7 +513,7 @@ function TriggerLine({
   }
   return (
     <li className="msg msg-trigger group/trig text-left" data-kind={t.kind} data-enter={fade}>
-      <div className="trigger-box flex max-w-full flex-col gap-0.5 rounded-xl bg-muted px-3 py-2 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
+      <div className="trigger-box flex max-w-full flex-col gap-0.5 rounded-2xl bg-muted px-3 py-2 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
         <p className="trigger-head m-0 flex min-w-0 items-center gap-2">
           {icon}
           {name}
@@ -545,7 +546,7 @@ function InspectButton({ message, full }: { message: Message; full: FullHandlers
         aria-label="Inspect"
         onClick={() => full.onInspect(message.runId)}
       >
-        <Icon name="eye" size={16} />
+        <Icon name="eye" />
       </Button>
     </Tip>
   );
@@ -567,10 +568,8 @@ export function MessageSkillChips({
           key={s.id}
           className="inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/10 px-2 py-0.5 text-xs font-medium"
         >
-          <Icon name="sparkle" size={12} />
-          <span className="min-w-0 truncate" title={`${s.name} · version ${s.version}`}>
-            {s.name}
-          </span>
+          <Icon name="sparkle" size="xs" />
+          <span className="min-w-0 truncate">{s.name}</span>
           {onRemove && (
             <button
               type="button"
@@ -578,7 +577,7 @@ export function MessageSkillChips({
               aria-label={`Remove skill ${s.name}`}
               onClick={() => onRemove(s.id)}
             >
-              <Icon name="close" size={10} />
+              <Icon name="close" size="xs" />
             </button>
           )}
         </li>
@@ -677,7 +676,7 @@ function UserItem({
         </div>
         {error && (
           <p className={NOTE_ERROR} role="alert">
-            <Icon name="alert" size={16} />
+            <Icon name="alert" />
             <span>{error}</span>
           </p>
         )}
@@ -722,7 +721,7 @@ function UserItem({
                 disabled={busy !== null || versions.index <= 1}
                 onClick={() => void run("version", () => onVersion(message.id, "prev"))}
               >
-                <Icon name="back" size={16} />
+                <Icon name="back" />
               </Button>
             </Tip>
             <span className="text-xs tabular-nums text-muted-foreground">
@@ -743,7 +742,7 @@ function UserItem({
                 disabled={busy !== null || versions.index >= versions.count}
                 onClick={() => void run("version", () => onVersion(message.id, "next"))}
               >
-                <Icon name="forward" size={16} />
+                <Icon name="forward" />
               </Button>
             </Tip>
           </>
@@ -764,7 +763,7 @@ function UserItem({
                 setEditing(true);
               }}
             >
-              <Icon name="edit" size={16} />
+              <Icon name="edit" />
             </Button>
           </Tip>
         )}
@@ -772,7 +771,7 @@ function UserItem({
       </div>
       {error && (
         <p className={cn(NOTE_ERROR, "max-w-[min(80%,36rem)] self-end")} role="alert">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{error}</span>
         </p>
       )}
@@ -903,13 +902,13 @@ function AssistantItem({
       {message.status === "aborted" && <p className={NOTE}>Stopped</p>}
       {message.status === "error" && (
         <p className={NOTE_ERROR} role="note">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{describeErrorInfo(message.error)}</span>
         </p>
       )}
       {embeddedPreviewError && (
         <p className={NOTE_ERROR} role="alert">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{embeddedPreviewError}</span>
         </p>
       )}
@@ -939,7 +938,7 @@ function AssistantItem({
                 disabled={branching}
                 onClick={() => void branch()}
               >
-                <Icon name="branch" size={16} />
+                <Icon name="branch" />
               </Button>
             </Tip>
           )}
@@ -953,7 +952,7 @@ function AssistantItem({
                 aria-label="Fork from here"
                 onClick={() => full.onFork(message.id)}
               >
-                <Icon name="branch" size={16} />
+                <Icon name="branch" />
               </Button>
             </Tip>
           )}
@@ -962,7 +961,7 @@ function AssistantItem({
       )}
       {branchError && (
         <p className={NOTE_ERROR} role="alert">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{branchError}</span>
         </p>
       )}
@@ -1012,7 +1011,7 @@ function ReportItem({
       >
         <div className="card-head report-head flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className={cn("outcome-icon inline-grid shrink-0", OUTCOME_TONE[report.outcome])} aria-hidden="true">
-            <Icon name={icon} size={16} />
+            <Icon name={icon} />
           </span>
           <span className="report-line min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{`${report.title} ${verb}`}</span>
           {summary && (
@@ -1031,7 +1030,7 @@ function ReportItem({
           <Button asChild variant="ghost" size="xs" className="card-link text-muted-foreground">
             <a href={sessionHref(report.sessionId, report.resultId)} className="no-underline">
               Open session
-              <Icon name="external" size={14} />
+              <Icon name="external" />
             </a>
           </Button>
         </div>
@@ -1093,7 +1092,7 @@ export function PendingItem({
       </div>
       {pending.error && (
         <p className={NOTE_ERROR}>
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{pending.error}</span>
           <Button
             type="button"

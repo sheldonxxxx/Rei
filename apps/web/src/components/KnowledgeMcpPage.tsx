@@ -15,6 +15,8 @@ import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { indexKnowledgeTree, KnowledgeFolderTree } from "./KnowledgeFolderTree.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { Tip } from "./Tip.tsx";
@@ -159,7 +161,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
                 setEditing({ mode: "create" });
               }}
             >
-              <Icon name="plus" size={16} />
+              <Icon name="plus" data-icon="inline-start" />
               New token
             </Button>
           ) : undefined
@@ -187,17 +189,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
             <TabsTrigger value="endpoint">Endpoint</TabsTrigger>
           </TabsList>
           <TabsContent value="tokens" className="flex min-w-0 flex-col gap-3">
-            {error && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
-              >
-                <span>{error}</span>
-                <Button type="button" variant="outline" size="sm" onClick={() => void load()}>
-                  Retry
-                </Button>
-              </div>
-            )}
+            {error && <InlineAlert onRetry={() => void load()}>{error}</InlineAlert>}
 
             {tokens === null && !error ? (
               <p className="m-0 text-sm text-muted-foreground">Loading…</p>
@@ -205,7 +197,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
               <Empty className="border bg-card">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
-                    <Icon name="plug" size={20} />
+                    <Icon name="plug" />
                   </EmptyMedia>
                   <EmptyTitle>No MCP tokens yet</EmptyTitle>
                   <EmptyDescription>
@@ -247,7 +239,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
                   or Delete.
                 </p>
               </div>
-              <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border bg-muted/50 px-3 py-2">
+              <div className="flex min-w-0 items-center justify-between gap-2 rounded-2xl border bg-muted/50 px-3 py-2">
                 <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{endpointUrl}</code>
                 <CopyButton text={endpointUrl} label="Copy endpoint URL" />
               </div>
@@ -255,7 +247,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
                 <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
                   Client setup example
                 </summary>
-                <div className="mt-2 flex flex-col gap-2 rounded-xl border bg-muted/40 p-3">
+                <div className="mt-2 flex flex-col gap-2 rounded-2xl border bg-muted/40 p-3">
                   <p className="m-0 text-muted-foreground">
                     Send <code className="font-mono">Authorization: Bearer &lt;token&gt;</code> over Streamable HTTP
                     (POST):
@@ -330,7 +322,7 @@ function TokenRow({
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-foreground [overflow-wrap:anywhere]">{token.name}</span>
-            <code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+            <code className="rounded-2xl bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
               {token.tokenPrefix}…
             </code>
             <Badge variant={token.enabled ? "success" : "secondary"}>{token.enabled ? "Active" : "Disabled"}</Badge>
@@ -351,42 +343,9 @@ function TokenRow({
               />
             </span>
           </Tip>
-          <Tip label="Edit">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Edit ${token.name}`}
-              onClick={onEdit}
-            >
-              <Icon name="edit" size={16} />
-            </Button>
-          </Tip>
-          <Tip label="Rotate secret">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Rotate secret for ${token.name}`}
-              onClick={onRotate}
-            >
-              <Icon name="reload" size={16} />
-            </Button>
-          </Tip>
-          <Tip label="Revoke">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              aria-label={`Revoke ${token.name}`}
-              onClick={onRevoke}
-            >
-              <Icon name="trash" size={16} />
-            </Button>
-          </Tip>
+          <IconButton icon="edit" label={`Edit ${token.name}`} disabled={busy} onClick={onEdit} />
+          <IconButton icon="reload" label={`Rotate secret for ${token.name}`} disabled={busy} onClick={onRotate} />
+          <IconButton icon="trash" label={`Revoke ${token.name}`} disabled={busy} onClick={onRevoke} />
         </div>
       </div>
 
@@ -414,9 +373,9 @@ function TokenRow({
           {token.allowedPages.map((p) => (
             <li
               key={p.pageId}
-              className="inline-flex max-w-full items-center gap-1.5 rounded-xl border bg-muted/40 px-2.5 py-1 text-xs"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-1 text-xs"
             >
-              <Icon name="folder" size={12} className="shrink-0 text-muted-foreground" />
+              <Icon name="folder" size="xs" className="shrink-0 text-muted-foreground" />
               <span className="truncate">{p.path ?? p.title ?? p.pageId}</span>
               {p.status === "trashed" && <Badge variant="attention">In Trash</Badge>}
               {p.status === "missing" && <Badge variant="destructive">Missing</Badge>}
@@ -655,14 +614,14 @@ function SecretRevealCard({
       <div className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">Bearer token</span>
-          <div className="flex items-center justify-between gap-2 rounded-xl border bg-muted/50 px-3 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-2xl border bg-muted/50 px-3 py-2">
             <code className="min-w-0 flex-1 break-all font-mono text-xs">{secret}</code>
             <CopyButton text={secret} label="Copy secret" compact />
           </div>
         </div>
         <div className="flex flex-col gap-1">
           <span className="text-xs font-medium text-muted-foreground">Authorization header</span>
-          <div className="flex items-center justify-between gap-2 rounded-xl border bg-muted/50 px-3 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-2xl border bg-muted/50 px-3 py-2">
             <code className="min-w-0 flex-1 break-all font-mono text-xs">{bearerHeader}</code>
             <CopyButton text={bearerHeader} label="Copy Authorization header" compact />
           </div>
@@ -671,7 +630,7 @@ function SecretRevealCard({
           <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
             MCP client config JSON
           </summary>
-          <div className="mt-2 flex flex-col gap-2 rounded-xl border bg-muted/40 p-3">
+          <div className="mt-2 flex flex-col gap-2 rounded-2xl border bg-muted/40 p-3">
             <div className="flex justify-end">
               <CopyButton text={configJson} label="Copy MCP client config" compact />
             </div>

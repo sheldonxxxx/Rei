@@ -16,6 +16,7 @@ import type { MemoryRev } from "../stream/hooks.ts";
 import { Avatar } from "./Avatar.tsx";
 import { SearchIndexSection } from "./HistorySearch.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { LineDiff } from "./MemoryCards.tsx";
 import { MemoryExtractionSettings } from "./MemoryExtractionSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
@@ -62,17 +63,7 @@ export function MemoryPage({ api, agents, rev }: Props) {
 
   return (
     <PageShell title="Memory" className="memory-page">
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
         <TabsList
           aria-label="Memory settings"
@@ -279,7 +270,7 @@ function AddLine({
           aria-label={`Add a line to ${label}`}
           onClick={() => setOpen(true)}
         >
-          <Icon name="plus" size={16} />
+          <Icon name="plus" />
           Add a line
         </Button>
       </div>
@@ -476,14 +467,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
               )}
             </span>
           </p>
-          {error && (
-            <p
-              role="alert"
-              className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-            >
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert>{error}</InlineAlert>}
           {mode === "delete" ? (
             <div
               className="memory-line-actions -ml-2 mt-2 flex flex-wrap items-center gap-1"
@@ -532,7 +516,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                     setMode("edit");
                   }}
                 >
-                  <Icon name="edit" size={16} />
+                  <Icon name="edit" />
                   Edit
                 </Button>
               </Tip>
@@ -546,7 +530,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                   aria-label={`History: ${line.text}`}
                   onClick={() => setVersionsOpen((v) => !v)}
                 >
-                  <Icon name="clock" size={16} />
+                  <Icon name="clock" />
                   History
                 </Button>
               </Tip>
@@ -559,7 +543,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                   aria-label={`Delete: ${line.text}`}
                   onClick={() => setMode("delete")}
                 >
-                  <Icon name="trash" size={16} />
+                  <Icon name="trash" />
                   Delete
                 </Button>
               </Tip>
@@ -612,14 +596,7 @@ function Versions({ api, line, id, onChanged }: { api: Api; line: MemoryLine; id
       aria-label="Versions"
     >
       {!changes && !error && <span className="spinner" role="status" aria-label="Loading versions" />}
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {changes && (
         <ol className="version-list m-0 flex list-none flex-col gap-3 p-0">
           {[...changes].reverse().map((c) => (
@@ -651,7 +628,7 @@ function Versions({ api, line, id, onChanged }: { api: Api; line: MemoryLine; id
                   aria-label={`Undo ${CHANGE_VERB[c.op].toLowerCase()}: ${c.after ?? c.before ?? ""}`}
                   onClick={() => void undo(c)}
                 >
-                  <Icon name="undo" size={14} />
+                  <Icon name="undo" />
                   Undo
                 </Button>
               )}

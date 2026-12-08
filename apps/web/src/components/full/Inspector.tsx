@@ -12,6 +12,7 @@ import { duration } from "../../lib/trace.ts";
 import type { TraceState } from "../../lib/useTrace.ts";
 import { ActivityRow } from "../ActivityRow.tsx";
 import { Icon } from "../Icon.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { FULL_SHEET, PANEL_HEAD, PANEL_TITLE, SHEET_SCRIM, SIDE_PANEL } from "../panelStyles.ts";
 import { Tip } from "../Tip.tsx";
 import { FACTS, QUIET, SECTION } from "./factStyles.ts";
@@ -173,11 +174,7 @@ export function Inspector({ id, api, session, agent, sessions, trace, messages, 
               />
             ) : (
               <>
-                {trace.error && (
-                  <p className="form-error" role="alert">
-                    {trace.error}
-                  </p>
-                )}
+                {trace.error && <InlineAlert>{trace.error}</InlineAlert>}
                 {!trace.loaded && !trace.error && (
                   <p className={QUIET} role="status">
                     Loading…

@@ -1,6 +1,6 @@
 import type { BackgroundDetail } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { memoryChange } from "../test/fixtures.ts";
 import { BackgroundActivity } from "./BackgroundActivity.tsx";
 

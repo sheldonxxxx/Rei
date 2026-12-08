@@ -19,7 +19,7 @@ export function LongText({
   const cut = !all && text.length > limit;
   return (
     <div className={cn("long-text", className)}>
-      <pre className="m-0 max-h-[28rem] overflow-auto rounded-lg border bg-muted px-2.5 py-2 font-[inherit] text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <pre className="m-0 max-h-[28rem] overflow-auto rounded-2xl border bg-muted px-2.5 py-2 font-[inherit] text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
         {cut ? text.slice(0, limit) : text}
       </pre>
       {text.length > limit && (

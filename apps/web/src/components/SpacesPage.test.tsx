@@ -1,6 +1,6 @@
 import type { Agent, SpaceDetail, SpaceSummary } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { SPACES_TRASH_ROUTE, SpacesPage } from "./SpacesPage.tsx";
 
@@ -84,9 +84,13 @@ describe("SpacesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pin Q2 Sprint" }));
     await waitFor(() => expect(updateSpace).toHaveBeenCalledWith("spc_2", { pinned: true }));
 
-    fireEvent.change(screen.getByLabelText("Filter status"), { target: { value: "archived" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(await screen.findByLabelText("Filter status"), { target: { value: "archived" } });
     fireEvent.change(screen.getByLabelText("Search Spaces"), { target: { value: "Kyoto" } });
     await waitFor(() => expect(listSpaces).toHaveBeenCalledWith({ status: "archived", q: "Kyoto" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Status: Archived filter" }));
+    await waitFor(() => expect(listSpaces).toHaveBeenCalledWith({ status: "active", q: "Kyoto" }));
 
     fireEvent.click(screen.getByRole("button", { name: "New Space" }));
     const dialog = await screen.findByRole("dialog");
@@ -96,7 +100,7 @@ describe("SpacesPage", () => {
     expect(window.location.pathname).toBe("/spaces/spc_3");
   });
 
-  it("renders Trash and supports Restore and Delete forever", async () => {
+  it("renders Trash and supports Restore and Delete permanently", async () => {
     const old = summary("spc_old", "Old Plan", { trashedAt: 3000 });
     const spaceTrash = vi.fn().mockResolvedValue({ spaces: [old] });
     const restoreSpace = vi.fn().mockResolvedValue({ space: detail({ ...old, trashedAt: null }) });
@@ -120,9 +124,9 @@ describe("SpacesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => expect(restoreSpace).toHaveBeenCalledWith("spc_old"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     const confirm = await screen.findByRole("alertdialog");
-    fireEvent.click(within(confirm).getByRole("button", { name: "Delete forever" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete permanently" }));
     await waitFor(() => expect(purgeSpace).toHaveBeenCalledWith("spc_old"));
   });
 
