@@ -11,7 +11,12 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
-import { type CatalogConnector, GMAIL_CONNECTOR, matchesCatalogUrl } from "../lib/connector-catalog.ts";
+import {
+  type CatalogConnector,
+  GITHUB_CONNECTOR,
+  GMAIL_CONNECTOR,
+  matchesCatalogUrl,
+} from "../lib/connector-catalog.ts";
 import { newId } from "../lib/id.ts";
 import { CONNECTORS_PATH, connectorHref, navigate as goRoute, pluginHref } from "../lib/route.ts";
 import { ConnectorMarketplace } from "./ConnectorMarketplace.tsx";
@@ -202,59 +207,66 @@ type OAuthCredentials = { clientId: string; clientSecret: string };
 
 function ClientIdFields({
   busy,
-  gmail = false,
+  provider,
   children,
   onSubmit,
 }: {
   busy: boolean;
-  gmail?: boolean;
+  provider?: typeof GMAIL_CONNECTOR | typeof GITHUB_CONNECTOR;
   children?: React.ReactNode;
   onSubmit: (creds: OAuthCredentials) => void;
 }) {
+  const gmail = provider?.id === "gmail";
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
   const idId = useId();
   const secretId = useId();
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (gmail) form.current?.focus();
-  }, [gmail]);
-  const redirectUri = gmail ? `${window.location.origin}/api/mcp/oauth/callback` : "";
+    if (provider) form.current?.focus();
+  }, [provider]);
+  const redirectUri = `${window.location.origin}/api/mcp/oauth/callback`;
   return (
     <form
       className="setting-controls flex min-w-0 w-full max-w-xl flex-col gap-3"
       method="post"
       ref={form}
-      tabIndex={gmail ? -1 : undefined}
-      aria-label={gmail ? "Google OAuth client" : "OAuth client"}
+      tabIndex={provider ? -1 : undefined}
+      aria-label={provider ? `${provider.publisher} OAuth client` : "OAuth client"}
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && clientId.trim() && (!gmail || clientSecret.trim()))
+        if (!busy && clientId.trim() && (!provider || clientSecret.trim()))
           onSubmit({ clientId: clientId.trim(), clientSecret: clientSecret.trim() });
       }}
     >
       {gmail ? (
-        <>
-          <FieldDescription>
-            Create a Web application OAuth client in Google Cloud Personal mode with “Use this client for an AI-powered
-            agent” enabled. Personal mode enables the Gmail APIs for you.{" "}
-            <a href={GMAIL_CONNECTOR.docsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-              Google’s setup guide
-            </a>
-          </FieldDescription>
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <span className="text-sm font-medium">Authorized redirect URI</span>
-            <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
-              <code className="select-all min-w-0 flex-1 break-all text-xs">{redirectUri}</code>
-              <CopyButton text={redirectUri} label="Copy redirect URI" />
-            </div>
-          </div>
-        </>
+        <FieldDescription>
+          Create a Web application OAuth client in Google Cloud Personal mode with “Use this client for an AI-powered
+          agent” enabled. Personal mode enables the Gmail APIs for you.{" "}
+          <a href={GMAIL_CONNECTOR.docsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            Google’s setup guide
+          </a>
+        </FieldDescription>
+      ) : provider ? (
+        <FieldDescription>
+          Register a GitHub App and add this URL as its callback URL. Enter the app’s client ID and client secret.{" "}
+          <a href={provider.docsUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+            GitHub’s setup guide
+          </a>
+        </FieldDescription>
       ) : (
         <FieldDescription>
-          This server can't set up sign-in by itself. Enter the client ID from its developer settings.
+          This server can't set up sign-in by itself. Register the redirect URI in the provider's developer settings,
+          then enter the client ID.
         </FieldDescription>
       )}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-sm font-medium">Authorized redirect URI</span>
+        <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+          <code className="select-all min-w-0 flex-1 break-all text-xs">{redirectUri}</code>
+          <CopyButton text={redirectUri} label="Copy redirect URI" />
+        </div>
+      </div>
       {children}
       <Label htmlFor={idId} className="setting-label text-sm font-medium">
         Client ID
@@ -271,14 +283,14 @@ function ClientIdFields({
         onChange={(e) => setClientId(e.target.value)}
       />
       <Label htmlFor={secretId} className="setting-label text-sm font-medium">
-        {gmail ? "Client secret" : "Client secret (if it has one)"}
+        {provider ? "Client secret" : "Client secret (if it has one)"}
       </Label>
       <Input
         id={secretId}
         name="clientSecret"
         className="setting-input w-full"
         type="password"
-        required={gmail}
+        required={Boolean(provider)}
         autoComplete="off"
         spellCheck={false}
         value={clientSecret}
@@ -286,29 +298,36 @@ function ClientIdFields({
       />
       <div className="setting-line flex min-w-0 flex-wrap items-center gap-3">
         <Button variant="default" type="submit" disabled={busy}>
-          {gmail ? (busy ? "Opening Google…" : "Continue to Google") : "Continue to sign in"}
+          {provider
+            ? busy
+              ? `Opening ${provider.publisher}…`
+              : `Continue to ${provider.publisher}`
+            : "Continue to sign in"}
         </Button>
       </div>
     </form>
   );
 }
 
-function GmailSetup({
+function PresetConnectorSetup({
+  preset,
   api,
   connectors,
   navigate,
   onAdded,
   onBack,
 }: {
+  preset: CatalogConnector;
   api: ConnectorsApi;
   connectors: Connector[];
   navigate: (url: string) => void;
   onAdded: () => void;
   onBack: () => void;
 }) {
+  const provider = preset.id === "gmail" || preset.id === "github" ? preset : undefined;
   const nameId = useId();
   const [name, setName] = useState(() =>
-    connectors.some((item) => matchesCatalogUrl(item.url, GMAIL_CONNECTOR)) ? "" : GMAIL_CONNECTOR.name,
+    connectors.some((item) => matchesCatalogUrl(item.url, preset)) ? "" : preset.name,
   );
   const creation = useRef<{ name: string; requestId: string } | null>(null);
   const connectorId = useRef<string | null>(null);
@@ -330,11 +349,11 @@ function GmailSetup({
     onError: setError,
   });
 
-  async function submit(creds: OAuthCredentials) {
+  async function submit(creds?: OAuthCredentials) {
     if (!creation.current) {
       const label = name.trim();
       if (!label) {
-        setError("Enter a name for this Gmail account.");
+        setError(`Enter a name for this ${preset.name} account.`);
         return;
       }
       if (connectors.some((item) => item.name.toLowerCase() === label.toLowerCase())) {
@@ -347,7 +366,7 @@ function GmailSetup({
     setError(null);
     try {
       if (!connectorId.current) {
-        const { connector } = await api.createConnector({ url: GMAIL_CONNECTOR.url, ...creation.current });
+        const { connector } = await api.createConnector({ url: preset.url, ...creation.current });
         connectorId.current = connector.id;
         onAdded();
       }
@@ -359,29 +378,49 @@ function GmailSetup({
     }
   }
 
+  const accountName = (
+    <div className="flex min-w-0 flex-col gap-2">
+      <Label htmlFor={nameId} className="setting-label text-sm font-medium">
+        Account name
+      </Label>
+      <Input
+        id={nameId}
+        name="accountName"
+        className="setting-input w-full"
+        placeholder={`${preset.name} Work`}
+        value={name}
+        required
+        maxLength={80}
+        readOnly={creation.current !== null}
+        onChange={(event) => {
+          setName(event.target.value);
+          setError(null);
+        }}
+      />
+    </div>
+  );
+  const busy = creating || signIn.busy;
+
   return (
-    <PageShell title="Set up Gmail" backLabel="Back to Connectors" onBack={onBack}>
-      <ClientIdFields gmail busy={creating || signIn.busy} onSubmit={(creds) => void submit(creds)}>
-        <div className="flex min-w-0 flex-col gap-2">
-          <Label htmlFor={nameId} className="setting-label text-sm font-medium">
-            Account name
-          </Label>
-          <Input
-            id={nameId}
-            name="accountName"
-            className="setting-input w-full"
-            placeholder="Gmail Work"
-            value={name}
-            required
-            maxLength={80}
-            readOnly={creation.current !== null}
-            onChange={(event) => {
-              setName(event.target.value);
-              setError(null);
-            }}
-          />
-        </div>
-      </ClientIdFields>
+    <PageShell title={`Set up ${preset.name}`} backLabel="Back to Connectors" onBack={onBack}>
+      {provider || signIn.needsClient ? (
+        <ClientIdFields provider={provider} busy={busy} onSubmit={(creds) => void submit(creds)}>
+          {accountName}
+        </ClientIdFields>
+      ) : (
+        <form
+          className="setting-controls flex min-w-0 w-full max-w-xl flex-col items-start gap-3 [&>div]:w-full"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy) void submit();
+          }}
+        >
+          {accountName}
+          <Button type="submit" disabled={busy}>
+            {busy ? "Connecting…" : error ? "Try again" : `Continue to ${preset.name}`}
+          </Button>
+        </form>
+      )}
       {error && (
         <p role="alert" className="form-error">
           {error}
@@ -420,11 +459,13 @@ function ConnectorList({
     load();
   }, [load, rev]);
 
-  if (selected?.id === "gmail") {
+  if (selected && connectors) {
     return (
-      <GmailSetup
+      <PresetConnectorSetup
+        key={selected.id}
+        preset={selected}
         api={api}
-        connectors={connectors ?? []}
+        connectors={connectors}
         navigate={navigate}
         onAdded={load}
         onBack={() => setSelected(null)}
@@ -497,15 +538,7 @@ function ConnectorList({
         </ul>
       )}
       <ConnectorMarketplace connectors={connectors} disabled={adding} onSelect={setSelected} />
-      <AddConnector
-        key={selected?.id ?? "custom"}
-        api={api}
-        navigate={navigate}
-        onAdded={load}
-        preset={selected}
-        onCustom={() => setSelected(null)}
-        onBusyChange={setAdding}
-      />
+      <AddConnector api={api} navigate={navigate} onAdded={load} onBusyChange={setAdding} />
     </PageShell>
   );
 }
@@ -514,19 +547,15 @@ function AddConnector({
   api,
   navigate,
   onAdded,
-  preset,
-  onCustom,
   onBusyChange,
 }: {
   api: ConnectorsApi;
   navigate: (url: string) => void;
   onAdded: () => void;
-  preset: CatalogConnector | null;
-  onCustom: () => void;
   onBusyChange: (busy: boolean) => void;
 }) {
-  const [url, setUrl] = useState<string>(preset?.url ?? "");
-  const [name, setName] = useState<string>(preset?.name ?? "");
+  const [url, setUrl] = useState("");
+  const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
   const [token, setToken] = useState("");
   const [tokenHeader, setTokenHeader] = useState("");
@@ -562,7 +591,6 @@ function AddConnector({
         setAdded(connector);
         await signIn.start(undefined, connector.id);
       } else {
-        onCustom();
         setUrl("");
         setName("");
         setToken("");
@@ -584,37 +612,13 @@ function AddConnector({
     await connect();
   }
 
-  // Picking a catalog connector goes straight to its sign-in. The form only shows when the server needs a client ID
-  // or the attempt fails, so the user can retry. The form remounts for each pick, so this runs once per pick.
-  const pickStarted = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once on mount, with the preset's own values.
-  useEffect(() => {
-    if (!preset || pickStarted.current) return;
-    pickStarted.current = true;
-    void connect();
-  }, [preset]);
-
   return (
     <Field
       orientation="vertical"
       className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t setting-stack items-stretch"
     >
       <FieldContent className="setting-text min-w-0">
-        <FieldTitle className="setting-label text-sm font-medium">
-          {preset ? `Set up ${preset.name}` : "Add a connector"}
-        </FieldTitle>
-        {preset && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="w-fit"
-            disabled={busy || signIn.busy}
-            onClick={onCustom}
-          >
-            Use a custom connector
-          </Button>
-        )}
+        <FieldTitle className="setting-label text-sm font-medium">Add a connector</FieldTitle>
       </FieldContent>
       {added && signIn.needsClient ? (
         <ClientIdFields busy={signIn.busy} onSubmit={(creds) => void signIn.start(creds, added.id)} />
@@ -976,7 +980,7 @@ export function ConnectorDetail({
           className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t setting-stack items-stretch"
         >
           <ClientIdFields
-            gmail={matchesCatalogUrl(connector.url, GMAIL_CONNECTOR)}
+            provider={[GMAIL_CONNECTOR, GITHUB_CONNECTOR].find((preset) => matchesCatalogUrl(connector.url, preset))}
             busy={signIn.busy}
             onSubmit={(creds) => void signIn.start(creds)}
           />

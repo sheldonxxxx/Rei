@@ -135,14 +135,54 @@ describe("Connectors list", () => {
     expect(await screen.findByText("Standalone: no plugin owns it")).toBeTruthy();
   });
 
-  it("sets up Notion straight into the curated endpoint's OAuth flow, with no separate add step", async () => {
+  it("names a Notion account before starting provider sign-in", async () => {
     const api = makeApi();
     const navigate = renderPage(api);
     fireEvent.click(await screen.findByRole("button", { name: "Set up Notion" }));
+    expect((screen.getByLabelText("Account name") as HTMLInputElement).value).toBe("Notion");
+    expect(api.createConnector).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Notion" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://auth.example/go"));
-    expect(api.createConnector).toHaveBeenCalledWith({ name: "Notion", url: "https://mcp.notion.com/mcp" });
+    expect(api.createConnector).toHaveBeenCalledWith({
+      name: "Notion",
+      url: "https://mcp.notion.com/mcp",
+      requestId: expect.any(String),
+    });
     expect(api.startConnectorSignIn).toHaveBeenCalledWith("con_9", {});
     expect(screen.queryByRole("button", { name: "Add connector" })).toBeNull();
+  });
+
+  it("uses the shared named-account setup and collects GitHub OAuth credentials before creating the account", async () => {
+    const endpoint = "https://api.githubcopilot.com/mcp/";
+    const api = makeApi({
+      getConnectors: vi.fn().mockResolvedValue({
+        connectors: [conn({ name: "GitHub Work", url: endpoint.slice(0, -1) })],
+      }),
+      startConnectorSignIn: vi.fn().mockResolvedValue({ authorizationUrl: "https://github.com/login/oauth/authorize" }),
+    });
+    const navigate = renderPage(api);
+    const accounts = await screen.findByRole("list", { name: "GitHub accounts" });
+    expect(within(accounts).getByRole("link", { name: "Manage GitHub Work" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add GitHub account" }));
+    expect(screen.getByText(window.location.origin + "/api/mcp/oauth/callback")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy redirect URI" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "GitHub Personal" } });
+    fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "github-client" } });
+    const submit = screen.getByRole("button", { name: "Continue to GitHub" });
+    fireEvent.click(submit);
+    expect(api.createConnector).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Client secret"), { target: { value: "fixture-secret" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://github.com/login/oauth/authorize"));
+    expect(api.createConnector).toHaveBeenCalledExactlyOnceWith({
+      name: "GitHub Personal",
+      url: endpoint,
+      requestId: expect.any(String),
+    });
+    expect(api.startConnectorSignIn).toHaveBeenCalledExactlyOnceWith("con_9", {
+      clientId: "github-client",
+      clientSecret: "fixture-secret",
+    });
   });
 
   it("sets up Gmail only after collecting the Google client and retries without adding it twice", async () => {
@@ -239,18 +279,36 @@ describe("Connectors list", () => {
     expect(api.createConnector).not.toHaveBeenCalled();
   });
 
-  it("opens an existing catalog connector even when it is renamed or needs sign-in", async () => {
+  it("lists each Notion account and adds a separate named account from its card", async () => {
+    const url = "https://mcp.notion.com/mcp";
     const api = makeApi({
       getConnectors: vi.fn().mockResolvedValue({
-        connectors: [conn({ name: "Work wiki", url: "https://mcp.notion.com/mcp/", status: "needs_auth" })],
+        connectors: [
+          conn({ name: "Work wiki", url: `${url}/`, status: "needs_auth" }),
+          conn({ id: "con_2", name: "Home wiki", url }),
+        ],
       }),
     });
-    renderPage(api);
-    expect((await screen.findByRole("link", { name: "Manage Notion" })).getAttribute("href")).toBe(
+    const navigate = renderPage(api);
+    const accounts = await screen.findByRole("list", { name: "Notion accounts" });
+    expect(within(accounts).getByRole("link", { name: "Finish Work wiki setup" }).getAttribute("href")).toBe(
       "/settings/connectors/con_1",
     );
-    expect(screen.queryByRole("button", { name: "Set up Notion" })).toBeNull();
-    expect(api.createConnector).not.toHaveBeenCalled();
+    expect(within(accounts).getByRole("link", { name: "Manage Home wiki" }).getAttribute("href")).toBe(
+      "/settings/connectors/con_2",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add Notion account" }));
+    const name = screen.getByLabelText("Account name") as HTMLInputElement;
+    expect(name.value).toBe("");
+    fireEvent.change(name, { target: { value: "Study wiki" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Notion" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://auth.example/go"));
+    expect(api.createConnector).toHaveBeenCalledExactlyOnceWith({
+      name: "Study wiki",
+      url,
+      requestId: expect.any(String),
+    });
+    expect(api.startConnectorSignIn).toHaveBeenCalledExactlyOnceWith("con_9", {});
   });
 
   it("returns from Gmail setup to the custom connector form", async () => {
@@ -273,7 +331,8 @@ describe("Connectors list", () => {
     });
     const navigate = renderPage(api);
     fireEvent.click(await screen.findByRole("button", { name: "Set up Notion" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Try sign-in again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Notion" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("https://auth.example/retry"));
     expect(api.createConnector).toHaveBeenCalledTimes(1);
   });
@@ -335,6 +394,8 @@ describe("Connectors list", () => {
     fireEvent.change(await screen.findByLabelText("Address"), { target: { value: "https://t.example/mcp" } });
     fireEvent.click(screen.getByRole("button", { name: "Add connector" }));
     expect(await screen.findByText(/can't set up sign-in by itself/)).toBeTruthy();
+    expect(screen.getByText(window.location.origin + "/api/mcp/oauth/callback")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy redirect URI" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Client ID"), { target: { value: "abc" } });
     fireEvent.change(screen.getByLabelText(/Client secret/), { target: { value: "shh" } });
     fireEvent.click(screen.getByRole("button", { name: "Continue to sign in" }));
