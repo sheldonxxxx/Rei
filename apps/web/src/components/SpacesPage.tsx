@@ -15,10 +15,15 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { navigate, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
+import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { SpaceView } from "./SpaceView.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 export const SPACES_TRASH_ROUTE = "trash";
 
@@ -252,19 +257,11 @@ export function SpacesPage({
   if (spaceId === SPACES_TRASH_ROUTE) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Back to Spaces"
-            onClick={() => navigate(spaceHref())}
-          >
-            <Icon name="back" />
-          </Button>
-          <h1 className="m-0 text-base font-semibold">Spaces Trash</h1>
-          <span className="text-xs text-muted-foreground">Items stay in Trash for 30 days.</span>
-        </header>
+        <WorkspaceHeader
+          back={<BackButton label="Back to Spaces" onClick={() => navigate(spaceHref())} />}
+          title="Spaces Trash"
+          meta={<span className="text-xs text-muted-foreground">Items stay in Trash for 30 days.</span>}
+        />
         <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
             {error && (
@@ -324,71 +321,130 @@ export function SpacesPage({
     );
   }
 
+  const spaceFilterChips: FilterChip[] = [
+    ...(statusFilter !== "active"
+      ? [
+          {
+            key: "status",
+            label: `Status: ${statusFilter === "archived" ? "Archived" : "All"}`,
+            onRemove: () => setStatusFilter("active"),
+          },
+        ]
+      : []),
+    ...(tagFilter !== ""
+      ? [
+          {
+            key: "tag",
+            label: `Tag: ${tagFilter}`,
+            onRemove: () => setTagFilter(""),
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
-        <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Back" onClick={onBack}>
-          <Icon name="back" />
-        </Button>
-        <h1 className="m-0 mr-auto text-base font-semibold">Spaces</h1>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label="Search Spaces"
-            placeholder="Search Spaces…"
-            className="h-8 w-44 max-sm:w-36"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <NativeSelect
-            aria-label="Filter status"
-            className="h-8"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as "active" | "archived" | "all")}
-          >
-            <NativeSelectOption value="active">Active</NativeSelectOption>
-            <NativeSelectOption value="archived">Archived</NativeSelectOption>
-            <NativeSelectOption value="all">All</NativeSelectOption>
-          </NativeSelect>
-          {tags.length > 0 && (
-            <NativeSelect
-              aria-label="Filter tag"
-              className="h-8"
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-            >
-              <NativeSelectOption value="">All tags</NativeSelectOption>
-              {tags.map((t) => (
-                <NativeSelectOption key={t} value={t}>
-                  {t}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5"
-            onClick={() => navigate(spaceHref(SPACES_TRASH_ROUTE))}
-          >
-            <Icon name="trash" />
-            <span>Trash</span>
-            {trashedCount > 0 && <Badge variant="secondary">{trashedCount}</Badge>}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="h-8 gap-1.5"
-            onClick={() => {
-              setCreateError(null);
-              setCreateOpen(true);
+      <WorkspaceHeader
+        back={<BackButton onClick={onBack} className="md:hidden" />}
+        title="Spaces"
+        toolbar={
+          <>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              label="Search Spaces"
+              placeholder="Search Spaces…"
+              wrapperClassName="w-48 max-w-xs"
+            />
+            <FilterButton active={statusFilter !== "active" || tagFilter !== ""}>
+              <div className="grid gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">Status</span>
+                <NativeSelect
+                  aria-label="Filter status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as "active" | "archived" | "all")}
+                >
+                  <NativeSelectOption value="active">Active</NativeSelectOption>
+                  <NativeSelectOption value="archived">Archived</NativeSelectOption>
+                  <NativeSelectOption value="all">All</NativeSelectOption>
+                </NativeSelect>
+              </div>
+              {tags.length > 0 && (
+                <div className="grid gap-1.5">
+                  <span className="text-xs font-medium text-muted-foreground">Tag</span>
+                  <NativeSelect
+                    aria-label="Filter tag"
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                  >
+                    <NativeSelectOption value="">All tags</NativeSelectOption>
+                    {tags.map((t) => (
+                      <NativeSelectOption key={t} value={t}>
+                        {t}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </div>
+              )}
+              {(statusFilter !== "active" || tagFilter !== "" || query !== "") && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("active");
+                    setTagFilter("");
+                    setQuery("");
+                  }}
+                >
+                  Reset filters
+                </Button>
+              )}
+            </FilterButton>
+          </>
+        }
+        chips={
+          <FilterChips
+            chips={spaceFilterChips}
+            onClearAll={() => {
+              setStatusFilter("active");
+              setTagFilter("");
+              setQuery("");
             }}
-          >
-            <Icon name="plus" />
-            New Space
-          </Button>
-        </div>
-      </header>
+          />
+        }
+        actions={
+          <>
+            <IconButton
+              icon="trash"
+              label="Trash"
+              className="relative"
+              onClick={() => navigate(spaceHref(SPACES_TRASH_ROUTE))}
+            >
+              {trashedCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0.5 top-0.5 h-4 min-w-4 rounded-full bg-secondary px-1 text-center text-[0.6875rem] font-semibold leading-4 text-secondary-foreground"
+                >
+                  {trashedCount}
+                </span>
+              )}
+            </IconButton>
+            <Button
+              type="button"
+              size="sm"
+              className="max-sm:size-11 max-sm:px-0"
+              onClick={() => {
+                setCreateError(null);
+                setCreateOpen(true);
+              }}
+            >
+              <Icon name="plus" data-icon="inline-start" />
+              <span className="max-sm:sr-only">New Space</span>
+            </Button>
+          </>
+        }
+      />
 
       <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">

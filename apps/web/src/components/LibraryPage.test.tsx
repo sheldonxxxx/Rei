@@ -58,7 +58,7 @@ describe("Library UI", () => {
     render(<LibraryPage api={client} />);
     await screen.findByRole("button", { name: "Preview report.md" });
     fireEvent.click(screen.getByRole("radio", { name: "Favorites" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Search library" }), { target: { value: "missing" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search library" }), { target: { value: "missing" } });
     fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by type" }), { target: { value: "pdf" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Filter by origin" }), { target: { value: "upload" } });

@@ -19,16 +19,20 @@ import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/primitives/popover.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
 import { cn } from "@/lib/utils.ts";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { fileBytes, fileContentUrl, libraryAttachment } from "../lib/library.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilePreview } from "./FilePreview.tsx";
+import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 export function LibraryPage({
   api,
@@ -139,6 +143,18 @@ export function LibraryPage({
     setType("");
     setOrigin("");
   }
+  const filterChips: FilterChip[] = [
+    ...(type ? [{ key: "type", label: `Type: ${type.toUpperCase()}`, onRemove: () => setType("") }] : []),
+    ...(origin
+      ? [
+          {
+            key: "origin",
+            label: `Origin: ${origin === "upload" ? "Uploaded" : "Agent-created"}`,
+            onRemove: () => setOrigin(""),
+          },
+        ]
+      : []),
+  ];
   const itemsFor = (file: LibraryFile) => ({
     file,
     selected: selected.includes(file.id),
@@ -148,52 +164,24 @@ export function LibraryPage({
   });
   return (
     <section
-      className="library-page flex h-full min-w-0 flex-col gap-5 overflow-auto p-6 max-md:gap-4 max-md:p-3.5"
+      className="library-page flex h-full min-w-0 flex-col overflow-hidden"
       aria-label="File library"
       data-enter="fade"
     >
-      <header className="library-header flex flex-wrap items-center gap-3">
-        {onBack && (
-          <Tip label="Back">
-            <Button size="icon-sm" variant="ghost" type="button" className="size-11" aria-label="Back" onClick={onBack}>
-              <Icon name="back" />
-            </Button>
-          </Tip>
-        )}
-        <h1 className="mr-auto min-w-0 text-3xl font-semibold tracking-tight max-md:text-2xl">Library</h1>
-      </header>
-      <div className="library-toolbar flex flex-wrap items-center gap-2">
-        <div className="library-search relative min-w-32 max-w-md flex-1">
-          <Icon
-            name="search"
-            className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            aria-label="Search library"
-            placeholder="Search library"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="h-9 pl-9"
-          />
-        </div>
-        <div className="library-view-controls flex items-center gap-1">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                aria-label="Filters"
-                title="Filters"
-                className="relative"
-              >
-                <Icon name="filter" />
-                {Boolean(type || origin) && (
-                  <span aria-hidden="true" className="absolute top-2 right-2 size-1.5 rounded-full bg-primary" />
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-64 gap-3">
+      <WorkspaceHeader
+        className="library-header"
+        back={onBack ? <BackButton onClick={onBack} /> : undefined}
+        title="Library"
+        toolbar={
+          <>
+            <SearchField
+              value={q}
+              onChange={setQ}
+              label="Search library"
+              placeholder="Search library"
+              wrapperClassName="w-52 max-w-md flex-1"
+            />
+            <FilterButton active={Boolean(type || origin)}>
               <div className="grid gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">Type</span>
                 <NativeSelect aria-label="Filter by type" value={type} onChange={(e) => setType(e.target.value)}>
@@ -214,310 +202,325 @@ export function LibraryPage({
                 </NativeSelect>
               </div>
               {filtered && (
-                <Button variant="outline" type="button" onClick={clearFilters}>
+                <Button variant="outline" size="sm" type="button" onClick={clearFilters}>
                   Reset filters
                 </Button>
               )}
-            </PopoverContent>
-          </Popover>
-          {/* No Tip around these: Tooltip's trigger overwrites the toggle's data-state, so the pressed style never shows. */}
+            </FilterButton>
+          </>
+        }
+        chips={
+          <FilterChips
+            chips={filterChips}
+            onClearAll={() => {
+              setType("");
+              setOrigin("");
+            }}
+          />
+        }
+        actions={
+          <>
+            <ToggleGroup
+              type="single"
+              spacing={1}
+              value={layout}
+              onValueChange={(value) => value && setLayout(value)}
+              aria-label="Library layout"
+            >
+              <ToggleGroupItem value="grid" asChild>
+                <IconButton icon="grid" label="Grid" variant={layout === "grid" ? "secondary" : "ghost"} />
+              </ToggleGroupItem>
+              <ToggleGroupItem value="list" asChild>
+                <IconButton icon="list" label="List" variant={layout === "list" ? "secondary" : "ghost"} />
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton icon="sliders" label="View options" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
+                  <DropdownMenuRadioItem value="recent">Recently updated</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="oldest">Oldest updated</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setRevision((n) => n + 1)}>
+                  <Icon name="reload" />
+                  Refresh
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" size="sm" disabled={busy}>
+                  New
+                  <Icon name="chevron" data-icon="inline-end" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => upload.current?.click()}>
+                  <Icon name="upload" />
+                  Upload files
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setDialog({ kind: "folder" })}>
+                  <Icon name="folder" />
+                  New folder
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
+      <input
+        ref={upload}
+        type="file"
+        multiple
+        hidden
+        aria-label="Upload to Library"
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          void act(async () => {
+            for (const file of files) await api.uploadLibraryFile(file, { folderId: folder || undefined });
+          });
+        }}
+      />
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-6 max-md:gap-4 max-md:p-3.5">
+        <nav className="library-tabs flex flex-wrap items-center gap-2" aria-label="Library views">
           <ToggleGroup
             type="single"
             spacing={1}
-            value={layout}
-            onValueChange={(value) => value && setLayout(value)}
-            aria-label="Library layout"
+            value={tab}
+            onValueChange={(value) => {
+              if (value) {
+                setTab(value as typeof tab);
+                setFolder("");
+              }
+            }}
           >
-            <ToggleGroupItem value="grid" aria-label="Grid" className="px-2.5">
-              <Icon name="grid" />
-            </ToggleGroupItem>
-            <ToggleGroupItem value="list" aria-label="List" className="px-2.5">
-              <Icon name="list" />
-            </ToggleGroupItem>
+            {(["all", "favorites", "trash"] as const).map((name) => (
+              <ToggleGroupItem key={name} value={name}>
+                {name === "all" ? "All files" : name === "favorites" ? "Favorites" : "Trash"}
+              </ToggleGroupItem>
+            ))}
           </ToggleGroup>
-        </div>
-        <div className="library-actions flex items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" disabled={busy} className="rounded-full px-4">
-                New
-                <Icon name="chevron" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => upload.current?.click()}>
-                <Icon name="upload" />
-                Upload files
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setDialog({ kind: "folder" })}>
-                <Icon name="folder" />
-                New folder
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" type="button" aria-label="View options" title="View options">
-                <Icon name="sliders" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Sort by</DropdownMenuLabel>
-              <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
-                <DropdownMenuRadioItem value="recent">Recently updated</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="oldest">Oldest updated</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="name">Name</DropdownMenuRadioItem>
-              </DropdownMenuRadioGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setRevision((n) => n + 1)}>
-                <Icon name="reload" />
-                Refresh
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-        <input
-          ref={upload}
-          type="file"
-          multiple
-          hidden
-          aria-label="Upload to Library"
-          onChange={(e) => {
-            const files = Array.from(e.target.files ?? []);
-            e.target.value = "";
-            void act(async () => {
-              for (const file of files) await api.uploadLibraryFile(file, { folderId: folder || undefined });
-            });
-          }}
-        />
-      </div>
-      <nav className="library-tabs flex flex-wrap items-center gap-2" aria-label="Library views">
-        <ToggleGroup
-          type="single"
-          spacing={1}
-          value={tab}
-          onValueChange={(value) => {
-            if (value) {
-              setTab(value as typeof tab);
-              setFolder("");
-            }
-          }}
-        >
-          {(["all", "favorites", "trash"] as const).map((name) => (
-            <ToggleGroupItem key={name} value={name}>
-              {name === "all" ? "All files" : name === "favorites" ? "Favorites" : "Trash"}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-      </nav>
-      {data.folders.length > 0 && (
-        <nav
-          className="library-folders flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]"
-          aria-label="Folders"
-        >
-          <Button
-            variant="ghost"
-            size="sm"
-            type="button"
-            className="nav-selection rounded-full aria-[current=page]:bg-accent"
-            aria-current={!folder ? "page" : undefined}
-            onClick={() => setFolder("")}
+        </nav>
+        {data.folders.length > 0 && (
+          <nav
+            className="library-folders flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]"
+            aria-label="Folders"
           >
-            All folders
-          </Button>
-          {data.folders.map((f) => (
             <Button
               variant="ghost"
               size="sm"
               type="button"
-              key={f.id}
               className="nav-selection rounded-full aria-[current=page]:bg-accent"
-              aria-current={folder === f.id ? "page" : undefined}
-              onClick={() => setFolder(f.id)}
+              aria-current={!folder ? "page" : undefined}
+              onClick={() => setFolder("")}
             >
-              <Icon name="folder" />
-              {f.parentId ? `${data.folders.find((p) => p.id === f.parentId)?.name ?? ""} / ` : ""}
-              {f.name}
+              All folders
             </Button>
-          ))}
-          {currentFolder && (
-            <div className="ml-auto flex items-center gap-1">
+            {data.folders.map((f) => (
               <Button
                 variant="ghost"
                 size="sm"
                 type="button"
-                onClick={() => setDialog({ kind: "folderRename", id: folder, value: currentFolder.name })}
+                key={f.id}
+                className="nav-selection rounded-full aria-[current=page]:bg-accent"
+                aria-current={folder === f.id ? "page" : undefined}
+                onClick={() => setFolder(f.id)}
               >
-                Rename folder
+                <Icon name="folder" />
+                {f.parentId ? `${data.folders.find((p) => p.id === f.parentId)?.name ?? ""} / ` : ""}
+                {f.name}
               </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void act(async () => {
-                    await api.deleteLibraryFolder(folder);
-                    setFolder("");
-                  })
-                }
-              >
-                Remove folder (keep files)
-              </Button>
-            </div>
-          )}
-        </nav>
-      )}
-      <div className="library-content flex min-w-0 flex-col gap-4">
-        {error && (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {error}
-          </p>
-        )}
-        {busy && <p role="status">Saving changes…</p>}
-        {!!selected.length && (
-          <div
-            role="toolbar"
-            className="library-selection flex flex-wrap items-center gap-2 rounded-2xl border bg-muted/40 p-3 [&>strong]:text-sm"
-            aria-label="Selected file actions"
-          >
-            <strong>{selected.length} selected</strong>
-            <Button variant="outline" type="button" onClick={() => setSelected([])}>
-              Clear
-            </Button>
-            {tab === "trash" ? (
-              <>
-                <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: false })}>
-                  Restore
+            ))}
+            {currentFolder && (
+              <div className="ml-auto flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  onClick={() => setDialog({ kind: "folderRename", id: folder, value: currentFolder.name })}
+                >
+                  Rename folder
                 </Button>
                 <Button
-                  variant="destructive"
+                  variant="ghost"
+                  size="sm"
                   type="button"
                   disabled={busy}
-                  onClick={() => setDialog({ kind: "purge" })}
+                  onClick={() =>
+                    void act(async () => {
+                      await api.deleteLibraryFolder(folder);
+                      setFolder("");
+                    })
+                  }
                 >
-                  Delete permanently
+                  Remove folder (keep files)
                 </Button>
-              </>
-            ) : (
-              <>
-                <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ favorite: true })}>
-                  Favorite
+              </div>
+            )}
+          </nav>
+        )}
+        <div className="library-content flex min-w-0 flex-col gap-4">
+          {error && (
+            <p
+              role="alert"
+              className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
+            >
+              {error}
+            </p>
+          )}
+          {busy && <p role="status">Saving changes…</p>}
+          {!!selected.length && (
+            <div
+              role="toolbar"
+              className="library-selection flex flex-wrap items-center gap-2 rounded-2xl border bg-muted/40 p-3 [&>strong]:text-sm"
+              aria-label="Selected file actions"
+            >
+              <strong>{selected.length} selected</strong>
+              <Button variant="outline" type="button" onClick={() => setSelected([])}>
+                Clear
+              </Button>
+              {tab === "trash" ? (
+                <>
+                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: false })}>
+                    Restore
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setDialog({ kind: "purge" })}
+                  >
+                    Delete permanently
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ favorite: true })}>
+                    Favorite
+                  </Button>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void each({ favorite: false })}
+                  >
+                    Unfavorite
+                  </Button>
+                  <NativeSelect
+                    aria-label="Move selected files"
+                    value=""
+                    disabled={busy}
+                    onChange={(e) => {
+                      if (e.target.value) void each({ folderId: e.target.value === "root" ? null : e.target.value });
+                    }}
+                  >
+                    <option value="">Move to…</option>
+                    <option value="root">Library root</option>
+                    {data.folders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: true })}>
+                    Move to Trash
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+          {loading ? (
+            <p role="status">Loading library…</p>
+          ) : !data.files.length ? (
+            <Empty className="library-empty border py-12">
+              <EmptyHeader>
+                <Icon name={filtered ? "search" : "library"} className="size-8" />
+                <EmptyTitle>
+                  <h2>
+                    {loadFailed
+                      ? "Couldn’t load files"
+                      : filtered
+                        ? "No matching files"
+                        : tab === "trash"
+                          ? "Trash is empty"
+                          : tab === "favorites"
+                            ? "No favorites yet"
+                            : "No files here yet"}
+                  </h2>
+                </EmptyTitle>
+                <EmptyDescription>
+                  {loadFailed
+                    ? "Try loading your files again."
+                    : filtered
+                      ? "Try another search or clear your filters."
+                      : tab === "trash"
+                        ? "Files in Trash are kept for 30 days."
+                        : tab === "favorites"
+                          ? "Favorite files to find them here."
+                          : "Upload files or save them from a chat."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {loadFailed ? (
+                <Button variant="outline" type="button" onClick={() => setRevision((n) => n + 1)}>
+                  Try again
                 </Button>
-                <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ favorite: false })}>
-                  Unfavorite
+              ) : filtered ? (
+                <Button variant="outline" type="button" onClick={clearFilters}>
+                  Clear filters
                 </Button>
-                <NativeSelect
-                  aria-label="Move selected files"
-                  value=""
+              ) : tab === "all" ? (
+                <Button type="button" disabled={busy} onClick={() => upload.current?.click()}>
+                  <Icon name="upload" /> Upload files
+                </Button>
+              ) : null}
+            </Empty>
+          ) : (
+            <>
+              <label className="library-select-all flex items-center gap-2 text-sm [&_input]:size-4 [&_input]:accent-primary">
+                <input
+                  type="checkbox"
+                  checked={selected.length === data.files.length}
+                  onChange={(e) => setSelected(e.target.checked ? data.files.map((f) => f.id) : [])}
+                />{" "}
+                Select this page
+              </label>
+              {layout === "list" ? (
+                <ul className="library-files is-list m-0 flex list-none flex-col gap-2 p-0">
+                  {data.files.map((file) => (
+                    <LibraryRow key={file.id} {...itemsFor(file)} />
+                  ))}
+                </ul>
+              ) : (
+                <LibraryMasonry files={data.files} itemsFor={itemsFor} />
+              )}
+              {data.nextCursor && (
+                <Button
+                  variant="outline"
+                  type="button"
                   disabled={busy}
-                  onChange={(e) => {
-                    if (e.target.value) void each({ folderId: e.target.value === "root" ? null : e.target.value });
+                  onClick={() => {
+                    setBusy(true);
+                    void api
+                      .listFiles({ ...query, cursor: data.nextCursor! })
+                      .then(
+                        (next) => setData((old) => ({ ...next, files: [...old.files, ...next.files] })),
+                        (e) => setError(describeError(e)),
+                      )
+                      .finally(() => setBusy(false));
                   }}
                 >
-                  <option value="">Move to…</option>
-                  <option value="root">Library root</option>
-                  {data.folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: true })}>
-                  Move to Trash
+                  Load more
                 </Button>
-              </>
-            )}
-          </div>
-        )}
-        {loading ? (
-          <p role="status">Loading library…</p>
-        ) : !data.files.length ? (
-          <Empty className="library-empty border py-12">
-            <EmptyHeader>
-              <Icon name={filtered ? "search" : "library"} className="size-8" />
-              <EmptyTitle>
-                <h2>
-                  {loadFailed
-                    ? "Couldn’t load files"
-                    : filtered
-                      ? "No matching files"
-                      : tab === "trash"
-                        ? "Trash is empty"
-                        : tab === "favorites"
-                          ? "No favorites yet"
-                          : "No files here yet"}
-                </h2>
-              </EmptyTitle>
-              <EmptyDescription>
-                {loadFailed
-                  ? "Try loading your files again."
-                  : filtered
-                    ? "Try another search or clear your filters."
-                    : tab === "trash"
-                      ? "Files in Trash are kept for 30 days."
-                      : tab === "favorites"
-                        ? "Favorite files to find them here."
-                        : "Upload files or save them from a chat."}
-              </EmptyDescription>
-            </EmptyHeader>
-            {loadFailed ? (
-              <Button variant="outline" type="button" onClick={() => setRevision((n) => n + 1)}>
-                Try again
-              </Button>
-            ) : filtered ? (
-              <Button variant="outline" type="button" onClick={clearFilters}>
-                Clear filters
-              </Button>
-            ) : tab === "all" ? (
-              <Button type="button" disabled={busy} onClick={() => upload.current?.click()}>
-                <Icon name="upload" /> Upload files
-              </Button>
-            ) : null}
-          </Empty>
-        ) : (
-          <>
-            <label className="library-select-all flex items-center gap-2 text-sm [&_input]:size-4 [&_input]:accent-primary">
-              <input
-                type="checkbox"
-                checked={selected.length === data.files.length}
-                onChange={(e) => setSelected(e.target.checked ? data.files.map((f) => f.id) : [])}
-              />{" "}
-              Select this page
-            </label>
-            {layout === "list" ? (
-              <ul className="library-files is-list m-0 flex list-none flex-col gap-2 p-0">
-                {data.files.map((file) => (
-                  <LibraryRow key={file.id} {...itemsFor(file)} />
-                ))}
-              </ul>
-            ) : (
-              <LibraryMasonry files={data.files} itemsFor={itemsFor} />
-            )}
-            {data.nextCursor && (
-              <Button
-                variant="outline"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void api
-                    .listFiles({ ...query, cursor: data.nextCursor! })
-                    .then(
-                      (next) => setData((old) => ({ ...next, files: [...old.files, ...next.files] })),
-                      (e) => setError(describeError(e)),
-                    )
-                    .finally(() => setBusy(false));
-                }}
-              >
-                Load more
-              </Button>
-            )}
-          </>
-        )}
+              )}
+            </>
+          )}
+        </div>
       </div>
       {preview && (
         <FilePreview

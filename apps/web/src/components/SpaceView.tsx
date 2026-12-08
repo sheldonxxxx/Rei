@@ -46,14 +46,17 @@ import { newId } from "../lib/id.ts";
 import { libraryHref, versionAttachment } from "../lib/library.ts";
 import { knowledgeHref, navigate, sessionHref, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
 import { SurfaceView } from "./surface/SurfaceView.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 export interface SpaceViewProps {
   api: Api;
@@ -585,15 +588,16 @@ export function SpaceView({
 
   if (!detail || !surface) {
     return (
-      <div className="flex flex-1 flex-col gap-3 p-6">
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => navigate(spaceHref())}>
-            <Icon name="back" /> Spaces
-          </Button>
+      <div className="flex flex-1 flex-col">
+        <WorkspaceHeader
+          back={<BackButton label="Back to Spaces" onClick={() => navigate(spaceHref())} />}
+          title="Space"
+        />
+        <div className="p-6">
+          <p role="alert" className="form-error">
+            {error ?? "This Space could not be loaded."}
+          </p>
         </div>
-        <p role="alert" className="form-error">
-          {error ?? "This Space could not be loaded."}
-        </p>
       </div>
     );
   }
@@ -601,163 +605,152 @@ export function SpaceView({
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
-          <Tip label="All Spaces">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Back to Spaces"
-              onClick={() => navigate(spaceHref())}
-            >
-              <Icon name="back" />
-            </Button>
-          </Tip>
-
-          {editingTitle ? (
-            <Input
-              ref={titleInputRef}
-              aria-label="Space title"
-              className="h-8 max-w-xs font-semibold"
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onBlur={() => void saveTitle()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void saveTitle();
-                if (e.key === "Escape") setEditingTitle(false);
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-base font-semibold hover:bg-muted"
-              title="Click to rename"
-              onClick={() => {
-                setTitleDraft(detail.space.title);
-                setEditingTitle(true);
-              }}
-            >
-              {detail.space.title}
-            </button>
-          )}
-
-          <span className="text-xs text-muted-foreground">r{detail.space.revision}</span>
-
-          {detail.space.viewKind === "canvas" && <Badge variant="secondary">Canvas</Badge>}
-          {detail.space.viewKind === "canvas" && detail.space.canvasAllowCdn && <Badge variant="outline">CDN</Badge>}
-          {detail.space.pinned && detail.space.pinScheduleJson && <Badge variant="outline">Scheduled</Badge>}
-          {detail.space.status === "archived" && <Badge variant="secondary">Archived</Badge>}
-          {hasOutsideContent && (
-            <Tip label="Outside content from web reads or connectors contributed to this Space">
-              <Badge variant="outline">Outside content</Badge>
-            </Tip>
-          )}
-
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <Tip label={detail.space.pinned ? "Unpin Space" : "Pin Space"}>
-              <Button
-                type="button"
-                variant={detail.space.pinned ? "secondary" : "ghost"}
-                size="icon-sm"
-                className="h-8 w-8"
-                aria-label={detail.space.pinned ? "Unpin Space" : "Pin Space"}
-                onClick={() => void togglePinned()}
-              >
-                <Icon name="pin" />
-              </Button>
-            </Tip>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon-sm" className="h-8 w-8" aria-label="Space options">
-                  <Icon name="more" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onSelect={() => setAccessOpen(true)}>
-                  <Icon name="shield" /> Agent access
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    setFeedError(null);
-                    setFeedsOpen(true);
+        <WorkspaceHeader
+          back={<BackButton label="Back to Spaces" onClick={() => navigate(spaceHref())} />}
+          title={
+            editingTitle ? (
+              <Input
+                ref={titleInputRef}
+                aria-label="Space title"
+                className="h-8 max-w-xs font-semibold"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={() => void saveTitle()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void saveTitle();
+                  if (e.key === "Escape") setEditingTitle(false);
+                }}
+              />
+            ) : (
+              <Tip label="Click to rename">
+                <button
+                  type="button"
+                  className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-base font-semibold hover:bg-muted"
+                  onClick={() => {
+                    setTitleDraft(detail.space.title);
+                    setEditingTitle(true);
                   }}
                 >
-                  <Icon name="reload" />
-                  <span className="flex-1">Feeds</span>
-                  {detail.feeds.length > 0 && (
-                    <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
-                      {detail.feeds.length}
-                    </Badge>
-                  )}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                  <Icon name="clock" /> Revision history
-                </DropdownMenuItem>
-                {detail.space.viewKind === "canvas" && (
+                  {detail.space.title}
+                </button>
+              </Tip>
+            )
+          }
+          meta={
+            <>
+              <span className="text-xs text-muted-foreground">r{detail.space.revision}</span>
+              {detail.space.viewKind === "canvas" && <Badge variant="secondary">Canvas</Badge>}
+              {detail.space.viewKind === "canvas" && detail.space.canvasAllowCdn && (
+                <Badge variant="outline">CDN</Badge>
+              )}
+              {detail.space.pinned && detail.space.pinScheduleJson && <Badge variant="outline">Scheduled</Badge>}
+              {detail.space.status === "archived" && <Badge variant="secondary">Archived</Badge>}
+              {hasOutsideContent && (
+                <Tip label="Outside content from web reads or connectors contributed to this Space">
+                  <Badge variant="outline">Outside content</Badge>
+                </Tip>
+              )}
+            </>
+          }
+          actions={
+            <>
+              <IconButton
+                icon="pin"
+                label={detail.space.pinned ? "Unpin Space" : "Pin Space"}
+                pressed={detail.space.pinned}
+                onClick={() => void togglePinned()}
+              />
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton icon="more" label="Space options" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  <DropdownMenuItem onSelect={() => setAccessOpen(true)}>
+                    <Icon name="shield" /> Agent access
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => {
-                      setCopiedSource(false);
-                      setSourceOpen(true);
+                      setFeedError(null);
+                      setFeedsOpen(true);
                     }}
                   >
-                    <Icon name="code" /> Inspect source
+                    <Icon name="reload" />
+                    <span className="flex-1">Feeds</span>
+                    {detail.feeds.length > 0 && (
+                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                        {detail.feeds.length}
+                      </Badge>
+                    )}
                   </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  <a
-                    href={
-                      api.spaceExportUrl?.(detail.space.id, "md") ??
-                      `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=md`
-                    }
-                    download
+                  <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                    <Icon name="clock" /> Revision history
+                  </DropdownMenuItem>
+                  {detail.space.viewKind === "canvas" && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setCopiedSource(false);
+                        setSourceOpen(true);
+                      }}
+                    >
+                      <Icon name="code" /> Inspect source
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild>
+                    <a
+                      href={
+                        api.spaceExportUrl?.(detail.space.id, "md") ??
+                        `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=md`
+                      }
+                      download
+                    >
+                      <Icon name="download" /> Export Markdown
+                    </a>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <a
+                      href={
+                        api.spaceExportUrl?.(detail.space.id, "html") ??
+                        `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=html`
+                      }
+                      download
+                    >
+                      <Icon name="download" /> Export HTML
+                    </a>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      const parsed = parsePinSchedule(detail.space.pinScheduleJson);
+                      setDescDraft(detail.space.description);
+                      setTagsDraft(detail.space.tags);
+                      setAgentDraft(detail.space.pairedAgentId ?? "");
+                      setPinnedDraft(detail.space.pinned);
+                      setAllowCdnDraft(detail.space.canvasAllowCdn);
+                      setPinDaysDraft(parsed?.days ?? []);
+                      setPinStartTimeDraft(parsed?.startTime ?? "");
+                      setPinEndTimeDraft(parsed?.endTime ?? "");
+                      setPinStartDateDraft(parsed?.startDate ?? "");
+                      setPinEndDateDraft(parsed?.endDate ?? "");
+                      setMetaError(null);
+                      setMetaOpen(true);
+                    }}
                   >
-                    <Icon name="download" /> Export Markdown
-                  </a>
-                </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <a
-                    href={
-                      api.spaceExportUrl?.(detail.space.id, "html") ??
-                      `/api/spaces/${encodeURIComponent(detail.space.id)}/export?format=html`
-                    }
-                    download
-                  >
-                    <Icon name="download" /> Export HTML
-                  </a>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onSelect={() => {
-                    const parsed = parsePinSchedule(detail.space.pinScheduleJson);
-                    setDescDraft(detail.space.description);
-                    setTagsDraft(detail.space.tags);
-                    setAgentDraft(detail.space.pairedAgentId ?? "");
-                    setPinnedDraft(detail.space.pinned);
-                    setAllowCdnDraft(detail.space.canvasAllowCdn);
-                    setPinDaysDraft(parsed?.days ?? []);
-                    setPinStartTimeDraft(parsed?.startTime ?? "");
-                    setPinEndTimeDraft(parsed?.endTime ?? "");
-                    setPinStartDateDraft(parsed?.startDate ?? "");
-                    setPinEndDateDraft(parsed?.endDate ?? "");
-                    setMetaError(null);
-                    setMetaOpen(true);
-                  }}
-                >
-                  <Icon name="edit" /> Details & tags
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void toggleArchive()}>
-                  <Icon name="branch" /> {detail.space.status === "archived" ? "Unarchive" : "Archive"}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={() => setTrashConfirm(true)}>
-                  <Icon name="trash" /> Move to Trash
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </header>
+                    <Icon name="edit" /> Details & tags
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void toggleArchive()}>
+                    <Icon name="branch" /> {detail.space.status === "archived" ? "Unarchive" : "Archive"}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onSelect={() => setTrashConfirm(true)}>
+                    <Icon name="trash" /> Move to Trash
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          }
+        />
 
         {error && (
           <p role="alert" className="form-error mx-4 mt-3">

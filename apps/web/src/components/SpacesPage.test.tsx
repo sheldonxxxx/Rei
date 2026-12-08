@@ -84,9 +84,13 @@ describe("SpacesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pin Q2 Sprint" }));
     await waitFor(() => expect(updateSpace).toHaveBeenCalledWith("spc_2", { pinned: true }));
 
-    fireEvent.change(screen.getByLabelText("Filter status"), { target: { value: "archived" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(await screen.findByLabelText("Filter status"), { target: { value: "archived" } });
     fireEvent.change(screen.getByLabelText("Search Spaces"), { target: { value: "Kyoto" } });
     await waitFor(() => expect(listSpaces).toHaveBeenCalledWith({ status: "archived", q: "Kyoto" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Status: Archived filter" }));
+    await waitFor(() => expect(listSpaces).toHaveBeenCalledWith({ status: "active", q: "Kyoto" }));
 
     fireEvent.click(screen.getByRole("button", { name: "New Space" }));
     const dialog = await screen.findByRole("dialog");

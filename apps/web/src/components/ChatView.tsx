@@ -38,6 +38,7 @@ import { useSessionStream } from "../stream/hooks.ts";
 import { ApprovalGroupCard, type DecideGroupFn } from "./ApprovalGroupCard.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarPicker } from "./AvatarPicker.tsx";
+import { BackButton } from "./BackButton.tsx";
 import { BrowserPanel } from "./BrowserPanel.tsx";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 import { ComposerSettings } from "./ComposerSettings.tsx";
@@ -50,6 +51,7 @@ import type { ForkAt } from "./full/ForkDialog.tsx";
 import { ForkDialog } from "./full/ForkDialog.tsx";
 import { Inspector } from "./full/Inspector.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow } from "./MemoryCards.tsx";
@@ -61,6 +63,7 @@ import type { SurfaceContextValue } from "./surface/context.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
 import { Tip } from "./Tip.tsx";
 import { ToolActivity } from "./ToolActivity.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 interface Props {
   api: Api;
@@ -825,207 +828,181 @@ export function ChatView({
 
   return (
     <section className="chat relative flex min-h-0 flex-1 flex-col md:has-[>.knowledge-panel]:grid" aria-label="Chat">
-      <header
-        className="chat-header flex min-h-16 items-center gap-3 border-b bg-background px-6 pb-2 pt-[calc(0.5rem+var(--safe-t))] max-md:gap-1 max-md:px-3"
+      <WorkspaceHeader
+        className="chat-header"
         hidden={focusView}
         inert={!wide && (!!inspect || !!panels.knowledge)}
-      >
-        <Tip label="Back to chats">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="back -ml-2 text-muted-foreground max-md:size-11 md:hidden"
-            onClick={onBack}
-            aria-label="Back to chats"
-          >
-            <Icon name="back" />
-          </Button>
-        </Tip>
-        {agent && session && (
-          <Tip label="Change look">
-            <button
-              type="button"
-              className="avatar-btn inline-grid size-9 shrink-0 place-items-center rounded-full max-md:size-11 outline-none focus-visible:ring-3 focus-visible:ring-ring/40 hover:[&_.avatar]:shadow-[0_0_0_3px_var(--accent)]"
-              aria-label={`Change ${agent.name}'s look`}
-              onClick={openLook}
-            >
-              <Avatar value={agent.avatar} size={30} working={running} />
-            </button>
-          </Tip>
-        )}
-        <div className="chat-title flex min-w-0 flex-1 flex-col justify-center gap-px">
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-base font-semibold tracking-tight">
-              {session?.title ?? (missing ? "Chat not found" : "")}
-            </h2>
-            {liveSurfaces.length > 0 && (
-              <Tip label={`Updating from ${liveSurfaces.join(", ")}`}>
-                <span className="srf-state shrink-0" data-state="live" role="status">
-                  <span className="srf-live-dot" aria-hidden="true" />
-                  {liveSurfaces.length > 1 ? `${liveSurfaces.length} live` : "Live"}
-                </span>
-              </Tip>
+        back={<BackButton label="Back to chats" onClick={onBack} className="-ml-1 text-muted-foreground md:hidden" />}
+        leading={
+          agent && session ? (
+            <Tip label={`Change ${agent.name}'s look`}>
+              <button
+                type="button"
+                className="avatar-btn inline-grid size-9 shrink-0 place-items-center rounded-full max-md:size-11 outline-none focus-visible:ring-3 focus-visible:ring-ring/40 hover:[&_.avatar]:shadow-[0_0_0_3px_var(--accent)]"
+                aria-label={`Change ${agent.name}'s look`}
+                onClick={openLook}
+              >
+                <Avatar value={agent.avatar} size={30} working={running} />
+              </button>
+            </Tip>
+          ) : undefined
+        }
+        title={
+          <div className="chat-title flex min-w-0 flex-1 flex-col justify-center gap-px">
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="truncate text-base font-semibold tracking-tight">
+                {session?.title ?? (missing ? "Chat not found" : "")}
+              </h2>
+              {liveSurfaces.length > 0 && (
+                <Tip label={`Updating from ${liveSurfaces.join(", ")}`}>
+                  <span className="srf-state shrink-0" data-state="live" role="status">
+                    <span className="srf-live-dot" aria-hidden="true" />
+                    {liveSurfaces.length > 1 ? `${liveSurfaces.length} live` : "Live"}
+                  </span>
+                </Tip>
+              )}
+            </div>
+            {session?.origin === "trigger" ? (
+              <span className="chat-sub chat-origin block min-w-0 truncate text-xs text-muted-foreground">
+                {session.triggerId ? (
+                  <TriggerRunOf api={api} triggerId={session.triggerId} />
+                ) : (
+                  "Run of a deleted trigger"
+                )}
+              </span>
+            ) : (
+              agent &&
+              session &&
+              session.origin !== "home" && (
+                <Tip label={`${agent.name} settings`}>
+                  <button
+                    type="button"
+                    className="chat-sub chat-sub-btn self-start truncate rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 max-md:hidden"
+                    aria-label={`${agent.name} settings`}
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    {agent.name}
+                  </button>
+                </Tip>
+              )
             )}
           </div>
-          {session?.origin === "trigger" ? (
-            <span className="chat-sub chat-origin block min-w-0 truncate text-xs text-muted-foreground">
-              {session.triggerId ? (
-                <TriggerRunOf api={api} triggerId={session.triggerId} />
-              ) : (
-                "Run of a deleted trigger"
-              )}
-            </span>
-          ) : (
-            agent &&
-            session &&
-            session.origin !== "home" && (
-              <Tip label={`${agent.name} settings`}>
-                <button
-                  type="button"
-                  className="chat-sub chat-sub-btn self-start truncate rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 max-md:hidden"
-                  aria-label={`${agent.name} settings`}
-                  onClick={() => setSettingsOpen(true)}
-                >
-                  {agent.name}
-                </button>
-              </Tip>
-            )
-          )}
-        </div>
-        <ConnectionBadge status={status} name="Chat" />
-        {session?.browser && (
-          <Tip label={takeoverPending ? "Browser, needs you" : "Browser"}>
-            <Button
-              ref={panels.browserBtn}
-              variant="ghost"
-              size="icon-sm"
-              className="browser-btn relative text-muted-foreground max-md:size-11"
-              aria-label={takeoverPending ? "Browser, needs you" : "Browser"}
-              aria-expanded={panels.side.kind === "browser"}
-              aria-controls={panels.side.kind === "browser" ? browserId : undefined}
-              onClick={panels.toggleBrowser}
-            >
-              <Icon name="globe" />
-              {takeoverPending && (
-                <span
-                  className="attention-dot absolute right-1.5 top-1.5 size-2 rounded-full bg-attention ring-2 ring-background"
-                  aria-hidden="true"
-                />
-              )}
-            </Button>
-          </Tip>
-        )}
-        {children.length > 0 && (
-          <Tip label="Sessions">
-            <Button
-              ref={panels.sessionsBtn}
-              variant="ghost"
-              size="icon-sm"
-              className="sessions-btn relative text-muted-foreground max-md:size-11"
-              aria-label="Sessions"
-              aria-expanded={panels.sessionsOpen}
-              aria-controls={panels.sessionsOpen ? panelId : undefined}
-              aria-describedby={unfinished > 0 ? unfinishedId : undefined}
-              onClick={panels.toggleSessions}
-            >
-              <Icon name="sessions" />
-              {unfinished > 0 && (
-                <>
-                  <span
-                    className="count-badge absolute right-0 top-0 h-4 min-w-4 rounded-full bg-primary px-1 text-center text-[0.6875rem] font-semibold leading-4 text-primary-foreground"
-                    aria-hidden="true"
-                  >
-                    {unfinished}
-                  </span>
-                  <span id={unfinishedId} className="sr-only">
-                    {unfinished} unfinished
-                  </span>
-                </>
-              )}
-            </Button>
-          </Tip>
-        )}
-        {session && (
-          <DropdownMenu>
-            <Tip label="Chat options">
-              <DropdownMenuTrigger asChild>
-                <Button
-                  ref={optionsBtn}
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground max-md:size-11"
-                  aria-label="Chat options"
-                >
-                  <Icon name="more" />
-                </Button>
-              </DropdownMenuTrigger>
-            </Tip>
-            <DropdownMenuContent
-              align="end"
-              className="w-56"
-              aria-label="Chat options"
-              onCloseAutoFocus={(e) => {
-                e.preventDefault();
-                optionsBtn.current?.focus();
-                // The chosen dialog remembers the menu button, so it can return focus there.
-                const pick = menuPick.current;
-                menuPick.current = null;
-                if (pick) setTimeout(pick, 0);
-              }}
-            >
-              {agent && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    menuPick.current = () => setSettingsOpen(true);
-                  }}
-                >
-                  <Icon name="sliders" /> Agent settings
-                </DropdownMenuItem>
-              )}
-              {full && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    menuPick.current = () => openInspector(null);
-                  }}
-                >
-                  <Icon name="search" /> Inspect chat
-                </DropdownMenuItem>
-              )}
-              {canDeleteAgent && (
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => {
-                    menuPick.current = () => setConfirmAgentDelete(true);
-                  }}
-                >
-                  <Icon name="trash" /> Delete agent
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => {
-                  menuPick.current = () => setConfirmDelete(true);
-                }}
+        }
+        actions={
+          <>
+            <ConnectionBadge status={status} name="Chat" />
+            {session?.browser && (
+              <IconButton
+                ref={panels.browserBtn}
+                icon="globe"
+                label={takeoverPending ? "Browser, needs you" : "Browser"}
+                expanded={panels.side.kind === "browser"}
+                aria-controls={panels.side.kind === "browser" ? browserId : undefined}
+                className="browser-btn relative text-muted-foreground"
+                onClick={panels.toggleBrowser}
               >
-                <Icon name="trash" /> {home ? "Clear Home chat" : "Delete chat"}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        {onNewChat && (
-          <Tip label="New chat">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="mobile-only -mr-2 text-muted-foreground max-md:size-11 md:hidden"
-              onClick={onNewChat}
-              aria-label="New chat"
-            >
-              <Icon name="compose" />
-            </Button>
-          </Tip>
-        )}
-      </header>
+                {takeoverPending && (
+                  <span
+                    className="attention-dot absolute right-1.5 top-1.5 size-2 rounded-full bg-attention ring-2 ring-background"
+                    aria-hidden="true"
+                  />
+                )}
+              </IconButton>
+            )}
+            {children.length > 0 && (
+              <IconButton
+                ref={panels.sessionsBtn}
+                icon="sessions"
+                label="Sessions"
+                expanded={panels.sessionsOpen}
+                aria-controls={panels.sessionsOpen ? panelId : undefined}
+                aria-describedby={unfinished > 0 ? unfinishedId : undefined}
+                className="sessions-btn relative text-muted-foreground"
+                onClick={panels.toggleSessions}
+              >
+                {unfinished > 0 && (
+                  <>
+                    <span
+                      className="count-badge absolute right-0 top-0 h-4 min-w-4 rounded-full bg-primary px-1 text-center text-[0.6875rem] font-semibold leading-4 text-primary-foreground"
+                      aria-hidden="true"
+                    >
+                      {unfinished}
+                    </span>
+                    <span id={unfinishedId} className="sr-only">
+                      {unfinished} unfinished
+                    </span>
+                  </>
+                )}
+              </IconButton>
+            )}
+            {session && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton ref={optionsBtn} icon="more" label="Chat options" className="text-muted-foreground" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-56"
+                  aria-label="Chat options"
+                  onCloseAutoFocus={(e) => {
+                    e.preventDefault();
+                    optionsBtn.current?.focus();
+                    // The chosen dialog remembers the menu button, so it can return focus there.
+                    const pick = menuPick.current;
+                    menuPick.current = null;
+                    if (pick) setTimeout(pick, 0);
+                  }}
+                >
+                  {agent && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        menuPick.current = () => setSettingsOpen(true);
+                      }}
+                    >
+                      <Icon name="sliders" /> Agent settings
+                    </DropdownMenuItem>
+                  )}
+                  {full && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        menuPick.current = () => openInspector(null);
+                      }}
+                    >
+                      <Icon name="search" /> Inspect chat
+                    </DropdownMenuItem>
+                  )}
+                  {canDeleteAgent && (
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onSelect={() => {
+                        menuPick.current = () => setConfirmAgentDelete(true);
+                      }}
+                    >
+                      <Icon name="trash" /> Delete agent
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onSelect={() => {
+                      menuPick.current = () => setConfirmDelete(true);
+                    }}
+                  >
+                    <Icon name="trash" /> {home ? "Clear Home chat" : "Delete chat"}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            {onNewChat && (
+              <IconButton
+                icon="compose"
+                label="New chat"
+                className="mobile-only -mr-1 text-muted-foreground md:hidden"
+                onClick={onNewChat}
+              />
+            )}
+          </>
+        }
+      />
       {session && !focusView && <ContextLine session={session} sessions={sessions} />}
 
       <div className="chat-body flex min-h-0 min-w-0 flex-1">

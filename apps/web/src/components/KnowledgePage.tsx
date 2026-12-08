@@ -18,10 +18,14 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { knowledgeHref, MCP_PATH, navigate, useMediaQuery } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
+import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { KnowledgePageView } from "./KnowledgePageView.tsx";
+import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 /** "/knowledge/trash" opens the Trash instead of a page. */
 export const TRASH_ROUTE = "trash";
@@ -122,45 +126,46 @@ export function KnowledgePage({
         />
       )}
       <div className="knowledge-main flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="knowledge-header flex flex-wrap items-center gap-2 border-b px-5 py-3 pt-[calc(0.625rem+var(--safe-t))] max-md:px-3.5">
-          {!wide && onBack && (
-            <Tip label="Back">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                type="button"
-                className="size-11"
-                aria-label="Back"
-                onClick={onBack}
+        {view === "trash" ? (
+          <WorkspaceHeader
+            className="knowledge-header"
+            back={<BackButton label="Back to Knowledge" href={knowledgeHref()} />}
+            title="Trash"
+            meta={
+              <span className="text-xs text-muted-foreground">
+                Pages stay here for 30 days, then are deleted. A page moved to Trash takes its subpages with it.
+              </span>
+            }
+          />
+        ) : (
+          <WorkspaceHeader
+            className="knowledge-header"
+            back={!wide && onBack ? <BackButton onClick={onBack} /> : undefined}
+            title={
+              <a
+                href={knowledgeHref()}
+                className="shrink-0 text-base font-semibold tracking-tight text-foreground no-underline"
               >
-                <Icon name="back" />
-              </Button>
-            </Tip>
-          )}
-          <a
-            href={knowledgeHref()}
-            className="mr-2 shrink-0 text-xl font-semibold tracking-tight text-foreground no-underline"
-          >
-            Knowledge
-          </a>
-          <SearchBox key={pageId ?? "overview"} api={api} />
-          <Tip label="MCP access">
-            <Button asChild variant="ghost" size="icon-sm" className="max-sm:size-11">
-              <a href={MCP_PATH} aria-label="MCP access">
-                <Icon name="plug" />
+                Knowledge
               </a>
-            </Button>
-          </Tip>
-          <Button
-            type="button"
-            size="sm"
-            className="max-sm:size-11"
-            onClick={() => setCreating({ parentId: view === "page" ? pageId : null })}
-          >
-            <Icon name="plus" />
-            <span className="max-sm:sr-only">New page</span>
-          </Button>
-        </header>
+            }
+            toolbar={<SearchBox key={pageId ?? "overview"} api={api} />}
+            actions={
+              <>
+                <IconButton icon="plug" label="MCP access" href={MCP_PATH} />
+                <Button
+                  type="button"
+                  size="sm"
+                  className="max-sm:size-11 max-sm:px-0"
+                  onClick={() => setCreating({ parentId: view === "page" ? pageId : null })}
+                >
+                  <Icon name="plus" data-icon="inline-start" />
+                  <span className="max-sm:sr-only">New page</span>
+                </Button>
+              </>
+            }
+          />
+        )}
         {error && (
           <p role="alert" className="form-error m-3 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
             {error}
@@ -364,30 +369,25 @@ function SearchBox({ api }: { api: Api }) {
     navigate(knowledgeHref(id));
   };
   return (
-    <div className="knowledge-search relative flex min-w-32 flex-1 flex-wrap items-center gap-1.5">
-      <Input
-        type="search"
-        aria-label="Search Knowledge"
-        placeholder="Search pages"
-        value={q}
-        aria-controls={listId}
-        aria-expanded={open && hits !== null}
-        role="combobox"
-        onChange={(e) => {
-          setQ(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            setOpen(false);
-            setQ("");
-          }
-          if (e.key === "Enter" && hits?.[0]) go(hits[0].pageId);
-        }}
-        className="h-8 max-w-md flex-1 max-sm:h-11"
-      />
+    <SearchField
+      value={q}
+      onChange={(next) => {
+        setQ(next);
+        setOpen(next.trim() !== "");
+      }}
+      label="Search Knowledge"
+      placeholder="Search pages"
+      wrapperClassName="knowledge-search"
+      aria-controls={listId}
+      aria-expanded={open && hits !== null}
+      role="combobox"
+      onFocus={() => setOpen(true)}
+      onBlur={() => window.setTimeout(() => setOpen(false), 150)}
+      onEscape={() => setOpen(false)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && hits?.[0]) go(hits[0].pageId);
+      }}
+    >
       {open && hits !== null && (
         <div
           id={listId}
@@ -429,7 +429,7 @@ function SearchBox({ api }: { api: Api }) {
           )}
         </div>
       )}
-    </div>
+    </SearchField>
   );
 }
 
@@ -656,12 +656,6 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
   }
   return (
     <div className="knowledge-trash mx-auto flex max-w-3xl flex-col gap-4 p-5 max-md:p-3.5">
-      <header>
-        <h1 className="m-0 text-xl font-semibold">Trash</h1>
-        <p className="m-0 mt-1 text-sm text-muted-foreground">
-          Pages stay here for 30 days, then are deleted. A page moved to Trash takes its subpages with it.
-        </p>
-      </header>
       {error && (
         <p role="alert" className="m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
           {error}
