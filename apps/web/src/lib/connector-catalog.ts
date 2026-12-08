@@ -9,7 +9,16 @@ export const GMAIL_CONNECTOR = {
   docsUrl: "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
 } as const;
 
-/** Curated first-party MCP endpoints. Credentials remain in the gateway's secret store. */
+export const GITHUB_CONNECTOR = {
+  id: "github",
+  name: "GitHub",
+  publisher: "GitHub",
+  description: "Work with repositories, issues, and pull requests.",
+  url: "https://api.githubcopilot.com/mcp/",
+  docsUrl: "https://github.com/github/github-mcp-server/blob/main/docs/host-integration.md#oauth-support-on-github",
+} as const;
+
+/** Curated first-party MCP endpoints. Each entry uses the shared named-account setup. */
 export const CONNECTOR_CATALOG = [
   {
     id: "notion",
@@ -20,6 +29,7 @@ export const CONNECTOR_CATALOG = [
     docsUrl: "https://developers.notion.com/guides/mcp/get-started-with-mcp",
   },
   GMAIL_CONNECTOR,
+  GITHUB_CONNECTOR,
 ] as const;
 
 export type CatalogConnector = (typeof CONNECTOR_CATALOG)[number];
@@ -31,7 +41,7 @@ export function matchesCatalogUrl(url: string, entry: CatalogConnector): boolean
     const expected = new URL(entry.url);
     return (
       actual.origin === expected.origin &&
-      actual.pathname.replace(/\/$/, "") === expected.pathname &&
+      actual.pathname.replace(/\/$/, "") === expected.pathname.replace(/\/$/, "") &&
       actual.search === "" &&
       actual.hash === "" &&
       actual.username === "" &&

@@ -26,7 +26,6 @@ export function ConnectorMarketplace({
       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
         {CONNECTOR_CATALOG.map((entry) => {
           const accounts = connectors?.filter((connector) => matchesCatalogUrl(connector.url, entry)) ?? [];
-          const existing = accounts[0];
           return (
             <Item key={entry.id} variant="outline" className="min-w-0 flex-col items-stretch">
               <ItemContent>
@@ -34,8 +33,8 @@ export function ConnectorMarketplace({
                 <ItemDescription>{entry.publisher}</ItemDescription>
               </ItemContent>
               <p className="m-0 text-sm text-muted-foreground">{entry.description}</p>
-              {entry.id === "gmail" && accounts.length > 0 && (
-                <ul aria-label="Gmail accounts" className="m-0 flex min-w-0 list-none flex-col border-t p-0">
+              {accounts.length > 0 && (
+                <ul aria-label={`${entry.name} accounts`} className="m-0 flex min-w-0 list-none flex-col border-t p-0">
                   {accounts.map((account) => (
                     <li key={account.id} className="border-b">
                       <a
@@ -53,21 +52,15 @@ export function ConnectorMarketplace({
                 </ul>
               )}
               <div className="mt-auto flex flex-wrap items-center gap-3">
-                {entry.id !== "gmail" && existing ? (
-                  <Button asChild variant="outline" size="sm">
-                    <a href={connectorHref(existing.id)}>Manage {entry.name}</a>
-                  </Button>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={disabled || !connectors}
-                    onClick={() => onSelect(entry)}
-                  >
-                    {entry.id === "gmail" && existing ? "Add Gmail account" : `Set up ${entry.name}`}
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={disabled || !connectors}
+                  onClick={() => onSelect(entry)}
+                >
+                  {accounts.length ? `Add ${entry.name} account` : `Set up ${entry.name}`}
+                </Button>
                 <a
                   className="text-xs text-muted-foreground underline underline-offset-4"
                   href={entry.docsUrl}
