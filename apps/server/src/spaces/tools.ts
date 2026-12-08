@@ -21,6 +21,7 @@ import {
   type TaintLabel,
 } from "@rei/protocol";
 import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts";
+import type { LibraryService } from "../library/service.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
 import { toJson } from "../pi/structured.ts";
@@ -28,6 +29,7 @@ import type { AppStore, SessionRow } from "../store/store.ts";
 import { catalogNote } from "../surfaces/tools.ts";
 import { HttpError } from "../util/errors.ts";
 import { renderCanvasPreviewDocument } from "./canvas.ts";
+import { preloadCanvasLibraryImages } from "./canvas-files.ts";
 import {
   inaccessibleSpace,
   SpaceConflictError,
@@ -69,6 +71,7 @@ export interface SpaceToolsDeps {
   store: AppStore;
   spaces: SpaceService;
   catalog: ToolCatalog;
+  library?: LibraryService;
   previewHtml?: (opts: HtmlPreviewOptions) => Promise<HtmlPreviewResult>;
 }
 
@@ -143,7 +146,7 @@ function explainError(error: unknown): ToolText {
 }
 
 export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
-  const { treeId, store, spaces, catalog, previewHtml } = deps;
+  const { treeId, store, spaces, catalog, library, previewHtml } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
     store.sessionByConversation(treeId, String(conversationId));
   const guard = (run: () => ToolText): ToolText => {
@@ -349,7 +352,8 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
           const viewportPreset = args.viewport === "mobile" ? "mobile" : "desktop";
           const width = viewportPreset === "mobile" ? 390 : 960;
           const height = viewportPreset === "mobile" ? 844 : 720;
-          const html = renderCanvasPreviewDocument({ detail, scheme });
+          const { preloadedFiles, missingFiles } = await preloadCanvasLibraryImages(library, detail);
+          const html = renderCanvasPreviewDocument({ detail, scheme, preloadedFiles });
           const res = await previewHtml({
             html,
             width,
@@ -366,6 +370,7 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
                   `Note: CDN hosts (${detail.space.canvasCdnHosts.join(", ")}) were blocked because canvasAllowCdn is false.`,
                 ]
               : []),
+            ...(missingFiles.length > 0 ? ["", "Missing Library Files:", ...missingFiles.map((f) => `- ${f}`)] : []),
             ...(res.pageErrors.length > 0
               ? ["", "Page JS Errors:", ...res.pageErrors.map((e) => `- ${e}`)]
               : ["Page JS Errors: none"]),
@@ -396,6 +401,7 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
               scrollHeight: res.scrollHeight,
               hasHorizontalOverflow: res.hasHorizontalOverflow,
               emptyBody: res.emptyBody,
+              missingFiles,
               pageErrors: res.pageErrors,
               consoleErrors: res.consoleErrors,
               blockedRequests: res.blockedRequests,

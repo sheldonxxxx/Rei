@@ -39,6 +39,7 @@ import { actionValidator, childRefs } from "../surfaces/validate.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { listBlueprints, resolveBlueprint } from "./blueprints.ts";
 import { buildCanvasFrameCsp, exportSpaceHtml, exportSpaceMarkdown, renderCanvasFrameDocument } from "./canvas.ts";
+import { preloadCanvasLibraryImages } from "./canvas-files.ts";
 import { SpaceConflictError, type SpaceService } from "./service.ts";
 
 const USER = { actorKind: "user", actorId: null } as const;
@@ -212,7 +213,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       "referrer-policy": "no-referrer",
     });
   });
-  mountRoute(app, exportSpaceRoute, contract, (c, { query }) => {
+  mountRoute(app, exportSpaceRoute, contract, async (c, { query }) => {
     const detail = spaces().get(param(c, "id"));
     const format = query.format ?? "md";
     const slug =
@@ -226,7 +227,8 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       "X-Content-Type-Options": "nosniff",
     };
     if (format === "html") {
-      return c.html(exportSpaceHtml(detail), 200, headers);
+      const { preloadedFiles } = await preloadCanvasLibraryImages(deps.attachments?.library, detail);
+      return c.html(exportSpaceHtml(detail, preloadedFiles), 200, headers);
     }
     return c.text(exportSpaceMarkdown(detail), 200, {
       "Content-Type": "text/markdown; charset=utf-8",

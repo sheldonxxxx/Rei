@@ -2,7 +2,10 @@ import type { SpaceDataOpKind, SpaceSummary, SurfaceDataModel } from "@rei/proto
 import { SPACE_CANVAS_CDN_ORIGINS } from "@rei/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
+import { libraryFileContentUrl, libraryHref, parseFileUri } from "../lib/library.ts";
 import { Icon } from "./Icon.tsx";
+
+const CANVAS_BRIDGE_FILE_MAX_BYTES = 15 * 1024 * 1024;
 
 const THEME_TOKEN_NAMES = [
   "--background",
@@ -86,6 +89,7 @@ export interface SpaceCanvasViewProps {
   onAction: (name: string, context?: Record<string, unknown>) => Promise<void>;
   onNavigateSpace: (spaceId: string) => void;
   onNavigatePage: (pageId: string) => void;
+  onOpenFile?: (fileId: string, versionId: string | null) => void;
 }
 
 export function SpaceCanvasView({
@@ -97,6 +101,7 @@ export function SpaceCanvasView({
   onAction,
   onNavigateSpace,
   onNavigatePage,
+  onOpenFile,
 }: SpaceCanvasViewProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [frameHeight, setFrameHeight] = useState(420);
@@ -118,6 +123,7 @@ export function SpaceCanvasView({
     onAction,
     onNavigateSpace,
     onNavigatePage,
+    onOpenFile,
   });
   latestRef.current = {
     dataModel,
@@ -126,6 +132,7 @@ export function SpaceCanvasView({
     onAction,
     onNavigateSpace,
     onNavigatePage,
+    onOpenFile,
   };
 
   useEffect(() => {
@@ -191,12 +198,73 @@ export function SpaceCanvasView({
 
       if (msg.type === "rei:open-link" && typeof msg.url === "string") {
         const url = msg.url.trim();
-        if (url.startsWith("space:")) {
+        const fileRef = parseFileUri(url);
+        if (fileRef) {
+          if (latestRef.current.onOpenFile) latestRef.current.onOpenFile(fileRef.fileId, fileRef.versionId);
+          else window.location.assign(libraryHref(fileRef.fileId));
+        } else if (url.startsWith("space:")) {
           latestRef.current.onNavigateSpace(url.slice("space:".length));
         } else if (url.startsWith("page:")) {
           latestRef.current.onNavigatePage(url.slice("page:".length));
         } else if (/^https?:\/\//i.test(url)) {
           window.open(url, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+
+      if (msg.type === "rei:file") {
+        const callId = typeof msg.callId === "string" ? msg.callId : "";
+        if (!callId) return;
+        const rawRef = typeof msg.ref === "string" ? msg.ref.trim() : "";
+        const normalized =
+          rawRef && !rawRef.includes(":") && /^[A-Za-z0-9_-]+$/.test(rawRef) ? `file:${rawRef}` : rawRef;
+        const fileRef = parseFileUri(normalized);
+        if (!fileRef) {
+          sendBridgeMessage(iframeRef.current, bridgeNonce, {
+            type: "rei:reply",
+            callId,
+            ok: false,
+            error: "Invalid Library file reference.",
+          });
+          return;
+        }
+        try {
+          const res = await fetch(libraryFileContentUrl(fileRef.fileId, fileRef.versionId, { thumbnail: true }), {
+            credentials: "same-origin",
+          });
+          if (!res.ok) throw new Error(`Failed to load Library file (${res.status}).`);
+          const contentLen = Number(res.headers.get("content-length") ?? "0");
+          if (Number.isFinite(contentLen) && contentLen > CANVAS_BRIDGE_FILE_MAX_BYTES) {
+            throw new Error("Library file exceeds 15 MiB Canvas bridge limit.");
+          }
+          const bytes = await res.arrayBuffer();
+          if (bytes.byteLength > CANVAS_BRIDGE_FILE_MAX_BYTES) {
+            throw new Error("Library file exceeds 15 MiB Canvas bridge limit.");
+          }
+          const mediaType = res.headers.get("content-type") || "application/octet-stream";
+          const targetWin = iframeRef.current?.contentWindow;
+          if (!targetWin) return;
+          try {
+            targetWin.postMessage(
+              { type: "rei:reply", nonce: bridgeNonce, callId, ok: true, result: { bytes, mediaType } },
+              "*",
+              [bytes],
+            );
+          } catch {
+            sendBridgeMessage(iframeRef.current, bridgeNonce, {
+              type: "rei:reply",
+              callId,
+              ok: true,
+              result: { bytes, mediaType },
+            });
+          }
+        } catch (err) {
+          sendBridgeMessage(iframeRef.current, bridgeNonce, {
+            type: "rei:reply",
+            callId,
+            ok: false,
+            error: err instanceof Error ? err.message : "Failed to load Library file.",
+          });
         }
         return;
       }

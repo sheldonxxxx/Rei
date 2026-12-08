@@ -475,4 +475,101 @@ describe("SpaceView", () => {
     expect(screen.getByText("High").closest(".srf-metric")?.getAttribute("data-tone")).toBe("positive");
     expect(screen.getByText("Urgent").closest(".srf-metric")?.getAttribute("data-tone")).toBe("negative");
   });
+
+  it("renders Library file: images in Image, Gallery, Links, and Markdown, and opens FilePreview on file link click", async () => {
+    const base = sampleSpace();
+    base.components = [
+      { id: "root", component: "Column", children: ["hero-img", "photo-gallery", "ref-links", "doc-md"] },
+      { id: "hero-img", component: "Image", url: "file:file_hero", description: "Hero photo" },
+      {
+        id: "photo-gallery",
+        component: "Gallery",
+        title: "Gallery",
+        images: [{ url: "file:file_gal@ver_7", caption: "Pinned view", link: "file:file_gal@ver_7" }],
+      },
+      {
+        id: "ref-links",
+        component: "Links",
+        title: "Attachments",
+        links: [{ url: "file:file_spec", title: "Project Spec PDF", image: "file:file_thumb" }],
+      },
+      { id: "doc-md", component: "Markdown", text: "![Diagram](file:file_diag)\n\nSee [Architecture](file:file_doc)." },
+    ];
+    base.dataModel = {};
+    const getSpace = vi.fn(async () => ({ space: base }));
+    const getConnectors = vi.fn(async () => []);
+    const updateSpace = vi.fn(async () => ({ space: base }));
+    const getFile = vi.fn(async (id: string) => ({
+      file: {
+        id,
+        name: "Project Spec.pdf",
+        origin: "upload" as const,
+        creator: "You",
+        createdAt: 1000,
+        updatedAt: 2000,
+        folderId: null,
+        favorite: false,
+        trashedAt: null,
+        current: {
+          fileId: id,
+          versionId: "ver_cur",
+          attachmentId: "att_1",
+          number: 1,
+          name: "Project Spec.pdf",
+          mediaType: "application/pdf",
+          size: 1024,
+          creator: "You",
+          createdAt: 1000,
+        },
+      },
+      folder: null,
+      versions: [
+        {
+          fileId: id,
+          versionId: "ver_cur",
+          attachmentId: "att_1",
+          number: 1,
+          name: "Project Spec.pdf",
+          mediaType: "application/pdf",
+          size: 1024,
+          creator: "You",
+          createdAt: 1000,
+        },
+      ],
+      chats: [],
+    }));
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+
+    try {
+      render(
+        <SpaceView
+          api={{ getSpace, getConnectors, updateSpace, getFile } as unknown as Api}
+          spaceId="spc_1"
+          rev={0}
+          changedSpaceId={null}
+          agents={[agent()]}
+          defaultAgentId="a1"
+          onUnauthorized={() => {}}
+          onNavigateSession={() => {}}
+        />,
+      );
+
+      const heroImg = (await screen.findByAltText("Hero photo")) as HTMLImageElement;
+      expect(heroImg.getAttribute("src")).toBe("/api/files/file_hero/content?thumbnail=1");
+
+      const galImg = screen.getByAltText("Pinned view") as HTMLImageElement;
+      expect(galImg.getAttribute("src")).toBe("/api/files/file_gal/versions/ver_7/content?thumbnail=1");
+
+      const diagImg = screen.getByAltText("Diagram") as HTMLImageElement;
+      expect(diagImg.getAttribute("src")).toBe("/api/files/file_diag/content?thumbnail=1");
+
+      fireEvent.click(screen.getByRole("button", { name: "Project Spec PDF" }));
+      await waitFor(() => expect(getFile).toHaveBeenCalledWith("file_spec"));
+      await screen.findByRole("dialog");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

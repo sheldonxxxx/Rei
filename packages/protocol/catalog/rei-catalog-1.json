@@ -873,16 +873,16 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   },
                   "caption": {
                     "type": "string"
                   },
                   "link": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https/http URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   }
                 },
                 "required": ["url"],
@@ -922,8 +922,8 @@
                 "properties": {
                   "url": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https/http URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   },
                   "title": {
                     "type": "string"
@@ -936,8 +936,8 @@
                   },
                   "image": {
                     "type": "string",
-                    "description": "An https URL (http is accepted for links, never for images).",
-                    "pattern": "^https?://"
+                    "description": "An https URL or a Library file reference (file:<fileId> or file:<fileId>@<versionId>).",
+                    "pattern": "^https?://|^file:[A-Za-z0-9_-]+(@[A-Za-z0-9_-]+)?$"
                   }
                 },
                 "required": ["url", "title"],

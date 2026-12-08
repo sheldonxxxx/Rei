@@ -668,6 +668,7 @@ export class TreeManager {
           store: d.store,
           spaces: d.spaces,
           catalog: d.catalog,
+          ...(d.attachments?.library ? { library: d.attachments.library } : {}),
           ...(d.spacesPreview ? { previewHtml: d.spacesPreview } : {}),
         }),
       );

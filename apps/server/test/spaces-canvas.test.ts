@@ -397,4 +397,96 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     expect(scopedOut).toContain(`Space ${canvasSpace.id} is not accessible or does not exist.`);
     expect(JSON.parse(store.getSessionRow(scopedSes.body.session.id)!.taint)).toEqual([]);
   });
+
+  it("supports Library file: URIs in /api/files/:id/content, A2UI Image/Gallery/Links validation, Canvas space_preview, and HTML export", async () => {
+    const TINY_PNG = new Uint8Array([
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196,
+      137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 80, 15, 0, 4, 133, 1, 128, 132, 169, 140, 194, 0,
+      0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ]);
+    const browserServer = await startBrowserServer();
+    server = browserServer;
+
+    // 1. Validate A2UI Image/Gallery/Links accepting file:<id>[@<ver>] and rejecting unsafe URLs
+    expect(
+      validateSpaceA2ui(
+        "spc_media",
+        [
+          { id: "root", component: "Column", children: ["img", "gal", "lnks"] },
+          { id: "img", component: "Image", url: "file:file_123" },
+          {
+            id: "gal",
+            component: "Gallery",
+            images: [{ url: "file:file_123@ver_1", caption: "Cover", link: "file:file_123@ver_1" }],
+          },
+          {
+            id: "lnks",
+            component: "Links",
+            links: [{ url: "file:file_456", title: "PDF spec", image: "file:file_789" }],
+          },
+        ],
+        {},
+      ),
+    ).toEqual([]);
+    expect(
+      validateSpaceA2ui("spc_media", [{ id: "root", component: "Image", url: "file:../escape" }], {}).length,
+    ).toBeGreaterThan(0);
+
+    // 2. Upload PNG to Library & verify latest-version route GET /api/files/:id/content
+    const form = new FormData();
+    form.append("file", new File([TINY_PNG], "chart.png", { type: "image/png" }));
+    const upRes = await browserServer.client.fetcher("/api/files", {
+      method: "POST",
+      body: form,
+      headers: { cookie: `rei_session=${browserServer.client.cookie}`, "x-rei": "1" },
+    });
+    expect(upRes.status).toBe(200);
+    const uploaded = (await upRes.json()).file as { id: string; current: { versionId: string } };
+
+    const thumbRes = await browserServer.client.raw("GET", `/api/files/${uploaded.id}/content?thumbnail=1`);
+    expect(thumbRes.status).toBe(200);
+    expect(thumbRes.headers.get("content-type")).toBe("image/png");
+    expect(thumbRes.headers.get("content-disposition")).toContain("inline");
+
+    const dlRes = await browserServer.client.raw("GET", `/api/files/${uploaded.id}/content`);
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-type")).toBe("application/octet-stream");
+    expect(dlRes.headers.get("content-disposition")).toContain("attachment");
+
+    // 3. Canvas Space referencing Library image + one missing Library file
+    const spRes = await browserServer.client.post("/api/spaces", {
+      title: "Library Gallery Canvas",
+      viewKind: "canvas",
+      canvasHtml: `<figure><img src="file:${uploaded.id}" alt="Chart" /><img src="file:file_missing_1" alt="Gone" /></figure>`,
+      dataModel: {},
+      fallback: "Library Gallery Canvas",
+    });
+    expect(spRes.status).toBe(201);
+    const spId = spRes.body.space.space.id as string;
+
+    const sessionId = await chat(browserServer);
+    await sayAndSettle(browserServer, sessionId, tool("space_preview", { spaceId: spId }));
+
+    expect(browserServer.fake.previews).toHaveLength(1);
+    const previewHtml = browserServer.fake.previews[0]!.html;
+    expect(previewHtml).toContain(`data-rei-file="file:${uploaded.id}"`);
+    expect(previewHtml).toContain("data:image/png;base64,");
+    expect(previewHtml).toContain("window.rei={");
+
+    const previewText = toolResults(browserServer, sessionId).at(-1)?.text ?? "";
+    expect(previewText).toContain("Missing Library Files:");
+    expect(previewText).toContain("file:file_missing_1");
+
+    // 4. HTML export also inlines Library PNG into static snapshot
+    const exportRes = await browserServer.client.raw("GET", `/api/spaces/${spId}/export?format=html`);
+    expect(exportRes.status).toBe(200);
+    const exportHtml = await exportRes.text();
+    expect(exportHtml).toContain(`data-rei-file="file:${uploaded.id}"`);
+    expect(exportHtml).toContain("data:image/png;base64,");
+
+    // 5. Trashed Library file returns 404 on /api/files/:id/content
+    await browserServer.client.call("PATCH", `/api/files/${uploaded.id}`, { body: { trashed: true } });
+    const trashedRes = await browserServer.client.raw("GET", `/api/files/${uploaded.id}/content?thumbnail=1`);
+    expect(trashedRes.status).toBe(404);
+  });
 });

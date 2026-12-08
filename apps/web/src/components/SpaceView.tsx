@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type Attachment,
   type Connector,
   type ConnectorToolsResponse,
   parsePinSchedule,
@@ -42,9 +43,11 @@ import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { newId } from "../lib/id.ts";
+import { libraryHref, versionAttachment } from "../lib/library.ts";
 import { knowledgeHref, navigate, sessionHref, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
+import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
 import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
@@ -106,6 +109,7 @@ export function SpaceView({
   const [sourceOpen, setSourceOpen] = useState(false);
   const [copiedSource, setCopiedSource] = useState(false);
   const [cdnBusy, setCdnBusy] = useState(false);
+  const [previewFile, setPreviewFile] = useState<Attachment | null>(null);
 
   const [metaOpen, setMetaOpen] = useState(false);
   const [descDraft, setDescDraft] = useState("");
@@ -552,6 +556,27 @@ export function SpaceView({
     return agents.find((a) => a.id === id) ?? agents[0] ?? null;
   }, [agents, defaultAgentId, detail]);
 
+  const openLibraryFile = useCallback(
+    async (fileId: string, versionId: string | null) => {
+      if (typeof api.getFile !== "function") {
+        navigate(libraryHref(fileId));
+        return;
+      }
+      try {
+        const res = await api.getFile(fileId);
+        const version = versionId ? res.versions.find((v) => v.versionId === versionId) : res.file.current;
+        if (!version) {
+          navigate(libraryHref(fileId));
+          return;
+        }
+        setPreviewFile(versionAttachment(version));
+      } catch {
+        navigate(libraryHref(fileId));
+      }
+    },
+    [api],
+  );
+
   if (loading && !detail) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Loading Space…</div>
@@ -807,6 +832,7 @@ export function SpaceView({
                 onAction={handleCanvasAction}
                 onNavigateSpace={(sid) => navigate(spaceHref(sid))}
                 onNavigatePage={(pid) => navigate(knowledgeHref(pid))}
+                onOpenFile={(fid, vid) => void openLibraryFile(fid, vid)}
               />
             ) : (
               <SurfaceContext.Provider
@@ -814,6 +840,10 @@ export function SpaceView({
                   mutate: detail.space.status === "archived" ? undefined : handleMutate,
                   sendAction: detail.space.status === "archived" ? undefined : handleAction,
                   loadKnowledgePage: (pid) => api.getKnowledgePage(pid),
+                  openFile: (fid, vid) => void openLibraryFile(fid, vid),
+                  openPage: (pid, anchor) =>
+                    navigate(anchor ? `${knowledgeHref(pid)}#${encodeURIComponent(anchor)}` : knowledgeHref(pid)),
+                  openSpace: (sid) => navigate(spaceHref(sid)),
                 }}
               >
                 <SurfaceView surface={surface} hideHeader />
@@ -1377,6 +1407,8 @@ export function SpaceView({
           onCancel={() => setTrashConfirm(false)}
         />
       )}
+
+      {previewFile && <FilePreview file={previewFile} onClose={() => setPreviewFile(null)} />}
     </div>
   );
 }

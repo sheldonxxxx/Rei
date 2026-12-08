@@ -6,6 +6,36 @@ import { SPACE_CANVAS_CDN_ORIGINS, SPACE_CANVAS_LIMITS, type SpaceDetail, type S
 
 const CSP_META_RE = /<meta\b[^>]*http-equiv\s*=\s*(?:["']?Content-Security-Policy["']?)/i;
 const URL_RE = /https?:\/\/[^\s"'`)<>]+/gi;
+export const CANVAS_FILE_URI_RE = /file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?/g;
+const CANVAS_IMG_FILE_SRC_RE = /(<img\b[^>]*?)\ssrc=(["'])(file:[A-Za-z0-9_-]+(?:@[A-Za-z0-9_-]+)?)\2/gi;
+
+export interface CanvasFileRef {
+  raw: string;
+  fileId: string;
+  versionId: string | null;
+}
+
+/** Extracts deduplicated `file:<fileId>[@<versionId>]` Library references in Canvas HTML and `dataModel` (max 20). */
+export function extractCanvasFileRefs(
+  canvasHtml: string | null | undefined,
+  dataModel?: SurfaceDataModel,
+): CanvasFileRef[] {
+  const found = new Map<string, CanvasFileRef>();
+  const scan = (text: string) => {
+    for (const m of text.matchAll(CANVAS_FILE_URI_RE)) {
+      if (found.size >= 20) return;
+      const raw = m[0];
+      if (!found.has(raw)) found.set(raw, { raw, fileId: m[1]!, versionId: m[2] ?? null });
+    }
+  };
+  if (canvasHtml) scan(canvasHtml);
+  if (dataModel && found.size < 20) scan(JSON.stringify(dataModel));
+  return [...found.values()];
+}
+
+function deferCanvasFileImgSrc(html: string): string {
+  return html.replace(CANVAS_IMG_FILE_SRC_RE, "$1 data-rei-file=$2$3$2");
+}
 
 /** Extracts sorted unique curated CDN origins referenced by `html`. */
 export function detectCanvasCdnHosts(html: string | null | undefined): string[] {
@@ -124,7 +154,7 @@ export function buildCanvasFrameCsp(allowCdn: boolean): string {
 }
 
 function injectCanvasHead(title: string, canvasHtml: string, headHtml: string, scheme?: "light" | "dark"): string {
-  const html = canvasHtml.trim();
+  const html = deferCanvasFileImgSrc(canvasHtml.trim());
   if (/<head\b[^>]*>/i.test(html)) {
     return html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${headHtml}\n`);
   }
@@ -133,6 +163,64 @@ function injectCanvasHead(title: string, canvasHtml: string, headHtml: string, s
   }
   const schemeAttr = scheme ? ` data-scheme="${scheme}"` : "";
   return `<!doctype html><html${schemeAttr}><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${headHtml}</head><body>${html}</body></html>`;
+}
+
+function buildCanvasFileDomScript(): string {
+  return `  function normalizeFileRef(ref) {
+    if (typeof ref !== "string") return null;
+    var s = ref.trim();
+    if (!s) return null;
+    if (/^[A-Za-z0-9_-]+$/.test(s)) s = "file:" + s;
+    return /^file:[A-Za-z0-9_-]+(?:@[A-Za-z0-9_-]+)?$/.test(s) ? s : null;
+  }
+
+  function hydrateImgEl(el) {
+    if (!el || el.tagName !== "IMG") return;
+    var raw = el.getAttribute("data-rei-file") || el.getAttribute("src") || "";
+    var ref = normalizeFileRef(raw.indexOf("file:") === 0 ? raw : "");
+    if (!ref) return;
+    if (el.getAttribute("src") && el.getAttribute("src").indexOf("file:") === 0) el.removeAttribute("src");
+    if (el.dataset.reiResolved === ref) return;
+    el.dataset.reiResolved = ref;
+    window.rei.getFileUrl(ref).then(function(url) {
+      if (el.dataset.reiResolved === ref) el.setAttribute("src", url);
+    }).catch(function(e) {
+      if (typeof reportError === "function") reportError(e);
+    });
+  }
+
+  function hydrateFileImages(root) {
+    if (!root || !root.querySelectorAll) return;
+    if (root.tagName === "IMG") hydrateImgEl(root);
+    var imgs = root.querySelectorAll('img[src^="file:"], img[data-rei-file^="file:"]');
+    for (var i = 0; i < imgs.length; i++) hydrateImgEl(imgs[i]);
+  }
+
+  function setupFileLinksAndObserver() {
+    document.addEventListener("click", function(ev) {
+      var target = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+      if (!target) return;
+      var href = target.getAttribute("href") || "";
+      if (/^(?:file|space|page):/i.test(href)) {
+        ev.preventDefault();
+        window.rei.openLink(href);
+      }
+    });
+    hydrateFileImages(document);
+    if (typeof MutationObserver === "function" && document.documentElement) {
+      new MutationObserver(function(records) {
+        for (var i = 0; i < records.length; i++) {
+          var rec = records[i];
+          if (rec.type === "attributes" && rec.target) hydrateImgEl(rec.target);
+          else if (rec.addedNodes) {
+            for (var j = 0; j < rec.addedNodes.length; j++) {
+              if (rec.addedNodes[j].nodeType === 1) hydrateFileImages(rec.addedNodes[j]);
+            }
+          }
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "data-rei-file"] });
+    }
+  }`;
 }
 
 function buildBridgeScript(nonce: string, readOnly: boolean): string {
@@ -149,6 +237,7 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
   var dataWaiters = [];
   var dataSubs = new Set();
   var themeSubs = new Set();
+  var fileUrlCache = new Map();
   var pending = new Map();
   var seq = 0;
 
@@ -247,6 +336,21 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
     openLink: function(url) {
       window.parent.postMessage({ type: "rei:open-link", nonce: NONCE, url: String(url || "") }, "*");
     },
+    getFileUrl: function(ref) {
+      var norm = normalizeFileRef(ref);
+      if (!norm) return Promise.reject(new Error("Invalid Library file reference: " + String(ref || "")));
+      var hit = fileUrlCache.get(norm);
+      if (hit) return hit;
+      var p = callHost("rei:file", { ref: norm }).then(function(res) {
+        if (!res || !res.bytes) throw new Error("Empty Library file response.");
+        return URL.createObjectURL(new Blob([res.bytes], { type: res.mediaType || "application/octet-stream" }));
+      }).catch(function(err) {
+        fileUrlCache.delete(norm);
+        throw err;
+      });
+      fileUrlCache.set(norm, p);
+      return p;
+    },
     getTheme: function() {
       return clone(currentTheme);
     },
@@ -258,12 +362,15 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
     }
   };
 
+${buildCanvasFileDomScript()}
+
   function postResize() {
     var h = Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0);
     window.parent.postMessage({ type: "rei:resize", nonce: NONCE, height: h }, "*");
   }
 
   function boot() {
+    setupFileLinksAndObserver();
     if (typeof ResizeObserver === "function" && document.body) {
       new ResizeObserver(postResize).observe(document.body);
     }
@@ -305,13 +412,58 @@ export function renderCanvasFrameDocument(opts: {
   return injectCanvasHead(opts.detail.space.title, opts.detail.canvasHtml ?? "", headHtml, opts.scheme);
 }
 
+function buildReadonlyBridgeScript(opts: {
+  dataModel: SurfaceDataModel;
+  revision: number;
+  scheme: "light" | "dark";
+  preloadedFiles?: Record<string, string>;
+  mutateRejectMessage?: string;
+}): string {
+  const roBody = opts.mutateRejectMessage
+    ? `function(){return Promise.reject(new Error(${safeJsonScript(opts.mutateRejectMessage)}));}`
+    : "function(){return Promise.resolve({ok:true,revision:state.revision});}";
+  return `<script>(function(){
+  var state={data:${safeJsonScript(opts.dataModel)},revision:${opts.revision}};
+  var preloaded=${safeJsonScript(opts.preloadedFiles ?? {})};
+  var theme={scheme:${safeJsonScript(opts.scheme)},tokens:{}};
+  var ro=${roBody};
+${buildCanvasFileDomScript()}
+  window.rei={
+    getData:function(){return Promise.resolve(structuredClone(state.data));},
+    getRevision:function(){return state.revision;},
+    onData:function(cb){if(typeof cb==="function")cb(structuredClone(state.data),state.revision);return function(){};},
+    mutate:ro,
+    action:${opts.mutateRejectMessage ? "ro" : "function(){return Promise.resolve();}"},
+    openLink:function(){},
+    getFileUrl:function(ref){
+      var norm=normalizeFileRef(ref);
+      if(!norm||!Object.prototype.hasOwnProperty.call(preloaded,norm)){return Promise.reject(new Error("Library file not available: "+String(ref||"")));}
+      return Promise.resolve(preloaded[norm]);
+    },
+    getTheme:function(){return structuredClone(theme);},
+    onTheme:function(cb){if(typeof cb==="function")cb(structuredClone(theme));return function(){};}
+  };
+  if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",setupFileLinksAndObserver,{once:true});}
+  else{setupFileLinksAndObserver();}
+})();</script>`;
+}
+
 /**
  * Renders a Canvas Space into an isolated, self-contained HTML document with read-only pre-populated `window.rei` state
  * for headless screenshot & layout/runtime inspection (`space_preview`).
  */
-export function renderCanvasPreviewDocument(opts: { detail: SpaceDetail; scheme: "light" | "dark" }): string {
+export function renderCanvasPreviewDocument(opts: {
+  detail: SpaceDetail;
+  scheme: "light" | "dark";
+  preloadedFiles?: Record<string, string>;
+}): string {
   const csp = buildCanvasCspDirectives(opts.detail.space.canvasAllowCdn, false);
-  const shim = `<script>(function(){var state={data:${safeJsonScript(opts.detail.dataModel)},revision:${opts.detail.space.revision}};var theme={scheme:${safeJsonScript(opts.scheme)},tokens:{}};var ro=function(){return Promise.resolve({ok:true,revision:state.revision});};window.rei={getData:function(){return Promise.resolve(structuredClone(state.data));},getRevision:function(){return state.revision;},onData:function(cb){if(typeof cb==="function")cb(structuredClone(state.data),state.revision);return function(){};},mutate:ro,action:function(){return Promise.resolve();},openLink:function(){},getTheme:function(){return structuredClone(theme);},onTheme:function(cb){if(typeof cb==="function")cb(structuredClone(theme));return function(){};}};})();</script>`;
+  const shim = buildReadonlyBridgeScript({
+    dataModel: opts.detail.dataModel,
+    revision: opts.detail.space.revision,
+    scheme: opts.scheme,
+    ...(opts.preloadedFiles ? { preloadedFiles: opts.preloadedFiles } : {}),
+  });
   const headHtml = [
     `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">`,
     '<meta name="referrer" content="no-referrer">',
@@ -325,13 +477,19 @@ export function renderCanvasPreviewDocument(opts: { detail: SpaceDetail; scheme:
  * Wraps a Space into a self-contained static HTML snapshot safe to open offline.
  * Canvas exports embed the frozen `dataModel` behind a read-only `window.rei` shim and host-enforced CSP.
  */
-export function exportSpaceHtml(detail: SpaceDetail): string {
+export function exportSpaceHtml(detail: SpaceDetail, preloadedFiles?: Record<string, string>): string {
   if (detail.space.viewKind === "canvas" && detail.canvasHtml) {
     const csp = buildCanvasCspDirectives(detail.space.canvasAllowCdn, false);
     const shim = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">
 <meta name="referrer" content="no-referrer">
 <style>:root{--background:#f7f5f1;--foreground:#292725;--card:#fffefc;--border:#dcd6ce;--primary:#736052;--primary-foreground:#fffefc;--muted:#f2efeb;--muted-foreground:#716b65;--accent:#ded7cf;--accent-foreground:#292725;--destructive:#a93636;--bg:var(--background);--bg-elevated:var(--card);--surface:var(--card);--fg:var(--foreground);--fg-muted:var(--muted-foreground);--accent-fg:var(--accent-foreground);--danger:var(--destructive);--radius:10px;color-scheme:light;}body{margin:0;padding:16px;font-family:system-ui,-apple-system,sans-serif;background:var(--background);color:var(--foreground);}</style>
-<script>(function(){var state={data:${safeJsonScript(detail.dataModel)},revision:${detail.space.revision}};var ro=function(){return Promise.reject(new Error("Static HTML export is read-only."));};var theme={scheme:"light",tokens:{}};window.rei={getData:function(){return Promise.resolve(structuredClone(state.data));},getRevision:function(){return state.revision;},onData:function(cb){cb(structuredClone(state.data),state.revision);return function(){};},mutate:ro,action:ro,openLink:function(){},getTheme:function(){return structuredClone(theme);},onTheme:function(cb){cb(structuredClone(theme));return function(){};}};})();</script>`;
+${buildReadonlyBridgeScript({
+  dataModel: detail.dataModel,
+  revision: detail.space.revision,
+  scheme: "light",
+  ...(preloadedFiles ? { preloadedFiles } : {}),
+  mutateRejectMessage: "Static HTML export is read-only.",
+})}`;
 
     return injectCanvasHead(detail.space.title, detail.canvasHtml, shim);
   }

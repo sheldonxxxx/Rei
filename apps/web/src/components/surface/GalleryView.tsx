@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Dialog, DialogContent, DialogTitle } from "@/components/primitives/dialog.tsx";
+import { libraryHref, parseFileUri } from "../../lib/library.ts";
 import { Icon } from "../Icon.tsx";
 import { Tip } from "../Tip.tsx";
+import { useSurfaceContext } from "./context.tsx";
 import { ExternalLink, UiFrame } from "./shared.tsx";
 import type { GalleryProps } from "./types.ts";
 import { UiImage } from "./UiImage.tsx";
@@ -42,8 +44,10 @@ function Lightbox({
   onMove: (i: number) => void;
   onClose: () => void;
 }) {
+  const ctx = useSurfaceContext();
   const closeBtn = useRef<HTMLButtonElement>(null);
   const im = images[index]!;
+  const fileRef = parseFileUri(im.link);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight") onMove((index + 1) % images.length);
@@ -115,14 +119,35 @@ function Lightbox({
         {(im.caption || im.link) && (
           <p className="lightbox-caption m-0 text-center text-sm">
             {im.caption}
-            {im.link && (
+            {fileRef ? (
               <>
                 {" "}
-                <ExternalLink href={im.link}>
-                  Open source
-                  <Icon name="external" size={14} />
-                </ExternalLink>
+                {ctx.openFile ? (
+                  <button
+                    type="button"
+                    className="card-link border-0 bg-transparent p-0"
+                    onClick={() => ctx.openFile!(fileRef.fileId, fileRef.versionId)}
+                  >
+                    Open in Library
+                    <Icon name="file" size={14} />
+                  </button>
+                ) : (
+                  <a className="card-link" href={libraryHref(fileRef.fileId)}>
+                    Open in Library
+                    <Icon name="file" size={14} />
+                  </a>
+                )}
               </>
+            ) : (
+              im.link && (
+                <>
+                  {" "}
+                  <ExternalLink href={im.link}>
+                    Open source
+                    <Icon name="external" size={14} />
+                  </ExternalLink>
+                </>
+              )
             )}
           </p>
         )}

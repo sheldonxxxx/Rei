@@ -183,7 +183,11 @@ interface Engine {
   set: (path: string, value: unknown) => void;
   interactive: boolean;
   canSendAction: boolean;
+  /** Zero-LLM direct mutation handle from SurfaceContext. */
   mutate?: ((op: SpaceDataOp) => Promise<void>) | undefined;
+  openFile?: ((fileId: string, versionId: string | null) => void) | undefined;
+  openPage?: ((pageId: string, anchor: string | null) => void) | undefined;
+  openSpace?: ((spaceId: string) => void) | undefined;
   /** Inputs whose check messages show: touched by the reader, or revealed by Next or Submit. */
   shown: ReadonlySet<string>;
   touch: (ids: readonly string[]) => void;
@@ -237,6 +241,9 @@ function SurfaceBody({ surface }: { surface: Surface }) {
     interactive,
     canSendAction: !!ctx.sendAction,
     mutate: ctx.mutate,
+    openFile: ctx.openFile,
+    openPage: ctx.openPage,
+    openSpace: ctx.openSpace,
     shown,
     base,
     set: (path, value) => setData((d) => pointerSet(d, path, value)),
@@ -475,7 +482,15 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
     case "Markdown":
       return (
         <div className="srf-text" style={style}>
-          <Markdown text={text(c.text) ?? ""} />
+          <Markdown
+            text={text(c.text) ?? ""}
+            refs={{
+              directFileImages: true,
+              ...(e.openFile ? { openFile: e.openFile } : {}),
+              ...(e.openPage ? { openPage: e.openPage } : {}),
+              ...(e.openSpace ? { openSpace: e.openSpace } : {}),
+            }}
+          />
         </div>
       );
     case "Metric": {

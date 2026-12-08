@@ -1,9 +1,11 @@
 import {
+  type Attachment,
   createLibraryFolderRoute,
   deleteLibraryFolderRoute,
   fileCompatibilityRoute,
   fileContentRoute,
   fileHtmlRoute,
+  fileLatestContentRoute,
   filePreview,
   fileRoute,
   filesRoute,
@@ -58,14 +60,12 @@ export function libraryRoutes(app: Hono, deps: AppDeps, contract: ContractOption
   mountRoute(app, restoreFileVersionRoute, contract, async (c, { body }) => ({
     file: await library().restoreVersion(param(c, "id"), body.versionId, body.baseVersionId),
   }));
-  mountRoute(app, fileContentRoute, contract, async (c, { query }) => {
-    const a = library().resolve({ fileId: param(c, "id"), versionId: param(c, "versionId") }, false);
+  const serveFileContent = async (c: Context, a: Attachment, thumbnail: string | undefined) => {
     const { size, body } = await deps.attachments!.open(deps.attachments!.row(a.id)!);
     // Active documents always download. Rendering happens in a controlled client viewer.
     const imageType = filePreview(a).mediaType;
     const image =
-      query.thumbnail === "1" &&
-      ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(imageType);
+      thumbnail === "1" && ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(imageType);
     c.header("content-type", image ? imageType : "application/octet-stream");
     c.header(
       "content-disposition",
@@ -75,6 +75,15 @@ export function libraryRoutes(app: Hono, deps: AppDeps, contract: ContractOption
     c.header("content-security-policy", "default-src 'none'; sandbox");
     c.header("content-length", String(size));
     return c.body(body);
+  };
+  mountRoute(app, fileContentRoute, contract, async (c, { query }) => {
+    const a = library().resolve({ fileId: param(c, "id"), versionId: param(c, "versionId") }, false);
+    return serveFileContent(c, a, query.thumbnail);
+  });
+  mountRoute(app, fileLatestContentRoute, contract, async (c, { query }) => {
+    const row = library().row(param(c, "id"), false);
+    const a = library().resolve({ fileId: row.id, versionId: row.current_version }, false);
+    return serveFileContent(c, a, query.thumbnail);
   });
   mountRoute(app, fileHtmlRoute, contract, async (c) => {
     const a = library().resolve({ fileId: param(c, "id"), versionId: param(c, "versionId") }, false);

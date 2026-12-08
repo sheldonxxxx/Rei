@@ -166,4 +166,80 @@ describe("SpaceCanvasView", () => {
       openSpy.mockRestore();
     }
   });
+
+  it("handles rei:file and file: open-link messages for Library assets inside sandboxed Canvas", async () => {
+    const onOpenFile = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      }),
+    );
+
+    try {
+      render(
+        <SpaceCanvasView
+          space={canvasSpace()}
+          canvasHtml='<img src="file:file_canvas_1" />'
+          dataModel={{}}
+          fallback="Canvas with Library image"
+          onMutate={async () => 2}
+          onAction={async () => {}}
+          onNavigateSpace={() => {}}
+          onNavigatePage={() => {}}
+          onOpenFile={onOpenFile}
+        />,
+      );
+
+      const iframe = screen.getByTitle("Budget Calculator") as HTMLIFrameElement;
+      const nonce = extractNonce(iframe.getAttribute("src") ?? "");
+      const postMessage = vi.fn();
+      const contentWin = { postMessage } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { value: contentWin, configurable: true });
+      const postFromIframe = (data: unknown) => {
+        window.dispatchEvent(
+          new MessageEvent("message", { data, source: contentWin as unknown as MessageEventSource }),
+        );
+      };
+
+      await act(async () => {
+        postFromIframe({ type: "rei:open-link", nonce, url: "file:file_doc_1@ver_3" });
+      });
+      expect(onOpenFile).toHaveBeenCalledWith("file_doc_1", "ver_3");
+
+      await act(async () => {
+        postFromIframe({ type: "rei:file", nonce, callId: "f1", ref: "file:file_canvas_1" });
+      });
+      await waitFor(() =>
+        expect(fetchSpy).toHaveBeenCalledWith("/api/files/file_canvas_1/content?thumbnail=1", {
+          credentials: "same-origin",
+        }),
+      );
+      await waitFor(() =>
+        expect(postMessage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: "rei:reply",
+            nonce,
+            callId: "f1",
+            ok: true,
+            result: expect.objectContaining({ mediaType: "image/png" }),
+          }),
+          "*",
+          expect.anything(),
+        ),
+      );
+
+      await act(async () => {
+        postFromIframe({ type: "rei:file", nonce, callId: "f2", ref: "file:../bad" });
+      });
+      await waitFor(() =>
+        expect(postMessage).toHaveBeenCalledWith(
+          { type: "rei:reply", nonce, callId: "f2", ok: false, error: "Invalid Library file reference." },
+          "*",
+        ),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

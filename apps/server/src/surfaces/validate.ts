@@ -247,18 +247,20 @@ export function checkSurface(components: readonly A2uiComponent[], data: Surface
     state.set(id, 2);
   };
   if (byId.has("root")) visit("root", []);
+  const FILE_URI_RE = /^file:[A-Za-z0-9_-]+(?:@[A-Za-z0-9_-]+)?$/;
+  const isAllowedImageUrl = (u: string): boolean => u.startsWith("https://") || FILE_URI_RE.test(u);
   for (const c of components) {
-    // Images load straight from their URL in the reader's browser: https only.
-    if (c.component === "Image" && typeof c.url === "string" && !c.url.startsWith("https://"))
-      errors.push(`component "${c.id}": an image url must start with https://.`);
+    // Images load straight from https:// or via Library file references (`file:<fileId>[@<versionId>]`).
+    if (c.component === "Image" && typeof c.url === "string" && !isAllowedImageUrl(c.url))
+      errors.push(`component "${c.id}": an image url must start with https:// or file:<fileId>.`);
     if (c.component === "Gallery" && Array.isArray(c.images))
       for (const img of c.images as Json[])
-        if (typeof img?.url === "string" && !img.url.startsWith("https://"))
-          errors.push(`component "${c.id}": gallery image ${img.url} must start with https://.`);
+        if (typeof img?.url === "string" && !isAllowedImageUrl(img.url))
+          errors.push(`component "${c.id}": gallery image ${img.url} must start with https:// or file:<fileId>.`);
     if (c.component === "Links" && Array.isArray(c.links))
       for (const link of c.links as Json[])
-        if (typeof link?.image === "string" && !link.image.startsWith("https://"))
-          errors.push(`component "${c.id}": a link image must start with https://.`);
+        if (typeof link?.image === "string" && !isAllowedImageUrl(link.image))
+          errors.push(`component "${c.id}": a link image must start with https:// or file:<fileId>.`);
     if (c.component === "Chart" && c.variant === "pie" && Array.isArray(c.series) && c.series.length !== 1)
       errors.push(`component "${c.id}": a pie chart takes exactly one series.`);
     if (c.component === "Table" && Array.isArray(c.columns) && Array.isArray(c.rows)) {

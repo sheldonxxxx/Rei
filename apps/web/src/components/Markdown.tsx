@@ -2,6 +2,7 @@
 import type { MouseEvent, ReactNode } from "react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
+import { libraryFileContentUrl } from "../lib/library.ts";
 import type { Block, CalloutKind, Inline, TaskMark } from "../lib/markdown.ts";
 import { type ImageEmbed, imageOnly, parseMarkdown, splitChips } from "../lib/markdown.ts";
 import { useTheme } from "../lib/theme.tsx";
@@ -28,6 +29,8 @@ export interface MarkdownRefs {
   openPage?: (pageId: string, anchor: string | null) => void;
   /** Opens a Space; without it, space links navigate to /spaces/:id. */
   openSpace?: (spaceId: string) => void;
+  /** When true (used in Spaces), `![alt](file:...)` renders straight from `/api/files/.../content?thumbnail=1` without pre-resolved `refs.file`. */
+  directFileImages?: boolean;
 }
 
 /** The element id of a section's heading on a Knowledge page; the address's fragment is the bare slug. */
@@ -111,8 +114,20 @@ function renderer(
     const shown: Shown[] = [];
     for (const node of images) {
       const f = refs.file?.(node.fileId, node.versionId);
-      if (!f?.available || !f.contentVersionId || !f.mediaType?.startsWith("image/")) return null;
-      shown.push({ node, name: f.name, src: fileUrl(node.fileId, f.contentVersionId) });
+      if (f) {
+        if (!f.available || !f.contentVersionId || !f.mediaType?.startsWith("image/")) return null;
+        shown.push({ node, name: f.name, src: fileUrl(node.fileId, f.contentVersionId) });
+        continue;
+      }
+      if (refs.directFileImages) {
+        shown.push({
+          node,
+          name: node.alt.trim() || null,
+          src: libraryFileContentUrl(node.fileId, node.versionId, { thumbnail: true }),
+        });
+        continue;
+      }
+      return null;
     }
     return shown;
   }
@@ -470,6 +485,16 @@ function renderer(
                 className="md-image"
                 src={fileUrl(node.fileId, f.contentVersionId)}
                 alt={node.alt || f.name || ""}
+                loading="lazy"
+              />
+            );
+          if (!f && refs.directFileImages)
+            return (
+              <img
+                key={i}
+                className="md-image"
+                src={libraryFileContentUrl(node.fileId, node.versionId, { thumbnail: true })}
+                alt={node.alt || "Library image"}
                 loading="lazy"
               />
             );

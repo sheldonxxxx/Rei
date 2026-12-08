@@ -475,6 +475,14 @@ export const fileContentRoute = defineRoute({
   query: FileContentQuerySchema,
   raw: { kind: "binary", contentType: "application/octet-stream" },
 });
+export const fileLatestContentRoute = defineRoute({
+  method: "GET",
+  path: "/api/files/:id/content",
+  tag: "library",
+  summary: "A file's current version bytes: a download, or an inline image with thumbnail=1.",
+  query: FileContentQuerySchema,
+  raw: { kind: "binary", contentType: "application/octet-stream" },
+});
 export const fileHtmlRoute = defineRoute({
   method: "GET",
   path: "/api/files/:id/versions/:versionId/html",
@@ -555,6 +563,7 @@ export const libraryRoutes = [
   uploadFileVersionRoute,
   restoreFileVersionRoute,
   fileContentRoute,
+  fileLatestContentRoute,
   fileHtmlRoute,
   fileCompatibilityRoute,
   libraryFoldersRoute,

@@ -9,6 +9,12 @@ export interface SurfaceContextValue {
   mutate?: ((op: SpaceDataOp) => Promise<void>) | undefined;
   /** Loads a Knowledge page summary/body for `PageEmbed` components. */
   loadKnowledgePage?: ((pageId: string) => Promise<KnowledgePageDetail>) | undefined;
+  /** Opens a Library file preview (`file:<fileId>[@<versionId>]`). */
+  openFile?: ((fileId: string, versionId: string | null) => void) | undefined;
+  /** Opens a Knowledge page (`page:<pageId>[#anchor]`). */
+  openPage?: ((pageId: string, anchor: string | null) => void) | undefined;
+  /** Opens a Space (`space:<spaceId>`). */
+  openSpace?: ((spaceId: string) => void) | undefined;
   /** Whether the chat already holds the input a form's submit made, so the form shows it was sent after a reload too. */
   submitted?: ((surfaceId: string, componentId: string) => boolean) | undefined;
   /** A surface's title, for the "via ..." label on the message its action sent. */

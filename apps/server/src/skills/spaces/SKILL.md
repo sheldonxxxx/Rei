@@ -53,6 +53,12 @@ A Space is a persistent, interactive workspace that stays alive across chats. Ch
 - After saving or editing a Canvas Space, run `space_preview(spaceId)` to inspect the rendered screenshot (desktop `960px` or mobile `390px`, `light` or `dark` theme) and verify zero `consoleErrors`, `pageErrors`, `hasHorizontalOverflow`, or `emptyBody`.
 - Curated CDN libraries (`cdn.jsdelivr.net`, `unpkg.com`, `esm.sh`, `cdnjs.cloudflare.com`) require explicit per-Space user opt-in ("Allow CDN libraries"). Provide sensible offline fallback styling/UI.
 
+## Library Files & Images (`file:<fileId>[@<versionId>]`)
+
+- Find or publish Library files first (`search_library` / `publish_files`), then reference them by ID (`file:<fileId>` for latest active version, `file:<fileId>@<versionId>` for a pinned version — never copy local workspace paths):
+  - **A2UI**: `Image.url`, `Gallery.images[].url` / `link`, `Links.links[].url` / `image`, and `Markdown` (`![alt](file:<fileId>)` and `[label](file:<fileId>)`).
+  - **Canvas**: `<img src="file:<fileId>">` (auto-resolved to a `blob:` URL via `window.rei` in live view, and inlined in `space_preview` / HTML export), `<a href="file:<fileId>">` / `window.rei.openLink("file:<fileId>")` (opens Library preview), or `await window.rei.getFileUrl("file:<fileId>")` for custom JS (`<canvas>`, dynamic `<img>` src).
+
 ## Editing & Linking
 
 - Always read the Space first (`space_read`) to inspect its current `dataModel` and obtain `baseRevision`.
