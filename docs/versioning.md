@@ -27,6 +27,8 @@ The control plane's SQLite schema carries a number (`SCHEMA_VERSION` in `apps/se
 
 Rei never downgrades a database. Take a backup before an upgrade ([Backup and recovery](storage.md#backup-and-recovery)); `rei upgrade` copies the configuration and secrets in `REI_HOME` for you, but not the data volumes. A release that changes the schema raises `SCHEMA_VERSION`, keeps `OLDEST_UPGRADABLE` no newer than the schema of the previous minor release, and adds a test that upgrades a database of each version it accepts.
 
+Pi Durable also owns a separate SQLite database for each transcript tree at `trees/<tree_id>/pi.sqlite` in the data directory. Pi Durable 1.8 upgrades each tree from schema 2 to 3 when the tree opens. Older trees may open after startup. Before this upgrade, retain a backup of `app.sqlite` and all tree databases from the same point in time. To roll back to a release using Pi Durable 1.6, stop control and restore the matching pre-upgrade data together. Pi Durable 1.6 cannot read trees already opened by 1.8.
+
 ## Releasing
 
 A release is a Git tag. Pushing a tag `vX.Y.Z` (or `vX.Y.Z-suffix`) starts [`.github/workflows/release.yml`](../.github/workflows/release.yml), which checks it and then publishes everything without stopping. The tag is the release: only repository admins can push a `v*` tag, so pushing one is the decision to release. Do the [one-time setup](#one-time-setup) first.

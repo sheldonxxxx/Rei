@@ -35,6 +35,8 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund -w @rei/server && np
 RUN rm -rf node_modules/@anthropic-ai node_modules/@google node_modules/@aws-sdk node_modules/@smithy \
  && node --input-type=module -e "const m = await import('@earendil-works/pi-ai/models'); const p = await import('@earendil-works/pi-ai/providers/openai'); await import('@earendil-works/pi-ai/providers/faux'); const ms = m.createModels(); ms.setProvider(p.openaiProvider()); await import('@earendil-works/pi-ai/api/openai-responses'); await import('@earendil-works/pi-ai/utils/event-stream'); await import('@earendil-works/pi-durable'); await import('@earendil-works/pi-env'); await import('@earendil-works/pi-durable/codemode'); await import('@earendil-works/pi-codemode'); await import('hono'); await import('@hono/node-server'); if (!ms.getModels('openai').length) process.exit(1);" \
  && test -f node_modules/quickjs-wasi/quickjs.wasm && test -f node_modules/@earendil-works/pi-codemode/dist/runtime/worker.js \
+ && test -f node_modules/@earendil-works/pi-images/pi-images.wasm \
+ && test -f node_modules/@earendil-works/pi-durable/dist/images/pi-images/node-worker.js \
  && cd node_modules/@earendil-works/pi-env/bin \
  && rm -rf pi-env-darwin-* pi-env-android-* pi-env-windows-* \
  && test -x pi-env-linux-x64/pi-env && test -x pi-env-linux-arm64/pi-env && test "$(ls | wc -l)" = 2

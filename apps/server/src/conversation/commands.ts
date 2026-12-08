@@ -241,7 +241,7 @@ export class ConversationCommands {
           await ts.conv.commit(async (tx) => {
             const ledger = await tx.doc(CommandsDoc, ts.conv.id);
             if (ledger.byRequest[input.requestId] !== undefined) return;
-            await ts.conv.submit(tx, {
+            await ts.conv.admit(tx, {
               type: "write",
               requestId: `${runId}:failed`,
               entry: { kind: INPUT_KIND, data: data as unknown as JsonValue },
@@ -283,7 +283,7 @@ export class ConversationCommands {
         if (prior !== undefined) return prior;
         const submitted = await tx.submissionByRequest(ts.conv.id, runId);
         if (!submitted)
-          await ts.conv.submit(tx, {
+          await ts.conv.admit(tx, {
             type: "input",
             content,
             requestId: runId,
@@ -418,7 +418,7 @@ export class ConversationCommands {
           const sub = await tx.submissionByRequest(ts.conv.id, runId);
           if (sub && sub.status !== "unanswered") return;
           if (await tx.submissionByRequest(ts.conv.id, `${runId}:withdrawn`)) return;
-          await ts.conv.submit(tx, {
+          await ts.conv.admit(tx, {
             type: "write",
             requestId: `${runId}:withdrawn`,
             entry: { kind: entry.kind, data: { ...data, withdrawn: true } as unknown as JsonValue },
@@ -477,7 +477,7 @@ export class ConversationCommands {
       try {
         await ts.conv.commit(async (tx) => {
           const latest = await tx.latestEntryId(ts.conv.id);
-          await ts.conv.submit(tx, { type: "continue", requestId: runId });
+          await ts.conv.admit(tx, { type: "continue", requestId: runId });
           if (latest !== undefined) record.afterEntry = Number(latest);
           const ledger = await tx.doc(CommandsDoc, ts.conv.id);
           ledger.byId[runId] = record as never;

@@ -1,7 +1,7 @@
 // The Rei command ledger and the Rei entry kinds: what Rei writes into a Pi conversation besides Pi's own records.
 //
 // The ledger (`rei.commands`) is a Rei-owned Pi document written in the same commit as the submission it describes
-// (`Conversation.submit(tx, draft)`), so a command is recorded together with its submission or not at all. It holds the
+// (`Conversation.admit(tx, draft)`), so a command is recorded together with its submission or not at all. It holds the
 // product facts Pi does not: who asked, which trigger run it belongs to, whether the reply is silent, and whether
 // Rei has processed the run's settlement.
 

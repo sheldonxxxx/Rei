@@ -19,7 +19,7 @@ import {
   ProviderDoc,
 } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import type { AgentCapabilities } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
 import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts";
@@ -287,10 +287,10 @@ export class TreeManager {
   readonly #codemodeSlots = new Map<string, () => void>();
   /** Last aligned capabilities snapshot per open session, so live Agent Settings edits realign on the next call. */
   readonly #alignedCaps = new Map<string, string>();
-  /** Prepares the images tools return (one Photon worker for every tree; it exits when idle). Made at the first tree. */
-  #images: ReturnType<typeof createNodePhotonImages> | undefined;
-  #imageProcessor(): ReturnType<typeof createNodePhotonImages> {
-    this.#images ??= createNodePhotonImages();
+  /** Prepares the images tools return (one Pi Images worker shared across trees; it exits when idle). Made at the first tree. */
+  #images: ReturnType<typeof createNodePiImages> | undefined;
+  #imageProcessor(): ReturnType<typeof createNodePiImages> {
+    this.#images ??= createNodePiImages();
     return this.#images;
   }
   #syncing: Promise<void> | undefined;
@@ -563,10 +563,10 @@ export class TreeManager {
               const conv = [...(holder.tree?.sessions.values() ?? [])].find(
                 (ts) => ts.conv.id === api.conversationId,
               )?.conv;
-              if (!conv) return { decline: true };
+              if (!conv) return { kind: "decline" };
               // A background summary can be selected after tools have started. Keep the entire in-flight run.
               const first = await conv.commit(async (tx) => (await tx.doc(LiveDoc, conv.id)).run?.first, context);
-              if (first !== undefined && compaction.firstKept > first) return { decline: true };
+              if (first !== undefined && compaction.firstKept > first) return { kind: "decline" };
             },
           }),
         ],

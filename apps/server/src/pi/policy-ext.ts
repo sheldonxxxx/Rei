@@ -517,7 +517,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
     if (!pending.length) return undefined;
     if (wake !== undefined) {
       // The deadline came before a decision. (A delivered wake always follows a decision, so none finds a row pending.)
-      if (!("expired" in wake)) log.warn("approval.woke_pending", { treeId: deps.treeId });
+      if (wake.kind === "value") log.warn("approval.woke_pending", { treeId: deps.treeId });
       for (const a of approvals.expirePending(pending.map((row) => row.id)))
         log.info("approval.expired", { approvalId: a.id, sessionId: a.sessionId });
       return undefined;

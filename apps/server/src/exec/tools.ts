@@ -6,8 +6,13 @@
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, err, FileError, ok } from "@earendil-works/pi-durable/env";
-import type { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
-import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
+import {
+  createBashTool,
+  createEditTool,
+  createReadTool,
+  createWriteTool,
+  type ImageProcessor,
+} from "@earendil-works/pi-durable/tools";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { SandboxNetworkMode } from "@rei/protocol";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
@@ -35,7 +40,7 @@ export interface ExecToolsDeps {
   backend: Pick<ExecBackend, "cwd" | "ready" | "reset">;
   egress: EgressService;
   catalog: ToolCatalog;
-  images: Awaited<ReturnType<typeof createNodePhotonImages>>;
+  images: ImageProcessor;
   /** `host:port` of the egress proxy as the sandbox reaches it; unset: no token and no proxy variables, so no network. */
   proxy?: string | undefined;
   /** Test hook: the outer deadline margin. */

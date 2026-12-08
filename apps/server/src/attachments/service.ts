@@ -3,7 +3,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { UserInput } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { fitImage } from "@earendil-works/pi-durable/images/fit";
-import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import type { Attachment, Message, MessageContext, MessageMention } from "@rei/protocol";
 import { ATTACHMENT_MAX_BYTES, filePreview, inlineAttachmentKind } from "@rei/protocol";
 import type { WorkspaceManager } from "../exec/workspaces.ts";
@@ -433,9 +433,9 @@ export class AttachmentService {
     }
   }
 
-  #images: ReturnType<typeof createNodePhotonImages> | undefined;
-  #imageProcessor(): ReturnType<typeof createNodePhotonImages> {
-    this.#images ??= createNodePhotonImages();
+  #images: ReturnType<typeof createNodePiImages> | undefined;
+  #imageProcessor(): ReturnType<typeof createNodePiImages> {
+    this.#images ??= createNodePiImages();
     return this.#images;
   }
 

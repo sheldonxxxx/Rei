@@ -800,11 +800,10 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
             return fail("The provider confirmation is no longer available.");
           if (approval.status === "pending" && approval.expires_at > store.clock.now())
             return {
-              sleep: {
-                checkpoint: { ...pending },
-                signals: [ApprovalWake.key(pending.approvalId)],
-                until: api.now() + Math.max(0, approval.expires_at - store.clock.now()),
-              },
+              kind: "sleep",
+              checkpoint: { ...pending },
+              signals: [ApprovalWake.key(pending.approvalId)],
+              until: api.now() + Math.max(0, approval.expires_at - store.clock.now()),
             };
           if (approval.status !== "approved") {
             await mcp.dismissConfirmation(connector.id, pending.confirmationId);
