@@ -440,7 +440,7 @@ describe("the approval gate on its own", () => {
     const f = await setup();
     const row = await legacyRow(f);
     f.approvals.approve(row.id, {}, 60_000);
-    f.wake(row.id, { value: {} });
+    f.wake(row.id, { kind: "value", value: {} });
     expect(await f.before()).toBeUndefined();
     expect(f.memos.get(POLICY_MEMO)).toBeDefined();
     expect(await f.before()).toBeUndefined();
@@ -454,7 +454,7 @@ describe("the approval gate on its own", () => {
     const f = await setup();
     const row = await legacyRow(f);
     f.approvals.deny(row.id);
-    f.wake(row.id, { value: {} });
+    f.wake(row.id, { kind: "value", value: {} });
     expect(await f.before()).toEqual({ block: expect.stringContaining(`Approval #${row.number} was denied`) });
     expect(f.gw.calls).toEqual([]);
   });
@@ -462,7 +462,7 @@ describe("the approval gate on its own", () => {
   it("marks the approval expired and blocks when its deadline wakes it first", async () => {
     const f = await setup();
     const row = await legacyRow(f);
-    f.wake(row.id, { expired: true });
+    f.wake(row.id, { kind: "expired" });
     expect(await f.before()).toEqual({ block: expect.stringContaining(`Approval #${row.number} was expired`) });
     expect(f.approvals.get(row.id)?.status).toBe("expired");
     expect(f.gw.calls).toEqual([]);

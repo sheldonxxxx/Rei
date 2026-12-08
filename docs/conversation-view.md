@@ -10,7 +10,7 @@ Since Pi Durable 1.5, Pi owns every chat's transcript ([ADR 0004](adr/0004-pi-ow
   - `rei.trigger`: a trigger's own line in a home chat (a notify reminder, a failure or a self-pause).
 
   Report data is kept inline in the input entry. There is no separate `reports` table.
-- **The command ledger.** The ledger is the conversation document `rei.commands` = `{ order, byId, byRequest, inherited? }`. It is written in the same Pi commit as the submission it describes (`conv.commit(tx => { ledger; conv.submit(tx, draft) })`), so a command is never recorded without its submission, or the reverse.
+- **The command ledger.** The ledger is the conversation document `rei.commands` = `{ order, byId, byRequest, inherited? }`. It is written in the same Pi commit as the submission it describes (`conv.commit(tx => { ledger; conv.admit(tx, draft) })`), so a command is never recorded without its submission, or the reverse.
   - A ledger record holds what Pi does not know: role, `direct`, `assignedBy`, `triggerRunId`, `silent`, `cancelRequested`, the files a reply produced, an `inputDigest` of the model text (FNV-1a, 64-bit), and settlement facts.
   - `byRequest` maps a client's request ID to its run ID. Resending a request ID returns the same run.
 - **Withdrawn inputs.** On Stop, Pi drops your messages that were queued behind the running run. Rei writes each one back as a data-only `rei.input` entry (request ID `<runId>:withdrawn`). It stays in the chat as cancelled, with no reply. Use as draft puts the original message and its context back in an empty composer.
