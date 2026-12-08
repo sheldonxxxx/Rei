@@ -17,7 +17,7 @@
     "@rei/logging": "*",
     "@rei/network": "*",
     "@rei/protocol": "*",
-    "hono": "4.13.20",
+    "hono": "4.13.23",
     "linkedom": "0.18.15"
   }
 }
