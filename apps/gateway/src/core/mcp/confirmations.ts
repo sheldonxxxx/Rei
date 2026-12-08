@@ -1,7 +1,8 @@
 import type { CallToolResult, Client, InputRequiredResult, Tool } from "@modelcontextprotocol/client";
-import { fromJsonSchema, isInputRequiredResult } from "@modelcontextprotocol/client";
+import { isInputRequiredResult } from "@modelcontextprotocol/client";
 import { HttpError } from "../http.ts";
 import type { SecretStore } from "../secrets.ts";
+import { outputValidator } from "./output-validator.ts";
 
 const CONFIRMATIONS_KEY = "mcp-confirmations";
 const CONFIRMATION_TTL_MS = 24 * 60 * 60_000;
@@ -128,8 +129,10 @@ export async function callWithConfirmation(
 
   const { outputSchema, ...definition } = tool;
   // The SDK validates complete output, but an input_required result has no output yet. Validate the final result
-  // separately for this path. Keep the tool definition available to the SDK for parameter header mirroring.
-  const output = outputSchema ? fromJsonSchema(outputSchema) : undefined;
+  // separately for this path. Keep the tool definition available to the SDK for parameter header mirroring. The
+  // validator is shared per schema content: the tool object is freshly listed on every call, and compiling one
+  // validator per call would retain every compiled copy in the SDK's AJV cache for the life of the process.
+  const output = outputSchema ? await outputValidator(outputSchema) : undefined;
   const params = {
     name: tool.name,
     arguments: args,
