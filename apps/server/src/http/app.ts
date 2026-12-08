@@ -8,6 +8,7 @@ import type {
   UpdateModelSettingsRequest,
 } from "@rei/protocol";
 import {
+  AGENT_DESCRIPTION_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
   type AgentSettingsPatch,
   addMemoryLineRoute,
@@ -730,6 +731,12 @@ export function createApp(deps: AppDeps): Hono {
     const avatar = b.avatar === undefined ? undefined : agentAvatar(b.avatar);
     const settings: AgentSettingsPatch = {};
     if (b.name !== undefined) settings.name = agentName(b.name);
+    if (b.description !== undefined) {
+      const desc = b.description.trim();
+      if (desc.length > AGENT_DESCRIPTION_MAX_CHARS)
+        throw badRequest("bad_request", `The description must be at most ${AGENT_DESCRIPTION_MAX_CHARS} characters.`);
+      settings.description = desc;
+    }
     if (b.model !== undefined) {
       // null goes back to the default model; anything else is a model id the gateway is asked for by name.
       if (b.model !== null) {

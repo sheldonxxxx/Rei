@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
 import type { Agent, Session, Trigger } from "@rei/protocol";
-import { AGENT_BOT_AVATARS, AGENT_NAME_MAX_CHARS } from "@rei/protocol";
+import { AGENT_BOT_AVATARS, AGENT_DESCRIPTION_MAX_CHARS, AGENT_NAME_MAX_CHARS } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { initializeDatabase } from "../src/db/schema.ts";
+import { openSqliteDb } from "../src/node/sqlite-db.ts";
 import { type FakeGateway, startFakeGateway } from "./helpers/fake-gateway.ts";
 import { STANDIN, startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, detail, say, sessions, settled, treeDir, treeOf } from "./helpers/sessions.ts";
@@ -214,5 +216,63 @@ describe("delete agent", () => {
     expect(live).toContain(home);
     expect(live).toContain(id);
     expect((await s().client.raw("DELETE", `/api/agents/${defaultId}`, { cookie: false })).status).toBe(401);
+  });
+});
+
+describe("agent description", () => {
+  it("saves, updates, clears, and validates length for agent descriptions", async () => {
+    server = await startSignedIn();
+    const made = (await create("Specialist")).body as { agent: Agent };
+    expect(made.agent.description).toBeUndefined();
+
+    const updated = await s().client.call("PATCH", `/api/agents/${made.agent.id}`, {
+      body: { description: "  Handles deep technical research and code audits.  " },
+    });
+    expect(updated.status).toBe(200);
+    expect((updated.body as { agent: Agent }).agent.description).toBe(
+      "Handles deep technical research and code audits.",
+    );
+
+    const cleared = await s().client.call("PATCH", `/api/agents/${made.agent.id}`, {
+      body: { description: "   " },
+    });
+    expect(cleared.status).toBe(200);
+    expect((cleared.body as { agent: Agent }).agent.description).toBeUndefined();
+
+    const tooLong = await s().client.call("PATCH", `/api/agents/${made.agent.id}`, {
+      body: { description: "x".repeat(AGENT_DESCRIPTION_MAX_CHARS + 1) },
+    });
+    expect([tooLong.status, tooLong.body.error.code]).toEqual([400, "bad_request"]);
+  });
+
+  it("adds the description column to an existing v20 database without bumping schema version", () => {
+    const db = openSqliteDb(":memory:");
+    initializeDatabase(db);
+    // Simulate a pre-description v20 agents table by rebuilding it without description.
+    db.exec(`
+      CREATE TABLE agents_old (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        avatar TEXT NOT NULL,
+        instructions TEXT NOT NULL DEFAULT '',
+        home_session_id TEXT,
+        created_at INTEGER NOT NULL,
+        default_profile TEXT NOT NULL DEFAULT 'standard',
+        model TEXT,
+        allowed_connector_ids TEXT,
+        thinking_level TEXT NOT NULL DEFAULT 'off',
+        network_mode TEXT NOT NULL DEFAULT 'block',
+        can_create_triggers_for_other_agents INTEGER NOT NULL DEFAULT 0,
+        capabilities_json TEXT,
+        allowed_knowledge_page_ids TEXT,
+        allowed_space_ids TEXT
+      );
+      DROP TABLE agents;
+      ALTER TABLE agents_old RENAME TO agents;
+    `);
+    expect(db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description")).toBe(false);
+    initializeDatabase(db);
+    expect(db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description")).toBe(true);
+    db.close();
   });
 });

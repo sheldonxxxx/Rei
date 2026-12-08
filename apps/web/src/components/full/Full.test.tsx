@@ -754,6 +754,58 @@ describe("Inspector", () => {
     expect(screen.getByText("Connectors").nextSibling?.textContent).toBe("Notes");
   });
 
+  it("shows a delegation-routing step with its decision model, route, probabilities, and suggestion", async () => {
+    const routing = step({
+      id: "st6",
+      type: "delegation.routing",
+      provider: "dec_cf",
+      providerName: "Cloudflare Decisions",
+      model: "@cf/cloudflare/clef-flash",
+      summary: "Suggested delegate_agent → Researcher (89%)",
+      latencyMs: 120,
+      tokens: { input: 42, output: 3, cached: null, reasoning: null, total: 45 },
+    });
+    const getStep = vi.fn().mockResolvedValue({
+      step: routing,
+      delegation: {
+        provider: "dec_cf",
+        providerName: "Cloudflare Decisions",
+        model: "@cf/cloudflare/clef-flash",
+        route: "delegate_agent",
+        confidence: 0.89,
+        probabilities: { delegate_agent: 0.89, direct: 0.11 },
+        request: { model: "@cf/cloudflare/clef-flash", state: { userMessage: { text: "Research this" } } },
+        answers: { route: { choice: "delegate_agent", probabilities: { delegate_agent: 0.89, direct: 0.11 } } },
+        targetAgentId: "agt_res",
+        targetAgentName: "Researcher",
+        injected: true,
+        suggestion: '<delegation-suggestion route="delegate_agent">Advisory</delegation-suggestion>',
+      },
+      payloadBytes: 42,
+      truncated: false,
+    } satisfies StepDetailResponse);
+    inspector(
+      { getStep },
+      {
+        trace: traceState({ runs: [runTrace({ steps: [routing] })] }),
+        focus: { nonce: 7, runId: "r1", stepId: "st6" },
+      },
+    );
+    expect(await screen.findByText("Delegation routing", { selector: ".step-detail-title span" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Provider").nextSibling?.textContent).toBe("Cloudflare Decisions"));
+    expect(screen.getByText("Model").nextSibling?.textContent).toBe("@cf/cloudflare/clef-flash");
+    expect(screen.getByText("Route").nextSibling?.textContent).toBe("delegate_agent");
+    expect(screen.getByText("Confidence").nextSibling?.textContent).toBe("89%");
+    expect(screen.getByText("Target agent").nextSibling?.textContent).toBe("Researcher (agt_res)");
+    expect(screen.getByText("Injected").nextSibling?.textContent).toBe("Yes");
+    expect(screen.getByText(/Advisory/)).toBeTruthy();
+    // The exact request and answers are inspectable, not just the interpreted route.
+    fireEvent.click(screen.getByText("Decision request"));
+    expect(screen.getByText(/"userMessage"/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Decision answers"));
+    expect(screen.getAllByText(/"delegate_agent"/).length).toBeGreaterThan(0);
+  });
+
   it("shows a load error from the step endpoint", async () => {
     const getStep = vi.fn().mockRejectedValue(new ApiError(404, "not_found", ""));
     inspector({ getStep }, { focus: { nonce: 2, runId: "r1", stepId: "st2" } });

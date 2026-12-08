@@ -3,6 +3,7 @@
 import type {
   CapabilityChange,
   CapabilitySearchDetails,
+  DelegationRoutingDetails,
   ForkPreviewResponse,
   RunTrace,
   ScriptCall,
@@ -69,7 +70,10 @@ export function toStep(r: StepRow, sessionId: string, providerNames: Record<stri
     id: r.id,
     runId: r.run_id,
     sessionId: r.session_id ?? sessionId,
-    type: r.type === "tool.call" || r.type === "capabilities.changed" ? r.type : "llm.call",
+    type:
+      r.type === "tool.call" || r.type === "capabilities.changed" || r.type === "delegation.routing"
+        ? r.type
+        : "llm.call",
     // A cancelled model call is recorded as "aborted".
     status: (r.status === "aborted" ? "cancelled" : r.status) as StepSummary["status"],
     startedAt: r.started_at,
@@ -78,6 +82,26 @@ export function toStep(r: StepRow, sessionId: string, providerNames: Record<stri
     sideEffect: r.side_effect === 1,
   };
   if (r.type === "capabilities.changed") return { ...base, ...(r.summary ? { summary: r.summary } : {}) };
+  if (r.type === "delegation.routing") {
+    return {
+      ...base,
+      ...(r.provider ? { provider: r.provider, providerName: providerDisplayName(providerNames, r.provider) } : {}),
+      ...(r.model ? { model: r.model } : {}),
+      ...(r.summary ? { summary: r.summary } : {}),
+      ...(r.input_tokens !== null || r.output_tokens !== null
+        ? {
+            tokens: {
+              input: r.input_tokens,
+              output: r.output_tokens,
+              cached: null,
+              reasoning: null,
+              total: r.input_tokens !== null && r.output_tokens !== null ? r.input_tokens + r.output_tokens : null,
+            },
+          }
+        : {}),
+      ...(r.error_code ? { errorCode: r.error_code } : {}),
+    };
+  }
   if (r.type === "tool.call") {
     return {
       ...base,
@@ -285,6 +309,16 @@ export async function stepDetail(
   };
   if (row.type === "capabilities.changed") {
     out.change = (await read(row.payload_blob)) as CapabilityChange;
+  } else if (row.type === "delegation.routing") {
+    const details = (await read(row.payload_blob)) as DelegationRoutingDetails | undefined;
+    if (details) {
+      out.delegation = {
+        ...details,
+        providerName: details.providerName ?? providerDisplayName(providerNames, details.provider),
+        ...(details.request !== undefined ? { request: cutStrings(details.request, state) } : {}),
+        ...(details.answers !== undefined ? { answers: cutStrings(details.answers, state) } : {}),
+      };
+    }
   } else if (row.type === "tool.call") {
     const payload = (await read(row.payload_blob)) as
       | { input?: unknown; output?: ToolOutputPart[]; isError?: boolean; details?: unknown }

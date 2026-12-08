@@ -1,6 +1,7 @@
 import type {
   CapabilityChange,
   CapabilitySearchDetails,
+  DelegationRoutingDetails,
   LoadReason,
   Message,
   OfferedToolChanges,
@@ -130,6 +131,8 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
         </Tabs>
       ) : step.type === "capabilities.changed" ? (
         <ChangeDetail step={step} change={detail?.change} />
+      ) : step.type === "delegation.routing" ? (
+        <DelegationDetail step={step} delegation={detail?.delegation} />
       ) : (
         <ToolDetail
           api={api}
@@ -846,6 +849,80 @@ function ChangeDetail({ step, change }: { step: StepSummary; change: CapabilityC
         Added tools wait to be loaded with search_capabilities. A removed tool stops being offered from the next model
         call; a changed one stays loaded under its new definition.
       </p>
+    </>
+  );
+}
+
+/** What the decision model evaluated before a Home chat reply, and whether a suggestion was injected. */
+function DelegationDetail({
+  step,
+  delegation,
+}: {
+  step: StepSummary;
+  delegation: DelegationRoutingDetails | undefined;
+}) {
+  return (
+    <>
+      <dl className={FACTS}>
+        <Row
+          k="Provider"
+          v={delegation?.providerName ?? step.providerName ?? delegation?.provider ?? step.provider ?? "—"}
+        />
+        <Row k="Model" v={<span className="font-mono text-xs">{delegation?.model ?? step.model ?? "—"}</span>} />
+        <Row k="Latency" v={duration(step.latencyMs)} />
+        {delegation?.route && <Row k="Route" v={<span className="font-mono text-xs">{delegation.route}</span>} />}
+        {delegation?.confidence !== null && delegation?.confidence !== undefined && (
+          <Row k="Confidence" v={`${Math.round(delegation.confidence * 100)}%`} />
+        )}
+        {delegation?.targetAgentName && (
+          <Row k="Target agent" v={`${delegation.targetAgentName} (${delegation.targetAgentId ?? ""})`} />
+        )}
+        {delegation?.targetSessionId && (
+          <Row k="Target session" v={<span className="font-mono text-xs">{delegation.targetSessionId}</span>} />
+        )}
+        {delegation && <Row k="Injected" v={delegation.injected ? "Yes" : "No"} />}
+        {delegation?.skippedReason && <Row k="Skipped" v={delegation.skippedReason} />}
+      </dl>
+      {delegation?.error && (
+        <p className={NOTE_ERROR} role="note">
+          <Icon name="alert" />
+          <span>{delegation.error}</span>
+        </p>
+      )}
+      {delegation?.probabilities && Object.keys(delegation.probabilities).length > 0 && (
+        <details className={ITEM}>
+          <summary>Route probabilities</summary>
+          <dl className={`${FACTS} m-2.5`}>
+            {Object.entries(delegation.probabilities)
+              .sort((a, b) => b[1] - a[1])
+              .map(([choice, prob]) => (
+                <Row key={choice} k={choice} v={`${Math.round(prob * 100)}%`} />
+              ))}
+          </dl>
+        </details>
+      )}
+      {delegation?.answers !== undefined && (
+        <details className={ITEM}>
+          <summary>Decision answers</summary>
+          <div className="m-2.5">
+            <JsonView value={delegation.answers} label="Answers" />
+          </div>
+        </details>
+      )}
+      {delegation?.request !== undefined && (
+        <details className={ITEM}>
+          <summary>Decision request</summary>
+          <div className="m-2.5">
+            <JsonView value={delegation.request} label="Request sent to the decision model" />
+          </div>
+        </details>
+      )}
+      {delegation?.suggestion && (
+        <details className={ITEM} open>
+          <summary>Injected suggestion</summary>
+          <LongText text={delegation.suggestion} />
+        </details>
+      )}
     </>
   );
 }

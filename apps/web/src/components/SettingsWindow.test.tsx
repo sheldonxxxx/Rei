@@ -15,6 +15,7 @@ const settings = {
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   search: { useOpenAiNativeSearch: false },
   codeMode: { enabled: false },
+  delegationRouting: { enabled: false, model: null },
 };
 const behavior = {
   settings,
@@ -31,6 +32,7 @@ function setup(onClose = vi.fn(), route: SettingsRoute = { section: "runtime", i
     updateContextSettings: vi.fn().mockResolvedValue(initial),
     getBehaviorSettings: vi.fn().mockResolvedValue(behavior),
     updateBehaviorSettings: vi.fn().mockResolvedValue(behavior),
+    getProviders: vi.fn().mockResolvedValue({ connections: [] }),
     getTimeZone: vi.fn().mockResolvedValue({ timeZone: "Asia/Macau" }),
     getTitleSettings: vi.fn().mockResolvedValue({ enabled: false, model: null, default: "" }),
     getModels: vi.fn().mockResolvedValue({ default: "", models: [], labels: {} }),

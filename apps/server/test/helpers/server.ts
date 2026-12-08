@@ -52,6 +52,8 @@ export interface TestServerOptions {
   retrieval?: NodeHostOptions["retrieval"];
   /** Backups: a folder to back up to, a fake restic, a faster tick. */
   backup?: NodeHostOptions["backup"];
+  /** Tests: override the decision model client or provider connections for Home delegation routing. */
+  delegationRouter?: NodeHostOptions["delegationRouter"];
 }
 
 export interface TestServer {
@@ -120,6 +122,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.fileObjects ? { fileObjects: options.fileObjects } : {}),
     ...(options.retrieval ? { retrieval: options.retrieval } : {}),
     ...(options.backup ? { backup: options.backup } : {}),
+    ...(options.delegationRouter ? { delegationRouter: options.delegationRouter } : {}),
   });
   await host.plane.start();
   if (!options.titles) host.plane.store.metaSet("title_enabled", "0");

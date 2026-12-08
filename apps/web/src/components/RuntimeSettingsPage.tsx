@@ -5,12 +5,14 @@ import {
   DEFAULT_MODEL_DEADLINES,
   type HomeContextSettings,
   type ModelSetting,
+  type ProviderConnection,
 } from "@rei/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
+import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
@@ -28,9 +30,17 @@ type RuntimeApi = Pick<
   | "updateBehaviorSettings"
   | "getModelSettings"
   | "updateModelSettings"
->;
+> &
+  Partial<Pick<Api, "getProviders">>;
 
-type Flag = "compactionEnabled" | "injectProfile" | "injectRecent" | "nativeSearch" | "codeMode" | "steer";
+type Flag =
+  | "compactionEnabled"
+  | "injectProfile"
+  | "injectRecent"
+  | "nativeSearch"
+  | "codeMode"
+  | "delegationRouting"
+  | "steer";
 type Flags = Record<Flag, boolean>;
 
 interface NumberField {
@@ -73,6 +83,7 @@ interface Loaded {
   context: ContextSettings;
   behavior: BehaviorSettingsResponse;
   standard: ModelSetting;
+  decisionProviders: ProviderConnection[];
 }
 
 const DEFAULT_FLAGS: Flags = {
@@ -81,6 +92,7 @@ const DEFAULT_FLAGS: Flags = {
   injectRecent: true,
   nativeSearch: false,
   codeMode: false,
+  delegationRouting: false,
   steer: true,
 };
 
@@ -309,14 +321,15 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [flags, setFlags] = useState<Flags>(DEFAULT_FLAGS);
+  const [delegationModel, setDelegationModel] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { dirty, markSaved } = useDirtyBaseline({ draft, flags });
+  const { dirty, markSaved } = useDirtyBaseline({ draft, flags, delegationModel });
   useReportUnsaved(dirty);
 
   const load = useCallback(
-    ({ context, behavior, standard }: Loaded) => {
+    ({ context, behavior, standard, decisionProviders }: Loaded) => {
       const s = behavior.settings;
       const nextFlags: Flags = {
         compactionEnabled: context.compaction.enabled,
@@ -324,8 +337,10 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         injectRecent: s.memory.injectRecent,
         nativeSearch: s.search.useOpenAiNativeSearch,
         codeMode: s.codeMode.enabled,
+        delegationRouting: s.delegationRouting?.enabled ?? false,
         steer: (s.chat?.whenBusy ?? "steer") === "steer",
       };
+      const nextDelegationModel = s.delegationRouting?.model ?? "";
       const nextDraft: Record<string, string> = {
         "compaction.reserveTokens": String(context.compaction.reserveTokens),
         "compaction.keepRecentTokens": String(context.compaction.keepRecentTokens),
@@ -344,19 +359,32 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
       for (const [field] of TIMEOUT_FIELDS) {
         nextDraft[`timeout.${field}`] = String(Math.round(standard[field] / 1000));
       }
-      setLoaded({ context, behavior, standard });
+      setLoaded({ context, behavior, standard, decisionProviders });
       setFlags(nextFlags);
+      setDelegationModel(nextDelegationModel);
       setDraft(nextDraft);
-      markSaved({ draft: nextDraft, flags: nextFlags });
+      markSaved({ draft: nextDraft, flags: nextFlags, delegationModel: nextDelegationModel });
     },
     [markSaved],
   );
 
   useEffect(() => {
     let live = true;
-    Promise.all([api.getContextSettings(), api.getBehaviorSettings(), api.getModelSettings()])
-      .then(([context, behavior, models]) => {
-        if (live) load({ context, behavior, standard: models.standard });
+    Promise.all([
+      api.getContextSettings(),
+      api.getBehaviorSettings(),
+      api.getModelSettings(),
+      api.getProviders?.().catch(() => ({ connections: [] as ProviderConnection[] })) ??
+        Promise.resolve({ connections: [] as ProviderConnection[] }),
+    ])
+      .then(([context, behavior, models, providers]) => {
+        if (live)
+          load({
+            context,
+            behavior,
+            standard: models.standard,
+            decisionProviders: providers.connections.filter((c) => c.kind === "decision" && c.connected),
+          });
       })
       .catch((e) => {
         if (live) setError(describeError(e));
@@ -381,6 +409,16 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
   };
 
   const sections = loaded ? sectionsFor(loaded) : [];
+  const decisionChoices = loaded
+    ? loaded.decisionProviders.flatMap((conn) =>
+        conn.models.map((model) => ({
+          value: `${conn.id}/${model}`,
+          label: `${conn.name} · ${model}`,
+        })),
+      )
+    : [];
+  const hasSavedDecisionModel =
+    delegationModel !== "" && decisionChoices.some((choice) => choice.value === delegationModel);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -420,6 +458,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
       discovery: group("discovery"),
       search: { useOpenAiNativeSearch: flags.nativeSearch },
       codeMode: { enabled: flags.codeMode },
+      delegationRouting: { enabled: flags.delegationRouting, model: delegationModel || null },
       chat: { whenBusy: flags.steer ? "steer" : "queue" },
     };
     const timeouts: Partial<Record<TimeoutField, number>> = {};
@@ -433,7 +472,12 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         api.updateBehaviorSettings(behavior as never),
         Object.keys(timeouts).length ? api.updateModelSettings({ standard: timeouts }) : undefined,
       ]);
-      return { context, behavior: nextBehavior, standard: models?.standard ?? loaded.standard };
+      return {
+        context,
+        behavior: nextBehavior,
+        standard: models?.standard ?? loaded.standard,
+        decisionProviders: loaded.decisionProviders,
+      };
     });
   };
 
@@ -444,7 +488,12 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         api.updateBehaviorSettings(null),
         api.updateModelSettings({ standard: DEFAULT_MODEL_DEADLINES }),
       ]);
-      return { context, behavior, standard: models.standard };
+      return {
+        context,
+        behavior,
+        standard: models.standard,
+        decisionProviders: loaded?.decisionProviders ?? [],
+      };
     });
 
   return (
@@ -503,6 +552,55 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
                       ))}
                     </section>
                   ))}
+                {value === "runs" && (
+                  <section className="grid gap-4 rounded-2xl border p-4">
+                    <h2 className="m-0 text-sm font-medium">Delegation routing</h2>
+                    <FieldDescription>
+                      Uses a connected decision model in Home chat to inject an advisory suggestion before the user
+                      prompt. Decision models are configured under Settings → Providers → Decision.
+                    </FieldDescription>
+                    <div className="flex items-center justify-between gap-4">
+                      <Label htmlFor={`${id}-delegationRouting`}>Suggest delegation before Home replies</Label>
+                      <Switch
+                        id={`${id}-delegationRouting`}
+                        checked={flags.delegationRouting}
+                        disabled={busy}
+                        onCheckedChange={(on) => {
+                          setFlags({ ...flags, delegationRouting: on });
+                          setSaved(false);
+                        }}
+                      />
+                    </div>
+                    <Field className="gap-2">
+                      <Label htmlFor={`${id}-delegationModel`}>Decision model</Label>
+                      <NativeSelect
+                        id={`${id}-delegationModel`}
+                        value={delegationModel}
+                        disabled={busy}
+                        onChange={(e) => {
+                          setDelegationModel(e.target.value);
+                          setSaved(false);
+                        }}
+                      >
+                        <option value="">
+                          {decisionChoices.length > 0
+                            ? "Auto (first connected decision model)"
+                            : "No decision providers connected"}
+                        </option>
+                        {delegationModel !== "" && !hasSavedDecisionModel && (
+                          <option value={delegationModel} disabled>
+                            Current model unavailable ({delegationModel})
+                          </option>
+                        )}
+                        {decisionChoices.map((choice) => (
+                          <option key={choice.value} value={choice.value}>
+                            {choice.label}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </Field>
+                  </section>
+                )}
               </TabsContent>
             ))}
           </Tabs>

@@ -90,6 +90,7 @@ true satisfies Same<Static<typeof CreateAgentResponseSchema>, CreateAgentRespons
 export const UpdateAgentRequestSchema = obj({
   avatar: opt(str()),
   name: opt(str()),
+  description: opt(str()),
   model: opt(nullable(str())),
   thinkingLevel: opt(ThinkingLevelSchema),
   networkMode: opt(oneOf(SANDBOX_NETWORK_MODES)),
@@ -126,7 +127,7 @@ export const updateAgentRoute = defineRoute({
   path: "/api/agents/:id",
   tag: "agents",
   summary:
-    "Change an agent's look, name, model, thinking effort, sandbox network, profile, connectors or instructions.",
+    "Change an agent's look, name, description, model, thinking effort, sandbox network, profile, connectors or instructions.",
   description:
     'Everything is checked before anything changes. Sends agent.upserted. Errors: "not_found", "bad_avatar", "bad_request".',
   body: UpdateAgentRequestSchema,
@@ -274,6 +275,7 @@ const BehaviorSettingsSchema = obj({
   discovery: obj({ maxConnectorTools: int(), maxSkills: int() }),
   search: obj({ useOpenAiNativeSearch: bool() }),
   codeMode: obj({ enabled: bool() }),
+  delegationRouting: obj({ enabled: bool(), model: nullable(str()) }),
   chat: obj({ whenBusy: oneOf(["steer", "queue"]) }),
 });
 true satisfies Same<Static<typeof BehaviorSettingsSchema>, BehaviorSettings>;
@@ -292,6 +294,7 @@ export const UpdateBehaviorSettingsRequestSchema = nullable(
     discovery: opt(obj({ maxConnectorTools: opt(int()), maxSkills: opt(int()) })),
     search: opt(obj({ useOpenAiNativeSearch: opt(bool()) })),
     codeMode: opt(obj({ enabled: opt(bool()) })),
+    delegationRouting: opt(obj({ enabled: opt(bool()), model: opt(nullable(str())) })),
     chat: opt(obj({ whenBusy: opt(oneOf(["steer", "queue"])) })),
   }),
 );

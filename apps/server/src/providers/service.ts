@@ -126,7 +126,7 @@ export class ProviderService {
   }
   async save(input: SaveProviderConnectionRequest): Promise<ProviderConnection> {
     let removed: string[] = [];
-    if (input.id && input.kind === "openai-compatible" && input.models) {
+    if (input.id && (input.kind === "openai-compatible" || input.kind === "decision") && input.models) {
       const used = (await this.#options.usedModels?.(input.id)) ?? [];
       const updated = new Set(input.models);
       removed = used.filter((model) => !updated.has(model));

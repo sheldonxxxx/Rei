@@ -21,6 +21,7 @@ const settings: BehaviorSettings = {
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   search: { useOpenAiNativeSearch: false },
   codeMode: { enabled: false },
+  delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
 };
 const behavior: BehaviorSettingsResponse = {
@@ -41,6 +42,27 @@ function apiMock() {
     updateContextSettings: vi.fn().mockResolvedValue(context),
     getBehaviorSettings: vi.fn().mockResolvedValue(behavior),
     updateBehaviorSettings: vi.fn().mockResolvedValue(behavior),
+    getProviders: vi.fn().mockResolvedValue({
+      connections: [
+        {
+          id: "dec_cf",
+          name: "Cloudflare Decisions",
+          kind: "decision",
+          auth: "api_key",
+          connected: true,
+          decisionApi: "cloudflare",
+          models: ["@cf/cloudflare/clef-flash"],
+        },
+        {
+          id: "chat_1",
+          name: "OpenAI",
+          kind: "openai-compatible",
+          auth: "api_key",
+          connected: true,
+          models: ["gpt-6.1-sol"],
+        },
+      ],
+    }),
   };
 }
 
@@ -139,6 +161,26 @@ describe("RuntimeSettingsPage", () => {
     fireEvent.click(save());
     await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
     expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({ chat: { whenBusy: "queue" } });
+  });
+
+  it("toggles delegation routing and selects a connected decision model", async () => {
+    const api = setup();
+    await roomForAnswer();
+    openTab("Runs");
+    const toggle = screen.getByRole("switch", { name: "Suggest delegation before Home replies" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    const select = screen.getByLabelText("Decision model") as HTMLSelectElement;
+    expect(select.value).toBe("");
+    // Only decision providers appear in the picker, not chat providers.
+    expect(screen.getByRole("option", { name: "Cloudflare Decisions · @cf/cloudflare/clef-flash" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /gpt-6\.1-sol/ })).toBeNull();
+    fireEvent.click(toggle);
+    fireEvent.change(select, { target: { value: "dec_cf/@cf/cloudflare/clef-flash" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
+    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({
+      delegationRouting: { enabled: true, model: "dec_cf/@cf/cloudflare/clef-flash" },
+    });
   });
 
   it("does not offer a rendering switch", async () => {

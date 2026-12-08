@@ -222,6 +222,9 @@
           "name": {
             "type": "string"
           },
+          "description": {
+            "type": "string"
+          },
           "avatar": {
             "type": "string",
             "description": "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge."
@@ -1031,6 +1034,105 @@
         ],
         "additionalProperties": false,
         "title": "ConversationLive"
+      },
+      "DelegationRoutingDetails": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "providerName": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "request": {},
+          "route": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "delegate_worker",
+                  "delegate_agent",
+                  "steer_worker",
+                  "uncertain"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "probabilities": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "answers": {},
+          "targetAgentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetAgentName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetSessionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "injected": {
+            "type": "boolean"
+          },
+          "suggestion": {
+            "type": "string"
+          },
+          "skippedReason": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "route",
+          "confidence",
+          "injected"
+        ],
+        "additionalProperties": false,
+        "title": "DelegationRoutingDetails"
       },
       "DeliveryChannel": {
         "type": "object",
@@ -4853,7 +4955,8 @@
             "enum": [
               "llm.call",
               "tool.call",
-              "capabilities.changed"
+              "capabilities.changed",
+              "delegation.routing"
             ]
           },
           "status": {
@@ -6802,7 +6905,7 @@
         "tags": [
           "agents"
         ],
-        "summary": "Change an agent's look, name, model, thinking effort, sandbox network, profile, connectors or instructions.",
+        "summary": "Change an agent's look, name, description, model, thinking effort, sandbox network, profile, connectors or instructions.",
         "description": "Everything is checked before anything changes. Sends agent.upserted. Errors: \"not_found\", \"bad_avatar\", \"bad_request\".",
         "parameters": [
           {
@@ -6917,6 +7020,9 @@
                     "type": "string"
                   },
                   "name": {
+                    "type": "string"
+                  },
+                  "description": {
                     "type": "string"
                   },
                   "model": {
@@ -32392,6 +32498,29 @@
                           ],
                           "additionalProperties": false
                         },
+                        "delegationRouting": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "model"
+                          ],
+                          "additionalProperties": false
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -32416,6 +32545,7 @@
                         "discovery",
                         "search",
                         "codeMode",
+                        "delegationRouting",
                         "chat"
                       ],
                       "additionalProperties": false
@@ -32534,6 +32664,29 @@
                           ],
                           "additionalProperties": false
                         },
+                        "delegationRouting": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "model"
+                          ],
+                          "additionalProperties": false
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -32558,6 +32711,7 @@
                         "discovery",
                         "search",
                         "codeMode",
+                        "delegationRouting",
                         "chat"
                       ],
                       "additionalProperties": false
@@ -32794,6 +32948,29 @@
                           ],
                           "additionalProperties": false
                         },
+                        "delegationRouting": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "model"
+                          ],
+                          "additionalProperties": false
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -32818,6 +32995,7 @@
                         "discovery",
                         "search",
                         "codeMode",
+                        "delegationRouting",
                         "chat"
                       ],
                       "additionalProperties": false
@@ -32936,6 +33114,29 @@
                           ],
                           "additionalProperties": false
                         },
+                        "delegationRouting": {
+                          "type": "object",
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "model"
+                          ],
+                          "additionalProperties": false
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -32960,6 +33161,7 @@
                         "discovery",
                         "search",
                         "codeMode",
+                        "delegationRouting",
                         "chat"
                       ],
                       "additionalProperties": false
@@ -33157,6 +33359,25 @@
                         "properties": {
                           "enabled": {
                             "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "delegationRouting": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "model": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "additionalProperties": false
@@ -39757,6 +39978,9 @@
                         "changed"
                       ],
                       "additionalProperties": false
+                    },
+                    "delegation": {
+                      "$ref": "#/components/schemas/DelegationRoutingDetails"
                     },
                     "payloadBytes": {
                       "type": "integer"

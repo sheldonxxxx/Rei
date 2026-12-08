@@ -112,6 +112,7 @@ export const AgentSchema = named(
   obj({
     id: id(),
     name: str(),
+    description: opt(str()),
     avatar: str({ description: "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge." }),
     model: nullable(str()),
     thinkingLevel: oneOf(THINKING_LEVELS),

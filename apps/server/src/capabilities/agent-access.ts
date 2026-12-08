@@ -72,6 +72,6 @@ export function capabilityDroppedExtensions(caps: AgentCapabilities): string[] {
   else if (caps.memory === "read") drop.push("memory_write");
   if (caps.chatHistory === "off") drop.push("history", "chat_references");
   if (caps.triggers === "off") drop.push("triggers");
-  if (caps.delegation === "off") drop.push("sessions");
+  if (caps.delegation === "off") drop.push("sessions", "delegation_router");
   return drop;
 }

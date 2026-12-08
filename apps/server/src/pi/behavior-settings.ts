@@ -32,6 +32,7 @@ export const defaultBehavior = (d: BehaviorDefaults): BehaviorSettings => ({
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   search: { useOpenAiNativeSearch: false },
   codeMode: { enabled: false },
+  delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
 });
 
@@ -60,7 +61,19 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
     return src[key] as boolean;
   };
   for (const name of Object.keys(r))
-    if (!["runLimits", "retry", "memory", "generation", "discovery", "search", "codeMode", "chat"].includes(name))
+    if (
+      ![
+        "runLimits",
+        "retry",
+        "memory",
+        "generation",
+        "discovery",
+        "search",
+        "codeMode",
+        "delegationRouting",
+        "chat",
+      ].includes(name)
+    )
       throw new Error(`Unknown setting group: ${name}.`);
   const rl = part("runLimits");
   next.runLimits.maxModelCalls =
@@ -86,6 +99,21 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
   next.search.useOpenAiNativeSearch =
     flag(se, "useOpenAiNativeSearch", "OpenAI built-in search") ?? next.search.useOpenAiNativeSearch;
   next.codeMode.enabled = flag(part("codeMode"), "enabled", "Code mode") ?? next.codeMode.enabled;
+  const dr = part("delegationRouting");
+  next.delegationRouting.enabled = flag(dr, "enabled", "Delegation routing") ?? next.delegationRouting.enabled;
+  if (dr.model !== undefined) {
+    if (dr.model === null) {
+      next.delegationRouting.model = null;
+    } else if (typeof dr.model === "string") {
+      const trimmed = dr.model.trim();
+      const slash = trimmed.indexOf("/");
+      if (!trimmed || trimmed.length > 200 || /\s/.test(trimmed) || slash <= 0 || slash === trimmed.length - 1)
+        throw new Error("Delegation routing model must be null or <providerId>/<modelId>.");
+      next.delegationRouting.model = trimmed;
+    } else {
+      throw new Error("Delegation routing model must be null or a model string.");
+    }
+  }
   const ch = part("chat");
   if (ch.whenBusy !== undefined) {
     if (ch.whenBusy !== "steer" && ch.whenBusy !== "queue")

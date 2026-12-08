@@ -56,6 +56,7 @@ describe("extensionDrift", () => {
     "untrusted_content",
     "sessions",
     "home_events",
+    "delegation_router",
     "web",
     "trigger_run",
     "policy",
@@ -64,11 +65,13 @@ describe("extensionDrift", () => {
   it("wants every installed extension, in install order, minus the origin's drops", () => {
     expect(extensionDrift(installed, [], "home").want).toEqual(installed.filter((n) => n !== "trigger_run"));
     expect(extensionDrift(installed, [], "trigger").want).toEqual(
-      installed.filter((n) => n !== "sessions" && n !== "home_events"),
+      installed.filter((n) => n !== "sessions" && n !== "home_events" && n !== "delegation_router"),
     );
     for (const origin of ["user", "fork", "spawned", undefined])
       expect(extensionDrift(installed, [], origin).want).toEqual(
-        installed.filter((n) => n !== "sessions" && n !== "home_events" && n !== "trigger_run"),
+        installed.filter(
+          (n) => n !== "sessions" && n !== "home_events" && n !== "delegation_router" && n !== "trigger_run",
+        ),
       );
   });
 
@@ -115,7 +118,7 @@ describe("an existing conversation gets the extensions its origin selects when i
       level: "info",
       treeId: tree.id,
       sessionId: a,
-      removed: "sessions+home_events+trigger_run",
+      removed: "sessions+home_events+delegation_router+trigger_run",
     });
     expect(String(line!.added).split("+").sort()).toEqual([...ALWAYS_ON].sort());
 

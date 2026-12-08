@@ -55,9 +55,13 @@ export function contextBreakdown(payload: unknown, loaded: ReadonlySet<string> =
     details.set(label, (details.get(label) ?? 0) + tokens);
     counts.set(category, details);
   };
-  /** A user message: the skills the user chose for it count as Skills, the rest as the conversation. */
+  /** A user message: the skills the user chose for it and any routing suggestion count separately from user text. */
   const userText = (text: string) => {
     let rest = text;
+    for (const m of text.matchAll(/<delegation-suggestion\b[^>]*>[\s\S]*?<\/delegation-suggestion>/g)) {
+      add("prompt", "Delegation suggestion", m[0]);
+      rest = rest.replace(m[0], "");
+    }
     for (const m of text.matchAll(/<selected-skill name="([^"]*)"[^>]*>[\s\S]*?<\/selected-skill>/g)) {
       add("skills", `Selected skill: ${name(m[1]?.replace(/&#\d+;/g, " "), "skill")}`, m[0]);
       rest = rest.replace(m[0], "");

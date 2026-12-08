@@ -31,7 +31,8 @@ export interface SessionHostRef {
 }
 
 const DELEGATE_WORK =
-  "- Answer immediate requests and quick lookups here. For longer multi-step work, start a worker early with a self-contained brief so this chat stays available.";
+  "- Answer immediate requests and quick lookups here. For longer multi-step work, start a worker early with a self-contained brief so this chat stays available.\n" +
+  "- When a <delegation-suggestion> block precedes a user message, treat it as an advisory routing hint; prefer it unless the full conversation context clearly calls for a different choice.";
 const STEER_WORKER =
   "- Treat a follow-up that changes an existing assignment or answers its question as an update to the same worker. Use message_session with the changed constraints in the user's own words where practical. Acknowledge admission briefly and say whether the update is queued. Answer unrelated questions here while workers run. If the target is unclear and multiple assignments fit, ask which task the user means before sending anything. Use list_sessions to check status and cancel_session for explicit cancellation.";
 const DELEGATION_REPORT_LINES = [

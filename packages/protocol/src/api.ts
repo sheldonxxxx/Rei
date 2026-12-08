@@ -190,6 +190,8 @@ export interface BehaviorSettings {
   search: { useOpenAiNativeSearch: boolean };
   /** Code mode: the model may write a short script that calls its tools, as one extra tool. Off by default. */
   codeMode: { enabled: boolean };
+  /** Home chat delegation routing: calls a connected decision model before a Home reply to inject an advisory hint. Off by default. */
+  delegationRouting: { enabled: boolean; model: string | null };
   /**
    * Chat: what a message you send while a reply is running does. `steer` (default) joins the running reply after its
    * current tool round; `queue` waits and starts the next reply once this one finishes.
@@ -299,6 +301,8 @@ export interface UpdateAgentResponse {
 
 /** Longest agent name accepted when creating or editing an agent. */
 export const AGENT_NAME_MAX_CHARS = 40;
+/** Longest agent description accepted when editing an agent. */
+export const AGENT_DESCRIPTION_MAX_CHARS = 500;
 
 /** POST /api/agents creates an agent and its home chat using the supplied identity. */
 export interface CreateAgentRequest {

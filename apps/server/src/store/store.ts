@@ -139,6 +139,7 @@ export interface SessionRow {
 interface AgentRow {
   id: string;
   name: string;
+  description: string;
   avatar: string;
   model: string | null;
   thinking_level: ThinkingLevel;
@@ -262,6 +263,7 @@ const toAgent = (r: AgentRow): Agent => {
   return {
     id: r.id,
     name: r.name,
+    ...(r.description ? { description: r.description } : {}),
     avatar: r.avatar,
     model: r.model,
     thinkingLevel: r.thinking_level,
@@ -893,6 +895,7 @@ export class AppStore {
       const nextLegacyTrigger = hasCapChange ? Number(nextCaps.triggers === "all") : undefined;
       const fields: [string, string, string | number | null, string | number | null | undefined][] = [
         ["name", "name", row.name, patch.name],
+        ["description", "description", row.description, patch.description],
         [
           "allowedConnectorIds",
           "allowed_connector_ids",
