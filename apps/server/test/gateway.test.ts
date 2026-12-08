@@ -114,10 +114,19 @@ describe("model calls through the gateway", () => {
 
   it("fails with gateway_unavailable when nothing listens, and recovers when it comes back", async () => {
     gateway = await startFakeGateway({ bearer: STANDIN });
-    const url = gateway.url;
-    const port = gateway.port;
-    await gateway.close();
-    server = await startSignedIn({ gatewayUrl: url });
+    // Keep the fake gateway bound on its ephemeral port so no other parallel worker can claim it,
+    // and route requests to unreachable port 127.0.0.1:1 while simulating a down gateway.
+    let reachable = false;
+    const fetchImpl: typeof fetch = (input, init) => {
+      if (!reachable) {
+        const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (target.startsWith(gateway!.url)) {
+          return fetch(`http://127.0.0.1:1${target.slice(gateway!.url.length)}`, init);
+        }
+      }
+      return fetch(input, init);
+    };
+    server = await startSignedIn({ gatewayUrl: gateway.url, fetchImpl });
     const down = await (await ask(server, "anyone there?")).settled();
     expect(down.runs[0]!.status).toBe("failed");
     expect(down.runs[0]!.error?.code).toBe("gateway_unavailable");
@@ -125,54 +134,10 @@ describe("model calls through the gateway", () => {
     const failedStep = steps(server).find((r) => r.type === "llm.call");
     expect(failedStep?.error_code).toBe("gateway_unavailable");
 
-    // Same port again.
-    const { createServer } = await import("node:http");
-    const revived = createServer((req, res) => {
-      req.resume();
-      req.on("end", () => {
-        res.writeHead(200, { "content-type": "text/event-stream" });
-        const base = { id: "r", object: "response", model: "m", status: "in_progress", output: [] };
-        const w = (e: string, d: unknown) => res.write(`event: ${e}\ndata: ${JSON.stringify(d)}\n\n`);
-        w("response.created", { type: "response.created", response: base });
-        w("response.output_item.added", {
-          type: "response.output_item.added",
-          output_index: 0,
-          item: { type: "message", id: "m0", role: "assistant", status: "in_progress", content: [] },
-        });
-        w("response.output_text.delta", {
-          type: "response.output_text.delta",
-          item_id: "m0",
-          output_index: 0,
-          content_index: 0,
-          delta: "back",
-        });
-        const item = {
-          type: "message",
-          id: "m0",
-          role: "assistant",
-          status: "completed",
-          content: [{ type: "output_text", text: "back", annotations: [] }],
-        };
-        w("response.output_item.done", { type: "response.output_item.done", output_index: 0, item });
-        w("response.completed", {
-          type: "response.completed",
-          response: {
-            ...base,
-            status: "completed",
-            output: [item],
-            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
-          },
-        });
-        res.end();
-      });
-    });
-    await new Promise<void>((r) => revived.listen(port, "127.0.0.1", r));
-    try {
-      const up = await (await ask(server, "and now?")).settled();
-      expect(up.runs[0]!.status).toBe("completed");
-    } finally {
-      await new Promise<void>((r) => revived.close(() => r()));
-    }
+    // Gateway comes back at the same URL.
+    reachable = true;
+    const up = await (await ask(server, "and now?")).settled();
+    expect(up.runs[0]!.status).toBe("completed");
   });
 });
 
