@@ -1,5 +1,6 @@
 import { ATTACHMENT_MAX_BYTES, type Attachment, type LibraryFile } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { sayAndSettle, tool } from "./helpers/approvals.ts";
 import { startSignedIn, startTestServer, type TestServer } from "./helpers/server.ts";
 import { chat, detail, settled } from "./helpers/sessions.ts";
 
@@ -89,6 +90,36 @@ describe("persistent Library", () => {
     expect(restored.status).toBe(200);
     expect(restored.body.file.current.number).toBe(3);
     expect(await (await s.client.raw("GET", url(restored.body.file))).text()).toBe("original bytes");
+  });
+  it("lets an agent move an exact file to Trash and preserves its versions for restoration", async () => {
+    server = await startSignedIn();
+    const s = server;
+    const id = await chat(s);
+    const first = await upload(s);
+    const second = await upload(
+      s,
+      first.name,
+      "second bytes",
+      `/api/files/${first.id}/versions?baseVersionId=${first.current.versionId}`,
+    );
+    const other = await upload(s, first.name, "same name");
+    const remove = tool("delete_library_file", { fileId: first.id });
+
+    await sayAndSettle(s, id, remove);
+    expect((await s.client.get("/api/files")).body.files.map((f: LibraryFile) => f.id)).toEqual([other.id]);
+    const trash = await s.client.get("/api/files?trash=1");
+    expect(trash.body.files).toMatchObject([
+      { id: first.id, trashedAt: expect.any(Number), current: { versionId: second.current.versionId } },
+    ]);
+
+    s.clock.advance(1000);
+    await sayAndSettle(s, id, remove);
+    expect((await s.client.get("/api/files?trash=1")).body.files).toEqual(trash.body.files);
+
+    const restored = await s.client.call("PATCH", `/api/files/${first.id}`, { body: { trashed: false } });
+    expect(restored.status).toBe(200);
+    expect(await (await s.client.raw("GET", url(first))).text()).toBe("original bytes");
+    expect(await (await s.client.raw("GET", url(second))).text()).toBe("second bytes");
   });
   it("reuses files across chats, carries labels, and survives source deletion", async () => {
     const s = (server = await startSignedIn()),

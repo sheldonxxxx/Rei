@@ -207,7 +207,7 @@ export function createLibraryExtension(treeId: string, library: LibraryService, 
     name: "library",
     namespace: {
       name: "library",
-      description: "The user's Library: files that were published, with search and reading.",
+      description: "The user's Library: search, read, publish and move saved files to Trash.",
     },
     tools: [search, read],
     sections: [
@@ -217,7 +217,7 @@ export function createLibraryExtension(treeId: string, library: LibraryService, 
         if (caps?.library === "read") {
           return "Use search_library/read_library_file for saved files in the user's Library.";
         }
-        return "Use publish_files for user deliverables (images, HTML, Office documents and scripts) before presenting them. It saves immutable versions, adds file cards to your reply, and keeps files after chat/agent deletion. Do not publish scratch files or dependencies. Use search_library/read_library_file for saved files. To revise a file, publish with its fileId and baseVersionId; do not overwrite an unseen newer version.";
+        return "Use publish_files for user deliverables (images, HTML, Office documents and scripts) before presenting them. It saves immutable versions, adds file cards to your reply, and keeps files after chat/agent deletion. Do not publish scratch files or dependencies. Use search_library/read_library_file for saved files. To revise a file, publish with its fileId and baseVersionId; do not overwrite an unseen newer version. When the user asks to delete a saved file, use delete_library_file with its exact fileId to move it to Trash.";
       }),
     ],
   });
@@ -349,12 +349,41 @@ export function createLibraryWriteExtension(treeId: string, library: LibraryServ
       },
     },
   );
+  const trash = policyTool(
+    catalog,
+    {
+      actionClass: "write_internal",
+      connector: "library",
+      operation: "delete",
+      summary: (args: { fileId: string }) => `Move Library file ${args.fileId} to Trash`,
+      taint: ["private"],
+    },
+    {
+      name: "delete_library_file",
+      callers: MODEL_AND_SCRIPTS,
+      description:
+        "Move a saved file and all its versions to Library Trash when the user asks to delete it. Use the exact fileId from search_library or an existing file reference. The user can restore it from Trash for 30 days.",
+      parameters: obj({ fileId: str({ minLength: 1 }) }),
+      structuredOutputSchema: obj({ fileId: str(), name: str(), trashedAt: num() }),
+      execute: async ({ fileId }, api) => {
+        try {
+          caller(api.conversationId);
+          const row = library.row(fileId);
+          const trashedAt = row.trashed_at ?? library.patch(fileId, { trashed: true }).trashedAt;
+          const result = { fileId, name: row.name, trashedAt };
+          return { ...output(result), structuredOutput: toJson(result) };
+        } catch (error) {
+          return fail(error);
+        }
+      },
+    },
+  );
   return defineExtension({
     name: "library_write",
     namespace: {
       name: "library",
-      description: "The user's Library: files that were published, with search and reading.",
+      description: "The user's Library: search, read, publish and move saved files to Trash.",
     },
-    tools: [publish],
+    tools: [publish, trash],
   });
 }

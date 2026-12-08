@@ -50,6 +50,8 @@ Messages accept `files: FileReference[]`. A reference contains `fileId`, `versio
 
 `search_library` searches metadata; `read_library_file` reads bounded text or stages an exact binary version in the receiving workspace. These tools use the existing policy wrapper. Agents are instructed to publish final deliverables before presenting them. Scratch files and inspection media stay outside Library unless deliberately published.
 
+`delete_library_file` is available to agents with Library read and write access. It moves the file identified by `fileId` and all its versions to Trash. The user can restore the file for 30 days.
+
 Gateway normalization preserves bounded typed image/audio/embedded-resource content alongside flattened text. The server retains bytes outside text limits and gives the agent media IDs to publish. Resource links remain links; arbitrary URLs are never fetched automatically. Unpublished retained media expires through ordinary attachment cleanup.
 
 ## Viewer and rendering
