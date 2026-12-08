@@ -7,7 +7,7 @@ import { Tip } from "@/components/Tip.tsx";
 
 /** Below 768px a dialog is a sheet at the bottom of the screen: full width, square bottom corners, clear of the home bar. */
 export const DIALOG_SHEET =
-  "max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[calc(1.5rem+var(--safe-b))] max-md:data-open:slide-in-from-bottom-10 max-md:data-open:zoom-in-100 max-md:data-closed:slide-out-to-bottom-10 max-md:data-closed:zoom-out-100";
+  "max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[calc(1.5rem+var(--safe-b))]";
 
 /** Width from 768px up: a confirmation, a form or a list, a wide viewer, the file preview. */
 export const DIALOG_SIZES = {
@@ -37,10 +37,7 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 isolate z-40 bg-black/30 duration-(--motion-base) supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className,
-      )}
+      className={cn("fixed inset-0 isolate z-40 bg-black/30 supports-backdrop-filter:backdrop-blur-sm", className)}
       {...props}
     />
   );
@@ -78,7 +75,7 @@ function DialogContent({
         }}
         aria-modal="true"
         className={cn(
-          "fixed top-1/2 left-1/2 z-[41] grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 overflow-y-auto rounded-4xl bg-popover p-6 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/5 duration-(--motion-slow) ease-(--motion-ease-in) data-closed:duration-(--motion-exit) data-closed:ease-(--motion-ease-exit) outline-none dark:ring-foreground/10 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-[41] grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 overflow-y-auto rounded-4xl bg-popover p-6 text-sm text-popover-foreground shadow-md ring-1 ring-foreground/5 outline-none dark:ring-foreground/10",
           DIALOG_SIZES[size],
           DIALOG_SHEET,
           className,

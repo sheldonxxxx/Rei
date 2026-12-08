@@ -1,16 +1,8 @@
 import type { ReactNode } from "react";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/primitives/alert-dialog.tsx";
+import { AlertDialogAction, AlertDialogCancel } from "@/components/primitives/alert-dialog.tsx";
 import { cn } from "@/lib/utils.ts";
 import { InlineAlert } from "./InlineAlert.tsx";
+import { CompactModal } from "./Modal.tsx";
 
 /** A native checkbox or radio: kept native (forms and tests read `.checked`), drawn in the app's colour. */
 export const NATIVE_CHECK = "size-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed";
@@ -70,17 +62,15 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmProps) {
   return (
-    <AlertDialog open onOpenChange={(open) => !open && !busy && onCancel()}>
-      <AlertDialogContent onEscapeKeyDown={(e) => busy && e.preventDefault()}>
-        <AlertDialogHeader className="place-items-start text-left">
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="flex flex-col gap-2 text-pretty [overflow-wrap:anywhere] [&_p]:m-0">{description}</div>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {children}
-        {error && <DialogError>{error}</DialogError>}
-        <AlertDialogFooter>
+    <CompactModal
+      alert
+      showClose={false}
+      title={title}
+      description={description}
+      busy={busy}
+      onClose={onCancel}
+      footer={
+        <>
           <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
             variant={tone}
@@ -93,8 +83,11 @@ export function ConfirmDialog({
           >
             {busy && busyLabel ? busyLabel : confirmLabel}
           </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </>
+      }
+    >
+      {children}
+      {error && <DialogError>{error}</DialogError>}
+    </CompactModal>
   );
 }

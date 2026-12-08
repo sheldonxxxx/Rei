@@ -9,7 +9,6 @@ import { cn } from "cn";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/primitives/empty.tsx";
 import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -25,6 +24,7 @@ import { IconButton } from "./IconButton.tsx";
 import { InfoTip } from "./InfoTip.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
 import { KnowledgePageView } from "./KnowledgePageView.tsx";
+import { CompactModal } from "./Modal.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
@@ -744,61 +744,59 @@ function NewPageDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        aria-describedby={undefined}
-        onOpenAutoFocus={(e) => {
+    <CompactModal
+      title="New page"
+      busy={busy}
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        input.current?.focus();
+      }}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !title.trim()} onClick={() => void save()}>
+            {busy ? "Creating…" : "Create"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
           e.preventDefault();
-          input.current?.focus();
+          if (title.trim() && !busy) void save();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>New page</DialogTitle>
-        </DialogHeader>
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (title.trim() && !busy) void save();
-          }}
-        >
-          <Field className="gap-2">
-            <Label htmlFor={titleId}>Title</Label>
-            <Input
-              ref={input}
-              id={titleId}
-              value={title}
-              maxLength={200}
-              disabled={busy}
-              onChange={(e) => setTitle(e.target.value)}
+        <Field className="gap-2">
+          <Label htmlFor={titleId}>Title</Label>
+          <Input
+            ref={input}
+            id={titleId}
+            value={title}
+            maxLength={200}
+            disabled={busy}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </Field>
+        {parent && (
+          <label className="flex min-w-0 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 shrink-0 accent-primary"
+              checked={!topLevel}
+              onChange={(e) => setTopLevel(!e.target.checked)}
             />
-          </Field>
-          {parent && (
-            <label className="flex min-w-0 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="size-4 shrink-0 accent-primary"
-                checked={!topLevel}
-                onChange={(e) => setTopLevel(!e.target.checked)}
-              />
-              <span className="shrink-0">Inside</span>
-              <Badge variant="secondary" className="min-w-0 max-w-full justify-start">
-                <span className="truncate">{parent.title}</span>
-              </Badge>
-            </label>
-          )}
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !title.trim()}>
-              {busy ? "Creating…" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+            <span className="shrink-0">Inside</span>
+            <Badge variant="secondary" className="min-w-0 max-w-full justify-start">
+              <span className="truncate">{parent.title}</span>
+            </Badge>
+          </label>
+        )}
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </CompactModal>
   );
 }

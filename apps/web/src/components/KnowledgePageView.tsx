@@ -4,7 +4,6 @@ import { parseKnowledgeSource, serializeKnowledgeSource } from "@rei/protocol/kn
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +30,7 @@ import { InlineAlert } from "./InlineAlert.tsx";
 import type { KnowledgeTree } from "./KnowledgePage.tsx";
 import { KnowledgeTags } from "./KnowledgeTags.tsx";
 import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
+import { CompactModal, Modal } from "./Modal.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { Tip } from "./Tip.tsx";
 
@@ -570,49 +570,46 @@ function HistoryDialog({
   const [showAll, setShowAll] = useState(false);
   const history = showAll ? detail.revisions : detail.revisions.slice(0, 8);
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-md" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>History</DialogTitle>
-          <p className="m-0 text-xs text-muted-foreground">
-            Created by {page.createdBy.name}, {formatWhen(page.createdAt)}
-          </p>
-        </DialogHeader>
-        <ol className="m-0 flex min-h-0 list-none flex-col overflow-auto p-0 text-sm">
-          {history.map((r, i) => (
-            <li key={r.revision}>
-              <RowButton
-                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-2xl px-2 py-1.5 hover:bg-muted"
-                onClick={() => onOpenRevision(r)}
-              >
-                <span className="flex items-center gap-1.5">
-                  <span className="truncate font-medium">{r.actor.name}</span>
-                  {i === 0 && <Badge variant="secondary">Current</Badge>}
-                  {r.external &&
-                    (r.actor.kind === "mcp" ? (
-                      <Badge variant="attention">External</Badge>
-                    ) : (
-                      <Tip label="Written by a chat that had read outside content">
-                        <Icon name="globe" size="xs" className="text-attention-text" />
-                      </Tip>
-                    ))}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {ago(r.updatedAt)}
-                  {r.note ? ` · ${r.note}` : ""}
-                  {r.sessionTitle ? ` · in “${r.sessionTitle}”` : ""}
-                </span>
-              </RowButton>
-            </li>
-          ))}
-        </ol>
-        {detail.revisions.length > history.length && (
-          <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => setShowAll(true)}>
-            Show all {detail.revisions.length}
-          </Button>
-        )}
-      </DialogContent>
-    </Dialog>
+    <Modal
+      title="History"
+      description={`Created by ${page.createdBy.name}, ${formatWhen(page.createdAt)}`}
+      onClose={onClose}
+      bodyClassName="flex flex-col gap-3"
+    >
+      <ol className="m-0 flex list-none flex-col p-0 text-sm">
+        {history.map((r, i) => (
+          <li key={r.revision}>
+            <RowButton
+              className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-2xl px-2 py-1.5 hover:bg-muted"
+              onClick={() => onOpenRevision(r)}
+            >
+              <span className="flex items-center gap-1.5">
+                <span className="truncate font-medium">{r.actor.name}</span>
+                {i === 0 && <Badge variant="secondary">Current</Badge>}
+                {r.external &&
+                  (r.actor.kind === "mcp" ? (
+                    <Badge variant="attention">External</Badge>
+                  ) : (
+                    <Tip label="Written by a chat that had read outside content">
+                      <Icon name="globe" size="xs" className="text-attention-text" />
+                    </Tip>
+                  ))}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {ago(r.updatedAt)}
+                {r.note ? ` · ${r.note}` : ""}
+                {r.sessionTitle ? ` · in “${r.sessionTitle}”` : ""}
+              </span>
+            </RowButton>
+          </li>
+        ))}
+      </ol>
+      {detail.revisions.length > history.length && (
+        <Button type="button" variant="ghost" size="xs" className="self-start" onClick={() => setShowAll(true)}>
+          Show all {detail.revisions.length}
+        </Button>
+      )}
+    </Modal>
   );
 }
 
@@ -938,33 +935,34 @@ function MoveDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>Move “{detail.page.title}”</DialogTitle>
-        </DialogHeader>
-        <Field className="gap-2">
-          <Label htmlFor={selectId}>Put it inside</Label>
-          <NativeSelect id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
-            <option value="">Top level</option>
-            {options.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </Field>
-        {error && <DialogError>{error}</DialogError>}
-        <DialogFooter>
+    <CompactModal
+      title={`Move “${detail.page.title}”`}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button type="button" disabled={busy || target === (detail.page.parentId ?? "")} onClick={() => void move()}>
             {busy ? "Moving…" : "Move"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <Field className="gap-2">
+        <Label htmlFor={selectId}>Put it inside</Label>
+        <NativeSelect id={selectId} value={target} onChange={(e) => setTarget(e.target.value)} disabled={busy}>
+          <option value="">Top level</option>
+          {options.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </Field>
+      {error && <DialogError>{error}</DialogError>}
+    </CompactModal>
   );
 }
 
@@ -1044,59 +1042,60 @@ function AskDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>Ask about “{page.title}”</DialogTitle>
-        </DialogHeader>
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (question.trim() && !busy) void ask();
-          }}
-        >
-          {agents.length > 1 && (
-            <Field className="gap-2">
-              <Label htmlFor={agentSelect}>Agent</Label>
-              <NativeSelect id={agentSelect} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-                {agents.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-          )}
+    <Modal
+      title={`Ask about “${page.title}”`}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !question.trim()} onClick={() => void ask()}>
+            {busy ? "Starting…" : "Ask"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (question.trim() && !busy) void ask();
+        }}
+      >
+        {agents.length > 1 && (
           <Field className="gap-2">
-            <Label htmlFor={questionId}>Question</Label>
-            <Textarea
-              id={questionId}
-              value={question}
-              autoFocus
-              disabled={busy}
-              placeholder="What would you like to know or change?"
-              onChange={(e) => setQuestion(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void ask();
-              }}
-            />
+            <Label htmlFor={agentSelect}>Agent</Label>
+            <NativeSelect id={agentSelect} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
+              {agents.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
-          <p className="m-0 text-xs text-muted-foreground">
-            Starts a new chat; the agent reads the page's latest version.
-          </p>
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !question.trim()}>
-              {busy ? "Starting…" : "Ask"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        )}
+        <Field className="gap-2">
+          <Label htmlFor={questionId}>Question</Label>
+          <Textarea
+            id={questionId}
+            value={question}
+            autoFocus
+            disabled={busy}
+            placeholder="What would you like to know or change?"
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void ask();
+            }}
+          />
+        </Field>
+        <p className="m-0 text-xs text-muted-foreground">
+          Starts a new chat; the agent reads the page's latest version.
+        </p>
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </Modal>
   );
 }
 
@@ -1144,52 +1143,27 @@ function RevisionDialog({
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="max-h-[85dvh] overflow-hidden sm:max-w-2xl" aria-describedby={undefined}>
-        <DialogHeader>
-          <DialogTitle>{revision.title}</DialogTitle>
-          <p className="m-0 text-xs text-muted-foreground">
-            {revision.actor.name} · {formatWhen(revision.updatedAt)}
-            {revision.note ? ` · ${revision.note}` : ""}
-            {revision.sessionId && (
-              <>
-                {" · "}
-                <a href={sessionHref(revision.sessionId)}>
-                  {revision.sessionTitle ? `“${revision.sessionTitle}”` : "Open chat"}
-                </a>
-              </>
-            )}
-          </p>
-        </DialogHeader>
-        {revision.external && (
-          <DialogWarning>
-            {revision.actor.kind === "mcp"
-              ? "This version was written through an external MCP token."
-              : "This version was written by a chat that had read outside content."}
-          </DialogWarning>
-        )}
-        <div className="flex flex-col gap-1">
-          <strong>{revision.title}</strong>
-          {revision.description && <p>{revision.description}</p>}
-          <div className="flex flex-wrap gap-1.5">
-            {revision.metadata.tags.map((tag) => (
-              <Badge variant="secondary" key={tag}>
-                {tag}
-              </Badge>
-            ))}
-          </div>
-        </div>
-        <div className="min-h-0 overflow-auto rounded-2xl border px-4 py-3">
-          {body === null ? (
-            <p className="m-0 text-sm text-muted-foreground">Loading…</p>
-          ) : body.trim() ? (
-            <Markdown text={body} refs={{ ...refs, onTask: undefined }} headingShift={1} />
-          ) : (
-            <p className="m-0 text-sm text-muted-foreground">Empty.</p>
+    <Modal
+      title={revision.title}
+      description={
+        <span>
+          {revision.actor.name} · {formatWhen(revision.updatedAt)}
+          {revision.note ? ` · ${revision.note}` : ""}
+          {revision.sessionId && (
+            <>
+              {" · "}
+              <a href={sessionHref(revision.sessionId)}>
+                {revision.sessionTitle ? `“${revision.sessionTitle}”` : "Open chat"}
+              </a>
+            </>
           )}
-        </div>
-        {error && <DialogError>{error}</DialogError>}
-        <DialogFooter>
+        </span>
+      }
+      busy={busy}
+      onClose={onClose}
+      bodyClassName="flex flex-col gap-4"
+      footer={
+        <>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
             Close
           </Button>
@@ -1198,8 +1172,37 @@ function RevisionDialog({
               {busy ? "Restoring…" : "Restore this version"}
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      {revision.external && (
+        <DialogWarning>
+          {revision.actor.kind === "mcp"
+            ? "This version was written through an external MCP token."
+            : "This version was written by a chat that had read outside content."}
+        </DialogWarning>
+      )}
+      <div className="flex flex-col gap-1">
+        <strong>{revision.title}</strong>
+        {revision.description && <p>{revision.description}</p>}
+        <div className="flex flex-wrap gap-1.5">
+          {revision.metadata.tags.map((tag) => (
+            <Badge variant="secondary" key={tag}>
+              {tag}
+            </Badge>
+          ))}
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto rounded-2xl border px-4 py-3">
+        {body === null ? (
+          <p className="m-0 text-sm text-muted-foreground">Loading…</p>
+        ) : body.trim() ? (
+          <Markdown text={body} refs={{ ...refs, onTask: undefined }} headingShift={1} />
+        ) : (
+          <p className="m-0 text-sm text-muted-foreground">Empty.</p>
+        )}
+      </div>
+      {error && <DialogError>{error}</DialogError>}
+    </Modal>
   );
 }

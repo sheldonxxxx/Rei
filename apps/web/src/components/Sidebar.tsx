@@ -2,7 +2,6 @@ import { type Agent, isPinScheduleActive, type Session, type SpaceSummary } from
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -27,6 +26,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
+import { CompactModal } from "./Modal.tsx";
 import { ReiWordmark } from "./ReiWordmark.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { Tip } from "./Tip.tsx";
@@ -581,48 +581,49 @@ export function Sidebar({
         </span>
       </div>
       {dialog?.kind === "rename" && (
-        <Dialog open onOpenChange={(open) => !open && !dialogBusy && setDialog(null)}>
-          <DialogContent
-            showCloseButton={false}
-            aria-describedby={undefined}
-            onEscapeKeyDown={(e) => dialogBusy && e.preventDefault()}
-            onOpenAutoFocus={(e) => {
+        <CompactModal
+          title="Rename chat"
+          busy={dialogBusy}
+          onClose={() => setDialog(null)}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            renameInput.current?.focus();
+            renameInput.current?.select();
+          }}
+          footer={
+            <>
+              <Button type="button" variant="outline" disabled={dialogBusy} onClick={() => setDialog(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                disabled={dialogBusy || !renameTitle.trim()}
+                onClick={() => void saveRename(renameTitle.replace(/\s+/g, " ").trim())}
+              >
+                {dialogBusy ? "Saving…" : "Save"}
+              </Button>
+            </>
+          }
+        >
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
               e.preventDefault();
-              renameInput.current?.focus();
-              renameInput.current?.select();
+              void saveRename(renameTitle.replace(/\s+/g, " ").trim());
             }}
           >
-            <DialogHeader>
-              <DialogTitle>Rename chat</DialogTitle>
-            </DialogHeader>
-            <form
-              className="grid gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void saveRename(renameTitle.replace(/\s+/g, " ").trim());
-              }}
-            >
-              <Input
-                ref={renameInput}
-                aria-label="Chat name"
-                value={renameTitle}
-                maxLength={80}
-                autoComplete="off"
-                disabled={dialogBusy}
-                onChange={(e) => setRenameTitle(e.target.value)}
-              />
-              {dialogError && <DialogError>{dialogError}</DialogError>}
-              <DialogFooter>
-                <Button type="button" variant="outline" disabled={dialogBusy} onClick={() => setDialog(null)}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={dialogBusy || !renameTitle.trim()}>
-                  {dialogBusy ? "Saving…" : "Save"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+            <Input
+              ref={renameInput}
+              aria-label="Chat name"
+              value={renameTitle}
+              maxLength={80}
+              autoComplete="off"
+              disabled={dialogBusy}
+              onChange={(e) => setRenameTitle(e.target.value)}
+            />
+            {dialogError && <DialogError>{dialogError}</DialogError>}
+          </form>
+        </CompactModal>
       )}
       {dialog?.kind === "delete" && (
         <ConfirmDialog

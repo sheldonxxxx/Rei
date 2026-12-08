@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import type { Api } from "../api/client.ts";
 import { FIRST_TIME_SETUP_SESSION_KEY, readSessionFlag, writeSessionFlag } from "../lib/storage.ts";
 import { EmbeddingSettings } from "./EmbeddingSettings.tsx";
+import { Modal } from "./Modal.tsx";
 import { ModelSettingsPage } from "./ModelSettingsPage.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
@@ -114,121 +108,14 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
   if (!status && !open) return null;
 
   return (
-    <Dialog
+    <Modal
       open={open}
-      onOpenChange={(next) => {
-        if (!next) close();
-        else setOpen(true);
-      }}
-    >
-      <DialogContent
-        size="xl"
-        className="flex h-dvh max-h-dvh flex-col gap-5 overflow-hidden max-md:rounded-none md:h-[min(46rem,88dvh)] md:max-w-[min(60rem,92vw)]"
-      >
-        <DialogHeader className="shrink-0 gap-1.5">
-          <DialogTitle className="pr-8 text-xl">Welcome to Rei</DialogTitle>
-          <DialogDescription>A few quick steps to get your agents ready.</DialogDescription>
-        </DialogHeader>
-
-        <div className="grid shrink-0 gap-3">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Step {step + 1} of 3</span>
-            <span>{["Model provider", "Memory", "Web search"][step]}</span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="Setup progress"
-            aria-valuemin={0}
-            aria-valuemax={3}
-            aria-valuenow={step + 1}
-            aria-valuetext={`Step ${step + 1} of 3`}
-            className="h-1.5 overflow-hidden rounded-full bg-muted"
-          >
-            <div
-              className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
-              style={{ width: `${((step + 1) / 3) * 100}%` }}
-            />
-          </div>
-          <ol aria-label="Setup steps" className="m-0 grid list-none grid-cols-3 gap-2 p-0">
-            {["Model", "Memory", "Search"].map((label, index) => (
-              <li key={label}>
-                <button
-                  type="button"
-                  aria-current={step === index ? "step" : undefined}
-                  onClick={() => setStep(index)}
-                  className={`flex w-full items-center gap-2 rounded-2xl px-2 py-2 text-xs transition-colors hover:bg-muted ${step === index ? "font-medium text-foreground" : "text-muted-foreground"}`}
-                >
-                  <span
-                    className={`flex size-6 shrink-0 items-center justify-center rounded-full ${step === index ? "bg-primary text-primary-foreground" : "bg-muted"}`}
-                  >
-                    {index + 1}
-                  </span>
-                  {label}
-                </button>
-              </li>
-            ))}
-          </ol>
-        </div>
-
-        <div className="grid min-h-0 min-w-0 grid-cols-1 content-start gap-3 overflow-y-auto" aria-live="polite">
-          <div hidden={step !== 0}>
-            <SetupItem title="Model provider" ready={status?.provider ?? null} checking={checking}>
-              <ProvidersPage
-                api={api}
-                embedded
-                onChanged={() => {
-                  setProviderRev((value) => value + 1);
-                  void refresh();
-                }}
-              />
-              <ModelSettingsPage api={api} embedded key={providerRev} />
-            </SetupItem>
-          </div>
-
-          <div hidden={step !== 1}>
-            <SetupItem
-              title="Memory embeddings"
-              ready={status?.embedding ?? null}
-              statusLabel={
-                status?.embeddingDown
-                  ? "Needs attention"
-                  : status?.embedding === false
-                    ? "Keyword search ready"
-                    : undefined
-              }
-              checking={checking}
-              detail={
-                status?.embeddingDown
-                  ? "The embedding provider is configured but not responding. Keyword search still works."
-                  : status?.embedding
-                    ? status.embeddingModel
-                      ? `Meaning search is enabled · ${status.embeddingModel}`
-                      : "Meaning search is enabled. The index is starting."
-                    : "Optional: find past conversations by meaning. Keyword search works without embeddings."
-              }
-            >
-              <EmbeddingSettings api={api} onSaved={() => void refresh()} />
-            </SetupItem>
-          </div>
-
-          <div hidden={step !== 2}>
-            <SetupItem
-              title="Web search"
-              statusLabel={status?.webSearch === false ? "Optional" : undefined}
-              ready={status?.webSearch ?? null}
-              checking={checking}
-              detail={
-                status?.webSearch
-                  ? `Available through ${status.searchProviders.map((provider) => providerName(provider)).join(", ")}.`
-                  : "Let agents look up current information. Included search may work without an API key."
-              }
-            >
-              <SetupServices api={api} kind="search" onSaved={() => void refresh()} />
-            </SetupItem>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t pt-4">
+      title="Welcome to Rei"
+      description="A few quick steps to get your agents ready."
+      onClose={close}
+      bodyClassName="flex flex-col gap-5"
+      footer={
+        <div className="flex w-full flex-wrap items-center justify-between gap-3">
           <label
             htmlFor="setup-dont-show"
             className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
@@ -254,8 +141,106 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
             </Button>
           </div>
         </div>
-      </DialogContent>
-    </Dialog>
+      }
+    >
+      <div className="grid shrink-0 gap-3">
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>Step {step + 1} of 3</span>
+          <span>{["Model provider", "Memory", "Web search"][step]}</span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Setup progress"
+          aria-valuemin={0}
+          aria-valuemax={3}
+          aria-valuenow={step + 1}
+          aria-valuetext={`Step ${step + 1} of 3`}
+          className="h-1.5 overflow-hidden rounded-full bg-muted"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none"
+            style={{ width: `${((step + 1) / 3) * 100}%` }}
+          />
+        </div>
+        <ol aria-label="Setup steps" className="m-0 grid list-none grid-cols-3 gap-2 p-0">
+          {["Model", "Memory", "Search"].map((label, index) => (
+            <li key={label}>
+              <button
+                type="button"
+                aria-current={step === index ? "step" : undefined}
+                onClick={() => setStep(index)}
+                className={`flex w-full items-center gap-2 rounded-2xl px-2 py-2 text-xs transition-colors hover:bg-muted ${step === index ? "font-medium text-foreground" : "text-muted-foreground"}`}
+              >
+                <span
+                  className={`flex size-6 shrink-0 items-center justify-center rounded-full ${step === index ? "bg-primary text-primary-foreground" : "bg-muted"}`}
+                >
+                  {index + 1}
+                </span>
+                {label}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <div className="grid min-h-0 min-w-0 grid-cols-1 content-start gap-3 overflow-y-auto" aria-live="polite">
+        <div hidden={step !== 0}>
+          <SetupItem title="Model provider" ready={status?.provider ?? null} checking={checking}>
+            <ProvidersPage
+              api={api}
+              embedded
+              onChanged={() => {
+                setProviderRev((value) => value + 1);
+                void refresh();
+              }}
+            />
+            <ModelSettingsPage api={api} embedded key={providerRev} />
+          </SetupItem>
+        </div>
+
+        <div hidden={step !== 1}>
+          <SetupItem
+            title="Memory embeddings"
+            ready={status?.embedding ?? null}
+            statusLabel={
+              status?.embeddingDown
+                ? "Needs attention"
+                : status?.embedding === false
+                  ? "Keyword search ready"
+                  : undefined
+            }
+            checking={checking}
+            detail={
+              status?.embeddingDown
+                ? "The embedding provider is configured but not responding. Keyword search still works."
+                : status?.embedding
+                  ? status.embeddingModel
+                    ? `Meaning search is enabled · ${status.embeddingModel}`
+                    : "Meaning search is enabled. The index is starting."
+                  : "Optional: find past conversations by meaning. Keyword search works without embeddings."
+            }
+          >
+            <EmbeddingSettings api={api} onSaved={() => void refresh()} />
+          </SetupItem>
+        </div>
+
+        <div hidden={step !== 2}>
+          <SetupItem
+            title="Web search"
+            statusLabel={status?.webSearch === false ? "Optional" : undefined}
+            ready={status?.webSearch ?? null}
+            checking={checking}
+            detail={
+              status?.webSearch
+                ? `Available through ${status.searchProviders.map((provider) => providerName(provider)).join(", ")}.`
+                : "Let agents look up current information. Included search may work without an API key."
+            }
+          >
+            <SetupServices api={api} kind="search" onSaved={() => void refresh()} />
+          </SetupItem>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

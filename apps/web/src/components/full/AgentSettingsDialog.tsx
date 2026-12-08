@@ -24,19 +24,10 @@ import {
 import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import { Field, FieldContent, FieldDescription } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
-import { Sheet, SheetContent, SheetTitle } from "@/components/primitives/sheet.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../../api/client.ts";
@@ -46,6 +37,7 @@ import { Avatar } from "../Avatar.tsx";
 import { DialogError } from "../dialogParts.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { indexKnowledgeTree, KnowledgeFolderTree } from "../KnowledgeFolderTree.tsx";
+import { Modal } from "../Modal.tsx";
 import { PageShell } from "../PageShell.tsx";
 import { Tip } from "../Tip.tsx";
 
@@ -438,22 +430,33 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
 
   if (mode === "model") {
     return (
-      <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-        <DialogContent
-          size="lg"
-          showCloseButton={false}
-          aria-describedby={undefined}
-          className="agent-settings min-w-0 [&>*]:min-w-0"
-          onEscapeKeyDown={(e) => busy && e.preventDefault()}
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            document.getElementById(modelId)?.focus();
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Model settings</DialogTitle>
-            <DialogDescription>Applies to all chats with {agent.name}, from the next reply.</DialogDescription>
-          </DialogHeader>
+      <Modal
+        open={open}
+        wide={isWide}
+        busy={busy}
+        title="Model settings"
+        description={`Applies to all chats with ${agent.name}, from the next reply.`}
+        onClose={onClose}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          document.getElementById(modelId)?.focus();
+        }}
+        className="agent-settings"
+        footer={
+          <div className="flex w-full flex-col gap-3">
+            {error && <DialogError>{error}</DialogError>}
+            <div className="flex flex-row justify-end gap-2 max-md:*:flex-1">
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={busy || !changed} aria-busy={busy} onClick={() => void save()}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <div className="grid min-w-0 gap-4 [&>*]:min-w-0">
           <Field className="gap-2">
             <Label htmlFor={modelId}>Model</Label>
             <NativeSelect
@@ -530,50 +533,26 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               {EFFORT_HELP}
             </span>
           </Field>
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="button" disabled={busy || !changed} aria-busy={busy} onClick={() => void save()}>
-              {busy ? "Saving…" : "Save"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        </div>
+      </Modal>
     );
   }
 
   const activeSection = AGENT_SECTIONS.find((s) => s.id === section) ?? AGENT_SECTIONS[0]!;
-  const closeBtn = (
-    <Tip label="Close" shortcut="Esc">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="settings-close text-muted-foreground"
-        aria-label="Close settings"
-        disabled={busy}
-        onClick={onClose}
-      >
-        <Icon name="close" />
-      </Button>
-    </Tip>
-  );
   const navBtn =
     "row flex min-h-10 shrink-0 items-center gap-2.5 rounded-2xl px-3 text-left text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
   const footer = (
-    <>
+    <div className="flex w-full flex-col gap-3">
       {error && <DialogError>{error}</DialogError>}
-      <DialogFooter>
+      <div className="flex flex-row justify-end gap-2 max-md:*:flex-1">
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
         <Button type="button" disabled={busy || !changed || nameBad} aria-busy={busy} onClick={() => void save()}>
           {busy ? "Saving…" : "Save"}
         </Button>
-      </DialogFooter>
-    </>
+      </div>
+    </div>
   );
 
   const sectionBody = (
@@ -954,71 +933,38 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
     nameInput.current?.focus();
   };
 
-  if (isWide) {
-    return (
-      <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-        <DialogContent
-          size="xl"
-          showCloseButton={false}
-          aria-describedby={undefined}
-          onCloseAutoFocus={handleCloseAutoFocus}
-          onEscapeKeyDown={(e) => busy && e.preventDefault()}
-          onOpenAutoFocus={handleOpenAutoFocus}
-          className="agent-settings settings grid h-[min(46rem,88dvh)] grid-cols-[12rem_minmax(0,1fr)] gap-0 overflow-hidden overscroll-contain p-0 md:max-w-[min(60rem,92vw)]"
-        >
-          <nav
-            className="settings-nav flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain border-r bg-sidebar px-3 py-6"
-            aria-label="Agent settings sections"
-          >
-            <DialogTitle className="truncate px-3 text-lg">{agent.name} settings</DialogTitle>
-            <ul className="m-0 flex list-none flex-col gap-1 p-0">
-              {AGENT_SECTIONS.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    className={`${navBtn} w-full`}
-                    aria-current={section === s.id ? "page" : undefined}
-                    onClick={() => setSection(s.id)}
-                  >
-                    <Icon name={s.icon} size="lg" />
-                    <span className="row-title truncate">{s.label}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <div className="flex min-h-0 min-w-0 flex-col">
-            <div
-              ref={bodyRef}
-              className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-8 pt-10 [scrollbar-gutter:stable]"
-            >
-              {sectionBody}
-            </div>
-            <div className="flex shrink-0 flex-col gap-3 border-t bg-popover px-8 py-4">{footer}</div>
-          </div>
-          <div className="absolute top-3 right-3">{closeBtn}</div>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-      <SheetContent
-        side="bottom"
-        showCloseButton={false}
-        aria-modal="true"
-        aria-describedby={undefined}
-        onCloseAutoFocus={handleCloseAutoFocus}
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-        onOpenAutoFocus={handleOpenAutoFocus}
-        className="agent-settings settings sheet inset-0 flex h-dvh w-full flex-col border-0 pt-[var(--safe-t)] data-[side=bottom]:h-dvh"
-      >
-        <header className="settings-head flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2">
-          <span className="w-8 shrink-0" aria-hidden="true" />
-          <SheetTitle className="flex-1 truncate text-center">{agent.name} settings</SheetTitle>
-          {closeBtn}
-        </header>
+    <Modal
+      open={open}
+      wide={isWide}
+      busy={busy}
+      title={`${agent.name} settings`}
+      navLabel="Agent settings sections"
+      closeLabel="Close settings"
+      closeClassName="settings-close"
+      bodyRef={bodyRef}
+      onClose={onClose}
+      onOpenAutoFocus={handleOpenAutoFocus}
+      onCloseAutoFocus={handleCloseAutoFocus}
+      className="agent-settings settings"
+      nav={
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {AGENT_SECTIONS.map((s) => (
+            <li key={s.id}>
+              <button
+                type="button"
+                className={`${navBtn} w-full`}
+                aria-current={section === s.id ? "page" : undefined}
+                onClick={() => setSection(s.id)}
+              >
+                <Icon name={s.icon} size="lg" />
+                <span className="row-title truncate">{s.label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      }
+      mobileNav={
         <nav
           className="settings-nav flex shrink-0 gap-1 overflow-x-auto overscroll-contain border-b bg-sidebar px-3 py-2"
           aria-label="Agent settings sections"
@@ -1036,16 +982,10 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
             </button>
           ))}
         </nav>
-        <div
-          ref={bodyRef}
-          className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-6 pb-6"
-        >
-          {sectionBody}
-        </div>
-        <div className="flex shrink-0 flex-col gap-3 border-t bg-popover px-5 pt-3 pb-[calc(1rem+var(--safe-b))]">
-          {footer}
-        </div>
-      </SheetContent>
-    </Sheet>
+      }
+      footer={footer}
+    >
+      {sectionBody}
+    </Modal>
   );
 }

@@ -1,7 +1,6 @@
 import { AGENT_NAME_MAX_CHARS, type CreateAgentResponse } from "@rei/protocol";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import { Field } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
@@ -9,6 +8,7 @@ import type { Api } from "../../api/client.ts";
 import { describeAgentError } from "../../api/client.ts";
 import { AvatarChoices } from "../AvatarPicker.tsx";
 import { DialogError } from "../dialogParts.tsx";
+import { Modal } from "../Modal.tsx";
 
 interface Props {
   api: Api;
@@ -38,51 +38,47 @@ export function NewAgentDialog({ api, onClose, onCreated }: Props) {
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent
-        size="lg"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-        onOpenAutoFocus={(e) => {
+    <Modal
+      title="New agent"
+      busy={busy}
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        box.current?.focus();
+      }}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !ready} aria-busy={busy} onClick={() => void create()}>
+            {busy ? "Creating…" : "Create"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
           e.preventDefault();
-          box.current?.focus();
+          if (ready && !busy) void create();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>New agent</DialogTitle>
-        </DialogHeader>
-        <form
-          className="grid gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (ready && !busy) void create();
-          }}
-        >
-          <Field className="gap-2">
-            <Label htmlFor={nameId}>Name</Label>
-            <Input
-              ref={box}
-              id={nameId}
-              value={name}
-              maxLength={AGENT_NAME_MAX_CHARS}
-              autoComplete="off"
-              disabled={busy}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </Field>
-          <AvatarChoices choice={avatar} disabled={busy} onChange={setAvatar} />
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !ready} aria-busy={busy}>
-              {busy ? "Creating…" : "Create"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        <Field className="gap-2">
+          <Label htmlFor={nameId}>Name</Label>
+          <Input
+            ref={box}
+            id={nameId}
+            value={name}
+            maxLength={AGENT_NAME_MAX_CHARS}
+            autoComplete="off"
+            disabled={busy}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </Field>
+        <AvatarChoices choice={avatar} disabled={busy} onChange={setAvatar} />
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </Modal>
   );
 }

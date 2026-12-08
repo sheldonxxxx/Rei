@@ -2,16 +2,7 @@ import type { Agent, Companion, Session } from "@rei/protocol";
 import type { MouseEvent } from "react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/primitives/dialog.tsx";
 import { Field, FieldContent, FieldDescription, FieldTitle } from "@/components/primitives/field.tsx";
-import { Sheet, SheetContent, SheetTitle } from "@/components/primitives/sheet.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
@@ -40,6 +31,7 @@ import type { IconName } from "./Icon.tsx";
 import { Icon } from "./Icon.tsx";
 import { KnowledgeMcpPage } from "./KnowledgeMcpPage.tsx";
 import { MemoryPage } from "./MemoryPage.tsx";
+import { CompactModal, Modal } from "./Modal.tsx";
 import { ModelSettingsPage } from "./ModelSettingsPage.tsx";
 import { NotificationSettings } from "./NotificationSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
@@ -48,7 +40,6 @@ import { PermissionsPage } from "./PermissionsPage.tsx";
 import { ProviderSettingsPage } from "./ProviderSettingsPage.tsx";
 import { RuntimeSettingsPage } from "./RuntimeSettingsPage.tsx";
 import { TimeZoneSetting } from "./TimeZoneSetting.tsx";
-import { Tip } from "./Tip.tsx";
 import { TitleSettings } from "./TitleSettings.tsx";
 import { TriggersPage } from "./TriggersPage.tsx";
 import { UsagePage } from "./UsagePage.tsx";
@@ -216,20 +207,6 @@ function SettingsWindowBody({
       el?.querySelector<HTMLElement>(".settings-close")
     )?.focus();
   };
-  const closeBtn = (
-    <Tip label="Close" shortcut="Esc">
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="settings-close text-muted-foreground"
-        aria-label="Close settings"
-        onClick={requestClose}
-      >
-        <Icon name="close" />
-      </Button>
-    </Tip>
-  );
   const navLink =
     "row flex min-h-10 w-full items-center gap-2.5 rounded-2xl px-3 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
   const content =
@@ -271,105 +248,80 @@ function SettingsWindowBody({
     }
   };
 
-  const shell = wide ? (
-    <Dialog open onOpenChange={(open) => !open && requestClose()}>
-      <DialogContent
-        ref={root}
-        size="xl"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        onOpenAutoFocus={focusContents}
-        onEscapeKeyDown={onEscapeKeyDown}
-        onClickCapture={guardLinks}
-        className="settings grid h-[min(46rem,88dvh)] grid-cols-[12rem_minmax(0,1fr)] gap-0 overflow-hidden p-0 md:max-w-[min(60rem,92vw)]"
-      >
-        <nav
-          className="settings-nav flex min-h-0 flex-col gap-5 overflow-y-auto border-r bg-sidebar px-3 py-6"
-          aria-label="Settings sections"
-        >
-          <DialogTitle className="px-3 text-lg">Settings</DialogTitle>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {SETTINGS_SECTIONS.map((s) => (
-              <li key={s}>
-                <a
-                  href={settingsHref(s)}
-                  className={navLink}
-                  aria-current={section === s || (s === "plugins" && isCapabilityView(section)) ? "page" : undefined}
-                >
-                  <Icon name={SECTIONS[s].icon} size="lg" />
-                  <span className="row-title truncate">{SECTIONS[s].label}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="settings-body min-h-0 min-w-0 overflow-y-auto p-8 pt-10">{content}</div>
-        <div className="absolute top-3 right-3">{closeBtn}</div>
-      </DialogContent>
-    </Dialog>
-  ) : (
-    <Sheet open onOpenChange={(open) => !open && requestClose()}>
-      <SheetContent
-        ref={root}
-        side="bottom"
-        showCloseButton={false}
-        aria-modal="true"
-        aria-describedby={undefined}
-        onOpenAutoFocus={focusContents}
-        onEscapeKeyDown={onEscapeKeyDown}
-        onClickCapture={guardLinks}
-        className="settings sheet inset-0 h-dvh w-full border-0 pt-[var(--safe-t)] data-[side=bottom]:h-dvh"
-      >
-        <header className="settings-head flex min-h-14 shrink-0 items-center gap-2 border-b px-3 py-2">
-          {section && (section === "providers" || !route.id) ? (
-            <BackButton label="Back to Settings" href={SETTINGS_PATH} className="back" />
-          ) : (
-            <span className="w-8 shrink-0" aria-hidden="true" />
-          )}
-          <SheetTitle className="flex-1 text-center">Settings</SheetTitle>
-          {closeBtn}
-        </header>
-        <div className="settings-body min-h-0 min-w-0 flex-1 overflow-y-auto px-5 pt-6 pb-[calc(2rem+var(--safe-b))]">
-          {section ? (
-            content
-          ) : (
-            <nav aria-label="Settings sections">
-              <ul className="settings-list m-0 flex list-none flex-col gap-1 p-0">
-                {SETTINGS_SECTIONS.map((s) => (
-                  <li key={s}>
-                    <a href={settingsHref(s)} className={` ${navLink} min-h-13 text-base`}>
-                      <Icon name={SECTIONS[s].icon} size="lg" />
-                      <span className="row-title flex-1">{SECTIONS[s].label}</span>
-                      <Icon name="forward" />
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
-          )}
-        </div>
-      </SheetContent>
-    </Sheet>
+  const navList = (
+    <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      {SETTINGS_SECTIONS.map((s) => (
+        <li key={s}>
+          <a
+            href={settingsHref(s)}
+            className={navLink}
+            aria-current={section === s || (s === "plugins" && isCapabilityView(section)) ? "page" : undefined}
+          >
+            <Icon name={SECTIONS[s].icon} size="lg" />
+            <span className="row-title truncate">{SECTIONS[s].label}</span>
+          </a>
+        </li>
+      ))}
+    </ul>
   );
+
   return (
     <>
-      {shell}
-      <Dialog open={leaving !== null} onOpenChange={(open) => !open && setLeaving(null)}>
-        <DialogContent size="default" showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>Discard unsaved changes?</DialogTitle>
-            <DialogDescription>These edits haven't been saved and will be lost if you leave now.</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
+      <Modal
+        wide={wide}
+        title="Settings"
+        nav={wide ? navList : undefined}
+        navLabel="Settings sections"
+        mobileBack={
+          section && (section === "providers" || !route.id) ? (
+            <BackButton label="Back to Settings" href={SETTINGS_PATH} className="back" />
+          ) : undefined
+        }
+        closeLabel="Close settings"
+        closeClassName="settings-close"
+        contentRef={root}
+        onClose={requestClose}
+        onOpenAutoFocus={focusContents}
+        onEscapeKeyDown={onEscapeKeyDown}
+        onClickCapture={guardLinks}
+        className="settings"
+      >
+        {section ? (
+          content
+        ) : (
+          <nav aria-label="Settings sections">
+            <ul className="settings-list m-0 flex list-none flex-col gap-1 p-0">
+              {SETTINGS_SECTIONS.map((s) => (
+                <li key={s}>
+                  <a href={settingsHref(s)} className={` ${navLink} min-h-13 text-base`}>
+                    <Icon name={SECTIONS[s].icon} size="lg" />
+                    <span className="row-title flex-1">{SECTIONS[s].label}</span>
+                    <Icon name="forward" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+      </Modal>
+      <CompactModal
+        open={leaving !== null}
+        alert
+        showClose={false}
+        title="Discard unsaved changes?"
+        description="These edits haven't been saved and will be lost if you leave now."
+        onClose={() => setLeaving(null)}
+        footer={
+          <>
             <Button type="button" variant="outline" autoFocus onClick={() => setLeaving(null)}>
               Keep editing
             </Button>
             <Button type="button" variant="destructive" onClick={leave}>
               Discard
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+      />
     </>
   );
 }

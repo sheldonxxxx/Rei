@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogTitle } from "@/components/primitives/dialog.tsx";
+import { useEffect, useState } from "react";
 import { libraryHref, parseFileUri } from "../../lib/library.ts";
 import { Icon } from "../Icon.tsx";
-import { Tip } from "../Tip.tsx";
+import { IconButton } from "../IconButton.tsx";
+import { Modal } from "../Modal.tsx";
 import { useSurfaceContext } from "./context.tsx";
 import { ExternalLink, UiFrame } from "./shared.tsx";
 import type { GalleryProps } from "./types.ts";
@@ -45,7 +44,6 @@ function Lightbox({
   onClose: () => void;
 }) {
   const ctx = useSurfaceContext();
-  const closeBtn = useRef<HTMLButtonElement>(null);
   const im = images[index]!;
   const fileRef = parseFileUri(im.link);
   useEffect(() => {
@@ -57,101 +55,78 @@ function Lightbox({
     return () => document.removeEventListener("keydown", onKey);
   }, [index, images.length, onMove]);
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        size="xl"
-        showCloseButton={false}
-        aria-describedby={undefined}
-        className="lightbox gap-3"
-        onOpenAutoFocus={(e) => {
-          e.preventDefault();
-          if (e.target instanceof HTMLElement) e.target.focus();
-        }}
-      >
-        <div className="lightbox-bar flex items-center justify-between gap-3">
-          <DialogTitle className="lightbox-count text-sm">
-            Image {index + 1} of {images.length}
-          </DialogTitle>
-          <Tip label="Close" shortcut="Esc">
-            <Button
-              ref={closeBtn}
-              type="button"
-              variant="secondary"
-              size="icon-sm"
-              aria-label="Close image"
-              onClick={onClose}
-            >
-              <Icon name="close" />
-            </Button>
-          </Tip>
-        </div>
-        <div className="lightbox-stage flex min-h-0 items-center gap-1.5">
-          {images.length > 1 && (
-            <Tip label="Previous" side="bottom">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="lightbox-nav shrink-0 max-md:size-8"
-                aria-label="Previous image"
-                onClick={() => onMove((index - 1 + images.length) % images.length)}
-              >
-                <Icon name="back" />
-              </Button>
-            </Tip>
-          )}
-          <UiImage key={im.url} url={im.url} alt={im.caption ?? `Image ${index + 1}`} className="lightbox-img" />
-          {images.length > 1 && (
-            <Tip label="Next" side="bottom">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="lightbox-nav shrink-0 max-md:size-8"
-                aria-label="Next image"
-                onClick={() => onMove((index + 1) % images.length)}
-              >
-                <Icon name="forward" />
-              </Button>
-            </Tip>
-          )}
-        </div>
-        {(im.caption || im.link) && (
-          <p className="lightbox-caption m-0 text-center text-sm">
-            {im.caption}
-            {fileRef ? (
+    <Modal
+      variant="viewer"
+      title={`Image ${index + 1} of ${images.length}`}
+      closeLabel="Close image"
+      className="lightbox"
+      bodyClassName="gap-3 p-4"
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        if (e.target instanceof HTMLElement) e.target.focus();
+      }}
+    >
+      <div className="lightbox-stage flex min-h-0 flex-1 items-center gap-1.5">
+        {images.length > 1 && (
+          <IconButton
+            icon="back"
+            label="Previous image"
+            tooltip="Previous"
+            tipSide="bottom"
+            size="icon"
+            className="lightbox-nav shrink-0 max-md:size-8"
+            onClick={() => onMove((index - 1 + images.length) % images.length)}
+          />
+        )}
+        <UiImage key={im.url} url={im.url} alt={im.caption ?? `Image ${index + 1}`} className="lightbox-img" />
+        {images.length > 1 && (
+          <IconButton
+            icon="forward"
+            label="Next image"
+            tooltip="Next"
+            tipSide="bottom"
+            size="icon"
+            className="lightbox-nav shrink-0 max-md:size-8"
+            onClick={() => onMove((index + 1) % images.length)}
+          />
+        )}
+      </div>
+      {(im.caption || im.link) && (
+        <p className="lightbox-caption m-0 text-center text-sm">
+          {im.caption}
+          {fileRef ? (
+            <>
+              {" "}
+              {ctx.openFile ? (
+                <button
+                  type="button"
+                  className="card-link border-0 bg-transparent p-0"
+                  onClick={() => ctx.openFile!(fileRef.fileId, fileRef.versionId)}
+                >
+                  Open in Library
+                  <Icon name="file" size="sm" />
+                </button>
+              ) : (
+                <a className="card-link" href={libraryHref(fileRef.fileId)}>
+                  Open in Library
+                  <Icon name="file" size="sm" />
+                </a>
+              )}
+            </>
+          ) : (
+            im.link && (
               <>
                 {" "}
-                {ctx.openFile ? (
-                  <button
-                    type="button"
-                    className="card-link border-0 bg-transparent p-0"
-                    onClick={() => ctx.openFile!(fileRef.fileId, fileRef.versionId)}
-                  >
-                    Open in Library
-                    <Icon name="file" size="sm" />
-                  </button>
-                ) : (
-                  <a className="card-link" href={libraryHref(fileRef.fileId)}>
-                    Open in Library
-                    <Icon name="file" size="sm" />
-                  </a>
-                )}
+                <ExternalLink href={im.link}>
+                  Open source
+                  <Icon name="external" size="sm" />
+                </ExternalLink>
               </>
-            ) : (
-              im.link && (
-                <>
-                  {" "}
-                  <ExternalLink href={im.link}>
-                    Open source
-                    <Icon name="external" size="sm" />
-                  </ExternalLink>
-                </>
-              )
-            )}
-          </p>
-        )}
-      </DialogContent>
-    </Dialog>
+            )
+          )}
+        </p>
+      )}
+    </Modal>
   );
 }

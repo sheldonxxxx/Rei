@@ -3,7 +3,6 @@ import { filePreview } from "@rei/protocol";
 import { createPositioner } from "masonic";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/primitives/dialog.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +30,7 @@ import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
+import { CompactModal } from "./Modal.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
@@ -806,53 +806,45 @@ export function LibraryDialog({
       />
     );
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose();
+    <CompactModal
+      title={title}
+      busy={busy}
+      onClose={onClose}
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        input.current?.focus();
       }}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={busy || !value.trim()} onClick={save}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        </>
+      }
     >
-      <DialogContent
-        showCloseButton={false}
-        aria-describedby={undefined}
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-        onOpenAutoFocus={(e) => {
+      <form
+        className="grid gap-4"
+        onSubmit={(e) => {
           e.preventDefault();
-          input.current?.focus();
+          if (value.trim() && !busy) save();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-        </DialogHeader>
-        <form
-          className="contents"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (value.trim() && !busy) save();
-          }}
-        >
-          <Field className="gap-2">
-            <Label htmlFor={nameId}>Name</Label>
-            <Input
-              ref={input}
-              id={nameId}
-              disabled={busy}
-              value={value}
-              maxLength={240}
-              onChange={(e) => setValue(e.target.value)}
-            />
-          </Field>
-          {error && <DialogError>{error}</DialogError>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || !value.trim()}>
-              {busy ? "Saving…" : "Save"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        <Field className="gap-2">
+          <Label htmlFor={nameId}>Name</Label>
+          <Input
+            ref={input}
+            id={nameId}
+            disabled={busy}
+            value={value}
+            maxLength={240}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </Field>
+        {error && <DialogError>{error}</DialogError>}
+      </form>
+    </CompactModal>
   );
 }

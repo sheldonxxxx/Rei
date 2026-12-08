@@ -7,8 +7,10 @@ import { Tip } from "./Tip.tsx";
 
 export interface IconButtonProps
   extends Omit<React.ComponentProps<typeof Button>, "children" | "asChild" | "size" | "variant"> {
-  /** Required accessible name (`aria-label`) and tooltip text. */
+  /** Required accessible name (`aria-label`) and fallback tooltip text. */
   label: string;
+  /** Optional shorter tooltip text when `label` needs extra context for screen readers. */
+  tooltip?: string;
   /** Icon glyph name from `components/Icon.tsx`. */
   icon: IconName;
   /** Optional keyboard shortcut shown inside the tooltip. */
@@ -21,6 +23,8 @@ export interface IconButtonProps
   expanded?: boolean;
   /** Render as a link (`<a>`) instead of a `<button>`. */
   href?: string;
+  /** Optional download attribute when `href` is set. */
+  download?: string | boolean;
   /** Icon button size (`icon-sm` adds a 44px phone tap target). */
   size?: "icon-sm" | "icon-xs" | "icon";
   /** Explicit button variant override. */
@@ -37,12 +41,14 @@ export interface IconButtonProps
  */
 export function IconButton({
   label,
+  tooltip,
   icon,
   shortcut,
   tipSide,
   pressed,
   expanded,
   href,
+  download,
   size = "icon-sm",
   variant,
   className,
@@ -65,11 +71,11 @@ export function IconButton({
   };
 
   return (
-    <Tip label={label} shortcut={shortcut} side={tipSide}>
+    <Tip label={tooltip ?? label} shortcut={shortcut} side={tipSide}>
       <span className="inline-flex">
         {href !== undefined ? (
           <Button asChild {...sharedProps}>
-            <a href={href}>
+            <a href={href} {...(download !== undefined ? { download } : {})}>
               <Icon name={icon} />
               {children}
             </a>
