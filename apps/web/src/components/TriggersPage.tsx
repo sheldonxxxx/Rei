@@ -31,6 +31,7 @@ import { useNow } from "../lib/useNow.ts";
 import { FilterButton, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
 import { PageShell } from "./PageShell.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { TriggerDetail } from "./TriggerDetail.tsx";
 import { TriggerForm } from "./TriggerForm.tsx";
@@ -447,17 +448,16 @@ function TriggerList({
                 return (
                   <section key={group.id} className="flex min-w-0 flex-col gap-2" aria-labelledby={headingId}>
                     {collapsibleDone ? (
-                      <button
+                      <RowButton
                         id={headingId}
-                        type="button"
                         aria-expanded={doneExpanded}
                         onClick={onToggleDone}
-                        className="flex w-fit items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                        className="flex w-fit items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
                       >
                         <Icon name={doneExpanded ? "chevron" : "forward"} size="sm" />
                         <span>{group.label}</span>
                         <span className="tabular-nums">{group.triggers.length}</span>
-                      </button>
+                      </RowButton>
                     ) : (
                       <h4
                         id={headingId}

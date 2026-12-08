@@ -20,6 +20,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { SpaceView } from "./SpaceView.tsx";
 import { Tip } from "./Tip.tsx";
@@ -553,11 +554,10 @@ export function SpacesPage({
                 ].map((item) => {
                   const selected = starterChoice === item.id;
                   return (
-                    <button
+                    <RowButton
                       key={item.id}
-                      type="button"
                       onClick={() => selectStarter(item.id)}
-                      className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left text-xs transition ${
+                      className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-xs ${
                         selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
                       }`}
                     >
@@ -570,7 +570,7 @@ export function SpacesPage({
                         )}
                       </div>
                       <span className="line-clamp-1 text-[11px] text-muted-foreground">{item.desc}</span>
-                    </button>
+                    </RowButton>
                   );
                 })}
               </div>

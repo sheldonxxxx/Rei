@@ -8,6 +8,7 @@ import { activityIcon, activityLabel, activityStatus, decidedWord, isApprovedSte
 import { callsText } from "../lib/script.ts";
 import { stepLine } from "../lib/trace.ts";
 import { Icon } from "./Icon.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { Tip } from "./Tip.tsx";
 
 /** Blocked steps ask for attention, failed ones are red; the rest stay quiet. */
@@ -116,20 +117,15 @@ export function ActivityRow({
     );
   }
   const open = (
-    <button
-      type="button"
-      className={cn(
-        row,
-        "activity-open w-full rounded-lg px-2 py-1 text-left outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-inherit",
-        tone,
-      )}
+    <RowButton
+      className={cn(row, "activity-open w-full rounded-lg px-2 py-1 hover:bg-muted hover:text-foreground")}
       data-status={step.status}
       disabled={disabled}
       onClick={onOpen}
       aria-label={disabled ? `${named} — ${status}` : `Inspect step: ${named} — ${status}`}
     >
       {content}
-    </button>
+    </RowButton>
   );
   return (
     <li data-enter={arrival} style={enterIndex(index)}>
@@ -164,7 +160,7 @@ function PageChip({ page }: { page: NonNullable<StepSummary["page"]> }) {
   const cls =
     "activity-page inline-flex min-w-0 max-w-56 shrink items-center gap-1 rounded-full border px-1.5 text-xs text-foreground no-underline";
   return (
-    <span className={cls} title={page.trashed ? "In Trash" : undefined}>
+    <span className={cls}>
       <Icon name="page" size="xs" className="shrink-0" />
       <span className={cn("truncate", page.trashed && "line-through")}>{page.title}</span>
     </span>
@@ -174,10 +170,7 @@ function PageChip({ page }: { page: NonNullable<StepSummary["page"]> }) {
 /** The page a web_fetch read: its title and host, in Detail mode. */
 function WebChip({ web }: { web: NonNullable<StepSummary["web"]> }) {
   return (
-    <span
-      className="activity-web inline-flex min-w-0 max-w-64 shrink items-center gap-1 rounded-full border px-1.5 text-xs text-foreground"
-      title={`${web.title} — ${web.host}`}
-    >
+    <span className="activity-web inline-flex min-w-0 max-w-64 shrink items-center gap-1 rounded-full border px-1.5 text-xs text-foreground">
       <Icon name="globe" size="xs" className="shrink-0" />
       <span className="min-w-6 truncate">{web.title}</span>
       {/* The host gives way first, so a narrow row keeps some of the title. */}

@@ -32,6 +32,7 @@ import {
 } from "../../lib/trace.ts";
 import { Icon } from "../Icon.tsx";
 import { CodeBlock } from "../Markdown.tsx";
+import { RowButton } from "../RowButton.tsx";
 import { Tip } from "../Tip.tsx";
 import { FACTS, NOTE, NOTE_ERROR, QUIET, SECTION } from "./factStyles.ts";
 import { Tabs } from "./Tabs.tsx";
@@ -519,17 +520,13 @@ function ScriptCalls({
             return (
               <li key={c.id}>
                 {nested && onOpenStep ? (
-                  <button
-                    type="button"
-                    className={cn(
-                      row,
-                      "w-full outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30",
-                    )}
+                  <RowButton
+                    className={cn(row, "w-full hover:bg-muted")}
                     aria-label={`Inspect call: ${c.name} — ${CALL_STATUS[c.status]}`}
                     onClick={() => onOpenStep(nested.id)}
                   >
                     {body}
-                  </button>
+                  </RowButton>
                 ) : (
                   <div className={row}>{body}</div>
                 )}

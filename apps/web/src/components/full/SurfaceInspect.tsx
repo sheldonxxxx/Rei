@@ -6,6 +6,7 @@ import type { Api } from "../../api/client.ts";
 import { describeError } from "../../api/client.ts";
 import { formatWhen } from "../../lib/time.ts";
 import { Icon } from "../Icon.tsx";
+import { RowButton } from "../RowButton.tsx";
 import { SurfaceView } from "../surface/SurfaceView.tsx";
 import { FACTS, NOTE, NOTE_ERROR, QUIET, SECTION } from "./factStyles.ts";
 
@@ -72,13 +73,13 @@ export function SurfaceInspect({
         <ul className="m-0 list-none p-0">
           {surfaces.map((s) => (
             <li key={s.surfaceId}>
-              <button type="button" className={ROW} onClick={() => onSelect(s.surfaceId)}>
+              <RowButton className={ROW} onClick={() => onSelect(s.surfaceId)}>
                 <Icon name="grid" size="sm" />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                 <span className="text-xs text-muted-foreground">
                   {s.state} · rev {s.revision}
                 </span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ul>
@@ -193,8 +194,7 @@ function SurfaceDetail({
         <ol className="m-0 flex max-h-56 list-none flex-col overflow-y-auto p-0">
           {[...revisions].reverse().map((r) => (
             <li key={r.revision}>
-              <button
-                type="button"
+              <RowButton
                 className={ROW}
                 data-active={r.revision === shown.revision}
                 aria-current={r.revision === shown.revision ? "true" : undefined}
@@ -203,7 +203,7 @@ function SurfaceDetail({
                 <span className="w-8 shrink-0 tabular-nums text-muted-foreground">{r.revision}</span>
                 <span className="min-w-0 flex-1 truncate">{r.summary}</span>
                 <span className="shrink-0 text-xs text-muted-foreground">{authorLabel(r)}</span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ol>

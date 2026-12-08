@@ -330,7 +330,7 @@ describe("selected skills", () => {
     setup({ api });
     const chips = await screen.findByRole("list", { name: "Skills for this message" });
     await waitFor(() => expect(chips.textContent).toMatch(/retired\s*unavailable/));
-    expect(chips.querySelector('[title="review · version 4"]')).toBeTruthy();
+    expect(chips.textContent).toContain("review · version 4");
     expect(sendButton().disabled).toBe(true);
     expect(screen.getByText("Selected skill unavailable. Remove it to send.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove skill retired" }));

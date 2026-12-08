@@ -25,6 +25,7 @@ import { selectActiveAgentId, selectPendingTakeovers, selectSessions } from "../
 import { Avatar } from "./Avatar.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { ReiWordmark } from "./ReiWordmark.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { Tip } from "./Tip.tsx";
@@ -206,15 +207,12 @@ export function Sidebar({
         <div className="absolute right-1 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
+              <IconButton
+                icon="more"
+                label={`Actions for ${s.title}`}
                 className="text-muted-foreground opacity-0 group-hover/session:opacity-100 group-focus-within/session:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
-                aria-label={`Actions for ${s.title}`}
                 disabled={pinningId === s.id}
-              >
-                <Icon name="more" />
-              </Button>
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48" aria-label={`Actions for ${s.title}`}>
               <DropdownMenuItem
@@ -242,14 +240,15 @@ export function Sidebar({
             </DropdownMenuContent>
           </DropdownMenu>
           {s.pinned && (
-            <span
-              role="img"
-              className="inline-grid size-8 place-items-center text-muted-foreground"
-              aria-label="Pinned"
-              title="Pinned"
-            >
-              <Icon name="pin" size="sm" />
-            </span>
+            <Tip label="Pinned">
+              <span
+                role="img"
+                className="inline-grid size-8 place-items-center text-muted-foreground"
+                aria-label="Pinned"
+              >
+                <Icon name="pin" size="sm" />
+              </span>
+            </Tip>
           )}
         </div>
       </li>

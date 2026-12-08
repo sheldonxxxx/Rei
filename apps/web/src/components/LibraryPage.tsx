@@ -30,6 +30,7 @@ import { FilePreview } from "./FilePreview.tsx";
 import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
@@ -640,9 +641,9 @@ function LibraryCard({ file, selected, onSelect, onOpen }: FileItem) {
           </span>
         </Tip>
       </div>
-      <button type="button" aria-label={`Preview ${file.name}`} className="block w-full" onClick={onOpen}>
+      <RowButton aria-label={`Preview ${file.name}`} className="block w-full" onClick={onOpen}>
         <LibraryThumbnail file={file} />
-      </button>
+      </RowButton>
       <div className="flex flex-col gap-0.5 border-t px-3 py-2.5 text-xs text-muted-foreground">
         <span className="truncate">{fileMeta(file)}</span>
         <span className="truncate">{new Date(file.updatedAt).toLocaleString()}</span>
@@ -662,15 +663,14 @@ function LibraryRow({ file, selected, onSelect, onOpen }: FileItem) {
     >
       <SelectBox file={file} checked={selected} onChange={onSelect} />
       <Icon name={fileIconName(file)} size="lg" className="shrink-0 text-muted-foreground" />
-      <button
-        type="button"
+      <RowButton
         aria-label={`Preview ${file.name}`}
-        className="min-w-0 flex-1 truncate text-left text-sm font-medium"
+        className="min-w-0 flex-1 truncate text-sm font-medium"
         onClick={onOpen}
       >
         {file.favorite ? "★ " : ""}
         {file.name}
-      </button>
+      </RowButton>
       <span className="hidden shrink-0 text-xs text-muted-foreground md:block">{fileMeta(file)}</span>
       <span className="hidden shrink-0 text-xs text-muted-foreground lg:block">
         {new Date(file.updatedAt).toLocaleString()}

@@ -184,15 +184,11 @@ function renderer(
             {img}
           </a>
         )}
-        <a
-          className="md-figure-download"
-          href={src}
-          download={name ?? ""}
-          aria-label={`Download ${label}`}
-          title="Download"
-        >
-          <Icon name="download" />
-        </a>
+        <Tip label="Download">
+          <a className="md-figure-download" href={src} download={name ?? ""} aria-label={`Download ${label}`}>
+            <Icon name="download" />
+          </a>
+        </Tip>
         {caption && <figcaption>{caption}</figcaption>}
       </figure>
     );
@@ -370,11 +366,7 @@ function renderer(
         );
       const overdue = part.date < today();
       return (
-        <span
-          key={`${key}-${i}`}
-          className={`md-chip md-chip-date${overdue ? " overdue" : ""}`}
-          title={overdue ? "Past due" : undefined}
-        >
+        <span key={`${key}-${i}`} className={`md-chip md-chip-date${overdue ? " overdue" : ""}`}>
           <Icon name="clock" size="xs" />
           {part.date}
         </span>
@@ -423,7 +415,7 @@ function renderer(
           const title = refs.pageTitle?.(node.pageId);
           if (title === null)
             return (
-              <span key={i} className="md-ref md-ref-gone" title="This page was moved to Trash or deleted">
+              <span key={i} className="md-ref md-ref-gone">
                 <Icon name="file" size="sm" />
                 {inlines(node.children, false)}
               </span>
@@ -434,7 +426,6 @@ function renderer(
               key={i}
               className="md-ref"
               href={`/knowledge/${encodeURIComponent(node.pageId)}${node.anchor ? `#${encodeURIComponent(node.anchor)}` : ""}`}
-              title={title ?? undefined}
               onClick={
                 refs.openPage
                   ? (e) => {
@@ -513,7 +504,7 @@ function renderer(
     const shown = (Array.isArray(label) ? label.length > 0 : !!label) ? label : (f?.name ?? "File");
     if (f && !f.available)
       return (
-        <span key={key} className="md-ref md-ref-gone" title="This file was deleted from the Library">
+        <span key={key} className="md-ref md-ref-gone">
           <Icon name="file" size="sm" />
           {shown} <span className="md-ref-note">File removed</span>
         </span>

@@ -15,7 +15,7 @@ import {
   type SurfaceActionRequest,
   validatePinScheduleJson,
 } from "@rei/protocol";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
@@ -51,6 +51,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineEditTitle } from "./InlineEditTitle.tsx";
 import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
@@ -84,9 +85,6 @@ export function SpaceView({
   const [detail, setDetail] = useState<SpaceDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-  const titleInputRef = useRef<HTMLInputElement>(null);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [inspectRev, setInspectRev] = useState<SpaceRevision | null>(null);
@@ -168,10 +166,6 @@ export function SpaceView({
     void load();
   }, [rev, changedSpaceId, spaceId, load]);
 
-  useEffect(() => {
-    if (editingTitle) titleInputRef.current?.focus();
-  }, [editingTitle]);
-
   const loadAccess = useCallback(async () => {
     try {
       const res = await api.getSpaceAccess(spaceId);
@@ -226,11 +220,8 @@ export function SpaceView({
     };
   }, [api, feedsOpen, feedConnectorId]);
 
-  async function saveTitle() {
+  async function saveTitle(next: string) {
     if (!detail) return;
-    const next = titleDraft.trim();
-    setEditingTitle(false);
-    if (!next || next === detail.space.title) return;
     try {
       const res = await api.updateSpace(detail.space.id, { title: next });
       setDetail(res.space);
@@ -607,35 +598,7 @@ export function SpaceView({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspaceHeader
           back={<BackButton label="Back to Spaces" onClick={() => navigate(spaceHref())} />}
-          title={
-            editingTitle ? (
-              <Input
-                ref={titleInputRef}
-                aria-label="Space title"
-                className="h-8 max-w-xs font-semibold"
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => void saveTitle()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void saveTitle();
-                  if (e.key === "Escape") setEditingTitle(false);
-                }}
-              />
-            ) : (
-              <Tip label="Click to rename">
-                <button
-                  type="button"
-                  className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-base font-semibold hover:bg-muted"
-                  onClick={() => {
-                    setTitleDraft(detail.space.title);
-                    setEditingTitle(true);
-                  }}
-                >
-                  {detail.space.title}
-                </button>
-              </Tip>
-            )
-          }
+          title={<InlineEditTitle value={detail.space.title} label="Space title" onSave={saveTitle} />}
           meta={
             <>
               <span className="text-xs text-muted-foreground">r{detail.space.revision}</span>

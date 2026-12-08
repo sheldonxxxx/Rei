@@ -149,9 +149,7 @@ export function ContextUsage({
         </dl>
         <section className="border-t border-border pt-3" aria-label="Input breakdown">
           <h3 className="mb-2 flex justify-between gap-3 text-xs font-medium">
-            <span title="Estimates use the o200k_base tokenizer and exclude provider formatting, media and encrypted reasoning.">
-              Estimated input breakdown
-            </span>
+            <span>Estimated input breakdown</span>
             {usage?.breakdown && (
               <span className="shrink-0 tabular-nums">~{number(usage.breakdown.estimatedTokens)}</span>
             )}
@@ -216,6 +214,9 @@ export function ContextUsage({
                   </details>
                 ))}
               </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Estimates use the o200k_base tokenizer and exclude provider formatting, media and encrypted reasoning.
+              </p>
             </>
           ) : (
             <p className="text-xs text-muted-foreground">Detailed request breakdown unavailable.</p>

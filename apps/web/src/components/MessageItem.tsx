@@ -247,19 +247,20 @@ export function MessageAttachments({
                     <small>{(file.size / 1024).toFixed(1)} KiB · Preview</small>
                   </span>
                 </button>
-                <a
-                  className="attachment-download"
-                  href={
-                    file.fileId && file.versionId
-                      ? fileContentUrl({ fileId: file.fileId, versionId: file.versionId })
-                      : attachmentUrl(sessionId, file.id)
-                  }
-                  download={file.name}
-                  aria-label={`Download ${file.name}`}
-                  title="Download"
-                >
-                  <Icon name="download" />
-                </a>
+                <Tip label="Download">
+                  <a
+                    className="attachment-download"
+                    href={
+                      file.fileId && file.versionId
+                        ? fileContentUrl({ fileId: file.fileId, versionId: file.versionId })
+                        : attachmentUrl(sessionId, file.id)
+                    }
+                    download={file.name}
+                    aria-label={`Download ${file.name}`}
+                  >
+                    <Icon name="download" />
+                  </a>
+                </Tip>
               </div>
             )}
           </li>
@@ -568,9 +569,7 @@ export function MessageSkillChips({
           className="inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/10 px-2 py-0.5 text-xs font-medium"
         >
           <Icon name="sparkle" size="xs" />
-          <span className="min-w-0 truncate" title={`${s.name} · version ${s.version}`}>
-            {s.name}
-          </span>
+          <span className="min-w-0 truncate">{s.name}</span>
           {onRemove && (
             <button
               type="button"

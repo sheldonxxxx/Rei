@@ -41,7 +41,6 @@ describe("ActivityRow badges", () => {
     const rows = screen.getAllByRole("button", { name: /^Inspect step:/ });
     const webChip = rows[0]!.querySelector(".activity-web")!;
     expect(webChip.textContent).toBe("Kyoto guideguide.example");
-    expect(webChip.getAttribute("title")).toBe("Kyoto guide — guide.example");
     expect(rows[1]!.querySelector(".activity-page")?.textContent).toBe("Trip plan");
   });
 

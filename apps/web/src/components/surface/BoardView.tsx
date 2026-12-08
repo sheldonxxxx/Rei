@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { NativeSelect, NativeSelectOption } from "@/components/primitives/native-select.tsx";
 import { UiFrame } from "./shared.tsx";
 import type { BoardProps } from "./types.ts";
 
@@ -44,9 +45,10 @@ export function BoardView({ props }: { props: BoardProps }) {
                       </div>
                       {item.subtitle ? <p className="srf-board-card-sub">{item.subtitle}</p> : null}
                       {canMove ? (
-                        <select
+                        <NativeSelect
+                          size="sm"
                           aria-label={`Move ${item.title} to column`}
-                          className="srf-board-move"
+                          className="srf-board-move w-full"
                           value={item.columnId}
                           disabled={movingId === item.id}
                           onChange={(ev) => {
@@ -56,11 +58,11 @@ export function BoardView({ props }: { props: BoardProps }) {
                           }}
                         >
                           {props.columns.map((target) => (
-                            <option key={target.id} value={target.id}>
+                            <NativeSelectOption key={target.id} value={target.id}>
                               {target.title}
-                            </option>
+                            </NativeSelectOption>
                           ))}
-                        </select>
+                        </NativeSelect>
                       ) : null}
                     </article>
                   ))

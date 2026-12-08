@@ -26,9 +26,11 @@ import { knowledgeHref, navigate, sessionHref, useHash } from "../lib/route.ts";
 import { ago, formatWhen } from "../lib/time.ts";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import type { KnowledgeTree } from "./KnowledgePage.tsx";
 import { KnowledgeTags } from "./KnowledgeTags.tsx";
 import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { Tip } from "./Tip.tsx";
 
 type Draft = {
@@ -293,13 +295,12 @@ export function KnowledgePageView({
               )}
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <Tip label="Page history">
-                  <button
-                    type="button"
-                    className="cursor-pointer rounded-md bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  <RowButton
+                    className="rounded-md bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:bg-transparent hover:text-foreground hover:underline"
                     onClick={() => setDialog({ kind: "history" })}
                   >
                     Updated by {page.updatedBy.name} · {ago(page.updatedAt)}
-                  </button>
+                  </RowButton>
                 </Tip>
                 {page.inbox && <Badge variant="secondary">Inbox</Badge>}
               </div>
@@ -476,9 +477,7 @@ function PageActions({
       </Tip>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="More page actions">
-            <Icon name="more" />
-          </Button>
+          <IconButton icon="more" label="More page actions" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onNewChild}>
@@ -522,9 +521,11 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
         <section className="flex flex-col gap-1" aria-label="Linked from">
           <h2 className="m-0 text-xs font-medium text-muted-foreground">Linked from</h2>
           {detail.backlinks.map((b) => (
-            <a key={b.id} href={knowledgeHref(b.id)} className="truncate" title={b.path}>
-              {b.title}
-            </a>
+            <Tip key={b.id} label={b.path}>
+              <a href={knowledgeHref(b.id)} className="truncate">
+                {b.title}
+              </a>
+            </Tip>
           ))}
         </section>
       )}
@@ -583,9 +584,8 @@ function HistoryDialog({
         <ol className="m-0 flex min-h-0 list-none flex-col overflow-auto p-0 text-sm">
           {history.map((r, i) => (
             <li key={r.revision}>
-              <button
-                type="button"
-                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-lg px-2 py-1.5 text-left hover:bg-muted"
+              <RowButton
+                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-lg px-2 py-1.5 hover:bg-muted"
                 onClick={() => onOpenRevision(r)}
               >
                 <span className="flex items-center gap-1.5">
@@ -605,7 +605,7 @@ function HistoryDialog({
                   {r.note ? ` · ${r.note}` : ""}
                   {r.sessionTitle ? ` · in “${r.sessionTitle}”` : ""}
                 </span>
-              </button>
+              </RowButton>
             </li>
           ))}
         </ol>

@@ -22,7 +22,9 @@ import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InfoTip } from "./InfoTip.tsx";
 import { KnowledgePageView } from "./KnowledgePageView.tsx";
+import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
@@ -255,15 +257,14 @@ function TreePane({
       <li key={n.id}>
         <div className="group/row flex items-center" style={{ paddingLeft: depth * 12 }}>
           {n.childCount > 0 ? (
-            <button
-              type="button"
+            <RowButton
               className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted"
               aria-label={expanded.has(n.id) ? `Collapse ${n.title}` : `Expand ${n.title}`}
               aria-expanded={expanded.has(n.id)}
               onClick={() => toggle(n.id)}
             >
               <Icon name={expanded.has(n.id) ? "chevron" : "forward"} size="sm" />
-            </button>
+            </RowButton>
           ) : (
             <span className="size-6 shrink-0" />
           )}
@@ -399,24 +400,18 @@ function SearchBox({ api }: { api: Api }) {
             <p className="m-0 px-3 py-2.5 text-sm text-muted-foreground">No pages match.</p>
           ) : (
             hits.map((h) => (
-              <button
+              <RowButton
                 key={`${h.pageId}:${h.section}`}
-                type="button"
                 role="option"
                 aria-selected={false}
-                className="block w-full rounded-xl px-3 py-2 text-left hover:bg-accent"
+                className="block w-full rounded-xl px-3 py-2 hover:bg-accent"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => go(h.pageId)}
               >
                 <span className="flex items-baseline gap-2">
                   <strong className="block min-w-0 truncate text-sm font-medium">{h.title}</strong>
                   {h.matched.includes("meaning") && !h.matched.includes("keyword") && (
-                    <span
-                      className="shrink-0 text-[11px] text-muted-foreground"
-                      title="Shares no words with your search: found by similar meaning."
-                    >
-                      similar meaning
-                    </span>
+                    <span className="shrink-0 text-[11px] text-muted-foreground">similar meaning</span>
                   )}
                 </span>
                 <small className="block truncate text-xs text-muted-foreground">
@@ -424,7 +419,7 @@ function SearchBox({ api }: { api: Api }) {
                   {h.section ? ` › ${h.section}` : ""}
                 </small>
                 {h.snippet && <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{h.snippet}</span>}
-              </button>
+              </RowButton>
             ))
           )}
         </div>
@@ -540,8 +535,9 @@ function Overview({
           <strong className="text-2xl font-semibold tabular-nums text-foreground">{weekTotal}</strong>{" "}
           {weekTotal === 1 ? "change" : "changes"} this week
         </span>
-        <span className="ml-auto text-xs" title={data.meaning.lastError ?? undefined}>
-          {meaningText(data.meaning)}
+        <span className="ml-auto inline-flex items-center gap-1 text-xs">
+          <span>{meaningText(data.meaning)}</span>
+          {data.meaning.lastError && <InfoTip label="Indexing error">{data.meaning.lastError}</InfoTip>}
         </span>
       </div>
       {onlyInbox && (
@@ -794,7 +790,7 @@ function NewPageDialog({
                 onChange={(e) => setTopLevel(!e.target.checked)}
               />
               <span className="shrink-0">Inside</span>
-              <Badge variant="secondary" className="min-w-0 max-w-full justify-start" title={parent.title}>
+              <Badge variant="secondary" className="min-w-0 max-w-full justify-start">
                 <span className="truncate">{parent.title}</span>
               </Badge>
             </label>

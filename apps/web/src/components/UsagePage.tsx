@@ -29,6 +29,7 @@ import { CallerUsageSection } from "./CallerUsageSection.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
 import { PageShell } from "./PageShell.tsx";
+import { Tip } from "./Tip.tsx";
 import {
   cacheHitLabel,
   duration,
@@ -207,11 +208,17 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
             <TabsList aria-label="Usage caller" className="h-auto max-w-full flex-wrap">
               <TabsTrigger value="rei">Rei</TabsTrigger>
               {!compactCallers &&
-                visibleCallers.map((c) => (
-                  <TabsTrigger key={c.id} value={c.id} title={c.note || undefined}>
-                    {c.id}
-                  </TabsTrigger>
-                ))}
+                visibleCallers.map((c) =>
+                  c.note ? (
+                    <Tip key={c.id} label={c.note}>
+                      <TabsTrigger value={c.id}>{c.id}</TabsTrigger>
+                    </Tip>
+                  ) : (
+                    <TabsTrigger key={c.id} value={c.id}>
+                      {c.id}
+                    </TabsTrigger>
+                  ),
+                )}
               <TabsTrigger value="all">All</TabsTrigger>
             </TabsList>
           </Tabs>

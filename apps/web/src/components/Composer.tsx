@@ -932,10 +932,9 @@ export function Composer({
                 )}
               >
                 <Icon name="sparkle" size="sm" />
-                <span className="min-w-0 truncate" title={`${s.name} · version ${s.version}`}>
-                  {s.name}
-                </span>
+                <span className="min-w-0 truncate">{s.name}</span>
                 {s.unavailable && <span className="text-xs">unavailable</span>}
+                <span className="sr-only"> · version {s.version}</span>
                 <button
                   type="button"
                   className="-me-1 inline-grid size-5 place-items-center rounded-full hover:bg-foreground/10"
