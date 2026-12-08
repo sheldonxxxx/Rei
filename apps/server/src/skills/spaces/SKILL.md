@@ -49,6 +49,7 @@ A Space is a persistent, interactive workspace that stays alive across chats. Ch
   - `await window.rei.mutate(op, path, value?, clearPath?)`
   - `await window.rei.action(name, context?)`
   - `window.rei.openLink(url)`
+  - `await window.rei.getFileUrl(ref)`
   - `window.rei.getTheme()` / `window.rei.onTheme((theme) => ...)`
 - After saving or editing a Canvas Space, run `space_preview(spaceId)` to inspect the rendered screenshot (desktop `960px` or mobile `390px`, `light` or `dark` theme) and verify zero `consoleErrors`, `pageErrors`, `hasHorizontalOverflow`, or `emptyBody`.
 - Curated CDN libraries (`cdn.jsdelivr.net`, `unpkg.com`, `esm.sh`, `cdnjs.cloudflare.com`) require explicit per-Space user opt-in ("Allow CDN libraries"). Provide sensible offline fallback styling/UI.
@@ -56,8 +57,9 @@ A Space is a persistent, interactive workspace that stays alive across chats. Ch
 ## Library Files & Images (`file:<fileId>[@<versionId>]`)
 
 - Find or publish Library files first (`search_library` / `publish_files`), then reference them by ID (`file:<fileId>` for latest active version, `file:<fileId>@<versionId>` for a pinned version — never copy local workspace paths):
+  - **Set image `mediaType` explicitly on `publish_files`**: Always pass the exact raster MIME type (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, `image/avif`) when publishing images. Files stored as `application/octet-stream` will not decode as inline images in `<img>` (`?thumbnail=1` refuses non-image types). To fix a mistyped file or update an image without breaking links, republish a new version in place passing `fileId` + `baseVersionId` — unpinned `file:<fileId>` Space references resolve to the new version automatically.
   - **A2UI**: `Image.url`, `Gallery.images[].url` / `link`, `Links.links[].url` / `image`, and `Markdown` (`![alt](file:<fileId>)` and `[label](file:<fileId>)`).
-  - **Canvas**: `<img src="file:<fileId>">` (auto-resolved to a `blob:` URL via `window.rei` in live view, and inlined in `space_preview` / HTML export), `<a href="file:<fileId>">` / `window.rei.openLink("file:<fileId>")` (opens Library preview), or `await window.rei.getFileUrl("file:<fileId>")` for custom JS (`<canvas>`, dynamic `<img>` src).
+  - **Canvas**: Prefer resolving images explicitly in JS via `await window.rei.getFileUrl("file:<fileId>")` (assign the returned `blob:` URL to `img.src` with proper loading/error handling — more reliable than relying only on static string rewriting, especially when driven by `dataModel`), `<a href="file:<fileId>">` / `window.rei.openLink("file:<fileId>")` for opening Library preview, and `<img src="file:<fileId>">` for simple static markup (auto-hydrated in live Canvas, `space_preview`, and HTML export).
 
 ## Editing & Linking
 
