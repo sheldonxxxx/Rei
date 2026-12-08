@@ -231,7 +231,7 @@ function SettingsWindowBody({
     </Tip>
   );
   const navLink =
-    "row flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
+    "row flex min-h-10 w-full items-center gap-2.5 rounded-2xl px-3 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
   const content =
     section === "general" ? (
       <GeneralSettings api={api} agents={agents} companion={companion} onLogout={onLogout} />

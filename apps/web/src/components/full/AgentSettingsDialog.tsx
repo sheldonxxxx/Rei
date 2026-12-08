@@ -561,7 +561,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
     </Tip>
   );
   const navBtn =
-    "row flex min-h-10 shrink-0 items-center gap-2.5 rounded-xl px-3 text-left text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
+    "row flex min-h-10 shrink-0 items-center gap-2.5 rounded-2xl px-3 text-left text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
   const footer = (
     <>
       {error && <DialogError>{error}</DialogError>}
@@ -810,7 +810,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                           No allowed Spaces selected — this agent cannot access any Spaces.
                         </p>
                       )}
-                      <ul className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto rounded-xl border p-2">
+                      <ul className="m-0 flex max-h-48 list-none flex-col gap-1 overflow-y-auto rounded-2xl border p-2">
                         {availableSpaces.map((sp) => {
                           const checked = allowedSpaceIds.includes(sp.id);
                           const itemId = `${spacesScopeId}-${sp.id}`;
@@ -818,7 +818,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                             <li key={sp.id}>
                               <label
                                 htmlFor={itemId}
-                                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-sm hover:bg-muted/50"
+                                className="flex cursor-pointer items-center gap-2 rounded-2xl px-2 py-1 text-sm hover:bg-muted/50"
                               >
                                 <Checkbox
                                   id={itemId}

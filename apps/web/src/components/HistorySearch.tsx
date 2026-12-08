@@ -14,6 +14,7 @@ import { formatWhen } from "../lib/time.ts";
 import { Avatar } from "./Avatar.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { Tip } from "./Tip.tsx";
 
 /** A snippet with the words you searched for marked. Plain text; the marks are elements, never HTML from the text. */
@@ -399,14 +400,7 @@ function IndexLine({ api, index, onIndex }: { api: Api; index: IndexStatus; onIn
       {index.state === "down" && index.lastError && (
         <p className="index-note m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{index.lastError}</p>
       )}
-      {error && !confirming && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && !confirming && <InlineAlert>{error}</InlineAlert>}
       <div>
         <Button
           type="button"

@@ -325,12 +325,12 @@ export function NativeDocument({
         {!!slideElements.length && navigationOpen && (
           <nav className="native-slide-rail" aria-label={/\.docx$/i.test(name) ? "Document pages" : "Slides"}>
             {slideElements.map((element, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: Slide/page elements are rendered in fixed positional DOM order.
               <Tip key={index} label={`Go to ${/\.docx$/i.test(name) ? "page" : "slide"} ${index + 1}`}>
                 <Button
                   variant="outline"
                   type="button"
-                  className="block h-auto min-h-0 w-full rounded-xl p-1.5 text-left"
-                  key={index}
+                  className="block h-auto min-h-0 w-full rounded-2xl p-1.5 text-left"
                   aria-label={`Go to ${/\.docx$/i.test(name) ? "page" : "slide"} ${index + 1}`}
                   aria-current={slide === index + 1 ? "page" : undefined}
                   onClick={() => {

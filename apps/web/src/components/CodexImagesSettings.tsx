@@ -98,11 +98,11 @@ export function CodexImagesSettings({ api }: { api: CodexImagesApi }) {
         </p>
       </div>
       {!status.enabled ? (
-        <p className="m-0 rounded-xl border p-4 text-sm text-muted-foreground">
+        <p className="m-0 rounded-2xl border p-4 text-sm text-muted-foreground">
           Codex Images needs the gateway, which this installation does not have connected.
         </p>
       ) : (
-        <div className="flex flex-col gap-3 rounded-xl border p-4">
+        <div className="flex flex-col gap-3 rounded-2xl border p-4">
           <div className="flex flex-wrap items-center gap-3">
             <p className="m-0 min-w-24 flex-1 text-sm font-medium">ChatGPT account for images</p>
             <Badge variant={status.signedIn ? "success" : "secondary"}>
@@ -150,7 +150,7 @@ export function CodexImagesSettings({ api }: { api: CodexImagesApi }) {
           <div className="flex items-center justify-center gap-2">
             <output
               aria-label="Device code"
-              className="rounded-lg bg-muted px-4 py-3 font-mono text-2xl tracking-widest"
+              className="rounded-2xl bg-muted px-4 py-3 font-mono text-2xl tracking-widest"
             >
               {status.userCode}
             </output>

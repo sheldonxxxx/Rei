@@ -11,9 +11,9 @@ import { SurfaceView } from "../surface/SurfaceView.tsx";
 import { FACTS, NOTE, NOTE_ERROR, QUIET, SECTION } from "./factStyles.ts";
 
 const ITEM =
-  "ctx-item mt-1.5 rounded-lg border bg-card text-sm [&>p]:m-2.5 [&>pre]:m-0 [&>pre]:max-h-80 [&>pre]:overflow-auto [&>pre]:p-2.5 [&>pre]:text-xs [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
+  "ctx-item mt-1.5 rounded-2xl border bg-card text-sm [&>p]:m-2.5 [&>pre]:m-0 [&>pre]:max-h-80 [&>pre]:overflow-auto [&>pre]:p-2.5 [&>pre]:text-xs [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
 const ROW =
-  "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-muted data-[active=true]:bg-muted";
+  "flex w-full items-baseline gap-2 rounded-2xl px-2.5 py-1.5 text-left text-sm hover:bg-muted data-[active=true]:bg-muted";
 
 const DECISION: Record<string, string> = {
   accepted: "Accepted",

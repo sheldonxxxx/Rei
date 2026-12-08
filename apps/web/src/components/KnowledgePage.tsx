@@ -23,6 +23,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { InfoTip } from "./InfoTip.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { KnowledgePageView } from "./KnowledgePageView.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -168,11 +169,7 @@ export function KnowledgePage({
             }
           />
         )}
-        {error && (
-          <p role="alert" className="form-error m-3 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert className="m-3">{error}</InlineAlert>}
         <div className="knowledge-scroll min-h-0 flex-1 overflow-auto">
           {view === "overview" && (
             <Overview api={api} rev={rev} tree={tree} wide={wide} onNew={() => setCreating({ parentId: null })} />
@@ -216,7 +213,7 @@ export function KnowledgePage({
 // ---- tree ------------------------------------------------------------------------------------------------------------
 
 const ROW =
-  "flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-lg px-2 text-sm text-sidebar-foreground no-underline hover:bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium";
+  "flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-2xl px-2 text-sm text-sidebar-foreground no-underline hover:bg-muted aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium";
 
 function TreePane({
   tree,
@@ -258,7 +255,7 @@ function TreePane({
         <div className="group/row flex items-center" style={{ paddingLeft: depth * 12 }}>
           {n.childCount > 0 ? (
             <RowButton
-              className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted"
+              className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted"
               aria-label={expanded.has(n.id) ? `Collapse ${n.title}` : `Expand ${n.title}`}
               aria-expanded={expanded.has(n.id)}
               onClick={() => toggle(n.id)}
@@ -404,7 +401,7 @@ function SearchBox({ api }: { api: Api }) {
                 key={`${h.pageId}:${h.section}`}
                 role="option"
                 aria-selected={false}
-                className="block w-full rounded-xl px-3 py-2 hover:bg-accent"
+                className="block w-full rounded-2xl px-3 py-2 hover:bg-accent"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => go(h.pageId)}
               >
@@ -446,7 +443,7 @@ function PageList({
         <li key={p.id}>
           <a
             href={knowledgeHref(p.id)}
-            className="-mx-2 flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-foreground no-underline hover:bg-muted"
+            className="-mx-2 flex min-w-0 items-center gap-2.5 rounded-2xl px-2 py-1.5 text-foreground no-underline hover:bg-muted"
           >
             <Icon name={p.inbox ? "upload" : "page"} className="shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
@@ -652,11 +649,7 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
   }
   return (
     <div className="knowledge-trash mx-auto flex max-w-3xl flex-col gap-4 p-5 max-md:p-3.5">
-      {error && (
-        <p role="alert" className="m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {pages === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : pages.length === 0 ? (

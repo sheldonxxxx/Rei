@@ -30,6 +30,7 @@ import {
 import { useNow } from "../lib/useNow.ts";
 import { FilterButton, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
@@ -244,17 +245,7 @@ function TriggerList({
 
   const triggersBody = (
     <>
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       {!triggers && !error && <span className="spinner" role="status" aria-label="Loading" />}
       {triggers && triggers.length === 0 && (
         <Empty className="page-empty border px-5 py-8">
@@ -452,7 +443,7 @@ function TriggerList({
                         id={headingId}
                         aria-expanded={doneExpanded}
                         onClick={onToggleDone}
-                        className="flex w-fit items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
+                        className="flex w-fit items-center gap-1.5 rounded-2xl py-0.5 text-xs font-medium text-muted-foreground hover:bg-transparent hover:text-foreground"
                       >
                         <Icon name={doneExpanded ? "chevron" : "forward"} size="sm" />
                         <span>{group.label}</span>

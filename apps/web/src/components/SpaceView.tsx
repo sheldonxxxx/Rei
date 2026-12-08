@@ -51,6 +51,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { InlineEditTitle } from "./InlineEditTitle.tsx";
 import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
@@ -585,9 +586,7 @@ export function SpaceView({
           title="Space"
         />
         <div className="p-6">
-          <p role="alert" className="form-error">
-            {error ?? "This Space could not be loaded."}
-          </p>
+          <InlineAlert>{error ?? "This Space could not be loaded."}</InlineAlert>
         </div>
       </div>
     );
@@ -715,11 +714,7 @@ export function SpaceView({
           }
         />
 
-        {error && (
-          <p role="alert" className="form-error mx-4 mt-3">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert className="mx-4 mt-3">{error}</InlineAlert>}
 
         {detail.space.hasUnreadChanges && (
           <div className="mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-muted/40 px-3.5 py-2 text-xs">
@@ -847,7 +842,7 @@ export function SpaceView({
               return (
                 <li
                   key={entry.agentId}
-                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm"
+                  className="flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-sm"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium">{entry.agentName}</div>
@@ -893,7 +888,7 @@ export function SpaceView({
             ) : (
               <ul className="m-0 flex list-none flex-col gap-2 p-0">
                 {detail.feeds.map((f) => (
-                  <li key={f.id} className="flex flex-col gap-1.5 rounded-xl border p-3 text-xs">
+                  <li key={f.id} className="flex flex-col gap-1.5 rounded-2xl border p-3 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <code className="font-mono font-medium">{f.targetPath}</code>
                       <div className="flex items-center gap-1.5">
@@ -1104,7 +1099,7 @@ export function SpaceView({
                 {r.changedPaths.length > 0 && (
                   <div className="flex flex-wrap gap-1">
                     {r.changedPaths.map((p) => (
-                      <code key={p} className="rounded bg-muted px-1.5 py-0.5 text-[11px]">
+                      <code key={p} className="rounded-2xl bg-muted px-1.5 py-0.5 text-[11px]">
                         {p}
                       </code>
                     ))}
@@ -1174,7 +1169,7 @@ export function SpaceView({
             <DialogTitle>Canvas source</DialogTitle>
             <DialogDescription>Read-only HTML/CSS/JS source rendered inside the Space sandbox.</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-[55dvh] overflow-auto rounded-xl border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-all">
+          <pre className="max-h-[55dvh] overflow-auto rounded-2xl border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap break-all">
             <code>{detail.canvasHtml ?? ""}</code>
           </pre>
           <DialogFooter>
@@ -1239,7 +1234,7 @@ export function SpaceView({
                 Pin in sidebar
               </label>
             </div>
-            <div className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-3">
+            <div className="flex flex-col gap-2 rounded-2xl border bg-muted/20 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">Pin schedule (optional)</span>
                 <Button

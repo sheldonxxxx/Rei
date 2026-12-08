@@ -52,6 +52,7 @@ import { ForkDialog } from "./full/ForkDialog.tsx";
 import { Inspector } from "./full/Inspector.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow } from "./MemoryCards.tsx";
@@ -877,7 +878,7 @@ export function ChatView({
                 <Tip label={`${agent.name} settings`}>
                   <button
                     type="button"
-                    className="chat-sub chat-sub-btn self-start truncate rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 max-md:hidden"
+                    className="chat-sub chat-sub-btn self-start truncate rounded-2xl text-start text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/40 max-md:hidden"
                     aria-label={`${agent.name} settings`}
                     onClick={() => setSettingsOpen(true)}
                   >
@@ -1159,13 +1160,9 @@ export function ChatView({
                       {failure && (
                         <li className="msg msg-continue flex flex-col items-center gap-2 text-center">
                           {!failureInTranscript && (
-                            <p
-                              className="m-0 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-left text-sm text-destructive"
-                              role="alert"
-                            >
-                              <Icon name="alert" className="mt-0.5 shrink-0" />
-                              <span>{describeErrorInfo(failure.error)}</span>
-                            </p>
+                            <InlineAlert icon className="text-left">
+                              {describeErrorInfo(failure.error)}
+                            </InlineAlert>
                           )}
                           <Button
                             type="button"
@@ -1183,9 +1180,7 @@ export function ChatView({
                 </SurfaceContext.Provider>
               </div>
               {actionError && (
-                <p role="alert" className="form-error banner">
-                  {actionError}
-                </p>
+                <InlineAlert className="mx-auto mt-2.5 w-[calc(100%-2rem)] max-w-(--col)">{actionError}</InlineAlert>
               )}
               {/* Anchored to the composer's top edge, so it clears the composer whatever height the composer is. */}
               <div className="relative">

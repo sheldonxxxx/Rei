@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { NativeSelect, NativeSelectOption } from "@/components/primitives/native-select.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { UiFrame } from "./shared.tsx";
 import type { BoardProps } from "./types.ts";
 
@@ -72,11 +73,7 @@ export function BoardView({ props }: { props: BoardProps }) {
           );
         })}
       </div>
-      {error ? (
-        <p className="form-error mt-2" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error ? <InlineAlert className="mt-2">{error}</InlineAlert> : null}
     </UiFrame>
   );
 }

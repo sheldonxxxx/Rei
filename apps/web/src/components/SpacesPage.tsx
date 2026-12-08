@@ -20,6 +20,7 @@ import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { SpaceView } from "./SpaceView.tsx";
@@ -265,11 +266,7 @@ export function SpacesPage({
         />
         <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-            {error && (
-              <p role="alert" className="form-error">
-                {error}
-              </p>
-            )}
+            {error && <InlineAlert>{error}</InlineAlert>}
             {loading ? (
               <p className="text-sm text-muted-foreground">Loading Trash…</p>
             ) : trashed.length === 0 ? (
@@ -298,7 +295,7 @@ export function SpacesPage({
                         Restore
                       </Button>
                       <Button type="button" size="sm" variant="destructive" onClick={() => setPurgeTarget(s)}>
-                        Delete forever
+                        Delete permanently
                       </Button>
                     </div>
                   </li>
@@ -309,9 +306,9 @@ export function SpacesPage({
         </main>
         {purgeTarget && (
           <ConfirmDialog
-            title={`Delete "${purgeTarget.title}" forever?`}
+            title={`Delete "${purgeTarget.title}" permanently?`}
             description="This permanently removes the Space and all of its revision history."
-            confirmLabel="Delete forever"
+            confirmLabel="Delete permanently"
             tone="destructive"
             busy={purging}
             onConfirm={() => void confirmPurge()}
@@ -449,11 +446,7 @@ export function SpacesPage({
 
       <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
-          {error && (
-            <p role="alert" className="form-error">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert>{error}</InlineAlert>}
           {loading ? (
             <p className="text-sm text-muted-foreground">Loading Spaces…</p>
           ) : orderedSpaces.length === 0 ? (
@@ -557,7 +550,7 @@ export function SpacesPage({
                     <RowButton
                       key={item.id}
                       onClick={() => selectStarter(item.id)}
-                      className={`flex flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-xs ${
+                      className={`flex flex-col items-start gap-0.5 rounded-2xl border px-2.5 py-2 text-xs ${
                         selected ? "border-primary bg-primary/5" : "border-border hover:bg-muted/50"
                       }`}
                     >

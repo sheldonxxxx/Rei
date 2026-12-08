@@ -72,7 +72,7 @@ export function DevicesSettings({
       </p>
       {devices === null && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
       {devices && (
-        <ul className="divide-y rounded-md border">
+        <ul className="divide-y rounded-2xl border">
           {devices.map((device) => (
             <li key={device.id} className="flex flex-wrap items-start justify-between gap-3 p-3">
               {editing?.id === device.id ? (

@@ -7,6 +7,7 @@ import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { qrSvg } from "../lib/qr.ts";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { ReiWordmark } from "./ReiWordmark.tsx";
 
 interface Props {
@@ -83,14 +84,7 @@ export function SetupFlow({ api, onDone, onAlreadySetUp }: Props) {
             />
           </label>
         </Field>
-        {error && (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
         <Button variant="default" type="submit" disabled={busy || !setupCode.trim() || !password}>
           {busy ? "Checking…" : "Continue"}
         </Button>

@@ -13,6 +13,7 @@ import { formatWhen } from "../lib/time.ts";
 import { BackButton } from "./BackButton.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { LineDiff } from "./MemoryCards.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
@@ -127,11 +128,7 @@ export function BackgroundActivity({
       />
       <div className="min-h-0 flex-1 overflow-y-auto p-5 md:p-8">
         <div className="mx-auto flex max-w-4xl flex-col gap-5">
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert>{error}</InlineAlert>}
           {id ? (
             detail && detail.job.id === id ? (
               <>
@@ -175,7 +172,7 @@ export function BackgroundActivity({
                 )}
                 {detail.job.status === "failed" && (
                   <Button className="w-fit" disabled={busy} onClick={() => void action(() => api.retryBackground(id))}>
-                    {isReview ? "Retry review" : "Retry"}
+                    {isReview ? "Retry review" : "Try again"}
                   </Button>
                 )}
                 {isReview && (
@@ -291,7 +288,7 @@ export function BackgroundActivity({
                   {list.jobs.map((job) => (
                     <li key={job.id} className="flex items-center gap-2 border-b">
                       <a
-                        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-4 no-underline hover:bg-muted"
+                        className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 rounded-2xl px-3 py-4 no-underline hover:bg-muted"
                         href={`/background/${encodeURIComponent(job.id)}`}
                       >
                         <span className="flex min-w-0 flex-col gap-1">
@@ -330,7 +327,7 @@ export function BackgroundActivity({
                           aria-label={`Retry ${kindLabel(job.kind)}`}
                           onClick={() => void action(() => api.retryBackground(job.id))}
                         >
-                          Retry
+                          Try again
                         </Button>
                       )}
                     </li>

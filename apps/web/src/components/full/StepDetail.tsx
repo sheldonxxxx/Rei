@@ -31,6 +31,7 @@ import {
   systemSections,
 } from "../../lib/trace.ts";
 import { Icon } from "../Icon.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { CodeBlock } from "../Markdown.tsx";
 import { RowButton } from "../RowButton.tsx";
 import { Tip } from "../Tip.tsx";
@@ -56,7 +57,7 @@ interface Props {
 
 /** A collapsible block of recorded text: a summary row that opens to the text. */
 const ITEM =
-  "ctx-item mt-1.5 rounded-lg border bg-card text-sm [&>.long-text]:m-2.5 [&>p]:m-2.5 [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
+  "ctx-item mt-1.5 rounded-2xl border bg-card text-sm [&>.long-text]:m-2.5 [&>p]:m-2.5 [&>summary]:flex [&>summary]:min-h-9 [&>summary]:cursor-pointer [&>summary]:items-baseline [&>summary]:gap-2 [&>summary]:px-2.5 [&>summary]:py-1.5 [&>summary]:font-medium [&[open]>summary]:border-b";
 /** The small label at the start of a summary row ("user", "tools"). */
 const ROLE = "ctx-role shrink-0 rounded-full bg-muted px-2 text-[0.6875rem] font-semibold tracking-wide uppercase";
 
@@ -87,11 +88,7 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
         <Icon name={activityIcon(step, outcomes)} />
         <span>{activityLabel(step)}</span>
       </p>
-      {error && (
-        <p className="form-error m-0" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       {detail?.llm?.error && (
         <p className={NOTE_ERROR} role="note">
           <Icon name="alert" />
@@ -417,7 +414,7 @@ function ToolDetail({
                   rel="noopener noreferrer"
                 >
                   <img
-                    className="block max-w-full rounded-lg border"
+                    className="block max-w-full rounded-2xl border"
                     src={`/api/steps/${encodeURIComponent(step.id)}/images/${o.index}`}
                     alt={`Image ${o.index + 1} from ${step.toolName ?? "the tool"}`}
                     loading="lazy"
@@ -516,7 +513,7 @@ function ScriptCalls({
                 {nested && onOpenStep && <Icon name="forward" size="sm" className="shrink-0 text-muted-foreground" />}
               </>
             );
-            const row = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-sm";
+            const row = "flex min-w-0 items-center gap-2 rounded-2xl px-2 py-1 text-left text-sm";
             return (
               <li key={c.id}>
                 {nested && onOpenStep ? (

@@ -13,4 +13,4 @@ export const QUIET = "m-0 text-sm text-muted-foreground";
 /** A note in a detail view, and the note for something that went wrong. */
 export const NOTE = "m-0 text-xs text-muted-foreground";
 export const NOTE_ERROR =
-  "m-0 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";
+  "m-0 flex items-start gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";

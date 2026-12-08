@@ -26,6 +26,7 @@ import { Avatar } from "./Avatar.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { ReiWordmark } from "./ReiWordmark.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { Tip } from "./Tip.tsx";
@@ -66,7 +67,7 @@ export const SIDEBAR_SHORTCUT = "Ctrl+\\";
 
 /** A row in a sidebar-style list (the current one is `aria-current="page"`). Phones get the taller touch target. */
 export const ROW_CLASS =
-  "flex h-9 w-full min-w-0 items-center gap-2.5 rounded-xl px-3 text-start text-sm text-sidebar-foreground no-underline outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground max-md:min-h-11 max-md:text-base";
+  "flex h-9 w-full min-w-0 items-center gap-2.5 rounded-2xl px-3 text-start text-sm text-sidebar-foreground no-underline outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground max-md:min-h-11 max-md:text-base";
 const SECTION_LABEL = "px-2.5 pb-1.5 pt-6 text-xs font-medium text-muted-foreground";
 
 export function Sidebar({
@@ -521,11 +522,7 @@ export function Sidebar({
             </DropdownMenu>
           </div>
         </div>
-        {actionError && (
-          <p role="alert" className="mx-2.5 my-2 rounded-lg bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
-            {actionError}
-          </p>
-        )}
+        {actionError && <InlineAlert className="mx-2.5 my-2 px-2.5 py-2 text-xs">{actionError}</InlineAlert>}
         {global.ready && sessions.length === 0 && !pagination?.loading && !pagination?.more ? (
           <p className="empty-hint px-2.5 py-6 text-sm text-muted-foreground">No chats yet. Start a chat to begin.</p>
         ) : (
@@ -700,7 +697,7 @@ function SidebarRail({
                 href={`/s/${encodeURIComponent(a.homeSessionId)}`}
                 aria-label={a.name}
                 aria-current={selectedId === a.homeSessionId ? "page" : undefined}
-                className="sidebar-rail-agent grid size-8 place-items-center rounded-lg outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
+                className="sidebar-rail-agent grid size-8 place-items-center rounded-full outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent"
               >
                 <Avatar value={a.avatar} size={24} />
               </a>
@@ -722,7 +719,7 @@ function RailLink({ href, label, icon, current }: { href: string; label: string;
         href={href}
         aria-label={label}
         aria-current={current ? "page" : undefined}
-        className="grid size-8 place-items-center rounded-lg text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"
+        className="grid size-8 place-items-center rounded-full text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"
       >
         <Icon name={icon} size="lg" />
       </a>

@@ -100,7 +100,7 @@ describe("SpacesPage", () => {
     expect(window.location.pathname).toBe("/spaces/spc_3");
   });
 
-  it("renders Trash and supports Restore and Delete forever", async () => {
+  it("renders Trash and supports Restore and Delete permanently", async () => {
     const old = summary("spc_old", "Old Plan", { trashedAt: 3000 });
     const spaceTrash = vi.fn().mockResolvedValue({ spaces: [old] });
     const restoreSpace = vi.fn().mockResolvedValue({ space: detail({ ...old, trashedAt: null }) });
@@ -124,9 +124,9 @@ describe("SpacesPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Restore" }));
     await waitFor(() => expect(restoreSpace).toHaveBeenCalledWith("spc_old"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete forever" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     const confirm = await screen.findByRole("alertdialog");
-    fireEvent.click(within(confirm).getByRole("button", { name: "Delete forever" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete permanently" }));
     await waitFor(() => expect(purgeSpace).toHaveBeenCalledWith("spc_old"));
   });
 

@@ -10,7 +10,7 @@ import {
   AlertDialogTitle,
 } from "@/components/primitives/alert-dialog.tsx";
 import { cn } from "@/lib/utils.ts";
-import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 
 /** A native checkbox or radio: kept native (forms and tests read `.checked`), drawn in the app's colour. */
 export const NATIVE_CHECK = "size-4 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed";
@@ -21,31 +21,15 @@ export const OPTION_CARD =
 
 /** A failure inside a dialog: announced when it appears, tinted so it can't be missed. */
 export function DialogError({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <p
-      role="alert"
-      className={cn(
-        "m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]",
-        className,
-      )}
-    >
-      {children}
-    </p>
-  );
+  return <InlineAlert className={cn("px-3", className)}>{children}</InlineAlert>;
 }
 
 /** A warning inside a dialog (YOLO, effects that can't be undone): the attention colour, never red. */
 export function DialogWarning({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p
-      className={cn(
-        "m-0 flex items-start gap-2 rounded-2xl bg-attention-soft px-3 py-2.5 text-sm font-medium text-attention-text",
-        className,
-      )}
-    >
-      <Icon name="alert" className="mt-0.5 shrink-0" />
-      <span>{children}</span>
-    </p>
+    <InlineAlert tone="attention" className={cn("px-3 font-medium", className)}>
+      {children}
+    </InlineAlert>
   );
 }
 

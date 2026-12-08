@@ -30,6 +30,7 @@ import { FilePreview } from "./FilePreview.tsx";
 import { FilterButton, type FilterChip, FilterChips } from "./FilterButton.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { SearchField } from "./SearchField.tsx";
 import { Tip } from "./Tip.tsx";
@@ -367,14 +368,7 @@ export function LibraryPage({
           </nav>
         )}
         <div className="library-content flex min-w-0 flex-col gap-4">
-          {error && (
-            <p
-              role="alert"
-              className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-            >
-              {error}
-            </p>
-          )}
+          {error && <InlineAlert>{error}</InlineAlert>}
           {busy && <p role="status">Saving changes…</p>}
           {!!selected.length && (
             <div

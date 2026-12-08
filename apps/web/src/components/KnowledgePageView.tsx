@@ -27,6 +27,7 @@ import { ago, formatWhen } from "../lib/time.ts";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import type { KnowledgeTree } from "./KnowledgePage.tsx";
 import { KnowledgeTags } from "./KnowledgeTags.tsx";
 import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
@@ -296,7 +297,7 @@ export function KnowledgePageView({
               <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                 <Tip label="Page history">
                   <RowButton
-                    className="rounded-md bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:bg-transparent hover:text-foreground hover:underline"
+                    className="rounded-2xl bg-transparent p-0 text-xs text-muted-foreground underline-offset-2 hover:bg-transparent hover:text-foreground hover:underline"
                     onClick={() => setDialog({ kind: "history" })}
                   >
                     Updated by {page.updatedBy.name} · {ago(page.updatedAt)}
@@ -305,11 +306,7 @@ export function KnowledgePageView({
                 {page.inbox && <Badge variant="secondary">Inbox</Badge>}
               </div>
             </header>
-            {error && (
-              <p role="alert" className="m-0 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
-                {error}
-              </p>
-            )}
+            {error && <InlineAlert>{error}</InlineAlert>}
             {detail.body.trim() ? (
               <Markdown text={detail.body} refs={refs} headingShift={1} sectionsOf={page.id} />
             ) : (
@@ -387,7 +384,7 @@ function Subpages({ pages, onAdd }: { pages: KnowledgeTreeNode[]; onAdd: () => v
             <li key={c.id}>
               <a
                 href={knowledgeHref(c.id)}
-                className="flex min-w-0 items-start gap-2 rounded-xl border px-3 py-2 text-foreground no-underline hover:bg-muted"
+                className="flex min-w-0 items-start gap-2 rounded-2xl border px-3 py-2 text-foreground no-underline hover:bg-muted"
               >
                 <Icon name="page" className="mt-0.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0">
@@ -585,7 +582,7 @@ function HistoryDialog({
           {history.map((r, i) => (
             <li key={r.revision}>
               <RowButton
-                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-lg px-2 py-1.5 hover:bg-muted"
+                className="-mx-2 flex w-[calc(100%+1rem)] flex-col rounded-2xl px-2 py-1.5 hover:bg-muted"
                 onClick={() => onOpenRevision(r)}
               >
                 <span className="flex items-center gap-1.5">
@@ -740,19 +737,19 @@ function Editor({
           </span>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Latest saved version</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {serializeKnowledgeSource(newer.page, newer.body)}
             </pre>
           </details>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Base version</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {serializeKnowledgeSource(page.page, page.body)}
             </pre>
           </details>
           <details>
             <summary className="cursor-pointer text-muted-foreground">Your draft</summary>
-            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-3 font-mono text-xs">
+            <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl bg-background p-3 font-mono text-xs">
               {draft.sourceMarkdown ??
                 serializeKnowledgeSource({ ...draft, metadata: { tags: draft.tags } }, draft.body)}
             </pre>

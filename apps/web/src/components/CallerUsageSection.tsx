@@ -365,7 +365,7 @@ function ByCallerTable({
                   <th scope="row">
                     <RowButton
                       onClick={() => onSelectCaller(r.caller)}
-                      className="rounded-sm font-medium text-foreground underline-offset-4 hover:bg-transparent hover:underline"
+                      className="rounded-2xl font-medium text-foreground underline-offset-4 hover:bg-transparent hover:underline"
                     >
                       {label}
                     </RowButton>

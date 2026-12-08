@@ -31,7 +31,7 @@ export function ApprovalPreview({ preview }: { preview: NonNullable<Approval["pr
             <Row key={c.name} label={c.name} value={`${c.url} (${c.auth}); skills: ${c.skills.join(", ") || "none"}`} />
           ))}
         </dl>
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl border p-3 text-xs">
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-2xl border p-3 text-xs">
           {preview.diff || JSON.stringify(preview.package, null, 2)}
         </pre>
       </div>
@@ -206,7 +206,7 @@ function SkillCard({ preview: p }: { preview: SkillPreview }) {
         />
         {p.files.length > 0 && <Row label="Other files" value={p.files.join(", ")} />}
       </dl>
-      <div className="preview-skill-box flex min-w-0 flex-col overflow-hidden rounded-xl border bg-muted">
+      <div className="preview-skill-box flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-muted">
         <div className="preview-skill-head flex items-center justify-between gap-2 border-b px-3 py-0.5 text-xs text-muted-foreground">
           <span>{diff ? "Changes" : "SKILL.md"}</span>
           {p.diff && (

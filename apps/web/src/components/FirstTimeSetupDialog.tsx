@@ -156,7 +156,7 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
                   type="button"
                   aria-current={step === index ? "step" : undefined}
                   onClick={() => setStep(index)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-xs transition-colors hover:bg-muted ${step === index ? "font-medium text-foreground" : "text-muted-foreground"}`}
+                  className={`flex w-full items-center gap-2 rounded-2xl px-2 py-2 text-xs transition-colors hover:bg-muted ${step === index ? "font-medium text-foreground" : "text-muted-foreground"}`}
                 >
                   <span
                     className={`flex size-6 shrink-0 items-center justify-center rounded-full ${step === index ? "bg-primary text-primary-foreground" : "bg-muted"}`}

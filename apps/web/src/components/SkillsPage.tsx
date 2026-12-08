@@ -15,6 +15,7 @@ import { importRequestFor } from "../lib/skills.ts";
 import { ago } from "../lib/time.ts";
 import { useNow } from "../lib/useNow.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SkillDetail } from "./SkillDetail.tsx";
 
@@ -198,25 +199,8 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
         named <code>plugin/skill</code>.
       </p>
       {creating && <NewSkill api={api} onCancel={() => setCreating(false)} />}
-      {importError && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {importError}
-        </p>
-      )}
-      {error && (
-        <div
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          <span>{error}</span>
-          <Button variant="ghost" size="sm" type="button" onClick={load}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {importError && <InlineAlert>{importError}</InlineAlert>}
+      {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
       {!skills && !error && <span className="spinner" role="status" aria-label="Loading" />}
       {skills && skills.length === 0 && (
         <Empty className="page-empty border px-5 py-8">

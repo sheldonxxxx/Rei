@@ -58,7 +58,7 @@ export function CitationChip({ label, more = 0, children }: { label: string; mor
         align="start"
         side="top"
         collisionPadding={8}
-        className="md-citation-card w-[min(20rem,calc(100vw-1rem))] gap-2.5 rounded-xl p-3"
+        className="md-citation-card w-[min(20rem,calc(100vw-1rem))] gap-2.5 rounded-2xl p-3"
         onPointerEnter={() => window.clearTimeout(leaveTimer.current)}
         onPointerLeave={leave}
         onOpenAutoFocus={(event) => {

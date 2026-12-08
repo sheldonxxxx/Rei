@@ -118,7 +118,7 @@ export function ActivityRow({
   }
   const open = (
     <RowButton
-      className={cn(row, "activity-open w-full rounded-lg px-2 py-1 hover:bg-muted hover:text-foreground")}
+      className={cn(row, "activity-open w-full rounded-2xl px-2 py-1 hover:bg-muted hover:text-foreground")}
       data-status={step.status}
       disabled={disabled}
       onClick={onOpen}

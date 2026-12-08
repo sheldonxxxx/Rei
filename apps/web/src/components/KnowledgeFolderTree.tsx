@@ -199,7 +199,7 @@ export function KnowledgeFolderTree({
         <li key={node.id} className="min-w-0">
           <div
             className={cn(
-              "group/row flex min-h-8 items-center gap-1 rounded-lg pl-1 pr-2 transition-colors",
+              "group/row flex min-h-8 items-center gap-1 rounded-2xl pl-1 pr-2 transition-colors",
               isDirectlySelected
                 ? "bg-accent/70 ring-1 ring-inset ring-primary/25"
                 : isInherited
@@ -210,7 +210,7 @@ export function KnowledgeFolderTree({
             {hasChildren ? (
               <button
                 type="button"
-                className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="grid size-6 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={isExpanded ? `Collapse ${node.title}` : `Expand ${node.title}`}
                 aria-expanded={isExpanded}
                 onClick={() => toggleExpand(node.id)}

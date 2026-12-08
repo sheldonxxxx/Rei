@@ -33,6 +33,7 @@ import { ApiError, describeError } from "../../api/client.ts";
 import { newId } from "../../lib/id.ts";
 import type { IconName } from "../Icon.tsx";
 import { Icon } from "../Icon.tsx";
+import { InlineAlert } from "../InlineAlert.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Tip } from "../Tip.tsx";
 import { BoardView } from "./BoardView.tsx";
@@ -686,11 +687,7 @@ function ButtonNode({
           <Icon name="check" size="sm" /> Sent
         </span>
       )}
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
     </div>
   );
 }
@@ -765,11 +762,7 @@ function InputNode({ c, scope, index }: { c: A2uiComponent; scope?: string | und
             <span>{label}</span>
           </label>
           <FieldErrors id={errorId} errors={errors} />
-          {mutateError ? (
-            <p className="form-error" role="alert">
-              {mutateError}
-            </p>
-          ) : null}
+          {mutateError ? <InlineAlert>{mutateError}</InlineAlert> : null}
         </div>
       );
     case "ChoicePicker": {
@@ -1120,11 +1113,7 @@ function StepsForm({
             {last ? submitLabel : "Next"}
           </Button>
         </div>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
       </form>
     </UiFrame>
   );

@@ -9,6 +9,7 @@ import { useArrival } from "../lib/motion.tsx";
 import { formatWhen } from "../lib/time.ts";
 import { ACTIONS, DONE, FACTS, HEAD, NEEDS_YOU, SUMMARY } from "./approvalStyles.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 
 const sessionHref = (id: string) => `/s/${encodeURIComponent(id)}`;
 
@@ -106,11 +107,7 @@ function Pending({
             </div>
           </dl>
         )}
-        {error && (
-          <p role="alert" className="form-error m-0">
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
         <div className={ACTIONS}>
           {elsewhere ? (
             <Button asChild>

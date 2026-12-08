@@ -149,7 +149,7 @@ export function ApprovalGroupCard({
                   </div>
                   <details className="min-w-0 text-sm text-muted-foreground">
                     <summary className="w-fit cursor-pointer">Arguments</summary>
-                    <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-xl border bg-muted p-2 font-mono text-xs">
+                    <pre className="m-0 mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-2xl border bg-muted p-2 font-mono text-xs">
                       {approval.argsPreview}
                     </pre>
                   </details>

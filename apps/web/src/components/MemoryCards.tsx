@@ -108,7 +108,7 @@ function MemoryChip({
 
   return (
     <li
-      className="memory-chip group/chip flex max-w-full items-start gap-2 rounded-xl border bg-muted/50 py-1.5 pr-1.5 pl-2.5 text-sm text-foreground/80 data-[undone=true]:border-dashed data-[undone=true]:bg-transparent data-[undone=true]:text-muted-foreground"
+      className="memory-chip group/chip flex max-w-full items-start gap-2 rounded-2xl border bg-muted/50 py-1.5 pr-1.5 pl-2.5 text-sm text-foreground/80 data-[undone=true]:border-dashed data-[undone=true]:bg-transparent data-[undone=true]:text-muted-foreground"
       data-op={shown.op}
       data-undone={undone ? "true" : undefined}
       data-enter={arrival}

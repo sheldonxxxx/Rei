@@ -33,6 +33,7 @@ import {
   scheduleFromDraft,
 } from "../lib/triggers.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { ScheduleEditor } from "./ScheduleEditor.tsx";
 import { Tip } from "./Tip.tsx";
 
@@ -673,13 +674,10 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
           )}
           {kind !== "notify" &&
             (form.profile === "yolo" ? (
-              <p className="cfg-hint approval-warn yolo-warn m-0 flex items-center gap-2 rounded-2xl bg-attention-soft px-3 py-2.5 text-xs text-attention-text">
-                <Icon name="alert" />
-                <span>
-                  {PROFILE_HELP.yolo} Content its runs read on the web could talk the agent into things you wouldn't
-                  choose.
-                </span>
-              </p>
+              <InlineAlert tone="attention" className="cfg-hint approval-warn yolo-warn text-xs">
+                {PROFILE_HELP.yolo} Content its runs read on the web could talk the agent into things you wouldn't
+                choose.
+              </InlineAlert>
             ) : (
               <p className="cfg-hint m-0 text-xs text-muted-foreground">{PROFILE_HELP[form.profile]}</p>
             ))}
@@ -696,7 +694,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
             <p className="cfg-hint m-0 text-xs text-muted-foreground">None</p>
           ) : (
             <ul
-              className="cfg-allow m-0 flex list-none flex-col gap-2 p-0 [&>li]:flex [&>li]:items-center [&>li]:gap-2 [&>li]:rounded-xl [&>li]:border [&>li]:p-3"
+              className="cfg-allow m-0 flex list-none flex-col gap-2 p-0 [&>li]:flex [&>li]:items-center [&>li]:gap-2 [&>li]:rounded-2xl [&>li]:border [&>li]:p-3"
               aria-label="Allowed without asking"
             >
               {form.allow.map((a, i) => (
@@ -729,14 +727,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
         </fieldset>
       )}
 
-      {error && (
-        <p
-          role="alert"
-          className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-        >
-          {error}
-        </p>
-      )}
+      {error && <InlineAlert>{error}</InlineAlert>}
       <div className="cfg-save flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {"error" in built && dirty && (!creating || form.name.trim() !== "") && (
           <span className="cfg-problem flex-[1_1_12rem] text-xs text-destructive">{built.error}</span>

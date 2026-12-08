@@ -211,7 +211,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
               <TabsTrigger value="limits">Limits</TabsTrigger>
             </TabsList>
             <TabsContent value="defaults">
-              <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-defaults-heading">
+              <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-defaults-heading">
                 <h2 id="model-defaults-heading" className="m-0 text-sm font-medium">
                   Default models
                 </h2>
@@ -268,7 +268,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
             </TabsContent>
             <TabsContent value="limits">
               {limitModel && (
-                <section className="grid gap-4 rounded-xl border p-4" aria-labelledby="model-limits-heading">
+                <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-limits-heading">
                   <h2 id="model-limits-heading" className="m-0 text-sm font-medium">
                     Model limits
                   </h2>

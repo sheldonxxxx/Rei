@@ -210,7 +210,7 @@ export function ProvidersPage({
             ? "Connect a provider, then choose your default models below."
             : "Connect a provider, then choose models in Settings → Models.")}
       </p>
-      <section className="divide-y rounded-xl border" aria-label="Saved providers">
+      <section className="divide-y rounded-2xl border" aria-label="Saved providers">
         {rows.length === 0 && <p className="m-0 p-4 text-sm text-muted-foreground">No providers connected yet.</p>}
         {rows.map((row) => (
           <div key={row.id} className="flex flex-wrap items-center gap-3 p-4">
@@ -239,11 +239,11 @@ export function ProvidersPage({
         ))}
       </section>
       {notice && (
-        <p role="status" className="m-0 mt-4 rounded-lg bg-muted/50 p-3 text-sm">
+        <p role="status" className="m-0 mt-4 rounded-2xl bg-muted/50 p-3 text-sm">
           {notice}
         </p>
       )}
-      <form className="mt-6 grid gap-4 rounded-xl border p-4" onSubmit={(e) => void save(e)}>
+      <form className="mt-6 grid gap-4 rounded-2xl border p-4" onSubmit={(e) => void save(e)}>
         <h2 className="m-0 text-sm font-medium">{editingId ? "Edit provider" : "Add provider"}</h2>
         <fieldset className="grid min-w-0 gap-4 border-0 p-0">
           <legend className="mb-3 flex items-center gap-2 text-sm font-medium">
@@ -306,7 +306,7 @@ export function ProvidersPage({
             </Field>
           )}
           {kind === "openai" && auth === "oauth" && (
-            <div className="grid gap-3 rounded-lg bg-muted/50 p-3">
+            <div className="grid gap-3 rounded-2xl bg-muted/50 p-3">
               {!oauth.pending ? (
                 <Button
                   type="button"

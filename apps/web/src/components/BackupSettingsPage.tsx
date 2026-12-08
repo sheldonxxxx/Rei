@@ -373,7 +373,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
               opened. Keep it in your password manager.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex min-w-0 items-center gap-2 rounded-xl bg-muted px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2 rounded-2xl bg-muted px-3 py-2">
             <code className="min-w-0 flex-1 text-sm break-all select-all" data-testid="backup-password">
               {password}
             </code>

@@ -10,6 +10,7 @@ import { parseMarkdown } from "../lib/markdown.ts";
 import { knowledgeHref } from "../lib/route.ts";
 import type { KnowledgeQuickViewTarget } from "../lib/sidePanels.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
 import { FULL_SHEET, PANEL_HEAD, PANEL_TITLE, SHEET_SCRIM, SIDE_PANEL } from "./panelStyles.ts";
 import { Tip } from "./Tip.tsx";
@@ -176,9 +177,7 @@ export function KnowledgeQuickView({ id, api, target, rev, closing = false, onOp
                 This page doesn&apos;t exist any more. It may have been moved to Trash.
               </p>
             ) : error ? (
-              <p role="alert" className="form-error">
-                {error}
-              </p>
+              <InlineAlert>{error}</InlineAlert>
             ) : !shownDetail ? (
               <p className="m-0 text-sm text-muted-foreground" role="status">
                 Loading…

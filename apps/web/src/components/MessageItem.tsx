@@ -282,7 +282,7 @@ const knowledgeHref = (id: string) => `/knowledge/${encodeURIComponent(id)}`;
 
 /** An inline error under a message, and a quiet note ("Stopped"). */
 const NOTE_ERROR =
-  "note note-error mt-2 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";
+  "note note-error mt-2 flex items-start gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [&>svg]:mt-0.5 [&>svg]:shrink-0";
 const NOTE = "note mt-2.5 inline-flex items-center gap-1.5 text-xs text-muted-foreground";
 /** Edit, Copy, Fork, Inspect under a message: faint until you point at the message (touch keeps them visible). The hover rule is in styles/app.css. */
 const ACTIONS = "msg-actions mt-1.5 -ml-1.5 flex gap-0.5 transition-opacity";
@@ -414,7 +414,7 @@ export function MessageItem({
     if (!full) return null;
     return (
       <li className="msg msg-trigger text-sm text-muted-foreground" data-msg-id={message.id} data-enter={fade}>
-        <div className="flex items-center gap-3 rounded-xl bg-muted px-3 py-2">
+        <div className="flex items-center gap-3 rounded-2xl bg-muted px-3 py-2">
           <span className="min-w-0 flex-1 truncate">Background result · {message.trigger.triggerName}</span>
           {message.trigger.sessionId && (
             <a className="shrink-0 underline" href={sessionHref(message.trigger.sessionId)}>
@@ -503,7 +503,7 @@ function TriggerLine({
   if (t.kind === "notify") {
     return (
       <li className="msg msg-trigger group/trig text-center" data-kind={t.kind} data-enter={fade}>
-        <p className="trigger-line m-0 inline-flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 rounded-xl bg-muted px-3 py-1 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
+        <p className="trigger-line m-0 inline-flex max-w-full flex-wrap items-baseline justify-center gap-x-2 gap-y-0.5 rounded-2xl bg-muted px-3 py-1 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
           {icon}
           {name}
           <span className="trigger-text min-w-0">{t.text}</span>
@@ -513,7 +513,7 @@ function TriggerLine({
   }
   return (
     <li className="msg msg-trigger group/trig text-left" data-kind={t.kind} data-enter={fade}>
-      <div className="trigger-box flex max-w-full flex-col gap-0.5 rounded-xl bg-muted px-3 py-2 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
+      <div className="trigger-box flex max-w-full flex-col gap-0.5 rounded-2xl bg-muted px-3 py-2 text-sm text-foreground/80 [overflow-wrap:anywhere] group-data-[kind=failed]/trig:bg-destructive/10 group-data-[kind=failed]/trig:text-destructive group-data-[kind=paused]/trig:bg-attention-soft group-data-[kind=paused]/trig:text-attention-text">
         <p className="trigger-head m-0 flex min-w-0 items-center gap-2">
           {icon}
           {name}

@@ -8,6 +8,7 @@ import { ApiError, describeError } from "../api/client.ts";
 import { PasskeyCancelled, passkeysSupported, signInWithPasskey } from "../lib/passkeys.ts";
 import { clearSessionFlag, FIRST_TIME_SETUP_SESSION_KEY } from "../lib/storage.ts";
 import { Icon } from "./Icon.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { AuthCard } from "./SetupFlow.tsx";
 
 export function LoginForm({
@@ -95,14 +96,7 @@ export function LoginForm({
             </Field>
           </>
         )}
-        {error && (
-          <p
-            role="alert"
-            className="form-error m-0 flex items-center justify-between gap-2 rounded-2xl bg-destructive/10 px-3 py-2.5 text-sm text-destructive [overflow-wrap:anywhere]"
-          >
-            {error}
-          </p>
-        )}
+        {error && <InlineAlert>{error}</InlineAlert>}
         <Button variant="default" type="submit" disabled={busy || !password || (totpEnabled && code.length !== 6)}>
           {busy ? "Signing in…" : "Sign in"}
         </Button>

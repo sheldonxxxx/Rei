@@ -3,7 +3,7 @@ export function SaveStatus({ dirty, saved, message = "Saved." }: { dirty: boolea
   if (dirty)
     return (
       <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
-        <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-attention" />
         Unsaved changes
       </p>
     );
