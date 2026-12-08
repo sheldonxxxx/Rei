@@ -35,7 +35,7 @@ export function agentAllowsTool(caps: AgentCapabilities, toolName: string): bool
   if (WEB_TOOLS.has(toolName)) return caps.web;
   if (BROWSER_TOOLS.has(toolName)) return caps.browser;
   if (LIBRARY_READ_TOOLS.has(toolName)) return caps.library !== "off";
-  if (toolName === "publish_files") return caps.library === "read_write";
+  if (toolName === "publish_files" || toolName === "delete_library_file") return caps.library === "read_write";
   if (toolName === "image_generate") return caps.images;
   if (KNOWLEDGE_READ_TOOLS.has(toolName)) return caps.knowledge !== "off";
   if (toolName === "knowledge_write") return caps.knowledge === "read_write";

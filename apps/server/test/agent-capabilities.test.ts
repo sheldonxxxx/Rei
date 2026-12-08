@@ -240,6 +240,7 @@ describe("per-agent capability enforcement", () => {
       "search_library",
       "read_library_file",
       "publish_files",
+      "delete_library_file",
       "image_generate",
       "knowledge_browse",
       "knowledge_read",
@@ -326,6 +327,7 @@ describe("per-agent capability enforcement", () => {
     expect(tools.has("search_library")).toBe(true);
     expect(tools.has("read_library_file")).toBe(true);
     expect(tools.has("publish_files")).toBe(false);
+    expect(tools.has("delete_library_file")).toBe(false);
     expect(tools.has("memory_add")).toBe(false);
     expect(tools.has("search_history")).toBe(true);
 
