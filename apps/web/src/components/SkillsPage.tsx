@@ -174,7 +174,7 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild variant="outline" size="sm">
             <label className="file-btn cursor-pointer" aria-disabled={importing}>
-              <Icon name="upload" size={16} />
+              <Icon name="upload" />
               {importing ? "Importing…" : "Import a skill"}
               <input
                 ref={picker}
@@ -261,7 +261,7 @@ function SkillList({ api, agents, rev }: { api: SkillsApi; agents: Agent[]; rev:
                     className="cfg-item-action absolute top-1/2 right-3 inline-grid -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   >
-                    <Icon name="forward" size={16} />
+                    <Icon name="forward" />
                   </span>
                 </a>
               </Item>

@@ -114,7 +114,7 @@ function StateLabel({ surface }: { surface: Surface }) {
   return (
     <Tip label={label.tip}>
       <span className="srf-state" data-state={surface.state}>
-        <Icon name={label.icon} size={13} />
+        <Icon name={label.icon} size="sm" />
         {label.text}
       </span>
     </Tip>
@@ -148,7 +148,7 @@ export function SurfaceView({ surface, hideHeader = false }: { surface: Surface;
                 aria-label={`Inspect surface: ${surface.title}`}
                 onClick={() => ctx.inspect?.(surface.surfaceId)}
               >
-                <Icon name="eye" size={15} />
+                <Icon name="eye" />
               </Button>
             </Tip>
           )}
@@ -398,7 +398,7 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
     }
     case "Icon": {
       const name = ICONS[text(c.name) ?? ""];
-      return name ? <Icon name={name} size={18} /> : null;
+      return name ? <Icon name={name} size="lg" /> : null;
     }
     case "Row":
     case "Column":
@@ -683,7 +683,7 @@ function ButtonNode({
       {blocked.length > 0 && e.interactive ? <Tip label={blocked[0]!}>{button}</Tip> : button}
       {sent && (
         <span className="ui-sent" role="status">
-          <Icon name="check" size={14} /> Sent
+          <Icon name="check" size="sm" /> Sent
         </span>
       )}
       {error && (
@@ -941,7 +941,7 @@ function ProgressNode({
   if (c.variant === "status")
     return (
       <p className="srf-progress-status" data-status={status}>
-        {status === "running" ? <Spinner /> : statusIcon ? <Icon name={statusIcon} size={14} /> : null}
+        {status === "running" ? <Spinner /> : statusIcon ? <Icon name={statusIcon} size="sm" /> : null}
         <span>{label}</span>
         {status && <span className="ui-sub">{status}</span>}
       </p>
@@ -979,7 +979,7 @@ function Checklist({ title, items }: { title?: string | undefined; items: Json[]
             // biome-ignore lint/suspicious/noArrayIndexKey: checklist items have no ids; position is their identity.
             <li key={i} data-status={status}>
               <span className="srf-check-icon" aria-hidden="true">
-                {status === "running" ? <Spinner /> : <Icon name={STEP_ICON[status] ?? "clock"} size={14} />}
+                {status === "running" ? <Spinner /> : <Icon name={STEP_ICON[status] ?? "clock"} size="sm" />}
               </span>
               <span className="srf-check-main">
                 <span>{String(it.title ?? "")}</span>
@@ -1059,7 +1059,7 @@ function StepsForm({
     return (
       <UiFrame kind="form" title={title}>
         <p className="ui-submitted" role="status">
-          <Icon name="check" size={14} /> Sent
+          <Icon name="check" size="sm" /> Sent
         </p>
         {!sentNow ? null : (
           <dl className="ui-fields ui-sent-values">
@@ -1090,7 +1090,7 @@ function StepsForm({
               aria-current={i === at ? "step" : undefined}
             >
               <span className="srf-stepper-n" aria-hidden="true">
-                {i < at ? <Icon name="check" size={12} /> : i + 1}
+                {i < at ? <Icon name="check" size="xs" /> : i + 1}
               </span>
               <span className="srf-stepper-t">{resolveText(s.title, ctx)}</span>
             </li>
@@ -1111,7 +1111,7 @@ function StepsForm({
           {at > 0 && (
             <Tip label="Back">
               <Button type="button" variant="ghost" size="icon-sm" aria-label="Back" onClick={() => setAt(at - 1)}>
-                <Icon name="back" size={16} />
+                <Icon name="back" />
               </Button>
             </Tip>
           )}

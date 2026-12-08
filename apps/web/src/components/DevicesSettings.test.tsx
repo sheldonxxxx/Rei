@@ -1,6 +1,6 @@
 import type { Device } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { DevicesSettings } from "./DevicesSettings.tsx";
 
 const device = (over: Partial<Device>): Device => ({

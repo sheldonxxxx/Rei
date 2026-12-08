@@ -502,7 +502,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                   className="text-muted-foreground"
                   aria-label="About thinking effort"
                 >
-                  <Icon name="info" size={14} />
+                  <Icon name="info" />
                 </Button>
               </Tip>
             </div>
@@ -980,7 +980,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                     aria-current={section === s.id ? "page" : undefined}
                     onClick={() => setSection(s.id)}
                   >
-                    <Icon name={s.icon} size={18} />
+                    <Icon name={s.icon} size="lg" />
                     <span className="row-title truncate">{s.label}</span>
                   </button>
                 </li>
@@ -1031,7 +1031,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               aria-current={section === s.id ? "page" : undefined}
               onClick={() => setSection(s.id)}
             >
-              <Icon name={s.icon} size={16} />
+              <Icon name={s.icon} />
               <span className="row-title whitespace-nowrap">{s.label}</span>
             </button>
           ))}

@@ -1,5 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import type { DraftFile } from "../lib/composerDraft.ts";
 import { DraftAttachments } from "./DraftAttachments.tsx";
 

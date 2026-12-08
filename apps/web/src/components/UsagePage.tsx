@@ -531,8 +531,8 @@ function SearchProviderRow({ provider }: { provider: SearchUsageProvider }) {
           aria-hidden="true"
           className="flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-background/50 text-muted-foreground group-open:bg-accent group-open:text-foreground"
         >
-          <Icon name="plus" size={12} className="group-open:hidden" />
-          <Icon name="minus" size={12} className="hidden group-open:block" />
+          <Icon name="plus" size="xs" className="group-open:hidden" />
+          <Icon name="minus" size="xs" className="hidden group-open:block" />
         </span>
       </summary>
       <div className="flex flex-col gap-3 border-t px-4 py-3 text-xs">

@@ -1,6 +1,6 @@
 import type { ModelSettingsResponse } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { ModelSettingsPage } from "./ModelSettingsPage.tsx";
 
 const initial: ModelSettingsResponse = {

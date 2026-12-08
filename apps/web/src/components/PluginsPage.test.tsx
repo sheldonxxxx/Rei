@@ -1,6 +1,6 @@
 import type { PluginDetail, PluginPackage } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { currentRoute } from "../lib/route.ts";
 import { PluginsPage } from "./PluginsPage.tsx";

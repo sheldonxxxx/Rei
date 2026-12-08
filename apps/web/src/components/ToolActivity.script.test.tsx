@@ -1,6 +1,6 @@
 import type { LiveTool, Message } from "@rei/protocol";
-import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@/test/render.tsx";
 import { approval, message, run, runTrace, step, toolStep } from "../test/fixtures.ts";
 import { type ScriptCards, ToolActivity } from "./ToolActivity.tsx";
 

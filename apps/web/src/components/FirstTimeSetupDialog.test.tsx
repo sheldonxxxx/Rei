@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { FirstTimeSetupDialog } from "./FirstTimeSetupDialog.tsx";
 
 beforeEach(() => {

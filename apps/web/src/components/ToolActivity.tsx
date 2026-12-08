@@ -134,7 +134,7 @@ export function ToolActivity({
             ? ` ${joiner} ${duration(Math.max(0, durationMs - approvalWaitMs))}`
             : ""}
         </span>
-        <Icon name="chevron" size={14} />
+        <Icon name="chevron" />
       </Button>
       {!live && approvalWaitMs > 0 && (
         <span className="ml-1 text-xs tabular-nums text-muted-foreground">

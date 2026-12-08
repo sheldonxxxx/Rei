@@ -296,7 +296,7 @@ function Header({
           aria-pressed={expanded}
           onClick={onToggleExpanded}
         >
-          <Icon name={expanded ? "collapse" : "expand"} size={18} />
+          <Icon name={expanded ? "collapse" : "expand"} />
         </Button>
       </Tip>
       <Tip label="Minimize">
@@ -309,7 +309,7 @@ function Header({
           aria-label="Minimize assistant"
           onClick={onMinimize}
         >
-          <Icon name="minus" size={18} />
+          <Icon name="minus" />
         </Button>
       </Tip>
     </header>
@@ -573,13 +573,13 @@ function MiniComposer({
             disabled={stopping}
             aria-label="Stop"
           >
-            <Icon name="stop" size={16} />
+            <Icon name="stop" />
           </Button>
         </Tip>
       )}
       <Tip label="Send">
         <Button type="submit" size="icon-sm" disabled={empty} aria-label="Send message">
-          <Icon name="send" size={16} />
+          <Icon name="send" />
         </Button>
       </Tip>
     </form>

@@ -1,6 +1,6 @@
 import type { SessionSkillOption } from "@rei/protocol";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import type { ComposerDraft } from "../lib/composerDraft.ts";
 import { Composer } from "./Composer.tsx";

@@ -1,5 +1,5 @@
-import { act, render, renderHook, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { act, render, renderHook, screen } from "@/test/render.tsx";
 import { UnsavedChangesProvider, useAnyUnsaved, useDirtyBaseline, useReportUnsaved } from "./unsaved.tsx";
 
 describe("useDirtyBaseline", () => {

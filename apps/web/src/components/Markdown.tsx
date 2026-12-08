@@ -191,7 +191,7 @@ function renderer(
           aria-label={`Download ${label}`}
           title="Download"
         >
-          <Icon name="download" size={16} />
+          <Icon name="download" />
         </a>
         {caption && <figcaption>{caption}</figcaption>}
       </figure>
@@ -236,7 +236,7 @@ function renderer(
         const body = b.blocks.map((x, i) => block(x, i, chips));
         const head = (
           <>
-            <Icon name={meta.icon} size={16} />
+            <Icon name={meta.icon} />
             <span>{title}</span>
           </>
         );
@@ -375,7 +375,7 @@ function renderer(
           className={`md-chip md-chip-date${overdue ? " overdue" : ""}`}
           title={overdue ? "Past due" : undefined}
         >
-          <Icon name="clock" size={12} />
+          <Icon name="clock" size="xs" />
           {part.date}
         </span>
       );
@@ -424,7 +424,7 @@ function renderer(
           if (title === null)
             return (
               <span key={i} className="md-ref md-ref-gone" title="This page was moved to Trash or deleted">
-                <Icon name="file" size={14} />
+                <Icon name="file" size="sm" />
                 {inlines(node.children, false)}
               </span>
             );
@@ -446,7 +446,7 @@ function renderer(
                   : undefined
               }
             >
-              <Icon name="file" size={14} />
+              <Icon name="file" size="sm" />
               {label}
             </a>
           );
@@ -469,7 +469,7 @@ function renderer(
                   : undefined
               }
             >
-              <Icon name="spaces" size={14} />
+              <Icon name="spaces" size="sm" />
               {label}
             </a>
           );
@@ -514,7 +514,7 @@ function renderer(
     if (f && !f.available)
       return (
         <span key={key} className="md-ref md-ref-gone" title="This file was deleted from the Library">
-          <Icon name="file" size={14} />
+          <Icon name="file" size="sm" />
           {shown} <span className="md-ref-note">File removed</span>
         </span>
       );
@@ -522,14 +522,14 @@ function renderer(
     if (refs.openFile)
       return (
         <button key={key} type="button" className="md-ref" onClick={() => refs.openFile!(fileId, versionId)}>
-          <Icon name="file" size={14} />
+          <Icon name="file" size="sm" />
           {shown}
           {version}
         </button>
       );
     return (
       <a key={key} className="md-ref" href={`/library/${encodeURIComponent(fileId)}`}>
-        <Icon name="file" size={14} />
+        <Icon name="file" size="sm" />
         {shown}
         {version}
       </a>
@@ -911,7 +911,7 @@ function MermaidBlock({ text }: { text: string }) {
               aria-pressed={source}
               onClick={() => setSource((v) => !v)}
             >
-              <Icon name="code" size={16} />
+              <Icon name="code" />
             </Button>
           </Tip>
           <CopyButton text={text} label="Copy code" />

@@ -87,7 +87,7 @@ export function PageEmbedView({ props }: { props: PageEmbedProps }) {
               navigate(href);
             }}
           >
-            <Icon name="knowledge" size={14} />
+            <Icon name="knowledge" size="sm" />
             <span>{page ? page.page.title : props.pageId}</span>
             {props.section ? <span className="text-muted-foreground">· {props.section}</span> : null}
           </a>

@@ -43,7 +43,7 @@ export function DialogWarning({ children, className }: { children: ReactNode; cl
         className,
       )}
     >
-      <Icon name="alert" size={16} className="mt-0.5 shrink-0" />
+      <Icon name="alert" className="mt-0.5 shrink-0" />
       <span>{children}</span>
     </p>
   );

@@ -588,7 +588,7 @@ export function SpaceView({
       <div className="flex flex-1 flex-col gap-3 p-6">
         <div className="flex items-center gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={() => navigate(spaceHref())}>
-            <Icon name="back" size={16} /> Spaces
+            <Icon name="back" /> Spaces
           </Button>
         </div>
         <p role="alert" className="form-error">
@@ -610,7 +610,7 @@ export function SpaceView({
               aria-label="Back to Spaces"
               onClick={() => navigate(spaceHref())}
             >
-              <Icon name="back" size={16} />
+              <Icon name="back" />
             </Button>
           </Tip>
 
@@ -663,19 +663,19 @@ export function SpaceView({
                 aria-label={detail.space.pinned ? "Unpin Space" : "Pin Space"}
                 onClick={() => void togglePinned()}
               >
-                <Icon name="pin" size={15} />
+                <Icon name="pin" />
               </Button>
             </Tip>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon-sm" className="h-8 w-8" aria-label="Space options">
-                  <Icon name="more" size={16} />
+                  <Icon name="more" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
                 <DropdownMenuItem onSelect={() => setAccessOpen(true)}>
-                  <Icon name="shield" size={15} /> Agent access
+                  <Icon name="shield" /> Agent access
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onSelect={() => {
@@ -683,7 +683,7 @@ export function SpaceView({
                     setFeedsOpen(true);
                   }}
                 >
-                  <Icon name="reload" size={15} />
+                  <Icon name="reload" />
                   <span className="flex-1">Feeds</span>
                   {detail.feeds.length > 0 && (
                     <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
@@ -692,7 +692,7 @@ export function SpaceView({
                   )}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
-                  <Icon name="clock" size={15} /> Revision history
+                  <Icon name="clock" /> Revision history
                 </DropdownMenuItem>
                 {detail.space.viewKind === "canvas" && (
                   <DropdownMenuItem
@@ -701,7 +701,7 @@ export function SpaceView({
                       setSourceOpen(true);
                     }}
                   >
-                    <Icon name="code" size={15} /> Inspect source
+                    <Icon name="code" /> Inspect source
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuSeparator />
@@ -713,7 +713,7 @@ export function SpaceView({
                     }
                     download
                   >
-                    <Icon name="download" size={15} /> Export Markdown
+                    <Icon name="download" /> Export Markdown
                   </a>
                 </DropdownMenuItem>
                 <DropdownMenuItem asChild>
@@ -724,7 +724,7 @@ export function SpaceView({
                     }
                     download
                   >
-                    <Icon name="download" size={15} /> Export HTML
+                    <Icon name="download" /> Export HTML
                   </a>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -745,14 +745,14 @@ export function SpaceView({
                     setMetaOpen(true);
                   }}
                 >
-                  <Icon name="edit" size={15} /> Details & tags
+                  <Icon name="edit" /> Details & tags
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void toggleArchive()}>
-                  <Icon name="branch" size={15} /> {detail.space.status === "archived" ? "Unarchive" : "Archive"}
+                  <Icon name="branch" /> {detail.space.status === "archived" ? "Unarchive" : "Archive"}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => setTrashConfirm(true)}>
-                  <Icon name="trash" size={15} /> Move to Trash
+                  <Icon name="trash" /> Move to Trash
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1231,7 +1231,7 @@ export function SpaceView({
                 }
               }}
             >
-              <Icon name={copiedSource ? "check" : "copy"} size={14} /> {copiedSource ? "Copied" : "Copy HTML"}
+              <Icon name={copiedSource ? "check" : "copy"} /> {copiedSource ? "Copied" : "Copy HTML"}
             </Button>
             <Button type="button" onClick={() => setSourceOpen(false)}>
               Close

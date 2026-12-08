@@ -1,6 +1,6 @@
 import type { CodexImagesStatus } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { CodexImagesSettings } from "./CodexImagesSettings.tsx";
 
 const VERIFY = "https://auth.openai.com/codex/device";

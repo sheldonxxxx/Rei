@@ -868,7 +868,7 @@ export function Composer({
                                       ? "spaces"
                                       : "chat"
                       }
-                      size={18}
+                      size="lg"
                     />
                     <span className="min-w-0">
                       <strong className="block break-words font-medium">{choice.label}</strong>
@@ -931,7 +931,7 @@ export function Composer({
                   s.unavailable && "border-destructive/50 text-destructive",
                 )}
               >
-                <Icon name="sparkle" size={14} />
+                <Icon name="sparkle" size="sm" />
                 <span className="min-w-0 truncate" title={`${s.name} · version ${s.version}`}>
                   {s.name}
                 </span>
@@ -945,7 +945,7 @@ export function Composer({
                     ref.current?.focus();
                   }}
                 >
-                  <Icon name="close" size={12} />
+                  <Icon name="close" size="xs" />
                 </button>
               </li>
             ))}

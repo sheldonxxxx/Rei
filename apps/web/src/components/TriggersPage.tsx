@@ -267,7 +267,7 @@ function TriggerList({
               <div className="relative min-w-40 flex-1">
                 <Icon
                   name="search"
-                  size={15}
+                  size="sm"
                   className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground"
                 />
                 <Input
@@ -294,7 +294,7 @@ function TriggerList({
                     className="absolute top-1/2 right-1.5 -translate-y-1/2 text-muted-foreground"
                     onClick={() => setFilter({ query: "" })}
                   >
-                    <Icon name="close" size={14} />
+                    <Icon name="close" />
                   </Button>
                 )}
               </div>
@@ -309,7 +309,7 @@ function TriggerList({
                     title="Filters"
                     className="relative"
                   >
-                    <Icon name="filter" size={16} />
+                    <Icon name="filter" />
                     {popoverFilterCount > 0 && (
                       <span
                         aria-hidden="true"
@@ -478,7 +478,7 @@ function TriggerList({
                     onClick={chip.clear}
                   >
                     {chip.label}
-                    <Icon name="close" size={12} />
+                    <Icon name="close" />
                   </Button>
                 ))}
                 {(activeChips.length > 1 || filters.query.trim() !== "") && (
@@ -519,7 +519,7 @@ function TriggerList({
                         onClick={onToggleDone}
                         className="flex w-fit items-center gap-1.5 rounded-lg py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <Icon name={doneExpanded ? "chevron" : "forward"} size={14} />
+                        <Icon name={doneExpanded ? "chevron" : "forward"} size="sm" />
                         <span>{group.label}</span>
                         <span className="tabular-nums">{group.triggers.length}</span>
                       </button>
@@ -569,7 +569,7 @@ function TriggerList({
       className="triggers-page"
       actions={
         <Button size="sm" type="button" disabled={agents.length === 0} onClick={() => setCreating(true)}>
-          <Icon name="plus" size={16} />
+          <Icon name="plus" />
           New trigger
         </Button>
       }
@@ -748,7 +748,7 @@ function TriggerRow({ trigger: t, agentName, now }: { trigger: Trigger; agentNam
     >
       <Icon
         name={t.start.kind === "event" ? "zap" : "clock"}
-        size={15}
+        size="sm"
         className={attention ? "shrink-0 text-attention-text" : "shrink-0 text-muted-foreground"}
       />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -790,7 +790,7 @@ function TriggerRow({ trigger: t, agentName, now }: { trigger: Trigger; agentNam
           {agentName && <span>{agentName}</span>}
         </span>
       </span>
-      <Icon name="forward" size={15} className="shrink-0 text-muted-foreground" />
+      <Icon name="forward" size="sm" className="shrink-0 text-muted-foreground" />
     </a>
   );
 }

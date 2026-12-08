@@ -1,6 +1,6 @@
 import type { Agent, SpaceDetail, SpaceSummary } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { SPACES_TRASH_ROUTE, SpacesPage } from "./SpacesPage.tsx";
 

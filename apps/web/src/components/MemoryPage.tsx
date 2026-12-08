@@ -279,7 +279,7 @@ function AddLine({
           aria-label={`Add a line to ${label}`}
           onClick={() => setOpen(true)}
         >
-          <Icon name="plus" size={16} />
+          <Icon name="plus" />
           Add a line
         </Button>
       </div>
@@ -532,7 +532,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                     setMode("edit");
                   }}
                 >
-                  <Icon name="edit" size={16} />
+                  <Icon name="edit" />
                   Edit
                 </Button>
               </Tip>
@@ -546,7 +546,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                   aria-label={`History: ${line.text}`}
                   onClick={() => setVersionsOpen((v) => !v)}
                 >
-                  <Icon name="clock" size={16} />
+                  <Icon name="clock" />
                   History
                 </Button>
               </Tip>
@@ -559,7 +559,7 @@ function LineRow({ api, line, now, onChanged }: { api: Api; line: MemoryLine; no
                   aria-label={`Delete: ${line.text}`}
                   onClick={() => setMode("delete")}
                 >
-                  <Icon name="trash" size={16} />
+                  <Icon name="trash" />
                   Delete
                 </Button>
               </Tip>
@@ -651,7 +651,7 @@ function Versions({ api, line, id, onChanged }: { api: Api; line: MemoryLine; id
                   aria-label={`Undo ${CHANGE_VERB[c.op].toLowerCase()}: ${c.after ?? c.before ?? ""}`}
                   onClick={() => void undo(c)}
                 >
-                  <Icon name="undo" size={14} />
+                  <Icon name="undo" />
                   Undo
                 </Button>
               )}

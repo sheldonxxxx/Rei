@@ -1,6 +1,6 @@
 import type { DeviceNotifications, NotificationsResponse, UpdateDeviceNotificationsRequest } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import type { PushEnv, PushSupport } from "../lib/push.ts";
 import { PushDenied } from "../lib/push.ts";

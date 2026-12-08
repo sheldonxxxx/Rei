@@ -1,6 +1,6 @@
 import type { ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
-import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@/test/render.tsx";
 import { DecisionProviderSettings } from "./DecisionProviderSettings.tsx";
 
 it("lists decision connections separately and saves Cloudflare with the Clef model and native URL", async () => {

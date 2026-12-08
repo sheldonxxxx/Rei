@@ -73,7 +73,7 @@ export function SurfaceInspect({
           {surfaces.map((s) => (
             <li key={s.surfaceId}>
               <button type="button" className={ROW} onClick={() => onSelect(s.surfaceId)}>
-                <Icon name="grid" size={14} />
+                <Icon name="grid" size="sm" />
                 <span className="min-w-0 flex-1 truncate">{s.title}</span>
                 <span className="text-xs text-muted-foreground">
                   {s.state} · rev {s.revision}
@@ -129,7 +129,7 @@ function SurfaceDetail({
   if (error)
     return (
       <p className={NOTE_ERROR} role="alert">
-        <Icon name="alert" size={16} />
+        <Icon name="alert" />
         <span>{error}</span>
       </p>
     );

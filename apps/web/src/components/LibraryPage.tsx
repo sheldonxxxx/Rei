@@ -166,7 +166,6 @@ export function LibraryPage({
         <div className="library-search relative min-w-32 max-w-md flex-1">
           <Icon
             name="search"
-            size={16}
             className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted-foreground"
           />
           <Input
@@ -230,10 +229,10 @@ export function LibraryPage({
             aria-label="Library layout"
           >
             <ToggleGroupItem value="grid" aria-label="Grid" className="px-2.5">
-              <Icon name="grid" size={18} />
+              <Icon name="grid" />
             </ToggleGroupItem>
             <ToggleGroupItem value="list" aria-label="List" className="px-2.5">
-              <Icon name="list" size={18} />
+              <Icon name="list" />
             </ToggleGroupItem>
           </ToggleGroup>
         </div>
@@ -242,16 +241,16 @@ export function LibraryPage({
             <DropdownMenuTrigger asChild>
               <Button type="button" disabled={busy} className="rounded-full px-4">
                 New
-                <Icon name="chevron" size={16} />
+                <Icon name="chevron" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onSelect={() => upload.current?.click()}>
-                <Icon name="upload" size={16} />
+                <Icon name="upload" />
                 Upload files
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setDialog({ kind: "folder" })}>
-                <Icon name="folder" size={16} />
+                <Icon name="folder" />
                 New folder
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -271,7 +270,7 @@ export function LibraryPage({
               </DropdownMenuRadioGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => setRevision((n) => n + 1)}>
-                <Icon name="reload" size={16} />
+                <Icon name="reload" />
                 Refresh
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -336,7 +335,7 @@ export function LibraryPage({
               aria-current={folder === f.id ? "page" : undefined}
               onClick={() => setFolder(f.id)}
             >
-              <Icon name="folder" size={16} />
+              <Icon name="folder" />
               {f.parentId ? `${data.folders.find((p) => p.id === f.parentId)?.name ?? ""} / ` : ""}
               {f.name}
             </Button>
@@ -439,7 +438,7 @@ export function LibraryPage({
         ) : !data.files.length ? (
           <Empty className="library-empty border py-12">
             <EmptyHeader>
-              <Icon name={filtered ? "search" : "library"} size={32} />
+              <Icon name={filtered ? "search" : "library"} className="size-8" />
               <EmptyTitle>
                 <h2>
                   {loadFailed
@@ -475,7 +474,7 @@ export function LibraryPage({
               </Button>
             ) : tab === "all" ? (
               <Button type="button" disabled={busy} onClick={() => upload.current?.click()}>
-                <Icon name="upload" size={16} /> Upload files
+                <Icon name="upload" /> Upload files
               </Button>
             ) : null}
           </Empty>
@@ -630,7 +629,7 @@ function LibraryCard({ file, selected, onSelect, onOpen }: FileItem) {
     >
       <div className="flex items-center gap-2 border-b px-3 py-2.5">
         <SelectBox file={file} checked={selected} onChange={onSelect} />
-        <Icon name={fileIconName(file)} size={16} className="shrink-0 text-muted-foreground" />
+        <Icon name={fileIconName(file)} className="shrink-0 text-muted-foreground" />
         <Tip label={file.name}>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
             {file.favorite ? "★ " : ""}
@@ -659,7 +658,7 @@ function LibraryRow({ file, selected, onSelect, onOpen }: FileItem) {
       )}
     >
       <SelectBox file={file} checked={selected} onChange={onSelect} />
-      <Icon name={fileIconName(file)} size={18} className="shrink-0 text-muted-foreground" />
+      <Icon name={fileIconName(file)} size="lg" className="shrink-0 text-muted-foreground" />
       <button
         type="button"
         aria-label={`Preview ${file.name}`}
@@ -728,7 +727,7 @@ export function LibraryThumbnail({ file }: { file: LibraryFile }) {
     );
   return (
     <span className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-3 bg-muted/50 text-muted-foreground">
-      <Icon name={fileIconName(file)} size={40} />
+      <Icon name={fileIconName(file)} className="size-10" />
       <span className="text-xs font-medium">{file.name.split(".").pop()?.slice(0, 8).toUpperCase() || "FILE"}</span>
     </span>
   );

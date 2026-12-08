@@ -122,7 +122,7 @@ export function HistorySearchDialog({
             if (q) void run();
           }}
         >
-          <Icon name="search" size={18} />
+          <Icon name="search" size="lg" />
           <label htmlFor={queryId} className="sr-only">
             Search your history
           </label>
@@ -150,7 +150,7 @@ export function HistorySearchDialog({
               data-active={filtered ? "true" : undefined}
               onClick={() => setFiltersOpen((o) => !o)}
             >
-              <Icon name="sliders" size={16} />
+              <Icon name="sliders" />
             </Button>
           </Tip>
           <Tip label="Close" shortcut="Esc">
@@ -162,7 +162,7 @@ export function HistorySearchDialog({
               aria-label="Close search"
               onClick={onClose}
             >
-              <Icon name="close" size={16} />
+              <Icon name="close" />
             </Button>
           </Tip>
         </form>
@@ -206,7 +206,7 @@ export function HistorySearchDialog({
                       href={`/s/${encodeURIComponent(s.id)}`}
                       onClick={onClose}
                     >
-                      <Icon name="chat" size={16} />
+                      <Icon name="chat" />
                       <span className="row-title min-w-0 flex-1 truncate">{s.title}</span>
                     </a>
                   </li>

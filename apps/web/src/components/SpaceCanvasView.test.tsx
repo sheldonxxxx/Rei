@@ -1,6 +1,6 @@
 import { SPACE_CANVAS_CDN_ORIGINS, type SpaceSummary } from "@rei/protocol";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { buildCanvasCsp, SpaceCanvasView } from "./SpaceCanvasView.tsx";
 
 function canvasSpace(over: Partial<SpaceSummary> = {}): SpaceSummary {

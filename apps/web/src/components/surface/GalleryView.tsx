@@ -81,7 +81,7 @@ function Lightbox({
               aria-label="Close image"
               onClick={onClose}
             >
-              <Icon name="close" size={16} />
+              <Icon name="close" />
             </Button>
           </Tip>
         </div>
@@ -129,12 +129,12 @@ function Lightbox({
                     onClick={() => ctx.openFile!(fileRef.fileId, fileRef.versionId)}
                   >
                     Open in Library
-                    <Icon name="file" size={14} />
+                    <Icon name="file" size="sm" />
                   </button>
                 ) : (
                   <a className="card-link" href={libraryHref(fileRef.fileId)}>
                     Open in Library
-                    <Icon name="file" size={14} />
+                    <Icon name="file" size="sm" />
                   </a>
                 )}
               </>
@@ -144,7 +144,7 @@ function Lightbox({
                   {" "}
                   <ExternalLink href={im.link}>
                     Open source
-                    <Icon name="external" size={14} />
+                    <Icon name="external" size="sm" />
                   </ExternalLink>
                 </>
               )

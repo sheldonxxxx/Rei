@@ -82,7 +82,7 @@ export function ApprovalGroupCard({
           <p className={HEAD}>
             {waiting && (
               <span className="text-attention-text">
-                <Icon name="shield" size={18} />
+                <Icon name="shield" size="lg" />
               </span>
             )}
             <strong id={headingId}>

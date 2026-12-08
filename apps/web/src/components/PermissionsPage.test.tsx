@@ -1,6 +1,6 @@
 import type { Agent } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { grant, session } from "../test/fixtures.ts";

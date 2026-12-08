@@ -529,7 +529,7 @@ function ConnectorList({
                     className="cfg-item-action absolute top-1/2 right-3 inline-grid -translate-y-1/2 text-muted-foreground"
                     aria-hidden="true"
                   >
-                    <Icon name="forward" size={16} />
+                    <Icon name="forward" />
                   </span>
                 </a>
               </Item>
@@ -928,7 +928,7 @@ export function ConnectorDetail({
                 title="Edit name"
                 onClick={() => setEditingName(true)}
               >
-                <Icon name="edit" size={14} />
+                <Icon name="edit" />
               </Button>
             </>
           )}
@@ -1077,7 +1077,7 @@ export function ConnectorDetail({
             disabled={refreshing || (connector.status !== "connected" && connector.status !== "error")}
             onClick={() => loadTools(true)}
           >
-            <Icon name="reload" size={16} />
+            <Icon name="reload" />
             {refreshing ? "Refreshing…" : "Refresh tools"}
           </Button>
         </div>
@@ -1160,7 +1160,7 @@ export function ConnectorDetail({
             className="danger-text text-destructive"
             onClick={() => setConfirmRemove(true)}
           >
-            <Icon name="trash" size={18} />
+            <Icon name="trash" />
             Remove connector
           </Button>
         </Field>

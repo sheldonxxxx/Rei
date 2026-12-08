@@ -147,7 +147,7 @@ export function KnowledgePage({
           <Tip label="MCP access">
             <Button asChild variant="ghost" size="icon-sm" className="max-sm:size-11">
               <a href={MCP_PATH} aria-label="MCP access">
-                <Icon name="plug" size={16} />
+                <Icon name="plug" />
               </a>
             </Button>
           </Tip>
@@ -157,7 +157,7 @@ export function KnowledgePage({
             className="max-sm:size-11"
             onClick={() => setCreating({ parentId: view === "page" ? pageId : null })}
           >
-            <Icon name="plus" size={16} />
+            <Icon name="plus" />
             <span className="max-sm:sr-only">New page</span>
           </Button>
         </header>
@@ -257,15 +257,15 @@ function TreePane({
               aria-expanded={expanded.has(n.id)}
               onClick={() => toggle(n.id)}
             >
-              <Icon name={expanded.has(n.id) ? "chevron" : "forward"} size={14} />
+              <Icon name={expanded.has(n.id) ? "chevron" : "forward"} size="sm" />
             </button>
           ) : (
             <span className="size-6 shrink-0" />
           )}
           <a href={knowledgeHref(n.id)} className={ROW} aria-current={currentId === n.id ? "page" : undefined}>
             <span className="min-w-0 flex-1 truncate">{n.title}</span>
-            {n.pinned && <Icon name="pin" size={12} className="shrink-0 text-muted-foreground" />}
-            {n.locked && <Icon name="lock" size={12} className="shrink-0 text-muted-foreground" />}
+            {n.pinned && <Icon name="pin" size="xs" className="shrink-0 text-muted-foreground" />}
+            {n.locked && <Icon name="lock" size="xs" className="shrink-0 text-muted-foreground" />}
           </a>
           <Tip label="Add subpage">
             <Button
@@ -276,7 +276,7 @@ function TreePane({
               className="ml-0.5 shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
               onClick={() => onNewChild(n.id)}
             >
-              <Icon name="plus" size={14} />
+              <Icon name="plus" />
             </Button>
           </Tip>
         </div>
@@ -290,7 +290,7 @@ function TreePane({
       aria-label="Pages"
     >
       <a href={knowledgeHref()} className={ROW} aria-current={currentId === null ? "page" : undefined}>
-        <Icon name="usage" size={16} className="text-muted-foreground" />
+        <Icon name="usage" className="text-muted-foreground" />
         Overview
       </a>
       {recent.length > 0 && (
@@ -312,7 +312,7 @@ function TreePane({
         <span>Pages</span>
         <Tip label="New top-level page">
           <Button type="button" size="icon-xs" variant="ghost" aria-label="New top-level page" onClick={onNew}>
-            <Icon name="plus" size={14} />
+            <Icon name="plus" />
           </Button>
         </Tip>
       </div>
@@ -326,7 +326,7 @@ function TreePane({
         className={cn(ROW, "mt-auto")}
         aria-current={currentId === TRASH_ROUTE ? "page" : undefined}
       >
-        <Icon name="trash" size={16} className="text-muted-foreground" />
+        <Icon name="trash" className="text-muted-foreground" />
         Trash
       </a>
     </nav>
@@ -453,7 +453,7 @@ function PageList({
             href={knowledgeHref(p.id)}
             className="-mx-2 flex min-w-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-foreground no-underline hover:bg-muted"
           >
-            <Icon name={p.inbox ? "upload" : "page"} size={16} className="shrink-0 text-muted-foreground" />
+            <Icon name={p.inbox ? "upload" : "page"} className="shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{p.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
@@ -462,8 +462,8 @@ function PageList({
                 {p.childCount > 0 ? ` · ${p.childCount} subpage${p.childCount === 1 ? "" : "s"}` : ""}
               </span>
             </span>
-            {p.pinned && <Icon name="pin" size={14} className="shrink-0 text-muted-foreground" />}
-            {p.locked && <Icon name="lock" size={14} className="shrink-0 text-muted-foreground" />}
+            {p.pinned && <Icon name="pin" size="sm" className="shrink-0 text-muted-foreground" />}
+            {p.locked && <Icon name="lock" size="sm" className="shrink-0 text-muted-foreground" />}
           </a>
         </li>
       ))}
@@ -554,7 +554,7 @@ function Overview({
             </EmptyDescription>
           </EmptyHeader>
           <Button type="button" onClick={onNew}>
-            <Icon name="plus" size={16} />
+            <Icon name="plus" />
             New page
           </Button>
         </Empty>

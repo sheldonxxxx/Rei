@@ -1,6 +1,6 @@
 import type { LibraryDetail, LibraryFile } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
 import { libraryAttachment } from "../lib/library.ts";
 import { agent } from "../test/fixtures.ts";

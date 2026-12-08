@@ -674,7 +674,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
           {kind !== "notify" &&
             (form.profile === "yolo" ? (
               <p className="cfg-hint approval-warn yolo-warn m-0 flex items-center gap-2 rounded-2xl bg-attention-soft px-3 py-2.5 text-xs text-attention-text">
-                <Icon name="alert" size={16} />
+                <Icon name="alert" />
                 <span>
                   {PROFILE_HELP.yolo} Content its runs read on the web could talk the agent into things you wouldn't
                   choose.
@@ -719,7 +719,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
                       aria-label={`Remove ${a.label}${a.destination ? ` to ${a.destination}` : ""}`}
                       onClick={() => set({ allow: form.allow.filter((_, j) => j !== i) })}
                     >
-                      <Icon name="close" size={16} />
+                      <Icon name="close" />
                     </Button>
                   </Tip>
                 </li>

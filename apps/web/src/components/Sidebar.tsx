@@ -186,17 +186,17 @@ export function Sidebar({
         >
           {s.origin === "spawned" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="spawned" size={14} />
+              <Icon name="spawned" size="sm" />
             </span>
           )}
           {s.origin === "trigger" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="clock" size={14} />
+              <Icon name="clock" size="sm" />
             </span>
           )}
           {s.origin === "fork" && (
             <span className="row-kind inline-grid shrink-0 place-items-center text-muted-foreground" aria-hidden="true">
-              <Icon name="branch" size={14} />
+              <Icon name="branch" size="sm" />
             </span>
           )}
           <span className="min-w-0 flex-1 truncate">{s.title}</span>
@@ -213,7 +213,7 @@ export function Sidebar({
                 aria-label={`Actions for ${s.title}`}
                 disabled={pinningId === s.id}
               >
-                <Icon name="more" size={18} />
+                <Icon name="more" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48" aria-label={`Actions for ${s.title}`}>
@@ -224,10 +224,10 @@ export function Sidebar({
                   setDialog({ kind: "rename", session: s });
                 }}
               >
-                <Icon name="edit" size={16} /> Rename
+                <Icon name="edit" /> Rename
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => togglePin(s)}>
-                <Icon name="pin" size={16} /> {s.pinned ? "Unpin" : "Pin"}
+                <Icon name="pin" /> {s.pinned ? "Unpin" : "Pin"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
@@ -237,17 +237,18 @@ export function Sidebar({
                   setDialog({ kind: "delete", session: s });
                 }}
               >
-                <Icon name="trash" size={16} /> Delete
+                <Icon name="trash" /> Delete
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           {s.pinned && (
             <span
+              role="img"
               className="inline-grid size-8 place-items-center text-muted-foreground"
               aria-label="Pinned"
               title="Pinned"
             >
-              <Icon name="pin" size={15} />
+              <Icon name="pin" size="sm" />
             </span>
           )}
         </div>
@@ -332,7 +333,7 @@ export function Sidebar({
         href="/library"
         aria-current={libraryOpen ? "page" : undefined}
       >
-        <Icon name="library" size={18} />
+        <Icon name="library" size="lg" />
         Library
       </a>
       <a
@@ -340,7 +341,7 @@ export function Sidebar({
         href="/knowledge"
         aria-current={knowledgeOpen ? "page" : undefined}
       >
-        <Icon name="knowledge" size={18} />
+        <Icon name="knowledge" size="lg" />
         Knowledge
       </a>
       <a
@@ -348,7 +349,7 @@ export function Sidebar({
         href="/spaces"
         aria-current={spacesOpen ? "page" : undefined}
       >
-        <Icon name="spaces" size={18} />
+        <Icon name="spaces" size="lg" />
         Spaces
       </a>
       <a
@@ -356,7 +357,7 @@ export function Sidebar({
         href="/background"
         aria-current={backgroundOpen ? "page" : undefined}
       >
-        <Icon name="activity" size={18} />
+        <Icon name="activity" size="lg" />
         Background Activity
       </a>
       <div ref={scrollRef} className="sidebar-scroll flex-1 overflow-y-auto px-2.5 pb-4 pt-2 [scrollbar-width:thin]">
@@ -380,7 +381,7 @@ export function Sidebar({
                       aria-current={selectedId === a.sessionId ? "page" : undefined}
                     >
                       <span className="mt-0.5 inline-grid shrink-0 text-attention-text" aria-hidden="true">
-                        <Icon name="shield" size={16} />
+                        <Icon name="shield" />
                       </span>
                       <WaitText
                         title={title}
@@ -400,7 +401,7 @@ export function Sidebar({
                       aria-current={selectedId === t.sessionId ? "page" : undefined}
                     >
                       <span className="mt-0.5 inline-grid shrink-0 text-attention-text" aria-hidden="true">
-                        <Icon name="pointer" size={16} />
+                        <Icon name="pointer" />
                       </span>
                       <WaitText
                         title={title}
@@ -476,7 +477,7 @@ export function Sidebar({
                 {pinnedSpaces.map((s) => (
                   <li key={s.id}>
                     <a href={spaceHref(s.id)} className={ROW_CLASS}>
-                      <Icon name="spaces" size={16} className="shrink-0 text-muted-foreground" />
+                      <Icon name="spaces" className="shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1 truncate">{s.title}</span>
                       {s.hasUnreadChanges && (
                         <span
@@ -576,7 +577,7 @@ export function Sidebar({
           className={cn("settings-row", ROW_CLASS)}
           aria-current={settingsOpen ? "page" : undefined}
         >
-          <Icon name="settings" size={18} />
+          <Icon name="settings" size="lg" />
           <span className="min-w-0 flex-1 truncate">Settings</span>
         </a>
         <span className="shrink-0 pr-2 text-xs tabular-nums text-muted-foreground">
@@ -724,7 +725,7 @@ function RailLink({ href, label, icon, current }: { href: string; label: string;
         aria-current={current ? "page" : undefined}
         className="grid size-8 place-items-center rounded-lg text-sidebar-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-sidebar-ring/40 aria-[current=page]:bg-sidebar-accent aria-[current=page]:text-sidebar-accent-foreground"
       >
-        <Icon name={icon} size={18} />
+        <Icon name={icon} size="lg" />
       </a>
     </Tip>
   );

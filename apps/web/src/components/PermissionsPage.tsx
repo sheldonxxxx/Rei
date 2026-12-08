@@ -289,7 +289,7 @@ function DefaultProfileRow({ api, agent, showName }: { api: Api; agent: Agent; s
       </Field>
       {agent.defaultProfile === "yolo" && (
         <p className="approval-warn strong yolo-warn rounded-2xl bg-attention-soft px-3 py-2.5 text-attention-text">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>
             YOLO skips most approvals. Content the agent reads on the web could talk it into things you wouldn't choose.
           </span>

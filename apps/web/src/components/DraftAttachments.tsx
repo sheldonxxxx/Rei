@@ -71,7 +71,7 @@ export function DraftAttachments({ files, onPreview, onRemove, onRetry, onInsert
                       />
                     ) : (
                       <span className={FILE_TYPE_CLASS}>
-                        <Icon name="library" size={32} />
+                        <Icon name="library" className="size-8" />
                         <span>LIBRARY</span>
                       </span>
                     )}
@@ -80,7 +80,7 @@ export function DraftAttachments({ files, onPreview, onRemove, onRetry, onInsert
                   <DraftThumbnail file={f.file} />
                 )}
                 <span className="draft-file-caption flex items-center gap-[7px] p-2.5 [&>.icon]:shrink-0 [&>.icon]:text-muted-foreground">
-                  <Icon name="memory" size={17} />
+                  <Icon name="memory" />
                   <Tip label={f.file.name}>
                     <strong className="min-w-0 truncate text-sm font-medium">{f.file.name}</strong>
                   </Tip>
@@ -95,7 +95,7 @@ export function DraftAttachments({ files, onPreview, onRemove, onRetry, onInsert
                   aria-label={`Remove ${f.file.name}`}
                   onClick={() => onRemove(f.key)}
                 >
-                  <Icon name="close" size={14} />
+                  <Icon name="close" />
                 </Button>
               </Tip>
               {(f.status !== "ready" || f.pastedText !== undefined) && (
@@ -236,7 +236,7 @@ function DraftThumbnail({ file }: { file: File }) {
       ) : (
         generic && (
           <span className={FILE_TYPE_CLASS}>
-            <Icon name="memory" size={32} />
+            <Icon name="memory" className="size-8" />
             <span>{file.name.split(".").pop()?.slice(0, 8).toUpperCase() || "FILE"}</span>
           </span>
         )

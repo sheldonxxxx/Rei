@@ -61,7 +61,7 @@ export function ActivityRow({
   const tone = decidedWord(step, outcomes) ? (isApprovedStep(step, outcomes) ? "text-success" : "") : TONE[step.status];
   const content = (
     <>
-      <Icon name={activityIcon(step, outcomes)} size={16} />
+      <Icon name={activityIcon(step, outcomes)} />
       <span className="activity-content min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <Tip label={label}>
@@ -90,7 +90,7 @@ export function ActivityRow({
           {status}
         </span>
       )}
-      {onOpen && !disabled && <Icon name="forward" size={14} />}
+      {onOpen && !disabled && <Icon name="forward" size="sm" />}
     </>
   );
   const row =
@@ -147,7 +147,7 @@ export function ActivityRow({
               aria-controls={expand.controls}
               onClick={(e) => expand.onToggle(e.currentTarget)}
             >
-              <Icon name="chevron" size={14} />
+              <Icon name="chevron" />
             </Button>
           </Tip>
         </div>
@@ -165,7 +165,7 @@ function PageChip({ page }: { page: NonNullable<StepSummary["page"]> }) {
     "activity-page inline-flex min-w-0 max-w-56 shrink items-center gap-1 rounded-full border px-1.5 text-xs text-foreground no-underline";
   return (
     <span className={cls} title={page.trashed ? "In Trash" : undefined}>
-      <Icon name="page" size={12} className="shrink-0" />
+      <Icon name="page" size="xs" className="shrink-0" />
       <span className={cn("truncate", page.trashed && "line-through")}>{page.title}</span>
     </span>
   );
@@ -178,7 +178,7 @@ function WebChip({ web }: { web: NonNullable<StepSummary["web"]> }) {
       className="activity-web inline-flex min-w-0 max-w-64 shrink items-center gap-1 rounded-full border px-1.5 text-xs text-foreground"
       title={`${web.title} — ${web.host}`}
     >
-      <Icon name="globe" size={12} className="shrink-0" />
+      <Icon name="globe" size="xs" className="shrink-0" />
       <span className="min-w-6 truncate">{web.title}</span>
       {/* The host gives way first, so a narrow row keeps some of the title. */}
       <span className="min-w-0 shrink-[4] truncate text-muted-foreground">{web.host}</span>

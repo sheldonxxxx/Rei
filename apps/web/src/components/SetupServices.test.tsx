@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { SetupServices } from "./SetupServices.tsx";
 
 it("saves memory choices inline and keeps API failures visible", async () => {

@@ -91,7 +91,7 @@ function Pending({
       <CardContent className="flex flex-col gap-2.5 max-md:px-3.5">
         <p className={HEAD}>
           <span className="approval-icon inline-grid shrink-0 text-attention-text" aria-hidden="true">
-            <Icon name="pointer" size={18} />
+            <Icon name="pointer" size="lg" />
           </span>
           <strong id={headId} className="font-semibold">
             The assistant needs you in the browser
@@ -157,7 +157,7 @@ function Active({
       <CardContent className="flex flex-col gap-2.5 max-md:px-3.5">
         <p className={HEAD}>
           <span className="approval-icon inline-grid shrink-0 text-attention-text" aria-hidden="true">
-            <Icon name="pointer" size={18} />
+            <Icon name="pointer" size="lg" />
           </span>
           <strong id={headId} className="font-semibold">
             You're in control
@@ -167,7 +167,7 @@ function Active({
         {elsewhere ? (
           <a className="inline-flex items-center gap-1 text-sm font-medium" href={sessionHref(takeover.sessionId)}>
             Open chat
-            <Icon name="external" size={14} />
+            <Icon name="external" size="sm" />
           </a>
         ) : (
           onOpen && (
@@ -201,7 +201,7 @@ function Finished({ takeover }: { takeover: Takeover }) {
             className={cn("approval-icon mt-0.5 inline-grid shrink-0 text-muted-foreground", done && "text-success")}
             aria-hidden="true"
           >
-            <Icon name={done ? "check" : "square"} size={16} />
+            <Icon name={done ? "check" : "square"} />
           </span>
           <span className="approval-done-text min-w-0 flex-1 pt-px [overflow-wrap:anywhere]">
             <strong className="font-semibold text-foreground">{label}</strong>

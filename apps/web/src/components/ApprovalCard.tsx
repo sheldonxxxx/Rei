@@ -200,7 +200,7 @@ function PendingCard({
       <CardContent className="flex flex-col gap-2.5 max-md:px-3.5">
         <p className={HEAD}>
           <span className="approval-icon inline-grid shrink-0 text-attention-text" aria-hidden="true">
-            <Icon name="shield" size={18} />
+            <Icon name="shield" size="lg" />
           </span>
           <strong id={headId} className="font-semibold">
             Approval needed
@@ -215,7 +215,7 @@ function PendingCard({
         </p>
         {approval.parentCallId && (
           <p className="approval-script m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Icon name="code" size={14} />
+            <Icon name="code" size="sm" />
             Asked by a script
           </p>
         )}
@@ -246,7 +246,7 @@ function PendingCard({
         )}
         {approval.actionClass === "irreversible" && (
           <p className="m-0 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
-            <Icon name="alert" size={16} />
+            <Icon name="alert" />
             <span>This can't be undone.</span>
           </p>
         )}
@@ -259,7 +259,7 @@ function PendingCard({
           aria-controls={argsId}
           onClick={() => setShowArgs((v) => !v)}
         >
-          <Icon name="chevron" size={14} />
+          <Icon name="chevron" />
           Details
         </Button>
         {showArgs && (
@@ -418,7 +418,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
             className={cn("approval-icon mt-0.5 inline-grid shrink-0 text-muted-foreground", tone)}
             aria-hidden="true"
           >
-            <Icon name={icon} size={16} />
+            <Icon name={icon} />
           </span>
           <span className="approval-done-text min-w-0 flex-1 pt-px [overflow-wrap:anywhere]">
             <strong className="font-semibold text-foreground">{decisionLabel(approval)}</strong>
@@ -452,7 +452,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
               aria-controls={panelId}
               onClick={() => setOpen((v) => !v)}
             >
-              <Icon name="chevron" size={16} />
+              <Icon name="chevron" />
             </Button>
           </Tip>
         </div>
@@ -471,7 +471,7 @@ function DecidedCard({ approval, agentName, chatSessionId }: Omit<Props, "onDeci
                   aria-controls={argsId}
                   onClick={() => setShowRaw((v) => !v)}
                 >
-                  <Icon name="chevron" size={14} />
+                  <Icon name="chevron" />
                   Raw arguments
                 </Button>
                 {showRaw && <Args text={approval.argsPreview} id={argsId} />}

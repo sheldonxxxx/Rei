@@ -45,11 +45,11 @@ export function StatusChip({ status }: { status: SessionStatus }) {
             aria-hidden="true"
           />
         ) : status === "completed" ? (
-          <Icon name="check" size={12} />
+          <Icon name="check" />
         ) : status === "failed" ? (
-          <Icon name="alert" size={12} />
+          <Icon name="alert" />
         ) : status === "cancelled" ? (
-          <Icon name="square" size={12} />
+          <Icon name="square" />
         ) : null}
         {LABEL[status]}
       </Badge>

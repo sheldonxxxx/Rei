@@ -403,7 +403,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 className="show-chat shrink-0"
                 onClick={onToggleExpand}
               >
-                <Icon name="collapse" size={16} />
+                <Icon name="collapse" />
                 Show chat
               </Button>
             </Tip>
@@ -432,7 +432,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
           {pending && (
             <div className={cn(banner, "pending")} role="group" aria-label="The assistant needs you">
               <p className={line}>
-                <Icon name="pointer" size={16} />
+                <Icon name="pointer" />
                 <span>
                   <strong className="font-semibold">The assistant needs you in the browser</strong>
                   {takeover?.reason ? `: ${takeover.reason}` : ""}
@@ -471,7 +471,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "back" })}
               >
-                <Icon name="back" size={18} />
+                <Icon name="back" />
               </Button>
             </Tip>
             <Tip label="Forward">
@@ -484,7 +484,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "forward" })}
               >
-                <Icon name="forward" size={18} />
+                <Icon name="forward" />
               </Button>
             </Tip>
             <Tip label="Reload">
@@ -497,7 +497,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 disabled={!canControl}
                 onClick={() => sendRef.current({ type: "nav", action: "reload" })}
               >
-                <Icon name="reload" size={18} />
+                <Icon name="reload" />
               </Button>
             </Tip>
             <Input
@@ -613,7 +613,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
                 aria-pressed={keyboardOn}
                 onClick={toggleKeyboard}
               >
-                <Icon name="keyboard" size={16} />
+                <Icon name="keyboard" />
                 Keyboard
               </Button>
             ) : active ? (

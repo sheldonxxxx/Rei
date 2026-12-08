@@ -183,7 +183,7 @@ export function NativeDocument({
               disabled={!zoom?.canZoomOut}
               onClick={() => void control((controller) => controller.zoomOut())}
             >
-              <Icon name="minus" size={16} />
+              <Icon name="minus" />
             </Button>
           </Tip>
           {zoom && <output aria-label="Document zoom">{zoom.label}</output>}
@@ -196,7 +196,7 @@ export function NativeDocument({
               disabled={!zoom?.canZoomIn}
               onClick={() => void control((controller) => controller.zoomIn())}
             >
-              <Icon name="plus" size={16} />
+              <Icon name="plus" />
             </Button>
           </Tip>
           <Tip label="Fit to width">
@@ -229,7 +229,7 @@ export function NativeDocument({
             />
             <Tip label="Find">
               <Button type="submit" variant="ghost" size="icon-sm" aria-label="Find in document">
-                <Icon name="search" size={16} />
+                <Icon name="search" />
               </Button>
             </Tip>
             <output aria-label="Search matches" aria-live="polite">
@@ -246,7 +246,7 @@ export function NativeDocument({
                 disabled={!searchResult?.total}
                 onClick={() => void control((controller) => controller.previousSearchResult())}
               >
-                <Icon name="back" size={16} />
+                <Icon name="back" />
               </Button>
             </Tip>
             <Tip label="Next match">
@@ -258,7 +258,7 @@ export function NativeDocument({
                 disabled={!searchResult?.total}
                 onClick={() => void control((controller) => controller.nextSearchResult())}
               >
-                <Icon name="forward" size={16} />
+                <Icon name="forward" />
               </Button>
             </Tip>
           </form>

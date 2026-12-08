@@ -195,7 +195,7 @@ export function KnowledgePageView({
               className="mr-1 inline-flex items-center gap-0.5 text-muted-foreground"
               aria-label={parent ? `Back to ${parent.title}` : "Back to overview"}
             >
-              <Icon name="back" size={14} />
+              <Icon name="back" size="sm" />
             </a>
           )}
           <a href={knowledgeHref()} className="text-muted-foreground">
@@ -374,7 +374,7 @@ function Subpages({ pages, onAdd }: { pages: KnowledgeTreeNode[]; onAdd: () => v
       <div className="flex items-center justify-between">
         <h2 className="m-0 text-sm font-semibold text-muted-foreground">Subpages</h2>
         <Button type="button" variant="ghost" size="xs" onClick={onAdd}>
-          <Icon name="plus" size={12} />
+          <Icon name="plus" />
           Add subpage
         </Button>
       </div>
@@ -388,7 +388,7 @@ function Subpages({ pages, onAdd }: { pages: KnowledgeTreeNode[]; onAdd: () => v
                 href={knowledgeHref(c.id)}
                 className="flex min-w-0 items-start gap-2 rounded-xl border px-3 py-2 text-foreground no-underline hover:bg-muted"
               >
-                <Icon name="page" size={16} className="mt-0.5 shrink-0 text-muted-foreground" />
+                <Icon name="page" className="mt-0.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-medium">{c.title}</span>
                   {c.description ? (
@@ -436,12 +436,12 @@ function PageActions({
           aria-label="Ask about this page"
           onClick={() => onDialog("ask")}
         >
-          <Icon name="chat" size={16} />
+          <Icon name="chat" />
         </Button>
       </Tip>
       <Tip label="Edit">
         <Button type="button" variant="ghost" size="icon-sm" aria-label="Edit" onClick={onEdit}>
-          <Icon name="edit" size={16} />
+          <Icon name="edit" />
         </Button>
       </Tip>
       <Tip
@@ -456,7 +456,7 @@ function PageActions({
           pressed={page.pinned}
           onPressedChange={(pinned) => void flag({ pinned })}
         >
-          <Icon name="pin" size={16} />
+          <Icon name="pin" />
         </Toggle>
       </Tip>
       <Tip
@@ -471,7 +471,7 @@ function PageActions({
           pressed={page.locked}
           onPressedChange={(locked) => void flag({ locked })}
         >
-          <Icon name="lock" size={16} />
+          <Icon name="lock" />
         </Toggle>
       </Tip>
       <DropdownMenu>
@@ -482,26 +482,26 @@ function PageActions({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={onNewChild}>
-            <Icon name="plus" size={16} /> Add subpage
+            <Icon name="plus" /> Add subpage
           </DropdownMenuItem>
           {!page.inbox && (
             <DropdownMenuItem onSelect={() => onDialog("move")}>
-              <Icon name="forward" size={16} /> Move to…
+              <Icon name="forward" /> Move to…
             </DropdownMenuItem>
           )}
           <DropdownMenuItem onSelect={() => onDialog("history")}>
-            <Icon name="history" size={16} /> History
+            <Icon name="history" /> History
           </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <a href={api.knowledgeMarkdownUrl(page.id)} download>
-              <Icon name="down" size={16} /> Download .md
+              <Icon name="down" /> Download .md
             </a>
           </DropdownMenuItem>
           {!page.inbox && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={() => onDialog("trash")}>
-                <Icon name="trash" size={16} /> Move to Trash
+                <Icon name="trash" /> Move to Trash
               </DropdownMenuItem>
             </>
           )}
@@ -538,7 +538,7 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
                 href={`/library/${encodeURIComponent(f.fileId)}`}
                 className="flex min-w-0 items-center gap-1.5"
               >
-                <Icon name="file" size={14} className="shrink-0" />
+                <Icon name="file" size="sm" className="shrink-0" />
                 <span className="truncate">{f.name ?? f.fileId}</span>
                 {f.versionId && <span className="shrink-0 text-xs text-muted-foreground">pinned version</span>}
               </a>
@@ -547,7 +547,7 @@ function PageLinks({ detail }: { detail: KnowledgePageDetail }) {
                 key={`${f.fileId}@${f.versionId ?? ""}`}
                 className="flex items-center gap-1.5 text-muted-foreground"
               >
-                <Icon name="file" size={14} />
+                <Icon name="file" size="sm" />
                 <span className="truncate line-through">{f.name ?? f.fileId}</span>
                 <span className="text-xs">File removed</span>
               </span>
@@ -596,7 +596,7 @@ function HistoryDialog({
                       <Badge variant="attention">External</Badge>
                     ) : (
                       <Tip label="Written by a chat that had read outside content">
-                        <Icon name="globe" size={12} className="text-attention-text" />
+                        <Icon name="globe" size="xs" className="text-attention-text" />
                       </Tip>
                     ))}
                 </span>

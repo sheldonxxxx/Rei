@@ -101,7 +101,7 @@ export function AvatarPicker({ agent, api, onClose }: Props) {
               aria-busy={reading}
               onClick={() => fileInput.current?.click()}
             >
-              <Icon name="upload" size={16} />
+              <Icon name="upload" />
               {reading ? "Reading…" : "Upload a picture"}
             </Button>
           </div>
@@ -156,7 +156,7 @@ export function AvatarChoices({ choice, disabled, onChange, children }: AvatarCh
               />
               <Icon
                 name="check"
-                size={14}
+                size="sm"
                 className="absolute top-1.5 right-1.5 hidden text-accent-foreground peer-checked:block"
               />
               <Avatar value={value} size={52} />

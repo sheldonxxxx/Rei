@@ -8,9 +8,9 @@ import {
   type UsageResponse,
   type UsageTotals,
 } from "@rei/protocol";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
 import { UsagePage } from "./UsagePage.tsx";
 

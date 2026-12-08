@@ -295,7 +295,7 @@ function SettingsWindowBody({
                   className={navLink}
                   aria-current={section === s || (s === "plugins" && isCapabilityView(section)) ? "page" : undefined}
                 >
-                  <Icon name={SECTIONS[s].icon} size={18} />
+                  <Icon name={SECTIONS[s].icon} size="lg" />
                   <span className="row-title truncate">{SECTIONS[s].label}</span>
                 </a>
               </li>
@@ -343,9 +343,9 @@ function SettingsWindowBody({
                 {SETTINGS_SECTIONS.map((s) => (
                   <li key={s}>
                     <a href={settingsHref(s)} className={` ${navLink} min-h-13 text-base`}>
-                      <Icon name={SECTIONS[s].icon} size={18} />
+                      <Icon name={SECTIONS[s].icon} size="lg" />
                       <span className="row-title flex-1">{SECTIONS[s].label}</span>
-                      <Icon name="forward" size={16} />
+                      <Icon name="forward" />
                     </a>
                   </li>
                 ))}
@@ -463,7 +463,7 @@ function GeneralSettings({
           <DevicesSettings api={api} onLogout={onLogout} />
           <div className="flex border-t py-5">
             <Button type="button" variant="outline" className="w-fit" onClick={onLogout}>
-              <Icon name="logout" size={18} />
+              <Icon name="logout" />
               Log out
             </Button>
           </div>

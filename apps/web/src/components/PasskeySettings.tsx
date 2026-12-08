@@ -85,7 +85,7 @@ export function PasskeySettings({ api }: { api: Api }) {
               </span>
               <Tip label="Remove">
                 <Button variant="ghost" size="icon-sm" aria-label={`Remove ${p.label}`} onClick={() => void remove(p)}>
-                  <Icon name="trash" size={16} />
+                  <Icon name="trash" />
                 </Button>
               </Tip>
             </li>

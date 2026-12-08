@@ -31,7 +31,7 @@ export function PageShell({ title, titleLabel, backLabel = "Back", onBack, actio
           onClick={onBack}
           aria-label={backLabel}
         >
-          <Icon name="back" size={16} />
+          <Icon name="back" />
           {backLabel}
         </Button>
       )}

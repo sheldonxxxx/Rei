@@ -979,7 +979,7 @@ export function ChatView({
                     menuPick.current = () => setSettingsOpen(true);
                   }}
                 >
-                  <Icon name="sliders" size={16} /> Agent settings
+                  <Icon name="sliders" /> Agent settings
                 </DropdownMenuItem>
               )}
               {full && (
@@ -988,7 +988,7 @@ export function ChatView({
                     menuPick.current = () => openInspector(null);
                   }}
                 >
-                  <Icon name="search" size={16} /> Inspect chat
+                  <Icon name="search" /> Inspect chat
                 </DropdownMenuItem>
               )}
               {canDeleteAgent && (
@@ -998,7 +998,7 @@ export function ChatView({
                     menuPick.current = () => setConfirmAgentDelete(true);
                   }}
                 >
-                  <Icon name="trash" size={16} /> Delete agent
+                  <Icon name="trash" /> Delete agent
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem
@@ -1007,7 +1007,7 @@ export function ChatView({
                   menuPick.current = () => setConfirmDelete(true);
                 }}
               >
-                <Icon name="trash" size={16} /> {home ? "Clear Home chat" : "Delete chat"}
+                <Icon name="trash" /> {home ? "Clear Home chat" : "Delete chat"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1186,7 +1186,7 @@ export function ChatView({
                               className="m-0 flex items-start gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-left text-sm text-destructive"
                               role="alert"
                             >
-                              <Icon name="alert" size={16} className="mt-0.5 shrink-0" />
+                              <Icon name="alert" className="mt-0.5 shrink-0" />
                               <span>{describeErrorInfo(failure.error)}</span>
                             </p>
                           )}
@@ -1460,7 +1460,7 @@ function ContextLine({ session, sessions }: { session: Session; sessions: Sessio
   return (
     <div className="chat-context flex flex-wrap items-center gap-x-3.5 gap-y-1 border-b border-sidebar-border bg-sidebar px-4 py-1.5 text-xs text-muted-foreground max-md:px-3.5">
       <p className="context-origin m-0 flex min-w-0 items-center gap-1.5">
-        <Icon name={session.origin === "fork" ? "branch" : "spawned"} size={14} />
+        <Icon name={session.origin === "fork" ? "branch" : "spawned"} size="sm" />
         <span className="min-w-0 truncate [&_a]:text-foreground">{content}</span>
       </p>
     </div>

@@ -108,7 +108,7 @@ export function LoginForm({
         </Button>
         {passkeys && passkeysSupported() && (
           <Button variant="outline" type="button" disabled={busy} onClick={() => void signInWithPasskeyClick()}>
-            <Icon name="key" size={16} />
+            <Icon name="key" />
             Sign in with a passkey
           </Button>
         )}

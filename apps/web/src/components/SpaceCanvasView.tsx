@@ -368,7 +368,7 @@ export function SpaceCanvasView({
           className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Icon name="alert" size={14} className="shrink-0" />
+            <Icon name="alert" size="sm" className="shrink-0" />
             <span className="truncate">Canvas script error: {runtimeError}</span>
           </div>
           <div className="flex items-center gap-1.5">

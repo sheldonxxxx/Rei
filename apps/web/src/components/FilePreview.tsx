@@ -196,7 +196,7 @@ export function FilePreview({
                 aria-expanded={info}
                 onClick={() => setInfo(!info)}
               >
-                <Icon name="info" size={18} />
+                <Icon name="info" />
               </Button>
             </Tip>
           )}
@@ -210,14 +210,14 @@ export function FilePreview({
                 aria-expanded={history}
                 onClick={() => setHistory(!history)}
               >
-                <Icon name="history" size={18} />
+                <Icon name="history" />
               </Button>
             </Tip>
           )}
           <Tip label="Download">
             <Button asChild variant="ghost" size="icon-sm">
               <a href={contentUrl} download={file.name} aria-label="Download">
-                <Icon name="download" size={18} />
+                <Icon name="download" />
               </a>
             </Button>
           </Tip>
@@ -235,7 +235,7 @@ export function FilePreview({
                   )
                 }
               >
-                <Icon name="trash" size={18} />
+                <Icon name="trash" />
               </Button>
             </Tip>
           )}
@@ -248,7 +248,7 @@ export function FilePreview({
               aria-label="Close preview"
               onClick={onClose}
             >
-              <Icon name="close" size={18} />
+              <Icon name="close" />
             </Button>
           </Tip>
         </header>

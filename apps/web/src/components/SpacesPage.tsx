@@ -260,7 +260,7 @@ export function SpacesPage({
             aria-label="Back to Spaces"
             onClick={() => navigate(spaceHref())}
           >
-            <Icon name="back" size={16} />
+            <Icon name="back" />
           </Button>
           <h1 className="m-0 text-base font-semibold">Spaces Trash</h1>
           <span className="text-xs text-muted-foreground">Items stay in Trash for 30 days.</span>
@@ -328,7 +328,7 @@ export function SpacesPage({
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5 pt-[calc(0.625rem+var(--safe-t))]">
         <Button type="button" variant="ghost" size="icon-sm" className="md:hidden" aria-label="Back" onClick={onBack}>
-          <Icon name="back" size={16} />
+          <Icon name="back" />
         </Button>
         <h1 className="m-0 mr-auto text-base font-semibold">Spaces</h1>
         <div className="flex flex-wrap items-center gap-2">
@@ -371,7 +371,7 @@ export function SpacesPage({
             className="h-8 gap-1.5"
             onClick={() => navigate(spaceHref(SPACES_TRASH_ROUTE))}
           >
-            <Icon name="trash" size={14} />
+            <Icon name="trash" />
             <span>Trash</span>
             {trashedCount > 0 && <Badge variant="secondary">{trashedCount}</Badge>}
           </Button>
@@ -384,7 +384,7 @@ export function SpacesPage({
               setCreateOpen(true);
             }}
           >
-            <Icon name="plus" size={14} />
+            <Icon name="plus" />
             New Space
           </Button>
         </div>
@@ -461,7 +461,7 @@ export function SpacesPage({
                       aria-label={s.pinned ? `Unpin ${s.title}` : `Pin ${s.title}`}
                       onClick={() => void togglePin(s)}
                     >
-                      <Icon name="pin" size={14} />
+                      <Icon name="pin" />
                     </Button>
                   </Tip>
                 </li>

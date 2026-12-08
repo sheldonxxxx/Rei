@@ -150,7 +150,7 @@ export function KnowledgeQuickView({ id, api, target, rev, closing = false, onOp
             <Button asChild variant="ghost" size="sm" className="shrink-0 text-muted-foreground">
               <a href={openHref} className="no-underline">
                 Open in Knowledge
-                <Icon name="external" size={14} />
+                <Icon name="external" />
               </a>
             </Button>
             <Tip label="Close">

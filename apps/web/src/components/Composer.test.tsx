@@ -1,7 +1,7 @@
 import { DEFAULT_AGENT_CAPABILITIES } from "@rei/protocol";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@/test/render.tsx";
 import { message } from "../test/fixtures.ts";
 import { Composer, type ComposerHandle } from "./Composer.tsx";
 

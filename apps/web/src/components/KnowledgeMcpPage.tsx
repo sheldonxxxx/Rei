@@ -159,7 +159,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
                 setEditing({ mode: "create" });
               }}
             >
-              <Icon name="plus" size={16} />
+              <Icon name="plus" />
               New token
             </Button>
           ) : undefined
@@ -205,7 +205,7 @@ export function KnowledgeMcpPage({ api }: { api: McpApi }) {
               <Empty className="border bg-card">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
-                    <Icon name="plug" size={20} />
+                    <Icon name="plug" />
                   </EmptyMedia>
                   <EmptyTitle>No MCP tokens yet</EmptyTitle>
                   <EmptyDescription>
@@ -360,7 +360,7 @@ function TokenRow({
               aria-label={`Edit ${token.name}`}
               onClick={onEdit}
             >
-              <Icon name="edit" size={16} />
+              <Icon name="edit" />
             </Button>
           </Tip>
           <Tip label="Rotate secret">
@@ -372,7 +372,7 @@ function TokenRow({
               aria-label={`Rotate secret for ${token.name}`}
               onClick={onRotate}
             >
-              <Icon name="reload" size={16} />
+              <Icon name="reload" />
             </Button>
           </Tip>
           <Tip label="Revoke">
@@ -384,7 +384,7 @@ function TokenRow({
               aria-label={`Revoke ${token.name}`}
               onClick={onRevoke}
             >
-              <Icon name="trash" size={16} />
+              <Icon name="trash" />
             </Button>
           </Tip>
         </div>
@@ -416,7 +416,7 @@ function TokenRow({
               key={p.pageId}
               className="inline-flex max-w-full items-center gap-1.5 rounded-xl border bg-muted/40 px-2.5 py-1 text-xs"
             >
-              <Icon name="folder" size={12} className="shrink-0 text-muted-foreground" />
+              <Icon name="folder" size="xs" className="shrink-0 text-muted-foreground" />
               <span className="truncate">{p.path ?? p.title ?? p.pageId}</span>
               {p.status === "trashed" && <Badge variant="attention">In Trash</Badge>}
               {p.status === "missing" && <Badge variant="destructive">Missing</Badge>}

@@ -83,7 +83,7 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
   return (
     <div className="step-detail flex min-w-0 flex-col gap-2.5">
       <p className="step-detail-title m-0 flex min-w-0 items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">
-        <Icon name={activityIcon(step, outcomes)} size={16} />
+        <Icon name={activityIcon(step, outcomes)} />
         <span>{activityLabel(step)}</span>
       </p>
       {error && (
@@ -93,7 +93,7 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
       )}
       {detail?.llm?.error && (
         <p className={NOTE_ERROR} role="note">
-          <Icon name="alert" size={16} />
+          <Icon name="alert" />
           <span>{detail.llm.error.message}</span>
         </p>
       )}
@@ -386,7 +386,7 @@ function ToolDetail({
           {detail.truncated && <p className={NOTE}>Some long text was cut to 200,000 characters.</p>}
           {detail.tool.isError && (
             <p className={NOTE_ERROR} role="note">
-              <Icon name="alert" size={16} />
+              <Icon name="alert" />
               <span>The tool reported an error.</span>
             </p>
           )}
@@ -512,7 +512,7 @@ function ScriptCalls({
                   <span className="truncate font-mono text-xs text-muted-foreground">{c.args}</span>
                   {c.error && <span className="text-xs text-destructive [overflow-wrap:anywhere]">{c.error}</span>}
                 </span>
-                {nested && onOpenStep && <Icon name="forward" size={14} className="shrink-0 text-muted-foreground" />}
+                {nested && onOpenStep && <Icon name="forward" size="sm" className="shrink-0 text-muted-foreground" />}
               </>
             );
             const row = "flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-left text-sm";
@@ -618,7 +618,7 @@ function WebFetch({ api, stepId, details: d }: { api: Api; stepId: string; detai
               aria-expanded={open}
               onClick={toggle}
             >
-              <Icon name="page" size={16} />
+              <Icon name="page" />
             </Button>
           </Tip>
         )}

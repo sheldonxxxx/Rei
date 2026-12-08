@@ -82,7 +82,7 @@ export function MapView({ props }: { props: MapProps }) {
               {p.note && <p className="ui-sub">{p.note}</p>}
               <a className="card-link" href={osmLink(p.lat, p.lon)} target="_blank" rel="noopener noreferrer">
                 Open in Maps
-                <Icon name="external" size={14} />
+                <Icon name="external" size="sm" />
                 <span className="sr-only"> ({p.name})</span>
               </a>
             </div>

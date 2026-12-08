@@ -1,5 +1,5 @@
-import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, renderHook, screen } from "@/test/render.tsx";
 import { enterIndex, MotionRegion, prefersReducedMotion, useArrival, useRegionLive } from "./motion.tsx";
 
 /** Run the two frames the region waits for, so the flip lands inside act(). */
