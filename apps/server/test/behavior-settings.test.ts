@@ -71,6 +71,27 @@ describe("behavior settings", () => {
     expect(behaviorSettings(store, CONFIGLESS).codeMode.enabled).toBe(false);
   });
 
+  it("saves delegation routing settings, off by default, validates model format, and resets", () => {
+    const { store } = fixture();
+    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: false, model: null });
+    updateBehavior(store, CONFIGLESS, {
+      delegationRouting: { enabled: true, model: "dec_1/@cf/cloudflare/clef-flash" },
+    });
+    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({
+      enabled: true,
+      model: "dec_1/@cf/cloudflare/clef-flash",
+    });
+    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { enabled: "yes" } })).toThrow(/on or off/);
+    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { model: "no-slash" } })).toThrow(/providerId/);
+    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { model: "has space/model" } })).toThrow(
+      /providerId/,
+    );
+    updateBehavior(store, CONFIGLESS, { delegationRouting: { model: null } });
+    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: true, model: null });
+    updateBehavior(store, CONFIGLESS, null);
+    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: false, model: null });
+  });
+
   it("never allows a zero or above-ceiling run limit, and rejects bad input without saving", () => {
     const { store } = fixture();
     expect(() => updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: 0 } })).toThrow(/Model calls/);

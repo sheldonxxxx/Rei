@@ -12,6 +12,7 @@ import type {
   UpdateAgentRequest,
 } from "@rei/protocol";
 import {
+  AGENT_DESCRIPTION_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
   READ_WRITE_ACCESS,
   resolveAgentCapabilities,
@@ -238,12 +239,14 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   const [availableSpaces, setAvailableSpaces] = useState<SpaceSummary[] | null>(null);
   const [spacesError, setSpacesError] = useState("");
   const nameId = useId();
+  const descriptionId = useId();
   const modelId = useId();
   const effortId = useId();
   const effortHelpId = useId();
   const [open, setOpen] = useState(true);
   const changingLook = useRef(false);
   const [name, setName] = useState(agent.name);
+  const [description, setDescription] = useState(agent.description ?? "");
   const [choice, setChoice] = useState(agent.model ?? DEFAULT_CHOICE);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(agent.thinkingLevel);
   const [networkMode, setNetworkMode] = useState<SandboxNetworkMode>(agent.networkMode);
@@ -368,9 +371,11 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   }, [section]);
 
   const trimmed = name.trim();
+  const trimmedDescription = description.trim();
   const chosen = choice === DEFAULT_CHOICE ? null : choice; // null is "the default model"
   const patch: UpdateAgentRequest = {};
   if (mode === "agent" && trimmed !== agent.name) patch.name = trimmed;
+  if (mode === "agent" && trimmedDescription !== (agent.description ?? "")) patch.description = trimmedDescription;
   if (
     mode === "agent" &&
     JSON.stringify(allowedConnectorIds?.toSorted() ?? null) !==
@@ -409,6 +414,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   if (mode === "model" && thinkingLevel !== agent.thinkingLevel) patch.thinkingLevel = thinkingLevel;
   const changed = Object.keys(patch).length > 0;
   const nameBad = trimmed.length < 1 || trimmed.length > AGENT_NAME_MAX_CHARS;
+  const descriptionBad = trimmedDescription.length > AGENT_DESCRIPTION_MAX_CHARS;
   const options = catalog?.models ?? [];
   const defaultAvailable = !!catalog && options.includes(catalog.default);
   const supported = catalog?.thinkingLevels?.[chosen ?? catalog.default];
@@ -548,7 +554,12 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
           Cancel
         </Button>
-        <Button type="button" disabled={busy || !changed || nameBad} aria-busy={busy} onClick={() => void save()}>
+        <Button
+          type="button"
+          disabled={busy || !changed || nameBad || descriptionBad}
+          aria-busy={busy}
+          onClick={() => void save()}
+        >
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
@@ -589,6 +600,25 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               aria-invalid={nameBad || undefined}
               onChange={(e) => setName(e.target.value)}
             />
+          </Field>
+          <Field className="setting-row min-w-0 gap-2 py-5">
+            <Label htmlFor={descriptionId} className="setting-label text-sm font-medium">
+              Description
+            </Label>
+            <Textarea
+              id={descriptionId}
+              value={description}
+              rows={3}
+              maxLength={AGENT_DESCRIPTION_MAX_CHARS}
+              disabled={busy}
+              aria-invalid={descriptionBad || undefined}
+              aria-describedby={`${descriptionId}-help`}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <FieldDescription id={`${descriptionId}-help`}>
+              Short summary of what this agent specializes in. Used by delegation routing to decide when to hand work to
+              this agent.
+            </FieldDescription>
           </Field>
           {/* The field is here from the first paint, disabled until its text arrives: a surface that fetches must reserve
               the space it will fill, or the panel jumps as it grows. */}

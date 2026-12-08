@@ -23,6 +23,8 @@ export type GrantId = string;
 export interface Agent {
   id: AgentId;
   name: string;
+  /** Optional short routing summary of what this agent specializes in. */
+  description?: string;
   /**
    * How the agent looks (the floating assistant in the browser view, the sidebar, the chat header). One of:
    * - `bot:<id>`: a built-in bot drawn by the PWA (AGENT_BOT_AVATARS); an id the PWA doesn't know shows the default bot

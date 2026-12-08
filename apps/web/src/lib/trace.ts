@@ -41,6 +41,11 @@ export function stepLine(s: StepSummary): string {
       .join(" · ");
   }
   if (s.type === "capabilities.changed") return s.summary ?? "Connector tools changed";
+  if (s.type === "delegation.routing") {
+    return [s.summary ?? "Delegation routing", s.model, time, s.status === "error" ? "failed" : ""]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const decision = s.decision
     ? s.status === "blocked" && s.decision === "ask"
       ? "waiting for you"

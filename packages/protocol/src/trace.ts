@@ -27,8 +27,11 @@ export type StepDecision = "allow" | "granted" | "ask" | "deny";
  * - tool.call: one tool call with the policy's decision, its input and its output (every tool goes through
  *   the policy extension, which records it)
  */
-/** `capabilities.changed`: connector tools were added, removed or changed in the open conversation while the run went on. */
-export type StepType = "llm.call" | "tool.call" | "capabilities.changed";
+/**
+ * - `capabilities.changed`: connector tools were added, removed or changed in the open conversation while the run went on.
+ * - `delegation.routing`: a decision model evaluated whether to answer directly, delegate, or steer a worker.
+ */
+export type StepType = "llm.call" | "tool.call" | "capabilities.changed" | "delegation.routing";
 /** `not_executed`: Pi wrote the result itself and the tool never ran (unknown tool, invalid arguments, interrupted…). */
 export type StepStatus = "running" | "ok" | "error" | "blocked" | "cancelled" | "not_executed";
 
@@ -164,6 +167,30 @@ export interface CapabilityChange {
   changed: string[];
 }
 
+export type DelegationRoute = "direct" | "delegate_worker" | "delegate_agent" | "steer_worker" | "uncertain";
+
+/** Recorded evaluation from the decision model before a Home chat reply. */
+export interface DelegationRoutingDetails {
+  provider: string;
+  providerName?: string;
+  model: string;
+  /** The exact body sent to the decision model: its state and questions, so a surprising route can be read back. */
+  request?: unknown;
+  route: DelegationRoute | null;
+  /** The probability the model put on the route it chose (the answers' `confidence` field when they carry no probabilities). */
+  confidence: number | null;
+  probabilities?: Record<string, number>;
+  /** The answers the model returned, as it returned them: the route plus any target question. */
+  answers?: unknown;
+  targetAgentId?: string | null;
+  targetAgentName?: string | null;
+  targetSessionId?: string | null;
+  injected: boolean;
+  suggestion?: string;
+  skippedReason?: string;
+  error?: string;
+}
+
 /** How one web_fetch call read its page and what the result cost, as its Trace step shows it in detail mode. Never page text. */
 // A type, not an interface: it is a tool result's JSON details, which must fit a JSON index signature.
 export type WebFetchDetails = {
@@ -271,6 +298,7 @@ export interface StepDetailResponse {
     script?: { calls: ScriptCall[] };
   };
   change?: CapabilityChange;
+  delegation?: DelegationRoutingDetails;
   payloadBytes: number;
   truncated: boolean;
 }
@@ -320,6 +348,7 @@ export interface SwitchVersionRequest {
  */
 export interface AgentSettingsPatch {
   name?: string;
+  description?: string;
   /** A model id, or null to go back to the default model. */
   model?: string | null;
   thinkingLevel?: ThinkingLevel;

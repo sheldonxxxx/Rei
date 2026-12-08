@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
-import type { AgentCapabilities } from "@rei/protocol";
+import type { AgentCapabilities, ProviderConnection } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
 import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts";
 import type { BrowserService } from "../browser/service.ts";
@@ -67,6 +67,11 @@ import { createChatFormatExtension } from "./chat-format.ts";
 import { createClockExtension } from "./clock-context.ts";
 import type { CodemodeRuntime } from "./codemode.ts";
 import { compactionSettings } from "./context-settings.ts";
+import {
+  createDelegationRouterExtension,
+  DELEGATION_ROUTER_EXTENSION,
+  type DecisionClient,
+} from "./delegation-router.ts";
 import { createDemoExtension } from "./demo-tools.ts";
 import { createGuard, type Guard } from "./guard.ts";
 import {
@@ -163,6 +168,12 @@ export interface TreeManagerDeps {
   mcp?: { service: McpService; directory: ConnectorToolDirectory };
   /** Code mode's sandbox. Each tree installs the `codemode` tool only while the Runtime setting is on. */
   codemode?: CodemodeRuntime;
+  /** Home-chat delegation routing via connected decision model providers. */
+  delegationRouter?: {
+    maxActiveChildren: number;
+    listConnections: () => Promise<ProviderConnection[]>;
+    decisionClient?: DecisionClient | undefined;
+  };
 }
 
 /** The browser's services, filled in once the control plane has built them (the takeover service needs the trees, the tools need the takeover service). */
@@ -202,7 +213,7 @@ export class TreeSession {
  */
 export function droppedExtensions(origin: string | undefined, capabilities?: AgentCapabilities): string[] {
   const drop = [
-    ...(origin === "home" ? [] : ["sessions", "home_events"]),
+    ...(origin === "home" ? [] : ["sessions", "home_events", DELEGATION_ROUTER_EXTENSION]),
     ...(origin === "trigger" ? [] : ["trigger_run"]),
     ...(capabilities ? capabilityDroppedExtensions(capabilities) : []),
   ];
@@ -581,6 +592,25 @@ export class TreeManager {
     install(createUntrustedOutputExtension(d.catalog));
     install(createSessionExtension(treeId, d.store, d.sessionHost, d.catalog));
     install(createHomeEventsExtension(treeId, d.store, d.catalog));
+    if (d.delegationRouter) {
+      install(
+        createDelegationRouterExtension({
+          treeId,
+          store: d.store,
+          recorder: d.recorder,
+          clock: d.clock,
+          log: d.log,
+          defaults: () => this.#defaults(),
+          maxActiveChildren: d.delegationRouter.maxActiveChildren,
+          mode: d.runtime.mode,
+          listConnections: d.delegationRouter.listConnections,
+          decisionClient: d.delegationRouter.decisionClient,
+          connectorNamesForAgent: d.mcp
+            ? (agentId) => d.mcp!.directory.forAgent(agentId).map((c) => c.name)
+            : undefined,
+        }),
+      );
+    }
     if (d.demoTools) install(createDemoExtension(treeId, d.store, d.approvals, d.catalog));
     if (d.exec && execBackend)
       install(

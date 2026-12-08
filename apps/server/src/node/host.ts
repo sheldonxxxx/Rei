@@ -192,6 +192,8 @@ export interface NodeHostOptions {
   backup?: Partial<NonNullable<ControlPlaneDeps["backup"]>>;
   /** Tests: the search service (a fake), instead of the one `config.qdrant` asks for. */
   retrieval?: RetrievalStore;
+  /** Tests: override the decision model client or provider connections used for Home delegation routing. */
+  delegationRouter?: ControlPlaneDeps["delegationRouter"];
 }
 
 export async function createNodeHost(config: NodeConfig, options: NodeHostOptions = {}): Promise<NodeHost> {
@@ -257,6 +259,7 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
       : {}),
     webTools: { ...options.web },
     ...(options.mcp ? { mcp: options.mcp } : {}),
+    ...(options.delegationRouter ? { delegationRouter: options.delegationRouter } : {}),
     memory: {
       ...(embedderKey
         ? { readKey: () => ("file" in embedderKey ? readKeyFile(embedderKey.file) : standin.read()) }

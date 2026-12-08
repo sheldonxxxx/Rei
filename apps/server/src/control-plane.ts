@@ -1,4 +1,4 @@
-import { SURFACE_LIMITS } from "@rei/protocol";
+import { type ProviderConnection, SURFACE_LIMITS } from "@rei/protocol";
 import type { Hono } from "hono";
 import { AttachmentService } from "./attachments/service.ts";
 import { AuthService, type SetupCodeStore } from "./auth/service.ts";
@@ -32,10 +32,11 @@ import { Embedder, type EmbedderConfig, type EmbedderDeps } from "./memory/embed
 import { MemoryService, type MemoryServiceDeps } from "./memory/service.ts";
 import { NotificationService } from "./notify/service.ts";
 import { PiAdapter } from "./pi/adapter.ts";
-import { type BehaviorDefaults, behaviorSettings } from "./pi/behavior-settings.ts";
+import { type BehaviorDefaults, behaviorSettings, updateBehavior } from "./pi/behavior-settings.ts";
 import { ModelCatalog } from "./pi/catalog.ts";
 import { savedTimeZone } from "./pi/clock-context.ts";
 import { type CodemodeLimits, CodemodeRuntime, DEFAULT_CODEMODE_LIMITS } from "./pi/codemode.ts";
+import { createGatewayDecisionClient, type DecisionClient } from "./pi/delegation-router.ts";
 import { type ModelsConfigSource, parseModelsConfig } from "./pi/model-config.ts";
 import { createModelRuntime, type StandinSource } from "./pi/models.ts";
 import { createPolicyExtension, ToolCatalog } from "./pi/policy-ext.ts";
@@ -225,6 +226,11 @@ export interface ControlPlaneDeps {
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
   mcp?: { gatewayUrl?: string };
+  /** Tests: override the decision model client or provider connections used for Home delegation routing. */
+  delegationRouter?: {
+    decisionClient?: DecisionClient;
+    listConnections?: () => Promise<ProviderConnection[]>;
+  };
   /**
    * The embedder's outside pieces (the Node host reads its key file; tests pass a fake fetch) and, for tests, the
    * indexer's timers and batch sizes, and the cosine floor Knowledge meaning search uses with a fake embedder (whose
@@ -295,13 +301,21 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const approvals = new ApprovalStore(store);
   const catalog = new ToolCatalog();
   const auth = new AuthService(db, clock, deps.setupCodes, log, deps.webauthn);
+  const behaviorDefaults: BehaviorDefaults = {
+    maxModelCalls: config.maxModelCallsPerRun,
+    maxRunMs: config.maxRunMs,
+    retry: config.retry,
+    // Rendering is the shared reader's: available whenever web reading is (the gateway is configured).
+  };
   const usedModels = async (id: string): Promise<string[]> => {
     const modelConfig = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
+    const routing = behaviorSettings(store, behaviorDefaults).delegationRouting;
     const choices = [
       ...store.modelsInUse(),
       modelConfig.fast.model,
       modelConfig.standard.model,
       store.metaGet("title_model"),
+      routing.enabled ? routing.model : null,
     ].filter((value): value is string => !!value);
     return [
       ...new Set(
@@ -326,6 +340,10 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
         for (const agentId of store.agentIdsUsingModel(`${id}/${old}`))
           store.updateAgentSettings(agentId, { model: target });
         if (swap(store.metaGet("title_model"), old)) store.metaSet("title_model", target);
+        const currentRouting = behaviorSettings(store, behaviorDefaults).delegationRouting;
+        if (swap(currentRouting.model ?? undefined, old)) {
+          updateBehavior(store, behaviorDefaults, { delegationRouting: { model: target } });
+        }
       }
       const current = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
       let touched = false;
@@ -349,12 +367,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     ...(config.fauxTokensPerSecond !== undefined ? { fauxTokensPerSecond: config.fauxTokensPerSecond } : {}),
   });
   providers.onChanged = async (connections) => runtime.configureProviders(connections);
-  const behaviorDefaults: BehaviorDefaults = {
-    maxModelCalls: config.maxModelCallsPerRun,
-    maxRunMs: config.maxRunMs,
-    retry: config.retry,
-    // Rendering is the shared reader's: available whenever web reading is (the gateway is configured).
-  };
   runtime.setOutputCap(behaviorSettings(store, behaviorDefaults).generation.maxOutputTokens);
   runtime.setNativeSearch(behaviorSettings(store, behaviorDefaults).search.useOpenAiNativeSearch);
   runtime.setModelOverrides(parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined)).overrides);
@@ -475,6 +487,19 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     mcp: { service: mcp, directory: connectorTools },
     limits: { maxModelCallsPerRun: config.maxModelCallsPerRun, maxRunMs: config.maxRunMs },
     codemode,
+    delegationRouter: {
+      maxActiveChildren: config.maxActiveChildren,
+      listConnections: deps.delegationRouter?.listConnections ?? (() => providers.read().then((r) => r.connections)),
+      decisionClient:
+        deps.delegationRouter?.decisionClient ??
+        (config.gatewayUrl
+          ? createGatewayDecisionClient({
+              gatewayUrl: config.gatewayUrl,
+              token: () => deps.standin.read(),
+              ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+            })
+          : undefined),
+    },
     web: {
       egress,
       documents: webDocuments,

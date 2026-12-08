@@ -19,6 +19,7 @@ export function activityLabel(step: StepSummary): string {
       ? "A surface was refused and sent back to fix"
       : "A surface change was refused";
   if (step.type === "capabilities.changed") return "Capabilities changed";
+  if (step.type === "delegation.routing") return "Delegation routing";
   return step.activity?.trim() || step.summary?.trim() || step.toolName?.replaceAll("_", " ") || "Use a tool";
 }
 
@@ -27,6 +28,7 @@ export function activityIcon(step: StepSummary, outcomes?: ApprovalOutcomes): Ic
   if (step.status === "error" || step.status === "blocked" || step.status === "not_executed") return "alert";
   if (step.type === "llm.call") return "sparkle";
   if (step.type === "capabilities.changed") return "puzzle";
+  if (step.type === "delegation.routing") return "branch";
   const name = step.toolName ?? "";
   if (name === "codemode") return "code";
   if (name === "bash") return "terminal";

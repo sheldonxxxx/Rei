@@ -465,6 +465,9 @@
         "name": {
           "type": "string"
         },
+        "description": {
+          "type": "string"
+        },
         "avatar": {
           "type": "string",
           "description": "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge."

@@ -1,5 +1,11 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import type { ActionClass, CapabilityChange, StepDecision, UsagePurpose } from "@rei/protocol";
+import type {
+  ActionClass,
+  CapabilityChange,
+  DelegationRoutingDetails,
+  StepDecision,
+  UsagePurpose,
+} from "@rei/protocol";
 import { type BlobStore, blobRefFor } from "../blobs/blob-store.ts";
 import type { Db } from "../db/db.ts";
 import { normalizeUsage, recordUsageForCompletedStep, type UsageEvidence } from "../usage/accounting.ts";
@@ -332,7 +338,46 @@ export class StepRecorder {
     );
   }
 
-  /** What the policy decided. A call that was let through and whose class acts outside the box counts as a side effect. */
+  /** A delegation-routing evaluation before a Home reply: records provider, model, outcome, and whether a hint was injected. */
+  async recordDelegationRouting(info: {
+    stepId: string;
+    sessionId: string;
+    runId: string;
+    agentId: string;
+    provider: string;
+    model: string;
+    status: "ok" | "error";
+    startedAt: number;
+    latencyMs: number;
+    summary: string;
+    details: DelegationRoutingDetails;
+    inputTokens?: number | undefined;
+    outputTokens?: number | undefined;
+    errorCode?: string | undefined;
+  }): Promise<void> {
+    const payload = await this.#traceBlobs.put(utf8(JSON.stringify(info.details)));
+    this.#db.run(
+      `INSERT INTO steps (
+        id, run_id, session_id, type, provider, model, status, error_code,
+        started_at, latency_ms, input_tokens, output_tokens, payload_blob,
+        side_effect, summary, usage_agent_id
+      ) VALUES (?, ?, ?, 'delegation.routing', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      info.stepId,
+      info.runId,
+      info.sessionId,
+      info.provider,
+      info.model,
+      info.status,
+      info.errorCode ?? null,
+      info.startedAt,
+      info.latencyMs,
+      info.inputTokens ?? null,
+      info.outputTokens ?? null,
+      payload,
+      info.summary,
+      info.agentId,
+    );
+  }
   decideTool(
     stepId: string,
     info: { decision: StepDecision; approvalId?: string; actionClass: ActionClass; summary: string | null },

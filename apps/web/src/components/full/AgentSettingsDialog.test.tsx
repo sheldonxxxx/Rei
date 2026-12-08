@@ -248,3 +248,16 @@ it("scopes Spaces capability and allowedSpaceIds", async () => {
     }),
   );
 });
+
+it("edits and saves the agent description", async () => {
+  const update = setup();
+  fireEvent.change(screen.getByLabelText("Description"), {
+    target: { value: "  Specializes in calendar and inbox triage.  " },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(expect.any(String), {
+      description: "Specializes in calendar and inbox triage.",
+    }),
+  );
+});

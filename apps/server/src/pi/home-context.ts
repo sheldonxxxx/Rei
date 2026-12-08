@@ -4,6 +4,7 @@ import { Tiktoken } from "js-tiktoken/lite";
 import o200k from "js-tiktoken/ranks/o200k_base";
 import { inputDigest } from "../conversation/ledger.ts";
 import type { AppStore } from "../store/store.ts";
+import { stripDelegationSuggestion } from "./delegation-router.ts";
 import type { RunPins } from "./stable-prefix.ts";
 
 export const DEFAULT_HOME_CONTEXT = { idleGapMs: 60 * 60_000, maxTokens: 64_000 } as const;
@@ -169,7 +170,10 @@ export function homeMessages(
   const selected = selectHomeMessages(
     messages,
     budget,
-    humanDigest ? (text: string) => inputDigest(text) === humanDigest : undefined,
+    humanDigest
+      ? (text: string) =>
+          inputDigest(text) === humanDigest || inputDigest(stripDelegationSuggestion(text)) === humanDigest
+      : undefined,
     pins?.windowStart(runId, messages as Entry[]),
     {
       ...(projection.midConversationSystem !== undefined

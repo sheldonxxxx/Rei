@@ -45,6 +45,7 @@ CREATE UNIQUE INDEX auth_sessions_id ON auth_sessions (id);
 CREATE TABLE agents (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
         avatar TEXT NOT NULL,
         instructions TEXT NOT NULL DEFAULT '',
         home_session_id TEXT,
@@ -1445,6 +1446,8 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
         db.exec("ALTER TABLE agents ADD COLUMN allowed_knowledge_page_ids TEXT");
       if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_space_ids"))
         db.exec("ALTER TABLE agents ADD COLUMN allowed_space_ids TEXT");
+      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description"))
+        db.exec("ALTER TABLE agents ADD COLUMN description TEXT NOT NULL DEFAULT ''");
       if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "space_id"))
         db.exec("ALTER TABLE triggers ADD COLUMN space_id TEXT");
       return false;
