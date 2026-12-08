@@ -63,6 +63,18 @@ it("stays hidden once setup is complete, without any browser flag", async () => 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("still asks for a chat provider when only a decision provider is connected", async () => {
+  const api = fakeApi({
+    ...completeStatus,
+    getProviders: vi.fn().mockResolvedValue({
+      connections: [{ id: "judge", kind: "decision", connected: true }],
+    }),
+  });
+  render(<FirstTimeSetupDialog api={api as never} />);
+  expect(await screen.findByRole("region", { name: "Model provider" })).toBeTruthy();
+  expect(screen.queryByText("judge")).toBeNull();
+});
+
 it('saves "Don\'t show again" on the instance when the dialog is closed', async () => {
   const api = fakeApi();
   render(<FirstTimeSetupDialog api={api as never} />);

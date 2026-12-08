@@ -119,6 +119,7 @@ describe("parseSettingsRoute", () => {
     }
     expect(parseSettingsRoute("/settings/providers/fetch")).toEqual({ section: "providers", id: "fetch" });
     expect(parseSettingsRoute(settingsHref("providers", "images"))).toEqual({ section: "providers", id: "images" });
+    expect(parseSettingsRoute(settingsHref("providers", "decision"))).toEqual({ section: "providers", id: "decision" });
     expect(parseSettingsRoute("/settings/providers/nope")).toEqual({ section: "providers", id: null });
   });
 

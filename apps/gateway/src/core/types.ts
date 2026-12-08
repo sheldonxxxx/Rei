@@ -36,6 +36,7 @@ export interface ProviderManager {
   save(input: SaveProviderConnectionRequest): Promise<ProviderConnection>;
   remove(id: string): Promise<void>;
   token(id: string): Promise<string>;
+  decisionEndpoint(id: string): Promise<{ connection: ProviderConnection; key: string } | undefined>;
   upstreams(): Promise<UpstreamRule[]>;
   startOpenAiOAuth(): Promise<{ authorizationUrl: string }>;
   submitOpenAiOAuthCallback(url: string): Promise<void>;

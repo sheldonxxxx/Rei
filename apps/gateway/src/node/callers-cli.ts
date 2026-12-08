@@ -13,8 +13,8 @@ export interface CallersCliEnv {
 
 const USAGE = `usage: callers <command>
   list
-  add <id> [--note <text>] [--scopes models,search,embeddings,read,read-local] [budget flags]
-  set <id> [--note <text>] [--scopes models,search,embeddings,read,read-local] [budget flags]
+  add <id> [--note <text>] [--scopes models,decisions,search,embeddings,read,read-local] [budget flags]
+  set <id> [--note <text>] [--scopes models,decisions,search,embeddings,read,read-local] [budget flags]
   rotate <id> [--grace <seconds>]      the old token keeps working for the grace (default 86400; 0 ends it at once)
   revoke <id>
   usage [--since <hours>h | <days>d]   default 24h
@@ -24,7 +24,7 @@ budget flags (a whole number from 0 to 16, or "none" for no cap):
   --search <n>          searches in flight
   --embeddings <n>      embedding calls in flight
   --reads <n>           page reads in flight
-scopes: read-local lets a caller ask for pages on the local network; it is not in the default set.`;
+scopes: decisions and read-local are opt-in. read-local permits reading pages on the local network.`;
 
 class UsageError extends Error {}
 

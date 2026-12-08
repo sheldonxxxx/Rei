@@ -170,7 +170,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     return { ...found, contextWindow, maxTokens } as Model<Api>;
   };
   const applyConnections = async (connections: ProviderConnection[]) => {
-    connections = connections.filter((connection) => connection.connected);
+    connections = connections.filter((connection) => connection.connected && connection.kind !== "decision");
     const next = new Set(
       connections
         .filter((connection) => connection.kind === "openai-compatible" && connection.baseUrl)

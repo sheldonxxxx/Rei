@@ -6180,6 +6180,7 @@
             "items": {
               "enum": [
                 "models",
+                "decisions",
                 "search",
                 "embeddings",
                 "read",
@@ -22903,7 +22904,8 @@
                           "kind": {
                             "enum": [
                               "openai",
-                              "openai-compatible"
+                              "openai-compatible",
+                              "decision"
                             ]
                           },
                           "auth": {
@@ -22922,6 +22924,12 @@
                             "enum": [
                               "chat",
                               "responses"
+                            ]
+                          },
+                          "decisionApi": {
+                            "enum": [
+                              "systemone",
+                              "cloudflare"
                             ]
                           },
                           "models": {
@@ -23081,7 +23089,8 @@
                     "kind": {
                       "enum": [
                         "openai",
-                        "openai-compatible"
+                        "openai-compatible",
+                        "decision"
                       ]
                     },
                     "auth": {
@@ -23100,6 +23109,12 @@
                       "enum": [
                         "chat",
                         "responses"
+                      ]
+                    },
+                    "decisionApi": {
+                      "enum": [
+                        "systemone",
+                        "cloudflare"
                       ]
                     },
                     "models": {
@@ -23244,7 +23259,8 @@
                   "kind": {
                     "enum": [
                       "openai",
-                      "openai-compatible"
+                      "openai-compatible",
+                      "decision"
                     ]
                   },
                   "auth": {
@@ -23263,6 +23279,12 @@
                     "enum": [
                       "chat",
                       "responses"
+                    ]
+                  },
+                  "decisionApi": {
+                    "enum": [
+                      "systemone",
+                      "cloudflare"
                     ]
                   },
                   "models": {
@@ -23428,7 +23450,8 @@
                     "kind": {
                       "enum": [
                         "openai",
-                        "openai-compatible"
+                        "openai-compatible",
+                        "decision"
                       ]
                     },
                     "auth": {
@@ -23447,6 +23470,12 @@
                       "enum": [
                         "chat",
                         "responses"
+                      ]
+                    },
+                    "decisionApi": {
+                      "enum": [
+                        "systemone",
+                        "cloudflare"
                       ]
                     },
                     "models": {

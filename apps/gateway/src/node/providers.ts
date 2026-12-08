@@ -3,6 +3,7 @@ import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import {
+  CLOUDFLARE_DECISION_MODELS,
   type ModelLimits,
   OPENCODE_GO_BASE_URL,
   type ProviderConnection,
@@ -141,7 +142,10 @@ export class FileProviderManager implements ProviderManager {
     return Promise.all(
       this.#all().map(async (row) => ({
         ...row,
-        connected: row.kind === "openai-compatible" || !!(await this.#credentials.read(row.id)),
+        connected:
+          row.kind === "openai-compatible" ||
+          row.decisionApi === "systemone" ||
+          !!(await this.#credentials.read(row.id)),
       })),
     );
   }
@@ -157,6 +161,8 @@ export class FileProviderManager implements ProviderManager {
     return this.#enqueue(() => this.#save(input));
   }
   async #save(input: SaveProviderConnectionRequest): Promise<ProviderConnection> {
+    if (input.kind !== "openai" && input.kind !== "openai-compatible" && input.kind !== "decision")
+      throw new Error("Choose a provider type.");
     const reservedId = input.kind === "openai" ? "openai" : undefined;
     const id = input.id?.trim() || reservedId || crypto.randomUUID().slice(0, 12);
     if (!ID.test(id)) throw new Error("Connection id must use letters, numbers, dashes or underscores.");
@@ -167,10 +173,25 @@ export class FileProviderManager implements ProviderManager {
     const models = [...new Set((input.models ?? []).map((m) => m.trim()).filter(Boolean))];
     if (models.length > 200 || models.some((m) => m.length > 100 || /[\r\n\0]/.test(m)))
       throw new Error("Enter up to 200 valid model ids.");
-    if (input.kind === "openai-compatible" && models.length === 0)
+    if (input.kind !== "openai" && models.length === 0)
       throw new Error("Enter at least one model ID for this endpoint.");
     let baseUrl: string | undefined;
-    if (input.kind === "openai-compatible") baseUrl = endpointUrl(input.baseUrl ?? "");
+    if (input.kind !== "openai") baseUrl = endpointUrl(input.baseUrl ?? "");
+    const decisionApi = input.decisionApi;
+    if (input.kind === "decision") {
+      if (decisionApi !== "systemone" && decisionApi !== "cloudflare")
+        throw new Error("Choose a decision endpoint API.");
+      if (input.api !== undefined || input.auth === "oauth")
+        throw new Error("Use the decision API and an optional API key.");
+      if (decisionApi === "cloudflare") {
+        if (!/^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[A-Za-z0-9_-]+\/ai$/.test(baseUrl ?? ""))
+          throw new Error("Enter the Workers AI account URL ending in /ai.");
+        if (models.some((id) => !CLOUDFLARE_DECISION_MODELS.some((model) => model === id)))
+          throw new Error("Choose a Cloudflare Clef decision model.");
+      }
+    } else if (decisionApi !== undefined) {
+      throw new Error("Choose a decision provider to configure a decision endpoint.");
+    }
     if (input.api !== undefined && input.api !== "chat" && input.api !== "responses")
       throw new Error("Choose Chat Completions or Responses for this endpoint.");
     const api = input.kind === "openai-compatible" && input.api === "responses" ? "responses" : undefined;
@@ -181,11 +202,19 @@ export class FileProviderManager implements ProviderManager {
       throw new Error("A connection cannot change provider type. Remove it and add a new connection instead.");
     const key = input.apiKey?.trim();
     const old = await this.#credentials.read(id);
+    if (
+      input.kind === "decision" &&
+      previous &&
+      old?.type === "api_key" &&
+      !key &&
+      (previous.baseUrl !== baseUrl || previous.decisionApi !== decisionApi)
+    )
+      throw new Error("Enter an API key again when changing the endpoint for a keyed decision provider.");
     if (auth === "oauth") {
       if (!old || old.type !== "oauth") throw new Error("Sign in with ChatGPT to create this connection.");
     } else if (key) {
       await this.#credentials.modify(id, async () => ({ type: "api_key", key }) satisfies Credential);
-    } else if (old?.type !== "api_key" && input.kind !== "openai-compatible") {
+    } else if (old?.type !== "api_key" && (input.kind === "openai" || decisionApi === "cloudflare")) {
       throw new Error("An API key is required for this connection.");
     }
     // Limits from the last scan are kept while their models are listed; a save that sends new ones replaces them.
@@ -198,6 +227,7 @@ export class FileProviderManager implements ProviderManager {
       connected: true,
       ...(baseUrl ? { baseUrl } : {}),
       ...(api ? { api } : {}),
+      ...(decisionApi ? { decisionApi } : {}),
       models,
       ...(Object.keys(modelInfo).length > 0 ? { modelInfo } : {}),
     };
@@ -209,6 +239,7 @@ export class FileProviderManager implements ProviderManager {
   ): Promise<{ models: string[]; modelInfo?: Record<string, ModelLimits> }> {
     const baseUrl = endpointUrl(input.baseUrl);
     const saved = input.id ? this.#all().find((row) => row.id === input.id) : undefined;
+    if (saved?.kind === "decision") throw new Error("Enter decision model IDs in the decision provider settings.");
     // Never send a saved key to a changed endpoint or to a redirect destination.
     const key = input.apiKey?.trim() || (saved?.baseUrl === baseUrl ? await this.token(saved.id) : "");
     let response: Response;
@@ -271,9 +302,20 @@ export class FileProviderManager implements ProviderManager {
       this.#write(this.#all().filter((r) => r.id !== id));
     });
   }
+  decisionEndpoint(id: string): Promise<{ connection: ProviderConnection; key: string } | undefined> {
+    return this.#enqueue(async () => {
+      const connection = this.#all().find((row) => row.id === id && row.kind === "decision");
+      if (!connection?.baseUrl || !connection.decisionApi) return undefined;
+      const credential = await this.#credentials.read(id);
+      const key = credential?.type === "api_key" ? (credential.key ?? "") : "";
+      if (!key && connection.decisionApi === "cloudflare") return undefined;
+      return { connection, key };
+    });
+  }
   async token(id: string): Promise<string> {
     const row = this.#all().find((r) => r.id === id);
     if (!row) throw new Error("Provider connection not found.");
+    if (row.kind === "decision") throw new Error("Use the decision endpoint with this provider.");
     const credential = await this.#credentials.read(id);
     if (!credential)
       return row.kind === "openai-compatible"
@@ -287,7 +329,7 @@ export class FileProviderManager implements ProviderManager {
   async upstreams(): Promise<UpstreamRule[]> {
     return [
       ...this.#all().flatMap((r) => {
-        if (!r.baseUrl) return [];
+        if (!r.baseUrl || r.kind === "decision") return [];
         const u = new URL(r.baseUrl);
         return [
           {

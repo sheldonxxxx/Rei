@@ -97,7 +97,13 @@ export function parseSettingsRoute(route: string): SettingsRoute | null {
     name === "skills" || name === "connectors" ? name : (SETTINGS_SECTIONS.find((s) => s === name) ?? null);
   if (!section) return { section: null, id: null };
   if (section === "providers")
-    return { section, id: raw === "embedding" || raw === "search" || raw === "fetch" || raw === "images" ? raw : null };
+    return {
+      section,
+      id:
+        raw === "decision" || raw === "embedding" || raw === "search" || raw === "fetch" || raw === "images"
+          ? raw
+          : null,
+    };
   if (section !== "triggers" && section !== "plugins" && section !== "skills" && section !== "connectors")
     return { section, id: null };
   try {

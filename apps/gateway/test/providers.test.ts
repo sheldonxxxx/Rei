@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import { nullLogger } from "@rei/logging";
+import { PROVIDER_HEADER, SYSTEM_ONE_PATH, UPSTREAM_HEADER } from "@rei/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGatewayApp } from "../src/core/proxy.ts";
+import { createGatewayApp, createGatewayApps } from "../src/core/proxy.ts";
 import { createRedactor } from "../src/core/redact.ts";
 import { FileCredentialStore } from "../src/node/credstore.ts";
 import { FileProviderManager } from "../src/node/providers.ts";
+import { FileSecretStore } from "../src/node/secretstore.ts";
 import { noopCallLog } from "./noop-calls.ts";
 
 let dir: string;
@@ -65,6 +67,186 @@ describe("provider route authentication", () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ pending: false });
+  });
+});
+
+describe("decision providers", () => {
+  const model = "@cf/cloudflare/clef-flash";
+  const request = {
+    model,
+    state: "The sky is blue.",
+    questions: { blue: { type: "noul", instructions: "Is the sky blue?" } },
+  };
+  const result = { answers: { blue: { type: "noul", noul: 0.99 } }, usage: { input_tokens: 29 } };
+  const native = {
+    id: "decision-cloudflare",
+    kind: "decision" as const,
+    name: "Cloudflare decisions",
+    decisionApi: "cloudflare" as const,
+    baseUrl: "https://api.cloudflare.com/client/v4/accounts/example/ai",
+    apiKey: "test-decision-key",
+    models: [model],
+  };
+
+  function decisionApps(fetch: typeof globalThis.fetch) {
+    return createGatewayApps({
+      standin: "test-standin",
+      providers,
+      tokens: { accessToken: async () => "", status: async () => ({ signedIn: false, accessExpiresInS: null }) },
+      calls: noopCallLog(),
+      models: () => [],
+      version: "test",
+      upstreams: [],
+      redactor: createRedactor(),
+      log: nullLogger,
+      secrets: new FileSecretStore(join(dir, "secret", "gateway-state.json")),
+      fetch,
+    });
+  }
+
+  function options(id: string, body: unknown = request, token = "test-standin", extra: Record<string, string> = {}) {
+    return {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        [PROVIDER_HEADER]: id,
+        ...extra,
+      },
+      body: JSON.stringify(body),
+    };
+  }
+
+  it("routes a scoped shared caller to native Cloudflare and returns a System One answer", async () => {
+    await providers.save(native);
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ success: true, result }),
+    );
+    const { internal, shared } = decisionApps(upstream);
+    const issue = async (id: string, scopes: string[]) => {
+      const response = await internal.request("/callers", {
+        ...options("", { id, scopes }),
+      });
+      expect(response.ok).toBe(true);
+      return (await response.json()).token;
+    };
+    const modelToken = await issue("model-app", ["models"]);
+    expect((await shared.request(SYSTEM_ONE_PATH, options(native.id, request, modelToken))).status).toBe(403);
+    const decisionToken = await issue("decision-app", ["decisions"]);
+    expect((await shared.request("/v1/chat/completions", options(native.id, request, decisionToken))).status).toBe(403);
+    expect(
+      (await shared.request(SYSTEM_ONE_PATH, options(native.id, { ...request, model: "unknown" }, decisionToken)))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await shared.request(
+          SYSTEM_ONE_PATH,
+          options(native.id, request, decisionToken, { [UPSTREAM_HEADER]: "https://other.example" }),
+        )
+      ).status,
+    ).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+
+    const response = await shared.request(SYSTEM_ONE_PATH, options(native.id, request, decisionToken));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe(`${native.baseUrl}/run/${model}`);
+    expect(JSON.parse(String(init?.body))).toEqual({ ...request, model: "clef-flash" });
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-decision-key");
+    expect(init?.redirect).toBe("manual");
+  });
+
+  it("forwards System One requests to their configured endpoint and keeps decision keys out of chat and discovery", async () => {
+    const saved = await providers.save({
+      id: "compatible-decision",
+      kind: "decision",
+      name: "System One",
+      decisionApi: "systemone",
+      baseUrl: "http://decision.example/v1",
+      models: ["judge"],
+    });
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json(result));
+    const { internal } = decisionApps(upstream);
+    expect((await internal.request("/v1/chat/completions", options(saved.id))).status).toBe(400);
+    await expect(providers.scanModels({ id: saved.id, baseUrl: saved.baseUrl! })).rejects.toThrow("decision");
+    expect(await providers.upstreams()).toEqual([]);
+    const body = { ...request, model: "judge" };
+    const response = await internal.request(SYSTEM_ONE_PATH, options(saved.id, body));
+    expect(await response.json()).toEqual(result);
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe("http://decision.example/v1/systemone");
+    expect(JSON.parse(String(init?.body))).toEqual(body);
+    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+  });
+
+  it("rejects unexpected native endpoints and refuses to reuse a saved decision key at a changed URL", async () => {
+    await expect(providers.save({ ...native, baseUrl: `${native.baseUrl}/v1` })).rejects.toThrow("ending in /ai");
+    await expect(providers.save({ ...native, models: ["ordinary-chat-model"] })).rejects.toThrow("Clef");
+    await providers.save(native);
+    const { apiKey: _secret, ...input } = native;
+    await expect(providers.save({ ...input, baseUrl: native.baseUrl.replace("example", "different") })).rejects.toThrow(
+      "again",
+    );
+    expect(JSON.stringify(await providers.list())).not.toContain(native.apiKey);
+  });
+
+  it("keeps native Workers AI inference behind the decision adapter and allows Cloudflare chat", async () => {
+    await providers.save({
+      id: "old-workers-ai",
+      kind: "openai-compatible",
+      name: "Old Workers AI",
+      baseUrl: native.baseUrl,
+      apiKey: native.apiKey,
+      models: [model],
+    });
+    const chatModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    await providers.save({
+      id: "workers-chat",
+      kind: "openai-compatible",
+      name: "Cloudflare chat",
+      baseUrl: `${native.baseUrl}/v1`,
+      apiKey: "chat-fixture-key",
+      models: [chatModel],
+    });
+    const upstream = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ choices: [] }));
+    const { internal } = decisionApps(upstream);
+    const route = `/v1/run/${model}`;
+    const old = await internal.request(route, options("old-workers-ai"));
+    const overridden = await internal.request(
+      "/v1/chat/completions",
+      options("old-workers-ai", request, "test-standin", {
+        [UPSTREAM_HEADER]: `${native.baseUrl}/%72un/${model}`,
+      }),
+    );
+    expect(old.status).toBe(403);
+    expect(overridden.status).toBe(403);
+    expect(upstream).not.toHaveBeenCalled();
+
+    const chat = await internal.request("/v1/chat/completions", options("workers-chat", { model: chatModel }));
+    expect(chat.status).toBe(200);
+    expect(String(upstream.mock.calls[0]?.[0])).toBe(`${native.baseUrl}/v1/chat/completions`);
+  });
+
+  it("returns errors for a native failure envelope, missing answers and redirects", async () => {
+    await providers.save(native);
+    const upstream = vi.fn<typeof fetch>();
+    const { internal } = decisionApps(upstream);
+    upstream.mockResolvedValueOnce(
+      Response.json({ success: false, errors: [{ message: "private upstream message" }] }),
+    );
+    upstream.mockResolvedValueOnce(Response.json({ success: true, result: { answers: {} } }));
+    upstream.mockResolvedValueOnce(
+      new Response(null, { status: 302, headers: { location: "https://elsewhere.example" } }),
+    );
+    for (let i = 0; i < 3; i++) {
+      const response = await internal.request(SYSTEM_ONE_PATH, options(native.id));
+      expect(response.status).toBe(502);
+      expect(await response.text()).not.toContain("private upstream message");
+      expect(response.headers.has("location")).toBe(false);
+    }
+    expect(upstream).toHaveBeenCalledTimes(3);
   });
 });
 

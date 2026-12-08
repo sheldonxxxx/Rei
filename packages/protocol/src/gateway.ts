@@ -71,12 +71,13 @@ export interface ModelLimits {
 export interface ProviderConnection {
   id: string;
   name: string;
-  kind: "openai" | "openai-compatible";
+  kind: "openai" | "openai-compatible" | "decision";
   auth: "oauth" | "api_key";
   connected: boolean;
   baseUrl?: string;
   /** Which OpenAI wire API a custom endpoint speaks. Omitted means Chat Completions. */
   api?: CustomEndpointApi;
+  decisionApi?: DecisionEndpointApi;
   models: string[];
   /** Limits the provider reported per model id (detected by the last scan). */
   modelInfo?: Record<string, ModelLimits>;
@@ -86,6 +87,36 @@ export interface ProviderConnection {
 
 /** The OpenAI-compatible API a custom endpoint is called with. */
 export type CustomEndpointApi = "chat" | "responses";
+export type DecisionEndpointApi = "systemone" | "cloudflare";
+
+export const SYSTEM_ONE_PATH = "/v1/systemone";
+export const CLOUDFLARE_DECISION_MODELS = [
+  "@cf/cloudflare/clef",
+  "@cf/cloudflare/clef-flash",
+  "@cf/cloudflare/clef-omni",
+] as const;
+
+export type DecisionQuestion =
+  | { type: "noul"; instructions: string; criteria?: { true?: string | null; false?: string | null } }
+  | { type: "choice"; instructions: string; criteria: Record<string, string | null> }
+  | { type: "score"; instructions: string; criteria: string[] };
+
+export interface DecisionRequest {
+  model: string;
+  state: string | Record<string, unknown> | unknown[];
+  questions: Record<string, DecisionQuestion>;
+}
+
+export type DecisionAnswer =
+  | { type?: "noul"; noul: number }
+  | { type?: "choice"; choice: string; probabilities: Record<string, number>; confidence?: number }
+  | { type?: "score"; score: number; probabilities: Record<string, number>; confidence?: number };
+
+export interface DecisionResponse {
+  answers: Record<string, DecisionAnswer>;
+  model?: string;
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
 
 export interface ProviderConnectionsResponse {
   connections: ProviderConnection[];
@@ -104,12 +135,13 @@ export interface ScanProviderModelsResponse {
 export interface SaveProviderConnectionRequest {
   id?: string;
   name: string;
-  kind: "openai" | "openai-compatible";
+  kind: "openai" | "openai-compatible" | "decision";
   auth?: "oauth" | "api_key";
   apiKey?: string;
   baseUrl?: string;
   /** Only used for custom endpoints; omitted or "chat" means Chat Completions. */
   api?: CustomEndpointApi;
+  decisionApi?: DecisionEndpointApi;
   models?: string[];
   /** The limits from the last scan. Omitted: the stored limits are kept for models that are still listed. */
   modelInfo?: Record<string, ModelLimits>;
@@ -146,7 +178,15 @@ export type GatewayLimitCode = "usage_limit" | "rate_limit";
 
 // ---- Callers (admin scope; docs/gateway-callers.md) ---------------------------------------------------------------
 
-export const GATEWAY_CALLER_SCOPES = ["models", "search", "embeddings", "read", "read-local", "admin"] as const;
+export const GATEWAY_CALLER_SCOPES = [
+  "models",
+  "decisions",
+  "search",
+  "embeddings",
+  "read",
+  "read-local",
+  "admin",
+] as const;
 export type GatewayCallerScope = (typeof GATEWAY_CALLER_SCOPES)[number];
 
 /** A caller's budget: how many calls it may have in flight at once. A cap is a whole number, or null for no cap. */
