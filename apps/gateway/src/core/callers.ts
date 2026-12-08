@@ -3,6 +3,7 @@
 // only, so this also runs in a Worker.
 
 import type { CallerBudget, GatewayCaller, GatewayCallerScope } from "@rei/protocol";
+import { SYSTEM_ONE_PATH } from "@rei/protocol";
 import { b64u, HttpError, sha256Hex } from "./http.ts";
 import type { Redactor } from "./redact.ts";
 import { constantTimeEqual } from "./redact.ts";
@@ -19,8 +20,8 @@ export interface Caller {
 
 export const REI_CALLER_ID = "rei";
 const RESERVED_CALLER_IDS = new Set([REI_CALLER_ID, "all"]);
-const OUTSIDE_SCOPES: readonly Scope[] = ["models", "search", "embeddings", "read", "read-local"];
-/** What a new outside caller gets: everything but `read-local`, which lets a read reach the user's local network. */
+const OUTSIDE_SCOPES: readonly Scope[] = ["models", "decisions", "search", "embeddings", "read", "read-local"];
+/** Default scopes for outside callers. Decision calls and local-network reads require an explicit scope. */
 const DEFAULT_SCOPES: readonly Scope[] = ["models", "search", "embeddings", "read"];
 const ALL_SCOPES: readonly Scope[] = [...OUTSIDE_SCOPES, "admin"];
 const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -57,6 +58,7 @@ export const withBudgetDefaults = (budget: CallerBudget): CallerBudget => ({
 /** Which scope a request path needs. Anything that is not listed needs `admin`, so an unknown path is never open. */
 export function scopeFor(path: string): Scope | "open" {
   if (path === "/healthz" || path === "/status") return "open";
+  if (path === SYSTEM_ONE_PATH) return "decisions";
   if (path.startsWith("/v1/")) return "models";
   if (path === "/search") return "search";
   if (path === "/read") return "read";
@@ -102,10 +104,10 @@ export function parseBudget(input: unknown, base: CallerBudget): CallerBudget {
 
 function parseScopes(input: unknown): Scope[] {
   if (!Array.isArray(input) || input.length === 0)
-    throw bad("scopes must be a list of models, search, embeddings, read and read-local.");
+    throw bad("scopes must be a list of models, decisions, search, embeddings, read and read-local.");
   const out = [...new Set(input)];
   if (out.some((s) => !OUTSIDE_SCOPES.includes(s as Scope)))
-    throw bad("scopes may hold models, search, embeddings, read and read-local only.");
+    throw bad("scopes may hold models, decisions, search, embeddings, read and read-local only.");
   return out as Scope[];
 }
 

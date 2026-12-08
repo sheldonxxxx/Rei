@@ -6,8 +6,22 @@
 // may use (models, search, embeddings). One middleware authenticates every request and checks the route's scope.
 
 import { classifyError } from "@rei/logging";
-import type { ErrorInfo, GatewayCallRecord, GatewayCallsSummary, GatewayStatus } from "@rei/protocol";
-import { PROVIDER_HEADER, READ_CALLER_HEADER, READ_ID_HEADER, STEP_ID_HEADER, UPSTREAM_HEADER } from "@rei/protocol";
+import type {
+  DecisionRequest,
+  ErrorInfo,
+  GatewayCallRecord,
+  GatewayCallsSummary,
+  GatewayStatus,
+  ProviderConnection,
+} from "@rei/protocol";
+import {
+  PROVIDER_HEADER,
+  READ_CALLER_HEADER,
+  READ_ID_HEADER,
+  STEP_ID_HEADER,
+  SYSTEM_ONE_PATH,
+  UPSTREAM_HEADER,
+} from "@rei/protocol";
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -15,11 +29,18 @@ import { capFor, createBudgets, refusalResponse } from "./budget.ts";
 import type { Caller } from "./callers.ts";
 import { CallerRegistry, REI_CALLER_ID, scopeFor } from "./callers.ts";
 import { MAX_IMAGE_REQUEST_BYTES, renderCodexImage } from "./codex-images.ts";
+import {
+  decisionUpstream,
+  isWorkersAiRun,
+  MAX_DECISION_REQUEST_BYTES,
+  parseDecisionRequest,
+  readDecisionResponse,
+} from "./decisions.ts";
 import { embeddingHandler, embeddingTarget } from "./embedding.ts";
-import { errorResponse, HttpError, readJsonObject } from "./http.ts";
+import { errorResponse, HttpError, jsonResponse, readJsonObject } from "./http.ts";
 import { createConnectorService } from "./mcp/connectors.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
-import { classifyUpstreamError, SseMeter, usageFromJson } from "./meter.ts";
+import { classifyUpstreamError, parseUsage, SseMeter, usageFromJson } from "./meter.ts";
 import { registerNotifyRoutes } from "./notify/routes.ts";
 import { createFetchSetup, readWithTinyFish } from "./read-providers.ts";
 import { redactingLogger } from "./redact.ts";
@@ -131,10 +152,9 @@ export function createGatewayApps(deps: GatewayDeps): {
   }
 
   /** The upstream URL for a request that names none: the provider's own base plus the path after /v1/. */
-  async function deriveUpstream(providerId: string, url: URL): Promise<string | null> {
+  function deriveUpstream(providerId: string, connection: ProviderConnection | undefined, url: URL): string | null {
     const rest = url.pathname.slice("/v1/".length) + url.search;
     if (providerId === "openai") return OPENAI_V1 + rest;
-    const connection = (await deps.providers?.list().catch(() => []))?.find((p) => p.id === providerId);
     return connection?.baseUrl ? `${connection.baseUrl.replace(/\/+$/, "")}/${rest}` : null;
   }
 
@@ -143,13 +163,16 @@ export function createGatewayApps(deps: GatewayDeps): {
    * spaces written as `_`, as `clean` writes them) when exactly one provider has it. A name shared by several
    * providers is `ambiguous`; an unknown reference is returned unchanged and fails later as a missing upstream.
    */
-  async function resolveProvider(reference: string): Promise<{ id: string; ambiguous: boolean }> {
+  async function resolveProvider(
+    reference: string,
+  ): Promise<{ id: string; ambiguous: boolean; connection?: ProviderConnection }> {
     if (reference === "openai" || !deps.providers) return { id: reference, ambiguous: false };
     const rows = (await deps.providers.list().catch(() => [])) ?? [];
-    if (rows.some((p) => p.id === reference)) return { id: reference, ambiguous: false };
+    const exact = rows.find((p) => p.id === reference);
+    if (exact) return { id: reference, ambiguous: false, connection: exact };
     const wanted = reference.toLowerCase();
     const named = rows.filter((p) => clean(p.name, 80)?.toLowerCase() === wanted);
-    if (named.length === 1 && named[0]) return { id: named[0].id, ambiguous: false };
+    if (named.length === 1 && named[0]) return { id: named[0].id, ambiguous: false, connection: named[0] };
     return { id: reference, ambiguous: named.length > 1 };
   }
 
@@ -160,9 +183,11 @@ export function createGatewayApps(deps: GatewayDeps): {
     const method = req.method;
     const stepId = clean(req.headers.get(STEP_ID_HEADER));
     let model: string | null = null;
-    const { id: providerId, ambiguous } = await resolveProvider(
-      clean(req.headers.get(PROVIDER_HEADER), 80) ?? "openai",
-    );
+    const {
+      id: providerId,
+      ambiguous,
+      connection,
+    } = await resolveProvider(clean(req.headers.get(PROVIDER_HEADER), 80) ?? "openai");
     const who = { caller: caller.id, provider: providerId };
     /** Frees the budget slot and stops the ceiling timer. Runs with every call record, so exactly once per call. */
     let settle = () => {};
@@ -190,17 +215,34 @@ export function createGatewayApps(deps: GatewayDeps): {
 
     if (ambiguous)
       return fail(400, "ambiguous_provider", "More than one provider has this name; send the provider's id instead.");
-    const allowed = [...deps.upstreams, ...((await deps.providers?.upstreams()) ?? [])];
+    const url = new URL(req.url);
+    const decision = url.pathname === SYSTEM_ONE_PATH;
     const named = req.headers.get(UPSTREAM_HEADER);
-    const derived = named ? null : await deriveUpstream(providerId, new URL(req.url));
-    if (!named && !derived)
-      return fail(
-        400,
-        "missing_upstream",
-        `No upstream is known for this provider; send the ${UPSTREAM_HEADER} header or a connected provider id.`,
-      );
-    const target = checkUpstream(named ?? derived, allowed);
-    if (!target) return fail(403, "upstream_not_allowed", "The requested upstream is not on the gateway allowlist.");
+    let target: URL | null = null;
+    if (decision) {
+      if (method !== "POST") return fail(405, "method_not_allowed", "Use POST for decision requests.");
+      if (named || url.search)
+        return fail(
+          400,
+          "bad_decision_request",
+          "Decision requests use a saved provider without an upstream override.",
+        );
+    } else {
+      if (connection?.kind === "decision")
+        return fail(400, "wrong_provider_type", "Use the decision endpoint with this provider.");
+      const allowed = [...deps.upstreams, ...((await deps.providers?.upstreams()) ?? [])];
+      const derived = named ? null : deriveUpstream(providerId, connection, url);
+      if (!named && !derived)
+        return fail(
+          400,
+          "missing_upstream",
+          `No upstream is known for this provider; send the ${UPSTREAM_HEADER} header or a connected provider id.`,
+        );
+      target = checkUpstream(named ?? derived, allowed);
+      if (!target) return fail(403, "upstream_not_allowed", "The requested upstream is not on the gateway allowlist.");
+      if (isWorkersAiRun(target))
+        return fail(403, "upstream_not_allowed", "Use the decision endpoint for native Workers AI inference.");
+    }
 
     const admission = budgets.admit(caller, "models", providerId);
     if (!admission.ok) {
@@ -229,12 +271,17 @@ export function createGatewayApps(deps: GatewayDeps): {
     const CEILING = { code: "capped_call_timeout", message: "The call ran past the limit for a capped call." };
 
     let body: ArrayBuffer | undefined;
+    const bodyCap = decision ? Math.min(MAX_DECISION_REQUEST_BYTES, maxBody) : maxBody;
     if (method !== "GET" && method !== "HEAD") {
-      if (Number(req.headers.get("content-length") ?? 0) > maxBody)
+      if (Number(req.headers.get("content-length") ?? 0) > bodyCap)
         return fail(413, "body_too_large", "The request body is too large.");
-      body = await req.arrayBuffer();
-      if (body.byteLength > maxBody) return fail(413, "body_too_large", "The request body is too large.");
-      if (body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
+      try {
+        body = await req.arrayBuffer();
+      } catch {
+        return fail(400, "bad_request", "The request body could not be read.");
+      }
+      if (body.byteLength > bodyCap) return fail(413, "body_too_large", "The request body is too large.");
+      if (!decision && body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
         try {
           const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
           if (typeof parsed === "object" && parsed !== null) model = clean((parsed as { model?: unknown }).model);
@@ -245,12 +292,28 @@ export function createGatewayApps(deps: GatewayDeps): {
     }
 
     let bearer: string;
+    let decisionInput: DecisionRequest | undefined;
+    let cloudflare = false;
+    let requestBody: ArrayBuffer | string | undefined = body;
     try {
-      bearer =
-        deps.providers && providerId !== "openai"
-          ? await deps.providers.token(providerId)
-          : await deps.tokens.accessToken();
+      if (decision) {
+        const endpoint = await deps.providers?.decisionEndpoint(providerId);
+        if (!endpoint) return fail(400, "decision_provider_required", "Choose a connected decision provider.");
+        decisionInput = parseDecisionRequest(body, endpoint.connection);
+        model = clean(decisionInput.model);
+        const upstream = decisionUpstream(endpoint.connection, decisionInput);
+        target = upstream.url;
+        requestBody = upstream.body;
+        cloudflare = endpoint.connection.decisionApi === "cloudflare";
+        bearer = endpoint.key;
+      } else {
+        bearer =
+          deps.providers && providerId !== "openai"
+            ? await deps.providers.token(providerId)
+            : await deps.tokens.accessToken();
+      }
     } catch (cause) {
+      if (cause instanceof HttpError) return fail(cause.status, cause.code, cause.message);
       if (cause instanceof TokenError) {
         log.warn("credential.unavailable", { providerId, errorCode: cause.code });
         return cause.code === "not_signed_in"
@@ -260,6 +323,7 @@ export function createGatewayApps(deps: GatewayDeps): {
       log.warn("credential.unavailable", { providerId, ...classifyError(cause) });
       return fail(502, "credential_error", "The gateway could not obtain a valid credential for the upstream.");
     }
+    if (!target) return fail(400, "missing_upstream", "No upstream is configured for this provider.");
     redactor.add(bearer);
 
     const onClientAbort = () => abort("client");
@@ -270,7 +334,8 @@ export function createGatewayApps(deps: GatewayDeps): {
     const upstreamHeaders = upstreamRequestHeaders(req.headers, bearer);
     // Go rejects a chat call without a session id. The control plane sends its chat id; a pipeline or script that does
     // not gets a per-call id here, so the call is routed instead of refused. A caller's own id is left untouched.
-    if (isOpenCodeGo(target) && !upstreamHeaders.has("x-opencode-session")) {
+    if (decision) upstreamHeaders.set("content-type", "application/json");
+    if (!decision && isOpenCodeGo(target) && !upstreamHeaders.has("x-opencode-session")) {
       upstreamHeaders.set("x-opencode-session", `ses_${crypto.randomUUID().replace(/-/g, "")}`);
     }
     let up: Response;
@@ -278,7 +343,7 @@ export function createGatewayApps(deps: GatewayDeps): {
       up = await fetchFn(target, {
         method,
         headers: upstreamHeaders,
-        ...(body ? { body } : {}),
+        ...(requestBody ? { body: requestBody } : {}),
         signal: ac.signal,
         redirect: "manual",
       });
@@ -296,6 +361,47 @@ export function createGatewayApps(deps: GatewayDeps): {
       return fail(502, "upstream_unreachable", "The gateway could not reach the upstream.");
     }
     clearTimeout(connectTimer);
+
+    if (decisionInput && !up.ok) {
+      detach();
+      void up.body?.cancel().catch(() => {});
+      if (up.status < 400) return fail(502, "decision_redirect", "The decision endpoint redirected the request.");
+      return fail(up.status, "decision_upstream_error", `The decision provider returned HTTP ${up.status}.`);
+    }
+
+    if (decisionInput) {
+      const firstByteMs = elapsed();
+      const timer = setTimeout(() => abort("idle"), idleMs);
+      try {
+        const response = await readDecisionResponse(up, cloudflare, decisionInput);
+        settle();
+        finish(
+          {
+            ...who,
+            stepId,
+            model,
+            startedAt,
+            firstByteMs,
+            totalMs: elapsed(),
+            status: up.status,
+            usage: parseUsage(response.usage),
+            limit: null,
+            error: null,
+          },
+          method,
+        );
+        return jsonResponse(response, up.status);
+      } catch (cause) {
+        if (abortedBy === "ceiling") return fail(504, CEILING.code, CEILING.message);
+        if (abortedBy === "idle") return fail(504, "upstream_timeout", "The decision provider did not answer in time.");
+        if (abortedBy === "client") return fail(499, "client_aborted", "The client closed the request.");
+        if (cause instanceof HttpError) return fail(cause.status, cause.code, cause.message);
+        return fail(502, "bad_decision_response", "The decision provider's response was interrupted.");
+      } finally {
+        clearTimeout(timer);
+        detach();
+      }
+    }
 
     const headers = downstreamResponseHeaders(up.headers, redactor.redact);
     const status = up.status;
@@ -749,6 +855,18 @@ export function createGatewayApps(deps: GatewayDeps): {
     app.post("/search", (c) => handleSearch(c.req.raw, callerOf(c.req.raw)));
     app.post("/read", (c) => handleRead(c.req.raw, callerOf(c.req.raw), internal));
     app.all("/embedding/*", (c) => handleEmbedding(c.req.raw, callerOf(c.req.raw)));
+    const limitDecisionBody = bodyLimit({
+      maxSize: Math.min(maxBody, MAX_DECISION_REQUEST_BYTES),
+      onError: () => errorResponse(413, { code: "body_too_large", message: "The decision request body is too large." }),
+    });
+    app.post(SYSTEM_ONE_PATH, (c) => {
+      // The limiter can replace c.req.raw when it buffers a body without Content-Length.
+      const caller = callerOf(c.req.raw);
+      return limitDecisionBody(c, async () => {
+        c.res = await handleProxy(c.req.raw, caller);
+      });
+    });
+
     app.all("/v1/*", (c) => handleProxy(c.req.raw, callerOf(c.req.raw)));
   };
 

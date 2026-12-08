@@ -2,6 +2,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitive
 import type { Api } from "../api/client.ts";
 import { navigate, settingsHref } from "../lib/route.ts";
 import { CodexImagesSettings } from "./CodexImagesSettings.tsx";
+import { DecisionProviderSettings } from "./DecisionProviderSettings.tsx";
 import { EmbeddingSettings } from "./EmbeddingSettings.tsx";
 import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
@@ -9,7 +10,8 @@ import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
 
 export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | null }) {
-  const selected = tab === "embedding" || tab === "search" || tab === "fetch" || tab === "images" ? tab : "chat";
+  const selected =
+    tab === "decision" || tab === "embedding" || tab === "search" || tab === "fetch" || tab === "images" ? tab : "chat";
   return (
     <PageShell title="Providers">
       <Tabs
@@ -24,6 +26,7 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
           className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
         >
           <TabsTrigger value="chat">Chat</TabsTrigger>
+          <TabsTrigger value="decision">Decision</TabsTrigger>
           <TabsTrigger value="embedding">Embeddings</TabsTrigger>
           <TabsTrigger value="search">Web search</TabsTrigger>
           <TabsTrigger value="fetch">Web fetch</TabsTrigger>
@@ -35,6 +38,9 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
             embedded
             description="Connect a provider, then choose models in Settings → Models."
           />
+        </TabsContent>
+        <TabsContent value="decision" forceMount className="data-[state=inactive]:hidden">
+          <DecisionProviderSettings api={api} />
         </TabsContent>
         <TabsContent value="embedding">
           <EmbeddingSettings api={api} onSaved={() => {}} />

@@ -68,7 +68,9 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
     ]);
     const next: SetupStatus = {
       provider:
-        providers.status === "fulfilled" ? providers.value.connections.some((provider) => provider.connected) : null,
+        providers.status === "fulfilled"
+          ? providers.value.connections.some((provider) => provider.connected && provider.kind !== "decision")
+          : null,
       embedding:
         index.status === "fulfilled" ? index.value.index.state !== "off" && index.value.index.state !== "down" : null,
       embeddingDown: index.status === "fulfilled" && index.value.index.state === "down",

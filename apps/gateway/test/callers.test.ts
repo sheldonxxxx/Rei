@@ -241,7 +241,7 @@ describe("caller store", () => {
     expect(listed.map((c) => c.id)).toEqual(["rei", "worker"]);
     expect(listed[0]).toMatchObject({
       source: "environment",
-      scopes: ["models", "search", "embeddings", "read", "read-local", "admin"],
+      scopes: ["models", "decisions", "search", "embeddings", "read", "read-local", "admin"],
     });
     expect(listed[1]!.lastUsedAt).toBeTypeOf("number");
     expect(JSON.stringify(listed)).not.toMatch(/sha256"|[0-9a-f]{64}/);

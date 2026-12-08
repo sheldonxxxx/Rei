@@ -60,6 +60,18 @@ describe("provider settings", () => {
     expect(runtime.selectableModels()).toEqual([]);
   });
 
+  it("keeps configured decision providers out of the chat model catalog", async () => {
+    const runtime = await createModelRuntime({
+      mode: "gateway",
+      providerConnections: [
+        custom,
+        { ...custom, id: "judge", kind: "decision", decisionApi: "systemone", models: ["decision"] },
+      ],
+    });
+    expect(runtime.selectableModels()).toEqual(["custom-one/model-a", "custom-one/model-b"]);
+    expect(runtime.models.getProvider("judge")).toBeUndefined();
+  });
+
   it.each([401, 403])(
     "keeps gateway auth failures (%s) separate from browser session authentication",
     async (status) => {

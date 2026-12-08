@@ -24,7 +24,7 @@ type ProviderApi = Pick<
   | "submitOpenAiOAuthCallback"
   | "cancelOpenAiOAuth"
 >;
-type Kind = SaveProviderConnectionRequest["kind"];
+type Kind = Exclude<SaveProviderConnectionRequest["kind"], "decision">;
 /** The picker also offers OpenCode Go, a preset for a fixed OpenAI-compatible endpoint. */
 type ProviderChoice = Kind | "opencode-go";
 const isOpenCodeGo = (row: ProviderConnection) =>
@@ -71,7 +71,7 @@ export function ProvidersPage({
     const mine = ++listGeneration.current;
     const result = await api.getProviders();
     if (!active.current || mine !== listGeneration.current) return;
-    setRows(result.connections);
+    setRows(result.connections.filter((row) => row.kind !== "decision"));
     changed.current?.();
   };
   const oauth = useOpenAiOAuth(api, setError, reload);
@@ -82,7 +82,8 @@ export function ProvidersPage({
     void api
       .getProviders()
       .then((providers) => {
-        if (active.current && mine === listGeneration.current) setRows(providers.connections);
+        if (active.current && mine === listGeneration.current)
+          setRows(providers.connections.filter((row) => row.kind !== "decision"));
       })
       .catch((e) => {
         if (active.current && mine === listGeneration.current) setError(describeError(e));
@@ -108,7 +109,7 @@ export function ProvidersPage({
   const edit = (row: ProviderConnection) => {
     setEditingId(row.id);
     setOriginalAuth(row.auth);
-    setChoice(isOpenCodeGo(row) ? "opencode-go" : row.kind);
+    if (row.kind !== "decision") setChoice(isOpenCodeGo(row) ? "opencode-go" : row.kind);
     setName(row.name);
     setAuth(row.auth);
     setBaseUrl(row.baseUrl ?? "");

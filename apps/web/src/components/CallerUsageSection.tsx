@@ -19,6 +19,7 @@ const SCOPE_LABELS: Record<GatewayCallerScope, string> = {
   search: "Web search",
   embeddings: "Embeddings",
   read: "Page reads",
+  decisions: "Decisions",
   "read-local": "Local reads",
   admin: "Admin",
 };

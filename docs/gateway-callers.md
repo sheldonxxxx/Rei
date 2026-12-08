@@ -2,7 +2,7 @@
 
 The gateway holds the model sign-ins, the web search keys and the embedding endpoint. Rei is its first caller. Another service on the same machine can be a caller too, so it uses the same sign-in instead of holding a copy. This page is for the person who runs the stack and for whoever writes the other service. The decisions behind it are in [ADR 0018](adr/0018-the-gateway-serves-several-callers.md).
 
-An outside caller gets models, web search, embeddings and web reading. It does not get Rei's connectors, push notifications, provider setup or call log.
+An outside caller gets models, web search, embeddings and web reading by default and can be granted decision calls. It does not get Rei's connectors, push notifications, provider setup or call log.
 
 ## How it is deployed
 
@@ -49,7 +49,7 @@ Restart outside callers after Rei and Dodai are healthy. Do not add `--volumes`:
 
 - `add` and `rotate` print the token once, on the last line. It cannot be read back; only its SHA-256 is stored.
 - An id is lower-case letters, digits and hyphens. `rei` and `all` are reserved.
-- `--scopes` takes any of `models`, `search`, `embeddings`, `read` and `read-local` (all but `read-local` by default). `read-local` lets a caller ask the reader to open addresses on the local network; only Rei holds it.
+- `--scopes` takes any of `models`, `decisions`, `search`, `embeddings`, `read` and `read-local`. The defaults are `models`, `search`, `embeddings` and `read`. `read-local` allows the caller to ask the reader to open addresses on the local network.
 - Changes apply at once, with no restart.
 - `usage` shows calls and tokens per caller and provider from the call log, and how often a budget refused a call since the gateway started. Permanent daily counters per caller (models, search, embeddings, page reads and budget refusals) are also kept in the gateway and shown in Rei's web app under **Settings → Usage** as one tab per caller plus an **All** tab.
 
@@ -94,6 +94,7 @@ Send the token as `Authorization: Bearer <token>` on every call.
 | ------------------------------------- | ------------ | -------------------------------------------------------------------------- |
 | `GET /healthz`                        | none         | `200` when the gateway is up                                               |
 | `/v1/*`                               | `models`     | Passed to the model provider, with the provider's credential added         |
+| `POST /v1/systemone`                 | `decisions`  | Evaluates typed questions using a saved decision provider                  |
 | `POST /search`                        | `search`     | `{"query": "..."}`; results from the search providers set up in Rei        |
 | `GET /embedding/v1/models`, `POST /embedding/v1/embeddings` | `embeddings` | The embedding endpoint set up in Rei, OpenAI-shaped       |
 | `POST /read`                          | `read`       | One web page as text, through the shared reader ([docs/reader.md](reader.md)) |
@@ -122,6 +123,12 @@ const stream = await client.responses.create({
 ```
 
 Optional: `x-rei-step-id` (up to 64 characters) is stored with the call record, to tie a call to the caller's own job.
+
+### Decision models
+
+In **Settings → Providers → Decision**, save a System One-compatible endpoint or a native Cloudflare Workers AI connection and its allowed model IDs. For a compatible endpoint enter the base URL before `/systemone`, usually ending in `/v1`. For Cloudflare use the Workers AI account URL ending in `/ai`, an API token and a Clef model ID. The gateway appends the native run path and unwraps the Cloudflare response. Call Workers AI inference through the decision endpoint. For Workers AI chat, use its OpenAI-compatible base URL ending in `/ai/v1`.
+
+Send `POST /v1/systemone` with the provider's ID in `x-rei-provider-id` and a JSON body containing `model`, `state` and `questions`. State accepts text or structured JSON, and questions are a map of named `noul`, `choice` or `score` questions. The response contains an `answers` map and provider usage when reported. Rei uses its existing per-provider budgets for decision calls. A shared caller needs the opt-in `decisions` scope. Pass its current scopes along with `decisions` to `./rei callers set <id> --scopes …` because setting scopes replaces the list.
 
 ### Reading a page
 

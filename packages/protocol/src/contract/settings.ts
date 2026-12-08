@@ -530,8 +530,9 @@ export const updateSandboxNetworkRoute = defineRoute({
 
 // ---- model providers ------------------------------------------------------------------------------------------------
 
-const ProviderKindSchema = oneOf(["openai", "openai-compatible"]);
+const ProviderKindSchema = oneOf(["openai", "openai-compatible", "decision"]);
 const CustomEndpointApiSchema = oneOf(["chat", "responses"]);
+const DecisionEndpointApiSchema = oneOf(["systemone", "cloudflare"]);
 export const ModelLimitsSchema = obj({ contextWindow: opt(int()), maxTokens: opt(int()) });
 true satisfies Same<Static<typeof ModelLimitsSchema>, ModelLimits>;
 export const ProviderConnectionSchema = obj({
@@ -542,6 +543,7 @@ export const ProviderConnectionSchema = obj({
   connected: bool(),
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
+  decisionApi: opt(DecisionEndpointApiSchema),
   models: arr(str()),
   modelInfo: opt(map(ModelLimitsSchema)),
   replacedModels: opt(arr(obj({ from: str(), to: str() }))),
@@ -561,6 +563,7 @@ export const SaveProviderConnectionRequestSchema = obj({
   apiKey: opt(str()),
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
+  decisionApi: opt(DecisionEndpointApiSchema),
   models: opt(arr(str())),
   modelInfo: opt(map(ModelLimitsSchema, { description: "Keyed by model id; at most 200." })),
 });
