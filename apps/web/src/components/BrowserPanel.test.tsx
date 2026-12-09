@@ -153,7 +153,14 @@ describe("browser panel: taking over", () => {
     expect(banner.textContent).toContain("Sign in to the bank");
     fireEvent.click(within(banner).getByRole("button", { name: "Not now" }));
     await waitFor(() => expect(api.endTakeover).toHaveBeenCalledWith("t1", { action: "cancel" }));
-    fireEvent.click(within(banner).getByRole("button", { name: "Take over" }));
+    const takeOver = await waitFor(() => {
+      const btn = within(screen.getByRole("group", { name: "The assistant needs you" })).getByRole("button", {
+        name: "Take over",
+      }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      return btn;
+    });
+    fireEvent.click(takeOver);
     await waitFor(() => expect(api.startTakeover).toHaveBeenCalledWith("s1"));
   });
 
@@ -180,7 +187,12 @@ describe("browser panel: taking over", () => {
     await connect(false);
     fireEvent.click(screen.getByRole("button", { name: "Take over" }));
     expect((await screen.findByRole("alert")).textContent).toBe("The browser window is closed.");
-    fireEvent.click(screen.getByRole("button", { name: "Take over" }));
+    const retryTakeOver = await waitFor(() => {
+      const btn = screen.getByRole("button", { name: "Take over" }) as HTMLButtonElement;
+      expect(btn.disabled).toBe(false);
+      return btn;
+    });
+    fireEvent.click(retryTakeOver);
     await waitFor(() => expect(startTakeover).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
