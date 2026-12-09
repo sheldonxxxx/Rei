@@ -15,6 +15,7 @@ import {
   tool,
   waitPending,
 } from "./helpers/approvals.ts";
+import { until } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, detail, settled } from "./helpers/sessions.ts";
 
@@ -215,13 +216,20 @@ describe("deny and expiry", () => {
   });
 
   it("an approval nobody decides expires: status expired, no effect, the agent is told, and a late approve is refused", async () => {
-    server = await startSignedIn({ config: { approvalTtlMs: 600 } });
+    server = await startSignedIn({ config: { approvalTtlMs: 1_500 } });
     const a = await chat(server);
     await setProfile(server, a, "strict");
     await askApproval(server, a, todo("milk"));
     const [ap] = await pending(server);
-    expect(ap!.expiresAt - ap!.createdAt).toBe(600);
-    await new Promise((r) => setTimeout(r, 900));
+    expect(ap!.expiresAt - ap!.createdAt).toBe(1_500);
+    await until(
+      async () =>
+        (await pending(server!)).length === 0 && (await detail(server!, a)).session.status === "idle"
+          ? true
+          : undefined,
+      10_000,
+      "the approval to expire and session to settle",
+    );
     expect(await pending(server)).toEqual([]);
     const d = await detail(server, a);
     expect(d.messages.find((m) => m.role === "approval")!.approval!.status).toBe("expired");

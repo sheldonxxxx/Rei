@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { steers } from "../src/conversation/commands.ts";
 import { tool } from "./helpers/approvals.ts";
@@ -13,8 +15,14 @@ afterEach(async () => {
 
 const send = (s: ExecServer, id: string, text: string, extra: Record<string, unknown> = {}) =>
   s.client.post(`/api/sessions/${id}/messages`, { requestId: crypto.randomUUID(), text, ...extra });
-/** A message whose reply is one slow tool round: the steer is sent while the command sleeps. */
-const SLOW = `${bash("sleep 2; echo slept")} check the build`;
+/** A message whose reply is one slow tool round gated by a file so the steer always lands before it ends. */
+function gatedSlow(s: ExecServer) {
+  const go = join(s.dir, `go-${crypto.randomUUID()}`);
+  return {
+    prompt: `${bash(`while [ ! -f "${go}" ]; do sleep 0.05; done; echo slept`)} check the build`,
+    release: () => writeFileSync(go, ""),
+  };
+}
 const setWhenBusy = (s: ExecServer, whenBusy: "steer" | "queue") =>
   s.client.call("PUT", "/api/settings/behavior", { body: { chat: { whenBusy } } });
 /** Waits until the session's first run has a tool call going. */
@@ -35,36 +43,42 @@ describe("steering a running reply", () => {
     expect((await s.client.get("/api/settings/behavior")).body.settings.chat).toEqual({ whenBusy: "steer" });
     const id = await chat(s);
     const sse = new ViewReader(await s.sse(`/api/sessions/${id}/stream`));
-    const first = await send(s, id, SLOW);
-    await toolRunning(s, id);
-    const steer = await send(s, id, "use pnpm instead [len=900]");
-    const steerItem = `u:${steer.body.runId}`;
-    // Waiting for the tool round to end: labeled as a steer.
-    const waiting = await sse.waitForView((v) => v.items.some((i) => i.id === steerItem && i.status === "pending"));
-    expect(waiting.items.find((i) => i.id === steerItem)?.steer).toBe(true);
-    // Placed: what the model writes now streams under the steer, and the first message's reply is not streaming.
-    const placed = await sse.waitForView(
-      (v) =>
-        v.live.runId === steer.body.runId &&
-        v.items.some((i) => i.runId === steer.body.runId && i.role === "assistant" && i.text.length > 0),
-    );
-    expect(
-      placed.items.some((i) => i.runId === first.body.runId && i.role === "assistant" && i.status === "streaming"),
-    ).toBe(false);
-    expect(placed.runs.find((r) => r.id === first.body.runId)?.status).toBe("running");
+    const slow = gatedSlow(s);
+    const first = await send(s, id, slow.prompt);
+    try {
+      await toolRunning(s, id);
+      const steer = await send(s, id, "use pnpm instead [len=900]");
+      const steerItem = `u:${steer.body.runId}`;
+      // Waiting for the tool round to end: labeled as a steer.
+      const waiting = await sse.waitForView((v) => v.items.some((i) => i.id === steerItem && i.status === "pending"));
+      expect(waiting.items.find((i) => i.id === steerItem)?.steer).toBe(true);
+      slow.release();
+      // Placed: what the model writes now streams under the steer, and the first message's reply is not streaming.
+      const placed = await sse.waitForView(
+        (v) =>
+          v.live.runId === steer.body.runId &&
+          v.items.some((i) => i.runId === steer.body.runId && i.role === "assistant" && i.text.length > 0),
+      );
+      expect(
+        placed.items.some((i) => i.runId === first.body.runId && i.role === "assistant" && i.status === "streaming"),
+      ).toBe(false);
+      expect(placed.runs.find((r) => r.id === first.body.runId)?.status).toBe("running");
 
-    const d = await settled(s, id, 2);
-    expect(d.runs.map((r) => r.status)).toEqual(["completed", "completed"]);
-    // One answer, under the steer; the first message's tool-only part shows nothing of its own.
-    expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
-      ["user", first.body.runId],
-      ["user", steer.body.runId],
-      ["assistant", steer.body.runId],
-    ]);
-    expect(d.messages.at(-1)?.text).toContain("Echo: use pnpm instead");
-    expect(d.messages.at(-1)?.status).toBe("complete");
-    expect(d.session.status).toBe("idle");
-    await sse.close();
+      const d = await settled(s, id, 2);
+      expect(d.runs.map((r) => r.status)).toEqual(["completed", "completed"]);
+      // One answer, under the steer; the first message's tool-only part shows nothing of its own.
+      expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
+        ["user", first.body.runId],
+        ["user", steer.body.runId],
+        ["assistant", steer.body.runId],
+      ]);
+      expect(d.messages.at(-1)?.text).toContain("Echo: use pnpm instead");
+      expect(d.messages.at(-1)?.status).toBe("complete");
+      expect(d.session.status).toBe("idle");
+      await sse.close();
+    } finally {
+      slow.release();
+    }
   });
 
   it("queues instead when the setting says queue, and a per-message whenBusy overrides the setting", async () => {
@@ -72,9 +86,15 @@ describe("steering a running reply", () => {
     const s = server;
     expect((await setWhenBusy(s, "queue")).status).toBe(200);
     const id = await chat(s);
-    const first = await send(s, id, SLOW);
-    await toolRunning(s, id);
-    const queued = await send(s, id, "then run the tests");
+    const slow1 = gatedSlow(s);
+    const first = await send(s, id, slow1.prompt);
+    let queued: Awaited<ReturnType<typeof send>>;
+    try {
+      await toolRunning(s, id);
+      queued = await send(s, id, "then run the tests");
+    } finally {
+      slow1.release();
+    }
     const d = await settled(s, id, 2);
     expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
       ["user", first.body.runId],
@@ -86,16 +106,22 @@ describe("steering a running reply", () => {
     expect(d.messages.some((m) => m.steer)).toBe(false);
 
     // The setting queues; this one message steers.
-    const second = await send(s, id, SLOW);
-    await until(
-      async () => {
-        const run = (await detail(s, id)).runs.find((r) => r.id === second.body.runId);
-        return run?.status === "running" && s.host.plane.store.latestModelStep(run.id);
-      },
-      10_000,
-      "the second tool round",
-    );
-    const steer = await send(s, id, "stop, wrong branch", { whenBusy: "steer" });
+    const slow2 = gatedSlow(s);
+    const second = await send(s, id, slow2.prompt);
+    let steer: Awaited<ReturnType<typeof send>>;
+    try {
+      await until(
+        async () => {
+          const run = (await detail(s, id)).runs.find((r) => r.id === second.body.runId);
+          return run?.status === "running" && s.host.plane.store.latestModelStep(run.id);
+        },
+        10_000,
+        "the second tool round",
+      );
+      steer = await send(s, id, "stop, wrong branch", { whenBusy: "steer" });
+    } finally {
+      slow2.release();
+    }
     const after = await settled(s, id, 4);
     const tail = after.messages.slice(-3).map((m) => [m.role, m.runId]);
     expect(tail).toEqual([
@@ -109,9 +135,15 @@ describe("steering a running reply", () => {
     server = await startExecServer();
     const s = server;
     const id = await chat(s);
-    const first = await send(s, id, SLOW);
-    await toolRunning(s, id);
-    const queued = await send(s, id, "afterwards, summarize", { whenBusy: "queue" });
+    const slow = gatedSlow(s);
+    const first = await send(s, id, slow.prompt);
+    let queued: Awaited<ReturnType<typeof send>>;
+    try {
+      await toolRunning(s, id);
+      queued = await send(s, id, "afterwards, summarize", { whenBusy: "queue" });
+    } finally {
+      slow.release();
+    }
     const d = await settled(s, id, 2);
     expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
       ["user", first.body.runId],
@@ -127,10 +159,22 @@ describe("steering a running reply", () => {
     expect((await setWhenBusy(s, "queue")).status).toBe(200);
     const parent = homeChat(s);
     const { adapter, store } = s.host.plane;
-    await adapter.startSession({ caller: store.getSessionRow(parent)!, callId: "start", brief: SLOW });
+    const slow = gatedSlow(s);
+    await adapter.startSession({ caller: store.getSessionRow(parent)!, callId: "start", brief: slow.prompt });
     const [child] = await childrenOf(s, parent);
-    const before = await toolRunning(s, child!.id);
-    await send(s, parent, tool("message_session", { session_id: child!.id, text: "change course" }));
+    let before: Awaited<ReturnType<typeof toolRunning>>;
+    try {
+      before = await toolRunning(s, child!.id);
+      await send(s, parent, tool("message_session", { session_id: child!.id, text: "change course" }));
+      // Wait for the steer run to be admitted on the child before releasing the tool round.
+      await until(
+        async () => ((await detail(s, child!.id)).runs.length >= 2 ? true : undefined),
+        10_000,
+        "child steer to be admitted",
+      );
+    } finally {
+      slow.release();
+    }
 
     const d = await settled(s, child!.id, 2);
     expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
@@ -148,11 +192,16 @@ describe("steering a running reply", () => {
     const home = homeChat(s);
     const { adapter, store } = s.host.plane;
     const caller = store.getSessionRow(home)!;
-    await adapter.startSession({ caller, callId: "draft", brief: SLOW });
+    const slow = gatedSlow(s);
+    await adapter.startSession({ caller, callId: "draft", brief: slow.prompt });
     const [child] = await childrenOf(s, home);
-    await toolRunning(s, child!.id);
-    await adapter.messageSession({ caller, callId: "length", sessionId: child!.id, text: "Make it shorter" });
-    await adapter.messageSession({ caller, callId: "units", sessionId: child!.id, text: "Use metric units" });
+    try {
+      await toolRunning(s, child!.id);
+      await adapter.messageSession({ caller, callId: "length", sessionId: child!.id, text: "Make it shorter" });
+      await adapter.messageSession({ caller, callId: "units", sessionId: child!.id, text: "Use metric units" });
+    } finally {
+      slow.release();
+    }
     const worker = await settled(s, child!.id, 3);
     expect(worker.messages.filter((m) => m.steer)).toHaveLength(2);
     const reply = worker.messages.filter((m) => m.role === "assistant").at(-1);
@@ -170,7 +219,7 @@ describe("steering a running reply", () => {
     server = await startExecServer();
     const s = server;
     const id = await chat(s);
-    await send(s, id, `${bash("sleep 5; echo slept")} slow`);
+    await send(s, id, `${bash("sleep 30; echo slept")} slow`);
     await toolRunning(s, id);
     const steer = await send(s, id, "change course");
     expect((await s.client.post(`/api/sessions/${id}/cancel`)).status).toBe(200);

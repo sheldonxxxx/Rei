@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FolderBlobStore } from "../src/node/blob-store.ts";
 import { approve, askApproval, pending, sayAndSettle, setProfile, todo, tool } from "./helpers/approvals.ts";
 import { type BrowserServer, el, SCREENSHOT_JPEG, startBrowserServer } from "./helpers/browser.ts";
+import { until } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, detail, filesContaining, say, settled } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
@@ -124,12 +125,12 @@ describe("tool steps", () => {
   });
 
   it("an expired approval, a deferred tool called before it is loaded and a bad call stay in the Trace as calls that did not run", async () => {
-    server = await startSignedIn({ config: { approvalTtlMs: 600 } });
+    server = await startSignedIn({ config: { approvalTtlMs: 1_500 } });
     const id = await chat(s());
     await setProfile(s(), id, "strict");
     await askApproval(s(), id, todo("milk"));
     const [ap] = await pending(s());
-    await new Promise((r) => setTimeout(r, 900));
+    await until(async () => ((await pending(s())).length === 0 ? true : undefined), 10_000, "the approval to expire");
     expect(await pending(s())).toEqual([]);
     // A deferred tool called before it is loaded, then loaded and called with arguments that do not match its schema.
     await sayAndSettle(s(), id, "[call: list_triggers {}]");

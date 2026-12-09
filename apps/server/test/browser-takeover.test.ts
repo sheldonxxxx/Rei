@@ -184,8 +184,20 @@ describe("you take over", () => {
     const t = await request(s, id);
     await begin(s, id);
     let finished = false;
-    const call = callTool(s, id, "browser_snapshot", {}).then((r) => ((finished = true), r));
-    await new Promise((r) => setTimeout(r, 700));
+    const call = callTool(s, id, "browser_snapshot", {}).then((r) => {
+      finished = true;
+      return r;
+    });
+    await until(
+      async () => {
+        const tools = (await s.client.get(`/api/sessions/${id}`)).body.live?.tools as
+          | { name: string; status: string }[]
+          | undefined;
+        return tools?.some((t) => t.name === "browser_snapshot" && t.status === "sleeping") ? true : undefined;
+      },
+      10_000,
+      "browser_snapshot to park on the active takeover",
+    );
     expect(finished).toBe(false);
     await end(s, t.id, "cancel");
     const r = await call;

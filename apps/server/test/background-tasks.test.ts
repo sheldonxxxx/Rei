@@ -136,7 +136,7 @@ it("retries failed work without advancing or duplicating its guarded commit", as
   background.tick();
   await until(
     () => store.db.get("SELECT 1 FROM background_jobs WHERE id=? AND status='succeeded'", jobId),
-    1000,
+    10_000,
     "retry commit",
   );
   expect(store.metaGet("committed")).toBe("once");

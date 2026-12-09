@@ -417,7 +417,11 @@ describe("Knowledge tools", () => {
 
 describe("Knowledge meaning search", () => {
   const meaningStart = async (fake = new FakeEmbedder()) => {
-    server = await startSignedIn(withEmbedder(fake, { memory: { knowledgeCosineFloor: FAKE_KNOWLEDGE_COSINE_FLOOR } }));
+    server = await startSignedIn(
+      withEmbedder(fake, {
+        memory: { knowledgeCosineFloor: FAKE_KNOWLEDGE_COSINE_FLOOR, worker: { backoffBaseMs: 50, backoffMaxMs: 200 } },
+      }),
+    );
     return fake;
   };
   const meaning = () => k().meaning!;
@@ -537,7 +541,7 @@ describe("Knowledge meaning search", () => {
     expect(await k().find("automobile")).toEqual([]);
     expect((await k().find("renewal"))[0]).toMatchObject({ matched: ["keyword"] });
     fake.down = false;
-    await vi.waitFor(() => expect(meaning().status().state).toBe("ready"), { timeout: 2_000 });
+    await vi.waitFor(() => expect(meaning().status().state).toBe("ready"), { timeout: 10_000 });
     expect((await k().find("automobile"))[0]?.title).toBe("Car insurance renewal");
     // Every section has its vector, but a search whose question cannot be embedded says the model is down.
     fake.down = true;

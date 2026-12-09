@@ -77,7 +77,8 @@ describe("a browser call made during a takeover", () => {
 
     // Past the 15 minutes the driver's own wait gave up after (and short of the run's own time limit).
     s.clock.advance(20 * 60_000);
-    await new Promise((r) => setTimeout(r, 1_200));
+    await s.host.plane.browser!.service.sweep();
+    await s.host.plane.adapter.trees.closeIdle(10 * 60_000);
     expect(snapshots(s)).toBe(before);
     expect(treeOf(s, id).harness.wake().active).toBe(false);
 
@@ -99,7 +100,7 @@ describe("a browser call made during a takeover", () => {
 
   it("is released when the takeover times out for lack of input", async () => {
     server = await startBrowserServer({
-      config: { browser: { mode: "cdp", cdpUrl: "http://fake:9223", takeoverIdleMs: 1_500 } },
+      config: { browser: { mode: "cdp", cdpUrl: "http://fake:9223", takeoverIdleMs: 4_000 } },
     });
     const s = server;
     s.fake.page(SHOP, { title: "Shop", snapshot: "heading Shop" });
@@ -117,7 +118,7 @@ describe("a browser call made during a takeover", () => {
     expect(done.runs.at(-1)!.status).toBe("cancelled");
     expect(await liveTools(s, id)).toEqual([]);
     expect((await end(s, takeover.id, "done")).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 300));
+    await inactive(s, id);
     expect(snapshots(s)).toBe(before);
   });
 
@@ -170,7 +171,6 @@ describe("a browser call made during a takeover", () => {
       "parked",
     );
     await inactive(s, id);
-    await new Promise((r) => setTimeout(r, 300));
     const rows = () => s.host.plane.store.db.all<{ id: string }>("SELECT id FROM approvals WHERE session_id = ?", id);
     expect(rows()).toEqual([]);
     expect((await end(s, takeover.id, "done")).status).toBe(200);
@@ -239,7 +239,8 @@ describe("when idle trees are closed", () => {
     s.fake.page(SHOP, { title: "Shop", snapshot: "heading Shop" });
     const { id, takeover, before } = await parked(s);
     const treeId = s.host.plane.store.getSessionRow(id)!.tree_id;
-    await new Promise((r) => setTimeout(r, 1_500));
+    s.clock.advance(100);
+    await s.host.plane.adapter.trees.closeIdle(50);
     expect(s.host.plane.adapter.trees.get(treeId)).toBeDefined();
     expect(treeOf(s, id).harness.wake().active).toBe(false);
     expect((await end(s, takeover.id, "done")).status).toBe(200);

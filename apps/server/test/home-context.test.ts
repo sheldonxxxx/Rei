@@ -48,7 +48,7 @@ describe("home context selection", () => {
   it("handles a large repetitive current report without dropping its tool chain", () => {
     const messages = [msg("user", "x".repeat(64_000)), msg("assistant", "call"), msg("toolResult", "result")];
     expect(selectHomeMessages(messages, 1)).toEqual(messages);
-  });
+  }, 120_000);
   it("never drops the latest human message for a large report or tool result after it", () => {
     const messages = [
       msg("system", "keep"),

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { IDLE_CHECK_MS } from "../src/browser/service.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
+import { until } from "./helpers/client.ts";
 import { TestClock } from "./helpers/server.ts";
 import { chat, detail } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
@@ -166,7 +167,7 @@ describe("idle windows", () => {
     let gate!: () => void;
     s.fake.openGate = new Promise<void>((r) => (gate = r));
     const opening = open(s, b);
-    while (s.fake.count("openWindow") < 2) await new Promise((r) => setTimeout(r, 5));
+    await until(() => (s.fake.count("openWindow") >= 2 ? true : undefined), 10_000, "second openWindow call");
     const sweeping = service(s).sweep();
     gate();
     await Promise.all([opening, sweeping]);

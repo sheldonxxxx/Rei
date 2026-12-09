@@ -149,7 +149,7 @@ describe("new chat and send", () => {
     await settled(server, s.id);
     const third = await send(server, s.id, "one", "req-1");
     expect(third.body).toEqual(first.body);
-    await new Promise((r) => setTimeout(r, 300));
+    await server.host.plane.adapter.deliverAdmissions();
     const d = await detail(server, s.id);
     expect(d.runs).toHaveLength(1);
     expect(d.messages).toHaveLength(2);
@@ -167,7 +167,7 @@ describe("new chat and send", () => {
     server.client.cookie = cookie;
     const again = await send(server, s.id, "survive", "req-r");
     expect(again.body).toEqual(first.body);
-    await new Promise((r) => setTimeout(r, 500));
+    await server.host.plane.adapter.deliverAdmissions();
     const after = await detail(server, s.id);
     expect(after.runs).toHaveLength(1);
     expect(after.messages.map((m) => m.id)).toEqual(before.messages.map((m) => m.id));

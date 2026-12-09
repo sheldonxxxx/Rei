@@ -76,8 +76,15 @@ describe("windows", () => {
     await open(s, a);
     let release!: () => void;
     const held = service(s).run(a, undefined, () => new Promise<void>((r) => (release = r)));
+    const origAcquire = service(s).acquire.bind(service(s));
+    const entered = Promise.withResolvers<void>();
+    service(s).acquire = (id, signal) => {
+      if (id === b) entered.resolve();
+      return origAcquire(id, signal);
+    };
     const second = open(s, b);
-    await new Promise((r) => setTimeout(r, 300));
+    await entered.promise;
+    await new Promise<void>((r) => setImmediate(r));
     expect(s.fake.hasWindow(b)).toBe(false);
     release();
     await held;
@@ -93,7 +100,7 @@ describe("windows", () => {
     const orig = s.fake.openWindow.bind(s.fake);
     s.fake.openWindow = async (key, url) => {
       most = Math.max(most, ++running);
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise<void>((r) => setImmediate(r));
       try {
         return await orig(key, url);
       } finally {

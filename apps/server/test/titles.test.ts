@@ -121,7 +121,9 @@ describe("chat titles", () => {
     const id = await chat(s());
     await say(s(), id, "Keep this title please");
     await settled(s(), id, 1);
-    await new Promise((r) => setTimeout(r, 300));
+    await Promise.allSettled([...s().host.plane.background.active.values()].map((a) => a.promise));
+    const bg = await s().client.get(`/api/background?kind=session.title&sessionId=${id}`);
+    expect(bg.body.jobs ?? []).toEqual([]);
     expect(titleCalls()).toHaveLength(0);
     expect((await detail(s(), id)).session.title).toBe("Keep this title please");
   });
@@ -139,7 +141,16 @@ describe("chat titles", () => {
     await say(s(), id, "Plain old title");
     await settled(s(), id, 1);
     await until(() => (titleCalls().length > 0 ? true : undefined), 10_000, "the title call");
-    await new Promise((r) => setTimeout(r, 300));
+    await until(
+      async () => {
+        const bg = await s().client.get(`/api/background?kind=session.title&sessionId=${id}`);
+        return (bg.body.jobs as { status: string }[] | undefined)?.some((j) => j.status === "failed")
+          ? true
+          : undefined;
+      },
+      10_000,
+      "the title job to fail",
+    );
     expect((await detail(s(), id)).session.title).toBe("Plain old title");
   });
 

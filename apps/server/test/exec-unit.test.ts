@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { type ExecutionEnv, ExecutionError, err, ok } from "@earendil-works/pi-durable/env";
 import type { Connection } from "@earendil-works/pi-env";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/control-plane.ts";
 import { type ExecBackend, UNAVAILABLE } from "../src/exec/backend.ts";
 import { blockNote, EgressService } from "../src/exec/egress.ts";
@@ -264,9 +264,14 @@ describe("ReconnectingConnection", () => {
     const rc = new ReconnectingConnection(
       factory,
       { host: "127.0.0.1", port },
-      { waitMs: 3_000, intervalMs: 50, probeMs: 200 },
+      { waitMs: 10_000, intervalMs: 50, probeMs: 200 },
     );
-    const back = new Promise<void>((resolve) => setTimeout(() => void listening(port).then(() => resolve()), 300));
+    let back: Promise<unknown> | undefined;
+    const origReset = rc.reset.bind(rc);
+    rc.reset = () => {
+      origReset();
+      back ??= listening(port).catch(() => undefined);
+    };
     expect(await rc.reachable()).toBe(true);
     await back;
   });
@@ -377,13 +382,21 @@ describe("the sandbox tools", () => {
   });
 
   it("gives up on a call the sandbox does not answer within the timeout plus the margin, resets the connection and says so", async () => {
-    const h = harness({ run: () => new Promise(() => undefined), margin: 0.15 });
-    const started = Date.now();
-    await expect(h.call({ command: "sleep 1000", timeout: 0.1 })).rejects.toThrow(DEADLINE_TEXT);
-    const took = Date.now() - started;
-    expect(took).toBeGreaterThanOrEqual(240);
-    expect(took).toBeLessThan(2_000);
-    expect(h.resets).toHaveLength(1);
+    vi.useFakeTimers();
+    try {
+      const h = harness({ run: () => new Promise(() => undefined), margin: 0.15 });
+      const started = Date.now();
+      const pending = h.call({ command: "sleep 1000", timeout: 0.1 });
+      const rejection = expect(pending).rejects.toThrow(DEADLINE_TEXT);
+      await vi.advanceTimersByTimeAsync(250);
+      await rejection;
+      const took = Date.now() - started;
+      expect(took).toBeGreaterThanOrEqual(240);
+      expect(took).toBeLessThan(2_000);
+      expect(h.resets).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("explains a lost or timed out connection, and leaves other errors alone", async () => {

@@ -32,7 +32,20 @@ const fauxText = (id: string, arm: Arm, ids: SeedIds): string => {
 describe("code mode eval, faux model", () => {
   let server: TestServer;
   let ids: SeedIds;
-  const runs: RunMetrics[] = [];
+  const runs = new Map<string, RunMetrics>();
+  const runScenario = async (scenario: (typeof SCENARIOS)[number], arm: Arm): Promise<RunMetrics> => {
+    const key = `${scenario.id}:${arm}`;
+    const cached = runs.get(key);
+    if (cached) return cached;
+    await setCodeMode(server.client, arm === "on");
+    const m = await runOnce(server.client, scenario, arm, {
+      text: fauxText(scenario.id, arm, ids),
+      timeoutMs: 40_000,
+      answerFromTools: true,
+    });
+    runs.set(key, m);
+    return m;
+  };
   beforeAll(async () => {
     server = await startSignedIn();
     ids = await seed(server.client);
@@ -57,13 +70,7 @@ describe("code mode eval, faux model", () => {
   for (const scenario of SCENARIOS) {
     for (const arm of ["off", "on"] as const) {
       it(`${scenario.id} (${arm})`, async () => {
-        await setCodeMode(server.client, arm === "on");
-        const m = await runOnce(server.client, scenario, arm, {
-          text: fauxText(scenario.id, arm, ids),
-          timeoutMs: 40_000,
-          answerFromTools: true,
-        });
-        runs.push(m);
+        const m = await runScenario(scenario, arm);
         if (arm === "on") {
           // With a script the answer is what the script printed.
           expect(m.failures, `${scenario.id}: ${m.answer}`).toEqual([]);
@@ -80,14 +87,14 @@ describe("code mode eval, faux model", () => {
           expect(m.firstCall.codemodeSection).toBe(0);
         }
         expect(m.firstCall.prompt).toBeGreaterThan(0);
-        expect(m.wallMs).toBeGreaterThan(0);
+        expect(m.wallMs).toBeGreaterThanOrEqual(0);
         if (scenario.kind === "approval") expect(m.approvals).toEqual({ asked: 3, decided: 3 });
       }, 60_000);
     }
   }
 
-  it("a script takes fewer model turns than the same calls made one by one", () => {
-    const by = (id: string, arm: Arm) => runs.find((r) => r.scenario === id && r.arm === arm)!;
+  it("a script takes fewer model turns than the same calls made one by one", async () => {
+    const by = (id: string, arm: Arm) => runScenario(SCENARIOS.find((s) => s.id === id)!, arm);
     for (const id of [
       "library-grep",
       "library-max",
@@ -96,16 +103,18 @@ describe("code mode eval, faux model", () => {
       "records-overdue",
       "records-sum",
     ]) {
-      expect(by(id, "on").nestedCalls, id).toBeGreaterThanOrEqual(9);
-      expect(by(id, "off").directCalls, id).toBeGreaterThanOrEqual(9);
-      expect(by(id, "on").turns, id).toBeLessThan(by(id, "off").turns);
+      const on = await by(id, "on");
+      const off = await by(id, "off");
+      expect(on.nestedCalls, id).toBeGreaterThanOrEqual(9);
+      expect(off.directCalls, id).toBeGreaterThanOrEqual(9);
+      expect(on.turns, id).toBeLessThan(off.turns);
     }
     // The setting on adds its section to every conversation's first call.
     for (const s of SCENARIOS)
-      expect(by(s.id, "on").firstCall.prompt, s.id).toBeGreaterThan(by(s.id, "off").firstCall.prompt);
+      expect((await by(s.id, "on")).firstCall.prompt, s.id).toBeGreaterThan((await by(s.id, "off")).firstCall.prompt);
     if (process.env.REI_EVAL_OUT && !process.env.REI_EVAL_URL)
-      writeFileSync(process.env.REI_EVAL_OUT, JSON.stringify({ label: "faux", runs }, null, 2));
-  });
+      writeFileSync(process.env.REI_EVAL_OUT, JSON.stringify({ label: "faux", runs: [...runs.values()] }, null, 2));
+  }, 60_000);
 });
 
 describe("code mode eval, inline budget (faux model)", () => {

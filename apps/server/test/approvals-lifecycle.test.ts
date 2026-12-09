@@ -153,13 +153,16 @@ describe("restart", () => {
     expect((await detail(server, a)).session).toMatchObject({ status: "waiting_for_user", pendingApprovals: 1 });
     await approve(server, a);
     expect(effects(server)).toHaveLength(1);
-    await new Promise((r) => setTimeout(r, 400));
+    await until(
+      async () => ((await detail(server!, a)).session.status === "idle" ? true : undefined),
+      10_000,
+      "the session to return to idle",
+    );
     expect(effects(server)).toHaveLength(1);
     expect((await detail(server, a)).session.status).toBe("idle");
   });
 
-  // Long enough that a loaded machine cannot expire the approval before the first check; the wait below outlasts it.
-  const TTL = 2_000;
+  const TTL = 10_000;
   it("an approval that ran out while the server was down is expired by the sweep at start, and the agent is told", async () => {
     server = await startSignedIn({ config: { approvalTtlMs: TTL } });
     const a = await chat(server);
@@ -168,10 +171,10 @@ describe("restart", () => {
     expect(await pending(server)).toHaveLength(1);
     const old = server;
     await old.stop();
-    await new Promise((r) => setTimeout(r, TTL + 300));
-    const { dir, totpSecret } = old;
+    const { dir, clock, totpSecret } = old;
     const cookie = old.client.cookie;
-    server = Object.assign(await startTestServer({ dir, config: { approvalTtlMs: TTL } }), { totpSecret });
+    clock.advance(TTL + 300);
+    server = Object.assign(await startTestServer({ dir, clock, config: { approvalTtlMs: TTL } }), { totpSecret });
     server.client.cookie = cookie;
     await until(async () => (await pending(server!)).length === 0, 10_000, "the sweep");
     const d = await settled(server, a);
