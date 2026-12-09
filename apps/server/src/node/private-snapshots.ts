@@ -24,6 +24,7 @@ export class NodePrivateSnapshots implements PrivateSnapshots {
     await mkdir(dir, { recursive: false, mode: 0o700 });
     const path = join(dir, "pi.sqlite");
     const dispose = () => rm(dir, { recursive: true, force: true });
+    const started = performance.now();
     let worker: Worker;
     try {
       worker = new Worker(
@@ -57,8 +58,23 @@ export class NodePrivateSnapshots implements PrivateSnapshots {
       await new Promise<void>((resolve, reject) => {
         abort = () => reject(new Error("SNAPSHOT_CANCELLED"));
         signal.addEventListener("abort", abort, { once: true });
-        timer = setTimeout(() => reject(new Error("SNAPSHOT_TIMEOUT")), this.limits.timeoutMs);
-        worker.on("message", (message) => (message === "done" ? resolve() : reject(new Error(String(message)))));
+        const remaining = this.limits.timeoutMs - (performance.now() - started);
+        if (remaining <= 0) {
+          reject(new Error("SNAPSHOT_TIMEOUT"));
+          return;
+        }
+        timer = setTimeout(() => reject(new Error("SNAPSHOT_TIMEOUT")), remaining);
+        worker.on("message", (message) => {
+          if (message !== "done") {
+            reject(new Error(String(message)));
+            return;
+          }
+          if (performance.now() - started >= this.limits.timeoutMs) {
+            reject(new Error("SNAPSHOT_TIMEOUT"));
+            return;
+          }
+          resolve();
+        });
         worker.on("error", () => reject(new Error("SNAPSHOT_FAILED")));
         worker.on("exit", (code) => {
           if (code !== 0) reject(new Error("SNAPSHOT_FAILED"));
