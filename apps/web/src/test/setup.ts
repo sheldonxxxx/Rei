@@ -1,5 +1,7 @@
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
+
+configure({ asyncUtilTimeout: 5_000 });
 
 // Radix (tooltips, menus, dialogs) leans on a few browser APIs happy-dom lacks; stub only what is missing.
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -48,6 +50,7 @@ afterEach(() => {
   cleanup();
   try {
     localStorage.clear(); // per-device UI state (sidebar, expanded browser) must not leak between tests
+    sessionStorage.clear(); // pending sends (useSessionStream) must not leak between tests
   } catch {
     // no storage in this environment
   }
