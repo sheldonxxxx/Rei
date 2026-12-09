@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createLogger } from "@rei/logging";
 import type { GatewayCaller, GatewayCallerCreated, GatewayCallRecord, GatewayCallsSummary } from "@rei/protocol";
 import { PROVIDER_HEADER, STEP_ID_HEADER, UPSTREAM_HEADER } from "@rei/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBudgets } from "../src/core/budget.ts";
 import type { Caller } from "../src/core/callers.ts";
 import { DEFAULT_OUTSIDE_BUDGET, parseBudget, scopeFor, UNCAPPED_BUDGET } from "../src/core/callers.ts";
@@ -50,7 +50,10 @@ let tmp: string;
 beforeEach(() => {
   tmp = mkdtempSync(join(tmpdir(), "gateway-callers-"));
 });
-afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(tmp, { recursive: true, force: true });
+});
 
 interface WorldOptions extends Partial<GatewayDeps> {
   upstream?: (url: string, init: RequestInit) => Response | Promise<Response>;
@@ -623,6 +626,7 @@ describe("budgets", () => {
   });
 
   it("cuts a capped call whose reader stalled, records it and frees the slot", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const held = heldStream();
     let hold = true;
     const w = world({ cappedCallMaxMs: 40, upstream: () => (hold ? held.response() : Response.json({ ok: true })) });
@@ -631,18 +635,19 @@ describe("budgets", () => {
     expect(stalled.status).toBe(200);
     hold = false;
     expect((await w.model(token)).status).toBe(429);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(w.calls.recent(10, "aa").map((r) => r.error?.code)).toEqual(["capped_call_timeout"]);
+    await vi.advanceTimersByTimeAsync(120);
+    await expect.poll(() => w.calls.recent(10, "aa").map((r) => r.error?.code)).toEqual(["capped_call_timeout"]);
     expect((await w.model(token)).status).toBe(200);
     await expect(stalled.text()).rejects.toThrow();
   });
 
   it("does not cap Rei unless a budget is set for it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const helds = [heldStream(), heldStream(), heldStream()];
     let n = 0;
     const free = world({ cappedCallMaxMs: 30, upstream: () => helds[n++]!.response() });
     for (let i = 0; i < 3; i++) expect((await free.model(REI, { stream: true })).status).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await vi.advanceTimersByTimeAsync(80);
     expect(free.calls.recent(10)).toHaveLength(0); // no ceiling: all three still run
 
     const held = heldStream();

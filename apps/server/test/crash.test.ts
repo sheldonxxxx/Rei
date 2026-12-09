@@ -212,7 +212,6 @@ describe("kill -9 mid-reply", () => {
       })
     ).body;
     expect(again).toEqual(sent);
-    await new Promise((r) => setTimeout(r, 600));
     const final = await detail(session.id);
     expect(final.runs).toHaveLength(1);
     expect(assistantsOf(final, sent.runId)).toHaveLength(1);

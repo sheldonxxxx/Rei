@@ -97,7 +97,7 @@ describe("SpacesPage", () => {
     fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "New Workspace" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create Space" }));
     await waitFor(() => expect(createSpace).toHaveBeenCalledWith({ title: "New Workspace" }));
-    expect(window.location.pathname).toBe("/spaces/spc_3");
+    await waitFor(() => expect(window.location.pathname).toBe("/spaces/spc_3"));
   });
 
   it("renders Trash and supports Restore and Delete permanently", async () => {

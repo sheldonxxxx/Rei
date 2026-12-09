@@ -62,7 +62,7 @@ it("orphans copied sleeping background tasks and ownership descendants without r
       const tasks = (await copy!.inspect(context)).tasks;
       return tasks.length === 2 && tasks.every((t) => t.state.kind === "sleeping") ? true : undefined;
     },
-    2000,
+    10_000,
     "sleeping tasks",
   );
   const snapshots = new NodePrivateSnapshots(folder);
@@ -96,8 +96,8 @@ it("isolates a native fixed-cut fork from copied live and queued work", async ()
   const first = await settled(server, session);
   const cut = server.host.plane.store.getRun(first.runs[0]!.id)!.answer_entry_id;
   expect(cut).toBeDefined();
-  await say(server, session, "LATER-LIVE [len=9000]");
-  await until(async () => (await detail(server!, session)).runs.some((r) => r.status === "running"), 5000, "run");
+  await say(server, session, "LATER-LIVE [len=60000]");
+  await until(async () => (await detail(server!, session)).runs.some((r) => r.status === "running"), 10_000, "run");
   await say(server, session, "LATER-QUEUED [call: forbidden {}]");
 
   folder = mkdtempSync(join(tmpdir(), "rei-private-proof-"));

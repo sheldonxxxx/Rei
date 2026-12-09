@@ -154,13 +154,11 @@ export function createSearchService(
           return fail(503, "search_timeout", "The search deadline was reached.");
         const t0 = performance.now();
         const remaining = budgetMs - (t0 - started);
-        const timeout = AbortSignal.timeout(
-          Math.max(
-            1,
-            Math.ceil(Math.min(remaining, config.timeoutMs ?? (id === "codex-subscription" ? 60_000 : 10_000))),
-          ),
-        );
-        const attemptSignal = AbortSignal.any([signal, deadline, timeout]);
+        const perProvider = config.timeoutMs ?? (id === "codex-subscription" ? 60_000 : 10_000);
+        const timeout = perProvider < remaining ? AbortSignal.timeout(Math.max(1, Math.ceil(perProvider))) : undefined;
+        const attemptSignal = timeout
+          ? AbortSignal.any([signal, deadline, timeout])
+          : AbortSignal.any([signal, deadline]);
         let target: Awaited<ReturnType<typeof ready>>;
         let results: SearchResult[] = [];
         let answer: SearchAnswer | undefined;
@@ -215,7 +213,7 @@ export function createSearchService(
           empty ??= id;
         } catch (cause) {
           if (signal.aborted) return fail(499, "client_aborted", "The client closed the request.");
-          const timedOut = timeout.aborted || deadline.aborted;
+          const timedOut = Boolean(timeout?.aborted) || deadline.aborted;
           const rateLimited = cause instanceof ProviderError && cause.kind === "rate_limited";
           const reason = timedOut ? "timeout" : cause instanceof ProviderError ? cause.reason : "fetch_failed";
           const code = timedOut

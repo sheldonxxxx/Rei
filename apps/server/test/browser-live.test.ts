@@ -53,6 +53,13 @@ interface Client {
   closed: Promise<number>;
   send(message: unknown): void;
 }
+function syncWs(c: Client): Promise<void> {
+  return new Promise((resolve) => {
+    c.ws.once("pong", () => resolve());
+    c.ws.ping();
+  });
+}
+
 function connect(port: number, id: string, headers: Record<string, string>): Client {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/sessions/${id}/browser/live`, { headers });
   sockets.push(ws);
@@ -241,7 +248,7 @@ describe("the live view", () => {
     await waitFor(() => c.texts.length > 0);
     c.send({ type: "mouse", action: "down", x: 10, y: 10, button: "left", clickCount: 1 });
     c.send({ type: "key", action: "down", key: "a", code: "KeyA", text: "a", modifiers: 0 });
-    await new Promise((r) => setTimeout(r, 150));
+    await syncWs(c);
     expect(s.fake.inputs.get(id) ?? []).toEqual([]); // pending: not yours yet
 
     await s.client.post(`/api/sessions/${id}/browser/takeover`, {});
@@ -257,7 +264,7 @@ describe("the live view", () => {
     // Garbage is dropped.
     c.send({ type: "mouse", action: "down", x: "no", y: 1, button: "left", clickCount: 1 });
     c.ws.send("not json");
-    await new Promise((r) => setTimeout(r, 100));
+    await syncWs(c);
     expect(s.fake.inputs.get(id)).toHaveLength(5);
 
     // Control is taken away when the takeover ends.
@@ -266,7 +273,7 @@ describe("the live view", () => {
     await waitFor(() => msgs(c, "control").length === 2);
     expect(msgs(c, "control")[1]).toEqual({ type: "control", control: false });
     c.send({ type: "mouse", action: "down", x: 1, y: 1, button: "left", clickCount: 1 });
-    await new Promise((r) => setTimeout(r, 100));
+    await syncWs(c);
     expect(s.fake.inputs.get(id)).toHaveLength(5);
   });
 
@@ -381,7 +388,9 @@ describe("the live view", () => {
       handled: false,
       accepted: false,
     });
-    await new Promise((r) => setTimeout(r, 100));
+    // `page` events always forward; waiting on one proves the preceding emits flushed through live.
+    s.fake.emit({ type: "page", key: id, url: "https://bank.example/sync", title: "Sync" });
+    await waitFor(() => msgs(c, "page").some((m) => m.type === "page" && m.title === "Sync"));
     expect(msgs(c, "select")).toEqual([]);
     expect(msgs(c, "dialog")).toEqual([]);
   });

@@ -576,12 +576,15 @@ describe("the Garage adapter's streamed put", () => {
 
     // A source that never ends: the caller's abort has to stop it.
     let cancelled = false;
+    let pulls = 0;
+    const caller = new AbortController();
     const endless = () =>
       new ReadableStream<Uint8Array>({
         pull: (controller) =>
           new Promise<void>((resolve) =>
             setTimeout(() => {
               if (!cancelled) controller.enqueue(bytes("z"));
+              if (++pulls === 1) queueMicrotask(() => caller.abort());
               resolve();
             }, 5),
           ),
@@ -589,13 +592,11 @@ describe("the Garage adapter's streamed put", () => {
           cancelled = true;
         },
       });
-    const caller = new AbortController();
-    setTimeout(() => caller.abort(), 100);
     const stopped = (await store(30_000)
       .put({ key, sha256, byteLength: content.byteLength, stream: endless, signal: caller.signal })
       .catch((e) => e)) as StorageError;
     expect(stopped.kind).toBe("aborted");
-    expect(cancelled).toBe(true);
+    await expect.poll(() => cancelled).toBe(true);
     await expect.poll(() => open.size).toBe(0);
   });
 

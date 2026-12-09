@@ -1296,6 +1296,7 @@ describe("ChatView: opened at a message", () => {
 
   it("scrolls to the message once loaded and highlights it, then lets go", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const originalScrollIntoView = Element.prototype.scrollIntoView;
     try {
       const scrollIntoView = vi.fn();
       Element.prototype.scrollIntoView = scrollIntoView;
@@ -1311,7 +1312,7 @@ describe("ChatView: opened at a message", () => {
       act(() => void vi.advanceTimersByTime(3000));
       expect(flashed()).toEqual([]);
     } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      Element.prototype.scrollIntoView = originalScrollIntoView;
       vi.useRealTimers();
     }
   });

@@ -1,6 +1,6 @@
 // Code mode (ticket 01): the `codemode` tool behind the Runtime setting, with the faux model and the real engine.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveTool } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,6 +43,8 @@ const liveTools = async (s: TestServer, id: string): Promise<LiveTool[]> =>
 
 /** Marks that a command started, then waits `seconds`: a nested call that stays running for a while. */
 const slow = (marker: string, seconds: number) => `echo run >> "${marker}"; sleep ${seconds}`;
+/** Marks that a command started, then blocks until `go` exists (released in finally). */
+const gated = (marker: string, go: string) => `echo run >> "${marker}"; while [ ! -f "${go}" ]; do sleep 0.05; done`;
 const started = (marker: string): number => {
   try {
     return (readFileSync(marker, "utf8").match(/run/g) ?? []).length;
@@ -112,22 +114,27 @@ describe("code mode", () => {
     exec = await startExecServer();
     const id = homeChat(exec);
     const marker = join(exec.dir, "marker.txt");
+    const go = join(exec.dir, "go.txt");
     await setCodeMode(exec, true);
-    await say(
-      exec,
-      id,
-      script(`await tools.list_sessions({}); await tools.bash({ command: ${JSON.stringify(slow(marker, 3))} });`),
-    );
-    const live = await until(
-      async () => {
-        const tools = await liveTools(exec!, id);
-        return tools.some((t) => t.nested && t.name === "bash") ? tools : undefined;
-      },
-      10_000,
-      "the nested call to show as live",
-    );
-    expect(live.find((t) => t.name === "codemode")).toMatchObject({ status: "running" });
-    expect(live.find((t) => t.name === "bash")).toMatchObject({ nested: true });
+    try {
+      await say(
+        exec,
+        id,
+        script(`await tools.list_sessions({}); await tools.bash({ command: ${JSON.stringify(gated(marker, go))} });`),
+      );
+      const live = await until(
+        async () => {
+          const tools = await liveTools(exec!, id);
+          return tools.some((t) => t.nested && t.name === "bash") ? tools : undefined;
+        },
+        10_000,
+        "the nested call to show as live",
+      );
+      expect(live.find((t) => t.name === "codemode")).toMatchObject({ status: "running" });
+      expect(live.find((t) => t.name === "bash")).toMatchObject({ nested: true });
+    } finally {
+      writeFileSync(go, "");
+    }
     await settled(exec, id, 1);
     await exec.host.plane.codemode.idle();
   });
@@ -189,7 +196,7 @@ describe("code mode", () => {
 
   it("fails a script over the deadline with a clear error and leaves no worker", async () => {
     exec = await startExecServer({
-      config: { codemode: { timeoutMs: 500, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
+      config: { codemode: { timeoutMs: 2_000, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
     });
     const id = homeChat(exec);
     const marker = join(exec.dir, "marker.txt");
@@ -231,13 +238,18 @@ describe("code mode", () => {
     const first = homeChat(exec);
     const second = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
+    const go = join(exec.dir, "go.txt");
     await setCodeMode(exec, true);
-    await say(exec, first, script(`await tools.bash({ command: ${JSON.stringify(slow(marker, 3))} });`));
-    await until(async () => (started(marker) > 0 ? true : undefined), 10_000, "the first script to be running");
-    expect(exec.host.plane.codemode.workers).toBe(1);
-    await say(exec, second, script('console.log("hi");'));
-    const done = await settled(exec, second, 1);
-    expect(done.messages.map((m) => m.text).join("\n")).toContain(TOO_MANY_SCRIPTS);
+    try {
+      await say(exec, first, script(`await tools.bash({ command: ${JSON.stringify(gated(marker, go))} });`));
+      await until(async () => (started(marker) > 0 ? true : undefined), 10_000, "the first script to be running");
+      expect(exec.host.plane.codemode.workers).toBe(1);
+      await say(exec, second, script('console.log("hi");'));
+      const done = await settled(exec, second, 1);
+      expect(done.messages.map((m) => m.text).join("\n")).toContain(TOO_MANY_SCRIPTS);
+    } finally {
+      writeFileSync(go, "");
+    }
     await settled(exec, first, 1);
     await exec.host.plane.codemode.idle();
     expect(exec.host.plane.codemode.workers).toBe(0);

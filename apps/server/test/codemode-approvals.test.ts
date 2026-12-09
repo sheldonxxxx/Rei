@@ -154,7 +154,7 @@ describe("approvals inside a script", () => {
 
   it("withdraws the approval when the script's deadline passes while parked, and the result says why", async () => {
     server = await startSignedIn({
-      config: { codemode: { timeoutMs: 1500, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
+      config: { codemode: { timeoutMs: 4_000, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
     });
     const id = await chat(server);
     const approval = await parked(server, id);

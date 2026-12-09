@@ -1,6 +1,6 @@
 import type { ContextSettings } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { currentRoute, type SettingsRoute } from "../lib/route.ts";
 import { SettingsWindow } from "./SettingsWindow.tsx";
 
@@ -126,11 +126,18 @@ describe("SettingsWindow leaving with unsaved changes", () => {
   });
 
   it("Back passes straight through when nothing is unsaved", async () => {
-    setup();
-    await screen.findByLabelText(/Room kept for the answer/);
-    window.history.back();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      setup();
+      await screen.findByLabelText(/Room kept for the answer/);
+      window.history.back();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("renders the MCP settings section when route is mcp and opens New MCP token in-pane without a stacked dialog", async () => {

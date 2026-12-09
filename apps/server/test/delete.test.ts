@@ -227,7 +227,7 @@ describe("delete", () => {
     expect(store().runs.forSession(id)).toEqual([]);
     expect(store().nonTerminalRuns()).toEqual([]);
     expect(server.host.plane.adapter.trees.get(treeId)).toBeUndefined();
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise<void>((r) => setImmediate(r));
     expect(filesContaining(server.dir, m)).toEqual([]);
     // The server is still fine.
     const next = await chat(server);

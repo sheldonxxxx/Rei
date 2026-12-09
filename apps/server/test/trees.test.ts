@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { until } from "./helpers/client.ts";
 import { startSignedIn, startTestServer, type TestServer } from "./helpers/server.ts";
+import { detail } from "./helpers/sessions.ts";
 
 let server: (TestServer & { totpSecret: string }) | undefined;
 afterEach(async () => {
@@ -125,8 +126,10 @@ describe("open and close", () => {
     server = await startSignedIn({ config: { idleCloseMs: 100, tickMs: 100 } });
     const id = await chat(server);
     const treeId = treeOf(server, id);
-    await say(server, id, "keep going [len=6000]");
-    await new Promise((r) => setTimeout(r, 1_000));
+    await say(server, id, "keep going [len=12000]");
+    await until(async () => (await detail(server!, id)).runs[0]?.status === "running", 10_000, "run to start");
+    server.clock.advance(200);
+    await server.host.plane.adapter.trees.closeIdle(100);
     expect(server.host.plane.adapter.trees.get(treeId)).toBeDefined();
     await done(server, id);
   });

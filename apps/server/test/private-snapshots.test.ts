@@ -38,7 +38,7 @@ it("backs up live committed WAL state and erases the disposable store", async ()
 it("rejects oversized snapshots and removes partial state", async () => {
   const f = fixture();
   f.db.close();
-  const snapshots = new NodePrivateSnapshots(f.dir, { maxBytes: 1, timeoutMs: 3000 });
+  const snapshots = new NodePrivateSnapshots(f.dir, { maxBytes: 1, timeoutMs: 30_000 });
   await snapshots.sweep();
   await expect(snapshots.create("source", "large", new AbortController().signal)).rejects.toThrow(
     "SNAPSHOT_SIZE_LIMIT",

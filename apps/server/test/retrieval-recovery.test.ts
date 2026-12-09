@@ -128,13 +128,26 @@ describe("retrieval recovery and concurrent deletion", () => {
   });
 
   it("retries initialization even when startup failed with an empty outbox", async () => {
-    const fake = new FakeRetrieval();
+    const releaseSecondEnsure = Promise.withResolvers<void>();
+    class GatedEnsureRetrieval extends FakeRetrieval {
+      override async ensureLexical(): Promise<void> {
+        if (this.failEnsure <= 0 && !this.points.has(LEXICAL_COLLECTION)) {
+          await releaseSecondEnsure.promise;
+        }
+        return super.ensureLexical();
+      }
+    }
+    const fake = new GatedEnsureRetrieval();
     fake.failEnsure = 1;
-    const s = await startSignedIn({ retrieval: fake });
+    const s = await startSignedIn({
+      retrieval: fake,
+      memory: { worker: { backoffBaseMs: 25, backoffMaxMs: 50 } },
+    });
     server = s;
     await s.host.plane.memory.history.settleRunning();
     expect(fake.points.has(LEXICAL_COLLECTION)).toBe(false);
-    await vi.waitFor(() => expect(fake.points.has(LEXICAL_COLLECTION)).toBe(true), { timeout: 3_000 });
+    releaseSecondEnsure.resolve();
+    await vi.waitFor(() => expect(fake.points.has(LEXICAL_COLLECTION)).toBe(true), { timeout: 10_000 });
     const id = await chat(s);
     add(s, id, "indexed after initialization recovered");
     await s.host.plane.memory.history.settle();

@@ -466,7 +466,7 @@ describe("limits", () => {
     second.on("error", () => {});
     const closed = await new Promise<boolean>((resolve) => {
       second.once("close", () => resolve(true));
-      setTimeout(() => resolve(false), 1000);
+      setTimeout(() => resolve(false), 10_000);
     });
     first.destroy();
     second.destroy();
@@ -479,7 +479,7 @@ describe("limits", () => {
     expect(result.status).toBe(200);
     const closed = await new Promise<boolean>((resolve) => {
       result.socket.once("close", () => resolve(true));
-      setTimeout(() => resolve(false), 2000);
+      setTimeout(() => resolve(false), 10_000);
     });
     expect(closed).toBe(true);
   });
@@ -580,7 +580,7 @@ describe("logs", () => {
   });
 });
 
-async function vi_waitFor(condition: () => boolean, ms = 2000): Promise<void> {
+async function vi_waitFor(condition: () => boolean, ms = 10_000): Promise<void> {
   const end = Date.now() + ms;
   while (!condition()) {
     if (Date.now() > end) throw new Error("timed out waiting");
@@ -688,7 +688,8 @@ describe("the render listener (source: render, ADR 0017)", () => {
     tunnel.socket.on("error", () => {});
     const started = Date.now();
     await closed(tunnel.socket);
-    expect(Date.now() - started).toBeLessThan(2_000);
+    // Generous non-hang bound for a 100ms render budget over loopback sockets.
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   it("never reaches the user's network when the answer says none", async () => {

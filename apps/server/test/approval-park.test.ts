@@ -302,7 +302,8 @@ describe("a parked approval gate", () => {
     const id = await chat(s);
     const approval = await park(s, id, "notes__add_note", { q: "tea" });
     const treeId = s.host.plane.store.getSessionRow(id)!.tree_id;
-    await new Promise((r) => setTimeout(r, 1_500));
+    s.clock.advance(100);
+    await s.host.plane.adapter.trees.closeIdle(50);
     expect(s.host.plane.adapter.trees.get(treeId)).toBeDefined();
     expect((await decide(s, approval.id, { decision: "approve" })).status).toBe(200);
     const done = await settled(s, id);

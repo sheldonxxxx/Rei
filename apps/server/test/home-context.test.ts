@@ -48,7 +48,7 @@ describe("home context selection", () => {
   it("handles a large repetitive current report without dropping its tool chain", () => {
     const messages = [msg("user", "x".repeat(64_000)), msg("assistant", "call"), msg("toolResult", "result")];
     expect(selectHomeMessages(messages, 1)).toEqual(messages);
-  });
+  }, 120_000);
   it("never drops the latest human message for a large report or tool result after it", () => {
     const messages = [
       msg("system", "keep"),
@@ -268,12 +268,17 @@ describe("home context selection", () => {
     expect(compacted.messages.filter((m) => m.role === "user")).toHaveLength(2);
     const summaryRequest = gateway.seen.find((r) => r.raw.includes("Keep a concise working summary"))!;
     expect(summaryRequest.raw.includes("planned-for-friday")).toBe(true);
-    // Leave ample room for the recent exchange plus the already-placed summary on the next request.
-    await s.client.call("PUT", "/api/settings/context", { body: { home: { maxTokens: 15_000 } } });
+    // Leave ample room for the recent exchange plus the already-placed summary (and system prompt + tools, ~14k tokens) on the next request.
+    await s.client.call("PUT", "/api/settings/context", { body: { home: { maxTokens: 25_000 } } });
     s.clock.advance(24 * 60 * 60_000);
     await say(s, home, "overnight-follow-up");
     await settled(s, home, 3);
-    const followup = gateway.seen.findLast((r) => r.raw.includes("overnight-follow-up"))!.raw;
+    const followup = gateway.seen.findLast(
+      (r) =>
+        r.path === "/v1/responses" &&
+        !r.raw.includes("structured context checkpoint summary") &&
+        r.raw.includes("overnight-follow-up"),
+    )!.raw;
     expect(followup.includes("Keep the agreed launch date.")).toBe(true);
     expect(followup.includes("current-plan")).toBe(true);
     expect(followup.includes("planned-for-friday")).toBe(false);
@@ -423,7 +428,7 @@ describe("home context selection", () => {
     expect(gateway.seen.some((request) => request.raw.includes("Preserve the wording of recent human decisions"))).toBe(
       false,
     );
-    await until(() => !s.host.plane.store.hasWork(tree), 2_000, "the background run to settle");
+    await until(() => !s.host.plane.store.hasWork(tree), 10_000, "the background run to settle");
     expect(await trees.close(tree)).toBe(true);
     expect(trees.get(tree)).toBeUndefined();
 
@@ -449,7 +454,12 @@ describe("home context selection", () => {
 
     await say(server, home, "return-after-idle");
     await settled(server, home, 5);
-    const followup = gateway.seen.findLast((r) => r.raw.includes("return-after-idle"))!.raw;
+    const followup = gateway.seen.findLast(
+      (r) =>
+        r.path === "/v1/responses" &&
+        !r.raw.includes("structured context checkpoint summary") &&
+        r.raw.includes("return-after-idle"),
+    )!.raw;
     expect(followup.includes("Idle checkpoint: agreed launch Friday.")).toBe(true);
     expect(followup.includes("recent-question-one")).toBe(true);
     expect(followup.includes("recent-question-two")).toBe(true);

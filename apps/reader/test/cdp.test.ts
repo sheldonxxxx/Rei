@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineRequest } from "../src/core/render.ts";
 import { CdpError, type CdpMessage, type CdpSession, HARDEN, renderOverCdp } from "../src/node/cdp.ts";
 
@@ -11,12 +11,16 @@ class FakeSession implements CdpSession {
   closed = 0;
   readonly handlers: Record<string, Handler>;
   readonly text: () => string;
+  readonly navigated = Promise.withResolvers<void>();
+  readonly evaluated = Promise.withResolvers<void>();
   constructor(handlers: Record<string, Handler> = {}, text = () => "Hello world") {
     this.handlers = handlers;
     this.text = text;
   }
   async send(method: string, params: Record<string, unknown> = {}, sessionId?: string) {
     this.sent.push({ method, params, sessionId });
+    if (method === "Page.navigate") this.navigated.resolve();
+    if (method === "Runtime.evaluate") this.evaluated.resolve();
     const handler = this.handlers[method];
     if (handler) return handler(params, sessionId, this);
     switch (method) {
@@ -48,6 +52,10 @@ class FakeSession implements CdpSession {
   }
   methods = () => this.sent.map((s) => s.method);
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const request = (over: Partial<EngineRequest> = {}): EngineRequest => ({
   url: "https://a.test/x",
@@ -83,11 +91,17 @@ describe("renderOverCdp", () => {
   });
 
   it("ends as soon as the text has been stable for a second", async () => {
+    vi.useFakeTimers();
     const started = Date.now();
-    const result = await renderOverCdp({ conn: new FakeSession(), request: request({ deadlineMs: 10_000 }) });
-    expect(result.ended).toBe("stable");
+    const pending = renderOverCdp({ conn: new FakeSession(), request: request({ deadlineMs: 10_000 }) });
+    let result: Awaited<typeof pending> | undefined;
+    void pending.then((r) => {
+      result = r;
+    });
+    for (let i = 0; i < 10 && !result; i++) await vi.advanceTimersByTimeAsync(250);
+    expect((await pending).ended).toBe("stable");
     expect(Date.now() - started).toBeLessThan(3_000);
-  }, 8_000);
+  });
 
   it("leaves the service worker property alone for Moli and uses no context", async () => {
     const conn = new FakeSession();
@@ -99,9 +113,10 @@ describe("renderOverCdp", () => {
   });
 
   it("answers the proxy challenge with the job token, and cancels any other challenge", async () => {
+    vi.useFakeTimers();
     const conn = new FakeSession();
     const done = renderOverCdp({ conn, request: request(), context: { proxy: "p:1" } });
-    await new Promise((r) => setTimeout(r, 50));
+    await conn.navigated.promise;
     conn.onEvent({
       method: "Fetch.authRequired",
       sessionId: "S1",
@@ -112,6 +127,7 @@ describe("renderOverCdp", () => {
       sessionId: "S1",
       params: { requestId: "b", authChallenge: { source: "Server" } },
     });
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(250);
     await done;
     const auths = conn.sent.filter((s) => s.method === "Fetch.continueWithAuth");
     expect(auths[0]!.params.authChallengeResponse).toEqual({
@@ -123,9 +139,10 @@ describe("renderOverCdp", () => {
   });
 
   it("fails images, media, fonts and service worker scripts, and lets other requests through", async () => {
+    vi.useFakeTimers();
     const conn = new FakeSession();
     const done = renderOverCdp({ conn, request: request() });
-    await new Promise((r) => setTimeout(r, 50));
+    await conn.navigated.promise;
     const paused = (requestId: string, resourceType: string, headers: Record<string, string> = {}) =>
       conn.onEvent({
         method: "Fetch.requestPaused",
@@ -137,6 +154,7 @@ describe("renderOverCdp", () => {
     paused("sw", "Script", { "Service-Worker": "script" });
     paused("js", "Script");
     paused("doc", "Document"); // the first document is the page itself
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(250);
     const result = await done;
     expect(result.blockedMedia).toBe(2);
     expect(conn.sent.filter((s) => s.method === "Fetch.failRequest").map((s) => s.params.requestId)).toEqual([
@@ -163,7 +181,7 @@ describe("renderOverCdp", () => {
       }),
     });
     const outcome = done.catch((e) => e);
-    await new Promise((r) => setTimeout(r, 50));
+    await conn.navigated.promise;
     const doc = (requestId: string, url: string) =>
       conn.onEvent({
         method: "Fetch.requestPaused",
@@ -179,9 +197,10 @@ describe("renderOverCdp", () => {
   });
 
   it("closes service worker targets and arms new ones", async () => {
+    vi.useFakeTimers();
     const conn = new FakeSession();
     const done = renderOverCdp({ conn, request: request() });
-    await new Promise((r) => setTimeout(r, 50));
+    await conn.navigated.promise;
     conn.onEvent({
       method: "Target.attachedToTarget",
       params: { sessionId: "W", targetInfo: { type: "service_worker", targetId: "sw1" } },
@@ -194,6 +213,7 @@ describe("renderOverCdp", () => {
       method: "Target.attachedToTarget",
       params: { sessionId: "D", targetInfo: { type: "worker", targetId: "w1" } },
     });
+    for (let i = 0; i < 6; i++) await vi.advanceTimersByTimeAsync(250);
     await done;
     expect(conn.sent.find((s) => s.method === "Target.closeTarget")!.params).toEqual({ targetId: "sw1" });
     expect(conn.sent.some((s) => s.method === "Page.addScriptToEvaluateOnNewDocument" && s.sessionId === "F")).toBe(
@@ -251,7 +271,7 @@ describe("renderOverCdp", () => {
     const running = renderOverCdp({ conn, request: request({ signal: during.signal, deadlineMs: 5_000 }) }).catch(
       (e) => e,
     );
-    await new Promise((r) => setTimeout(r, 100));
+    await conn.navigated.promise;
     during.abort();
     expect(await running).toMatchObject({ outcome: "cancelled" });
     expect(conn.closed).toBeGreaterThan(0);

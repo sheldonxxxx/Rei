@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { Markdown } from "./Markdown.tsx";
 
 const mermaid = vi.hoisted(() => ({ initialize: vi.fn(), render: vi.fn() }));
@@ -16,10 +16,11 @@ describe("code blocks", () => {
   });
 
   it("leaves an unknown or missing language plain", async () => {
+    await import("highlight.js/lib/common");
     const { container } = render(
       <Markdown text={`${fence("nonsense", "const a = 1;")}\n\n${fence("", "const b = 2;")}`} />,
     );
-    await new Promise((r) => setTimeout(r, 50));
+    await act(async () => {});
     expect(container.querySelectorAll("pre code")).toHaveLength(2);
     expect(container.querySelector(".hljs-keyword")).toBeNull();
   });
@@ -44,10 +45,17 @@ describe("mermaid fences", () => {
   });
 
   it("does not draw a fence that is still open", async () => {
-    render(<Markdown text={fence("mermaid", "graph TD\n  A --> B", false)} />);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(mermaid.render).not.toHaveBeenCalled();
-    expect(screen.getByText(/A --> B/)).toBeTruthy();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<Markdown text={fence("mermaid", "graph TD\n  A --> B", false)} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(mermaid.render).not.toHaveBeenCalled();
+      expect(screen.getByText(/A --> B/)).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("falls back to the code with a note on a syntax error", async () => {
