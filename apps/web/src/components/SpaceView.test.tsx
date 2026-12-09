@@ -290,12 +290,13 @@ describe("SpaceView", () => {
     vi.stubGlobal("EventSource", StubEventSource);
     try {
       const getSpace = vi.fn().mockResolvedValue({ space: sampleSpace() });
+      const getKnowledgePage = vi.fn().mockResolvedValue(knowledgeDetail);
       const ensureSpacePairedSession = vi.fn().mockResolvedValue({ sessionId: "ses_paired", agentId: "a1" });
       const sendMessage = vi.fn().mockResolvedValue({ messageId: "msg_1" });
 
       render(
         <SpaceView
-          api={{ getSpace, ensureSpacePairedSession, sendMessage } as unknown as Api}
+          api={{ getSpace, getKnowledgePage, ensureSpacePairedSession, sendMessage } as unknown as Api}
           spaceId="spc_1"
           rev={0}
           changedSpaceId={null}
