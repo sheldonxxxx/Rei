@@ -18,6 +18,18 @@ const toFake =
     );
   };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+async function until<T>(
+  fn: () => T | undefined | false | Promise<T | undefined | false>,
+  timeoutMs = 10_000,
+): Promise<T> {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error("timed out waiting for condition");
+    await sleep(15);
+  }
+}
 const LIMIT_BODY = JSON.stringify({
   error: {
     message: "You've reached your usage limit.",
@@ -373,9 +385,12 @@ describe("proxy", () => {
     await reader.read();
     ac.abort();
     await reader.read().catch(() => {});
-    await sleep(400);
+    const call = await until(async () => {
+      if (!rig.fake.requests.at(-1)?.closedEarly) return undefined;
+      const [c] = await rig.getCalls("step-abort");
+      return c;
+    });
     expect(rig.fake.requests.at(-1)!.closedEarly).toBe(true);
-    const [call] = await rig.getCalls("step-abort");
     expect(call?.error?.code).toBe("client_aborted");
   });
 });
@@ -492,9 +507,8 @@ describe("timeouts and failures", () => {
       const res = await rig.post("PING", { step: "step-idle" });
       expect(res.status).toBe(200);
       await expect(res.text()).rejects.toThrow();
-      await sleep(50);
-      const [call] = await rig.getCalls("step-idle");
-      expect(call?.error?.code).toBe("upstream_idle_timeout");
+      const call = await until(async () => (await rig.getCalls("step-idle"))[0]);
+      expect(call.error?.code).toBe("upstream_idle_timeout");
     } finally {
       await rig.stop();
     }
@@ -576,7 +590,12 @@ describe("secrets never leave the gateway", () => {
       await keep(await rig.post("PING", { upstream: "https://evil.example.com/x" }));
       await (await rig.post("PING", { headers: { "x-leak": `Bearer ${rig.standin}` } })).text();
       await (await fetch(`${rig.base}/status`)).text();
-      await sleep(100);
+      await until(
+        async () =>
+          (await rig.getCalls("leak-3")).length === 1 &&
+          rig.logs.length > 5 &&
+          rig.nonSecretFiles().some((f) => f.file.endsWith("calls.sqlite") || f.file.endsWith("calls.sqlite-wal")),
+      );
 
       expect(rig.fake.issued.size).toBeGreaterThanOrEqual(4); // original pair plus the rotated pair
       const secrets = [...rig.fake.issued, rig.standin];

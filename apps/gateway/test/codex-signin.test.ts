@@ -71,8 +71,7 @@ it("rejects start when the code could not be requested, and cancel stops a waiti
     );
     await setup.start();
     setup.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(await setup.status()).toEqual({ enabled: true, signedIn: false, pending: false });
+    await expect.poll(() => setup.status()).toEqual({ enabled: true, signedIn: false, pending: false });
   });
 });
 

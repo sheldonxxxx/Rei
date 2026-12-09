@@ -42,9 +42,12 @@ describe("rei sources", () => {
   it("says Rei is not running instead of starting it", async () => {
     const interactive = vi.fn(async () => 0);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await sources(ctxWith("exited", interactive), ["list"])).toBe(1);
-    expect(error.mock.calls[0]?.[0]).toContain("./rei start");
-    expect(interactive).not.toHaveBeenCalled();
-    error.mockRestore();
+    try {
+      expect(await sources(ctxWith("exited", interactive), ["list"])).toBe(1);
+      expect(error.mock.calls[0]?.[0]).toContain("./rei start");
+      expect(interactive).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+    }
   });
 });

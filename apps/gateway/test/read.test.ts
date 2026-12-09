@@ -176,13 +176,15 @@ describe("POST /read", () => {
   it("caps reads in flight per caller, and turns reads off at 0", async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
+    const entered = Promise.withResolvers<void>();
     const w = world(async () => {
+      entered.resolve();
       await gate;
       return page();
     });
     const { token } = await w.create("busy", { budget: { reads: 1 } });
     const first = w.read("shared", { token });
-    await new Promise((r) => setTimeout(r, 20));
+    await entered.promise;
     const second = await w.read("shared", { token });
     expect(second.status).toBe(429);
     expect(second.headers.get("x-rei-refused-by")).toBe("gateway");

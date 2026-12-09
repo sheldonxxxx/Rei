@@ -140,7 +140,14 @@ describe("end to end: control plane → gateway → upstream", () => {
     expect(run.error?.code).toBe("usage_limit");
     const reply = d.messages.find((m: { runId: string; role: string }) => m.runId === run.id && m.role === "assistant");
     if (reply) expect(reply.status).toBe("error");
-    const [record] = rig.calls.recent(1);
+    const [record] = await until(
+      () => {
+        const r = rig.calls.recent(1);
+        return r.length > 0 ? r : undefined;
+      },
+      20_000,
+      "gateway call record for usage_limit",
+    );
     expect(record).toMatchObject({ status: 429, error: { code: "usage_limit_reached" } });
     expect(record!.limit?.resetsInSeconds).toBe(3600);
   });
@@ -211,7 +218,8 @@ describe("end to end: control plane → gateway → upstream", () => {
     }));
     const { run } = await sendAndSettle(child, session.id, "anything", "e2e-stream-interrupted");
     expect(run).toMatchObject({ status: "failed", error: { code: "provider_stream_interrupted" } });
-    expect(rig.calls.recent(1)[0]).toMatchObject({ error: { code: "stream_truncated" } });
+    const record = await until(() => rig.calls.recent(1)[0], 20_000, "gateway call record for stream_truncated");
+    expect(record).toMatchObject({ error: { code: "stream_truncated" } });
   });
 
   it("fails cleanly with gateway_auth when the stand-in is wrong", async () => {
