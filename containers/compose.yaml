@@ -79,6 +79,11 @@ services:
     image: ${REI_IMAGES:-ghcr.io/sheldonxxxx}/rei-control:${REI_VERSION:-dev}
     read_only: true
     tmpfs: [/tmp]
+    # A runaway control plane must not take its host down with it, or starve the other services on the same machine. The
+    # peak is a backup bundle built in memory (about 1.7 GB with the database and blobs streamed), and a live heap
+    # snapshot needs a little more, so the ceiling sits above that rather than at the resting ~400 MB.
+    mem_limit: 3g
+    memswap_limit: 3g
     environment:
       GATEWAY_URL: http://gateway:8780
       REI_LOG_LEVEL: ${REI_CONTROL_LOG_LEVEL:-${REI_LOG_LEVEL:-info}}

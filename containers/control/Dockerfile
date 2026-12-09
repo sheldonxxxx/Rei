@@ -76,7 +76,7 @@ ENV NODE_ENV=production \
     REI_PORT=8787 \
     REI_WEB_DIST=/app/web \
     HOME=/tmp \
-    NODE_OPTIONS=--disable-warning=ExperimentalWarning
+    NODE_OPTIONS="--disable-warning=ExperimentalWarning --max-old-space-size=1536"
 USER 1000:1000
 VOLUME /data
 EXPOSE 8787
