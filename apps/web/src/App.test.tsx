@@ -355,32 +355,39 @@ describe("Settings window", () => {
   });
 
   it("holds the first-time setup dialog until Settings closes, so two modals never stack and blur it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     sessionStorage.clear();
     localStorage.clear();
-    navigate("/settings");
-    render(
-      <Main
-        api={withConnectors({
-          ...settingsApi(),
-          getProviders: vi.fn().mockResolvedValue({ connections: [] }),
-          getWebSearchStatus: vi.fn().mockResolvedValue({ providers: [] }),
-          // The dialog's step pages only need to mount here; their loads stay pending.
-          getModelSettings: vi.fn(() => new Promise(() => {})),
-          getEmbeddingSetup: vi.fn(() => new Promise(() => {})),
-          getSearchSetup: vi.fn(() => new Promise(() => {})),
-          getModels: vi.fn(() => new Promise(() => {})),
-        })}
-        onUnauthorized={() => {}}
-        onLoggedOut={() => {}}
-      />,
-    );
-    await screen.findByRole("dialog", { name: "Settings" });
-    await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole("dialog", { name: "Welcome to Rei" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
-    expect(await screen.findByRole("dialog", { name: "Welcome to Rei" })).toBeTruthy();
-    sessionStorage.clear();
-    localStorage.clear();
+    try {
+      navigate("/settings");
+      render(
+        <Main
+          api={withConnectors({
+            ...settingsApi(),
+            getProviders: vi.fn().mockResolvedValue({ connections: [] }),
+            getWebSearchStatus: vi.fn().mockResolvedValue({ providers: [] }),
+            // The dialog's step pages only need to mount here; their loads stay pending.
+            getModelSettings: vi.fn(() => new Promise(() => {})),
+            getEmbeddingSetup: vi.fn(() => new Promise(() => {})),
+            getSearchSetup: vi.fn(() => new Promise(() => {})),
+            getModels: vi.fn(() => new Promise(() => {})),
+          })}
+          onUnauthorized={() => {}}
+          onLoggedOut={() => {}}
+        />,
+      );
+      await screen.findByRole("dialog", { name: "Settings" });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.queryByRole("dialog", { name: "Welcome to Rei" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Close settings" }));
+      expect(await screen.findByRole("dialog", { name: "Welcome to Rei" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+      sessionStorage.clear();
+      localStorage.clear();
+    }
   });
 
   it("groups chat, embedding and search providers and supports old links", async () => {

@@ -472,26 +472,34 @@ describe("ChatView: Simple mode stays simple", () => {
   });
 
   it("shows only the latest five steps while the run works, all of them once expanded by hand, and hides the trace when it completes", async () => {
-    const steps = Array.from({ length: 7 }, (_, i) => toolStep({ id: `t${i + 1}`, summary: `Step ${i + 1}` }));
-    const working = runTrace({ run: run({ status: "running", endedAt: null }), steps: [step(), ...steps] });
-    const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [working], next: null });
-    const { es } = setup({ getTrace });
-    open(es, session(), [userMsg()], [run({ status: "running", endedAt: null })]);
-    const summary = await screen.findByRole("button", { name: "Working…" });
-    const rows = () => screen.getByRole("list", { name: "Tool activity" }).textContent;
-    expect(rows()).toBe("Step 3Step 4Step 5Step 6Step 7");
-    fireEvent.click(summary);
-    expect(screen.queryByRole("list", { name: "Tool activity" })).toBeNull();
-    fireEvent.click(summary);
-    expect(rows()).toBe(steps.map((s) => s.summary).join(""));
-    getTrace.mockResolvedValue({
-      session: session(),
-      runs: [{ ...working, run: run({ status: "completed", endedAt: 5000 }) }],
-      next: null,
-    });
-    await screen.findByRole("button", { name: "Worked for 4.0 s" }, { timeout: 4_500 });
-    expect(screen.queryByRole("list", { name: "Tool activity" })).toBeNull();
-  }, 10_000);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const steps = Array.from({ length: 7 }, (_, i) => toolStep({ id: `t${i + 1}`, summary: `Step ${i + 1}` }));
+      const working = runTrace({ run: run({ status: "running", endedAt: null }), steps: [step(), ...steps] });
+      const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [working], next: null });
+      const { es } = setup({ getTrace });
+      open(es, session(), [userMsg()], [run({ status: "running", endedAt: null })]);
+      const summary = await screen.findByRole("button", { name: "Working…" });
+      const rows = () => screen.getByRole("list", { name: "Tool activity" }).textContent;
+      expect(rows()).toBe("Step 3Step 4Step 5Step 6Step 7");
+      fireEvent.click(summary);
+      expect(screen.queryByRole("list", { name: "Tool activity" })).toBeNull();
+      fireEvent.click(summary);
+      expect(rows()).toBe(steps.map((s) => s.summary).join(""));
+      getTrace.mockResolvedValue({
+        session: session(),
+        runs: [{ ...working, run: run({ status: "completed", endedAt: 5000 }) }],
+        next: null,
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_600);
+      });
+      await screen.findByRole("button", { name: "Worked for 4.0 s" });
+      expect(screen.queryByRole("list", { name: "Tool activity" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("puts a run's approval card under its activity and above the reply", async () => {
     const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [runTrace()], next: null });
@@ -587,22 +595,35 @@ describe("ChatView: Full mode", () => {
   });
 
   it("fetches the steps again every few seconds while the run is going, and stops when it ends", async () => {
-    const going = {
-      session: session(),
-      runs: [runTrace({ run: run({ status: "running", endedAt: null }) })],
-      next: null,
-    };
-    const getTrace = vi.fn().mockResolvedValue(going);
-    const { es } = setup({ getTrace }, {}, true);
-    open(es, session(), [userMsg()]);
-    expect((await findSummary()).textContent).toBe("Working…");
-    await waitFor(() => expect(getTrace.mock.calls.length).toBeGreaterThan(1), { timeout: 4_500 });
-    getTrace.mockResolvedValue(trace());
-    await waitFor(() => expect(getTrace.mock.calls.length).toBeGreaterThan(2), { timeout: 4_500 });
-    const settled = getTrace.mock.calls.length;
-    await new Promise((r) => setTimeout(r, 3_500));
-    expect(getTrace.mock.calls.length).toBe(settled);
-  }, 15_000);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const going = {
+        session: session(),
+        runs: [runTrace({ run: run({ status: "running", endedAt: null }) })],
+        next: null,
+      };
+      const getTrace = vi.fn().mockResolvedValue(going);
+      const { es } = setup({ getTrace }, {}, true);
+      open(es, session(), [userMsg()]);
+      expect((await findSummary()).textContent).toBe("Working…");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_600);
+      });
+      await waitFor(() => expect(getTrace.mock.calls.length).toBeGreaterThan(1));
+      getTrace.mockResolvedValue(trace());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_600);
+      });
+      await waitFor(() => expect(getTrace.mock.calls.length).toBeGreaterThan(2));
+      const settled = getTrace.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_600);
+      });
+      expect(getTrace.mock.calls.length).toBe(settled);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("a step row opens the inspector at that step, Escape closes it and focus returns", async () => {
     const getTrace = vi.fn().mockResolvedValue(trace());

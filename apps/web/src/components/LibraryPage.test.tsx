@@ -1,6 +1,6 @@
 import type { LibraryDetail, LibraryFile } from "@rei/protocol";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
 import { libraryAttachment } from "../lib/library.ts";
 import { agent } from "../test/fixtures.ts";
@@ -47,6 +47,11 @@ function api() {
     },
   });
 }
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 describe("Library UI", () => {
   it("recovers from an empty search by clearing search, type and origin while keeping the current view", async () => {
     const client = api();
@@ -210,11 +215,18 @@ describe("Library UI", () => {
         <FilePreview file={libraryAttachment(file)} onClose={vi.fn()} />
       </LibraryContext.Provider>,
     );
-    await waitFor(() => expect(contentRequests()).toBe(1));
-    fireEvent.change(screen.getByRole("combobox", { name: "Agent for file" }), { target: { value: "a2" } });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.getByRole("combobox", { name: "Agent for file" })).toHaveProperty("value", "a2");
-    expect(contentRequests()).toBe(1);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await waitFor(() => expect(contentRequests()).toBe(1));
+      fireEvent.change(screen.getByRole("combobox", { name: "Agent for file" }), { target: { value: "a2" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(screen.getByRole("combobox", { name: "Agent for file" })).toHaveProperty("value", "a2");
+      expect(contentRequests()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
     fetcher.mockRestore();
   });
 });

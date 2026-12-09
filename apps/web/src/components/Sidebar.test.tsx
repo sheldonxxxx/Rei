@@ -245,7 +245,7 @@ describe("Sidebar session actions", () => {
     await userEvent.type(input, "  Bills and budget  ");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onRenameSession).toHaveBeenCalledWith("s1", "Bills and budget"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("asks before deleting a chat", async () => {
@@ -256,7 +256,7 @@ describe("Sidebar session actions", () => {
     expect(screen.getByRole("alertdialog").textContent).toContain("Pay the bill");
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(onDeleteSession).toHaveBeenCalledWith("s1"));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 });
 

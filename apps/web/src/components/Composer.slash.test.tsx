@@ -275,8 +275,8 @@ describe("selected skills", () => {
     expect(input.value).toBe("check this");
     expect(screen.getByRole("list", { name: "Skills for this message" })).toBeTruthy();
     send();
-    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(input.value).toBe("check this"));
+    expect(await screen.findByText(/offline/)).toBeTruthy();
+    expect(input.value).toBe("check this");
     send();
     await waitFor(() => expect(input.value).toBe(""));
     const ids = onSend.mock.calls.map((c) => c[2]);

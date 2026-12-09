@@ -1,6 +1,6 @@
 import type { KnowledgePageDetail } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { type Api, ApiError } from "../api/client.ts";
 import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
 
@@ -179,24 +179,32 @@ describe("KnowledgeQuickView", () => {
     );
     await screen.findByText("Plan");
 
-    rerender(
-      <KnowledgeQuickView
-        id="qv-4"
-        api={{ getKnowledgePage } as unknown as Api}
-        target={{ nonce: 1, pageId: "p1", anchor: null }}
-        closing
-        onOpenPage={() => {}}
-        onClose={() => {}}
-        onCloseEnd={onCloseEnd}
-      />,
-    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      rerender(
+        <KnowledgeQuickView
+          id="qv-4"
+          api={{ getKnowledgePage } as unknown as Api}
+          target={{ nonce: 1, pageId: "p1", anchor: null }}
+          closing
+          onOpenPage={() => {}}
+          onClose={() => {}}
+          onCloseEnd={onCloseEnd}
+        />,
+      );
 
-    const aside = container.querySelector("aside.knowledge-panel") as HTMLElement;
-    expect(aside.getAttribute("data-closing")).toBe("true");
-    expect(aside.getAttribute("aria-hidden")).toBe("true");
-    expect(aside.hasAttribute("inert")).toBe(true);
-    expect(screen.queryByRole("complementary")).toBeNull();
+      const aside = container.querySelector("aside.knowledge-panel") as HTMLElement;
+      expect(aside.getAttribute("data-closing")).toBe("true");
+      expect(aside.getAttribute("aria-hidden")).toBe("true");
+      expect(aside.hasAttribute("inert")).toBe(true);
+      expect(screen.queryByRole("complementary")).toBeNull();
 
-    await waitFor(() => expect(onCloseEnd).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(300);
+      });
+      expect(onCloseEnd).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

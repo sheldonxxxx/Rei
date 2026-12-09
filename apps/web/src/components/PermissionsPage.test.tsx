@@ -84,7 +84,7 @@ describe("PermissionsPage", () => {
     expect(rows[1]?.textContent).toContain("Any destination");
     expect(rows[1]?.textContent).toContain("For the chat “Budget”");
     expect(rows[2]?.textContent).toContain("For the agent Dot");
-    expect(rows[3]?.textContent).toMatch(/Until .*2:30/);
+    expect(rows[3]?.textContent).toMatch(/Until .*(?:2:30|14:30)/);
     expect(rows[0]?.textContent).toMatch(/Allowed /);
   });
 

@@ -41,7 +41,11 @@ beforeEach(() => {
   document.head.innerHTML =
     '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">';
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe("theme helpers", () => {
   it("fall back to Auto for anything unknown", () => {
@@ -138,20 +142,26 @@ describe("ThemeProvider", () => {
 
   it("works when storage is blocked: the choice applies for now and nothing throws", () => {
     systemScheme(false);
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
-      throw new Error("blocked");
+    vi.stubGlobal("localStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {
+        throw new Error("blocked");
+      },
+      clear: () => {},
     });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    render(
-      <ThemeProvider>
-        <Probe />
-      </ThemeProvider>,
-    );
-    expect(state()).toBe("auto/light");
-    fireEvent.click(screen.getByText("dark"));
-    expect(state()).toBe("dark/dark");
-    vi.restoreAllMocks();
+    try {
+      render(
+        <ThemeProvider>
+          <Probe />
+        </ThemeProvider>,
+      );
+      expect(state()).toBe("auto/light");
+      fireEvent.click(screen.getByText("dark"));
+      expect(state()).toBe("dark/dark");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
