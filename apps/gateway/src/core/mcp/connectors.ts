@@ -41,6 +41,7 @@ import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { CallLog } from "../types.ts";
+import { canonical } from "./canonical.ts";
 import { callWithConfirmation, createConfirmationStore, MAX_CONFIRMATION_ROUNDS } from "./confirmations.ts";
 import { flattenResult, toToolInfo } from "./flatten.ts";
 import { checkFetchableUrl, parseRedirectUri, requireFetchableUrl } from "./urls.ts";
@@ -154,21 +155,6 @@ function secretsOf(r: ConnectorRecord): string[] {
 
 const randomId = (bytes: number) => b64u.encode(crypto.getRandomValues(new Uint8Array(bytes)));
 
-// Stable JSON comparison of the public connector identity and normalized catalog definition.
-// This binds advertised metadata only; no gateway can attest a remote server's implementation.
-function canonical(value: unknown): string {
-  const normalize = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(normalize)
-      : v && typeof v === "object"
-        ? Object.fromEntries(
-            Object.entries(v)
-              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-              .map(([k, x]) => [k, normalize(x)]),
-          )
-        : v;
-  return JSON.stringify(normalize(value));
-}
 const callIdentity = (rec: ConnectorRecord) => ({
   id: rec.id,
   name: rec.name,
@@ -794,6 +780,8 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           const result = await client.listTools(undefined, { cacheMode: "bypass", timeout: CONNECT_TIMEOUT_MS });
           const matches = result.tools.filter((t) => t.name === input.tool);
           const current = await get(id);
+          // What was approved is the connector's public identity and the normalized catalog definition: advertised
+          // metadata only; no gateway can attest a remote server's implementation.
           if (
             !expected ||
             canonical(expected.connector) !== canonical(callIdentity(rec)) ||
