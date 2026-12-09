@@ -2,9 +2,8 @@
 // inside one section, keeps that section's heading path, and is a pair of offsets into the page text, so whatever is shown
 // from it can be checked against the source. Fenced code blocks and tables are not cut unless one alone is longer than a
 // passage (then at line boundaries). Pure and portable; the index lives in documents.ts.
-import { Tiktoken } from "js-tiktoken/lite";
-import o200k from "js-tiktoken/ranks/o200k_base";
 import { estimateTokens } from "../memory/text.ts";
+import { o200kEncoder } from "../tokens/o200k.ts";
 import { type Section, TOP_SECTION } from "./sections.ts";
 
 /** A passage closes once it has MIN estimated tokens and the next block would take it past SOFT, or at MAX regardless. */
@@ -185,11 +184,9 @@ export function passagesOf(text: string, sections: readonly Section[]): Passage[
   return out;
 }
 
-let tokenizer: Tiktoken | undefined;
 /** o200k tokens: what the budget is measured in. */
 export function countTokens(text: string): number {
-  tokenizer ??= new Tiktoken(o200k);
-  return tokenizer.encode(text).length;
+  return o200kEncoder().encode(text).length;
 }
 
 export interface RankedPassage extends Passage {

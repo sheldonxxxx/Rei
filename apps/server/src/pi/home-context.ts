@@ -1,9 +1,8 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
-import { Tiktoken } from "js-tiktoken/lite";
-import o200k from "js-tiktoken/ranks/o200k_base";
 import { inputDigest } from "../conversation/ledger.ts";
 import type { AppStore } from "../store/store.ts";
+import { o200kEncoder } from "../tokens/o200k.ts";
 import { stripDelegationSuggestion } from "./delegation-router.ts";
 import type { RunPins } from "./stable-prefix.ts";
 
@@ -13,7 +12,6 @@ export interface HomeContextConfig {
   maxTokens: number;
 }
 type Entry = { role?: string; content?: unknown };
-let tokenizer: Tiktoken | undefined;
 // Opaque values a provider hands back so that a reply can be replayed, such as encrypted reasoning. The model does not
 // read them as text, and counting their characters can nearly double the estimate of a reasoning chat.
 const REPLAY_SIGNATURES = new Set(["textSignature", "thinkingSignature", "thoughtSignature"]);
@@ -22,7 +20,6 @@ type TokenCountFailure = (error: unknown, source: TokenCountSource, role?: strin
 
 function tokens(value: unknown, source: TokenCountSource, report?: TokenCountFailure, role?: string): number {
   try {
-    tokenizer ??= new Tiktoken(o200k);
     const text =
       JSON.stringify(value, (key, v) => {
         if (REPLAY_SIGNATURES.has(key)) return undefined;
@@ -30,7 +27,8 @@ function tokens(value: unknown, source: TokenCountSource, report?: TokenCountFai
       }) ?? "";
     // Bound BPE work on long reports. Count reserved marker spellings as ordinary text in arbitrary chat content.
     let count = 0;
-    for (let at = 0; at < text.length; at += 2048) count += tokenizer.encode(text.slice(at, at + 2048), [], []).length;
+    for (let at = 0; at < text.length; at += 2048)
+      count += o200kEncoder().encode(text.slice(at, at + 2048), [], []).length;
     return count;
   } catch (error) {
     report?.(error, source, role);

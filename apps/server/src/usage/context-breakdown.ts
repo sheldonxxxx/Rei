@@ -1,7 +1,6 @@
 import type { ContextBreakdown, ContextTokenCategory } from "@rei/protocol";
-import { Tiktoken } from "js-tiktoken/lite";
-import o200k from "js-tiktoken/ranks/o200k_base";
 import type { BlobStore } from "../blobs/blob-store.ts";
+import { o200kEncoder } from "../tokens/o200k.ts";
 
 const CATEGORIES: [ContextTokenCategory, string][] = [
   ["prompt", "System prompt"],
@@ -23,7 +22,6 @@ const name = (v: unknown, fallback: string) => (typeof v === "string" && v ? v.s
 /** A connector tool: `<connector slug>__<tool>` (and a provider-side `mcp__…` tool). */
 const isMcp = (n: string) => n.includes("__");
 
-let tokenizer: Tiktoken | undefined;
 /** Inspect only visible model input, excluding metadata, binary/base64 and encrypted reasoning.
  * o200k_base provides reproducible text counts, not provider-reported per-source attribution. `loaded` names the
  * request's tools that search_capabilities loaded, as the model call recorded them: a provider without native tool
@@ -50,7 +48,7 @@ export function contextBreakdown(payload: unknown, loaded: ReadonlySet<string> =
   const add = (category: ContextTokenCategory, label: string, text: string) => {
     if (!text) return;
     // Special-token-shaped user text is ordinary text, never an instruction to the tokenizer.
-    const tokens = (tokenizer ??= new Tiktoken(o200k)).encode(text, [], []).length;
+    const tokens = o200kEncoder().encode(text, [], []).length;
     const details = counts.get(category) ?? new Map<string, number>();
     details.set(label, (details.get(label) ?? 0) + tokens);
     counts.set(category, details);
