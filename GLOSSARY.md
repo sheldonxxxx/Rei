@@ -36,8 +36,12 @@ The number of calls a caller may have in flight at once: one cap per model provi
 _Avoid_: Quota, rate limit (an upstream's), usage limit (a subscription's)
 
 **Transcription provider**:
-A provider connection for speech-to-text that outside callers use through the gateway by `provider/model` id. Rei never runs it as a chat model and never lists it among chat models.
+A provider connection for speech-to-text with OpenAI's audio transcriptions API that outside callers use through the gateway by `provider/model` id. Rei never runs it as a chat model and never lists it among chat models.
 _Avoid_: ASR provider, chat provider (that is a provider Rei can run)
+
+**Audio input**:
+A per-model flag on a chat model of a Chat Completions endpoint: the model accepts audio as `input_audio` parts, so outside callers find it at `GET /transcription/models`. Set by hand or by an audio check. The model stays an ordinary chat model in Rei.
+_Avoid_: Transcription model (for these), audio model
 
 **Run**:
 One answer cycle of a conversation, started by a submission and ending in an answer or a run failure.

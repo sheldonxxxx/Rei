@@ -1,6 +1,6 @@
 # Transcription providers live in the gateway
 
-Status: accepted (2026-12-10). Caller guide: [docs/gateway-callers.md](../gateway-callers.md#transcription-models).
+Status: accepted (2026-12-10), amended by [ADR 0029](0029-audio-input-is-a-chat-model-capability.md): the `chat` request shape moved to chat models flagged for audio input. Caller guide: [docs/gateway-callers.md](../gateway-callers.md#transcription-models).
 
 An outside caller that turns audio into text used to keep its own speech-to-text settings: a base URL, an API key and which API the provider speaks. That put a second copy of provider credentials outside the gateway, which [ADR 0018](0018-the-gateway-serves-several-callers.md) exists to avoid. Speech-to-text providers are now saved in the gateway and managed in **Settings → Providers → Transcription**, and a caller keeps only `provider/model` ids.
 

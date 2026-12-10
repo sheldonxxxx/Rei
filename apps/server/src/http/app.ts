@@ -29,6 +29,7 @@ import {
   type ContextUsageResponse,
   CSRF_HEADER,
   cancelRoute,
+  checkAudioInputRoute,
   checkEmbeddingSetupRoute,
   codexImagesCancelRoute,
   codexImagesSignInRoute,
@@ -154,6 +155,7 @@ import {
   sessionStreamRoute,
   sessionSummaryRoute,
   sessionTraceRoute,
+  setAudioInputRoute,
   setConnectorProfileRoute,
   setConnectorToolRoute,
   setupRoute,
@@ -1056,6 +1058,12 @@ export function createApp(deps: AppDeps): Hono {
     log.info("providers.limits_scanned", { id, reported: Object.keys(scanned.modelInfo ?? {}).length });
     return saved;
   });
+  mountRoute(app, setAudioInputRoute, contract, (c, { body }) =>
+    providers().setAudioInput(param(c, "id"), body.model, body.enabled),
+  );
+  mountRoute(app, checkAudioInputRoute, contract, (c, { body }) =>
+    providers().checkAudioInput(param(c, "id"), body.model),
+  );
   mountRoute(app, saveProviderRoute, contract, (_c, { body }) =>
     providers().save({
       ...body,

@@ -18,7 +18,6 @@ const speech: ProviderConnection = {
   auth: "api_key",
   connected: true,
   baseUrl: "https://speech.example/v1",
-  transcriptionApi: "transcriptions",
   models: ["whisper-1"],
 };
 
@@ -26,53 +25,47 @@ function fakeApi(connections: ProviderConnection[]) {
   return {
     getProviders: vi.fn().mockResolvedValue({ connections }),
     removeProvider: vi.fn().mockResolvedValue(undefined),
-    scanProviderModels: vi.fn().mockResolvedValue({ models: ["models/gemini-flash-latest"] }),
+    scanProviderModels: vi.fn().mockResolvedValue({ models: ["whisper-1"] }),
     saveProvider: vi.fn(
       async (input: SaveProviderConnectionRequest): Promise<ProviderConnection> => ({
-        id: input.id ?? "gemini",
+        id: input.id ?? "local-stt",
         name: input.name,
         kind: input.kind,
         auth: "api_key",
         connected: true,
         baseUrl: input.baseUrl!,
-        transcriptionApi: input.transcriptionApi!,
         models: input.models!,
       }),
     ),
   };
 }
 
-it("lists only transcription connections and adds a Chat Completions provider from a scan", async () => {
+it("lists only transcription connections and adds one from a scan, pointing chat models that take audio elsewhere", async () => {
   const api = fakeApi([chat]);
   render(<TranscriptionProviderSettings api={api} />);
   await screen.findByText("No transcription providers connected.");
   expect(screen.queryByText(chat.name)).toBeNull();
-  const selector = screen.getByRole("combobox", { name: "API" }) as HTMLSelectElement;
-  expect(selector.value).toBe("transcriptions");
-  fireEvent.change(selector, { target: { value: "chat" } });
-  expect(screen.getByText(/generativelanguage\.googleapis\.com\/v1beta\/openai/)).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Gemini" } });
-  fireEvent.change(screen.getByLabelText("Base URL"), {
-    target: { value: "https://generativelanguage.googleapis.com/v1beta/openai" },
-  });
+  expect(screen.queryByRole("combobox", { name: "API" })).toBeNull();
+  expect(screen.getByText(/Settings → Models → Audio input/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Local speech" } });
+  fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "http://speech.local/v1" } });
   fireEvent.change(screen.getByLabelText("API key (optional)"), { target: { value: "test-transcription-key" } });
   fireEvent.click(screen.getByRole("button", { name: "Scan models" }));
   await screen.findByText(/Found 1 models/);
   expect(api.scanProviderModels).toHaveBeenCalledWith({
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    baseUrl: "http://speech.local/v1",
     apiKey: "test-transcription-key",
   });
   fireEvent.click(screen.getByRole("button", { name: "Save transcription provider" }));
-  await screen.findByText("Saved Gemini.");
+  await screen.findByText("Saved Local speech.");
   expect(api.saveProvider).toHaveBeenCalledWith({
     kind: "transcription",
-    name: "Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    transcriptionApi: "chat",
-    models: ["models/gemini-flash-latest"],
+    name: "Local speech",
+    baseUrl: "http://speech.local/v1",
+    models: ["whisper-1"],
     apiKey: "test-transcription-key",
   });
-  expect(screen.getByText("gemini")).toBeTruthy();
+  expect(screen.getByText("local-stt")).toBeTruthy();
   // The key is write-only: the form is cleared after saving.
   expect((screen.getByLabelText("API key (optional)") as HTMLInputElement).value).toBe("");
 });
@@ -81,7 +74,7 @@ it("edits a saved provider without resending its key, and removes it", async () 
   const api = fakeApi([chat, speech]);
   render(<TranscriptionProviderSettings api={api} />);
   await screen.findByText("Speech API");
-  expect(screen.getByText(/Audio transcriptions · whisper-1/)).toBeTruthy();
+  expect(screen.getByText("whisper-1")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit Speech API" }));
   expect(screen.getByText("Leave blank to keep the saved key.")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Speech" } });
@@ -92,7 +85,6 @@ it("edits a saved provider without resending its key, and removes it", async () 
     kind: "transcription",
     name: "Speech",
     baseUrl: "https://speech.example/v1",
-    transcriptionApi: "transcriptions",
     models: ["whisper-1"],
   });
 

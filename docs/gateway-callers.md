@@ -69,7 +69,7 @@ A budget caps how many calls a caller may have in flight at once. It is the only
 
 A value is 0 to 16, or `none` for no cap. 0 turns that off for the caller: `--provider openai=0` keeps a caller off the ChatGPT subscription, including subscription web search. Rei has no caps unless `GATEWAY_REI_BUDGET` is set in `containers/.env` to a JSON budget, for example `{"providers":{"openai":4}}`.
 
-A call that holds a slot is cut after 10 minutes (`GATEWAY_CAPPED_CALL_MAX_MS`), so a stuck stream cannot hold a caller's only slot. A call to a [transcription provider](#transcription-models) is cut after its own, longer limit instead.
+A call that holds a slot is cut after 10 minutes (`GATEWAY_CAPPED_CALL_MAX_MS`), so a stuck stream cannot hold a caller's only slot. A call to a [transcription provider](#transcription-models), or a chat call that carries audio, is cut after its own, longer limit instead.
 
 ## Calling the gateway from another service
 
@@ -94,7 +94,7 @@ Send the token as `Authorization: Bearer <token>` on every call.
 | ------------------------------------- | ------------ | -------------------------------------------------------------------------- |
 | `GET /healthz`                        | none         | `200` when the gateway is up                                               |
 | `/v1/*`                               | `models`     | Passed to the model provider, with the provider's credential added         |
-| `GET /transcription/models`           | `models`     | The speech-to-text models set up in Rei, with the request shape each takes |
+| `GET /transcription/models`           | `models`     | The models set up in Rei that take audio, with the request shape each takes |
 | `POST /v1/systemone`                 | `decisions`  | Evaluates typed questions using a saved decision provider                  |
 | `POST /search`                        | `search`     | `{"query": "..."}`; results from the search providers set up in Rei        |
 | `GET /embedding/v1/models`, `POST /embedding/v1/embeddings` | `embeddings` | The embedding endpoint set up in Rei, OpenAI-shaped       |
@@ -129,12 +129,12 @@ The gateway waits 30 seconds for a provider's response headers (`GATEWAY_CONNECT
 
 ### Transcription models
 
-Speech-to-text providers are saved in **Settings → Providers → Transcription**, apart from chat providers: Rei never offers them as chat models. Each connection has a name, a base URL, an optional API key (write-only, like every key), its model IDs and one of two APIs:
+Two kinds of model take audio, and both are set up in Rei:
 
-- **`transcriptions`**: OpenAI's audio API, `POST /audio/transcriptions` with a multipart upload.
-- **`chat`**: Chat Completions with the audio in an `input_audio` content part, for example Gemini's OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`.
+- **Transcription providers** (`api: "transcriptions"`), saved in **Settings → Providers → Transcription**, apart from chat providers: Rei never offers them as chat models. Each has a name, a base URL, an optional API key (write-only, like every key) and its model IDs, and speaks OpenAI's audio API, `POST /audio/transcriptions` with a multipart upload.
+- **Chat models flagged for audio input** (`api: "chat"`): models of a custom endpoint that speaks Chat Completions, such as Gemini's OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, saved in **Settings → Providers → Chat**. In **Settings → Models → Audio input** the owner ticks the models that take audio, or presses **Check audio**: the gateway sends that model a one-second generated WAV as an `input_audio` part and turns the flag on if the model replies. It is a smoke check: a model that ignores audio still replies. Only Chat Completions endpoints can carry the flag; the Responses API and the ChatGPT sign-in take no audio input. These stay ordinary chat models in Rei.
 
-A caller keeps only `provider/model` ids and learns the rest from the gateway. `GET /transcription/models` (scope `models`) lists every model of every connected transcription provider:
+A caller keeps only `provider/model` ids and learns the rest from the gateway. `GET /transcription/models` (scope `models`) lists every model of every connected transcription provider and every flagged chat model:
 
 ```json
 {
@@ -145,7 +145,7 @@ A caller keeps only `provider/model` ids and learns the rest from the gateway. `
 }
 ```
 
-`id` is `<provider>/<model>`; split it at the first `/` (a model ID may contain `/` itself, as Gemini's scanned `models/…` IDs do). The list never carries a URL or a key, and is empty when no transcription provider is set up.
+`id` is `<provider>/<model>`; split it at the first `/` (a model ID may contain `/` itself, as Gemini's scanned `models/…` IDs do). The list never carries a URL or a key, and is empty when neither is set up.
 
 Call the model by sending the provider id in `x-rei-provider-id` and the model in the body, at the path its `api` names:
 
@@ -166,9 +166,9 @@ curl http://rei-gateway:8781/v1/chat/completions \
 ```
 
 - The body is passed through unchanged, multipart included; the gateway adds the provider's key and reads only the `model` field for its call record.
-- A transcription provider answers only `POST /v1/audio/transcriptions`, `POST /v1/chat/completions` and `GET /v1/models`. Any other path is `400 wrong_provider_type`, and `x-rei-upstream` is refused (`400 bad_transcription_request`).
+- A transcription provider answers only `POST /v1/audio/transcriptions` and `GET /v1/models`. Any other path is `400 wrong_provider_type`, and `x-rei-upstream` is refused (`400 bad_transcription_request`).
 - The call counts against the caller's budget for that provider id, like any model call (`--provider <id>=<n>`, or `--default-provider`).
-- A call that does not stream sends its headers only when the transcript is done, and a flex-tier call can take many minutes. For transcription providers the gateway therefore waits up to `GATEWAY_TRANSCRIPTION_TIMEOUT_MS` (`900000`, 15 minutes) for the headers and between body chunks, and uses the same limit as the ceiling of a capped call in place of `GATEWAY_CAPPED_CALL_MAX_MS`. The caller's slot is given back when the call ends. Set the caller's own HTTP timeout above this limit.
+- A call that does not stream sends its headers only when the transcript is done, and a flex-tier call can take many minutes. For a transcription provider, and for a `POST /v1/chat/completions` call to a Chat Completions endpoint whose JSON body has an `input_audio` content part, the gateway therefore waits up to `GATEWAY_TRANSCRIPTION_TIMEOUT_MS` (`900000`, 15 minutes) for the headers and between body chunks, and uses the same limit as the ceiling of a capped call in place of `GATEWAY_CAPPED_CALL_MAX_MS`. Chat calls without audio keep the normal limits. The caller's slot is given back when the call ends. Set the caller's own HTTP timeout above this limit.
 
 ### Decision models
 

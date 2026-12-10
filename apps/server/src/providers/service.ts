@@ -1,4 +1,5 @@
 import type {
+  CheckAudioInputResponse,
   CodexImagesStatus,
   GatewayCaller,
   GatewayStatus,
@@ -34,7 +35,7 @@ export class ProviderService {
   }) {
     this.#options = options;
   }
-  async #call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async #call<T>(method: string, path: string, body?: unknown, timeoutMs = 20_000): Promise<T> {
     if (!this.#options.gatewayUrl)
       throw new HttpError(503, "gateway_unavailable", "Provider settings need the gateway.");
     const token = await this.#options.token();
@@ -47,7 +48,7 @@ export class ProviderService {
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
       throw new HttpError(502, "gateway_unavailable", "The gateway could not be reached.");
@@ -123,6 +124,25 @@ export class ProviderService {
   }
   async scanModels(input: ScanProviderModelsRequest): Promise<ScanProviderModelsResponse> {
     return this.#call("POST", "/providers/scan", input);
+  }
+  async setAudioInput(id: string, model: string, enabled: boolean): Promise<ProviderConnection> {
+    const row = await this.#call<ProviderConnection>("POST", `/providers/${encodeURIComponent(id)}/audio-input`, {
+      model,
+      enabled,
+    });
+    await this.onChanged?.((await this.#readList()).connections);
+    return row;
+  }
+  /** The gateway gives the endpoint a minute to answer. */
+  async checkAudioInput(id: string, model: string): Promise<CheckAudioInputResponse> {
+    const result = await this.#call<CheckAudioInputResponse>(
+      "POST",
+      `/providers/${encodeURIComponent(id)}/audio-input/check`,
+      { model },
+      75_000,
+    );
+    if (result.ok) await this.onChanged?.((await this.#readList()).connections);
+    return result;
   }
   async save(input: SaveProviderConnectionRequest): Promise<ProviderConnection> {
     let removed: string[] = [];

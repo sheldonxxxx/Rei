@@ -20,7 +20,6 @@ describe("transcription providers", () => {
     auth: "api_key",
     connected: true,
     baseUrl: "https://speech.example/v1",
-    transcriptionApi: "transcriptions",
     models: ["whisper-1"],
   };
 
@@ -31,6 +30,13 @@ describe("transcription providers", () => {
     expect(Object.keys(runtime.selectableLabels())).not.toContain("speech/whisper-1");
     expect(runtime.models.getProvider("speech")).toBeUndefined();
     expect(runtime.models.getModel("speech", "whisper-1")).toBeUndefined();
+  });
+
+  it("keeps chat models flagged for audio input as ordinary chat models", async () => {
+    const runtime = await createModelRuntime({ mode: "gateway" });
+    await runtime.configureProviders([{ ...chat, audioInput: ["chat-model"] }]);
+    expect(runtime.selectableModels()).toEqual(["custom/chat-model"]);
+    expect(runtime.models.getModel("custom", "chat-model")?.api).toBe("openai-completions");
   });
 
   it("counts only OpenAI and custom endpoints as chat provider kinds", () => {

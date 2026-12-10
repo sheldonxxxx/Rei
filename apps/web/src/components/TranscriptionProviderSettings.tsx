@@ -1,34 +1,28 @@
-import type { ProviderConnection, TranscriptionApi } from "@rei/protocol";
+import type { ProviderConnection } from "@rei/protocol";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
-import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { TagInput } from "@/components/primitives/tag-input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { IconButton } from "./IconButton.tsx";
-
-const API_LABELS: Record<TranscriptionApi, string> = {
-  transcriptions: "Audio transcriptions",
-  chat: "Chat Completions with audio",
-};
 
 function selection(row?: ProviderConnection) {
   return {
     id: row?.id,
     name: row?.name ?? "",
     baseUrl: row?.baseUrl ?? "",
-    transcriptionApi: row?.transcriptionApi ?? ("transcriptions" as TranscriptionApi),
     models: row?.models ?? [],
     apiKey: "",
   };
 }
 
 /**
- * Speech-to-text endpoints that other services call through the gateway. They never appear in Rei's chat model
- * pickers; callers list them with GET /transcription/models (docs/gateway-callers.md).
+ * Speech-to-text endpoints with the OpenAI audio API that other services call through the gateway. They never appear in
+ * Rei's chat model pickers; callers list them with GET /transcription/models (docs/gateway-callers.md). Chat models
+ * that take audio (Gemini, for example) are flagged in Settings → Models → Audio input instead.
  */
 export function TranscriptionProviderSettings({
   api,
@@ -130,7 +124,9 @@ export function TranscriptionProviderSettings({
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
       <p className="m-0 text-sm text-muted-foreground">
-        Speech-to-text models for other services that call the gateway. Rei does not use them as chat models.
+        Speech-to-text models with the OpenAI audio transcriptions API, for other services that call the gateway. Rei
+        does not use them as chat models. For a chat model that takes audio, such as Gemini, add it as a Chat
+        Completions provider and turn on audio input in Settings → Models → Audio input.
       </p>
       <section className="divide-y rounded-2xl border" aria-label="Saved transcription providers">
         {!rows.length && <p className="m-0 p-4 text-sm text-muted-foreground">No transcription providers connected.</p>}
@@ -138,9 +134,7 @@ export function TranscriptionProviderSettings({
           <div className="flex items-center gap-3 p-4" key={row.id}>
             <div className="min-w-0 flex-1">
               <p className="m-0 break-words text-sm font-medium">{row.name}</p>
-              <p className="m-0 mt-1 break-words text-xs text-muted-foreground">
-                {row.transcriptionApi ? API_LABELS[row.transcriptionApi] : "Unknown API"} · {row.models.join(", ")}
-              </p>
+              <p className="m-0 mt-1 break-words text-xs text-muted-foreground">{row.models.join(", ")}</p>
               <p className="m-0 mt-1 break-words text-xs text-muted-foreground">
                 Provider ID <code>{row.id}</code>
               </p>
@@ -169,25 +163,6 @@ export function TranscriptionProviderSettings({
           {form.id ? "Edit transcription provider" : "Add a transcription provider"}
         </h2>
         <Field className="gap-2">
-          <Label htmlFor="transcription-api">API</Label>
-          <NativeSelect
-            id="transcription-api"
-            name="transcriptionApi"
-            value={form.transcriptionApi}
-            disabled={busy}
-            aria-describedby="transcription-api-help"
-            onChange={(event) => update({ transcriptionApi: event.target.value as TranscriptionApi })}
-          >
-            <option value="transcriptions">{API_LABELS.transcriptions}</option>
-            <option value="chat">{API_LABELS.chat}</option>
-          </NativeSelect>
-          <FieldDescription id="transcription-api-help">
-            {form.transcriptionApi === "chat"
-              ? "Callers send audio as input_audio parts to /chat/completions, for example to Gemini's OpenAI-compatible endpoint."
-              : "Callers upload audio to /audio/transcriptions, as with OpenAI's speech-to-text API."}
-          </FieldDescription>
-        </Field>
-        <Field className="gap-2">
           <Label htmlFor="transcription-name">Name</Label>
           <Input
             id="transcription-name"
@@ -212,9 +187,7 @@ export function TranscriptionProviderSettings({
             onChange={(event) => update({ baseUrl: event.target.value })}
           />
           <FieldDescription id="transcription-url-help" className="[overflow-wrap:anywhere]">
-            {form.transcriptionApi === "chat"
-              ? "For Gemini, use https://generativelanguage.googleapis.com/v1beta/openai."
-              : "The base before /audio/transcriptions, for example https://api.openai.com/v1."}
+            The base before /audio/transcriptions, for example https://api.openai.com/v1.
           </FieldDescription>
         </Field>
         <Field className="gap-2">
