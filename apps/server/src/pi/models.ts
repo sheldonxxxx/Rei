@@ -11,7 +11,7 @@ import { createModels, createProvider, type Models, type Provider } from "@earen
 import type { FauxProviderHandle } from "@earendil-works/pi-ai/providers/faux";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import type { CapabilitySource, ModelLimits, ProviderConnection, ThinkingLevel } from "@rei/protocol";
-import { THINKING_LEVELS } from "@rei/protocol";
+import { isChatProviderKind, THINKING_LEVELS } from "@rei/protocol";
 import { redact } from "../util/log.ts";
 import { armFaux, createFaux, fauxFactory } from "./faux.ts";
 import { KNOWN_MODELS, type ModelOverride } from "./model-config.ts";
@@ -170,7 +170,8 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     return { ...found, contextWindow, maxTokens } as Model<Api>;
   };
   const applyConnections = async (connections: ProviderConnection[]) => {
-    connections = connections.filter((connection) => connection.connected && connection.kind !== "decision");
+    // Decision and transcription connections serve outside callers; only chat providers become Rei models.
+    connections = connections.filter((connection) => connection.connected && isChatProviderKind(connection.kind));
     const next = new Set(
       connections
         .filter((connection) => connection.kind === "openai-compatible" && connection.baseUrl)

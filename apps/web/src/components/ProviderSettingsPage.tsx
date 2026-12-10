@@ -8,10 +8,18 @@ import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
+import { TranscriptionProviderSettings } from "./TranscriptionProviderSettings.tsx";
 
 export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | null }) {
   const selected =
-    tab === "decision" || tab === "embedding" || tab === "search" || tab === "fetch" || tab === "images" ? tab : "chat";
+    tab === "decision" ||
+    tab === "transcription" ||
+    tab === "embedding" ||
+    tab === "search" ||
+    tab === "fetch" ||
+    tab === "images"
+      ? tab
+      : "chat";
   return (
     <PageShell title="Providers">
       <Tabs
@@ -27,6 +35,7 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
         >
           <TabsTrigger value="chat">Chat</TabsTrigger>
           <TabsTrigger value="decision">Decision</TabsTrigger>
+          <TabsTrigger value="transcription">Transcription</TabsTrigger>
           <TabsTrigger value="embedding">Embeddings</TabsTrigger>
           <TabsTrigger value="search">Web search</TabsTrigger>
           <TabsTrigger value="fetch">Web fetch</TabsTrigger>
@@ -41,6 +50,9 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
         </TabsContent>
         <TabsContent value="decision" forceMount className="data-[state=inactive]:hidden">
           <DecisionProviderSettings api={api} />
+        </TabsContent>
+        <TabsContent value="transcription" forceMount className="data-[state=inactive]:hidden">
+          <TranscriptionProviderSettings api={api} />
         </TabsContent>
         <TabsContent value="embedding">
           <EmbeddingSettings api={api} onSaved={() => {}} />

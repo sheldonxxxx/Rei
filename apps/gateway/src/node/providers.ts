@@ -9,6 +9,7 @@ import {
   type ProviderConnection,
   type SaveProviderConnectionRequest,
   type ScanProviderModelsRequest,
+  TRANSCRIPTION_APIS,
 } from "@rei/protocol";
 import type { ProviderManager } from "../core/types.ts";
 import type { UpstreamRule } from "../core/upstream.ts";
@@ -144,6 +145,7 @@ export class FileProviderManager implements ProviderManager {
         ...row,
         connected:
           row.kind === "openai-compatible" ||
+          row.kind === "transcription" ||
           row.decisionApi === "systemone" ||
           !!(await this.#credentials.read(row.id)),
       })),
@@ -161,7 +163,12 @@ export class FileProviderManager implements ProviderManager {
     return this.#enqueue(() => this.#save(input));
   }
   async #save(input: SaveProviderConnectionRequest): Promise<ProviderConnection> {
-    if (input.kind !== "openai" && input.kind !== "openai-compatible" && input.kind !== "decision")
+    if (
+      input.kind !== "openai" &&
+      input.kind !== "openai-compatible" &&
+      input.kind !== "decision" &&
+      input.kind !== "transcription"
+    )
       throw new Error("Choose a provider type.");
     const reservedId = input.kind === "openai" ? "openai" : undefined;
     const id = input.id?.trim() || reservedId || crypto.randomUUID().slice(0, 12);
@@ -192,6 +199,15 @@ export class FileProviderManager implements ProviderManager {
     } else if (decisionApi !== undefined) {
       throw new Error("Choose a decision provider to configure a decision endpoint.");
     }
+    const transcriptionApi = input.transcriptionApi;
+    if (input.kind === "transcription") {
+      if (!TRANSCRIPTION_APIS.some((value) => value === transcriptionApi))
+        throw new Error("Choose the transcription API: audio transcriptions or Chat Completions.");
+      if (input.api !== undefined || input.auth === "oauth")
+        throw new Error("Use the transcription API and an optional API key.");
+    } else if (transcriptionApi !== undefined) {
+      throw new Error("Choose a transcription provider to set a transcription API.");
+    }
     if (input.api !== undefined && input.api !== "chat" && input.api !== "responses")
       throw new Error("Choose Chat Completions or Responses for this endpoint.");
     const api = input.kind === "openai-compatible" && input.api === "responses" ? "responses" : undefined;
@@ -210,6 +226,9 @@ export class FileProviderManager implements ProviderManager {
       (previous.baseUrl !== baseUrl || previous.decisionApi !== decisionApi)
     )
       throw new Error("Enter an API key again when changing the endpoint for a keyed decision provider.");
+    // A stored key is never sent to an endpoint it was not entered for.
+    if (input.kind === "transcription" && previous && old?.type === "api_key" && !key && previous.baseUrl !== baseUrl)
+      throw new Error("Enter the API key again when changing the endpoint of a transcription provider.");
     if (auth === "oauth") {
       if (!old || old.type !== "oauth") throw new Error("Sign in with ChatGPT to create this connection.");
     } else if (key) {
@@ -228,6 +247,7 @@ export class FileProviderManager implements ProviderManager {
       ...(baseUrl ? { baseUrl } : {}),
       ...(api ? { api } : {}),
       ...(decisionApi ? { decisionApi } : {}),
+      ...(input.kind === "transcription" && transcriptionApi ? { transcriptionApi } : {}),
       models,
       ...(Object.keys(modelInfo).length > 0 ? { modelInfo } : {}),
     };
@@ -318,7 +338,7 @@ export class FileProviderManager implements ProviderManager {
     if (row.kind === "decision") throw new Error("Use the decision endpoint with this provider.");
     const credential = await this.#credentials.read(id);
     if (!credential)
-      return row.kind === "openai-compatible"
+      return row.kind === "openai-compatible" || row.kind === "transcription"
         ? ""
         : (() => {
             throw new Error("Provider is not connected.");

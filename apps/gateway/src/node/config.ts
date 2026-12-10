@@ -33,8 +33,11 @@ export interface GatewayConfig {
   standinToken: string | undefined;
   standinFile: string | undefined;
   upstreams: UpstreamRule[];
+  /** GATEWAY_CONNECT_TIMEOUT_MS: the wait for an upstream's response headers. Default 30 s. */
   connectTimeoutMs: number;
   idleTimeoutMs: number;
+  /** GATEWAY_TRANSCRIPTION_TIMEOUT_MS: header wait, idle limit and capped-call ceiling for transcription providers. */
+  transcriptionTimeoutMs: number;
   /** MCP connectors: hostnames allowed over plain http (GATEWAY_MCP_DEV_HOSTS, comma separated; empty by default). */
   mcpDevHosts: string[];
   /** Web Push VAPID `sub` (REI_VAPID_SUBJECT). */
@@ -77,6 +80,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const cappedCallMaxMs = Number(env.GATEWAY_CAPPED_CALL_MAX_MS ?? 600_000);
   if (!Number.isFinite(cappedCallMaxMs) || cappedCallMaxMs < 1000)
     throw new Error(`GATEWAY_CAPPED_CALL_MAX_MS must be at least 1000: ${env.GATEWAY_CAPPED_CALL_MAX_MS}`);
+  const transcriptionTimeoutMs = Number(env.GATEWAY_TRANSCRIPTION_TIMEOUT_MS ?? 900_000);
+  if (!Number.isFinite(transcriptionTimeoutMs) || transcriptionTimeoutMs < 1000)
+    throw new Error(`GATEWAY_TRANSCRIPTION_TIMEOUT_MS must be at least 1000: ${env.GATEWAY_TRANSCRIPTION_TIMEOUT_MS}`);
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
   return {
     embeddingUrl: env.GATEWAY_EMBEDDING_URL || undefined,
@@ -91,8 +97,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     standinToken,
     standinFile,
     upstreams: [...DEFAULT_UPSTREAMS, ...parseUpstreamRules(env.GATEWAY_ALLOWED_UPSTREAMS ?? "")],
-    connectTimeoutMs: Number(env.GATEWAY_CONNECT_TIMEOUT_MS ?? 15_000),
+    connectTimeoutMs: Number(env.GATEWAY_CONNECT_TIMEOUT_MS ?? 30_000),
     idleTimeoutMs: Number(env.GATEWAY_IDLE_TIMEOUT_MS ?? 60_000),
+    transcriptionTimeoutMs,
     mcpDevHosts: (env.GATEWAY_MCP_DEV_HOSTS ?? "")
       .split(",")
       .map((h) => h.trim().toLowerCase())

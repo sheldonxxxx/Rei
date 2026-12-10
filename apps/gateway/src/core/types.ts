@@ -125,8 +125,13 @@ export interface GatewayDeps {
   fcm?: import("./notify/fcm.ts").FcmSender;
   /** Test seam for the Web Push encryption (fixed sender key and salt); never set in production. */
   pushEncrypt?: import("./notify/webpush.ts").EncryptOptions;
-  /** Wait for response headers (connect + request + first reply). Default 15 s. */
+  /** Wait for response headers (connect + request + first reply). Default 30 s. */
   connectTimeoutMs?: number;
+  /**
+   * For calls to a transcription provider: the wait for response headers, the longest silence between two body chunks
+   * and, for a call that holds a capped slot, its ceiling (in place of `cappedCallMaxMs`). Default 15 minutes.
+   */
+  transcriptionTimeoutMs?: number;
   /** Maximum silence between two body chunks. Default 60 s. */
   idleTimeoutMs?: number;
   /** Request body limit in bytes. Default 64 MiB. */

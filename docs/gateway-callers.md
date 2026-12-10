@@ -69,7 +69,7 @@ A budget caps how many calls a caller may have in flight at once. It is the only
 
 A value is 0 to 16, or `none` for no cap. 0 turns that off for the caller: `--provider openai=0` keeps a caller off the ChatGPT subscription, including subscription web search. Rei has no caps unless `GATEWAY_REI_BUDGET` is set in `containers/.env` to a JSON budget, for example `{"providers":{"openai":4}}`.
 
-A call that holds a slot is cut after 10 minutes (`GATEWAY_CAPPED_CALL_MAX_MS`), so a stuck stream cannot hold a caller's only slot.
+A call that holds a slot is cut after 10 minutes (`GATEWAY_CAPPED_CALL_MAX_MS`), so a stuck stream cannot hold a caller's only slot. A call to a [transcription provider](#transcription-models) is cut after its own, longer limit instead.
 
 ## Calling the gateway from another service
 
@@ -94,6 +94,7 @@ Send the token as `Authorization: Bearer <token>` on every call.
 | ------------------------------------- | ------------ | -------------------------------------------------------------------------- |
 | `GET /healthz`                        | none         | `200` when the gateway is up                                               |
 | `/v1/*`                               | `models`     | Passed to the model provider, with the provider's credential added         |
+| `GET /transcription/models`           | `models`     | The speech-to-text models set up in Rei, with the request shape each takes |
 | `POST /v1/systemone`                 | `decisions`  | Evaluates typed questions using a saved decision provider                  |
 | `POST /search`                        | `search`     | `{"query": "..."}`; results from the search providers set up in Rei        |
 | `GET /embedding/v1/models`, `POST /embedding/v1/embeddings` | `embeddings` | The embedding endpoint set up in Rei, OpenAI-shaped       |
@@ -124,6 +125,51 @@ const stream = await client.responses.create({
 
 Optional: `x-rei-step-id` (up to 64 characters) is stored with the call record, to tie a call to the caller's own job.
 
+The gateway waits 30 seconds for a provider's response headers (`GATEWAY_CONNECT_TIMEOUT_MS`, `30000`) and 60 seconds between two chunks of a response body (`GATEWAY_IDLE_TIMEOUT_MS`, `60000`). Past either it answers `504 upstream_timeout` or ends the stream.
+
+### Transcription models
+
+Speech-to-text providers are saved in **Settings → Providers → Transcription**, apart from chat providers: Rei never offers them as chat models. Each connection has a name, a base URL, an optional API key (write-only, like every key), its model IDs and one of two APIs:
+
+- **`transcriptions`**: OpenAI's audio API, `POST /audio/transcriptions` with a multipart upload.
+- **`chat`**: Chat Completions with the audio in an `input_audio` content part, for example Gemini's OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`.
+
+A caller keeps only `provider/model` ids and learns the rest from the gateway. `GET /transcription/models` (scope `models`) lists every model of every connected transcription provider:
+
+```json
+{
+  "models": [
+    { "id": "speech/whisper-1", "provider": "speech", "providerName": "Speech API", "model": "whisper-1", "api": "transcriptions" },
+    { "id": "gemini/gemini-flash-latest", "provider": "gemini", "providerName": "Gemini", "model": "gemini-flash-latest", "api": "chat" }
+  ]
+}
+```
+
+`id` is `<provider>/<model>`; split it at the first `/` (a model ID may contain `/` itself, as Gemini's scanned `models/…` IDs do). The list never carries a URL or a key, and is empty when no transcription provider is set up.
+
+Call the model by sending the provider id in `x-rei-provider-id` and the model in the body, at the path its `api` names:
+
+```sh
+# api: transcriptions
+curl http://rei-gateway:8781/v1/audio/transcriptions \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" -H "x-rei-provider-id: speech" \
+  -F model=whisper-1 -F file=@clip.wav -F response_format=json
+
+# api: chat
+curl http://rei-gateway:8781/v1/chat/completions \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" -H "x-rei-provider-id: gemini" -H "content-type: application/json" \
+  -d '{"model": "gemini-flash-latest", "service_tier": "flex", "reasoning_effort": "low",
+       "response_format": {"type": "json_schema", "json_schema": {"name": "transcript", "schema": {"type": "object"}}},
+       "messages": [{"role": "user", "content": [
+         {"type": "text", "text": "Transcribe this audio."},
+         {"type": "input_audio", "input_audio": {"data": "<base64>", "format": "wav"}}]}]}'
+```
+
+- The body is passed through unchanged, multipart included; the gateway adds the provider's key and reads only the `model` field for its call record.
+- A transcription provider answers only `POST /v1/audio/transcriptions`, `POST /v1/chat/completions` and `GET /v1/models`. Any other path is `400 wrong_provider_type`, and `x-rei-upstream` is refused (`400 bad_transcription_request`).
+- The call counts against the caller's budget for that provider id, like any model call (`--provider <id>=<n>`, or `--default-provider`).
+- A call that does not stream sends its headers only when the transcript is done, and a flex-tier call can take many minutes. For transcription providers the gateway therefore waits up to `GATEWAY_TRANSCRIPTION_TIMEOUT_MS` (`900000`, 15 minutes) for the headers and between body chunks, and uses the same limit as the ceiling of a capped call in place of `GATEWAY_CAPPED_CALL_MAX_MS`. The caller's slot is given back when the call ends. Set the caller's own HTTP timeout above this limit.
+
 ### Decision models
 
 In **Settings → Providers → Decision**, save a System One-compatible endpoint or a native Cloudflare Workers AI connection and its allowed model IDs. For a compatible endpoint enter the base URL before `/systemone`, usually ending in `/v1`. For Cloudflare use the Workers AI account URL ending in `/ai`, an API token and a Clef model ID. The gateway appends the native run path and unwraps the Cloudflare response. Call Workers AI inference through the decision endpoint. For Workers AI chat, use its OpenAI-compatible base URL ending in `/ai/v1`.
@@ -148,6 +194,8 @@ The body is `{"error": {"code", "message"}}`. A response from the gateway rather
 | 429    | `caller_concurrency`    | The caller already has its maximum calls in flight                   | Wait `retry-after` seconds, retry |
 | 400    | `missing_upstream`      | No upstream is known for the provider                                | Send `x-rei-upstream`           |
 | 403    | `upstream_not_allowed`  | The upstream URL is not on the allowlist                             | Use a connected provider        |
+| 400    | `wrong_provider_type`   | The provider does not serve this path (a decision or transcription provider) | Use the path its type serves |
+| 504    | `upstream_timeout`      | The provider sent no response headers in time                        | Retry later                     |
 
 A `429` without `x-rei-refused-by` is the provider's own, passed through unchanged. A stream cut after the 10-minute ceiling ends early; the call record says `capped_call_timeout`.
 

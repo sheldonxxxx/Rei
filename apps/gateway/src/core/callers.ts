@@ -60,6 +60,7 @@ export function scopeFor(path: string): Scope | "open" {
   if (path === "/healthz" || path === "/status") return "open";
   if (path === SYSTEM_ONE_PATH) return "decisions";
   if (path.startsWith("/v1/")) return "models";
+  if (path === "/transcription/models") return "models";
   if (path === "/search") return "search";
   if (path === "/read") return "read";
   if (path.startsWith("/embedding/")) return "embeddings";

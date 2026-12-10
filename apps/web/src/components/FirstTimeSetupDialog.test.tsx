@@ -27,7 +27,7 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
 }
 
 const completeStatus = {
-  getProviders: vi.fn().mockResolvedValue({ connections: [{ connected: true }] }),
+  getProviders: vi.fn().mockResolvedValue({ connections: [{ id: "openai", kind: "openai", connected: true }] }),
   getIndexStatus: vi.fn().mockResolvedValue({ index: { state: "ready", model: "m" } }),
   getWebSearchStatus: vi.fn().mockResolvedValue({ providers: [{ id: "x", configured: true }] }),
 };
@@ -63,17 +63,20 @@ it("stays hidden once setup is complete, without any browser flag", async () => 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-it("still asks for a chat provider when only a decision provider is connected", async () => {
-  const api = fakeApi({
-    ...completeStatus,
-    getProviders: vi.fn().mockResolvedValue({
-      connections: [{ id: "judge", kind: "decision", connected: true }],
-    }),
-  });
-  render(<FirstTimeSetupDialog api={api as never} />);
-  expect(await screen.findByRole("region", { name: "Model provider" })).toBeTruthy();
-  expect(screen.queryByText("judge")).toBeNull();
-});
+it.each(["decision", "transcription"])(
+  "still asks for a chat provider when only a %s provider is connected",
+  async (kind) => {
+    const api = fakeApi({
+      ...completeStatus,
+      getProviders: vi.fn().mockResolvedValue({
+        connections: [{ id: "judge", kind, connected: true }],
+      }),
+    });
+    render(<FirstTimeSetupDialog api={api as never} />);
+    expect(await screen.findByRole("region", { name: "Model provider" })).toBeTruthy();
+    expect(screen.queryByText("judge")).toBeNull();
+  },
+);
 
 it('saves "Don\'t show again" on the instance when the dialog is closed', async () => {
   const api = fakeApi();

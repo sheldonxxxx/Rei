@@ -13,6 +13,7 @@ import type {
   GatewayCallsSummary,
   GatewayStatus,
   ProviderConnection,
+  TranscriptionModelsResponse,
 } from "@rei/protocol";
 import {
   PROVIDER_HEADER,
@@ -20,6 +21,7 @@ import {
   READ_ID_HEADER,
   STEP_ID_HEADER,
   SYSTEM_ONE_PATH,
+  TRANSCRIPTION_PATHS,
   UPSTREAM_HEADER,
 } from "@rei/protocol";
 import type { Context, MiddlewareHandler } from "hono";
@@ -41,6 +43,7 @@ import { errorResponse, HttpError, jsonResponse, readJsonObject } from "./http.t
 import { createConnectorService } from "./mcp/connectors.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 import { classifyUpstreamError, parseUsage, SseMeter, usageFromJson } from "./meter.ts";
+import { multipartField } from "./multipart.ts";
 import { registerNotifyRoutes } from "./notify/routes.ts";
 import { createFetchSetup, readWithTinyFish } from "./read-providers.ts";
 import { redactingLogger } from "./redact.ts";
@@ -50,10 +53,12 @@ import type { GatewayDeps } from "./types.ts";
 import { TokenError } from "./types.ts";
 import { checkUpstream, downstreamResponseHeaders, isOpenCodeGo, upstreamRequestHeaders } from "./upstream.ts";
 
-const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BODY = 64 * 1024 * 1024;
 const DEFAULT_CAPPED_CALL_MAX_MS = 600_000;
+/** A non-streaming transcription sends its headers only when it is done; a flex-tier call can take 15 minutes. */
+const DEFAULT_TRANSCRIPTION_TIMEOUT_MS = 900_000;
 const OPENAI_V1 = "https://api.openai.com/v1/";
 const ERROR_BODY_CAPTURE = 8 * 1024;
 const JSON_BODY_CAPTURE = 2 * 1024 * 1024;
@@ -88,6 +93,7 @@ export function createGatewayApps(deps: GatewayDeps): {
   const idleMs = deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxBody = deps.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const cappedMs = deps.cappedCallMaxMs ?? DEFAULT_CAPPED_CALL_MAX_MS;
+  const transcriptionMs = deps.transcriptionTimeoutMs ?? DEFAULT_TRANSCRIPTION_TIMEOUT_MS;
   const { redactor } = deps;
   deps.redactor.add(deps.standin);
   const startedAt = now();
@@ -230,6 +236,20 @@ export function createGatewayApps(deps: GatewayDeps): {
     } else {
       if (connection?.kind === "decision")
         return fail(400, "wrong_provider_type", "Use the decision endpoint with this provider.");
+      if (connection?.kind === "transcription") {
+        if (!TRANSCRIPTION_PATHS.some((allowed) => allowed.method === method && allowed.path === url.pathname))
+          return fail(
+            400,
+            "wrong_provider_type",
+            "A transcription provider answers only POST /v1/audio/transcriptions, POST /v1/chat/completions and GET /v1/models.",
+          );
+        if (named)
+          return fail(
+            400,
+            "bad_transcription_request",
+            "Transcription calls use the saved provider without an upstream override.",
+          );
+      }
       const allowed = [...deps.upstreams, ...((await deps.providers?.upstreams()) ?? [])];
       const derived = named ? null : deriveUpstream(providerId, connection, url);
       if (!named && !derived)
@@ -249,6 +269,11 @@ export function createGatewayApps(deps: GatewayDeps): {
       log.info("budget.refused", { ...who, code: admission.code });
       return refusalResponse(admission);
     }
+    // A transcription waits for the whole result before its headers arrive, so its limits are long (ADR 0028).
+    const transcription = connection?.kind === "transcription";
+    const headersMs = transcription ? transcriptionMs : connectMs;
+    const silenceMs = transcription ? transcriptionMs : idleMs;
+    const ceilingMs = transcription ? transcriptionMs : cappedMs;
     const ac = new AbortController();
     let abortedBy: "connect" | "idle" | "client" | "ceiling" | null = null;
     const abort = (reason: "connect" | "idle" | "client" | "ceiling") => {
@@ -262,7 +287,7 @@ export function createGatewayApps(deps: GatewayDeps): {
       ? setTimeout(() => {
           abort("ceiling");
           cutStream?.();
-        }, cappedMs)
+        }, ceilingMs)
       : undefined;
     settle = () => {
       clearTimeout(ceiling);
@@ -281,7 +306,11 @@ export function createGatewayApps(deps: GatewayDeps): {
         return fail(400, "bad_request", "The request body could not be read.");
       }
       if (body.byteLength > bodyCap) return fail(413, "body_too_large", "The request body is too large.");
-      if (!decision && body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
+      const fieldModel = decision
+        ? null
+        : multipartField(new Uint8Array(body), req.headers.get("content-type"), "model");
+      if (fieldModel !== null) model = clean(fieldModel);
+      else if (!decision && body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
         try {
           const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
           if (typeof parsed === "object" && parsed !== null) model = clean((parsed as { model?: unknown }).model);
@@ -330,7 +359,7 @@ export function createGatewayApps(deps: GatewayDeps): {
     req.signal.addEventListener("abort", onClientAbort, { once: true });
     const detach = () => req.signal.removeEventListener("abort", onClientAbort);
 
-    const connectTimer = setTimeout(() => abort("connect"), connectMs);
+    const connectTimer = setTimeout(() => abort("connect"), headersMs);
     const upstreamHeaders = upstreamRequestHeaders(req.headers, bearer);
     // Go rejects a chat call without a session id. The control plane sends its chat id; a pipeline or script that does
     // not gets a per-call id here, so the call is routed instead of refused. A caller's own id is left untouched.
@@ -503,7 +532,7 @@ export function createGatewayApps(deps: GatewayDeps): {
               timer = setTimeout(() => {
                 abort("idle");
                 reject(new Error("idle"));
-              }, idleMs);
+              }, silenceMs);
             });
             const next = await Promise.race([reader.read(), idle]);
             if (next.done) {
@@ -868,7 +897,26 @@ export function createGatewayApps(deps: GatewayDeps): {
     });
 
     app.all("/v1/*", (c) => handleProxy(c.req.raw, callerOf(c.req.raw)));
+    app.get("/transcription/models", async (c) => c.json(await transcriptionModels()));
   };
+
+  /** Every model of every connected transcription provider, with the request shape it takes. Never a key or a URL. */
+  async function transcriptionModels(): Promise<TranscriptionModelsResponse> {
+    const rows = (await deps.providers?.list()) ?? [];
+    return {
+      models: rows.flatMap((row) =>
+        row.kind === "transcription" && row.connected && row.transcriptionApi
+          ? row.models.map((model) => ({
+              id: `${row.id}/${model}`,
+              provider: row.id,
+              providerName: row.name,
+              model,
+              api: row.transcriptionApi!,
+            }))
+          : [],
+      ),
+    };
+  }
 
   async function handleEmbedding(req: Request, caller: Caller): Promise<Response> {
     const saved = await deps.secrets?.read<import("@rei/protocol").SaveEmbeddingSetupSettings>("setup-embedding");

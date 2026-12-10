@@ -1,3 +1,4 @@
+import { isChatProviderKind } from "@rei/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
@@ -63,7 +64,7 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
     const next: SetupStatus = {
       provider:
         providers.status === "fulfilled"
-          ? providers.value.connections.some((provider) => provider.connected && provider.kind !== "decision")
+          ? providers.value.connections.some((provider) => provider.connected && isChatProviderKind(provider.kind))
           : null,
       embedding:
         index.status === "fulfilled" ? index.value.index.state !== "off" && index.value.index.state !== "down" : null,
