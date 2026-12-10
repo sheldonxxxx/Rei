@@ -100,7 +100,12 @@ export function parseSettingsRoute(route: string): SettingsRoute | null {
     return {
       section,
       id:
-        raw === "decision" || raw === "embedding" || raw === "search" || raw === "fetch" || raw === "images"
+        raw === "decision" ||
+        raw === "transcription" ||
+        raw === "embedding" ||
+        raw === "search" ||
+        raw === "fetch" ||
+        raw === "images"
           ? raw
           : null,
     };

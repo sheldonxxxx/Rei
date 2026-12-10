@@ -35,6 +35,10 @@ _Avoid_: Stand-in token (Rei's only, and only historically), API key (that is a 
 The number of calls a caller may have in flight at once: one cap per model provider, one for search and one for embeddings. A cap of 0 turns that off for the caller.
 _Avoid_: Quota, rate limit (an upstream's), usage limit (a subscription's)
 
+**Transcription provider**:
+A provider connection for speech-to-text that outside callers use through the gateway by `provider/model` id. Rei never runs it as a chat model and never lists it among chat models.
+_Avoid_: ASR provider, chat provider (that is a provider Rei can run)
+
 **Run**:
 One answer cycle of a conversation, started by a submission and ending in an answer or a run failure.
 _Avoid_: Turn, job

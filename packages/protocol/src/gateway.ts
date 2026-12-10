@@ -71,13 +71,15 @@ export interface ModelLimits {
 export interface ProviderConnection {
   id: string;
   name: string;
-  kind: "openai" | "openai-compatible" | "decision";
+  kind: ProviderKind;
   auth: "oauth" | "api_key";
   connected: boolean;
   baseUrl?: string;
   /** Which OpenAI wire API a custom endpoint speaks. Omitted means Chat Completions. */
   api?: CustomEndpointApi;
   decisionApi?: DecisionEndpointApi;
+  /** Set on a transcription connection: which speech-to-text API its models are called with. */
+  transcriptionApi?: TranscriptionApi;
   models: string[];
   /** Limits the provider reported per model id (detected by the last scan). */
   modelInfo?: Record<string, ModelLimits>;
@@ -85,9 +87,49 @@ export interface ProviderConnection {
   replacedModels?: { from: string; to: string }[];
 }
 
+/**
+ * What a connection is for. `openai` and `openai-compatible` are chat providers: only they appear in Rei's model
+ * pickers. `decision` answers POST /v1/systemone. `transcription` is a speech-to-text endpoint that outside callers use
+ * through the gateway (docs/adr/0028); Rei never runs it as a chat model.
+ */
+export type ProviderKind = "openai" | "openai-compatible" | "decision" | "transcription";
+
+/** True for the kinds Rei itself can run as chat models. */
+export function isChatProviderKind(kind: ProviderKind): kind is "openai" | "openai-compatible" {
+  return kind === "openai" || kind === "openai-compatible";
+}
+
 /** The OpenAI-compatible API a custom endpoint is called with. */
 export type CustomEndpointApi = "chat" | "responses";
 export type DecisionEndpointApi = "systemone" | "cloudflare";
+/**
+ * How a transcription connection's models are called. `transcriptions`: the OpenAI audio API
+ * (POST /audio/transcriptions, multipart). `chat`: Chat Completions with `input_audio` content parts (for example
+ * Gemini's OpenAI-compatible endpoint).
+ */
+export type TranscriptionApi = "transcriptions" | "chat";
+export const TRANSCRIPTION_APIS = ["transcriptions", "chat"] as const satisfies readonly TranscriptionApi[];
+
+/** The upstream paths a transcription connection may be called on, after `/v1`. Anything else is `wrong_provider_type`. */
+export const TRANSCRIPTION_PATHS = [
+  { method: "POST", path: "/v1/audio/transcriptions" },
+  { method: "POST", path: "/v1/chat/completions" },
+  { method: "GET", path: "/v1/models" },
+] as const;
+
+/** One model of a connected transcription provider. `id` is what a caller stores; `api` says which request shape it takes. */
+export interface TranscriptionModel {
+  /** `<provider id>/<model id>`. */
+  id: string;
+  provider: string;
+  providerName: string;
+  model: string;
+  api: TranscriptionApi;
+}
+/** GET /transcription/models (scope `models`, on both listeners). */
+export interface TranscriptionModelsResponse {
+  models: TranscriptionModel[];
+}
 
 export const SYSTEM_ONE_PATH = "/v1/systemone";
 export const CLOUDFLARE_DECISION_MODELS = [
@@ -135,13 +177,15 @@ export interface ScanProviderModelsResponse {
 export interface SaveProviderConnectionRequest {
   id?: string;
   name: string;
-  kind: "openai" | "openai-compatible" | "decision";
+  kind: ProviderKind;
   auth?: "oauth" | "api_key";
   apiKey?: string;
   baseUrl?: string;
   /** Only used for custom endpoints; omitted or "chat" means Chat Completions. */
   api?: CustomEndpointApi;
   decisionApi?: DecisionEndpointApi;
+  /** Required for a transcription connection and refused for any other kind. */
+  transcriptionApi?: TranscriptionApi;
   models?: string[];
   /** The limits from the last scan. Omitted: the stored limits are kept for models that are still listed. */
   modelInfo?: Record<string, ModelLimits>;

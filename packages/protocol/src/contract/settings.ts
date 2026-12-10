@@ -60,6 +60,7 @@ import type {
   SearchSetupSettings,
   WebSearchSetupStatus,
 } from "../gateway.ts";
+import { TRANSCRIPTION_APIS } from "../gateway.ts";
 import { SANDBOX_NETWORK_MODES, type SandboxNetworkSettings, type UpdateSandboxNetworkRequest } from "../network.ts";
 import type { FetchSetupSettings, SaveFetchSetupSettings } from "../read.ts";
 import { FETCH_PROVIDER_IDS } from "../read.ts";
@@ -533,7 +534,8 @@ export const updateSandboxNetworkRoute = defineRoute({
 
 // ---- model providers ------------------------------------------------------------------------------------------------
 
-const ProviderKindSchema = oneOf(["openai", "openai-compatible", "decision"]);
+const ProviderKindSchema = oneOf(["openai", "openai-compatible", "decision", "transcription"]);
+const TranscriptionApiSchema = oneOf(TRANSCRIPTION_APIS);
 const CustomEndpointApiSchema = oneOf(["chat", "responses"]);
 const DecisionEndpointApiSchema = oneOf(["systemone", "cloudflare"]);
 export const ModelLimitsSchema = obj({ contextWindow: opt(int()), maxTokens: opt(int()) });
@@ -547,6 +549,7 @@ export const ProviderConnectionSchema = obj({
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
   decisionApi: opt(DecisionEndpointApiSchema),
+  transcriptionApi: opt(TranscriptionApiSchema),
   models: arr(str()),
   modelInfo: opt(map(ModelLimitsSchema)),
   replacedModels: opt(arr(obj({ from: str(), to: str() }))),
@@ -567,6 +570,7 @@ export const SaveProviderConnectionRequestSchema = obj({
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
   decisionApi: opt(DecisionEndpointApiSchema),
+  transcriptionApi: opt(TranscriptionApiSchema),
   models: opt(arr(str())),
   modelInfo: opt(map(ModelLimitsSchema, { description: "Keyed by model id; at most 200." })),
 });

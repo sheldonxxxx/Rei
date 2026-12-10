@@ -1,5 +1,5 @@
 import type { CustomEndpointApi, ModelLimits, ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
-import { OPENCODE_GO_BASE_URL } from "@rei/protocol";
+import { isChatProviderKind, OPENCODE_GO_BASE_URL } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
@@ -24,7 +24,7 @@ type ProviderApi = Pick<
   | "submitOpenAiOAuthCallback"
   | "cancelOpenAiOAuth"
 >;
-type Kind = Exclude<SaveProviderConnectionRequest["kind"], "decision">;
+type Kind = Exclude<SaveProviderConnectionRequest["kind"], "decision" | "transcription">;
 /** The picker also offers OpenCode Go, a preset for a fixed OpenAI-compatible endpoint. */
 type ProviderChoice = Kind | "opencode-go";
 const isOpenCodeGo = (row: ProviderConnection) =>
@@ -71,7 +71,7 @@ export function ProvidersPage({
     const mine = ++listGeneration.current;
     const result = await api.getProviders();
     if (!active.current || mine !== listGeneration.current) return;
-    setRows(result.connections.filter((row) => row.kind !== "decision"));
+    setRows(result.connections.filter((row) => isChatProviderKind(row.kind)));
     changed.current?.();
   };
   const oauth = useOpenAiOAuth(api, setError, reload);
@@ -83,7 +83,7 @@ export function ProvidersPage({
       .getProviders()
       .then((providers) => {
         if (active.current && mine === listGeneration.current)
-          setRows(providers.connections.filter((row) => row.kind !== "decision"));
+          setRows(providers.connections.filter((row) => isChatProviderKind(row.kind)));
       })
       .catch((e) => {
         if (active.current && mine === listGeneration.current) setError(describeError(e));
@@ -109,7 +109,7 @@ export function ProvidersPage({
   const edit = (row: ProviderConnection) => {
     setEditingId(row.id);
     setOriginalAuth(row.auth);
-    if (row.kind !== "decision") setChoice(isOpenCodeGo(row) ? "opencode-go" : row.kind);
+    if (isChatProviderKind(row.kind)) setChoice(isOpenCodeGo(row) ? "opencode-go" : row.kind);
     setName(row.name);
     setAuth(row.auth);
     setBaseUrl(row.baseUrl ?? "");
