@@ -47,6 +47,8 @@ import type {
   UpdateBackupSettingsRequest,
 } from "../backup.ts";
 import type {
+  CheckAudioInputRequest,
+  CheckAudioInputResponse,
   CheckEmbeddingSetupResponse,
   EmbeddingSetupSettings,
   ModelLimits,
@@ -58,9 +60,9 @@ import type {
   ScanProviderModelsRequest,
   ScanProviderModelsResponse,
   SearchSetupSettings,
+  SetAudioInputRequest,
   WebSearchSetupStatus,
 } from "../gateway.ts";
-import { TRANSCRIPTION_APIS } from "../gateway.ts";
 import { SANDBOX_NETWORK_MODES, type SandboxNetworkSettings, type UpdateSandboxNetworkRequest } from "../network.ts";
 import type { FetchSetupSettings, SaveFetchSetupSettings } from "../read.ts";
 import { FETCH_PROVIDER_IDS } from "../read.ts";
@@ -535,7 +537,6 @@ export const updateSandboxNetworkRoute = defineRoute({
 // ---- model providers ------------------------------------------------------------------------------------------------
 
 const ProviderKindSchema = oneOf(["openai", "openai-compatible", "decision", "transcription"]);
-const TranscriptionApiSchema = oneOf(TRANSCRIPTION_APIS);
 const CustomEndpointApiSchema = oneOf(["chat", "responses"]);
 const DecisionEndpointApiSchema = oneOf(["systemone", "cloudflare"]);
 export const ModelLimitsSchema = obj({ contextWindow: opt(int()), maxTokens: opt(int()) });
@@ -549,7 +550,7 @@ export const ProviderConnectionSchema = obj({
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
   decisionApi: opt(DecisionEndpointApiSchema),
-  transcriptionApi: opt(TranscriptionApiSchema),
+  audioInput: opt(arr(str())),
   models: arr(str()),
   modelInfo: opt(map(ModelLimitsSchema)),
   replacedModels: opt(arr(obj({ from: str(), to: str() }))),
@@ -570,11 +571,21 @@ export const SaveProviderConnectionRequestSchema = obj({
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
   decisionApi: opt(DecisionEndpointApiSchema),
-  transcriptionApi: opt(TranscriptionApiSchema),
+  audioInput: opt(arr(str(), { description: "Model IDs that accept audio input; Chat Completions endpoints only." })),
   models: opt(arr(str())),
   modelInfo: opt(map(ModelLimitsSchema, { description: "Keyed by model id; at most 200." })),
 });
 true satisfies Same<Static<typeof SaveProviderConnectionRequestSchema>, SaveProviderConnectionRequest>;
+export const SetAudioInputRequestSchema = obj({ model: str(), enabled: bool() });
+true satisfies Same<Static<typeof SetAudioInputRequestSchema>, SetAudioInputRequest>;
+export const CheckAudioInputRequestSchema = obj({ model: str() });
+true satisfies Same<Static<typeof CheckAudioInputRequestSchema>, CheckAudioInputRequest>;
+export const CheckAudioInputResponseSchema = obj({
+  ok: bool(),
+  message: str(),
+  connection: ProviderConnectionSchema,
+});
+true satisfies Same<Static<typeof CheckAudioInputResponseSchema>, CheckAudioInputResponse>;
 
 const FetchProviderSchema = oneOf(FETCH_PROVIDER_IDS);
 const FetchSelectionFields = {
@@ -684,6 +695,24 @@ export const scanProviderLimitsRoute = defineRoute({
   summary: "Re-read a custom endpoint's model limits and save them, models unchanged.",
   description: `Errors: "bad_request" (not a custom endpoint). ${gateway}`,
   response: ProviderConnectionSchema,
+});
+export const setAudioInputRoute = defineRoute({
+  method: "PUT",
+  path: "/api/providers/:id/audio-input",
+  tag: "providers",
+  summary: "Turn a model's audio-input flag on or off.",
+  description: `Only models of a Chat Completions endpoint can take audio. Errors: "bad_request". ${gateway}`,
+  body: SetAudioInputRequestSchema,
+  response: ProviderConnectionSchema,
+});
+export const checkAudioInputRoute = defineRoute({
+  method: "POST",
+  path: "/api/providers/:id/audio-input/check",
+  tag: "providers",
+  summary: "Send a one-second generated clip to a model; a reply turns its audio-input flag on.",
+  description: `A smoke check: an endpoint that ignores audio still passes. An endpoint error answers 200 with ok false. Errors: "bad_request". ${gateway}`,
+  body: CheckAudioInputRequestSchema,
+  response: CheckAudioInputResponseSchema,
 });
 export const searchStatusRoute = defineRoute({
   method: "GET",
@@ -884,6 +913,8 @@ export const settingsRoutes = [
   removeProviderRoute,
   scanProviderModelsRoute,
   scanProviderLimitsRoute,
+  setAudioInputRoute,
+  checkAudioInputRoute,
   searchStatusRoute,
   searchSettingsRoute,
   saveSearchSettingsRoute,

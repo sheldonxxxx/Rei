@@ -9,12 +9,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitive
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { AudioInputSettings } from "./AudioInputSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
 
 type SettingsApi = Pick<
   Api,
-  "getModelSettings" | "updateModelSettings" | "getModels" | "getProviders" | "scanModelLimits"
+  | "getModelSettings"
+  | "updateModelSettings"
+  | "getModels"
+  | "getProviders"
+  | "scanModelLimits"
+  | "setAudioInput"
+  | "checkAudioInput"
 >;
 
 /** What the user has typed for one model's limits. Text, so a half-typed number is allowed until save. */
@@ -45,7 +52,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [limitChoice, setLimitChoice] = useState<string | null>(null);
-  const [tab, setTab] = useState<"defaults" | "limits">("defaults");
+  const [tab, setTab] = useState<"defaults" | "limits" | "audio">("defaults");
   const [drafts, setDrafts] = useState<Record<string, LimitDraft>>({});
   // Ids of the custom endpoints; only those can be scanned for limits.
   const [customConnections, setCustomConnections] = useState<Set<string>>(new Set());
@@ -209,6 +216,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
             <TabsList aria-label="Model settings" className="max-w-full group-data-horizontal/tabs:h-auto">
               <TabsTrigger value="defaults">Defaults</TabsTrigger>
               <TabsTrigger value="limits">Limits</TabsTrigger>
+              <TabsTrigger value="audio">Audio input</TabsTrigger>
             </TabsList>
             <TabsContent value="defaults">
               <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-defaults-heading">
@@ -377,6 +385,9 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
                   )}
                 </section>
               )}
+            </TabsContent>
+            <TabsContent value="audio">
+              <AudioInputSettings api={api} />
             </TabsContent>
           </Tabs>
           {error && (

@@ -315,6 +315,10 @@ export function createApi(options: ApiOptions = {}) {
       post<ScanProviderModelsResponse>("/api/providers/scan", req),
     saveProvider: (req: SaveProviderConnectionRequest) => post<ProviderConnection>("/api/providers", req),
     scanModelLimits: (id: string) => post<ProviderConnection>(`/api/providers/${enc(id)}/limits/scan`),
+    setAudioInput: (id: string, model: string, enabled: boolean) =>
+      request<ProviderConnection>("PUT", `/api/providers/${enc(id)}/audio-input`, { model, enabled }),
+    checkAudioInput: (id: string, model: string) =>
+      post<import("@rei/protocol").CheckAudioInputResponse>(`/api/providers/${enc(id)}/audio-input/check`, { model }),
     removeProvider: (id: string) => request<void>("DELETE", `/api/providers/${enc(id)}`),
     startOpenAiOAuth: () => post<{ authorizationUrl: string }>("/api/providers/openai/oauth/start"),
     getOpenAiOAuthStatus: () =>

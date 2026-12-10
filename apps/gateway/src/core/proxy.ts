@@ -7,12 +7,14 @@
 
 import { classifyError } from "@rei/logging";
 import type {
+  CheckAudioInputResponse,
   DecisionRequest,
   ErrorInfo,
   GatewayCallRecord,
   GatewayCallsSummary,
   GatewayStatus,
   ProviderConnection,
+  TranscriptionModel,
   TranscriptionModelsResponse,
 } from "@rei/protocol";
 import {
@@ -22,6 +24,7 @@ import {
   STEP_ID_HEADER,
   SYSTEM_ONE_PATH,
   TRANSCRIPTION_PATHS,
+  takesAudioInput,
   UPSTREAM_HEADER,
 } from "@rei/protocol";
 import type { Context, MiddlewareHandler } from "hono";
@@ -69,6 +72,94 @@ const READ_RESPONSE_MAX = 16 * 1024 * 1024;
 /** A read is cut here whatever the reader does: its own limits (fetch, queue, render) add up to less. */
 const DEFAULT_READ_TIMEOUT_MS = 120_000;
 const FRESHNESS: readonly Freshness[] = ["day", "week", "month", "year"];
+
+const AUDIO_CHECK_TIMEOUT_MS = 60_000;
+
+/** One second of a quiet 440 Hz tone: 16 kHz, 16-bit mono PCM in a WAV container, base64. */
+export function audioCheckClip(): string {
+  const rate = 16_000;
+  const samples = rate;
+  const bytes = new Uint8Array(44 + samples * 2);
+  const view = new DataView(bytes.buffer);
+  const ascii = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) bytes[offset + i] = text.charCodeAt(i);
+  };
+  ascii(0, "RIFF");
+  view.setUint32(4, 36 + samples * 2, true);
+  ascii(8, "WAVE");
+  ascii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  ascii(36, "data");
+  view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++)
+    view.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 8000), true);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+function audioCheckRequest(model: string) {
+  return {
+    model,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Describe this audio clip in a few words." },
+          { type: "input_audio", input_audio: { data: audioCheckClip(), format: "wav" } },
+        ],
+      },
+    ],
+  };
+}
+
+/** The `error.message` of an OpenAI-shaped error body, printable and short, or null. */
+function providerMessage(text: string): string | null {
+  try {
+    const parsed = JSON.parse(text) as { error?: { message?: unknown } } | { error?: { message?: unknown } }[];
+    const error = Array.isArray(parsed) ? parsed[0]?.error : parsed.error;
+    if (typeof error?.message !== "string") return null;
+    return (
+      error.message
+        .replace(/[^\x20-\x7e]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 300) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+const INPUT_AUDIO_TOKEN = new TextEncoder().encode('"input_audio"');
+
+/** True when a Chat Completions body has an `input_audio` content part in any message. */
+function hasInputAudio(body: unknown): boolean {
+  const messages = (body as { messages?: unknown } | null)?.messages;
+  if (!Array.isArray(messages)) return false;
+  return messages.some(
+    (message) =>
+      Array.isArray((message as { content?: unknown } | null)?.content) &&
+      ((message as { content: unknown[] }).content as unknown[]).some(
+        (part) => (part as { type?: unknown } | null)?.type === "input_audio",
+      ),
+  );
+}
+
+function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
+  const last = haystack.length - needle.length;
+  outer: for (let i = 0; i <= last; i++) {
+    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return true;
+  }
+  return false;
+}
 
 /** Printable ASCII only and bounded: values from headers and request bodies end up in log lines. */
 const clean = (value: unknown, max = 128): string | null => {
@@ -269,11 +360,9 @@ export function createGatewayApps(deps: GatewayDeps): {
       log.info("budget.refused", { ...who, code: admission.code });
       return refusalResponse(admission);
     }
-    // A transcription waits for the whole result before its headers arrive, so its limits are long (ADR 0028).
-    const transcription = connection?.kind === "transcription";
-    const headersMs = transcription ? transcriptionMs : connectMs;
-    const silenceMs = transcription ? transcriptionMs : idleMs;
-    const ceilingMs = transcription ? transcriptionMs : cappedMs;
+    // A transcription waits for the whole result before its headers arrive, so its limits are long (ADR 0028). So
+    // does a Chat Completions call that carries audio; that is only known once the body has been read (ADR 0029).
+    let longLimits = connection?.kind === "transcription";
     const ac = new AbortController();
     let abortedBy: "connect" | "idle" | "client" | "ceiling" | null = null;
     const abort = (reason: "connect" | "idle" | "client" | "ceiling") => {
@@ -283,12 +372,20 @@ export function createGatewayApps(deps: GatewayDeps): {
     /** Set once the response is streaming: cuts the stream and writes the record without waiting for a reader. */
     let cutStream: (() => void) | null = null;
     // A call that holds a slot must give it back even when its client stops reading (nothing else would end it).
-    const ceiling = admission.capped
-      ? setTimeout(() => {
+    const ceilingStart = performance.now();
+    let ceiling: ReturnType<typeof setTimeout> | undefined;
+    const armCeiling = (ms: number) => {
+      if (!admission.capped) return;
+      clearTimeout(ceiling);
+      ceiling = setTimeout(
+        () => {
           abort("ceiling");
           cutStream?.();
-        }, ceilingMs)
-      : undefined;
+        },
+        Math.max(0, ms - (performance.now() - ceilingStart)),
+      );
+    };
+    armCeiling(longLimits ? transcriptionMs : cappedMs);
     settle = () => {
       clearTimeout(ceiling);
       admission.release();
@@ -309,16 +406,28 @@ export function createGatewayApps(deps: GatewayDeps): {
       const fieldModel = decision
         ? null
         : multipartField(new Uint8Array(body), req.headers.get("content-type"), "model");
+      const audioChat =
+        method === "POST" &&
+        url.pathname === "/v1/chat/completions" &&
+        connection !== undefined &&
+        takesAudioInput(connection);
       if (fieldModel !== null) model = clean(fieldModel);
       else if (!decision && body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
         try {
           const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
           if (typeof parsed === "object" && parsed !== null) model = clean((parsed as { model?: unknown }).model);
+          if (audioChat && hasInputAudio(parsed)) longLimits = true;
         } catch {
           // not JSON; the model stays unknown
         }
+      } else if (audioChat && body.byteLength > 0 && containsBytes(new Uint8Array(body), INPUT_AUDIO_TOKEN)) {
+        // Too large to parse here; a body this size that names input_audio is an audio call.
+        longLimits = true;
       }
+      if (longLimits && connection?.kind !== "transcription") armCeiling(transcriptionMs);
     }
+    const headersMs = longLimits ? transcriptionMs : connectMs;
+    const silenceMs = longLimits ? transcriptionMs : idleMs;
 
     let bearer: string;
     let decisionInput: DecisionRequest | undefined;
@@ -900,21 +1009,103 @@ export function createGatewayApps(deps: GatewayDeps): {
     app.get("/transcription/models", async (c) => c.json(await transcriptionModels()));
   };
 
-  /** Every model of every connected transcription provider, with the request shape it takes. Never a key or a URL. */
+  /**
+   * Every model that takes audio, with the request shape it takes: each transcription connection's models
+   * (`transcriptions`) and the chat models flagged for audio input (`chat`). Never a key or a URL.
+   */
   async function transcriptionModels(): Promise<TranscriptionModelsResponse> {
     const rows = (await deps.providers?.list()) ?? [];
     return {
-      models: rows.flatMap((row) =>
-        row.kind === "transcription" && row.connected && row.transcriptionApi
-          ? row.models.map((model) => ({
-              id: `${row.id}/${model}`,
-              provider: row.id,
-              providerName: row.name,
-              model,
-              api: row.transcriptionApi!,
-            }))
-          : [],
-      ),
+      models: rows.flatMap((row) => {
+        if (!row.connected) return [];
+        const entry = (model: string, api: TranscriptionModel["api"]): TranscriptionModel => ({
+          id: `${row.id}/${model}`,
+          provider: row.id,
+          providerName: row.name,
+          model,
+          api,
+        });
+        if (row.kind === "transcription") return row.models.map((model) => entry(model, "transcriptions"));
+        if (takesAudioInput(row))
+          return row.models.filter((model) => row.audioInput?.includes(model)).map((model) => entry(model, "chat"));
+        return [];
+      }),
+    };
+  }
+
+  /**
+   * Sends a one-second generated clip to one Chat Completions model. A 2xx answer with a reply turns its audio flag on.
+   * A smoke check only: an endpoint that ignores audio still answers. Written to the call log as Rei's own call.
+   */
+  async function checkAudioInput(id: string, model: string): Promise<CheckAudioInputResponse> {
+    const providers = deps.providers!;
+    const connection = (await providers.list()).find((row) => row.id === id);
+    if (!connection || !takesAudioInput(connection) || !connection.baseUrl)
+      throw new HttpError(400, "bad_request", "Only models of a Chat Completions endpoint can take audio input.");
+    if (!connection.models.includes(model))
+      throw new HttpError(400, "bad_request", "That model is not listed for this connection.");
+    const key = await providers.token(id);
+    if (key) redactor.add(key);
+    const startedAt = now();
+    const t0 = performance.now();
+    const record = (status: number, usage: GatewayCallRecord["usage"], code: string | null) =>
+      finish(
+        {
+          caller: REI_CALLER_ID,
+          provider: id,
+          stepId: null,
+          model: clean(model),
+          startedAt,
+          firstByteMs: null,
+          totalMs: Math.round(performance.now() - t0),
+          status,
+          usage,
+          limit: null,
+          error: code ? { code } : null,
+        },
+        "POST",
+      );
+    const failed = (message: string): CheckAudioInputResponse => ({ ok: false, message, connection });
+    let response: Response;
+    try {
+      response = await fetchFn(`${connection.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
+        body: JSON.stringify(audioCheckRequest(model)),
+        redirect: "manual",
+        signal: AbortSignal.timeout(AUDIO_CHECK_TIMEOUT_MS),
+      });
+    } catch (cause) {
+      const timedOut = cause instanceof Error && cause.name === "TimeoutError";
+      record(timedOut ? 504 : 502, null, timedOut ? "upstream_timeout" : "upstream_unreachable");
+      return failed(timedOut ? "The endpoint did not answer within a minute." : "Could not reach the endpoint.");
+    }
+    const text = await response.text().catch(() => "");
+    if (!response.ok) {
+      record(response.status, null, `http_${response.status}`);
+      // Authentication errors are never echoed (they can quote the key); others carry the provider's own message.
+      if (response.status === 401 || response.status === 403)
+        return failed(`HTTP ${response.status}: the endpoint refused the API key.`);
+      if (response.status >= 300 && response.status < 400)
+        return failed(`HTTP ${response.status}: the endpoint redirected.`);
+      const detail = providerMessage(text);
+      return failed(`HTTP ${response.status}${detail ? `: ${redactor.redact(detail)}` : "."}`);
+    }
+    let reply: string | null = null;
+    try {
+      const message = (JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message;
+      if (message) reply = typeof message.content === "string" ? message.content : "";
+    } catch {
+      // not JSON
+    }
+    record(response.status, usageFromJson(text), reply === null ? "bad_response" : null);
+    if (reply === null) return failed("The endpoint answered without a chat reply.");
+    const updated = await providers.setAudioInput(id, model, true);
+    const shown = redactor.redact(reply.trim()).slice(0, 300);
+    return {
+      ok: true,
+      message: shown || "The model answered with an empty reply.",
+      connection: { ...updated, connected: connection.connected },
     };
   }
 
@@ -1189,6 +1380,25 @@ export function createGatewayApps(deps: GatewayDeps): {
           message: error instanceof Error ? error.message : "Provider settings are invalid.",
         });
       }
+    });
+    app.post("/providers/:id/audio-input", async (c) => {
+      const body = (await readJsonObject(c.req.raw)) as { model?: unknown; enabled?: unknown };
+      if (typeof body.model !== "string" || typeof body.enabled !== "boolean")
+        return errorResponse(400, { code: "bad_request", message: "Send a model and enabled." });
+      try {
+        return c.json(await deps.providers!.setAudioInput(c.req.param("id"), body.model, body.enabled));
+      } catch (error) {
+        return errorResponse(400, {
+          code: "bad_request",
+          message: error instanceof Error ? error.message : "The audio flag could not be saved.",
+        });
+      }
+    });
+    app.post("/providers/:id/audio-input/check", async (c) => {
+      const body = (await readJsonObject(c.req.raw)) as { model?: unknown };
+      if (typeof body.model !== "string")
+        return errorResponse(400, { code: "bad_request", message: "Send the model to check." });
+      return c.json(await checkAudioInput(c.req.param("id"), body.model));
     });
     app.delete("/providers/:id", async (c) => {
       await deps.providers!.remove(c.req.param("id"));

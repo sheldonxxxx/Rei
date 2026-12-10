@@ -35,6 +35,8 @@ export interface ProviderManager {
   scanModels(input: ScanProviderModelsRequest): Promise<ScanProviderModelsResponse>;
   save(input: SaveProviderConnectionRequest): Promise<ProviderConnection>;
   remove(id: string): Promise<void>;
+  /** Turns one model's audio-input flag on or off (Chat Completions endpoints only). */
+  setAudioInput(id: string, model: string, enabled: boolean): Promise<ProviderConnection>;
   token(id: string): Promise<string>;
   decisionEndpoint(id: string): Promise<{ connection: ProviderConnection; key: string } | undefined>;
   upstreams(): Promise<UpstreamRule[]>;

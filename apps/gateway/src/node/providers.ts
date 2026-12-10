@@ -9,7 +9,7 @@ import {
   type ProviderConnection,
   type SaveProviderConnectionRequest,
   type ScanProviderModelsRequest,
-  TRANSCRIPTION_APIS,
+  takesAudioInput,
 } from "@rei/protocol";
 import type { ProviderManager } from "../core/types.ts";
 import type { UpstreamRule } from "../core/upstream.ts";
@@ -199,15 +199,8 @@ export class FileProviderManager implements ProviderManager {
     } else if (decisionApi !== undefined) {
       throw new Error("Choose a decision provider to configure a decision endpoint.");
     }
-    const transcriptionApi = input.transcriptionApi;
-    if (input.kind === "transcription") {
-      if (!TRANSCRIPTION_APIS.some((value) => value === transcriptionApi))
-        throw new Error("Choose the transcription API: audio transcriptions or Chat Completions.");
-      if (input.api !== undefined || input.auth === "oauth")
-        throw new Error("Use the transcription API and an optional API key.");
-    } else if (transcriptionApi !== undefined) {
-      throw new Error("Choose a transcription provider to set a transcription API.");
-    }
+    if (input.kind === "transcription" && (input.api !== undefined || input.auth === "oauth"))
+      throw new Error("A transcription provider uses the audio transcriptions API and an optional API key.");
     if (input.api !== undefined && input.api !== "chat" && input.api !== "responses")
       throw new Error("Choose Chat Completions or Responses for this endpoint.");
     const api = input.kind === "openai-compatible" && input.api === "responses" ? "responses" : undefined;
@@ -238,6 +231,13 @@ export class FileProviderManager implements ProviderManager {
     }
     // Limits from the last scan are kept while their models are listed; a save that sends new ones replaces them.
     const modelInfo = keepLimits(input.modelInfo ?? previous?.modelInfo ?? {}, models);
+    // Audio flags work the same way, and only a Chat Completions endpoint keeps them.
+    const audioCapable = takesAudioInput({ kind: input.kind, ...(api ? { api } : {}) });
+    if (input.audioInput?.length && !audioCapable)
+      throw new Error("Only models of a Chat Completions endpoint can take audio input.");
+    const audioInput = audioCapable
+      ? [...new Set(input.audioInput ?? previous?.audioInput ?? [])].filter((model) => models.includes(model))
+      : [];
     const row: SavedProvider = {
       id,
       name,
@@ -247,7 +247,7 @@ export class FileProviderManager implements ProviderManager {
       ...(baseUrl ? { baseUrl } : {}),
       ...(api ? { api } : {}),
       ...(decisionApi ? { decisionApi } : {}),
-      ...(input.kind === "transcription" && transcriptionApi ? { transcriptionApi } : {}),
+      ...(audioInput.length > 0 ? { audioInput } : {}),
       models,
       ...(Object.keys(modelInfo).length > 0 ? { modelInfo } : {}),
     };
@@ -315,6 +315,20 @@ export class FileProviderManager implements ProviderManager {
     ];
     if (models.length > 200) throw new Error("The endpoint returned more than 200 models. Enter model IDs manually.");
     return Object.keys(modelInfo).length > 0 ? { models, modelInfo } : { models };
+  }
+  setAudioInput(id: string, model: string, enabled: boolean): Promise<ProviderConnection> {
+    return this.#enqueue(async () => {
+      const rows = this.#all();
+      const row = rows.find((r) => r.id === id);
+      if (!row) throw new Error("Provider connection not found.");
+      if (!takesAudioInput(row)) throw new Error("Only models of a Chat Completions endpoint can take audio input.");
+      if (!row.models.includes(model)) throw new Error("That model is not listed for this connection.");
+      const audioInput = row.models.filter((m) => (m === model ? enabled : (row.audioInput ?? []).includes(m)));
+      const { audioInput: _old, ...rest } = row;
+      const next: SavedProvider = { ...rest, ...(audioInput.length > 0 ? { audioInput } : {}) };
+      this.#write(rows.map((r) => (r.id === id ? next : r)));
+      return next;
+    });
   }
   remove(id: string): Promise<void> {
     return this.#enqueue(async () => {

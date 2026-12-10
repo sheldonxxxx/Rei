@@ -1,10 +1,13 @@
-// Transcription providers (docs/adr/0028): saved like custom endpoints, routed by x-rei-provider-id, restricted to the
-// speech-to-text paths, given long time limits, and listed for callers at GET /transcription/models.
+// Models that take audio. Transcription providers (docs/adr/0028): saved like custom endpoints, routed by
+// x-rei-provider-id, restricted to the audio transcriptions API and given long time limits. Chat models flagged for audio
+// input (docs/adr/0029): a per-model flag on Chat Completions endpoints, set by hand or by an audio check. Both are listed
+// for callers at GET /transcription/models.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nullLogger } from "@rei/logging";
 import {
+  type CheckAudioInputResponse,
   type GatewayCallRecord,
   PROVIDER_HEADER,
   type SaveProviderConnectionRequest,
@@ -44,19 +47,18 @@ const whisper: SaveProviderConnectionRequest = {
   id: "stt",
   kind: "transcription",
   name: "Speech API",
-  transcriptionApi: "transcriptions",
   baseUrl: "https://stt.example/v1",
   apiKey: "test-stt-key",
   models: ["whisper-1", "gpt-4o-transcribe"],
 };
 const gemini: SaveProviderConnectionRequest = {
-  id: "gemini-stt",
-  kind: "transcription",
+  id: "gemini",
+  kind: "openai-compatible",
   name: "Gemini",
-  transcriptionApi: "chat",
   baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
   apiKey: "test-gemini-key",
-  models: ["gemini-flash-latest"],
+  models: ["gemini-flash-latest", "gemini-pro-latest"],
+  audioInput: ["gemini-flash-latest"],
 };
 const chat: SaveProviderConnectionRequest = {
   id: "chat",
@@ -121,6 +123,22 @@ function slowUpstream(ms: number, body: unknown = { text: "hello" }) {
 const reached = (upstream: ReturnType<typeof vi.fn>, calls: number) =>
   vi.waitFor(() => expect(upstream).toHaveBeenCalledTimes(calls));
 
+const audioChat = {
+  model: "gemini-flash-latest",
+  reasoning_effort: "low",
+  service_tier: "flex",
+  response_format: { type: "json_schema", json_schema: { name: "t", schema: { type: "object" } } },
+  messages: [
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "Transcribe." },
+        { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } },
+      ],
+    },
+  ],
+};
+
 function audioForm(model: string, modelFirst = false): FormData {
   const form = new FormData();
   const file = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 1, 2, 3])], "clip.wav", { type: "audio/wav" });
@@ -141,7 +159,6 @@ describe("saving transcription providers", () => {
       auth: "api_key",
       connected: true,
       baseUrl: "https://stt.example/v1",
-      transcriptionApi: "transcriptions",
       models: ["whisper-1", "gpt-4o-transcribe"],
     });
     expect(JSON.stringify(await providers.list())).not.toContain("test-stt-key");
@@ -153,14 +170,11 @@ describe("saving transcription providers", () => {
     expect(await providers.token("local")).toBe("");
   });
 
-  it("validates the API and refuses fields that belong to other kinds", async () => {
-    await expect(providers.save({ ...whisper, transcriptionApi: undefined })).rejects.toThrow("transcription API");
-    await expect(providers.save({ ...whisper, transcriptionApi: "speech" as never })).rejects.toThrow(
-      "transcription API",
-    );
-    await expect(providers.save({ ...whisper, api: "responses" })).rejects.toThrow("transcription API");
+  it("refuses fields that belong to other kinds", async () => {
+    await expect(providers.save({ ...whisper, api: "responses" })).rejects.toThrow("audio transcriptions API");
+    await expect(providers.save({ ...whisper, api: "chat" })).rejects.toThrow("audio transcriptions API");
     await expect(providers.save({ ...whisper, decisionApi: "systemone" })).rejects.toThrow("decision");
-    await expect(providers.save({ ...chat, transcriptionApi: "chat" })).rejects.toThrow("transcription provider");
+    await expect(providers.save({ ...whisper, audioInput: ["whisper-1"] })).rejects.toThrow("Chat Completions");
     await expect(providers.save({ ...whisper, models: [] })).rejects.toThrow("model ID");
     await expect(providers.save({ ...whisper, baseUrl: "ftp://stt.example" })).rejects.toThrow("HTTP or HTTPS");
   });
@@ -174,27 +188,157 @@ describe("saving transcription providers", () => {
     const moved = await providers.save({ ...whisper, apiKey: "test-new-key", baseUrl: "https://other.example/v1" });
     expect(moved.baseUrl).toBe("https://other.example/v1");
     // Same URL, blank key: the saved key stays.
-    await providers.save({
-      ...whisper,
-      apiKey: undefined,
-      baseUrl: "https://other.example/v1",
-      transcriptionApi: "chat",
-    });
+    await providers.save({ ...whisper, name: "Renamed", apiKey: undefined, baseUrl: "https://other.example/v1" });
     expect(await providers.token("stt")).toBe("test-new-key");
   });
 
   it("scans the endpoint's model list like a custom endpoint", async () => {
-    await providers.save(gemini);
+    await providers.save(whisper);
     const scan = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        Response.json({ data: [{ id: "models/gemini-flash-latest" }, { id: "models/gemini-pro-latest" }] }),
-      );
-    const result = await providers.scanModels({ id: "gemini-stt", baseUrl: gemini.baseUrl! });
-    expect(result.models).toEqual(["models/gemini-flash-latest", "models/gemini-pro-latest"]);
+      .mockResolvedValue(Response.json({ data: [{ id: "whisper-1" }, { id: "gpt-4o-transcribe" }] }));
+    const result = await providers.scanModels({ id: "stt", baseUrl: whisper.baseUrl! });
+    expect(result.models).toEqual(["whisper-1", "gpt-4o-transcribe"]);
     const [url, init] = scan.mock.calls[0]!;
-    expect(String(url)).toBe(`${gemini.baseUrl}/models`);
+    expect(String(url)).toBe(`${whisper.baseUrl}/models`);
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-stt-key");
+  });
+});
+
+describe("audio input flags on chat models", () => {
+  it("saves flags only for listed models of a Chat Completions endpoint, and keeps them when a save omits them", async () => {
+    const saved = await providers.save({ ...gemini, audioInput: ["gemini-flash-latest", "unlisted"] });
+    expect(saved.audioInput).toEqual(["gemini-flash-latest"]);
+    // A model scan or a rename saves without flags: they stay.
+    const rescanned = await providers.save({
+      ...gemini,
+      audioInput: undefined,
+      models: ["gemini-flash-latest", "gemini-pro-latest", "gemini-new"],
+      modelInfo: { "gemini-new": { contextWindow: 1_000_000 } },
+    });
+    expect(rescanned.audioInput).toEqual(["gemini-flash-latest"]);
+    // A model that is no longer listed loses its flag.
+    expect((await providers.save({ ...gemini, audioInput: undefined, models: ["gemini-pro-latest"] })).audioInput).toBe(
+      undefined,
+    );
+    await expect(providers.save({ ...chat, api: "responses", audioInput: ["chat-model"] })).rejects.toThrow(
+      "Chat Completions",
+    );
+    await expect(
+      providers.save({ id: "openai", kind: "openai", name: "OpenAI", apiKey: "k", audioInput: ["gpt"] }),
+    ).rejects.toThrow("Chat Completions");
+  });
+
+  it("drops the flags when an endpoint switches to Responses, and sets one flag at a time", async () => {
+    await providers.save(gemini);
+    expect((await providers.setAudioInput("gemini", "gemini-pro-latest", true)).audioInput).toEqual([
+      "gemini-flash-latest",
+      "gemini-pro-latest",
+    ]);
+    expect((await providers.setAudioInput("gemini", "gemini-flash-latest", false)).audioInput).toEqual([
+      "gemini-pro-latest",
+    ]);
+    await expect(providers.setAudioInput("gemini", "unlisted", true)).rejects.toThrow("not listed");
+    await providers.save({ ...chat, id: "resp", api: "responses" });
+    await expect(providers.setAudioInput("resp", "chat-model", true)).rejects.toThrow("Chat Completions");
+    const switched = await providers.save({ ...gemini, api: "responses", audioInput: undefined });
+    expect(switched.audioInput).toBe(undefined);
+  });
+
+  it("sets a flag through the admin route only", async () => {
+    await providers.save({ ...gemini, audioInput: [] });
+    const { internal, shared } = apps(vi.fn());
+    const set = (app: typeof internal, token: string) =>
+      app.request("/providers/gemini/audio-input", {
+        method: "POST",
+        headers: { ...auth(token), "content-type": "application/json" },
+        body: JSON.stringify({ model: "gemini-pro-latest", enabled: true }),
+      });
+    const modelsToken = await issue(internal, { id: "audio-app", scopes: ["models"] });
+    expect((await set(shared, modelsToken)).status).toBe(404);
+    expect((await set(internal, modelsToken)).status).toBe(403);
+    const response = await set(internal, STANDIN);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { audioInput: string[] }).audioInput).toEqual(["gemini-pro-latest"]);
+  });
+});
+
+describe("audio check", () => {
+  const check = (internal: ReturnType<typeof apps>["internal"], model: string, id = "gemini") =>
+    internal.request(`/providers/${id}/audio-input/check`, {
+      method: "POST",
+      headers: { ...auth(), "content-type": "application/json" },
+      body: JSON.stringify({ model }),
+    });
+
+  it("sends a one-second WAV as input_audio, turns the flag on after a reply, and logs the call as Rei's", async () => {
+    await providers.save({ ...gemini, audioInput: [] });
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ choices: [{ message: { content: "A steady tone." } }], usage: { prompt_tokens: 40 } }),
+    );
+    const { internal, records } = apps(upstream);
+    const response = await check(internal, "gemini-pro-latest");
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as CheckAudioInputResponse;
+    expect(result).toMatchObject({ ok: true, message: "A steady tone." });
+    expect(result.connection.audioInput).toEqual(["gemini-pro-latest"]);
+    expect((await providers.list()).find((row) => row.id === "gemini")?.audioInput).toEqual(["gemini-pro-latest"]);
+
+    const [url, init] = upstream.mock.calls[0]!;
+    expect(String(url)).toBe(`${gemini.baseUrl}/chat/completions`);
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer test-gemini-key");
+    const sent = JSON.parse(String(init?.body)) as {
+      model: string;
+      messages: { content: { type: string; input_audio?: { data: string; format: string } }[] }[];
+    };
+    expect(sent.model).toBe("gemini-pro-latest");
+    const audio = sent.messages[0]!.content.find((part) => part.type === "input_audio")!.input_audio!;
+    expect(audio.format).toBe("wav");
+    const wav = Buffer.from(audio.data, "base64");
+    expect(wav.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(wav.subarray(8, 12).toString("ascii")).toBe("WAVE");
+    expect(wav.readUInt32LE(24)).toBe(16_000);
+    expect(wav.length).toBe(44 + 32_000); // one second of 16-bit mono
+    expect(records[0]).toMatchObject({ caller: "rei", provider: "gemini", model: "gemini-pro-latest", status: 200 });
+    expect(records[0]!.usage?.inputTokens).toBe(40);
+  });
+
+  it("shows the provider's error, hides authentication errors, and leaves the flag off", async () => {
+    await providers.save({ ...gemini, audioInput: [] });
+    const responses = [
+      Response.json({ error: { message: "Audio input is not supported for this model." } }, { status: 400 }),
+      Response.json({ error: { message: "API key test-gemini-key is invalid" } }, { status: 401 }),
+      Response.json({ error: { message: "Echoed key test-gemini-key here" } }, { status: 500 }),
+      Response.json({ object: "nothing" }),
+    ];
+    const { internal, records } = apps(vi.fn(async () => responses.shift()!));
+    const messages: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const result = (await (await check(internal, "gemini-flash-latest")).json()) as CheckAudioInputResponse;
+      expect(result.ok).toBe(false);
+      messages.push(result.message);
+    }
+    expect(messages).toEqual([
+      "HTTP 400: Audio input is not supported for this model.",
+      "HTTP 401: the endpoint refused the API key.",
+      "HTTP 500: Echoed key [REDACTED] here",
+      "The endpoint answered without a chat reply.",
+    ]);
+    expect(JSON.stringify(messages)).not.toContain("test-gemini-key");
+    expect((await providers.list()).find((row) => row.id === "gemini")?.audioInput).toBe(undefined);
+    expect(records.map((record) => record.error?.code)).toEqual(["http_400", "http_401", "http_500", "bad_response"]);
+  });
+
+  it("refuses models that cannot take audio", async () => {
+    await providers.save({ ...chat, id: "resp", api: "responses" });
+    await providers.save(whisper);
+    await providers.save({ ...gemini, audioInput: [] });
+    const upstream = vi.fn();
+    const { internal } = apps(upstream);
+    expect((await check(internal, "chat-model", "resp")).status).toBe(400);
+    expect((await check(internal, "whisper-1", "stt")).status).toBe(400);
+    expect((await check(internal, "unlisted")).status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
   });
 });
 
@@ -231,38 +375,23 @@ describe("routing transcription calls", () => {
     });
   });
 
-  it("sends Chat Completions with input_audio to a chat-API provider and lists its models", async () => {
+  it("passes a Chat Completions call with input_audio to a flagged chat model unchanged", async () => {
     await providers.save(gemini);
-    const upstream = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) =>
-      String(input).endsWith("/models")
-        ? Response.json({ data: [{ id: "models/gemini-flash-latest" }] })
-        : Response.json({ choices: [{ message: { content: '{"text":"hi"}' } }], usage: { prompt_tokens: 9 } }),
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ choices: [{ message: { content: '{"text":"hi"}' } }], usage: { prompt_tokens: 9 } }),
     );
     const { internal, records } = apps(upstream);
-    const body = {
-      model: "gemini-flash-latest",
-      reasoning_effort: "low",
-      service_tier: "flex",
-      response_format: { type: "json_schema", json_schema: { name: "t", schema: { type: "object" } } },
-      messages: [
-        { role: "user", content: [{ type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } }] },
-      ],
-    };
     const response = await internal.request("/v1/chat/completions", {
       method: "POST",
-      headers: { ...auth(STANDIN, "gemini-stt"), "content-type": "application/json" },
-      body: JSON.stringify(body),
+      headers: { ...auth(STANDIN, "gemini"), "content-type": "application/json" },
+      body: JSON.stringify(audioChat),
     });
     expect(response.status).toBe(200);
     await response.json();
     const [url, init] = upstream.mock.calls[0]!;
     expect(String(url)).toBe(`${gemini.baseUrl}/chat/completions`);
-    expect(JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))).toEqual(body);
-    expect(records[0]).toMatchObject({ provider: "gemini-stt", model: "gemini-flash-latest", status: 200 });
-
-    const models = await internal.request("/v1/models", { headers: auth(STANDIN, "gemini-stt") });
-    expect(models.status).toBe(200);
-    expect(String(upstream.mock.calls[1]![0])).toBe(`${gemini.baseUrl}/models`);
+    expect(JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))).toEqual(audioChat);
+    expect(records[0]).toMatchObject({ provider: "gemini", model: "gemini-flash-latest", status: 200 });
   });
 
   it.each([
@@ -271,7 +400,7 @@ describe("routing transcription calls", () => {
     ["POST", "/v1/audio/speech"],
     ["GET", "/v1/audio/transcriptions"],
     ["POST", "/v1/models"],
-    ["POST", "/v1/chat/completions/extra"],
+    ["POST", "/v1/chat/completions"],
   ])("refuses %s %s for a transcription provider", async (method, path) => {
     await providers.save(whisper);
     const upstream = vi.fn(async () => Response.json({}));
@@ -325,31 +454,29 @@ describe("routing transcription calls", () => {
 });
 
 describe("transcription time limits", () => {
-  it("waits up to the transcription limit for headers where a chat call would time out at the connect limit", async () => {
-    await providers.save(whisper);
-    await providers.save(chat);
+  it("gives a Chat Completions call with input_audio the transcription limit; a call without audio times out at 30 s", async () => {
+    await providers.save(gemini);
     vi.useFakeTimers();
-    // Defaults: 30 s for headers, 15 minutes for a transcription.
+    // Defaults: 30 s for headers, 15 minutes for audio.
     const upstream = slowUpstream(10 * 60_000);
     const { internal } = apps(upstream);
-    const send = (provider: string, path: string) =>
-      internal.request(path, {
+    const send = (body: unknown) =>
+      internal.request("/v1/chat/completions", {
         method: "POST",
-        headers: { ...auth(STANDIN, provider), "content-type": "application/json" },
-        body: JSON.stringify({ model: "m" }),
+        headers: { ...auth(STANDIN, "gemini"), "content-type": "application/json" },
+        body: JSON.stringify(body),
       });
-    const chatCall = send("chat", "/v1/chat/completions");
+    const chatCall = send({ model: "gemini-flash-latest", messages: [{ role: "user", content: "hi" }] });
     await reached(upstream, 1);
-    await vi.advanceTimersByTimeAsync(29_999);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(30_000);
     const chatResponse = await chatCall;
     expect(chatResponse.status).toBe(504);
     expect(await chatResponse.json()).toMatchObject({ error: { code: "upstream_timeout" } });
 
-    const transcription = send("stt", "/v1/chat/completions");
+    const audioCall = send(audioChat);
     await reached(upstream, 2);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
-    const done = await transcription;
+    const done = await audioCall;
     expect(done.status).toBe(200);
     expect(await done.json()).toEqual({ text: "hello" });
   });
@@ -420,7 +547,7 @@ describe("transcription time limits", () => {
 });
 
 describe("GET /transcription/models", () => {
-  it("lists every connected transcription model with its API, on both listeners, for the models scope only", async () => {
+  it("lists transcription models and audio-flagged chat models, on both listeners, for the models scope only", async () => {
     await providers.save(whisper);
     await providers.save(gemini);
     await providers.save(chat);
@@ -449,9 +576,10 @@ describe("GET /transcription/models", () => {
           model: "gpt-4o-transcribe",
           api: "transcriptions",
         },
+        // Only the flagged Gemini model: gemini-pro-latest takes no audio until it is flagged.
         {
-          id: "gemini-stt/gemini-flash-latest",
-          provider: "gemini-stt",
+          id: "gemini/gemini-flash-latest",
+          provider: "gemini",
           providerName: "Gemini",
           model: "gemini-flash-latest",
           api: "chat",

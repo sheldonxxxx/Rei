@@ -23039,11 +23039,11 @@
                               "cloudflare"
                             ]
                           },
-                          "transcriptionApi": {
-                            "enum": [
-                              "transcriptions",
-                              "chat"
-                            ]
+                          "audioInput": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           },
                           "models": {
                             "type": "array",
@@ -23231,11 +23231,11 @@
                         "cloudflare"
                       ]
                     },
-                    "transcriptionApi": {
-                      "enum": [
-                        "transcriptions",
-                        "chat"
-                      ]
+                    "audioInput": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "models": {
                       "type": "array",
@@ -23408,11 +23408,12 @@
                       "cloudflare"
                     ]
                   },
-                  "transcriptionApi": {
-                    "enum": [
-                      "transcriptions",
-                      "chat"
-                    ]
+                  "audioInput": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Model IDs that accept audio input; Chat Completions endpoints only."
                   },
                   "models": {
                     "type": "array",
@@ -23543,6 +23544,459 @@
         "x-rei-protocol": 1
       }
     },
+    "/api/providers/{id}/audio-input": {
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Turn a model's audio-input flag on or off.",
+        "description": "Only models of a Chat Completions endpoint can take audio. Errors: \"bad_request\". Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "kind": {
+                      "enum": [
+                        "openai",
+                        "openai-compatible",
+                        "decision",
+                        "transcription"
+                      ]
+                    },
+                    "auth": {
+                      "enum": [
+                        "oauth",
+                        "api_key"
+                      ]
+                    },
+                    "connected": {
+                      "type": "boolean"
+                    },
+                    "baseUrl": {
+                      "type": "string"
+                    },
+                    "api": {
+                      "enum": [
+                        "chat",
+                        "responses"
+                      ]
+                    },
+                    "decisionApi": {
+                      "enum": [
+                        "systemone",
+                        "cloudflare"
+                      ]
+                    },
+                    "audioInput": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "modelInfo": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "properties": {
+                          "contextWindow": {
+                            "type": "integer"
+                          },
+                          "maxTokens": {
+                            "type": "integer"
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "replacedModels": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "from": {
+                            "type": "string"
+                          },
+                          "to": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "from",
+                          "to"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "kind",
+                    "auth",
+                    "connected",
+                    "models"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "model",
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/providers/{id}/audio-input/check": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Send a one-second generated clip to a model; a reply turns its audio-input flag on.",
+        "description": "A smoke check: an endpoint that ignores audio still passes. An endpoint error answers 200 with ok false. Errors: \"bad_request\". Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "connection": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "openai",
+                            "openai-compatible",
+                            "decision",
+                            "transcription"
+                          ]
+                        },
+                        "auth": {
+                          "enum": [
+                            "oauth",
+                            "api_key"
+                          ]
+                        },
+                        "connected": {
+                          "type": "boolean"
+                        },
+                        "baseUrl": {
+                          "type": "string"
+                        },
+                        "api": {
+                          "enum": [
+                            "chat",
+                            "responses"
+                          ]
+                        },
+                        "decisionApi": {
+                          "enum": [
+                            "systemone",
+                            "cloudflare"
+                          ]
+                        },
+                        "audioInput": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "models": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "modelInfo": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "contextWindow": {
+                                "type": "integer"
+                              },
+                              "maxTokens": {
+                                "type": "integer"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "replacedModels": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "from": {
+                                "type": "string"
+                              },
+                              "to": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "from",
+                              "to"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind",
+                        "auth",
+                        "connected",
+                        "models"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "message",
+                    "connection"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/providers/{id}/limits/scan": {
       "post": {
         "tags": [
@@ -23606,11 +24060,11 @@
                         "cloudflare"
                       ]
                     },
-                    "transcriptionApi": {
-                      "enum": [
-                        "transcriptions",
-                        "chat"
-                      ]
+                    "audioInput": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     },
                     "models": {
                       "type": "array",
