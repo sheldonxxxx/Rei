@@ -43,6 +43,18 @@ _Avoid_: ASR provider, chat provider (that is a provider Rei can run)
 A per-model flag on a chat model of a Chat Completions endpoint: the model accepts audio as `input_audio` parts, so outside callers find it at `GET /transcription/models`. Set by hand or by an audio check. The model stays an ordinary chat model in Rei.
 _Avoid_: Transcription model (for these), audio model
 
+**Gemini provider**:
+A chat provider connection of kind `gemini` holding one AI Studio API key: its chat models run through Google's OpenAI-compatible Chat Completions path, its image models through the Interactions API.
+_Avoid_: Gemini endpoint (that is a custom OpenAI-compatible endpoint pointed at Gemini)
+
+**Image provider**:
+A source of image models for the `image_generate` tool, reached through the gateway's `POST /images`: OpenAI through the Codex Images sign-in, or a Gemini provider's image models. Image models are named `<provider>/<model>`.
+_Avoid_: Image worker, Codex (for the whole feature)
+
+**Image options**:
+The provider-neutral settings of an image call (aspect ratio, resolution, format, background, quality, count). The provider applies what it can and reports the rest as not applied, with a reason.
+_Avoid_: Image size (Codex's sizes follow the aspect ratio)
+
 **Run**:
 One answer cycle of a conversation, started by a submission and ending in an answer or a run failure.
 _Avoid_: Turn, job

@@ -4,11 +4,14 @@ import { dirname } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import {
   CLOUDFLARE_DECISION_MODELS,
+  CODEX_IMAGE_PROVIDER,
+  GEMINI_BASE_URL,
   type ModelLimits,
   OPENCODE_GO_BASE_URL,
   type ProviderConnection,
   type SaveProviderConnectionRequest,
   type ScanProviderModelsRequest,
+  type ScanProviderModelsResponse,
   takesAudioInput,
 } from "@rei/protocol";
 import type { ProviderManager } from "../core/types.ts";
@@ -81,6 +84,45 @@ function keepLimits(raw: Record<string, ModelLimits>, models: string[]): Record<
     };
   }
   return out;
+}
+
+/** Model IDs that are images (Nano Banana and the `*-image` models). */
+const GEMINI_IMAGE = /image|banana/i;
+/** Models with generateContent that are not chat models: speech, music, robotics, computer use. Listed but not ticked. */
+const GEMINI_OTHER = /tts|lyria|robotics|computer-use|embedding|native-audio/i;
+
+/** Google's native model list, split into likely chat models, image models and the rest. */
+export function splitGeminiModels(data: unknown): {
+  models: string[];
+  imageModels: string[];
+  otherModels: string[];
+  modelInfo: Record<string, ModelLimits>;
+} {
+  const entries =
+    data && typeof data === "object" && "models" in data ? (data as { models: unknown }).models : undefined;
+  if (!Array.isArray(entries)) throw new Error("Gemini returned an invalid model list.");
+  const models: string[] = [];
+  const imageModels: string[] = [];
+  const otherModels: string[] = [];
+  const modelInfo: Record<string, ModelLimits> = {};
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const { name, supportedGenerationMethods: methods } = entry as {
+      name?: unknown;
+      supportedGenerationMethods?: unknown;
+    };
+    if (typeof name !== "string" || !Array.isArray(methods) || !methods.includes("generateContent")) continue;
+    const id = name.replace(/^models\//, "").trim();
+    if (!id || id.length > 100 || /[\r\n\0\s]/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    if (GEMINI_IMAGE.test(id)) imageModels.push(id);
+    else if (GEMINI_OTHER.test(id)) otherModels.push(id);
+    else models.push(id);
+    const limits = reportedLimits(entry as Record<string, unknown>);
+    if (limits) modelInfo[id] = limits;
+  }
+  return { models, imageModels, otherModels, modelInfo };
 }
 
 function endpointUrl(raw: string): string {
@@ -166,6 +208,7 @@ export class FileProviderManager implements ProviderManager {
     if (
       input.kind !== "openai" &&
       input.kind !== "openai-compatible" &&
+      input.kind !== "gemini" &&
       input.kind !== "decision" &&
       input.kind !== "transcription"
     )
@@ -173,17 +216,25 @@ export class FileProviderManager implements ProviderManager {
     const reservedId = input.kind === "openai" ? "openai" : undefined;
     const id = input.id?.trim() || reservedId || crypto.randomUUID().slice(0, 12);
     if (!ID.test(id)) throw new Error("Connection id must use letters, numbers, dashes or underscores.");
-    if (reservedId ? id !== reservedId : id === "openai")
+    if (reservedId ? id !== reservedId : id === "openai" || id === CODEX_IMAGE_PROVIDER)
       throw new Error("That connection ID is reserved for a built-in provider.");
     const name = input.name.trim();
     if (!name || name.length > 80) throw new Error("Connection name must contain 1 to 80 characters.");
     const models = [...new Set((input.models ?? []).map((m) => m.trim()).filter(Boolean))];
     if (models.length > 200 || models.some((m) => m.length > 100 || /[\r\n\0]/.test(m)))
       throw new Error("Enter up to 200 valid model ids.");
-    if (input.kind !== "openai" && models.length === 0)
+    const gemini = input.kind === "gemini";
+    const previousRow = this.#all().find((row) => row.id === id);
+    const imageModels = gemini
+      ? [...new Set((input.imageModels ?? previousRow?.imageModels ?? []).map((m) => m.trim()).filter(Boolean))]
+      : [];
+    if (!gemini && input.imageModels?.length) throw new Error("Only a Gemini provider has image models.");
+    if (imageModels.length > 200 || imageModels.some((m) => m.length > 100 || /[\r\n\0]/.test(m)))
+      throw new Error("Enter up to 200 valid image model ids.");
+    if (gemini ? models.length === 0 && imageModels.length === 0 : input.kind !== "openai" && models.length === 0)
       throw new Error("Enter at least one model ID for this endpoint.");
     let baseUrl: string | undefined;
-    if (input.kind !== "openai") baseUrl = endpointUrl(input.baseUrl ?? "");
+    if (input.kind !== "openai") baseUrl = endpointUrl(input.baseUrl || (gemini ? GEMINI_BASE_URL : ""));
     const decisionApi = input.decisionApi;
     if (input.kind === "decision") {
       if (decisionApi !== "systemone" && decisionApi !== "cloudflare")
@@ -201,6 +252,8 @@ export class FileProviderManager implements ProviderManager {
     }
     if (input.kind === "transcription" && (input.api !== undefined || input.auth === "oauth"))
       throw new Error("A transcription provider uses the audio transcriptions API and an optional API key.");
+    if (gemini && (input.api !== undefined || input.auth === "oauth"))
+      throw new Error("A Gemini provider uses an AI Studio API key.");
     if (input.api !== undefined && input.api !== "chat" && input.api !== "responses")
       throw new Error("Choose Chat Completions or Responses for this endpoint.");
     const api = input.kind === "openai-compatible" && input.api === "responses" ? "responses" : undefined;
@@ -220,13 +273,19 @@ export class FileProviderManager implements ProviderManager {
     )
       throw new Error("Enter an API key again when changing the endpoint for a keyed decision provider.");
     // A stored key is never sent to an endpoint it was not entered for.
-    if (input.kind === "transcription" && previous && old?.type === "api_key" && !key && previous.baseUrl !== baseUrl)
-      throw new Error("Enter the API key again when changing the endpoint of a transcription provider.");
+    if (
+      (input.kind === "transcription" || gemini) &&
+      previous &&
+      old?.type === "api_key" &&
+      !key &&
+      previous.baseUrl !== baseUrl
+    )
+      throw new Error("Enter the API key again when changing the base URL of this provider.");
     if (auth === "oauth") {
       if (!old || old.type !== "oauth") throw new Error("Sign in with ChatGPT to create this connection.");
     } else if (key) {
       await this.#credentials.modify(id, async () => ({ type: "api_key", key }) satisfies Credential);
-    } else if (old?.type !== "api_key" && (input.kind === "openai" || decisionApi === "cloudflare")) {
+    } else if (old?.type !== "api_key" && (input.kind === "openai" || gemini || decisionApi === "cloudflare")) {
       throw new Error("An API key is required for this connection.");
     }
     // Limits from the last scan are kept while their models are listed; a save that sends new ones replaces them.
@@ -249,19 +308,19 @@ export class FileProviderManager implements ProviderManager {
       ...(decisionApi ? { decisionApi } : {}),
       ...(audioInput.length > 0 ? { audioInput } : {}),
       models,
+      ...(gemini ? { imageModels } : {}),
       ...(Object.keys(modelInfo).length > 0 ? { modelInfo } : {}),
     };
     this.#write([...rows.filter((r) => r.id !== id), row]);
     return row;
   }
-  async scanModels(
-    input: ScanProviderModelsRequest,
-  ): Promise<{ models: string[]; modelInfo?: Record<string, ModelLimits> }> {
+  async scanModels(input: ScanProviderModelsRequest): Promise<ScanProviderModelsResponse> {
     const baseUrl = endpointUrl(input.baseUrl);
     const saved = input.id ? this.#all().find((row) => row.id === input.id) : undefined;
     if (saved?.kind === "decision") throw new Error("Enter decision model IDs in the decision provider settings.");
     // Never send a saved key to a changed endpoint or to a redirect destination.
-    const key = input.apiKey?.trim() || (saved?.baseUrl === baseUrl ? await this.token(saved.id) : "");
+    const key = input.apiKey?.trim() || (saved?.baseUrl === baseUrl ? await this.token(saved.id).catch(() => "") : "");
+    if (input.kind === "gemini" || saved?.kind === "gemini") return this.#scanGemini(baseUrl, key);
     let response: Response;
     try {
       response = await fetch(`${baseUrl}/models`, {
@@ -315,6 +374,43 @@ export class FileProviderManager implements ProviderManager {
     ];
     if (models.length > 200) throw new Error("The endpoint returned more than 200 models. Enter model IDs manually.");
     return Object.keys(modelInfo).length > 0 ? { models, modelInfo } : { models };
+  }
+  async #scanGemini(baseUrl: string, key: string): Promise<ScanProviderModelsResponse> {
+    if (!key) throw new Error("Enter the Gemini API key to scan its models.");
+    let response: Response;
+    try {
+      response = await fetch(`${baseUrl}/models?pageSize=1000`, {
+        headers: { "x-goog-api-key": key },
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new Error("Could not reach Gemini. Check the connection.");
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(
+        response.status === 400 || response.status === 401 || response.status === 403
+          ? `Gemini refused the API key (HTTP ${response.status}).`
+          : `Model scan failed (HTTP ${response.status}).`,
+      );
+    }
+    const text = await response.text();
+    if (text.length > 4 * 1_048_576) throw new Error("The model list response is too large.");
+
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("Gemini returned an invalid model list.");
+    }
+    const { models, imageModels, otherModels, modelInfo } = splitGeminiModels(data);
+    return {
+      models,
+      imageModels,
+      otherModels,
+      ...(Object.keys(modelInfo).length > 0 ? { modelInfo } : {}),
+    };
   }
   setAudioInput(id: string, model: string, enabled: boolean): Promise<ProviderConnection> {
     return this.#enqueue(async () => {

@@ -24,6 +24,7 @@ import type {
   CreateAgentRequest,
   CreateAgentResponse,
   FirstTimeSetupSettings,
+  ImageSettings,
   MemoryExtractionSettings,
   ModelSettingsResponse,
   ModelsResponse,
@@ -34,6 +35,7 @@ import type {
   UpdateBehaviorSettingsRequest,
   UpdateContextSettingsRequest,
   UpdateFirstTimeSetupRequest,
+  UpdateImageSettingsRequest,
   UpdateMemoryExtractionRequest,
   UpdateModelSettingsRequest,
   UpdateTimeZoneRequest,
@@ -46,22 +48,29 @@ import type {
   BackupSettings,
   UpdateBackupSettingsRequest,
 } from "../backup.ts";
-import type {
-  CheckAudioInputRequest,
-  CheckAudioInputResponse,
-  CheckEmbeddingSetupResponse,
-  EmbeddingSetupSettings,
-  ModelLimits,
-  ProviderConnection,
-  ProviderConnectionsResponse,
-  SaveEmbeddingSetupSettings,
-  SaveProviderConnectionRequest,
-  SaveSearchSetupSettings,
-  ScanProviderModelsRequest,
-  ScanProviderModelsResponse,
-  SearchSetupSettings,
-  SetAudioInputRequest,
-  WebSearchSetupStatus,
+import {
+  type CheckAudioInputRequest,
+  type CheckAudioInputResponse,
+  type CheckEmbeddingSetupResponse,
+  type CheckImageModelRequest,
+  type CheckImageModelResponse,
+  type EmbeddingSetupSettings,
+  IMAGE_ASPECT_RATIOS,
+  IMAGE_BACKGROUNDS,
+  IMAGE_FORMATS,
+  IMAGE_RESOLUTIONS,
+  type ImageModel,
+  type ModelLimits,
+  type ProviderConnection,
+  type ProviderConnectionsResponse,
+  type SaveEmbeddingSetupSettings,
+  type SaveProviderConnectionRequest,
+  type SaveSearchSetupSettings,
+  type ScanProviderModelsRequest,
+  type ScanProviderModelsResponse,
+  type SearchSetupSettings,
+  type SetAudioInputRequest,
+  type WebSearchSetupStatus,
 } from "../gateway.ts";
 import { SANDBOX_NETWORK_MODES, type SandboxNetworkSettings, type UpdateSandboxNetworkRequest } from "../network.ts";
 import type { FetchSetupSettings, SaveFetchSetupSettings } from "../read.ts";
@@ -536,7 +545,7 @@ export const updateSandboxNetworkRoute = defineRoute({
 
 // ---- model providers ------------------------------------------------------------------------------------------------
 
-const ProviderKindSchema = oneOf(["openai", "openai-compatible", "decision", "transcription"]);
+const ProviderKindSchema = oneOf(["openai", "openai-compatible", "gemini", "decision", "transcription"]);
 const CustomEndpointApiSchema = oneOf(["chat", "responses"]);
 const DecisionEndpointApiSchema = oneOf(["systemone", "cloudflare"]);
 export const ModelLimitsSchema = obj({ contextWindow: opt(int()), maxTokens: opt(int()) });
@@ -552,15 +561,26 @@ export const ProviderConnectionSchema = obj({
   decisionApi: opt(DecisionEndpointApiSchema),
   audioInput: opt(arr(str())),
   models: arr(str()),
+  imageModels: opt(arr(str())),
   modelInfo: opt(map(ModelLimitsSchema)),
   replacedModels: opt(arr(obj({ from: str(), to: str() }))),
 });
 true satisfies Same<Static<typeof ProviderConnectionSchema>, ProviderConnection>;
 export const ProviderConnectionsResponseSchema = obj({ connections: arr(ProviderConnectionSchema) });
 true satisfies Same<Static<typeof ProviderConnectionsResponseSchema>, ProviderConnectionsResponse>;
-export const ScanProviderModelsRequestSchema = obj({ id: opt(str()), baseUrl: str(), apiKey: opt(str()) });
+export const ScanProviderModelsRequestSchema = obj({
+  id: opt(str()),
+  baseUrl: str(),
+  apiKey: opt(str()),
+  kind: opt(ProviderKindSchema),
+});
 true satisfies Same<Static<typeof ScanProviderModelsRequestSchema>, ScanProviderModelsRequest>;
-export const ScanProviderModelsResponseSchema = obj({ models: arr(str()), modelInfo: opt(map(ModelLimitsSchema)) });
+export const ScanProviderModelsResponseSchema = obj({
+  models: arr(str()),
+  imageModels: opt(arr(str())),
+  otherModels: opt(arr(str())),
+  modelInfo: opt(map(ModelLimitsSchema)),
+});
 true satisfies Same<Static<typeof ScanProviderModelsResponseSchema>, ScanProviderModelsResponse>;
 export const SaveProviderConnectionRequestSchema = obj({
   id: opt(str()),
@@ -573,6 +593,7 @@ export const SaveProviderConnectionRequestSchema = obj({
   decisionApi: opt(DecisionEndpointApiSchema),
   audioInput: opt(arr(str(), { description: "Model IDs that accept audio input; Chat Completions endpoints only." })),
   models: opt(arr(str())),
+  imageModels: opt(arr(str(), { description: "Gemini connections only: the image models." })),
   modelInfo: opt(map(ModelLimitsSchema, { description: "Keyed by model id; at most 200." })),
 });
 true satisfies Same<Static<typeof SaveProviderConnectionRequestSchema>, SaveProviderConnectionRequest>;
@@ -586,6 +607,43 @@ export const CheckAudioInputResponseSchema = obj({
   connection: ProviderConnectionSchema,
 });
 true satisfies Same<Static<typeof CheckAudioInputResponseSchema>, CheckAudioInputResponse>;
+
+export const ImageModelSchema = obj({
+  id: str(),
+  provider: str(),
+  providerName: str(),
+  model: str(),
+  edits: bool(),
+});
+true satisfies Same<Static<typeof ImageModelSchema>, ImageModel>;
+const ImageDefaultsSchema = obj({
+  aspectRatio: opt(oneOf(IMAGE_ASPECT_RATIOS)),
+  resolution: opt(oneOf(IMAGE_RESOLUTIONS)),
+  format: opt(oneOf(IMAGE_FORMATS)),
+  background: opt(oneOf(IMAGE_BACKGROUNDS)),
+});
+export const ImageSettingsSchema = obj({
+  imageModel: nullable(str()),
+  editModel: nullable(str()),
+  defaults: ImageDefaultsSchema,
+  models: arr(ImageModelSchema),
+});
+true satisfies Same<Static<typeof ImageSettingsSchema>, ImageSettings>;
+export const UpdateImageSettingsRequestSchema = obj({
+  imageModel: opt(nullable(str({ maxLength: 200 }))),
+  editModel: opt(nullable(str({ maxLength: 200 }))),
+  defaults: opt(ImageDefaultsSchema),
+});
+true satisfies Same<Static<typeof UpdateImageSettingsRequestSchema>, UpdateImageSettingsRequest>;
+export const CheckImageModelRequestSchema = obj({ model: str() });
+true satisfies Same<Static<typeof CheckImageModelRequestSchema>, CheckImageModelRequest>;
+export const CheckImageModelResponseSchema = obj({
+  ok: bool(),
+  message: str(),
+  image: opt(str()),
+  mimeType: opt(str()),
+});
+true satisfies Same<Static<typeof CheckImageModelResponseSchema>, CheckImageModelResponse>;
 
 const FetchProviderSchema = oneOf(FETCH_PROVIDER_IDS);
 const FetchSelectionFields = {
@@ -713,6 +771,31 @@ export const checkAudioInputRoute = defineRoute({
   description: `A smoke check: an endpoint that ignores audio still passes. An endpoint error answers 200 with ok false. Errors: "bad_request". ${gateway}`,
   body: CheckAudioInputRequestSchema,
   response: CheckAudioInputResponseSchema,
+});
+export const checkImageModelRoute = defineRoute({
+  method: "POST",
+  path: "/api/providers/:id/image-check",
+  tag: "providers",
+  summary: "Make one real 1K image with a Gemini image model (billed) and return it.",
+  description: `A smoke check. A provider error answers 200 with ok false and the redacted message. Errors: "bad_request". ${gateway}`,
+  body: CheckImageModelRequestSchema,
+  response: CheckImageModelResponseSchema,
+});
+export const imageSettingsRoute = defineRoute({
+  method: "GET",
+  path: "/api/settings/images",
+  tag: "settings",
+  summary: "The image and edit models, the default image options, and the image models the gateway offers now.",
+  response: ImageSettingsSchema,
+});
+export const updateImageSettingsRoute = defineRoute({
+  method: "PUT",
+  path: "/api/settings/images",
+  tag: "settings",
+  summary: "Change the image model, the edit model or the default image options.",
+  description: 'Errors: "bad_request" (a model id that is not `<provider>/<model>`).',
+  body: UpdateImageSettingsRequestSchema,
+  response: ImageSettingsSchema,
 });
 export const searchStatusRoute = defineRoute({
   method: "GET",
@@ -915,6 +998,9 @@ export const settingsRoutes = [
   scanProviderLimitsRoute,
   setAudioInputRoute,
   checkAudioInputRoute,
+  checkImageModelRoute,
+  imageSettingsRoute,
+  updateImageSettingsRoute,
   searchStatusRoute,
   searchSettingsRoute,
   saveSearchSettingsRoute,

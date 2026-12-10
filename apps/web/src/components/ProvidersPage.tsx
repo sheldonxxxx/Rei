@@ -1,5 +1,5 @@
 import type { CustomEndpointApi, ModelLimits, ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
-import { isChatProviderKind, OPENCODE_GO_BASE_URL } from "@rei/protocol";
+import { GEMINI_BASE_URL, isChatProviderKind, OPENCODE_GO_BASE_URL } from "@rei/protocol";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldDescription } from "@/components/primitives/field.tsx";
@@ -36,11 +36,14 @@ export function ProvidersPage({
   embedded = false,
   onChanged,
   description,
+  editId,
 }: {
   api: ProviderApi;
   embedded?: boolean;
   description?: string;
   onChanged?: () => void;
+  /** Opens this provider's editor once the list loads (a link from the Images tab). */
+  editId?: string | null;
 }) {
   const [rows, setRows] = useState<ProviderConnection[]>([]);
   const [choice, setChoice] = useState<ProviderChoice>("openai");
@@ -53,6 +56,9 @@ export function ProvidersPage({
   const [endpointApi, setEndpointApi] = useState<CustomEndpointApi>("chat");
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
+  // A Gemini provider's image models, and the models its key reaches that are neither chat nor image models.
+  const [imageModels, setImageModels] = useState<string[]>([]);
+  const [otherModels, setOtherModels] = useState<string[]>([]);
   // Limits the provider reported on the last scan; saved with the model IDs so the server keeps them.
   const [modelInfo, setModelInfo] = useState<Record<string, ModelLimits> | undefined>(undefined);
   const [auth, setAuth] = useState<"api_key" | "oauth">("oauth");
@@ -99,12 +105,23 @@ export function ProvidersPage({
     setOriginalAuth(null);
     setChoice(next);
     setAuth(next === "openai" ? "oauth" : "api_key");
-    setName(next === "openai" ? "OpenAI" : next === "opencode-go" ? "OpenCode Go" : "My endpoint");
+    setName(
+      next === "openai"
+        ? "OpenAI"
+        : next === "opencode-go"
+          ? "OpenCode Go"
+          : next === "gemini"
+            ? "Gemini"
+            : "My endpoint",
+    );
     setApiKey("");
-    setBaseUrl(next === "opencode-go" ? OPENCODE_GO_BASE_URL : "");
+    setBaseUrl(next === "opencode-go" ? OPENCODE_GO_BASE_URL : next === "gemini" ? GEMINI_BASE_URL : "");
     setEndpointApi("chat");
     setModels([]);
+    setImageModels([]);
+    setOtherModels([]);
     setModelInfo(undefined);
+    setScanResult(null);
   };
   const edit = (row: ProviderConnection) => {
     setEditingId(row.id);
@@ -115,10 +132,21 @@ export function ProvidersPage({
     setBaseUrl(row.baseUrl ?? "");
     setEndpointApi(row.api ?? "chat");
     setModels(row.models);
+    setImageModels(row.imageModels ?? []);
+    setOtherModels([]);
     setModelInfo(undefined);
+    setScanResult(null);
     setApiKey("");
     setError(null);
   };
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editId || opened.current === editId) return;
+    const row = rows.find((entry) => entry.id === editId);
+    if (!row) return;
+    opened.current = editId;
+    edit(row);
+  });
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -139,6 +167,7 @@ export function ProvidersPage({
               ...(modelInfo ? { modelInfo } : {}),
             }
           : {}),
+        ...(kind === "gemini" ? { baseUrl, models, imageModels, ...(modelInfo ? { modelInfo } : {}) } : {}),
       });
       if (saved?.replacedModels?.length) {
         const to = saved.replacedModels[0]?.to;
@@ -147,9 +176,12 @@ export function ProvidersPage({
         );
       }
       setApiKey("");
-      setBaseUrl(go ? OPENCODE_GO_BASE_URL : "");
+      setBaseUrl(go ? OPENCODE_GO_BASE_URL : kind === "gemini" ? GEMINI_BASE_URL : "");
       setEndpointApi("chat");
       setModels([]);
+      setImageModels([]);
+      setOtherModels([]);
+      setScanResult(null);
       setModelInfo(undefined);
       setEditingId(null);
       setOriginalAuth(null);
@@ -169,14 +201,16 @@ export function ProvidersPage({
         baseUrl,
         ...(editingId ? { id: editingId } : {}),
         ...(apiKey ? { apiKey } : {}),
+        ...(kind === "gemini" ? { kind } : {}),
       });
       setModels(result.models);
       setModelInfo(result.modelInfo);
-      setScanResult(
-        result.models.length
-          ? `Found ${result.models.length} models. Review the IDs before saving.`
-          : "No models found.",
-      );
+      if (kind === "gemini") {
+        setImageModels(result.imageModels ?? []);
+        setOtherModels(result.otherModels ?? []);
+      }
+      const found = result.models.length + (kind === "gemini" ? (result.imageModels?.length ?? 0) : 0);
+      setScanResult(found ? `Found ${found} models. Review the IDs before saving.` : "No models found.");
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -219,9 +253,11 @@ export function ProvidersPage({
               <p className="m-0 mt-1 text-xs text-muted-foreground">
                 {isOpenCodeGo(row)
                   ? `OpenCode Go · opencode.ai · ${row.api === "responses" ? "Responses" : "Chat Completions"}`
-                  : row.kind === "openai-compatible"
-                    ? row.baseUrl
-                    : `OpenAI · ${row.auth === "oauth" ? "ChatGPT" : "API key"}`}
+                  : row.kind === "gemini"
+                    ? `Gemini · ${row.models.length} chat, ${row.imageModels?.length ?? 0} image models`
+                    : row.kind === "openai-compatible"
+                      ? row.baseUrl
+                      : `OpenAI · ${row.auth === "oauth" ? "ChatGPT" : "API key"}`}
               </p>
             </div>
             <span
@@ -262,6 +298,7 @@ export function ProvidersPage({
             >
               <option value="openai">OpenAI</option>
               <option value="opencode-go">OpenCode Go</option>
+              <option value="gemini">Gemini</option>
               <option value="openai-compatible">Custom OpenAI-compatible endpoint</option>
             </NativeSelect>
           </Field>
@@ -289,7 +326,9 @@ export function ProvidersPage({
               ? "Use an OpenAI API key or sign in with your ChatGPT subscription."
               : go
                 ? "Paste your OpenCode Go API key, then choose the API your models use. Go serves both at its fixed base URL."
-                : "Enter your endpoint URL and API key, if required."}
+                : kind === "gemini"
+                  ? "Paste a Google AI Studio API key. One key serves chat, audio input and images."
+                  : "Enter your endpoint URL and API key, if required."}
           </p>
           {kind === "openai" && (
             <Field className="gap-2">
@@ -391,7 +430,13 @@ export function ProvidersPage({
           {!(kind === "openai" && auth === "oauth") && (
             <Field className="gap-2">
               <Label htmlFor="provider-key">
-                {kind === "openai" ? "OpenAI API key" : go ? "OpenCode Go API key" : "API key (optional)"}
+                {kind === "openai"
+                  ? "OpenAI API key"
+                  : go
+                    ? "OpenCode Go API key"
+                    : kind === "gemini"
+                      ? "AI Studio API key"
+                      : "API key (optional)"}
               </Label>
               <Input
                 id="provider-key"
@@ -447,6 +492,58 @@ export function ProvidersPage({
                 </p>
               )}
             </Field>
+          </fieldset>
+        )}
+        {kind === "gemini" && (
+          <fieldset className="grid min-w-0 gap-4 border-0 border-t p-0 pt-4">
+            <legend className="mb-3 flex items-center gap-2 text-sm font-medium">
+              <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs text-primary">
+                3
+              </span>
+              Find your models
+            </legend>
+            <Button
+              type="button"
+              variant="secondary"
+              className="w-fit"
+              disabled={busy || (!apiKey && !editingId)}
+              onClick={() => void scan()}
+            >
+              Scan models
+            </Button>
+            {scanResult && (
+              <p role="status" className="m-0 text-xs text-muted-foreground">
+                {scanResult}
+              </p>
+            )}
+            <Field className="gap-2">
+              <Label htmlFor="provider-models">Chat models</Label>
+              <TagInput
+                id="provider-models"
+                value={models}
+                onChange={setModels}
+                placeholder="Type a model ID and press Enter"
+                disabled={busy}
+              />
+              <FieldDescription>Used for chat and, where you turn it on, audio input.</FieldDescription>
+            </Field>
+            <Field className="gap-2">
+              <Label htmlFor="provider-image-models">Image models</Label>
+              <TagInput
+                id="provider-image-models"
+                value={imageModels}
+                onChange={setImageModels}
+                placeholder="Type a model ID and press Enter"
+                disabled={busy}
+              />
+              <FieldDescription>Choose which one agents use in Settings → Providers → Images.</FieldDescription>
+            </Field>
+            {otherModels.length > 0 && (
+              <p className="m-0 text-xs text-muted-foreground">
+                Also reachable with this key, but not used by Rei: {otherModels.join(", ")}. Type an ID into a list
+                above to use it anyway.
+              </p>
+            )}
           </fieldset>
         )}
         {error && (

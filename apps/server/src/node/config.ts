@@ -18,7 +18,7 @@ export interface NodeConfig {
   /** The stand-in token the control plane presents to the gateway: REI_STANDIN (from secrets.env), or the file REI_STANDIN_FILE names. */
   standinToken?: string | undefined;
   standinFile: string | undefined;
-  codexImageGateway?: string;
+  imageGateway?: string;
   /** REI_EVENTS_KEY: 64 hex characters, the key event sources' secrets are encrypted with (absent: events are not accepted). */
   eventsKey?: string | undefined;
   /** The object store that holds file bytes. Absent only in faux mode, where the folder store stands in (see readStorage). */
@@ -391,7 +391,7 @@ function readStorage(
       stagingDir: text(env, "REI_BACKUP_STAGING"),
       version: serverVersion(),
     },
-    ...(gatewayUrl ? { codexImageGateway: gatewayUrl } : {}),
+    ...(gatewayUrl ? { imageGateway: gatewayUrl } : {}),
     control: {
       ...DEFAULT_CONFIG,
       mode,

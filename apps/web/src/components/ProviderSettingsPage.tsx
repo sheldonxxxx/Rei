@@ -1,10 +1,10 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { navigate, settingsHref } from "../lib/route.ts";
-import { CodexImagesSettings } from "./CodexImagesSettings.tsx";
 import { DecisionProviderSettings } from "./DecisionProviderSettings.tsx";
 import { EmbeddingSettings } from "./EmbeddingSettings.tsx";
 import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
+import { ImagesSettings } from "./ImagesSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
@@ -20,6 +20,8 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
     tab === "images"
       ? tab
       : "chat";
+  // "?edit=<id>" (from the Images tab) opens that chat provider's editor.
+  const editId = selected === "chat" ? new URLSearchParams(window.location.search).get("edit") : null;
   return (
     <PageShell title="Providers">
       <Tabs
@@ -45,6 +47,7 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
           <ProvidersPage
             api={api}
             embedded
+            editId={editId}
             description="Connect a provider, then choose models in Settings → Models."
           />
         </TabsContent>
@@ -64,7 +67,7 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
           <FetchProviderSettings api={api} />
         </TabsContent>
         <TabsContent value="images">
-          <CodexImagesSettings api={api} />
+          <ImagesSettings api={api} />
         </TabsContent>
       </Tabs>
     </PageShell>

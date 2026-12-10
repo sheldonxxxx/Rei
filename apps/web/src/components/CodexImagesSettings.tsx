@@ -82,12 +82,12 @@ export function CodexImagesSettings({ api }: { api: CodexImagesApi }) {
       </p>
     );
   return (
-    <section className="flex min-w-0 flex-col gap-4" aria-label="Codex Images">
+    <section className="flex min-w-0 flex-col gap-4" aria-label="OpenAI images">
       <div>
-        <h3 className="m-0 text-base font-medium">Codex Images</h3>
+        <h3 className="m-0 text-base font-medium">OpenAI</h3>
         <p className="mt-1 mb-0 text-sm text-muted-foreground">
-          Lets agents generate and edit images with a separate ChatGPT sign-in. It counts toward your Codex usage. Chat
-          and search keep using the OpenAI connection.
+          Codex Images makes and edits images with gpt-image-2 through a separate ChatGPT sign-in. It counts toward your
+          Codex usage. Chat and search keep using the OpenAI connection.
         </p>
       </div>
       {!status.enabled ? (

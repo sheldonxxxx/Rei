@@ -1,6 +1,6 @@
 # Audio input is a chat-model capability
 
-Status: accepted (2026-12-10). Amends [ADR 0028](0028-transcription-providers-in-the-gateway.md). Caller guide: [docs/gateway-callers.md](../gateway-callers.md#transcription-models).
+Status: accepted (2026-12-10). Amends [ADR 0028](0028-transcription-providers-in-the-gateway.md); amended by [ADR 0030](0030-gemini-is-a-provider.md): a Gemini provider's chat models can carry the flag too. Caller guide: [docs/gateway-callers.md](../gateway-callers.md#transcription-models).
 
 ADR 0028 gave transcription providers two request shapes: OpenAI's audio API and Chat Completions with `input_audio` parts. The second one is not a speech-to-text API: it is an ordinary chat model that also accepts audio, such as Gemini through its OpenAI-compatible endpoint. Saving it as a transcription connection meant a second copy of the same endpoint and key next to its chat connection, and a model that Rei could not use for chat. Audio input is now a flag on the chat model itself.
 

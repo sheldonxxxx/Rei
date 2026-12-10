@@ -376,9 +376,10 @@ function searchDetailLabel(detail: SearchUsageDetail): string {
   return `${SEARCH_OUTCOMES[detail.outcome]}${reason}${detail.fallback ? " (as fallback)" : ""}`;
 }
 const IMAGE_FAILURES: Record<ImageFailureReason, string> = {
-  rate_limited: "Rate limited by Codex",
-  busy: "Another image was already being made",
-  sign_in_required: "Codex Images needs sign-in",
+  rate_limited: "Rate limited by the provider",
+  busy: "Provider busy",
+  sign_in_required: "Provider needs sign-in or a valid key",
+  blocked: "Blocked by the provider's safety filter",
   error: "Other error",
 };
 function ImageUsage({ images }: { images: ImageUsageResponse }) {
@@ -434,8 +435,49 @@ function ImageUsage({ images }: { images: ImageUsageResponse }) {
               ))}
             </ul>
           )}
+          {!!images.byModel.length && (
+            <section
+              className="usage-table-wrap max-w-full overflow-x-auto rounded-2xl border outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable table region must be keyboard-reachable.
+              tabIndex={0}
+              aria-label="Images by model usage table"
+            >
+              <table className="usage-table min-w-[32rem] w-full border-collapse text-xs [&_th]:whitespace-nowrap [&_th]:border-b [&_th]:px-3 [&_th]:py-3 [&_th]:text-right [&_th]:font-medium [&_td]:whitespace-nowrap [&_td]:border-b [&_td]:px-3 [&_td]:py-3 [&_td]:text-right [&_td]:tabular-nums [&_th:first-child]:min-w-40 [&_th:first-child]:whitespace-normal [&_th:first-child]:text-left [&_th:first-child]:[overflow-wrap:anywhere] [&_thead]:bg-muted/40 [&_tr:last-child_td]:border-b-0 [&_tr:last-child_th]:border-b-0">
+                <thead>
+                  <tr>
+                    <th scope="col">Model</th>
+                    <th scope="col">Requests</th>
+                    <th scope="col">Succeeded</th>
+                    <th scope="col">Failed</th>
+                    <th scope="col">Average time</th>
+                    <th scope="col">Input</th>
+                    <th scope="col">Output</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {images.byModel.map((row) => {
+                    const reported = row.inputTokens > 0 || row.outputTokens > 0;
+                    return (
+                      <tr key={row.model}>
+                        <th scope="row" className="font-normal">
+                          {row.model}
+                        </th>
+                        <td>{number(row.requests)}</td>
+                        <td>{number(row.succeeded)}</td>
+                        <td>{number(row.failed)}</td>
+                        <td>{row.averageMs === null ? "—" : duration(row.averageMs)}</td>
+                        <td>{reported ? formatTokenCount(row.inputTokens) : "—"}</td>
+                        <td>{reported ? formatTokenCount(row.outputTokens) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+          )}
           <p className="m-0 text-xs text-muted-foreground">
-            Image requests count toward your Codex usage. Rei records counts only, not tokens.
+            Codex images count toward your Codex usage and report no tokens. Gemini reports tokens, with thinking
+            counted as output. Rei never stores prompts.
           </p>
         </div>
       )}

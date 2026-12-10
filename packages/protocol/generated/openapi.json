@@ -23011,6 +23011,7 @@
                             "enum": [
                               "openai",
                               "openai-compatible",
+                              "gemini",
                               "decision",
                               "transcription"
                             ]
@@ -23046,6 +23047,12 @@
                             }
                           },
                           "models": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "imageModels": {
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -23203,6 +23210,7 @@
                       "enum": [
                         "openai",
                         "openai-compatible",
+                        "gemini",
                         "decision",
                         "transcription"
                       ]
@@ -23238,6 +23246,12 @@
                       }
                     },
                     "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imageModels": {
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -23380,6 +23394,7 @@
                     "enum": [
                       "openai",
                       "openai-compatible",
+                      "gemini",
                       "decision",
                       "transcription"
                     ]
@@ -23420,6 +23435,13 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "imageModels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Gemini connections only: the image models."
                   },
                   "modelInfo": {
                     "type": "object",
@@ -23579,6 +23601,7 @@
                       "enum": [
                         "openai",
                         "openai-compatible",
+                        "gemini",
                         "decision",
                         "transcription"
                       ]
@@ -23614,6 +23637,12 @@
                       }
                     },
                     "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imageModels": {
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -23808,6 +23837,7 @@
                           "enum": [
                             "openai",
                             "openai-compatible",
+                            "gemini",
                             "decision",
                             "transcription"
                           ]
@@ -23843,6 +23873,12 @@
                           }
                         },
                         "models": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "imageModels": {
                           "type": "array",
                           "items": {
                             "type": "string"
@@ -23997,6 +24033,146 @@
         }
       }
     },
+    "/api/providers/{id}/image-check": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Make one real 1K image with a Gemini image model (billed) and return it.",
+        "description": "A smoke check. A provider error answers 200 with ok false and the redacted message. Errors: \"bad_request\". Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "image": {
+                      "type": "string"
+                    },
+                    "mimeType": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/providers/{id}/limits/scan": {
       "post": {
         "tags": [
@@ -24032,6 +24208,7 @@
                       "enum": [
                         "openai",
                         "openai-compatible",
+                        "gemini",
                         "decision",
                         "transcription"
                       ]
@@ -24067,6 +24244,12 @@
                       }
                     },
                     "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "imageModels": {
                       "type": "array",
                       "items": {
                         "type": "string"
@@ -25336,6 +25519,18 @@
                         "type": "string"
                       }
                     },
+                    "imageModels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "otherModels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "modelInfo": {
                       "type": "object",
                       "additionalProperties": {
@@ -25447,6 +25642,15 @@
                   },
                   "apiKey": {
                     "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "openai",
+                      "openai-compatible",
+                      "gemini",
+                      "decision",
+                      "transcription"
+                    ]
                   }
                 },
                 "required": [
@@ -34747,6 +34951,465 @@
         }
       }
     },
+    "/api/settings/images": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "The image and edit models, the default image options, and the image models the gateway offers now.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "imageModel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "editModel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "defaults": {
+                      "type": "object",
+                      "properties": {
+                        "aspectRatio": {
+                          "enum": [
+                            "1:1",
+                            "2:3",
+                            "3:2",
+                            "3:4",
+                            "4:3",
+                            "4:5",
+                            "5:4",
+                            "9:16",
+                            "16:9",
+                            "21:9"
+                          ]
+                        },
+                        "resolution": {
+                          "enum": [
+                            "1K",
+                            "2K",
+                            "4K"
+                          ]
+                        },
+                        "format": {
+                          "enum": [
+                            "png",
+                            "jpeg",
+                            "webp"
+                          ]
+                        },
+                        "background": {
+                          "enum": [
+                            "auto",
+                            "opaque",
+                            "transparent"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "providerName": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "edits": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "provider",
+                          "providerName",
+                          "model",
+                          "edits"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "imageModel",
+                    "editModel",
+                    "defaults",
+                    "models"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Change the image model, the edit model or the default image options.",
+        "description": "Errors: \"bad_request\" (a model id that is not `<provider>/<model>`).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "imageModel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "editModel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "defaults": {
+                      "type": "object",
+                      "properties": {
+                        "aspectRatio": {
+                          "enum": [
+                            "1:1",
+                            "2:3",
+                            "3:2",
+                            "3:4",
+                            "4:3",
+                            "4:5",
+                            "5:4",
+                            "9:16",
+                            "16:9",
+                            "21:9"
+                          ]
+                        },
+                        "resolution": {
+                          "enum": [
+                            "1K",
+                            "2K",
+                            "4K"
+                          ]
+                        },
+                        "format": {
+                          "enum": [
+                            "png",
+                            "jpeg",
+                            "webp"
+                          ]
+                        },
+                        "background": {
+                          "enum": [
+                            "auto",
+                            "opaque",
+                            "transparent"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "models": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "type": "string"
+                          },
+                          "providerName": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "edits": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "provider",
+                          "providerName",
+                          "model",
+                          "edits"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "imageModel",
+                    "editModel",
+                    "defaults",
+                    "models"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 1,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "imageModel": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "editModel": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "defaults": {
+                    "type": "object",
+                    "properties": {
+                      "aspectRatio": {
+                        "enum": [
+                          "1:1",
+                          "2:3",
+                          "3:2",
+                          "3:4",
+                          "4:3",
+                          "4:5",
+                          "5:4",
+                          "9:16",
+                          "16:9",
+                          "21:9"
+                        ]
+                      },
+                      "resolution": {
+                        "enum": [
+                          "1K",
+                          "2K",
+                          "4K"
+                        ]
+                      },
+                      "format": {
+                        "enum": [
+                          "png",
+                          "jpeg",
+                          "webp"
+                        ]
+                      },
+                      "background": {
+                        "enum": [
+                          "auto",
+                          "opaque",
+                          "transparent"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/memory-extraction": {
       "get": {
         "tags": [
@@ -42350,6 +43013,7 @@
                                   "rate_limited",
                                   "busy",
                                   "sign_in_required",
+                                  "blocked",
                                   "error"
                                 ]
                               },
@@ -42363,6 +43027,52 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "byModel": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "requests": {
+                                "type": "integer"
+                              },
+                              "succeeded": {
+                                "type": "integer"
+                              },
+                              "failed": {
+                                "type": "integer"
+                              },
+                              "averageMs": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "inputTokens": {
+                                "type": "integer"
+                              },
+                              "outputTokens": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "model",
+                              "requests",
+                              "succeeded",
+                              "failed",
+                              "averageMs",
+                              "inputTokens",
+                              "outputTokens"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -42372,7 +43082,8 @@
                         "generated",
                         "edited",
                         "averageMs",
-                        "failures"
+                        "failures",
+                        "byModel"
                       ],
                       "additionalProperties": false
                     },

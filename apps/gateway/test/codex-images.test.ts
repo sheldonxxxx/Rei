@@ -39,12 +39,25 @@ it("sends generation and edits directly to the fixed Codex endpoints", async () 
   const upstream = vi.fn(async (_url, _request) => Response.json({ data: [{ b64_json: "AQID" }] }));
   const render = codexImages(async () => "fixture-token", upstream as unknown as typeof fetch);
   const signal = new AbortController().signal;
-  await expect(render("draw", [], signal)).resolves.toEqual(Buffer.from([1, 2, 3]));
-  await expect(render("recolor", ["data:image/png;base64,AQID"], signal)).resolves.toEqual(Buffer.from([1, 2, 3]));
+  const call = (prompt: string, references: { type: string; base64: string }[]) =>
+    render({ model: "gpt-image-2", prompt, references, options: {}, signal });
+  await expect(call("draw", [])).resolves.toMatchObject({ bytes: new Uint8Array([1, 2, 3]), mimeType: "image/png" });
+  await expect(call("recolor", [{ type: "image/png", base64: "AQID" }])).resolves.toMatchObject({
+    bytes: new Uint8Array([1, 2, 3]),
+  });
   expect(upstream.mock.calls.map(([url]) => url)).toEqual([
     "https://chatgpt.com/backend-api/codex/images/generations",
     "https://chatgpt.com/backend-api/codex/images/edits",
   ]);
+  // With no options set, the request is the one Rei always sent.
+  expect(JSON.parse(upstream.mock.calls[0]![1].body)).toEqual({
+    prompt: "draw",
+    model: "gpt-image-2",
+    n: 1,
+    size: "1024x1024",
+    quality: "auto",
+    background: "opaque",
+  });
   expect(JSON.parse(upstream.mock.calls[1]![1].body)).toMatchObject({
     images: [{ image_url: "data:image/png;base64,AQID" }],
   });

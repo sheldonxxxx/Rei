@@ -46,7 +46,16 @@ function response(summary = totals()): UsageResponse {
     byAgent: [],
     daily: [],
     search: { searches: 0, answered: 0, empty: 0, failed: 0, searchesWithFallback: 0, byProvider: [] },
-    images: { requests: 0, succeeded: 0, failed: 0, generated: 0, edited: 0, averageMs: null, failures: [] },
+    images: {
+      requests: 0,
+      succeeded: 0,
+      failed: 0,
+      generated: 0,
+      edited: 0,
+      averageMs: null,
+      failures: [],
+      byModel: [],
+    },
   };
 }
 const NO_CALLERS: UsageCallersResponse = { available: true, callers: [] };
@@ -442,7 +451,7 @@ describe("UsagePage", () => {
     expect(detail.getByText("Skipped · not configured").parentElement!.textContent).toContain("1");
   });
 
-  it("shows image counters, with failures by reason and an empty state", async () => {
+  it("shows image counters, with failures by reason and a breakdown per model", async () => {
     const images: ImageUsageResponse = {
       requests: 6,
       succeeded: 4,
@@ -452,7 +461,27 @@ describe("UsagePage", () => {
       averageMs: 31250,
       failures: [
         { reason: "rate_limited", calls: 1 },
-        { reason: "sign_in_required", calls: 1 },
+        { reason: "blocked", calls: 1 },
+      ],
+      byModel: [
+        {
+          model: "gemini/gemini-nano-banana-3",
+          requests: 4,
+          succeeded: 3,
+          failed: 1,
+          averageMs: 20000,
+          inputTokens: 1400,
+          outputTokens: 5917,
+        },
+        {
+          model: "codex/gpt-image-2",
+          requests: 2,
+          succeeded: 1,
+          failed: 1,
+          averageMs: 65000,
+          inputTokens: 0,
+          outputTokens: 0,
+        },
       ],
     };
     setup(mockUsageFetch({ ...response(), images }));
@@ -466,8 +495,16 @@ describe("UsagePage", () => {
     expect(value("Edited")).toBe("1");
     expect(value("Average time")).toBe("32 s");
     const failures = within(section).getByRole("list", { name: "Image failures" });
-    expect(within(failures).getByText("Rate limited by Codex").parentElement!.textContent).toContain("1");
-    expect(within(failures).getByText("Codex Images needs sign-in")).toBeTruthy();
+    expect(within(failures).getByText("Rate limited by the provider").parentElement!.textContent).toContain("1");
+    expect(within(failures).getByText("Blocked by the provider's safety filter")).toBeTruthy();
+    const table = within(section).getByRole("region", { name: "Images by model usage table" });
+    const gemini = within(table).getByRole("row", { name: /gemini-nano-banana-3/ });
+    expect(gemini.textContent).toContain("1.4K");
+    expect(gemini.textContent).toContain("5.9K");
+    expect(gemini.textContent).toContain("20 s");
+    // Codex reports no tokens, so its token cells say so instead of showing zero.
+    const codex = within(table).getByRole("row", { name: /gpt-image-2/ });
+    expect(within(codex).getAllByText("—")).toHaveLength(2);
   });
 
   it("says when no images were requested in the period", async () => {

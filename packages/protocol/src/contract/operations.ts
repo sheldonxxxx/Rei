@@ -376,7 +376,20 @@ export const UsageResponseSchema = obj({
     generated: int(),
     edited: int(),
     averageMs: nullable(int()),
-    failures: arr(obj({ reason: oneOf(["rate_limited", "busy", "sign_in_required", "error"] as const), calls: int() })),
+    failures: arr(
+      obj({ reason: oneOf(["rate_limited", "busy", "sign_in_required", "blocked", "error"] as const), calls: int() }),
+    ),
+    byModel: arr(
+      obj({
+        model: str(),
+        requests: int(),
+        succeeded: int(),
+        failed: int(),
+        averageMs: nullable(int()),
+        inputTokens: int(),
+        outputTokens: int(),
+      }),
+    ),
   }),
   embeddings: opt(GatewayEmbeddingsUsageSchema),
   reads: opt(GatewayReadsUsageSchema),

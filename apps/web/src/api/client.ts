@@ -333,6 +333,12 @@ export function createApi(options: ApiOptions = {}) {
       post<{ userCode: string; verificationUrl: string }>("/api/providers/codex-images/signin"),
     cancelCodexImagesSignIn: () => request<void>("DELETE", "/api/providers/codex-images/signin"),
     signOutCodexImages: () => request<void>("DELETE", "/api/providers/codex-images/credential"),
+    /** One real, billed 1K generation with a Gemini image model. */
+    checkImageModel: (id: string, model: string) =>
+      post<import("@rei/protocol").CheckImageModelResponse>(`/api/providers/${enc(id)}/image-check`, { model }),
+    getImageSettings: () => request<import("@rei/protocol").ImageSettings>("GET", "/api/settings/images"),
+    updateImageSettings: (req: import("@rei/protocol").UpdateImageSettingsRequest) =>
+      request<import("@rei/protocol").ImageSettings>("PUT", "/api/settings/images", req),
     /** How chats you start get their title: the first message, or a short model call after the first reply. */
     getTitleSettings: () => request<TitleSettings>("GET", "/api/settings/titles"),
     updateTitleSettings: (req: UpdateTitleSettingsRequest) =>

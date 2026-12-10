@@ -201,6 +201,71 @@ describe("ProvidersPage", () => {
       }),
     );
   });
+
+  it("adds a Gemini provider: one key, a scan that sorts chat and image models, and both lists saved", async () => {
+    const api = makeApi([]);
+    api.scanProviderModels.mockResolvedValue({
+      models: ["gemini-3-flash"],
+      imageModels: ["gemini-nano-banana-3"],
+      otherModels: ["gemini-3-tts"],
+      modelInfo: { "gemini-3-flash": { contextWindow: 1048576 } },
+    });
+    render(<ProvidersPage api={api as never} />);
+    await screen.findByText("No providers connected yet.");
+    fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "gemini" } });
+    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Gemini");
+    // The base URL is fixed, so the editor does not show it.
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    expect(screen.getByRole("button", { name: "Scan models" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.change(screen.getByLabelText("AI Studio API key"), { target: { value: "test-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "Scan models" }));
+    await screen.findByText("Found 2 models. Review the IDs before saving.");
+    expect(api.scanProviderModels).toHaveBeenCalledWith({
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      apiKey: "test-key",
+      kind: "gemini",
+    });
+    expect(screen.getByRole("button", { name: "Remove gemini-3-flash" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove gemini-nano-banana-3" })).toBeTruthy();
+    expect(screen.getByText(/not used by Rei: gemini-3-tts/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save connection" }));
+    await waitFor(() =>
+      expect(api.saveProvider).toHaveBeenCalledWith({
+        name: "Gemini",
+        kind: "gemini",
+        apiKey: "test-key",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        models: ["gemini-3-flash"],
+        imageModels: ["gemini-nano-banana-3"],
+        modelInfo: { "gemini-3-flash": { contextWindow: 1048576 } },
+      }),
+    );
+  });
+
+  it("opens the editor of the provider the Images tab links to, keeping the saved key", async () => {
+    const gemini: ProviderConnection = {
+      id: "gemini",
+      name: "Gemini",
+      kind: "gemini",
+      auth: "api_key",
+      connected: true,
+      baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+      models: ["gemini-3-flash"],
+      imageModels: ["gemini-nano-banana-3"],
+    };
+    const api = makeApi([gemini]);
+    render(<ProvidersPage api={api as never} editId="gemini" />);
+    await screen.findByText("Edit provider");
+    expect(screen.getByText("Gemini · 1 chat, 1 image models")).toBeTruthy();
+    expect(screen.getByText("Leave blank to keep the current key.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.saveProvider).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "gemini", kind: "gemini", imageModels: ["gemini-nano-banana-3"] }),
+      ),
+    );
+    expect(api.saveProvider.mock.calls[0]![0]).not.toHaveProperty("apiKey");
+  });
 });
 
 it("refreshes provider connections and notifies onboarding after a pasted OAuth callback completes", async () => {

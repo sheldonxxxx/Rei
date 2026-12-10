@@ -63,7 +63,7 @@ export function capabilityDroppedExtensions(caps: AgentCapabilities): string[] {
   if (!caps.browser) drop.push("browser");
   if (caps.library === "off") drop.push("library", "library_write");
   else if (caps.library === "read") drop.push("library_write");
-  if (!caps.images) drop.push("codex-images");
+  if (!caps.images) drop.push("images");
   if (caps.knowledge === "off") drop.push("knowledge", "knowledge_write");
   else if (caps.knowledge === "read") drop.push("knowledge_write");
   if (caps.spaces === "off") drop.push("spaces", "spaces_write");

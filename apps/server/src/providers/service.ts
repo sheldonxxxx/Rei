@@ -1,5 +1,6 @@
 import type {
   CheckAudioInputResponse,
+  CheckImageModelResponse,
   CodexImagesStatus,
   GatewayCaller,
   GatewayStatus,
@@ -144,9 +145,17 @@ export class ProviderService {
     if (result.ok) await this.onChanged?.((await this.#readList()).connections);
     return result;
   }
+  /** One real 1K image (billed); the gateway allows up to five minutes. */
+  async checkImageModel(id: string, model: string): Promise<CheckImageModelResponse> {
+    return this.#call("POST", `/providers/${encodeURIComponent(id)}/image-check`, { model }, 320_000);
+  }
   async save(input: SaveProviderConnectionRequest): Promise<ProviderConnection> {
     let removed: string[] = [];
-    if (input.id && (input.kind === "openai-compatible" || input.kind === "decision") && input.models) {
+    if (
+      input.id &&
+      (input.kind === "openai-compatible" || input.kind === "gemini" || input.kind === "decision") &&
+      input.models
+    ) {
       const used = (await this.#options.usedModels?.(input.id)) ?? [];
       const updated = new Set(input.models);
       removed = used.filter((model) => !updated.has(model));
