@@ -184,11 +184,21 @@ describe("scanning Gemini models", () => {
     });
   });
 
-  it("calls Google's native list with the key header", async () => {
-    const scan = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(list));
-    const result = await providers.scanModels({ kind: "gemini", baseUrl: GEMINI_BASE_URL, apiKey: KEY });
-    expect(result.models).toEqual(["gemini-3-flash"]);
-    expect(result.imageModels).toEqual(["gemini-nano-banana-3", "gemini-3.1-flash-image"]);
+  it("scans a new Gemini provider through the admin route with Google's native key header", async () => {
+    const scan = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (_url, init) =>
+        new Headers(init?.headers).get("x-goog-api-key") === KEY
+          ? Response.json(list)
+          : new Response(null, { status: 401 }),
+      );
+    const { internal } = apps(scan);
+    const response = await post(internal, "/providers/scan", { kind: "gemini", baseUrl: GEMINI_BASE_URL, apiKey: KEY });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      models: ["gemini-3-flash"],
+      imageModels: ["gemini-nano-banana-3", "gemini-3.1-flash-image"],
+    });
     const [url, init] = scan.mock.calls[0]!;
     expect(String(url)).toBe(`${GEMINI_BASE_URL}/models?pageSize=1000`);
     expect(new Headers(init?.headers).get("x-goog-api-key")).toBe(KEY);

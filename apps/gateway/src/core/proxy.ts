@@ -1546,6 +1546,7 @@ export function createGatewayApps(deps: GatewayDeps): {
             baseUrl: body.baseUrl,
             ...(typeof body.id === "string" ? { id: body.id } : {}),
             ...(typeof body.apiKey === "string" ? { apiKey: body.apiKey } : {}),
+            ...(body.kind === "gemini" ? { kind: body.kind } : {}),
           }),
         );
       } catch (error) {
