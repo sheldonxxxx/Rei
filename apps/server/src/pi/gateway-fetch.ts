@@ -4,6 +4,16 @@ import type { DeadlineKind, StepHandle } from "./steps.ts";
 
 const OPENAI_BASE = "https://api.openai.com/v1";
 
+/**
+ * Marks a model whose upstream the gateway derives from its provider id (a Gemini connection): Rei sends only the path
+ * after the model's base URL, and no upstream header, which the gateway would refuse for that kind.
+ */
+export const GATEWAY_DERIVED = "reiGatewayDerived";
+/** The model's base URL when the gateway derives its upstream, else undefined. */
+export function derivedBase(model: { baseUrl?: string }): string | undefined {
+  return (model as Record<string, unknown>)[GATEWAY_DERIVED] === true ? model.baseUrl : undefined;
+}
+
 /** Where pi-ai's request for `original` goes on the gateway: `${GATEWAY_URL}/v1/...`, same path as upstream. */
 export function gatewayTarget(gatewayUrl: string, original: string): string {
   const base = gatewayUrl.replace(/\/+$/, "");
@@ -49,6 +59,8 @@ export interface GatewayFetchOptions {
   providerId?: string;
   /** OpenCode Go routes and caches by this header; the gateway passes it through. */
   opencodeSession?: string;
+  /** Set for a provider whose upstream the gateway derives: requests under it go to `/v1/<rest>` without an upstream header. */
+  derivedBase?: string;
   fetchImpl?: typeof fetch;
 }
 
@@ -65,10 +77,15 @@ export function createGatewayFetch(options: GatewayFetchOptions): typeof fetch {
     step.httpErrorStatus = undefined;
     step.gatewayDown = false;
     const original = urlOf(input);
-    const target = gatewayTarget(gatewayUrl, original);
+    const base = options.derivedBase?.replace(/\/+$/, "");
+    const derived = base !== undefined && original.startsWith(`${base}/`);
+    const target = derived
+      ? `${gatewayUrl.replace(/\/+$/, "")}/v1${original.slice(base.length)}`
+      : gatewayTarget(gatewayUrl, original);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     headers.set(STEP_ID_HEADER, step.id);
-    headers.set(UPSTREAM_HEADER, original);
+    if (derived) headers.delete(UPSTREAM_HEADER);
+    else headers.set(UPSTREAM_HEADER, original);
     if (options.providerId) headers.set(PROVIDER_HEADER, options.providerId);
     if (options.opencodeSession) {
       headers.set("x-opencode-session", options.opencodeSession);

@@ -108,6 +108,7 @@ Every other path answers `404` on this listener.
 
 - **`openai`** goes to `https://api.openai.com/v1/`. With a ChatGPT sign-in (not an API key) only the Responses API works, and it insists on a particular shape: `input` must be a list, `stream` must be `true` and `store` must be `false`. Chat Completions is refused by OpenAI for a subscription.
 - **A custom provider** saved in Rei goes to its saved base URL. Name it by its id or by its name, both shown in Rei under **Settings → Providers**. A name is matched in any case, with a space written as `_`; an id always wins, and a name that two providers share answers `400 ambiguous_provider` (use the id).
+- **A Gemini provider** goes to Google's OpenAI-compatible path (`https://generativelanguage.googleapis.com/v1beta/openai/<path>`) with the provider's AI Studio key. Only `POST /v1/chat/completions` and `GET /v1/models` are allowed (others answer `400 wrong_provider_type`), and `x-rei-upstream` is refused (`400 bad_gemini_request`).
 - **An OpenCode Go connection** needs `x-opencode-session` on chat calls. If the caller sends none, the gateway adds a per-call id so Go does not refuse the call with `400 MissingSessionID`. Send your own stable id per conversation to keep Go's routing and prompt cache warm across calls.
 - **Any other provider** needs `x-rei-upstream` set to the full upstream URL, which must be on the gateway's allowlist. Without it the answer is `400 missing_upstream`.
 
@@ -132,7 +133,7 @@ The gateway waits 30 seconds for a provider's response headers (`GATEWAY_CONNECT
 Two kinds of model take audio, and both are set up in Rei:
 
 - **Transcription providers** (`api: "transcriptions"`), saved in **Settings → Providers → Transcription**, apart from chat providers: Rei never offers them as chat models. Each has a name, a base URL, an optional API key (write-only, like every key) and its model IDs, and speaks OpenAI's audio API, `POST /audio/transcriptions` with a multipart upload.
-- **Chat models flagged for audio input** (`api: "chat"`): models of a custom endpoint that speaks Chat Completions, such as Gemini's OpenAI-compatible endpoint `https://generativelanguage.googleapis.com/v1beta/openai`, saved in **Settings → Providers → Chat**. In **Settings → Models → Audio input** the owner ticks the models that take audio, or presses **Check audio**: the gateway sends that model a one-second generated WAV as an `input_audio` part and turns the flag on if the model replies. It is a smoke check: a model that ignores audio still replies. Only Chat Completions endpoints can carry the flag; the Responses API and the ChatGPT sign-in take no audio input. These stay ordinary chat models in Rei.
+- **Chat models flagged for audio input** (`api: "chat"`): models of a [Gemini provider](installation.md#connect-gemini), or of a custom endpoint that speaks Chat Completions, saved in **Settings → Providers → Chat**. A caller calls a Gemini provider's models like any other, at `/v1/chat/completions` with `x-rei-provider-id`; the gateway sends them to Google's OpenAI-compatible path with the provider's key. In **Settings → Models → Audio input** the owner ticks the models that take audio, or presses **Check audio**: the gateway sends that model a one-second generated WAV as an `input_audio` part and turns the flag on if the model replies. It is a smoke check: a model that ignores audio still replies. Only Chat Completions endpoints can carry the flag; the Responses API and the ChatGPT sign-in take no audio input. These stay ordinary chat models in Rei.
 
 A caller keeps only `provider/model` ids and learns the rest from the gateway. `GET /transcription/models` (scope `models`) lists every model of every connected transcription provider and every flagged chat model:
 
@@ -246,4 +247,5 @@ The first creates a throwaway caller, calls the shared listener from a container
 - Qdrant for callers. Qdrant is on `rei-storage` for Rei only; callers get Garage only. A caller that needs vectors comes with its own access design (per-caller tokens, exact collection names).
 - Storage quotas per caller, per-bucket restore, and emptying a caller's bucket for it.
 - Priority between callers, or keeping part of a subscription for Rei. Give a caller a low cap instead.
+- Images for callers. `POST /images` and `GET /image/models` are on the Rei-only listener ([Images](images.md)).
 - A page for managing callers (tokens, scopes and budgets) in the web app. Outside callers' usage and combined gateway totals are shown under **Settings → Usage**.

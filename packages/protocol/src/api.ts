@@ -215,6 +215,31 @@ export interface AgentInstructionsResponse {
   history: { at: number; author: "user" | "agent"; text: string }[];
 }
 
+/** The image options the `image_generate` tool uses when the agent leaves them out. Absent: the provider's default. */
+export interface ImageDefaults {
+  aspectRatio?: import("./gateway.ts").ImageAspectRatio;
+  resolution?: import("./gateway.ts").ImageResolution;
+  format?: import("./gateway.ts").ImageFormat;
+  background?: import("./gateway.ts").ImageBackground;
+}
+/**
+ * GET /api/settings/images (Settings → Providers → Images). `imageModel` null: Codex while it is signed in. `editModel`
+ * null: the image model, when it can edit. `models` is what the gateway offers now; a saved model missing from it is not
+ * set up, and the tool says so.
+ */
+export interface ImageSettings {
+  imageModel: string | null;
+  editModel: string | null;
+  defaults: ImageDefaults;
+  models: import("./gateway.ts").ImageModel[];
+}
+/** PUT /api/settings/images: any field; `defaults` replaces the saved defaults. Answers the new ImageSettings. */
+export interface UpdateImageSettingsRequest {
+  imageModel?: string | null;
+  editModel?: string | null;
+  defaults?: ImageDefaults;
+}
+
 /**
  * GET/PUT /api/settings/time-zone: the user's IANA time zone (Settings > General). The browser saves its own zone the first
  * time the app opens; `null` means no zone has been saved yet.

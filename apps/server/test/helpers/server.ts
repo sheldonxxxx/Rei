@@ -25,7 +25,7 @@ export class TestClock implements Clock {
 }
 
 export interface TestServerOptions {
-  codexImageGateway?: string;
+  imageGateway?: string;
   dir?: string;
   config?: Partial<ControlPlaneConfig>;
   gatewayUrl?: string;
@@ -104,7 +104,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     qdrant: undefined,
     backup: { repositoryDir: undefined, stagingDir: undefined, version: "test" },
     control,
-    ...(options.codexImageGateway ? { codexImageGateway: options.codexImageGateway } : {}),
+    ...(options.imageGateway ? { imageGateway: options.imageGateway } : {}),
   };
   const logs: string[] = [];
   const announced: string[] = [];

@@ -4,6 +4,8 @@ import type {
   BehaviorSettingsResponse,
   BrowserStateResponse,
   ContextSettings,
+  ImageModel,
+  ImageSettings,
   SkillSummary,
   UpdateModelSettingsRequest,
 } from "@rei/protocol";
@@ -31,6 +33,7 @@ import {
   cancelRoute,
   checkAudioInputRoute,
   checkEmbeddingSetupRoute,
+  checkImageModelRoute,
   codexImagesCancelRoute,
   codexImagesSignInRoute,
   codexImagesSignOutRoute,
@@ -76,6 +79,7 @@ import {
   grantsRoute,
   healthRoute,
   historySearchRoute,
+  imageSettingsRoute,
   importFileRoute,
   importLookupRoute,
   importSessionRoute,
@@ -187,6 +191,7 @@ import {
   updateContextSettingsRoute,
   updateDeviceNotificationsRoute,
   updateFirstTimeSetupRoute,
+  updateImageSettingsRoute,
   updateMemoryExtractionRoute,
   updateMemoryLineRoute,
   updateModelSettingsRoute,
@@ -232,6 +237,8 @@ const INSTRUCTIONS_MAX = 8_000;
 import type { BackupService } from "../backup/service.ts";
 import { EVENT_LIMITS, type EventReceiver, readLimited } from "../events/receive.ts";
 import type { EventSources } from "../events/sources.ts";
+import { isImageModelId, readImageSettings, writeImageSettings } from "../images/settings.ts";
+import type { ImageWorker } from "../images/worker.ts";
 import { type BehaviorDefaults, behaviorResponse, updateBehavior } from "../pi/behavior-settings.ts";
 import type { ModelCatalog } from "../pi/catalog.ts";
 import { savedTimeZone, saveTimeZone } from "../pi/clock-context.ts";
@@ -289,6 +296,8 @@ export interface AppDeps {
   browser?: { service: BrowserService; takeovers: TakeoverService };
   /** The models an agent can be set to (GET /api/models). */
   modelCatalog?: ModelCatalog;
+  /** Image models for Settings → Providers → Images (the gateway's GET /image/models). */
+  images?: Pick<ImageWorker, "models">;
   /** How chats get their titles (GET and PUT /api/settings/titles). */
   titles?: TitleService;
   /** Whether finished chats are reviewed in the background for memory (GET and PUT /api/settings/memory-extraction). */
@@ -1043,9 +1052,9 @@ export function createApp(deps: AppDeps): Hono {
     if (!deps.providers) throw new HttpError(503, "gateway_unavailable", "Provider settings need the gateway.");
     const id = param(c, "id");
     const connection = (await deps.providers.list()).connections.find((row) => row.id === id);
-    if (connection?.kind !== "openai-compatible" || !connection.baseUrl)
-      throw badRequest("bad_request", "Only a custom endpoint reports model limits.");
-    const scanned = await deps.providers.scanModels({ id, baseUrl: connection.baseUrl });
+    if ((connection?.kind !== "openai-compatible" && connection?.kind !== "gemini") || !connection.baseUrl)
+      throw badRequest("bad_request", "Only a custom endpoint or a Gemini provider reports model limits.");
+    const scanned = await deps.providers.scanModels({ id, baseUrl: connection.baseUrl, kind: connection.kind });
     const saved = await deps.providers.save({
       id,
       name: connection.name,
@@ -1064,6 +1073,33 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, checkAudioInputRoute, contract, (c, { body }) =>
     providers().checkAudioInput(param(c, "id"), body.model),
   );
+  mountRoute(app, checkImageModelRoute, contract, (c, { body }) =>
+    providers().checkImageModel(param(c, "id"), body.model),
+  );
+  const imageSettings = async (): Promise<ImageSettings> => {
+    let models: ImageModel[] = [];
+    try {
+      models = (await deps.images?.models()) ?? [];
+    } catch {
+      // the gateway is down: the saved choices still show, marked missing
+    }
+    return { ...readImageSettings(store), models };
+  };
+  mountRoute(app, imageSettingsRoute, contract, imageSettings);
+  mountRoute(app, updateImageSettingsRoute, contract, async (_c, { body }) => {
+    for (const id of [body.imageModel, body.editModel])
+      if (typeof id === "string" && !isImageModelId(id))
+        throw badRequest("bad_request", "Name the image model as <provider>/<model>.");
+    store.tx(() =>
+      writeImageSettings(store, {
+        ...(body.imageModel !== undefined ? { imageModel: body.imageModel } : {}),
+        ...(body.editModel !== undefined ? { editModel: body.editModel } : {}),
+        ...(body.defaults !== undefined ? { defaults: body.defaults } : {}),
+      }),
+    );
+    log.info("images.settings_changed", { fields: Object.keys(body).join(",") });
+    return imageSettings();
+  });
   mountRoute(app, saveProviderRoute, contract, (_c, { body }) =>
     providers().save({
       ...body,

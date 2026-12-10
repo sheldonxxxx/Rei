@@ -918,18 +918,56 @@ CREATE TABLE IF NOT EXISTS search_usage_attempts (
         PRIMARY KEY (day, provider, outcome, reason, fallback)
       ) WITHOUT ROWID;
 `;
-// Image generation counters, like search usage: counts and time only, never prompts or images. Additive and idempotent.
+// Image generation counters, like search usage: counts, time and tokens per model, never prompts or images. Additive
+// and idempotent; ensureImageUsageModels upgrades the earlier table, which had no model or tokens.
 const IMAGE_USAGE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS image_usage (
         day TEXT NOT NULL,
+        model TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('generate', 'edit')),
         outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed')),
         reason TEXT NOT NULL DEFAULT '',
         calls INTEGER NOT NULL DEFAULT 0,
         total_ms INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (day, kind, outcome, reason)
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, model, kind, outcome, reason)
       ) WITHOUT ROWID;
 `;
+
+/** Counters from before image models had names were all Codex Images (`codex/gpt-image-2`), with no tokens reported. */
+function ensureImageUsageModels(db: Db): void {
+  const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(image_usage)").map((c) => c.name));
+  if (columns.size === 0 || columns.has("model")) return;
+  db.exec(`ALTER TABLE image_usage RENAME TO image_usage_before_models;
+${IMAGE_USAGE_SCHEMA}
+INSERT INTO image_usage (day, model, kind, outcome, reason, calls, total_ms)
+  SELECT day, 'codex/gpt-image-2', kind, outcome, reason, calls, total_ms FROM image_usage_before_models;
+DROP TABLE image_usage_before_models;`);
+}
+
+/**
+ * The image tool's connector was `codex-images` until it served more than one provider; it is `images` now
+ * (docs/adr/0030). Rewrites every stored reference: approvals, grants, agents' connector lists, trigger allow entries
+ * and per-connector settings. Idempotent.
+ */
+function renameImagesConnector(db: Db): void {
+  const OLD = "codex-images";
+  db.run("UPDATE approvals SET connector = 'images' WHERE connector = ?", OLD);
+  db.run("UPDATE grants SET connector = 'images' WHERE connector = ?", OLD);
+  db.run(
+    `UPDATE agents SET allowed_connector_ids = REPLACE(allowed_connector_ids, '"codex-images"', '"images"')
+     WHERE allowed_connector_ids LIKE '%"codex-images"%'`,
+  );
+  db.run(
+    `UPDATE triggers SET allow_json = REPLACE(allow_json, '"codex-images"', '"images"')
+     WHERE allow_json LIKE '%"codex-images"%'`,
+  );
+  for (const table of ["connector_settings", "tool_overrides"]) {
+    db.run(`UPDATE OR IGNORE ${table} SET connector_id = 'images' WHERE connector_id = ?`, OLD);
+    db.run(`DELETE FROM ${table} WHERE connector_id = ?`, OLD);
+  }
+}
 // Outside events (ADR 0019). Additive and idempotent, like PASSKEY_SCHEMA: an existing database gains them on its next start.
 // A source's secrets are kept encrypted (events/sources.ts); an event is only a type and a reference.
 const EVENTS_SCHEMA = `
@@ -1413,7 +1451,9 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       }
       db.exec(PASSKEY_SCHEMA);
       db.exec(SEARCH_USAGE_SCHEMA);
+      ensureImageUsageModels(db);
       db.exec(IMAGE_USAGE_SCHEMA);
+      renameImagesConnector(db);
       db.exec(WEB_READING_SCHEMA);
       ensureWebDocumentColumns(db);
       ensureStepPrefixColumns(db);

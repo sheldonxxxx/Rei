@@ -32,7 +32,7 @@ import { conciseArgumentError, type ToolFields, toolFields } from "./tool-argume
 export interface ToolPolicy {
   actionClass: ActionClass;
   /** Require one-time approval independently of standing grants and trigger allowances. YOLO always runs automatically. */
-  approvalOnce?: { reason: string; allowStandard?: boolean };
+  approvalOnce?: { reason: string | ((args: unknown, facts?: unknown) => string); allowStandard?: boolean };
   /** Plugin configuration uses its own approval preview and permissions. */
   pluginConfiguration?: boolean;
   /** Trigger configuration is automatic in Standard and YOLO. */
@@ -310,7 +310,14 @@ export function evaluateTool(
       decision:
         profile === "yolo" || (profile === "standard" && tool.approvalOnce.allowStandard)
           ? { kind: "allow", via: "profile" }
-          : { kind: "ask", lengths: ["once"], reason: tool.approvalOnce.reason },
+          : {
+              kind: "ask",
+              lengths: ["once"],
+              reason:
+                typeof tool.approvalOnce.reason === "function"
+                  ? tool.approvalOnce.reason(args, facts)
+                  : tool.approvalOnce.reason,
+            },
     };
   }
   if (tool.pluginConfiguration) {

@@ -732,6 +732,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   });
   const app = createApp({
     backup,
+    ...(deps.images ? { images: deps.images } : {}),
     ...(eventReceiver ? { events: eventReceiver } : {}),
     ...(eventSources ? { eventSources } : {}),
     plugins,

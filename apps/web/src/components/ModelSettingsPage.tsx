@@ -71,7 +71,11 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
         markSaved({ fast: next.fast, standard: next.standard, drafts: {} });
         setCatalog(models);
         setCustomConnections(
-          new Set(providers.connections.filter((row) => row.kind === "openai-compatible").map((row) => row.id)),
+          new Set(
+            providers.connections
+              .filter((row) => row.kind === "openai-compatible" || row.kind === "gemini")
+              .map((row) => row.id),
+          ),
         );
       })
       .catch((reason) => {

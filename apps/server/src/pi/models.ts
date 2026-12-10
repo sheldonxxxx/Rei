@@ -14,6 +14,7 @@ import type { CapabilitySource, ModelLimits, ProviderConnection, ThinkingLevel }
 import { isChatProviderKind, THINKING_LEVELS } from "@rei/protocol";
 import { redact } from "../util/log.ts";
 import { armFaux, createFaux, fauxFactory } from "./faux.ts";
+import { GATEWAY_DERIVED } from "./gateway-fetch.ts";
 import { KNOWN_MODELS, type ModelOverride } from "./model-config.ts";
 
 /** Where the stand-in token lives; the host reads the file (Node) and hands the text in. */
@@ -174,7 +175,10 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     connections = connections.filter((connection) => connection.connected && isChatProviderKind(connection.kind));
     const next = new Set(
       connections
-        .filter((connection) => connection.kind === "openai-compatible" && connection.baseUrl)
+        .filter(
+          (connection) =>
+            (connection.kind === "openai-compatible" || connection.kind === "gemini") && connection.baseUrl,
+        )
         .map((connection) => connection.id),
     );
     for (const id of configured) {
@@ -187,16 +191,19 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     custom.clear();
     detected.clear();
     for (const connection of connections) {
-      if (connection.kind !== "openai-compatible") continue;
+      if (connection.kind !== "openai-compatible" && connection.kind !== "gemini") continue;
       if (!connection.baseUrl) continue;
       const modelIds = connection.models.length ? connection.models : [];
       for (const id of modelIds) custom.add(choiceOf(connection.id, id));
-      // Custom endpoints speak Chat Completions unless the connection says Responses.
-      const wire = connection.api === "responses" ? "openai-responses" : "openai-completions";
+      // Custom endpoints speak Chat Completions unless the connection says Responses. Gemini's chat is Google's
+      // OpenAI-compatible Chat Completions under `${base}/openai`; the gateway derives that upstream itself.
+      const gemini = connection.kind === "gemini";
+      const wire = !gemini && connection.api === "responses" ? "openai-responses" : "openai-completions";
+      const baseUrl = gemini ? `${connection.baseUrl.replace(/\/+$/, "")}/openai` : connection.baseUrl;
       const endpoint: Provider<Api> = createProvider<Api>({
         id: connection.id,
         name: connection.name,
-        baseUrl: connection.baseUrl,
+        baseUrl,
         // The key is always the stored credential set below; there is no ambient (environment) source for a custom endpoint.
         auth: {
           apiKey: {
@@ -213,9 +220,10 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
             name: id,
             provider: connection.id,
             api: wire,
-            baseUrl: connection.baseUrl,
+            baseUrl,
             reasoning: true,
             thinkingLevelMap: ALL_EFFORTS_MAP,
+            ...(gemini ? { [GATEWAY_DERIVED]: true } : {}),
           } as unknown as Model<Api>;
         }),
         api: wire === "openai-responses" ? openAIResponsesApi() : openAICompletionsApi(),

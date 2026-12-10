@@ -84,6 +84,8 @@ export interface ProviderConnection {
    */
   audioInput?: string[];
   models: string[];
+  /** A Gemini connection's image models, called through the gateway's POST /images (never a chat model). */
+  imageModels?: string[];
   /** Limits the provider reported per model id (detected by the last scan). */
   modelInfo?: Record<string, ModelLimits>;
   /** Set on a save response: model IDs that were dropped while in use, and the ID that now stands in for each. */
@@ -91,20 +93,34 @@ export interface ProviderConnection {
 }
 
 /**
- * What a connection is for. `openai` and `openai-compatible` are chat providers: only they appear in Rei's model
- * pickers. `decision` answers POST /v1/systemone. `transcription` is a speech-to-text endpoint that outside callers use
- * through the gateway (docs/adr/0028); Rei never runs it as a chat model.
+ * What a connection is for. `openai`, `openai-compatible` and `gemini` are chat providers: only they appear in Rei's
+ * model pickers. `gemini` is one Google AI Studio key for chat (Google's OpenAI-compatible Chat Completions), audio
+ * input and images (Google's Interactions API, docs/adr/0030). `decision` answers POST /v1/systemone. `transcription`
+ * is a speech-to-text endpoint that outside callers use through the gateway (docs/adr/0028); Rei never runs it as a
+ * chat model.
  */
-export type ProviderKind = "openai" | "openai-compatible" | "decision" | "transcription";
+export type ProviderKind = "openai" | "openai-compatible" | "gemini" | "decision" | "transcription";
 
-/** True for a connection whose models may be flagged for audio input: a custom endpoint that speaks Chat Completions. */
+/** Google AI Studio's API base. A Gemini connection's chat goes to `${base}/openai`, its images to `${base}/interactions`. */
+export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
+/** The upstream paths a Gemini connection may be proxied on, after `/v1`. Anything else is `wrong_provider_type`. */
+export const GEMINI_CHAT_PATHS = [
+  { method: "POST", path: "/v1/chat/completions" },
+  { method: "GET", path: "/v1/models" },
+] as const;
+
+/**
+ * True for a connection whose models may be flagged for audio input: a custom endpoint that speaks Chat Completions,
+ * or a Gemini connection (whose chat is Chat Completions).
+ */
 export function takesAudioInput(connection: Pick<ProviderConnection, "kind" | "api">): boolean {
-  return connection.kind === "openai-compatible" && connection.api !== "responses";
+  return (connection.kind === "openai-compatible" && connection.api !== "responses") || connection.kind === "gemini";
 }
 
 /** True for the kinds Rei itself can run as chat models. */
-export function isChatProviderKind(kind: ProviderKind): kind is "openai" | "openai-compatible" {
-  return kind === "openai" || kind === "openai-compatible";
+export function isChatProviderKind(kind: ProviderKind): kind is "openai" | "openai-compatible" | "gemini" {
+  return kind === "openai" || kind === "openai-compatible" || kind === "gemini";
 }
 
 /** The OpenAI-compatible API a custom endpoint is called with. */
@@ -195,9 +211,16 @@ export interface ScanProviderModelsRequest {
   id?: string;
   baseUrl: string;
   apiKey?: string;
+  /** `gemini` scans Google's native model list; anything else (or omitted) an OpenAI-compatible `/models`. */
+  kind?: ProviderKind;
 }
 export interface ScanProviderModelsResponse {
+  /** The models to save as chat models. For Gemini, only the likely chat models (preselected). */
   models: string[];
+  /** Gemini only: the likely image models (IDs containing `image` or `banana`), preselected. */
+  imageModels?: string[];
+  /** Gemini only: models the scan found but did not preselect (speech, music, robotics, computer use). */
+  otherModels?: string[];
   /** Limits the endpoint reported, keyed by model id. Only models that reported a limit appear. */
   modelInfo?: Record<string, ModelLimits>;
 }
@@ -215,8 +238,81 @@ export interface SaveProviderConnectionRequest {
   /** Omitted: the stored flags are kept for models that are still listed. Refused unless the endpoint speaks Chat Completions. */
   audioInput?: string[];
   models?: string[];
+  /** Gemini connections only: the image models. Omitted: the stored list is kept. */
+  imageModels?: string[];
   /** The limits from the last scan. Omitted: the stored limits are kept for models that are still listed. */
   modelInfo?: Record<string, ModelLimits>;
+}
+
+// ---- images (docs/images.md, docs/adr/0030) -------------------------------------------------------------------------
+
+export const IMAGE_ASPECT_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"] as const;
+export type ImageAspectRatio = (typeof IMAGE_ASPECT_RATIOS)[number];
+export const IMAGE_RESOLUTIONS = ["1K", "2K", "4K"] as const;
+export type ImageResolution = (typeof IMAGE_RESOLUTIONS)[number];
+export const IMAGE_FORMATS = ["png", "jpeg", "webp"] as const;
+export type ImageFormat = (typeof IMAGE_FORMATS)[number];
+export const IMAGE_BACKGROUNDS = ["auto", "opaque", "transparent"] as const;
+export type ImageBackground = (typeof IMAGE_BACKGROUNDS)[number];
+export const IMAGE_QUALITIES = ["auto", "low", "medium", "high"] as const;
+export type ImageQuality = (typeof IMAGE_QUALITIES)[number];
+
+/** Provider-neutral image options. An option left out is the provider's own default. */
+export interface ImageOptions {
+  aspectRatio?: ImageAspectRatio;
+  resolution?: ImageResolution;
+  format?: ImageFormat;
+  background?: ImageBackground;
+  quality?: ImageQuality;
+}
+/** An option the provider could not apply, and why; the agent reports it instead of claiming the option was used. */
+export interface ImageOptionNotApplied {
+  option: keyof ImageOptions;
+  reason: string;
+}
+
+/** The Codex Images model: the separate OpenAI sign-in. Its provider id is `codex`. */
+export const CODEX_IMAGE_PROVIDER = "codex";
+export const CODEX_IMAGE_MODEL = "codex/gpt-image-2";
+
+/** POST /images (Rei-only listener): one image per call. `model` is `<provider id>/<model id>`. */
+export interface ImageRequest {
+  model: string;
+  prompt: string;
+  /** Up to five PNG, JPEG, WebP or GIF images, at most 20 MiB in all; any reference makes the call an edit. */
+  references?: { type: string; base64: string }[];
+  options?: ImageOptions;
+}
+export interface ImageResponse {
+  image: string;
+  mimeType: string;
+  /** The options as the provider used them. */
+  applied: ImageOptions;
+  notApplied: ImageOptionNotApplied[];
+  usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number } | null;
+}
+/** One image model. `id` is what Settings stores; `edits` says whether it takes reference images. */
+export interface ImageModel {
+  id: string;
+  provider: string;
+  providerName: string;
+  model: string;
+  edits: boolean;
+}
+/** GET /image/models (Rei-only listener): Codex while its credential is saved, and every Gemini connection's image models. */
+export interface ImageModelsResponse {
+  models: ImageModel[];
+}
+/** Makes one real 1K generation with a Gemini image model (billed). */
+export interface CheckImageModelRequest {
+  model: string;
+}
+/** `ok`: an image came back (`image`, base64, with `mimeType`). Otherwise `message` says why, redacted. */
+export interface CheckImageModelResponse {
+  ok: boolean;
+  message: string;
+  image?: string;
+  mimeType?: string;
 }
 
 /**

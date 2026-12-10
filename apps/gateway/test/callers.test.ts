@@ -1,4 +1,5 @@
 // Callers, scopes, budgets and the two apps (docs/adr/0018). The apps are driven in process with a scripted upstream.
+
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBudgets } from "../src/core/budget.ts";
 import type { Caller } from "../src/core/callers.ts";
 import { DEFAULT_OUTSIDE_BUDGET, parseBudget, scopeFor, UNCAPPED_BUDGET } from "../src/core/callers.ts";
+import type { ImageRender } from "../src/core/images.ts";
 import { createGatewayApps } from "../src/core/proxy.ts";
 import { createRedactor } from "../src/core/redact.ts";
 import type { SecretStore } from "../src/core/secrets.ts";
@@ -891,29 +893,37 @@ describe("the callers command", () => {
   });
 });
 
-it("only mounts Codex Images for Rei on the internal listener when enabled", async () => {
-  const body = { prompt: "draw", references: [{ type: "image/png", base64: "AQID" }] };
-  const render = async (prompt: string, images: string[]) => {
+it("serves POST /images only to Rei on the internal listener", async () => {
+  const body = { model: "codex/gpt-image-2", prompt: "draw", references: [{ type: "image/png", base64: "AQID" }] };
+  const render: ImageRender = async ({ prompt, references }) => {
     expect(prompt).toBe("draw");
-    expect(images).toEqual(["data:image/png;base64,AQID"]);
-    return new Uint8Array([4, 5, 6]);
+    expect(references).toEqual([{ type: "image/png", base64: "AQID" }]);
+    return { bytes: new Uint8Array([4, 5, 6]), mimeType: "image/png", applied: {}, notApplied: [], usage: null };
   };
   const enabled = world({ codexImages: render });
   const other = await enabled.create("reporter");
-  expect((await enabled.send("shared", "/codex-images", { body })).status).toBe(404);
-  expect((await enabled.send("internal", "/codex-images", { token: other.token, body })).status).toBe(403);
-  expect((await enabled.send("internal", "/codex-images", { token: null, body })).status).toBe(401);
-  expect((await world().send("internal", "/codex-images", { body })).status).toBe(404);
-  const result = await enabled.send("internal", "/codex-images", { body });
+  expect((await enabled.send("shared", "/images", { body })).status).toBe(404);
+  expect((await enabled.send("internal", "/images", { token: other.token, body })).status).toBe(403);
+  expect((await enabled.send("internal", "/images", { token: null, body })).status).toBe(401);
+  const missing = await world().send("internal", "/images", { body });
+  expect([missing.status, await enabled.code(missing)]).toEqual([400, "unknown_image_model"]);
+  const result = await enabled.send("internal", "/images", { body });
   expect(result.status).toBe(200);
-  expect([...new Uint8Array(await result.arrayBuffer())]).toEqual([4, 5, 6]);
+  expect(await result.json()).toEqual({
+    image: "BAUG",
+    mimeType: "image/png",
+    applied: {},
+    notApplied: [],
+    usage: null,
+  });
   expect(
     (
-      await enabled.send("internal", "/codex-images", {
-        body: { prompt: "draw", references: [{ type: "image/svg+xml", base64: "AQID" }] },
+      await enabled.send("internal", "/images", {
+        body: { ...body, references: [{ type: "image/svg+xml", base64: "AQID" }] },
       })
     ).status,
   ).toBe(400);
+  expect((await enabled.send("shared", "/image/models", {})).status).toBe(404);
 });
 
 describe("gateway daily usage endpoint", () => {

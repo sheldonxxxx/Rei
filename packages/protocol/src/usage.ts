@@ -66,7 +66,18 @@ export interface UsageResponse {
 }
 
 /** Why an image request failed, as the server records it. */
-export type ImageFailureReason = "rate_limited" | "busy" | "sign_in_required" | "error";
+export type ImageFailureReason = "rate_limited" | "busy" | "sign_in_required" | "blocked" | "error";
+/** One image model's counters. Tokens are what the provider reported (Codex reports none). */
+export interface ImageModelUsage {
+  /** `<provider>/<model>`, for example `codex/gpt-image-2`. */
+  model: string;
+  requests: number;
+  succeeded: number;
+  failed: number;
+  averageMs: number | null;
+  inputTokens: number;
+  outputTokens: number;
+}
 export interface ImageUsageResponse {
   requests: number;
   succeeded: number;
@@ -77,6 +88,8 @@ export interface ImageUsageResponse {
   /** Mean time of successful requests; null if none. */
   averageMs: number | null;
   failures: { reason: ImageFailureReason; calls: number }[];
+  /** The same requests per model, most used first. */
+  byModel: ImageModelUsage[];
 }
 
 /** How one provider attempt ended; mirrors the gateway's attempt status. */

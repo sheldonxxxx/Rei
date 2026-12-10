@@ -92,7 +92,12 @@ export interface GatewayDeps {
     read(): Promise<import("@rei/protocol").SearchSetupSettings>;
     save(input: import("@rei/protocol").SaveSearchSetupSettings): Promise<import("@rei/protocol").SearchSetupSettings>;
   };
-  codexImages?: import("./codex-images.ts").RenderCodexImage;
+  /** The Codex Images renderer (the separate OpenAI sign-in); `codex/gpt-image-2` on POST /images. */
+  codexImages?: import("./images.ts").ImageRender;
+  /** Test seam: how the Gemini image adapter waits between retries of a 503. */
+  imageSleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** The ceiling of one image call. Default 300 s. */
+  imageTimeoutMs?: number;
   codexImagesSetup?: CodexImagesSetup;
   embedding?: import("./embedding.ts").EmbeddingRoute;
   tokens: TokenSource;

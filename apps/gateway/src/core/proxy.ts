@@ -8,16 +8,22 @@
 import { classifyError } from "@rei/logging";
 import type {
   CheckAudioInputResponse,
+  CheckImageModelResponse,
   DecisionRequest,
   ErrorInfo,
   GatewayCallRecord,
   GatewayCallsSummary,
   GatewayStatus,
+  ImageModel,
+  ImageModelsResponse,
+  ImageResponse,
   ProviderConnection,
   TranscriptionModel,
   TranscriptionModelsResponse,
 } from "@rei/protocol";
 import {
+  CODEX_IMAGE_PROVIDER,
+  GEMINI_CHAT_PATHS,
   PROVIDER_HEADER,
   READ_CALLER_HEADER,
   READ_ID_HEADER,
@@ -33,7 +39,6 @@ import { bodyLimit } from "hono/body-limit";
 import { capFor, createBudgets, refusalResponse } from "./budget.ts";
 import type { Caller } from "./callers.ts";
 import { CallerRegistry, REI_CALLER_ID, scopeFor } from "./callers.ts";
-import { MAX_IMAGE_REQUEST_BYTES, renderCodexImage } from "./codex-images.ts";
 import {
   decisionUpstream,
   isWorkersAiRun,
@@ -42,7 +47,16 @@ import {
   readDecisionResponse,
 } from "./decisions.ts";
 import { embeddingHandler, embeddingTarget } from "./embedding.ts";
+import { geminiImages } from "./gemini-images.ts";
 import { errorResponse, HttpError, jsonResponse, readJsonObject } from "./http.ts";
+import {
+  encodeBase64,
+  type ImageRender,
+  type ImageRenderResult,
+  MAX_IMAGE_REQUEST_BYTES,
+  type ParsedImageRequest,
+  parseImageRequest,
+} from "./images.ts";
 import { createConnectorService } from "./mcp/connectors.ts";
 import { registerMcpRoutes } from "./mcp/routes.ts";
 import { classifyUpstreamError, parseUsage, SseMeter, usageFromJson } from "./meter.ts";
@@ -161,6 +175,12 @@ function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
   return false;
 }
 
+/** Where a connection's Chat Completions live: Gemini's OpenAI-compatible API is under `${base}/openai`. */
+function chatBase(connection: ProviderConnection): string {
+  const base = (connection.baseUrl ?? "").replace(/\/+$/, "");
+  return connection.kind === "gemini" ? `${base}/openai` : base;
+}
+
 /** Printable ASCII only and bounded: values from headers and request bodies end up in log lines. */
 const clean = (value: unknown, max = 128): string | null => {
   if (typeof value !== "string") return null;
@@ -252,7 +272,7 @@ export function createGatewayApps(deps: GatewayDeps): {
   function deriveUpstream(providerId: string, connection: ProviderConnection | undefined, url: URL): string | null {
     const rest = url.pathname.slice("/v1/".length) + url.search;
     if (providerId === "openai") return OPENAI_V1 + rest;
-    return connection?.baseUrl ? `${connection.baseUrl.replace(/\/+$/, "")}/${rest}` : null;
+    return connection?.baseUrl ? `${chatBase(connection)}/${rest}` : null;
   }
 
   /**
@@ -327,6 +347,17 @@ export function createGatewayApps(deps: GatewayDeps): {
     } else {
       if (connection?.kind === "decision")
         return fail(400, "wrong_provider_type", "Use the decision endpoint with this provider.");
+      if (connection?.kind === "gemini") {
+        // Only chat and the model list; images go through POST /images, and the key never reaches another path.
+        if (!GEMINI_CHAT_PATHS.some((allowed) => allowed.method === method && allowed.path === url.pathname))
+          return fail(
+            400,
+            "wrong_provider_type",
+            "A Gemini provider answers only POST /v1/chat/completions and GET /v1/models; images use POST /images.",
+          );
+        if (named)
+          return fail(400, "bad_gemini_request", "Gemini calls use the saved provider without an upstream override.");
+      }
       if (connection?.kind === "transcription") {
         if (!TRANSCRIPTION_PATHS.some((allowed) => allowed.method === method && allowed.path === url.pathname))
           return fail(
@@ -1068,7 +1099,7 @@ export function createGatewayApps(deps: GatewayDeps): {
     const failed = (message: string): CheckAudioInputResponse => ({ ok: false, message, connection });
     let response: Response;
     try {
-      response = await fetchFn(`${connection.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+      response = await fetchFn(`${chatBase(connection)}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
         body: JSON.stringify(audioCheckRequest(model)),
@@ -1106,6 +1137,168 @@ export function createGatewayApps(deps: GatewayDeps): {
       ok: true,
       message: shown || "The model answered with an empty reply.",
       connection: { ...updated, connected: connection.connected },
+    };
+  }
+
+  /** The image models Rei may use: Codex while its credential is saved, and each Gemini connection's image models. */
+  async function imageModels(): Promise<ImageModelsResponse> {
+    const models: ImageModel[] = [];
+    const codex = deps.codexImages && (await deps.codexImagesSetup?.status().catch(() => undefined));
+    if (codex?.signedIn)
+      models.push({
+        id: `${CODEX_IMAGE_PROVIDER}/gpt-image-2`,
+        provider: CODEX_IMAGE_PROVIDER,
+        providerName: "OpenAI",
+        model: "gpt-image-2",
+        edits: true,
+      });
+    for (const row of (await deps.providers?.list().catch(() => [])) ?? []) {
+      if (row.kind !== "gemini" || !row.connected) continue;
+      for (const model of row.imageModels ?? [])
+        models.push({ id: `${row.id}/${model}`, provider: row.id, providerName: row.name, model, edits: true });
+    }
+    return { models };
+  }
+
+  /** The renderer for a request's model, or `unknown_image_model`. */
+  async function imageRenderer(request: Pick<ParsedImageRequest, "provider" | "model">): Promise<ImageRender> {
+    const unknown = () =>
+      new HttpError(
+        400,
+        "unknown_image_model",
+        "That image model is not set up. Choose one in Settings → Providers → Images.",
+      );
+    if (request.provider === CODEX_IMAGE_PROVIDER) {
+      if (!deps.codexImages || request.model !== "gpt-image-2") throw unknown();
+      return deps.codexImages;
+    }
+    const connection = (await deps.providers?.list().catch(() => []))?.find((row) => row.id === request.provider);
+    if (connection?.kind !== "gemini" || !connection.baseUrl || !connection.imageModels?.includes(request.model))
+      throw unknown();
+    let key = "";
+    try {
+      key = await deps.providers!.token(connection.id);
+    } catch {
+      // no key saved
+    }
+    if (!key) throw new HttpError(401, "image_sign_in_required", "Enter the Gemini API key in Settings → Providers.");
+    redactor.add(key);
+    return geminiImages({
+      baseUrl: connection.baseUrl,
+      key,
+      fetch: fetchFn,
+      redact: redactor.redact,
+      ...(deps.imageSleep ? { sleep: deps.imageSleep } : {}),
+      ...(deps.imageTimeoutMs ? { timeoutMs: deps.imageTimeoutMs } : {}),
+    });
+  }
+
+  /**
+   * One image for one request, budgeted against the caller's cap for the provider and written to the call log with the
+   * model and its usage (codes only, never the prompt or the image).
+   */
+  async function renderImage(
+    caller: Caller,
+    request: ParsedImageRequest,
+    signal: AbortSignal,
+  ): Promise<{ ok: true; result: ImageRenderResult } | { ok: false; response: Response; error: HttpError }> {
+    const startedAt = now();
+    const t0 = performance.now();
+    const record = (status: number, usage: GatewayCallRecord["usage"], code: string | null) =>
+      finish(
+        {
+          caller: caller.id,
+          provider: request.provider,
+          stepId: null,
+          model: clean(request.model),
+          startedAt,
+          firstByteMs: null,
+          totalMs: Math.round(performance.now() - t0),
+          status,
+          usage,
+          limit: null,
+          error: code ? { code } : null,
+        },
+        "POST",
+      );
+    let render: ImageRender;
+    try {
+      render = await imageRenderer(request);
+    } catch (cause) {
+      const error = cause instanceof HttpError ? cause : new HttpError(502, "image_failed", "The image call failed.");
+      record(error.status, null, error.code);
+      return { ok: false, error, response: errorResponse(error.status, { code: error.code, message: error.message }) };
+    }
+    const admission = budgets.admit(caller, "models", request.provider);
+    if (!admission.ok) {
+      log.info("budget.refused", { caller: caller.id, provider: request.provider, code: admission.code });
+      const error = new HttpError(429, admission.code, "The caller has no free slot for this provider.");
+      return { ok: false, error, response: refusalResponse(admission) };
+    }
+    try {
+      const result = await render({
+        model: request.model,
+        prompt: request.prompt,
+        references: request.references,
+        options: request.options,
+        signal,
+      });
+      record(200, result.usage, null);
+      return { ok: true, result };
+    } catch (cause) {
+      const error =
+        cause instanceof HttpError
+          ? cause
+          : new HttpError(502, "image_failed", "The image request could not be completed.");
+      if (!(cause instanceof HttpError)) log.warn("image.failed", classifyError(cause));
+      record(error.status, null, error.code);
+      return { ok: false, error, response: errorResponse(error.status, { code: error.code, message: error.message }) };
+    } finally {
+      admission.release();
+    }
+  }
+
+  async function handleImage(req: Request, caller: Caller): Promise<Response> {
+    const request = parseImageRequest(await readJsonObject(req, MAX_IMAGE_REQUEST_BYTES));
+    const outcome = await renderImage(caller, request, req.signal);
+    if (!outcome.ok) return outcome.response;
+    const { result } = outcome;
+    const body: ImageResponse = {
+      image: encodeBase64(result.bytes),
+      mimeType: result.mimeType,
+      applied: result.applied,
+      notApplied: result.notApplied,
+      usage: result.usage,
+    };
+    return new Response(JSON.stringify(body), {
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  }
+
+  /** One real 1K generation with a Gemini image model (billed), as Rei's own call. */
+  async function checkImageModel(id: string, model: string): Promise<CheckImageModelResponse> {
+    const connection = (await deps.providers?.list())?.find((row) => row.id === id);
+    if (connection?.kind !== "gemini" || !connection.imageModels?.includes(model))
+      throw new HttpError(400, "bad_request", "Only image models of a Gemini connection can be checked.");
+    const rei = await registry.authenticate(deps.standin);
+    if (!rei) throw new HttpError(500, "internal_error", "Rei's caller is missing.");
+    const outcome = await renderImage(
+      rei,
+      {
+        provider: id,
+        model,
+        prompt: "A small red apple on a plain white table, soft daylight.",
+        references: [],
+        options: { aspectRatio: "1:1", resolution: "1K" },
+      },
+      AbortSignal.timeout(deps.imageTimeoutMs ?? 300_000),
+    );
+    if (!outcome.ok) return { ok: false, message: outcome.error.message };
+    return {
+      ok: true,
+      message: "Gemini returned an image.",
+      image: encodeBase64(outcome.result.bytes),
+      mimeType: outcome.result.mimeType,
     };
   }
 
@@ -1171,12 +1364,9 @@ export function createGatewayApps(deps: GatewayDeps): {
   const app = new Hono();
   app.get("/healthz", (c) => c.text("ok"));
   app.use("*", guard("internal"));
-  const images = deps.codexImages;
-  if (images) {
-    app.post("/codex-images", bodyLimit({ maxSize: MAX_IMAGE_REQUEST_BYTES }), (c) =>
-      renderCodexImage(c.req.raw, images),
-    );
-  }
+  // Rei-only (admin scope, internal listener): outside callers do not reach image models.
+  app.post("/images", (c) => handleImage(c.req.raw, callerOf(c.req.raw)));
+  app.get("/image/models", async (c) => c.json(await imageModels()));
   const codexSetup = deps.codexImagesSetup;
   app.get("/setup/codex-images", async (c) =>
     c.json(codexSetup ? await codexSetup.status() : { enabled: false, signedIn: false, pending: false }),
@@ -1399,6 +1589,12 @@ export function createGatewayApps(deps: GatewayDeps): {
       if (typeof body.model !== "string")
         return errorResponse(400, { code: "bad_request", message: "Send the model to check." });
       return c.json(await checkAudioInput(c.req.param("id"), body.model));
+    });
+    app.post("/providers/:id/image-check", async (c) => {
+      const body = (await readJsonObject(c.req.raw)) as { model?: unknown };
+      if (typeof body.model !== "string")
+        return errorResponse(400, { code: "bad_request", message: "Send the model to check." });
+      return c.json(await checkImageModel(c.req.param("id"), body.model));
     });
     app.delete("/providers/:id", async (c) => {
       await deps.providers!.remove(c.req.param("id"));

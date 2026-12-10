@@ -144,6 +144,20 @@ In the web app, open **Settings → Providers** and choose **Custom OpenAI-compa
 
 Custom providers default to Chat Completions; choose Responses if the endpoint serves `/responses`. Scanning requests the endpoint's `/models` list through Rei's gateway. When editing a saved connection, a blank API-key field keeps its key for scans against the same URL. Credentials are never returned to the browser. Custom endpoints accept HTTP and HTTPS URLs without embedded credentials, query parameters, or fragments.
 
+## Connect Gemini
+
+A Gemini provider uses one Google AI Studio API key for Gemini chat, audio input and images. In the web app, open **Settings → Providers → Chat**, choose **Gemini**, paste the AI Studio API key and click **Scan models**. The scan sorts the models the key reaches: chat models, image models (IDs with `image` or `banana`), and others Rei does not use (speech, music, embedding and similar), which are listed but not saved. Review both lists, add or remove IDs by hand if needed, and save. Its chat models then appear in **Settings → Models** and the agent model pickers, can be flagged in **Settings → Models → Audio input**, and its image models can be chosen in **Settings → Providers → Images** ([Images](images.md)).
+
+The gateway sends chat to Google's OpenAI-compatible path (`/v1beta/openai`) and images to the Interactions API, both on `generativelanguage.googleapis.com`. The key stays in the gateway.
+
+### Switch from a Gemini custom endpoint
+
+If Gemini already runs as a custom OpenAI-compatible endpoint, nothing moves automatically:
+
+1. Add the Gemini provider with the same AI Studio key, as above.
+2. Point every agent, the defaults in **Settings → Models** and any audio-input flags at the new provider's models. Outside callers that use the old endpoint's `provider/model` ids switch to the new ids from `GET /transcription/models`.
+3. Remove the old custom endpoint. Rei refuses while a model setting still uses it, so whatever it names is what is left to move.
+
 ## Set up Memory
 
 Memory can find past conversations by meaning. Keyword search remains available when you skip embeddings or a provider is unavailable. Rei does not bundle or download an embedding model. The provider is set in **Settings → Providers → Embeddings** in the web app, or in the Memory step of first-time setup. **Settings → Memory** manages saved facts and instructions.
@@ -154,9 +168,9 @@ Memory can find past conversations by meaning. Keyword search remains available 
 
 Choose the provider and run **Test connection** in the web app; **Save** becomes available once the test passes. See [embedding providers](embedding-providers.md) for endpoint and profile details (any http or https origin and port, with a plain-HTTP warning) and for what happens when both oMLX installation routes are present. At the key prompt, use an oMLX inference key rather than the admin key. Remote providers receive conversation text selected for indexing.
 
-## Optional Codex image tools
+## Images
 
-For a local installation, [enable the Codex Images worker](codex-images.md) to let agents generate and edit images using a separate Codex sign-in.
+Agents make and edit images with OpenAI (`gpt-image-2` through a separate Codex Images sign-in) or with a Gemini provider's image models. Set them up in **Settings → Providers → Images**; [Images](images.md) covers both providers, the options and usage.
 
 ## Verify and operate
 

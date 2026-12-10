@@ -14,7 +14,7 @@ import {
   OUTPUT_LIMIT_PREFIX,
   providerErrorText,
 } from "./errors.ts";
-import { createGatewayFetch, deadlineMessage } from "./gateway-fetch.ts";
+import { createGatewayFetch, deadlineMessage, derivedBase } from "./gateway-fetch.ts";
 import type { Deadlines } from "./model-config.ts";
 import { NATIVE_SEARCH_REPLACES, withNativeSearch } from "./native-search.ts";
 import type { StepHandle, StepRecorder } from "./steps.ts";
@@ -235,6 +235,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
           step,
           providerId: model.provider,
           ...(model.baseUrl === OPENCODE_GO_BASE_URL ? { opencodeSession: step.sessionId ?? step.id } : {}),
+          ...(derivedBase(model) ? { derivedBase: derivedBase(model)! } : {}),
           ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
         });
       }

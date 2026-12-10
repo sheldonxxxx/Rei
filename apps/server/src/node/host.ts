@@ -16,13 +16,13 @@ import { BundleWriter } from "./backup-bundle.ts";
 import { backupFolder } from "./backup-folder.ts";
 import { FolderBlobStore } from "./blob-store.ts";
 import { CdpBrowserDriver } from "./browser-cdp.ts";
-import { CodexImages } from "./codex-images.ts";
 import { checkExecConfig, embedderKeySource, type NodeConfig } from "./config.ts";
 import { EgressSocketListener } from "./egress-socket.ts";
 import { LocalExecBackend } from "./exec-local.ts";
 import { SshExecBackend } from "./exec-ssh.ts";
 import { FolderFileObjectStore } from "./folder-object-store.ts";
 import { GarageFileObjectStore } from "./garage-object-store.ts";
+import { GatewayImages } from "./gateway-images.ts";
 import { openPiStorage } from "./pi-storage.ts";
 import { NodePrivateSnapshots } from "./private-snapshots.ts";
 import { QdrantStore } from "./qdrant-store.ts";
@@ -254,8 +254,8 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
       folder: backupFolder,
       ...options.backup,
     },
-    ...(config.codexImageGateway
-      ? { images: new CodexImages(config.codexImageGateway, () => standin.read(), options.fetchImpl) }
+    ...(config.imageGateway
+      ? { images: new GatewayImages(config.imageGateway, () => standin.read(), options.fetchImpl) }
       : {}),
     webTools: { ...options.web },
     ...(options.mcp ? { mcp: options.mcp } : {}),
