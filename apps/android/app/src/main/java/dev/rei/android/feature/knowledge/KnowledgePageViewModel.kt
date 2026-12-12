@@ -183,6 +183,8 @@ class KnowledgePageViewModel(
 
     private var load: Job? = null
     private var pendingDownload: KnowledgeDownload? = null
+    /** The editor already has the state from the save that emitted the next pages-changed signal. */
+    private var skipOwnPagesChange = false
     private val api: ReiApi? get() = session.currentApi
 
     init {
@@ -193,7 +195,13 @@ class KnowledgePageViewModel(
             offlineStore?.changes?.collect { refreshSyncConflict() }
         }
         viewModelScope.launch {
-            workspace.pagesChanged.collect { if (!mutable.value.editing) refreshRead() }
+            workspace.pagesChanged.collect {
+                if (skipOwnPagesChange) {
+                    skipOwnPagesChange = false
+                } else if (!mutable.value.editing) {
+                    refreshRead()
+                }
+            }
         }
     }
 
@@ -489,6 +497,7 @@ class KnowledgePageViewModel(
                 clearSource()
                 persistDraftState(editing = false, draft = PageDraft(page.title, page.description, page.body, page.tags), tagEntry = "")
                 mutable.value = PageUiState(pageId = page.id, page = page, loading = false)
+                skipOwnPagesChange = true
                 workspace.notifyPagesChanged()
             } catch (failure: CancellationException) {
                 throw failure
