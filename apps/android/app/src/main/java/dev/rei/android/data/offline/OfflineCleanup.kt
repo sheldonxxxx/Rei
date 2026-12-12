@@ -1,0 +1,22 @@
+package dev.rei.android.data.offline
+
+import android.content.Context
+import android.provider.DocumentsContract
+import dev.rei.android.BuildConfig
+import dev.rei.android.feature.share.DirectShareManager
+
+/** Everything that belongs to the signed-in account and must disappear when it is disconnected. */
+object OfflineCleanup {
+    val Authority: String get() = "${BuildConfig.APPLICATION_ID}.documents"
+
+    fun run(context: Context, store: OfflineStore, handoff: ShareHandoffStore? = null) {
+        SyncScheduler.cancelAll(context)
+        store.wipe()
+        OfflinePaths(context).purge()
+        DirectShareManager.clear(context)
+        handoff?.clear()
+        runCatching {
+            context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(Authority), null)
+        }
+    }
+}

@@ -2,6 +2,7 @@ package dev.rei.android.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,7 +99,12 @@ fun LibraryScreen(container: AppContainer, api: ReiApi, onOpen: (LibraryFile) ->
     val context = LocalContext.current
     val defaultAttachmentName = stringResource(R.string.upload_default_name)
     var uploadFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var uploadMenu by rememberSaveable { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        vm.upload(context.contentResolver, uris, defaultAttachmentName, uploadFolderId)
+        uploadFolderId = null
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)) { uris ->
         vm.upload(context.contentResolver, uris, defaultAttachmentName, uploadFolderId)
         uploadFolderId = null
     }
@@ -121,12 +127,32 @@ fun LibraryScreen(container: AppContainer, api: ReiApi, onOpen: (LibraryFile) ->
         onRetry = vm::retry,
         onUpload = {
             uploadFolderId = state.query.folderId
-            picker.launch(arrayOf("*/*"))
+            uploadMenu = true
         },
         onDismissError = vm::dismissError,
         modifier = modifier,
         commands = commands,
     )
+    if (uploadMenu) {
+        ReiSheet(onDismiss = { uploadMenu = false }, title = stringResource(R.string.library_upload_choose)) {
+            SettingsRow(
+                stringResource(R.string.library_upload_photos),
+                icon = ReiIcons.Image,
+                onClick = {
+                    uploadMenu = false
+                    photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                },
+            )
+            SettingsRow(
+                stringResource(R.string.library_upload_documents),
+                icon = ReiIcons.File,
+                onClick = {
+                    uploadMenu = false
+                    picker.launch(arrayOf("*/*"))
+                },
+            )
+        }
+    }
 }
 
 /** Stateless Library: everything it shows comes from [state], so it previews and tests without a view model. */
@@ -266,8 +292,8 @@ internal fun LibraryContent(
                             }
                             FileCard(file, api, onOpen = open, modifier = Modifier.arrive(ReiEnter.Fade),
                                 listView = state.listView, selected = (file.id in selectedIds).takeIf { state.selecting },
-                                enabled = !state.batchRunning,
-                                onLongPress = if (!state.selecting && commands != null) ({ commands.startSelection(file) }) else null)
+                                enabled = !state.batchRunning && !file.pendingUpload,
+                                onLongPress = if (!state.selecting && commands != null && !file.pendingUpload) ({ commands.startSelection(file) }) else null)
                         }
                         if (state.loadingMore) {
                             item(key = "more", span = { GridItemSpan(maxLineSpan) }, contentType = "more") {

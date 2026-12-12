@@ -22,10 +22,12 @@ import dev.rei.android.data.knowledgeTree
 import dev.rei.android.data.restoreKnowledgePage
 import dev.rei.android.data.searchKnowledge
 import dev.rei.android.data.suspendRunCatching
+import dev.rei.android.data.offline.OfflineStore
 import dev.rei.android.di.AppContainer
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 
 enum class KnowledgeTab(@StringRes val labelRes: Int) {
     All(R.string.knowledge_tab_all),
@@ -104,6 +107,7 @@ class KnowledgeViewModel(
     private val session: SessionRepository,
     private val workspace: WorkspaceRepository,
     private val savedStateHandle: SavedStateHandle,
+    private val offlineStore: OfflineStore? = null,
 ) : ViewModel() {
     private val initialText = savedStateHandle.get<String>(KeyText).orEmpty()
     private val initialTab = savedStateHandle.get<String>(KeyTab)?.let { name -> KnowledgeTab.entries.firstOrNull { it.name == name } } ?: KnowledgeTab.All
@@ -195,6 +199,7 @@ class KnowledgeViewModel(
                 }
                 else -> {
                     val tree = api.knowledgeTree()
+                    withContext(Dispatchers.IO) { offlineStore?.cacheKnowledgeTree(tree) }
                     mutable.update { it.copy(tree = tree, loaded = true, refreshing = false) }
                 }
             }
@@ -204,12 +209,36 @@ class KnowledgeViewModel(
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
-            mutable.update {
-                it.copy(
+            val cached = withContext(Dispatchers.IO) {
+                offlineStore?.let { store ->
+                    val nodes = store.knowledgeTree()
+                    val counts = nodes.groupingBy { it.parentId }.eachCount()
+                    nodes.map { node ->
+                        KnowledgeNode(
+                            id = node.id,
+                            parentId = node.parentId,
+                            title = node.title,
+                            description = node.description,
+                            updatedAt = node.updatedAt,
+                            updatedBy = "",
+                            locked = node.locked,
+                            pinned = node.pinned,
+                            inbox = node.inbox,
+                            childCount = counts[node.id] ?: 0,
+                            trashedAt = null,
+                        )
+                    } to store.knowledgeTags()
+                }
+            }
+            mutable.update { old ->
+                val tree = if (old.tree.isEmpty()) cached?.first.orEmpty() else old.tree
+                old.copy(
+                    tree = tree,
+                    allTags = if (old.allTags.isEmpty()) cached?.second.orEmpty() else old.allTags,
                     loaded = true,
                     refreshing = false,
-                    loadFailed = it.tree.isEmpty() && it.trash.isEmpty() && it.hits.isEmpty(),
-                    error = failure.asUiText(UiText.Resource(R.string.knowledge_err_load)),
+                    loadFailed = tree.isEmpty() && old.trash.isEmpty() && old.hits.isEmpty(),
+                    error = if (tree.isNotEmpty()) null else failure.asUiText(UiText.Resource(R.string.knowledge_err_load)),
                 )
             }
         }
@@ -258,6 +287,7 @@ class KnowledgeViewModel(
                     session = container.sessionRepository,
                     workspace = container.workspaceRepository,
                     savedStateHandle = createSavedStateHandle(),
+                    offlineStore = container.offlineStore,
                 )
             }
         }

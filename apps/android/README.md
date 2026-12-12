@@ -1,6 +1,6 @@
 # Rei for Android
 
-Rei for Android connects to an existing Rei server. The release APK supports Android 9 (API 28) and newer and requires an HTTPS server URL. The debug build also permits loopback HTTP.
+[Rei](../../README.md) for Android connects to an existing Rei server. The release APK supports Android 9 (API 28) and newer and requires an HTTPS server URL. The debug build also permits loopback HTTP. The latest published APK is on [GitHub Releases](https://github.com/sheldonxxxx/Rei/releases/latest).
 
 ## Navigation
 
@@ -22,8 +22,12 @@ Text follows the system font size, including 200%. Screens, controls and dialogs
 | Chat | Agent selection, searchable history, unread state, paging, drafts, sending and stopping, file picker, Library references, live replies, rename/pin/delete, approvals, edit/retry/fork and inline rich results use native controls. The **Show details** toggle in a chat starts from the **Show details by default** setting. The drawer's **+** next to Agents opens a form to name a new agent and choose its avatar. |
 | Remote browser | A native full-screen browser panel displays Rei's remote frames and handles touch, dragging, scrolling, keyboard, navigation, modal dialogs and return of control. |
 | Library and Knowledge | Search, create and edit pages, upload files, preview and download file versions, manage favorites and restore from Trash. Preview uses bundled Office and PDF renderers. |
+| Share and text selection | Share links and text to Knowledge, photos and documents to Library, or either to a chat draft; chat needs a connection. Pinned pages and folders appear as Direct Share targets. Selected text clips to the Knowledge Inbox by default, without opening Rei; Settings can make it open the share sheet instead. |
+| Offline and background sync | Share-sheet captures, quick clips and uploads from Library are staged on the phone and sync when a connection returns. A Knowledge change that loses a race shows an in-page conflict banner with **Keep mine**, **Keep server** and **Save as copy**. Large uploads can wait for Wi-Fi. Chat uploads still need a connection. |
+| Photos | Photos are rotated correctly and, by default, resized before upload, and GPS location is removed by default. A thumbnail is made on the phone so Library and the Files app can show a shared photo before its upload finishes. |
+| Library in Files | The Library appears in the system Files app and other Storage Access Framework pickers, where folders and files can be browsed, opened, edited and created. Files go to Trash; deleting a folder removes it and moves its contents to the Library root. |
 | Background Activity | Three segments. **Needs you** holds pending approvals, which use the same approval card as chat, and failed jobs with Retry. **Running** shows queued and running jobs with an indeterminate progress line and elapsed time. **Done** lists trigger reports and memory changes with Undo. A row opens its chat. Pull to refresh, and the lists update live. |
-| Settings | A grouped index: an account card, App (Appearance, Notifications, Show details by default, Check for updates), Security (Devices, Passkeys), Rei (General, Memory, Triggers, Usage, Permissions, Providers, Models, Runtime, Connectors, Skills, Plugins) and Session (Sign out of this device and Disconnect server, each behind a confirmation). Every row opens a native screen. Secrets such as provider API keys and connector tokens are written once over the signed-in connection and never shown again. Two sign-in steps open the system browser, because the provider's own page must be used: ChatGPT sign-in for a chat provider and connector sign-in. Plugin and skill export is not in the app: it is a binary download that the web app serves. |
+| Settings | App, Security, Workspace, Models & Providers, Capabilities and Session groups open native screens; App preference rows act inline. Secrets such as provider API keys and connector tokens are entered over the signed-in connection and never shown again. Provider and connector sign-in open the provider's own page in the system browser. Skills and plugins export as a ZIP through the system file picker. |
 | Notifications | Optional Firebase Cloud Messaging can open the relevant chat and message. The standard build works without a Firebase project. |
 
 ## Development tools

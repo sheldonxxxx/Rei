@@ -73,6 +73,7 @@ import androidx.window.core.layout.WindowSizeClass
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.Message
+import dev.rei.android.data.offline.ShareHandoffStore
 import dev.rei.android.data.ReiApi
 import dev.rei.android.feature.settings.SettingsPage
 import dev.rei.android.shell.LocalShell
@@ -148,6 +149,7 @@ fun ChatScreen(
     active: Boolean,
     onOpenBrowser: () -> Unit,
     onOpenTrigger: (String) -> Unit,
+    handoff: ShareHandoffStore? = null,
     onOpenRun: (String, String?) -> Unit,
     onOpenAgentSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -159,7 +161,10 @@ fun ChatScreen(
         return
     }
     key(sessionId) {
-        Conversation(api, sessionId, chat, active, onOpenBrowser, onOpenTrigger, onOpenRun, onOpenAgentSettings, onBack, modifier.fillMaxSize())
+        Conversation(
+            api, sessionId, chat, active, onOpenBrowser, onOpenTrigger, handoff,
+            onOpenRun, onOpenAgentSettings, onBack, modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -172,6 +177,7 @@ private fun Conversation(
     active: Boolean,
     onOpenBrowser: () -> Unit,
     onOpenTrigger: (String) -> Unit,
+    handoff: ShareHandoffStore? = null,
     onOpenRun: (String, String?) -> Unit,
     onOpenAgentSettings: (String) -> Unit,
     onBack: (() -> Unit)?,
@@ -190,6 +196,14 @@ private fun Conversation(
     val motionScale = LocalMotionScale.current
     val agentName = state.agent?.name ?: stringResource(R.string.app_name)
     val pickers = rememberAttachmentPickers(sessionId, chat)
+
+    val pendingHandoff by (handoff?.pending?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) })
+    LaunchedEffect(pendingHandoff, sessionId, active, state.uploading) {
+        val shared = pendingHandoff ?: return@LaunchedEffect
+        if (active && sessionId == shared.sessionId) {
+            if (chat.acceptShareHandoff(shared.text, shared.files)) handoff?.consume(shared)
+        }
+    }
 
     LaunchedEffect(active) { chat.setVisible(active) }
     DisposableEffect(Unit) { onDispose { chat.setVisible(false) } }

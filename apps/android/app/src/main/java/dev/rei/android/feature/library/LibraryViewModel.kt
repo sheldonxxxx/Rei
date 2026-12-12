@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.rei.android.R
 import dev.rei.android.data.LibraryFile
+import dev.rei.android.data.LibraryVersion
 import dev.rei.android.data.LibraryFolder
 import dev.rei.android.data.LibraryQuery
 import dev.rei.android.data.LibrarySort
@@ -27,6 +28,16 @@ import dev.rei.android.data.saveLibraryFolder
 import dev.rei.android.data.setFileFavorite
 import dev.rei.android.data.setFileTrashed
 import dev.rei.android.data.uploadBody
+import dev.rei.android.data.fileUploadBody
+import dev.rei.android.data.offline.CachedLibraryFile
+import dev.rei.android.data.offline.LargeUploadBytes
+import dev.rei.android.data.offline.LibraryUploadPayload
+import dev.rei.android.data.offline.LocalIdPrefix
+import dev.rei.android.data.offline.OfflinePayloads
+import dev.rei.android.data.offline.OfflineStore
+import dev.rei.android.data.offline.OutboxOp
+import dev.rei.android.data.offline.localId
+import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.di.AppContainer
 import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.UiText
@@ -93,6 +104,10 @@ class LibraryViewModel(
     private val workspace: WorkspaceRepository,
     private val savedStateHandle: SavedStateHandle,
     private val dispatchers: AppDispatchers = AppDispatchers(),
+    private val preprocessor: dev.rei.android.feature.media.MediaPreprocessor? = null,
+    private val behavior: dev.rei.android.data.AppBehaviorStore? = null,
+    private val offlineStore: OfflineStore? = null,
+    private val enqueueSync: (requiresUnmetered: Boolean) -> Unit = {},
 ) : ViewModel() {
     private val initialText = savedStateHandle.get<String>(KeyText).orEmpty()
     private val initialFacets = LibraryQuery(
@@ -192,10 +207,26 @@ class LibraryViewModel(
     private suspend fun reload(api: ReiApi, query: LibraryQuery, refreshing: Boolean) {
         more?.cancel()
         mutable.update { it.copy(refreshing = refreshing, loadingMore = false, error = null, loadFailed = false) }
+        val local = if (query.tab == LibraryTab.All && !query.filtered) {
+            withContext(dispatchers.io) { pendingFiles(query.folderId) }
+        } else {
+            emptyList()
+        }
+        if (local.isNotEmpty()) {
+            mutable.update { it.copy(files = (local + it.files).distinctBy(LibraryFile::id)) }
+        }
         try {
             val page = api.listLibrary(query)
             if (query.folderId != null && page.folders.none { it.id == query.folderId }) openFolder(null)
-            mutable.update { it.copy(files = page.files, folders = page.folders, nextCursor = page.nextCursor, loaded = true, refreshing = false) }
+            mutable.update {
+                it.copy(
+                    files = (local + page.files).distinctBy(LibraryFile::id),
+                    folders = page.folders,
+                    nextCursor = page.nextCursor,
+                    loaded = true,
+                    refreshing = false,
+                )
+            }
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -233,6 +264,12 @@ class LibraryViewModel(
             }
         }
     }
+
+    private fun pendingFiles(folderId: String?): List<LibraryFile> =
+        offlineStore?.libraryFiles(folderId)
+            ?.filter { it.id.startsWith(LocalIdPrefix) }
+            ?.map { it.asPendingFile() }
+            .orEmpty()
 
     fun dismissError() = mutable.update { it.copy(error = null, uploadError = emptyList()) }
 
@@ -320,9 +357,11 @@ class LibraryViewModel(
         }
     }
 
-    /** Uploads the picked documents one after another; each failure is reported and the rest still go. */
+    /**
+     * Stages picked documents into the outbox. A staged file appears immediately as a pending Library card with its
+     * local thumbnail, then syncs in the background (waiting for Wi-Fi when the person asked for that).
+     */
     fun upload(resolver: ContentResolver, uris: List<Uri>, defaultFilename: String, folderId: String?) {
-        val api = api ?: return
         if (uris.isEmpty() || state.value.upload != null) return
         val folder = folderId?.let { mapOf("folder" to it) }.orEmpty()
         mutable.update { it.copy(upload = UploadProgress(1, uris.size, defaultFilename), uploadError = emptyList()) }
@@ -330,23 +369,82 @@ class LibraryViewModel(
             val problems = mutableListOf<UiText>()
             uris.forEachIndexed { index, uri ->
                 try {
-                    val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri, defaultFilename) }
+                    val staged = preprocessor?.stage(
+                        uri,
+                        dev.rei.android.feature.media.StageOptions(
+                            preset = behavior?.state?.value?.mediaPreset ?: dev.rei.android.data.MediaPreset.Balanced,
+                            stripGps = behavior?.state?.value?.stripGps ?: true,
+                        ),
+                    )
+                    val name = staged?.displayName ?: defaultFilename
                     mutable.update { it.copy(upload = UploadProgress(index + 1, uris.size, name), uploadError = emptyList()) }
-                    try {
-                        api.uploadFile(listOf("api", "files"), name, body, query = folder)
-                    } catch (failure: CancellationException) {
-                        throw failure
-                    } catch (failure: Exception) {
-                        problems += UiText.Resource(
-                            R.string.library_err_upload_item,
-                            name,
-                            failure.asUiText(UiText.Resource(R.string.library_err_upload_failed)),
-                        )
+                    val store = offlineStore
+                    if (staged != null && store != null) {
+                        val id = localId()
+                        try {
+                            withContext(dispatchers.io) {
+                                store.insertPlaceholderFile(
+                                    id = id,
+                                    folderId = folderId,
+                                    name = staged.displayName,
+                                    mimeType = staged.mimeType,
+                                    stagedPath = staged.file.absolutePath,
+                                    thumbPath = staged.thumbnailPath,
+                                )
+                                val large = staged.file.length() > LargeUploadBytes
+                                val waitForWifi = large && behavior?.state?.value?.wifiOnlyLargeUploads == true
+                                val outboxId = store.enqueue(
+                                    OutboxOp.LibraryUploadNew,
+                                    targetId = id,
+                                    baseRevision = null,
+                                    payloadJson = OfflinePayloads.upload(
+                                        LibraryUploadPayload(
+                                            localId = id,
+                                            fileName = staged.displayName,
+                                            mimeType = staged.mimeType,
+                                            folderId = folderId,
+                                        ),
+                                    ),
+                                    stagedFilePath = staged.file.absolutePath,
+                                    requiresUnmetered = large,
+                                )
+                                try {
+                                    enqueueSync(false)
+                                    if (waitForWifi) enqueueSync(true)
+                                } catch (failure: Exception) {
+                                    store.deleteOutbox(outboxId)
+                                    throw failure
+                                }
+                            }
+                        } catch (failure: Exception) {
+                            withContext(dispatchers.io) {
+                                store.deleteLocalFile(id)
+                            }
+                            staged.file.deleteQuietly()
+                            throw failure
+                        }
+                    } else {
+                        val api = api ?: throw java.io.IOException("not_connected")
+                        if (staged != null) {
+                            try {
+                                api.uploadFile(
+                                    listOf("api", "files"),
+                                    staged.displayName,
+                                    fileUploadBody(staged.file, staged.mimeType),
+                                    query = folder,
+                                )
+                            } finally {
+                                staged.file.deleteQuietly()
+                            }
+                        } else {
+                            val (fallbackName, body) = withContext(dispatchers.io) { resolver.uploadBody(uri, defaultFilename) }
+                            api.uploadFile(listOf("api", "files"), fallbackName, body, query = folder)
+                        }
                     }
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
-                    problems += failure.asUiText(UiText.Resource(R.string.library_err_read_file))
+                    problems += failure.asUiText(UiText.Resource(R.string.library_err_upload_failed))
                 }
             }
             mutable.update { it.copy(upload = null, uploadError = problems) }
@@ -362,8 +460,39 @@ class LibraryViewModel(
                     workspace = container.workspaceRepository,
                     savedStateHandle = createSavedStateHandle(),
                     dispatchers = container.dispatchers,
+                    preprocessor = container.mediaPreprocessor,
+                    behavior = container.behaviorStore,
+                    offlineStore = container.offlineStore,
+                    enqueueSync = { unmetered ->
+                        dev.rei.android.data.offline.SyncScheduler.enqueue(container.appContext, requiresUnmetered = unmetered)
+                    },
                 )
             }
         }
     }
 }
+
+
+private fun CachedLibraryFile.asPendingFile() = LibraryFile(
+    id = id,
+    name = name,
+    origin = "upload",
+    creator = "",
+    createdAt = updatedAt,
+    updatedAt = updatedAt,
+    favorite = false,
+    trashedAt = null,
+    current = LibraryVersion(
+        fileId = id,
+        versionId = "",
+        number = 0,
+        name = name,
+        mediaType = mimeType,
+        size = sizeBytes,
+        createdAt = updatedAt,
+        creator = "",
+    ),
+    folderId = folderId,
+    localThumbPath = localThumbPath,
+    pendingUpload = true,
+)

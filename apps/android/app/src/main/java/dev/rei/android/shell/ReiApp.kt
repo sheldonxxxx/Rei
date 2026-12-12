@@ -59,6 +59,7 @@ import dev.rei.android.di.AppContainer
 import dev.rei.android.feature.agents.NewAgentSheet
 import dev.rei.android.feature.chat.ChatViewModel
 import dev.rei.android.feature.knowledge.NewPageTarget
+import dev.rei.android.feature.offline.SyncIssuesBanner
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.LocalNotices
 import dev.rei.android.ui.components.LocalSnackbarClearance
@@ -261,6 +262,10 @@ internal fun ReiApp(
                         SnackbarHost(
                             snackbar,
                             Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = snackbarBottom),
+                        )
+                        SyncIssuesBanner(
+                            container,
+                            Modifier.align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = 72.dp),
                         )
                     }
                 }

@@ -102,6 +102,8 @@ internal fun SettingsIndex(
     }
     val updates = remember { UpdateManager.get(context) }
     val updateState by updates.state.collectAsStateWithLifecycle()
+    val behaviorStore = remember { dev.rei.android.data.AppBehaviorStore.get(context) }
+    val behavior by behaviorStore.state.collectAsStateWithLifecycle()
     val notices = LocalNotices.current
     androidx.compose.runtime.LaunchedEffect(updates, notices) {
         updates.messages.collect { notices?.show(it) }
@@ -112,6 +114,14 @@ internal fun SettingsIndex(
         themePreference = themePreference,
         showDetails = showDetails,
         onShowDetails = details::set,
+        behavior = behavior,
+        onWifiOnly = { enabled ->
+            behaviorStore.setWifiOnlyLargeUploads(enabled)
+            dev.rei.android.data.offline.SyncScheduler.enqueue(context, requiresUnmetered = enabled)
+        },
+        onTextSelection = behaviorStore::setTextSelectionAction,
+        onMediaPreset = behaviorStore::setMediaPreset,
+        onStripGps = behaviorStore::setStripGps,
         updatesEnabled = updates.enabled,
         updateState = updateState,
         onCheckUpdates = updates::checkNow,
@@ -128,6 +138,11 @@ internal fun SettingsIndexContent(
     themePreference: ThemePreference,
     showDetails: Boolean,
     onShowDetails: (Boolean) -> Unit,
+    behavior: dev.rei.android.data.AppBehavior,
+    onWifiOnly: (Boolean) -> Unit,
+    onTextSelection: (dev.rei.android.data.TextSelectionAction) -> Unit,
+    onMediaPreset: (dev.rei.android.data.MediaPreset) -> Unit,
+    onStripGps: (Boolean) -> Unit,
     updatesEnabled: Boolean,
     updateState: UpdateState,
     onCheckUpdates: () -> Unit,
@@ -172,6 +187,49 @@ internal fun SettingsIndexContent(
                     SettingsSwitchRow(
                         stringResource(R.string.settings_show_details), showDetails, onShowDetails,
                         icon = ReiIcons.Sliders, summary = stringResource(R.string.settings_show_details_summary),
+                        dividerBelow = true,
+                    )
+                    SettingsSwitchRow(
+                        stringResource(R.string.settings_wifi_only), behavior.wifiOnlyLargeUploads, onWifiOnly,
+                        icon = ReiIcons.Download, summary = stringResource(R.string.settings_wifi_only_summary),
+                        dividerBelow = true,
+                    )
+                    ChoiceRow(
+                        stringResource(R.string.settings_text_selection),
+                        behavior.textSelectionAction.name,
+                        dev.rei.android.data.TextSelectionAction.entries.map { action ->
+                            Choice(
+                                action.name,
+                                UiText.Resource(action.labelRes),
+                                UiText.Resource(action.summaryRes),
+                            )
+                        },
+                        onSelect = { name ->
+                            dev.rei.android.data.TextSelectionAction.entries.firstOrNull { it.name == name }?.let(onTextSelection)
+                        },
+                        icon = ReiIcons.Edit,
+                        dividerBelow = true,
+                    )
+                    ChoiceRow(
+                        stringResource(R.string.settings_media_uploads),
+                        behavior.mediaPreset.name,
+                        dev.rei.android.data.MediaPreset.entries.map { preset ->
+                            Choice(
+                                preset.name,
+                                UiText.Resource(preset.labelRes),
+                                UiText.Resource(preset.summaryRes),
+                            )
+                        },
+                        onSelect = { name ->
+                            dev.rei.android.data.MediaPreset.entries.firstOrNull { it.name == name }?.let(onMediaPreset)
+                        },
+                        icon = ReiIcons.Image,
+                        summary = stringResource(R.string.settings_media_uploads_summary),
+                        dividerBelow = true,
+                    )
+                    SettingsSwitchRow(
+                        stringResource(R.string.settings_media_strip_gps), behavior.stripGps, onStripGps,
+                        icon = ReiIcons.Shield, summary = stringResource(R.string.settings_media_strip_gps_summary),
                         dividerBelow = true,
                     )
                     SettingsRow(
@@ -284,6 +342,11 @@ private fun SettingsIndexPreview() = ReiScreenPreviewSurface {
         themePreference = ThemePreference.System,
         showDetails = false,
         onShowDetails = {},
+        behavior = dev.rei.android.data.AppBehavior(),
+        onWifiOnly = {},
+        onTextSelection = {},
+        onMediaPreset = {},
+        onStripGps = {},
         updatesEnabled = true,
         updateState = UpdateState.UpToDate,
         onCheckUpdates = {},

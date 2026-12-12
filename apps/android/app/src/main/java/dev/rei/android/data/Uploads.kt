@@ -56,3 +56,16 @@ internal fun copyWithinLimit(input: java.io.InputStream, sink: BufferedSink, lim
 
 internal const val MaxUploadBytes = 1024L * 1024 * 1024
 private fun attachmentTooLarge() = ReiApiException(413, "attachment_too_large", "attachment_too_large", UiText.Resource(R.string.upload_err_too_large))
+
+/** Streams a staged file straight from disk; [writeTo] reopens it, so WorkManager retries can replay the body. */
+fun fileUploadBody(file: java.io.File, mimeType: String): RequestBody = object : RequestBody() {
+    override fun contentType(): MediaType? = mimeType.toMediaTypeOrNull()
+
+    override fun contentLength(): Long = file.length()
+
+    override fun writeTo(sink: BufferedSink) {
+        file.inputStream().use { input ->
+            copyWithinLimit(input, sink, MaxUploadBytes)
+        }
+    }
+}

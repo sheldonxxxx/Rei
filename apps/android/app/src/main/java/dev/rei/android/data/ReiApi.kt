@@ -295,7 +295,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                         }
                         "agent.upserted" -> emit(GlobalEvent.AgentUpdated(frame.payload().obj("agent").chatAgent()))
                         "agent.removed" -> emit(GlobalEvent.AgentRemoved(frame.payload().string("agentId")))
-                        "background.changed", "triggers.changed", "memory.changed" -> emit(GlobalEvent.Changed(frame.type))
+                        "background.changed", "triggers.changed", "memory.changed", "knowledge.changed" -> emit(GlobalEvent.Changed(frame.type))
                     }
                     if (frame.id != null) {
                         cursor = frame.id

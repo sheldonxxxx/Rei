@@ -45,6 +45,10 @@ data class LibraryFile(
     val favorite: Boolean,
     val trashedAt: Long?,
     val current: LibraryVersion,
+    val folderId: String? = null,
+    /** A file that exists only on this phone until its outbox row finishes. */
+    val localThumbPath: String? = null,
+    val pendingUpload: Boolean = false,
 ) {
     val trashed get() = trashedAt != null
 }
@@ -117,6 +121,7 @@ internal fun JsonObject.libraryFile() = LibraryFile(
     favorite = this["favorite"]?.jsonPrimitive?.booleanOrNull ?: false,
     trashedAt = optionalString("trashedAt")?.toLongOrNull(),
     current = obj("current").libraryVersion(string("id")),
+    folderId = optionalString("folderId"),
 )
 
 suspend fun ReiApi.listLibrary(query: LibraryQuery, cursor: String? = null): LibraryFiles {

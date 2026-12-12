@@ -78,6 +78,22 @@ class SessionRepositoryTest {
         }
     }
 
+
+    @Test
+    fun aSavedTokenStaysSignedInWhenTheServerIsUnreachable() = runBlocking {
+        val creds = FakeCredentials(SavedConnection("http://127.0.0.1:1", "saved-token"))
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+
+        repo.restore()
+        val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+
+        assertTrue(state.signedIn)
+        assertTrue(state.offline)
+        assertNotNull(repo.currentApi)
+        scope.cancel()
+    }
+
     @Test
     fun connectAndSignInPersistsTokenAndReports401Reset() = runBlocking {
         MockWebServer().use { server ->
