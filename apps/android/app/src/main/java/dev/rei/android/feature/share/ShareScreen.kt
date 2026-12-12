@@ -181,7 +181,7 @@ private fun KnowledgeDestination(
             state.tags.forEach { tag ->
                 FilterChip(true, { onRemoveTag(tag) }, {
                     Text("#$tag")
-                    Icon(ReiIcons.Close, null, modifier = Modifier.padding(start = 4.dp))
+                    Icon(ReiIcons.Close, stringResource(R.string.share_remove_tag, tag), modifier = Modifier.padding(start = 4.dp))
                 })
             }
         }
@@ -272,7 +272,7 @@ private fun ChatDestination(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             state.sessions.take(8).forEach { chat ->
                 FilterChip(state.chatSessionId == chat.id, { onChatSession(chat.id) }, {
-                    Text(chat.title.ifBlank { stringResource(R.string.share_no_chats) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(chat.title.ifBlank { stringResource(R.string.share_untitled_chat) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 })
             }
         }

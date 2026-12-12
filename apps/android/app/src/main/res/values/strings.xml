@@ -2150,7 +2150,7 @@
     <string name="settings_media_strip_gps">Strip photo location</string>
     <string name="settings_media_strip_gps_summary">Remove GPS coordinates before a photo leaves the phone.</string>
     <string name="media_preset_original">Original</string>
-    <string name="media_preset_original_summary">Upload the exact file, with no resizing.</string>
+    <string name="media_preset_original_summary">Upload at full size, with no resizing.</string>
     <string name="media_preset_balanced">Balanced</string>
     <string name="media_preset_balanced_summary">Up to 2048 px, high quality. Best for most photos.</string>
     <string name="media_preset_compact">Compact</string>
@@ -2180,7 +2180,7 @@
     <string name="share_library_files_one">1 file</string>
     <string name="share_library_save">Upload to Library</string>
     <string name="share_library_preset">Photo size</string>
-    <string name="share_chat_description">Compose a chat with this text and these files.</string>
+    <string name="share_chat_description">Send this text and any attached files to a chat.</string>
     <string name="share_chat_agent">Agent</string>
     <string name="share_chat_session">Recent chat</string>
     <string name="share_chat_save">Start in Chat</string>
@@ -2197,6 +2197,8 @@
     <string name="share_saved_library">Added to Library. It will finish uploading in the background.</string>
     <string name="share_saved_chat">Opening the chat draft…</string>
     <string name="share_no_chats">No chats yet</string>
+    <string name="share_untitled_chat">Untitled chat</string>
+    <string name="share_remove_tag">Remove tag %1$s</string>
     <string name="share_keep_location">Keep GPS location</string>
 
     <string name="process_text_saved">Saved to Inbox</string>
