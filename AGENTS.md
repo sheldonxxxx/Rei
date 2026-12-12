@@ -54,6 +54,16 @@ The Husky pre-commit hook formats staged code, checks lint regressions, and scan
 
 When subprocess or local socket tests time out in a sandbox, rerun the same files in a normal local shell with permission to spawn child processes and bind loopback and Unix sockets. The `server` and `e2e` projects default to 40- and 60-second test and hook limits respectively. For the gateway round trips, run `npx vitest run --project e2e tests/e2e/gateway-roundtrip.test.ts`. Those cases use a real Rei server subprocess, the real gateway, and a fake upstream on loopback. If the focused host run passes, rerun `npm run verify` there and report the result. If the failure reproduces, use the first error to identify whether it occurred during startup, an assertion, or teardown. Preserve test timeouts and coverage floors when working around sandbox restrictions.
 
+### Android builds and the emulator
+
+Android verification is memory-heavy: `apps/android/gradle.properties` gives Gradle a 4 GiB heap, Kotlin keeps its own daemon, R8 and lint add large workers, and the emulator reserves several gigabytes of guest RAM. Treat these as exclusive:
+
+- Run one Android Gradle command at a time. Do not overlap `assembleRelease`, `lintDebug`, `testDebugUnitTest`, or `connectedDebugAndroidTest`, and do not start another after a timeout while the previous daemon or test worker may still be alive.
+- Start the emulator only for the connected-test gate that needs it, and stop it before running release, lint, or broad unit-test builds on a memory-constrained machine.
+- Reuse the configured Gradle daemon during a sequence of related checks instead of starting several parallel invocations.
+- After Android work, stop the emulator and tooling with `adb emu kill` and `./gradlew --stop`, then confirm no `GradleDaemon`, `KotlinCompileDaemon`, test worker, or emulator process remains.
+- If the machine approaches memory pressure or starts swapping, stop the emulator and Android builds first; do not retry a failing gate until the previous processes are gone.
+
 ## Production Readiness Standard
 
 Treat production readiness as evidence across code, user behavior, security, and operations. Before handing off a change, run `npm run verify` and report its result. For a production release, also review `npm run check:security`, exercise affected flows in a live browser, run provider-specific integration checks where applicable, and verify installation, backup, and restore procedures for the target deployment. Record skipped checks and their prerequisites; do not lower coverage floors or add skips to make a gate pass.
