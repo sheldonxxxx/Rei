@@ -16,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -111,6 +112,8 @@ class KnowledgePageViewModelTest {
             vm.keepMineAfterConflict()
             val saved = withTimeout(5_000) { vm.state.first { !it.conflict && it.page?.revision == 3 } }
             assertEquals("Mine", saved.page?.title)
+            // Give a self-triggered refresh time to arrive; the editor must not re-fetch the page it just saved.
+            delay(250)
             assertEquals(2, puts)
             assertEquals(2, gets)
             scope.cancel()
