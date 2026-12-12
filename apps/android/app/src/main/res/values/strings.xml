@@ -547,6 +547,10 @@
     <string name="chat_notice_compacting">Compacting chat…</string>
     <string name="chat_err_not_sent_reason">Not sent. %1$s</string>
     <string name="chat_err_attach_file">Couldn’t attach that file. Try again.</string>
+    <plurals name="chat_err_attach_files">
+        <item quantity="one">Couldn’t attach %1$d file. Try again.</item>
+        <item quantity="other">Couldn’t attach %1$d files. Try again.</item>
+    </plurals>
     <string name="chat_err_request">Rei could not complete the request.</string>
     <string name="chat_err_network">Couldn’t reach Rei. Check your connection and try again.</string>
     <string name="chat_err_unreadable">Rei returned a response this app couldn’t read.</string>

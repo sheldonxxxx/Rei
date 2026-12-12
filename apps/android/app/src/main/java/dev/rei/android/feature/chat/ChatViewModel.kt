@@ -49,6 +49,7 @@ import dev.rei.android.data.updateSessionProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -192,6 +193,7 @@ class ChatViewModel(
     private var resolving = false
     /** The newest trace request wins: a slower earlier page must not overwrite fresher steps. */
     private var traceGeneration = 0
+    private var uploadJob: Job? = null
     private val current get() = mutableState.value
 
     /**
@@ -271,6 +273,8 @@ class ChatViewModel(
     }
 
     private fun open(subject: Subject) {
+        uploadJob?.cancel()
+        uploadJob = null
         lastRead = null
         homeClearPrompt.value = null
         val api = subject.api
@@ -602,23 +606,25 @@ class ChatViewModel(
     }
 
     fun addAttachment(attachment: AttachmentRef) {
+        val id = current.sessionId ?: return
+        val error = tryAddAttachment(id, attachment) ?: return
+        mutableState.update { it.copy(notice = error) }
+    }
+
+    private fun tryAddAttachment(sessionId: String, attachment: AttachmentRef): UiText? {
+        if (current.sessionId != sessionId) return null
         val attachments = current.attachments
         if (attachments.any { it.versionId == attachment.versionId }) {
-            mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_err_already_attached)) }
-            return
+            return UiText.Resource(R.string.chat_err_already_attached)
         }
         if (attachments.size >= AttachmentRef.MaxCount || attachments.sumOf { it.size } + attachment.size > AttachmentRef.MaxTotalBytes) {
-            mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_err_attachment_limit)) }
-            return
+            return UiText.Resource(R.string.chat_err_attachment_limit)
         }
         updateAttachments(attachments + attachment)
+        return null
     }
 
     fun removeAttachment(attachment: AttachmentRef) = updateAttachments(current.attachments - attachment)
-
-    fun setUploading(uploading: Boolean) = mutableState.update { it.copy(uploading = uploading) }
-
-    fun uploadFailed(message: UiText) = mutableState.update { it.copy(notice = message) }
 
     private fun updateAttachments(attachments: List<AttachmentRef>) {
         val api = session.currentApi ?: return
@@ -866,23 +872,29 @@ class ChatViewModel(
         }
     }
 
-    /** Uploads a picked file into [sessionId] on [viewModelScope] so rotating mid-upload does not abort it. */
-    fun uploadAttachment(resolver: ContentResolver, sessionId: String, uri: Uri) {
+    /** Uploads picked files into [sessionId] on [viewModelScope] so rotating mid-upload does not abort them. */
+    fun uploadAttachments(resolver: ContentResolver, sessionId: String, uris: List<Uri>) {
         val api = session.currentApi ?: return
-        viewModelScope.launch {
-            setUploading(true)
+        if (uris.isEmpty() || current.uploading || current.sessionId != sessionId) return
+        uploadJob = viewModelScope.launch {
+            mutableState.update { if (it.sessionId == sessionId) it.copy(uploading = true) else it }
             try {
-                val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri) }
-                addAttachment(api.uploadAttachment(sessionId, name, body))
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                uploadFailed(
-                    (failure as? ReiApiException)?.message?.let(UiText::Literal)
-                        ?: UiText.Resource(R.string.chat_err_attach_file),
+                val result = uploadAttachmentBatch(
+                    items = uris,
+                    hasRoom = { current.sessionId == sessionId && current.attachments.size < AttachmentRef.MaxCount },
+                    isStillActive = { current.sessionId == sessionId },
+                    upload = { uri ->
+                        val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri) }
+                        api.uploadAttachment(sessionId, name, body)
+                    },
+                    attach = { attachment -> tryAddAttachment(sessionId, attachment) },
                 )
+                if (result.authFailure != null) session.reportFailure(result.authFailure)
+                if (result.notice != null) {
+                    mutableState.update { if (it.sessionId == sessionId) it.copy(notice = result.notice) else it }
+                }
             } finally {
-                setUploading(false)
+                mutableState.update { if (it.sessionId == sessionId) it.copy(uploading = false) else it }
             }
         }
     }
