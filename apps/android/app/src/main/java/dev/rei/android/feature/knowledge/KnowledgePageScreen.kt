@@ -143,6 +143,11 @@ fun KnowledgePageScreen(
         onCommitTag = vm::commitTag,
         onRemoveTag = vm::removeTag,
         onReload = vm::reloadLatest,
+        onKeepMine = vm::keepMineConflict,
+        onKeepServer = vm::keepServerConflict,
+        onSaveCopy = vm::saveConflictCopy,
+        onConflictKeepMine = vm::keepMineAfterConflict,
+        onConflictSaveCopy = vm::saveCopyAfterConflict,
         onRetry = vm::retry,
         onOpenPage = onOpenPage,
         onFavorite = vm::togglePinned,
@@ -213,6 +218,11 @@ fun KnowledgePageContent(
     onCommitTag: () -> Unit,
     onRemoveTag: (String) -> Unit,
     onReload: () -> Unit,
+    onKeepMine: () -> Unit = {},
+    onKeepServer: () -> Unit = {},
+    onSaveCopy: () -> Unit = {},
+    onConflictKeepMine: () -> Unit = {},
+    onConflictSaveCopy: () -> Unit = {},
     onRetry: () -> Unit,
     onOpenPage: (String) -> Unit,
     onFavorite: () -> Unit,
@@ -303,6 +313,23 @@ fun KnowledgePageContent(
             downloadError, Modifier.padding(horizontal = 16.dp), kind = StatusKind.Error,
             actionLabel = onDownload?.let { stringResource(R.string.common_try_again) }, onAction = onDownload,
         )
+        state.syncConflict?.let {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                StatusBanner(stringResource(R.string.sync_conflict_knowledge), kind = StatusKind.Attention)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onKeepMine) { Text(stringResource(R.string.sync_keep_mine)) }
+                    TextButton(onKeepServer) { Text(stringResource(R.string.sync_keep_server)) }
+                    TextButton(onSaveCopy) { Text(stringResource(R.string.sync_save_copy)) }
+                }
+            }
+        }
+        if (state.queuedOffline) {
+            StatusBanner(
+                stringResource(R.string.knowledge_saved_offline),
+                Modifier.padding(horizontal = 16.dp),
+                kind = StatusKind.Info,
+            )
+        }
         when {
             state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
             state.error != null -> EmptyState(ReiIcons.Alert, stringResource(R.string.knowledge_page_open_failed_title), body = state.error.asString()) {
@@ -311,6 +338,7 @@ fun KnowledgePageContent(
             state.editing -> PageEditor(
                 state, onTitle, onDescription, onBody, onTagEntry, onCommitTag, onRemoveTag, onReload,
                 onEditSource, onEditForm, onSource, onPreview,
+                onConflictKeepMine, onConflictSaveCopy,
             )
             page != null -> PageReader(page, api, onOpenPage, onRestore, anchor, onLocked, state.updatingPage, onAsk)
         }
@@ -415,6 +443,8 @@ private fun PageEditor(
     onEditForm: (() -> Unit)?,
     onSource: (String) -> Unit,
     onPreview: (() -> Unit)?,
+    onConflictKeepMine: () -> Unit,
+    onConflictSaveCopy: () -> Unit,
 ) {
     val draft = state.draft
     val scroll = rememberScrollState()
@@ -426,12 +456,14 @@ private fun PageEditor(
         ) {
         state.saveError?.asString()?.let { message ->
             if (state.conflict) {
-                StatusBanner(
-                    stringResource(R.string.knowledge_page_conflict_msg, message),
-                    kind = StatusKind.Error,
-                    actionLabel = stringResource(R.string.knowledge_page_reload),
-                    onAction = onReload,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StatusBanner(stringResource(R.string.knowledge_page_conflict_msg, message), kind = StatusKind.Error)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onConflictKeepMine) { Text(stringResource(R.string.sync_keep_mine)) }
+                        TextButton(onReload) { Text(stringResource(R.string.sync_keep_server)) }
+                        TextButton(onConflictSaveCopy) { Text(stringResource(R.string.sync_save_copy)) }
+                    }
+                }
             } else {
                 StatusBanner(message, kind = StatusKind.Error)
             }

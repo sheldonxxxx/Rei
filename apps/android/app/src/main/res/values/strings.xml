@@ -835,9 +835,7 @@
     <string name="library_type_fallback">FILE</string>
     <string name="library_err_load">Could not load files.</string>
     <string name="library_err_load_more">Could not load more files.</string>
-    <string name="library_err_upload_item">%1$s: %2$s</string>
     <string name="library_err_upload_failed">could not be uploaded</string>
-    <string name="library_err_read_file">A file could not be read.</string>
 
     <!-- Knowledge -->
     <string name="knowledge_title">Knowledge</string>
@@ -2137,5 +2135,107 @@
     <string name="settings_export_progress">Exporting…</string>
     <string name="settings_export_failed">Couldn’t save the export.</string>
     <string name="settings_export_saved">Export saved.</string>
+
+    <!-- Native entry points, offline sync and uploads -->
+    <string name="action_save_to_rei">Save to Rei</string>
+    <string name="settings_wifi_only">Wi-Fi only for large uploads</string>
+    <string name="settings_wifi_only_summary">Files over 10 MB wait for Wi-Fi.</string>
+    <string name="settings_text_selection">Text selection action</string>
+    <string name="settings_text_selection_quick">Quick clip to Inbox</string>
+    <string name="settings_text_selection_quick_summary">Saves selected text to the Inbox without asking.</string>
+    <string name="settings_text_selection_choose">Choose destination</string>
+    <string name="settings_text_selection_choose_summary">Opens the share sheet with the selected text.</string>
+    <string name="settings_media_uploads">Media uploads</string>
+    <string name="settings_media_uploads_summary">Default size and location handling for photos.</string>
+    <string name="settings_media_strip_gps">Strip photo location</string>
+    <string name="settings_media_strip_gps_summary">Remove GPS coordinates before a photo leaves the phone.</string>
+    <string name="media_preset_original">Original</string>
+    <string name="media_preset_original_summary">Upload at full size, with no resizing.</string>
+    <string name="media_preset_balanced">Balanced</string>
+    <string name="media_preset_balanced_summary">Up to 2048 px, high quality. Best for most photos.</string>
+    <string name="media_preset_compact">Compact</string>
+    <string name="media_preset_compact_summary">Up to 1280 px, smaller files for slow connections.</string>
+
+    <string name="share_title">Save to Rei</string>
+    <string name="share_tab_knowledge">Knowledge</string>
+    <string name="share_tab_library">Library</string>
+    <string name="share_tab_chat">Chat</string>
+    <string name="share_sign_in_title">Sign in to save</string>
+    <string name="share_sign_in_body">Connect this phone to a Rei server before sharing into it.</string>
+    <string name="share_sign_in_action">Open Rei</string>
+    <string name="share_knowledge_inbox">Inbox</string>
+    <string name="share_knowledge_new">New page under…</string>
+    <string name="share_knowledge_page">Page</string>
+    <string name="share_knowledge_parent">New page under</string>
+    <string name="share_knowledge_top_level">Top level</string>
+    <string name="share_knowledge_title">Title</string>
+    <string name="share_knowledge_body">Body</string>
+    <string name="share_knowledge_tags">Add a tag</string>
+    <string name="share_knowledge_save">Save to Knowledge</string>
+    <string name="share_knowledge_files_hint">Files are saved to Library; text goes to Knowledge when present.</string>
+    <string name="share_saved_knowledge_files">Saved to Knowledge; files added to Library.</string>
+    <string name="share_library_root">Library root</string>
+    <string name="share_library_folder">Folder</string>
+    <string name="share_library_files">%1$d files</string>
+    <string name="share_library_files_one">1 file</string>
+    <string name="share_library_save">Upload to Library</string>
+    <string name="share_library_preset">Photo size</string>
+    <string name="share_chat_description">Send this text and any attached files to a chat.</string>
+    <string name="share_chat_agent">Agent</string>
+    <string name="share_chat_session">Recent chat</string>
+    <string name="share_chat_save">Start in Chat</string>
+    <string name="share_chat_offline">Chat needs a connection. Save to Knowledge or Library instead.</string>
+    <string name="share_chat_busy">Finish the current upload before attaching these files.</string>
+    <string name="share_add">Add</string>
+    <string name="share_nothing">There is nothing to save.</string>
+    <string name="media_gps_strip_failed">Couldn’t remove the photo’s location before upload.</string>
+    <string name="share_new_page_title">Shared note</string>
+    <string name="share_self_uri">Rei cannot share its own files back into itself.</string>
+    <string name="share_too_many_files">Choose at most 10 files.</string>
+    <string name="share_staging_failed">Couldn’t prepare the shared items: %1$s</string>
+    <string name="share_saved_knowledge">Saved to Knowledge</string>
+    <string name="share_saved_library">Added to Library. It will finish uploading in the background.</string>
+    <string name="share_saved_chat">Opening the chat draft…</string>
+    <string name="share_no_chats">No chats yet</string>
+    <string name="share_untitled_chat">Untitled chat</string>
+    <string name="share_remove_tag">Remove tag %1$s</string>
+    <string name="share_keep_location">Keep GPS location</string>
+
+    <string name="process_text_saved">Saved to Inbox</string>
+    <string name="process_text_failed">Couldn’t save the selection.</string>
+    <string name="process_text_blank">There is no text to save.</string>
+
+    <string name="sync_needs_you">%1$d changes need you</string>
+    <string name="sync_needs_you_one">1 change needs you</string>
+    <string name="sync_sheet_title">Waiting to sync</string>
+    <string name="sync_review">Review</string>
+    <string name="sync_retry">Retry</string>
+    <string name="sync_discard">Discard</string>
+    <string name="sync_keep_mine">Keep mine</string>
+    <string name="sync_keep_server">Keep server</string>
+    <string name="sync_save_copy">Save as copy</string>
+    <string name="sync_upload_new">Upload as new file</string>
+    <string name="sync_overwrite_version">Overwrite as next version</string>
+    <string name="sync_conflict_knowledge">A newer Knowledge page exists.</string>
+    <string name="sync_conflict_library">The file changed on the server.</string>
+    <string name="sync_saved_copy">Saved as a new copy.</string>
+    <string name="knowledge_saved_offline">Saved on this phone. It will sync when a connection returns.</string>
+    <string name="sync_conflict_copy_suffix"> (Conflict copy)</string>
+    <string name="sync_item_knowledge">Knowledge page</string>
+    <string name="sync_item_folder">Library folder</string>
+    <string name="sync_item_change">Rei change</string>
+
+    <string name="library_pending_upload">Waiting to upload</string>
+    <string name="library_upload_choose">Add to Library</string>
+    <string name="library_upload_photos">Photos and videos</string>
+    <string name="library_upload_documents">Files and documents</string>
+
+    <string name="notification_channel_uploads">Uploads</string>
+    <string name="notification_upload_title">Uploading to Rei</string>
+    <string name="notification_upload_progress">%1$d of %2$d files</string>
+    <string name="notification_upload_current">Uploading %1$s</string>
+
+    <string name="drive_root_title">Rei Library</string>
+    <string name="drive_root_summary">Files saved in Rei’s Library</string>
 
 </resources>

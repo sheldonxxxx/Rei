@@ -1,6 +1,7 @@
 package dev.rei.android.feature.viewer
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.SavedConnection
 import dev.rei.android.data.SessionRepository
@@ -37,6 +38,7 @@ import org.junit.Test
 class FileViewerViewModelTest {
     private val mainThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val dispatchers = AppDispatchers(io = Dispatchers.IO, default = Dispatchers.Default, main = mainThread)
+    private val models = mutableListOf<FileViewerViewModel>()
 
     @Before
     fun setUp() {
@@ -45,9 +47,14 @@ class FileViewerViewModelTest {
 
     @After
     fun tearDown() {
+        models.forEach { it.viewModelScope.cancel() }
+        models.clear()
         Dispatchers.resetMain()
         mainThread.close()
     }
+
+    private fun model(session: SessionRepository, workspace: WorkspaceRepository, savedState: SavedStateHandle) =
+        FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers).also { models += it }
 
     private class FakeCredentials(@Volatile var saved: SavedConnection?) : CredentialsGateway {
         override fun load() = saved
@@ -88,7 +95,7 @@ class FileViewerViewModelTest {
             session.restore()
             withTimeout(5_000) { session.state.first { it.signedIn } }
 
-            val vm = FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers)
+            val vm = model(session, workspace, savedState)
             val previewState = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Words } }
             assertEquals("hello world", (previewState.content as ViewerContent.Words).text)
 
@@ -96,7 +103,7 @@ class FileViewerViewModelTest {
             assertEquals("readme.txt", vm.prepareDownload(version))
 
             // Simulate process death before CreateDocument picker returns.
-            val recreated = FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers)
+            val recreated = model(session, workspace, savedState)
             val notices = mutableListOf<WorkspaceNotice>()
             val events = mutableListOf<ViewerEvent>()
             val collectNotices = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { workspace.notices.collect { notices += it } }

@@ -39,8 +39,12 @@ import dev.rei.android.data.SessionEvent
 import dev.rei.android.data.SkillOption
 import dev.rei.android.data.continueRun
 import dev.rei.android.data.contextUsage
+import dev.rei.android.data.fileUploadBody
 import dev.rei.android.data.homeChatScope
 import dev.rei.android.data.models
+import dev.rei.android.data.offline.StagedFile
+import dev.rei.android.data.offline.deleteQuietly
+import dev.rei.android.data.AppBehaviorStore
 import dev.rei.android.data.sessionSkills
 import dev.rei.android.data.switchVersion
 import dev.rei.android.data.trace
@@ -178,6 +182,8 @@ class ChatViewModel(
     private val details: ShowDetailsStore,
     private val dispatchers: AppDispatchers = AppDispatchers(),
     private val linkedSessionId: String? = null,
+    private val preprocessor: dev.rei.android.feature.media.MediaPreprocessor? = null,
+    private val behavior: AppBehaviorStore? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatUiState(showDetails = details.enabled.value))
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
@@ -884,8 +890,23 @@ class ChatViewModel(
                     hasRoom = { current.sessionId == sessionId && current.attachments.size < AttachmentRef.MaxCount },
                     isStillActive = { current.sessionId == sessionId },
                     upload = { uri ->
-                        val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri) }
-                        api.uploadAttachment(sessionId, name, body)
+                        val staged = preprocessor?.stage(
+                            uri,
+                            dev.rei.android.feature.media.StageOptions(
+                                preset = behavior?.state?.value?.mediaPreset ?: dev.rei.android.data.MediaPreset.Balanced,
+                                stripGps = behavior?.state?.value?.stripGps ?: true,
+                            ),
+                        )
+                        if (staged != null) {
+                            try {
+                                api.uploadAttachment(sessionId, staged.displayName, fileUploadBody(staged.file, staged.mimeType))
+                            } finally {
+                                staged.file.deleteQuietly()
+                            }
+                        } else {
+                            val (name, body) = withContext(dispatchers.io) { resolver.uploadBody(uri) }
+                            api.uploadAttachment(sessionId, name, body)
+                        }
                     },
                     attach = { attachment -> tryAddAttachment(sessionId, attachment) },
                 )
@@ -897,6 +918,47 @@ class ChatViewModel(
                 mutableState.update { if (it.sessionId == sessionId) it.copy(uploading = false) else it }
             }
         }
+    }
+
+    /**
+     * Applies a share handed off from ShareActivity: puts its text in the composer and uploads the already-staged files
+     * as chat attachments. Each staged file is removed as soon as its upload succeeds, so a failed upload loses
+     * nothing and the periodic staging sweep handles anything that was never accepted.
+     */
+    fun acceptShareHandoff(text: String, files: List<StagedFile>): Boolean {
+        val api = session.currentApi ?: return false
+        val sessionId = current.sessionId ?: return false
+        if (current.uploading) {
+            mutableState.update { it.copy(notice = UiText.Resource(R.string.share_chat_busy)) }
+            return false
+        }
+        if (text.isNotBlank()) {
+            val merged = if (typed.isBlank()) text else "$typed\n\n$text"
+            replaceComposerText(merged)
+        }
+        if (files.isEmpty()) return true
+        uploadJob = viewModelScope.launch {
+            mutableState.update { if (it.sessionId == sessionId) it.copy(uploading = true) else it }
+            try {
+                val result = uploadAttachmentBatch(
+                    items = files,
+                    hasRoom = { current.sessionId == sessionId && current.attachments.size < AttachmentRef.MaxCount },
+                    isStillActive = { current.sessionId == sessionId },
+                    upload = { staged ->
+                        api.uploadAttachment(sessionId, staged.displayName, fileUploadBody(staged.file, staged.mimeType))
+                            .also { staged.file.deleteQuietly() }
+                    },
+                    attach = { attachment -> tryAddAttachment(sessionId, attachment) },
+                )
+                if (result.authFailure != null) session.reportFailure(result.authFailure)
+                if (result.notice != null) {
+                    mutableState.update { if (it.sessionId == sessionId) it.copy(notice = result.notice) else it }
+                }
+            } finally {
+                mutableState.update { if (it.sessionId == sessionId) it.copy(uploading = false) else it }
+            }
+        }
+        return true
     }
 
     /** Decide an approval. Runs in the application scope so rotation does not cancel the HTTP request. */
@@ -1049,6 +1111,8 @@ class ChatViewModel(
                     details = container.showDetailsStore,
                     dispatchers = container.dispatchers,
                     linkedSessionId = linkedSessionId,
+                    preprocessor = container.mediaPreprocessor,
+                    behavior = container.behaviorStore,
                 )
             }
         }

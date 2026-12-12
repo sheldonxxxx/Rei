@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -158,7 +159,8 @@ fun FileCard(
 private fun FileCardText(file: LibraryFile, date: String, minLines: Int = 1) {
     Text(file.name, style = MaterialTheme.typography.titleSmall, minLines = minLines, maxLines = 2, overflow = TextOverflow.Ellipsis)
     Text(
-        "${fileBytes(file.current.size)} · $date",
+        if (file.pendingUpload) stringResource(R.string.library_pending_upload)
+        else "${fileBytes(file.current.size)} · $date",
         style = MaterialTheme.typography.bodySmall.tabular(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
@@ -172,8 +174,13 @@ private fun FileThumbnail(file: LibraryFile, api: ReiApi?) {
     val ext = file.name.substringAfterLast('.', "").lowercase()
     val wantsThumbnail = api != null && ext in thumbnailTypes && previewKind(file.name, file.current.mediaType) == PreviewKind.Image
     val key = "${file.id}@${file.current.versionId}"
-    val image by produceState(thumbnails.get(key), key, api) {
-        if (wantsThumbnail && value == null) {
+    val local = remember(file.localThumbPath) {
+        file.localThumbPath?.let { path ->
+            runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+        }
+    }
+    val image by produceState(thumbnails.get(key) ?: local, key, api) {
+        if (wantsThumbnail && value == null && !file.pendingUpload) {
             value = loadPicture(api!!, "file:${file.id}@${file.current.versionId}", 480)?.also { thumbnails.put(key, it) }
         }
     }

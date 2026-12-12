@@ -148,6 +148,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 onOpenAgentSettings = ::openAgentSettings,
                 onOpenTrigger = ::openTrigger,
                 onOpenRun = { id, result -> if (id != env.state.sessionId) openWorkerResult(id, result) },
+                handoff = env.container.shareHandoff,
             )
         }
         composable<LinkedChatRoute> { entry ->
@@ -186,6 +187,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 onOpenTrigger = ::openTrigger,
                 onOpenRun = { source, result -> if (source != id) openWorkerResult(source, result) },
                 onBack = { nav.popBackStack() },
+                handoff = env.container.shareHandoff,
             )
         }
         composable<AgentSettingsRoute> { entry ->

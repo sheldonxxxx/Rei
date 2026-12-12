@@ -10,5 +10,6 @@ class ReiApplication : Application() {
         super.onCreate()
         ReiNotifications.ensureChannel(this)
         ReiFirebase.initialize(this)
+        container.start()
     }
 }

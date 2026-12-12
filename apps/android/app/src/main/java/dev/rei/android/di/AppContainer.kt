@@ -2,20 +2,37 @@ package dev.rei.android.di
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.provider.DocumentsContract
 import dev.rei.android.ReiFirebase
 import dev.rei.android.ReiNotifications
+import dev.rei.android.data.AppBehaviorStore
 import dev.rei.android.data.ChatCatalogRepository
 import dev.rei.android.data.CredentialStore
 import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.WorkspaceRepository
+import dev.rei.android.data.offline.OfflineCatalog
+import dev.rei.android.data.offline.OfflineCleanup
+import dev.rei.android.data.offline.OfflinePaths
+import dev.rei.android.data.offline.OfflineStore
+import dev.rei.android.data.offline.ShareHandoffStore
+import dev.rei.android.data.offline.SyncEngine
+import dev.rei.android.data.offline.SyncProgress
+import dev.rei.android.data.offline.SyncScheduler
+import dev.rei.android.data.offline.SyncStatusRepository
+import dev.rei.android.data.offline.UploadNotifications
 import dev.rei.android.feature.chat.ShowDetailsStore
+import dev.rei.android.feature.media.MediaPreprocessor
 import dev.rei.android.ui.theme.ThemePreferenceStore
 import dev.rei.android.update.UpdateManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 /** Dispatchers injected across repositories and ViewModels so tests can override them deterministically. */
 data class AppDispatchers(
@@ -29,7 +46,7 @@ data class AppDispatchers(
  * so feature ViewModels never reach into a God-ViewModel (`ReiViewModel`) or process-wide event singletons.
  */
 class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispatchers()) {
-    private val appContext = context.applicationContext
+    val appContext: Context = context.applicationContext
     val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + dispatchers.main)
 
     val credentials: CredentialsGateway = CredentialStore(appContext)
@@ -37,6 +54,13 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
     val themePreferenceStore: ThemePreferenceStore by lazy { ThemePreferenceStore.get(appContext) }
     val showDetailsStore: ShowDetailsStore by lazy { ShowDetailsStore.get(appContext) }
     val updateManager: UpdateManager by lazy { UpdateManager.get(appContext) }
+    val behaviorStore: AppBehaviorStore by lazy { AppBehaviorStore.get(appContext) }
+
+    val offlinePaths: OfflinePaths by lazy { OfflinePaths(appContext).also { it.prepare() } }
+    val offlineStore: OfflineStore by lazy { OfflineStore(appContext) }
+    val shareHandoff: ShareHandoffStore by lazy { ShareHandoffStore() }
+    val syncProgress: MutableStateFlow<SyncProgress?> = MutableStateFlow(null)
+    val mediaPreprocessor: MediaPreprocessor by lazy { MediaPreprocessor(appContext, offlinePaths) }
 
     val workspaceRepository: WorkspaceRepository by lazy {
         WorkspaceRepository(
@@ -53,6 +77,27 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             dispatchers = dispatchers,
             onSyncPush = { ReiFirebase.sync(appContext) },
             onSignedOut = { ReiNotifications.signedOut(appContext) },
+            onAccountCleared = { wipeLocal ->
+                kotlinx.coroutines.withContext(dispatchers.io) {
+                    runCatching {
+                        if (wipeLocal) {
+                            OfflineCleanup.run(appContext, offlineStore, shareHandoff)
+                        } else {
+                            // A 401/426 pauses sync; queued captures must be there when the person signs in again.
+                            SyncScheduler.cancelAll(appContext)
+                            offlineStore.resetInterrupted()
+                            shareHandoff.clear()
+                            dev.rei.android.feature.share.DirectShareManager.clear(appContext)
+                            runCatching {
+                                appContext.contentResolver.notifyChange(
+                                    DocumentsContract.buildRootsUri(OfflineCleanup.Authority),
+                                    null,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
             onOutdated = { updateManager.onClientOutdated() },
             openNotificationIntent = { intent -> ReiNotifications.open(appContext, intent) },
         )
@@ -65,5 +110,93 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             preferences = chatPreferences,
             dispatchers = dispatchers,
         )
+    }
+
+    val syncStatusRepository: SyncStatusRepository by lazy {
+        SyncStatusRepository(scope = appScope, store = offlineStore, dispatchers = dispatchers)
+    }
+
+    val syncEngine: SyncEngine by lazy {
+        SyncEngine(
+            store = offlineStore,
+            apiProvider = { sessionRepository.currentApi },
+            onAuthFailure = sessionRepository::reportFailure,
+            onProgress = { index, total, fileName -> syncProgress.value = SyncProgress(index, total, fileName) },
+            isUnmetered = ::isUnmetered,
+            wifiOnlyForLargeUploads = { behaviorStore.state.value.wifiOnlyLargeUploads },
+            conflictCopySuffix = appContext.getString(dev.rei.android.R.string.sync_conflict_copy_suffix),
+            defaultNoteTitle = appContext.getString(dev.rei.android.R.string.share_new_page_title),
+            onSynced = { op ->
+                if (op == dev.rei.android.data.offline.OutboxOp.KnowledgeCreate ||
+                    op == dev.rei.android.data.offline.OutboxOp.KnowledgeSave ||
+                    op == dev.rei.android.data.offline.OutboxOp.KnowledgeAppend
+                ) {
+                    workspaceRepository.notifyPagesChanged()
+                } else {
+                    workspaceRepository.notifyFilesChanged()
+                    notifyLibrary(null)
+                }
+            },
+        )
+    }
+
+    val offlineCatalog: OfflineCatalog by lazy {
+        OfflineCatalog(
+            context = appContext,
+            scope = appScope,
+            store = offlineStore,
+            session = sessionRepository,
+            workspace = workspaceRepository,
+            dispatchers = dispatchers,
+            onLibraryRefreshed = { folderId -> notifyLibrary(folderId) },
+        )
+    }
+
+    fun start() {
+        UploadNotifications.ensureChannel(appContext)
+        // Opening or creating the SQLite store and deleting old staging files stays off the main thread.
+        appScope.launch(dispatchers.io) {
+            offlineStore.resetInterrupted()
+            runCatching {
+                offlinePaths.sweepStaging(offlineStore.outbox().mapNotNull { it.stagedFilePath }.toSet())
+            }
+            appScope.launch(dispatchers.main) {
+                syncStatusRepository.start()
+                offlineCatalog.start()
+                appScope.launch(dispatchers.main) {
+                    sessionRepository.api.collect { api ->
+                        if (api != null) {
+                            SyncScheduler.enqueue(appContext)
+                            if (behaviorStore.state.value.wifiOnlyLargeUploads) {
+                                SyncScheduler.enqueue(appContext, requiresUnmetered = true)
+                            }
+                            notifyLibrary(null)
+                        }
+                    }
+                }
+                appScope.launch(dispatchers.main) {
+                    sessionRepository.changes.collect { type ->
+                        if (type == "knowledge.changed") workspaceRepository.notifyPagesChanged()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isUnmetered(): Boolean {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val capabilities = manager.activeNetwork?.let(manager::getNetworkCapabilities) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun notifyLibrary(folderId: String?) {
+        val parent = folderId?.let { "folder:$it" } ?: "root"
+        runCatching {
+            appContext.contentResolver.notifyChange(
+                DocumentsContract.buildChildDocumentsUri(OfflineCleanup.Authority, parent),
+                null,
+            )
+            appContext.contentResolver.notifyChange(DocumentsContract.buildRootsUri(OfflineCleanup.Authority), null)
+        }
     }
 }

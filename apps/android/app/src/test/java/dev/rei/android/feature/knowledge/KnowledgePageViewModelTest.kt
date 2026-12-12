@@ -1,6 +1,7 @@
 package dev.rei.android.feature.knowledge
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.SavedConnection
 import dev.rei.android.data.SessionRepository
@@ -35,6 +36,8 @@ import org.junit.Test
 class KnowledgePageViewModelTest {
     private val mainThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val dispatchers = AppDispatchers(io = Dispatchers.IO, default = Dispatchers.Default, main = mainThread)
+    private val models = mutableListOf<KnowledgePageViewModel>()
+    private val scopes = mutableListOf<CoroutineScope>()
 
     @Before
     fun setUp() {
@@ -43,9 +46,16 @@ class KnowledgePageViewModelTest {
 
     @After
     fun tearDown() {
+        models.forEach { it.viewModelScope.cancel() }
+        models.clear()
+        scopes.forEach { it.cancel() }
+        scopes.clear()
         Dispatchers.resetMain()
         mainThread.close()
     }
+
+    private fun model(initialTarget: String, session: SessionRepository, workspace: WorkspaceRepository, savedState: SavedStateHandle) =
+        KnowledgePageViewModel(initialTarget, session, workspace, savedState).also { models += it }
 
     private class FakeCredentials(@Volatile var saved: SavedConnection?) : CredentialsGateway {
         override fun load() = saved
@@ -55,6 +65,57 @@ class KnowledgePageViewModelTest {
 
     private fun pageJson(id: String, title: String, body: String, revision: Int = 1) =
         """{"page":{"id":"$id","title":"$title","description":"desc","metadata":{"tags":["ops"]},"revision":$revision,"locked":false,"pinned":false,"updatedAt":1},"body":"$body","ancestors":[],"children":[]}"""
+
+
+    @Test
+    fun aStaleSaveOffersKeepMineAgainstTheServerRevision() = runBlocking {
+        MockWebServer().use { server ->
+            var puts = 0
+            var gets = 0
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    request.path == "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    request.path == "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    request.path == "/api/knowledge/pages/p1" && request.method == "GET" -> {
+                        gets += 1
+                        MockResponse().setBody(pageJson("p1", "Server Title", "Server Body", revision = if (gets == 1) 1 else 2))
+                    }
+                    request.path == "/api/knowledge/pages/p1" && request.method == "PUT" -> {
+                        puts += 1
+                        if (puts == 1) {
+                            MockResponse().setResponseCode(409).setBody("""{"error":{"code":"conflict","message":"A newer revision exists"}}""")
+                        } else {
+                            MockResponse().setBody(pageJson("p1", "Mine", "Mine", revision = 3))
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            scopes += scope
+            val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
+            val workspace = WorkspaceRepository(scope, { session.currentApi })
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn } }
+
+            val vm = model("p1", session, workspace, SavedStateHandle())
+            withTimeout(5_000) { vm.state.first { it.page != null } }
+            vm.edit()
+            vm.setTitle("Mine")
+            vm.setBody("Mine")
+            vm.save()
+            val conflicted = withTimeout(5_000) { vm.state.first { it.conflict } }
+            assertEquals(2, conflicted.conflictServer?.revision)
+
+            vm.keepMineAfterConflict()
+            val saved = withTimeout(5_000) { vm.state.first { !it.conflict && it.page?.revision == 3 } }
+            assertEquals("Mine", saved.page?.title)
+            assertEquals(2, puts)
+            assertEquals(2, gets)
+            scope.cancel()
+        }
+    }
 
     @Test
     fun unsavedEditsSurviveProcessDeathViaSavedStateHandleAndTrashEmitsUndoNotice() = runBlocking {
@@ -70,6 +131,7 @@ class KnowledgePageViewModelTest {
             }
             val url = server.url("/").toString().removeSuffix("/")
             val scope = CoroutineScope(SupervisorJob() + mainThread)
+            scopes += scope
             val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
             val workspace = WorkspaceRepository(scope, { session.currentApi })
             val savedState = SavedStateHandle()
@@ -77,7 +139,7 @@ class KnowledgePageViewModelTest {
             session.restore()
             withTimeout(5_000) { session.state.first { it.signedIn } }
 
-            val vm = KnowledgePageViewModel("p1", session, workspace, savedState)
+            val vm = model("p1", session, workspace, savedState)
             val initial = withTimeout(5_000) { vm.state.first { it.page != null } }
             assertEquals("Server Title", initial.page?.title)
 
@@ -87,7 +149,7 @@ class KnowledgePageViewModelTest {
             assertTrue(vm.state.value.dirty)
 
             // Simulate process death by recreating the ViewModel with the same SavedStateHandle.
-            val recreated = KnowledgePageViewModel("p1", session, workspace, savedState)
+            val recreated = model("p1", session, workspace, savedState)
             val loadedAfterDeath = withTimeout(5_000) { recreated.state.first { it.page != null } }
             assertTrue(loadedAfterDeath.editing)
             assertEquals("Edited Draft Title", loadedAfterDeath.draft.title)

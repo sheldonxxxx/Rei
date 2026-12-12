@@ -49,7 +49,7 @@ private const val NewPlugin = "new"
 /**
  * Plugins: bundles of skills and MCP connections. List, import, create, edit, switch on and off, choose which agents get them,
  * retry connection setup, step back to an earlier revision, remove. A plugin's connection opens the native connector page.
- * [openId] opens one plugin straight away (a skill's "Part of the plugin"). Export stays on the web: it is a binary download.
+ * [openId] opens one plugin straight away (a skill's "Part of the plugin"). Export uses the system file picker.
  */
 @Composable
 fun PluginsScreen(api: ReiApi, onOpenPlugin: (String) -> Unit, onBack: () -> Unit) {

@@ -21,6 +21,14 @@ import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.UndoAction
 import dev.rei.android.data.WorkspaceRepository
+import dev.rei.android.data.offline.KnowledgeSyncConflict
+import dev.rei.android.data.offline.KnowledgeWritePayload
+import dev.rei.android.data.offline.OfflinePayloads
+import dev.rei.android.data.offline.OfflineStore
+import dev.rei.android.data.offline.OutboxOp
+import dev.rei.android.data.offline.OutboxState
+import dev.rei.android.data.offline.SyncEngine
+import dev.rei.android.data.offline.SyncScheduler
 import dev.rei.android.data.addTag
 import dev.rei.android.data.createKnowledgePage
 import dev.rei.android.data.knowledgePage
@@ -92,9 +100,14 @@ data class PageUiState(
     val saveError: UiText? = null,
     /** The server holds a newer revision than the one being edited (HTTP 409). */
     val conflict: Boolean = false,
+    val conflictServer: KnowledgePageData? = null,
     val source: String? = null,
     val convertingSource: Boolean = false,
     val updatingPage: Boolean = false,
+    /** A queued capture or save lost a race with another writer. */
+    val syncConflict: KnowledgeSyncConflict? = null,
+    /** The last save is on this phone and waits for a connection. */
+    val queuedOffline: Boolean = false,
 ) {
     val isNew get() = pageId == null
     private val original get() = page?.let { PageDraft(it.title, it.description, it.body, it.tags) } ?: PageDraft()
@@ -124,6 +137,7 @@ private const val KeyAskChat = "knowledge_ask_chat"
 private const val KeyAskRequest = "knowledge_ask_request"
 private const val KeyAskAgent = "knowledge_ask_agent"
 private const val KeyAskQuestion = "knowledge_ask_question"
+private const val KeyQueuedCreate = "knowledge_queued_create"
 
 /**
  * One Knowledge page: read view first, an editor on demand, favorite, Trash and restore.
@@ -135,6 +149,9 @@ class KnowledgePageViewModel(
     private val workspace: WorkspaceRepository,
     private val savedStateHandle: SavedStateHandle,
     private val parentId: String? = null,
+    private val syncEngine: SyncEngine? = null,
+    private val offlineStore: OfflineStore? = null,
+    private val requestSync: () -> Unit = {},
 ) : ViewModel() {
     private val savedPageId: String? = if (savedStateHandle.contains(KeyPageId)) {
         savedStateHandle.get<String>(KeyPageId)
@@ -172,6 +189,83 @@ class KnowledgePageViewModel(
         if (savedPageId != null) {
             fetch(savedPageId, keepEditing = restoredEditing)
         }
+        viewModelScope.launch {
+            offlineStore?.changes?.collect { refreshSyncConflict() }
+        }
+        viewModelScope.launch {
+            workspace.pagesChanged.collect { if (!mutable.value.editing) refreshRead() }
+        }
+    }
+
+    private fun refreshSyncConflict() {
+        val store = offlineStore ?: return
+        val engine = syncEngine ?: return
+        val pageId = mutable.value.pageId
+        if (pageId == null) {
+            val queuedId = savedStateHandle.get<String>(KeyQueuedCreate) ?: return
+            viewModelScope.launch {
+                val created = withContext(Dispatchers.IO) {
+                    val item = store.outboxItem(queuedId) ?: return@withContext null
+                    if (item.state == OutboxState.Done && item.targetId != null) store.knowledgeBody(item.targetId)?.let { item.targetId } else null
+                }
+                val target = created ?: return@launch
+                if (mutable.value.editing && mutable.value.dirty) return@launch
+                val page = withContext(Dispatchers.IO) { cachedPage(target) } ?: return@launch
+                adoptCreatedPage(page)
+            }
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                val conflict = engine.knowledgeConflict(pageId)
+                val queued = store.outboxForPage(pageId).any { it.op == OutboxOp.KnowledgeSave }
+                conflict to queued
+            }
+            val (conflict, queued) = snapshot
+            if (conflict != mutable.value.syncConflict) mutable.update { it.copy(syncConflict = conflict) }
+            if (queued != mutable.value.queuedOffline) mutable.update { it.copy(queuedOffline = queued) }
+        }
+    }
+
+    private fun adoptCreatedPage(page: KnowledgePageData) {
+        savedStateHandle[KeyPageId] = page.id
+        savedStateHandle.remove<String>(KeyQueuedCreate)
+        clearSource()
+        persistDraftState(editing = false, draft = PageDraft(page.title, page.description, page.body, page.tags), tagEntry = "")
+        mutable.value = PageUiState(pageId = page.id, page = page, loading = false)
+        workspace.notifyPagesChanged()
+        workspace.showNotice(UiText.Resource(R.string.knowledge_saved_offline))
+    }
+
+    fun keepMineConflict() {
+        val conflict = mutable.value.syncConflict ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { syncEngine?.keepMine(conflict.outboxId) }
+            requestSync()
+            mutable.update { it.copy(syncConflict = null) }
+        }
+    }
+
+    fun keepServerConflict() {
+        val conflict = mutable.value.syncConflict ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { syncEngine?.keepServer(conflict.outboxId) }
+            val page = mutable.value.page
+            val next = page?.copy(body = conflict.serverBody, revision = conflict.serverRevision)
+            val draft = next?.let { PageDraft(it.title, it.description, it.body, it.tags) } ?: mutable.value.draft
+            persistDraftState(editing = false, draft = draft, tagEntry = "")
+            mutable.update { it.copy(syncConflict = null, saveError = null, page = next, draft = draft, editing = false) }
+        }
+    }
+
+    fun saveConflictCopy() {
+        val conflict = mutable.value.syncConflict ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { syncEngine?.saveAsCopy(conflict.outboxId) }
+            requestSync()
+            mutable.update { it.copy(syncConflict = null) }
+            workspace.showNotice(UiText.Resource(R.string.sync_saved_copy))
+        }
     }
 
     fun retry() {
@@ -186,26 +280,74 @@ class KnowledgePageViewModel(
         load = viewModelScope.launch {
             try {
                 val page = api.knowledgePage(id)
+                val queuedLocal = withContext(Dispatchers.IO) {
+                    if (offlineStore?.outboxForPage(id)?.any { it.op == OutboxOp.KnowledgeSave } == true) cachedPage(id) else null
+                }
+                withContext(Dispatchers.IO) { offlineStore?.cacheKnowledgePage(page) }
+                val shown = queuedLocal?.let {
+                    page.copy(title = it.title, description = it.description, body = it.body, tags = it.tags)
+                } ?: page
                 mutable.update { current ->
                     val preserveDraft = keepEditing && current.editing
-                    val nextDraft = if (preserveDraft) current.draft else PageDraft(page.title, page.description, page.body, page.tags)
+                    val nextDraft = if (preserveDraft) current.draft else PageDraft(shown.title, shown.description, shown.body, shown.tags)
                     current.copy(
-                        page = page,
+                        page = shown,
                         loading = false,
                         error = null,
                         saving = false,
                         conflict = false,
+                        conflictServer = null,
                         saveError = null,
                         editing = preserveDraft,
                         draft = nextDraft,
+                        queuedOffline = queuedLocal != null,
                     )
                 }
+                refreshSyncConflict()
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                mutable.update { it.copy(loading = false, error = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_open))) }
+                val cached = if (offlineFailure(failure)) withContext(Dispatchers.IO) { cachedPage(id) } else null
+                if (cached != null) {
+                    mutable.update { current ->
+                        val preserveDraft = keepEditing && current.editing
+                        current.copy(
+                            page = cached,
+                            loading = false,
+                            error = null,
+                            editing = preserveDraft,
+                            draft = if (preserveDraft) current.draft else PageDraft(cached.title, cached.description, cached.body, cached.tags),
+                        )
+                    }
+                } else {
+                    mutable.update { it.copy(loading = false, error = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_open))) }
+                }
             }
         }
+    }
+
+    /** The last server copy kept on this phone, for opening a page when the network is down. */
+    private fun cachedPage(id: String): KnowledgePageData? {
+        val store = offlineStore ?: return null
+        val node = store.knowledgeNode(id) ?: return null
+        val body = store.knowledgeBody(id) ?: return null
+        return KnowledgePageData(
+            id = node.id,
+            parentId = node.parentId,
+            title = node.title,
+            description = node.description,
+            tags = body.tags,
+            revision = body.baseRevision,
+            locked = node.locked,
+            pinned = node.pinned,
+            trashedAt = null,
+            updatedAt = node.updatedAt,
+            updatedBy = "",
+            body = body.body,
+            ancestors = emptyList(),
+            children = emptyList(),
+            inbox = node.inbox,
+        )
     }
 
     fun edit() {
@@ -214,7 +356,7 @@ class KnowledgePageViewModel(
         val draft = PageDraft(page.title, page.description, page.body, page.tags)
         savedStateHandle[KeyBaseRevision] = page.revision
         persistDraftState(editing = true, draft = draft, tagEntry = "")
-        mutable.update { it.copy(editing = true, draft = draft, saveError = null, conflict = false, tagEntry = "", tagError = null) }
+        mutable.update { it.copy(editing = true, draft = draft, saveError = null, conflict = false, conflictServer = null, tagEntry = "", tagError = null) }
     }
 
     fun cancelEdit() {
@@ -223,7 +365,7 @@ class KnowledgePageViewModel(
         persistDraftState(editing = false, draft = draft, tagEntry = "")
         clearSource()
         mutable.update {
-            it.copy(editing = false, saveError = null, conflict = false, tagEntry = "", tagError = null, draft = draft, source = null)
+            it.copy(editing = false, saveError = null, conflict = false, conflictServer = null, tagEntry = "", tagError = null, draft = draft, source = null)
         }
     }
 
@@ -327,7 +469,14 @@ class KnowledgePageViewModel(
         }
         val draft = current.draft.copy(title = current.draft.title.trim(), tags = tags)
         val baseRevision = savedStateHandle.get<Int>(KeyBaseRevision) ?: current.page?.revision
-        mutable.update { it.copy(saving = true, saveError = null, conflict = false) }
+        val queuedCreate = current.pageId == null && savedStateHandle.get<String>(KeyQueuedCreate) != null
+        val queuedSave = current.pageId != null && current.queuedOffline
+        if (queuedCreate || queuedSave) {
+            mutable.update { it.copy(saving = true, saveError = null) }
+            viewModelScope.launch { saveOffline(current, draft, baseRevision) }
+            return
+        }
+        mutable.update { it.copy(saving = true, saveError = null, conflict = false, conflictServer = null) }
         viewModelScope.launch {
             try {
                 val page = when {
@@ -336,6 +485,7 @@ class KnowledgePageViewModel(
                     else -> api.saveKnowledgePage(current.page.id, baseRevision ?: current.page.revision, draft.title, draft.description, draft.body, draft.tags)
                 }
                 savedStateHandle[KeyPageId] = page.id
+                savedStateHandle.remove<String>(KeyQueuedCreate)
                 clearSource()
                 persistDraftState(editing = false, draft = PageDraft(page.title, page.description, page.body, page.tags), tagEntry = "")
                 mutable.value = PageUiState(pageId = page.id, page = page, loading = false)
@@ -343,23 +493,149 @@ class KnowledgePageViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: ReiApiException) {
+                if (failure.status in setOf(401, 426)) session.reportFailure(failure)
                 if (failure.status == 409) {
-                    mutable.update { it.copy(saving = false, conflict = true, saveError = UiText.Resource(R.string.knowledge_page_err_conflict)) }
+                    val pageId = current.page?.id
+                    val server = pageId?.let { runCatching { api.knowledgePage(it) }.getOrNull() }
+                    mutable.update {
+                        it.copy(
+                            saving = false,
+                            conflict = true,
+                            conflictServer = server,
+                            saveError = UiText.Resource(R.string.knowledge_page_err_conflict),
+                        )
+                    }
+                } else if (offlineFailure(failure)) {
+                    saveOffline(current, draft, baseRevision)
                 } else {
                     mutable.update { it.copy(saving = false, saveError = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_save))) }
                 }
+            } catch (failure: Exception) {
+                if (offlineFailure(failure)) saveOffline(current, draft, baseRevision)
+                else mutable.update { it.copy(saving = false, saveError = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_save))) }
+            }
+        }
+    }
+
+    private fun offlineFailure(failure: Exception): Boolean {
+        val status = (failure as? ReiApiException)?.status
+        return when {
+            status != null -> status == 0 || status in 500..599
+            failure is java.io.IOException -> true
+            else -> false
+        }
+    }
+
+    /** Queues the draft locally and lets the worker retry it; the editor stays open and says so. */
+    private suspend fun saveOffline(current: PageUiState, draft: PageDraft, baseRevision: Int?) {
+        val store = offlineStore
+        if (store == null) {
+            mutable.update { it.copy(saving = false, saveError = UiText.Resource(R.string.knowledge_page_err_save)) }
+            return
+        }
+        if (current.source != null) {
+            mutable.update { it.copy(saving = false, saveError = UiText.Resource(R.string.knowledge_page_err_save)) }
+            return
+        }
+        val page = current.page
+        val payload = OfflinePayloads.knowledge(
+            KnowledgeWritePayload(
+                title = draft.title,
+                description = draft.description,
+                body = draft.body,
+                tags = draft.tags,
+                parentId = if (page == null) parentId else null,
+            ),
+        )
+        var adopted = false
+        withContext(Dispatchers.IO) {
+            if (page == null) {
+                val queuedId = savedStateHandle.get<String>(KeyQueuedCreate)
+                val existing = queuedId?.let(store::outboxItem)
+                if (existing != null && existing.state == OutboxState.Done && existing.targetId != null) {
+                    cachedPage(existing.targetId)?.let { created ->
+                        adoptCreatedPage(created)
+                        adopted = true
+                    }
+                    return@withContext
+                }
+                if (existing != null) {
+                    store.rewritePayload(existing.id, OutboxOp.KnowledgeCreate, payload, null)
+                } else {
+                    val id = store.enqueue(OutboxOp.KnowledgeCreate, null, null, payload)
+                    savedStateHandle[KeyQueuedCreate] = id
+                }
+            } else {
+                val revision = baseRevision ?: page.revision
+                store.writeKnowledgeDraft(page.id, draft.title, draft.description, draft.body, draft.tags, revision)
+                val pending = store.outboxForPage(page.id).firstOrNull { it.op == OutboxOp.KnowledgeSave }
+                if (pending != null) {
+                    store.rewritePayload(pending.id, OutboxOp.KnowledgeSave, payload, revision.toString(), page.id)
+                } else {
+                    store.enqueue(OutboxOp.KnowledgeSave, page.id, revision.toString(), payload)
+                }
+                mutable.update {
+                    it.copy(
+                        page = page.copy(title = draft.title, description = draft.description, body = draft.body, tags = draft.tags),
+                        draft = draft,
+                    )
+                }
+            }
+        }
+        if (adopted) return
+        requestSync()
+        workspace.notifyPagesChanged()
+        workspace.showNotice(UiText.Resource(R.string.knowledge_saved_offline))
+        mutable.update { it.copy(saving = false, queuedOffline = true, saveError = null) }
+    }
+
+    /** After a direct 409: save the draft over the revision the server just reported. */
+    fun keepMineAfterConflict() {
+        val server = mutable.value.conflictServer ?: return
+        savedStateHandle[KeyBaseRevision] = server.revision
+        mutable.update { it.copy(conflict = false, conflictServer = null, saveError = null) }
+        save()
+    }
+
+    /** After a direct 409: create the local draft as a separate page and open it. */
+    fun saveCopyAfterConflict() {
+        val api = api ?: return
+        val current = mutable.value
+        val draft = current.draft.copy(title = current.draft.title.ifBlank { prefillTitle(current.draft.body) })
+        if (draft.title.isBlank() && draft.body.isBlank()) return
+        mutable.update { it.copy(saving = true, saveError = null) }
+        viewModelScope.launch {
+            try {
+                val page = api.createKnowledgePage(
+                    draft.title + " (Conflict copy)",
+                    draft.description,
+                    draft.body,
+                    draft.tags,
+                    parentId,
+                )
+                savedStateHandle[KeyPageId] = page.id
+                savedStateHandle.remove<String>(KeyQueuedCreate)
+                clearSource()
+                persistDraftState(editing = false, draft = PageDraft(page.title, page.description, page.body, page.tags), tagEntry = "")
+                mutable.value = PageUiState(pageId = page.id, page = page, loading = false)
+                workspace.notifyPagesChanged()
+                workspace.showNotice(UiText.Resource(R.string.sync_saved_copy))
+            } catch (failure: CancellationException) {
+                throw failure
             } catch (failure: Exception) {
                 mutable.update { it.copy(saving = false, saveError = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_save))) }
             }
         }
     }
 
+    private fun prefillTitle(body: String): String = body.lineSequence().firstOrNull()?.trim()?.take(80).orEmpty()
+
     /** After a conflict: drop the draft and load the newer revision. */
     fun reloadLatest() {
         val id = mutable.value.pageId ?: return
         clearSource()
         persistDraftState(editing = false, draft = PageDraft(), tagEntry = "")
-        mutable.update { s -> s.copy(editing = false, conflict = false, saveError = null, loading = true, source = null) }
+        mutable.update { s -> s.copy(editing = false, conflict = false, conflictServer = null, saveError = null, loading = true, source = null) }
         fetch(id, keepEditing = false)
     }
 
@@ -529,6 +805,9 @@ class KnowledgePageViewModel(
                     workspace = container.workspaceRepository,
                     savedStateHandle = createSavedStateHandle(),
                     parentId = parentId,
+                    syncEngine = container.syncEngine,
+                    offlineStore = container.offlineStore,
+                    requestSync = { SyncScheduler.enqueue(container.appContext) },
                 )
             }
         }

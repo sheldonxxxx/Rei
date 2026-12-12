@@ -1,6 +1,7 @@
 package dev.rei.android.feature.library
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.LibrarySort
 import dev.rei.android.data.LibraryTab
@@ -37,6 +38,7 @@ import org.junit.Test
 class LibraryViewModelTest {
     private val mainThread = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val dispatchers = AppDispatchers(io = Dispatchers.IO, default = Dispatchers.Default, main = mainThread)
+    private val models = mutableListOf<LibraryViewModel>()
 
     @Before
     fun setUp() {
@@ -45,9 +47,14 @@ class LibraryViewModelTest {
 
     @After
     fun tearDown() {
+        models.forEach { it.viewModelScope.cancel() }
+        models.clear()
         Dispatchers.resetMain()
         mainThread.close()
     }
+
+    private fun model(session: SessionRepository, workspace: WorkspaceRepository, savedState: SavedStateHandle) =
+        LibraryViewModel(session, workspace, savedState, dispatchers).also { models += it }
 
     private class FakeCredentials(@Volatile var saved: SavedConnection?) : CredentialsGateway {
         override fun load() = saved
@@ -85,7 +92,7 @@ class LibraryViewModelTest {
             session.restore()
             withTimeout(5_000) { session.state.first { it.signedIn } }
 
-            val vm = LibraryViewModel(session, workspace, savedState, dispatchers)
+            val vm = model(session, workspace, savedState)
             val loaded = withTimeout(5_000) { vm.state.first { it.loaded } }
             assertEquals(1, loaded.files.size)
             assertEquals("notes.md", loaded.files.single().name)
@@ -99,7 +106,7 @@ class LibraryViewModelTest {
             }
 
             // Recreating the ViewModel with the same SavedStateHandle preserves tab and sort.
-            val restoredVm = LibraryViewModel(session, workspace, savedState, dispatchers)
+            val restoredVm = model(session, workspace, savedState)
             assertEquals(LibraryTab.Favorites, restoredVm.state.value.query.tab)
             assertEquals(LibrarySort.Name, restoredVm.state.value.query.sort)
 
@@ -146,7 +153,7 @@ class LibraryViewModelTest {
                 withTimeout(5_000) { session.state.first { it.signedIn } }
 
                 val savedState = SavedStateHandle()
-                val vm = LibraryViewModel(session, workspace, savedState, dispatchers)
+                val vm = model(session, workspace, savedState)
                 withTimeout(5_000) { vm.state.first { it.loaded } }
                 withContext(mainThread) { vm.openFolder("root"); vm.setListView(true) }
                 val inFolder = withTimeout(5_000) { vm.state.first { it.loaded && it.query.folderId == "root" } }

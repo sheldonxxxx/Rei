@@ -1,7 +1,9 @@
 package dev.rei.android.feature.settings
 
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -18,6 +20,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsSupportTest {
     private val dispatcher = StandardTestDispatcher()
+    private val models = mutableListOf<SettingsScreenViewModel>()
 
     @Before
     fun setUp() {
@@ -26,12 +29,16 @@ class SettingsSupportTest {
 
     @After
     fun tearDown() {
+        models.forEach { it.viewModelScope.cancel() }
+        models.clear()
         Dispatchers.resetMain()
     }
 
+    private fun model() = SettingsScreenViewModel().also { models += it }
+
     @Test
     fun distinctSlotsWithSameKeyKeepIndependentResources() = runTest(dispatcher) {
-        val vm = SettingsScreenViewModel()
+        val vm = model()
         val key = "api"
         val docs = vm.resource("memory.docs", key) { listOf("doc1") }
         val names = vm.resource("memory.agentNames", key) { mapOf("a1" to "Rei") }
@@ -45,7 +52,7 @@ class SettingsSupportTest {
 
     @Test
     fun distinctSlotsWithDifferentKeysDoNotResetEachOther() = runTest(dispatcher) {
-        val vm = SettingsScreenViewModel()
+        val vm = model()
         val agents = vm.resource("usage.agents", "api") { mapOf("a1" to "Rei") }
         val report = vm.resource("usage.report", "30d") { 42 }
         advanceUntilIdle()
@@ -59,7 +66,7 @@ class SettingsSupportTest {
 
     @Test
     fun sameSlotReloadsWhenKeyChanges() = runTest(dispatcher) {
-        val vm = SettingsScreenViewModel()
+        val vm = model()
         val first = vm.resource("memory.history", "line-1") { "v1" }
         advanceUntilIdle()
         assertEquals("v1", first.value)
