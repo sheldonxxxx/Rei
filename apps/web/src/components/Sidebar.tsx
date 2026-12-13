@@ -1,5 +1,5 @@
 import { type Agent, isPinScheduleActive, type Session, type SpaceSummary } from "@rei/protocol";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import {
@@ -61,6 +61,8 @@ interface Props {
   /** Wide screens: temporarily slid out to 0px while an auxiliary side panel (e.g., Knowledge quick view) is open. */
   hidden?: boolean;
   onCollapse?: () => void;
+  /** A warning shown above the chat list. */
+  notice?: ReactNode;
 }
 
 export const SIDEBAR_SHORTCUT = "Ctrl+\\";
@@ -93,6 +95,7 @@ export function Sidebar({
   collapsed = false,
   hidden = false,
   onCollapse,
+  notice,
 }: Props) {
   const activeAgentId = activeProp === undefined ? selectActiveAgentId(global, selectedId) : activeProp;
   const _activeAgent = global.agents.find((a) => a.id === activeAgentId);
@@ -522,6 +525,7 @@ export function Sidebar({
             </DropdownMenu>
           </div>
         </div>
+        {notice}
         {actionError && <InlineAlert className="mx-2.5 my-2 px-2.5 py-2 text-xs">{actionError}</InlineAlert>}
         {global.ready && sessions.length === 0 && !pagination?.loading && !pagination?.more ? (
           <p className="empty-hint px-2.5 py-6 text-sm text-muted-foreground">No chats yet. Start a chat to begin.</p>

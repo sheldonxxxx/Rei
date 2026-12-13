@@ -10,6 +10,7 @@ import type { Clock } from "../util/clock.ts";
 import { badRequest } from "../util/errors.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { type Embedder, EmbedderError, semanticKey } from "./embedder.ts";
+import { EmbedderHealth, HEALTH_TICK_MS } from "./embedder-health.ts";
 import { FUSION } from "./fusion.ts";
 import { HistoryIndex, type IndexableItem, indexableToolText, type SearchFilters } from "./index.ts";
 import { IndexWorker, realTimers, type Timers } from "./worker.ts";
@@ -63,6 +64,8 @@ export class HistoryIndexing {
   readonly #workerDeps: HistoryIndexingDeps;
   #configuring = false;
   readonly #index: HistoryIndex;
+  readonly #health: EmbedderHealth;
+  #healthTimer: unknown;
   readonly #retrieval: RetrievalStore | undefined;
   readonly #outbox: RetrievalOutbox | undefined;
   readonly #syncer: RetrievalSyncer | undefined;
@@ -85,6 +88,12 @@ export class HistoryIndexing {
         ? undefined
         : deps.embedder;
     this.#timers = deps.timers ?? realTimers;
+    this.#health = new EmbedderHealth({
+      store: deps.store,
+      clock: deps.clock,
+      log: deps.log,
+      changed: () => this.#announceIndex(),
+    });
     this.#retrieval = deps.retrieval;
     this.#outbox = deps.retrieval ? new RetrievalOutbox(deps.store.db, deps.clock) : undefined;
     this.#index = new HistoryIndex(deps.store.db, deps.clock, this.#outbox);
@@ -109,6 +118,7 @@ export class HistoryIndexing {
       ...(this.#retrieval ? { retrieval: this.#retrieval } : {}),
       ...deps.worker,
     });
+    if (this.#embedder) this.#embedder.observer = this.#health;
   }
 
   setupSettings(): import("@rei/protocol").MemorySetupSettings {
@@ -135,7 +145,11 @@ export class HistoryIndexing {
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('memory_search_enabled', ?)",
         String(enabled),
       );
+      // A call still running against the old settings says nothing about the new ones.
+      if (this.#embedder) this.#embedder.observer = undefined;
+      this.#health.reset();
       this.#embedder = enabled ? this.#configuredEmbedder : undefined;
+      if (this.#embedder) this.#embedder.observer = this.#health;
       this.#worker = new IndexWorker({
         index: this.#index,
         embedder: this.#embedder,
@@ -176,8 +190,17 @@ export class HistoryIndexing {
         }
       },
     };
+    if (!this.#embedder) this.#health.reset();
     this.#syncer?.kick();
     this.catchUp();
+    const tick = () => {
+      this.#healthTimer = this.#timers.set(() => {
+        tick();
+        const embedder = this.#embedder;
+        if (embedder) void this.#health.tick(() => embedder.probe());
+      }, HEALTH_TICK_MS);
+    };
+    tick();
     const loop = () => {
       this.#rescan = this.#timers.set(() => {
         this.catchUp();
@@ -190,6 +213,8 @@ export class HistoryIndexing {
   stop(): void {
     this.#worker.stop();
     this.#syncer?.stop();
+    if (this.#embedder) this.#embedder.observer = undefined;
+    if (this.#healthTimer !== undefined) this.#timers.clear(this.#healthTimer);
     if (this.#rescan !== undefined) this.#timers.clear(this.#rescan);
     if (this.#statusTimer !== undefined) this.#timers.clear(this.#statusTimer);
     if (this.#store.memoryHooks) this.#store.memoryHooks = undefined;
@@ -279,7 +304,8 @@ export class HistoryIndexing {
   }
 
   status(): IndexStatus {
-    const status = this.#worker.status();
+    const failing = this.#embedder ? this.#health.failure() : undefined;
+    const status = { ...this.#worker.status(), ...(failing ? { failing } : {}) };
     if (!this.#syncer) return status;
     const behind = this.#syncer.status();
     // The queue between SQLite and the search service: how far behind it is, and the last thing that went wrong there.

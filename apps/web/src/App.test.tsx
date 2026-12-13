@@ -882,7 +882,8 @@ describe("Main: memory", () => {
     await waitFor(() => expect(api.getMemory).toHaveBeenCalledTimes(base + 1));
     expect(api.getIndexStatus).toHaveBeenCalledTimes(baseIndex);
     act(() => stream("/api/stream").emit({ type: "memory.changed", what: "index" }));
-    await waitFor(() => expect(api.getIndexStatus).toHaveBeenCalledTimes(baseIndex + 1));
+    // The Memory page and the app-wide embedding warning each read the index.
+    await waitFor(() => expect(api.getIndexStatus).toHaveBeenCalledTimes(baseIndex + 2));
     expect(api.getMemory).toHaveBeenCalledTimes(base + 1);
   });
 

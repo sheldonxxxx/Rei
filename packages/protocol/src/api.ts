@@ -553,7 +553,8 @@ export type NotifyEvent =
   | "trigger_failed"
   | "trigger_paused"
   | "session_done"
-  | "backup_failed";
+  | "backup_failed"
+  | "system_problem";
 /**
  * What a notification carries, on every delivery channel: the event, where it points (`sessionId`, and `messageId` when it
  * is about one message; `sessionId` is "" for a test) and its plain text. A client builds its own route from the ids; the

@@ -189,7 +189,7 @@ export type DevicePresenceRequest = Static<typeof DevicePresenceRequestSchema>;
  * - replies: a chat, or a scheduled task that does not report to the home chat, has finished (session_done)
  * - trigger_results: a scheduled task has a result (trigger_report)
  * - trigger_problems: a scheduled task failed or was paused (trigger_failed, trigger_paused)
- * - backups: a backup needs attention (backup_failed)
+ * - backups: a backup needs attention, or a service Rei depends on keeps failing (backup_failed, system_problem)
  */
 export const NOTIFY_CATEGORIES = [
   "approvals",
@@ -216,6 +216,7 @@ export function notifyCategory(event: NotifyEvent): NotifyCategory {
     case "trigger_paused":
       return "trigger_problems";
     case "backup_failed":
+    case "system_problem":
       return "backups";
   }
 }

@@ -38,7 +38,7 @@ const CATEGORY_TEXT: Record<NotifyCategory, { title: string; help: string }> = {
   },
   trigger_results: { title: "Scheduled task results", help: "A scheduled task has something to report" },
   trigger_problems: { title: "Scheduled task problems", help: "A scheduled task failed or was paused" },
-  backups: { title: "Backup problems", help: "A backup needs attention" },
+  backups: { title: "Backup and system problems", help: "A backup or the embedding provider needs attention" },
 };
 
 /** Settings → Notifications: browser notifications, previews, and what this device is notified about. */

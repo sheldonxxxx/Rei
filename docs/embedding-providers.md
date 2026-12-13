@@ -36,6 +36,10 @@ The server sends inference through authenticated gateway routes. Only `/embeddin
 
 Each call waits at most 30 seconds, so Rei bounds a call for documents by estimated tokens (4,000) as well as by the number of inputs (64). One input longer than that goes alone. A call that times out is halved and retried, down to a single input. A single input that times out while the provider still answers a tiny request is tried once more and then skipped, with a `memory.entry_not_embeddable` or `knowledge.meaning_timed_out` warning; it stays findable by keyword. A skipped history entry is tried again after a rebuild, and a skipped Knowledge section after it is edited or the server restarts. If the tiny request times out too, the provider counts as down and nothing is skipped.
 
+## When the provider fails
+
+While calls to the provider fail, Rei says so: a warning across the web app (from the second failed call), the state, start time, failure count and last error in **Settings → Memory**, and a warning from `./rei doctor`. Keyword search keeps working. After 30 minutes it sends one notification, in the **Backup and system problems** category. All of it clears by itself once embedding succeeds again; saving the embedding settings starts over. A single text the provider refuses is not counted.
+
 ## Web search
 
 Configure **Settings → Providers → Web search** in the web app; the CLI and `containers/.secrets/` have no search settings. Choose keyless Exa, Exa with an API key, Brave, Tavily, TinyFish, an external SearXNG instance, or Off. Existing provider combinations can be retained with **Keep current providers**. Keys are write-only and blank input retains the saved key. SearXNG requires its URL and optionally authentication. Changes apply immediately and persist in the gateway.
