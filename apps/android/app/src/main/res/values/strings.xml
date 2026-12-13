@@ -1115,8 +1115,8 @@
     <string name="settings_notif_cat_trigger_results_summary">A scheduled task has something to report.</string>
     <string name="settings_notif_cat_trigger_problems">Scheduled task problems</string>
     <string name="settings_notif_cat_trigger_problems_summary">A scheduled task failed or was paused.</string>
-    <string name="settings_notif_cat_backups">Backup problems</string>
-    <string name="settings_notif_cat_backups_summary">A backup needs attention.</string>
+    <string name="settings_notif_cat_backups">Backup and system problems</string>
+    <string name="settings_notif_cat_backups_summary">A backup or the embedding provider needs attention.</string>
     <string name="settings_notif_test">Send test notification</string>
     <string name="settings_notif_test_sent">Test notification sent.</string>
     <string name="settings_notif_android_settings">Android notification settings</string>

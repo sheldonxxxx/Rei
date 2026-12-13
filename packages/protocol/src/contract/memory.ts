@@ -72,6 +72,7 @@ export const IndexStatusSchema = named(
     lastError: nullable(str()),
     remote: bool(),
     indexing: opt(obj({ pending: int(), lastError: nullable(str()) })),
+    failing: opt(obj({ since: num(), failures: int(), error: str() })),
   }),
 );
 true satisfies Same<Static<typeof IndexStatusSchema>, IndexStatus>;

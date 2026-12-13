@@ -236,6 +236,8 @@ export class IndexWorker {
         this.#d.log.info("memory.vector_set_active", { setId: target.id });
         this.#d.changed();
       }
+      // The probe answered and nothing is waiting: an earlier failure is over.
+      this.#ok();
       return "idle";
     }
     try {

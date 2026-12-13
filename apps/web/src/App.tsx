@@ -4,6 +4,7 @@ import type { Api } from "./api/client.ts";
 import { ApiError, createApi, describeError } from "./api/client.ts";
 import { BackgroundActivity } from "./components/BackgroundActivity.tsx";
 import { ChatView } from "./components/ChatView.tsx";
+import { EmbeddingBanner, useEmbeddingFailure } from "./components/EmbeddingHealth.tsx";
 import { FirstTimeSetupDialog } from "./components/FirstTimeSetupDialog.tsx";
 import { NewAgentDialog } from "./components/full/NewAgentDialog.tsx";
 import { HistorySearchDialog } from "./components/HistorySearch.tsx";
@@ -146,6 +147,7 @@ export function Main({
   // Reloaded when Settings closes, where connectors are added, renamed and removed.
   const [connectorNames, setConnectorNames] = useState<ReadonlyMap<string, string>>(new Map());
   const settingsOpen = settings !== null;
+  const embeddingFailing = useEmbeddingFailure(api, memoryRev.index);
   useEffect(() => {
     if (settingsOpen) return;
     let cancelled = false;
@@ -438,9 +440,14 @@ export function Main({
               collapsed={sidebarCollapsed}
               hidden={sidebarHidden}
               onCollapse={toggleSidebar}
+              notice={<EmbeddingBanner failing={embeddingFailing} className="mx-2.5 my-2 text-xs md:hidden" />}
             />
             <div className="main relative flex min-h-0 min-w-0 flex-col bg-background">
               {error && <InlineAlert className="mx-auto mt-2.5 w-[calc(100%-2rem)] max-w-(--col)">{error}</InlineAlert>}
+              <EmbeddingBanner
+                failing={embeddingFailing}
+                className="mx-auto mt-2.5 w-[calc(100%-2rem)] max-w-(--col)"
+              />
               {background ? (
                 <BackgroundActivity
                   api={api}

@@ -1884,6 +1884,26 @@
               "lastError"
             ],
             "additionalProperties": false
+          },
+          "failing": {
+            "type": "object",
+            "properties": {
+              "since": {
+                "type": "number"
+              },
+              "failures": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "since",
+              "failures",
+              "error"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

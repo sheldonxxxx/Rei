@@ -14,6 +14,7 @@ import { ago, formatWhen } from "../lib/time.ts";
 import { useNow } from "../lib/useNow.ts";
 import type { MemoryRev } from "../stream/hooks.ts";
 import { Avatar } from "./Avatar.tsx";
+import { EmbeddingStatus } from "./EmbeddingHealth.tsx";
 import { SearchIndexSection } from "./HistorySearch.tsx";
 import { Icon } from "./Icon.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
@@ -64,6 +65,7 @@ export function MemoryPage({ api, agents, rev }: Props) {
   return (
     <PageShell title="Memory" className="memory-page">
       {error && <InlineAlert onRetry={load}>{error}</InlineAlert>}
+      {index?.failing && <EmbeddingStatus failing={index.failing} />}
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">
         <TabsList
           aria-label="Memory settings"

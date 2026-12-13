@@ -205,6 +205,16 @@ export function isRemoteUrl(url: string): boolean {
   return true;
 }
 
+/** Told how each call went, to keep the owner informed. `documents` marks indexing, as against a query. */
+export interface EmbedderObserver {
+  succeeded(documents: boolean): void;
+  failed(documents: boolean, reason: string): void;
+}
+
+/** Whether a failed call to embed documents says the provider is unusable, not that it refused one of the texts. */
+const isOutage = (e: EmbedderError): boolean =>
+  e.kind !== "client" || e.status === 401 || e.status === 403 || e.status === 404;
+
 export interface EmbedderDeps {
   fetch?: typeof fetch;
   /** The bearer key, when the endpoint needs one. Called for each request, so a rotated key is picked up. */
@@ -261,6 +271,7 @@ export class Embedder {
   readonly #fetch: typeof fetch;
   readonly #readKey: (() => Promise<string | undefined>) | undefined;
   readonly #timeoutMs: number;
+  observer: EmbedderObserver | undefined;
 
   constructor(config: EmbedderConfig, deps: EmbedderDeps = {}) {
     const profile = config.profile ? validateProfile(config.profile) : MODEL_PROFILES[config.model];
@@ -384,14 +395,37 @@ export class Embedder {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
     const inputs = texts.map((t) => this.#clip(profile.docTemplate.replace("${t}", () => t)));
     const out: (Float32Array | null)[] = [];
-    for (const batch of batches(inputs)) out.push(...(await this.#embedBatch(batch)));
+    try {
+      for (const batch of batches(inputs)) out.push(...(await this.#embedBatch(batch)));
+    } catch (error) {
+      if (error instanceof EmbedderError && isOutage(error)) this.observer?.failed(true, this.#reason(error));
+      throw error;
+    }
+    if (out.some(Boolean)) this.observer?.succeeded(true);
     return out;
+  }
+
+  /** A failure in words for the owner. */
+  #reason(error: EmbedderError): string {
+    if (error.timedOut) return `The embedding provider timed out after ${Math.round(this.#timeoutMs / 1000)} s.`;
+    if (error.status === 401 || error.status === 403)
+      return `The embedding provider refused the API key (${error.status}).`;
+    if (error.status !== undefined) return `The embedding provider answered with an error (${error.status}).`;
+    return error.message;
   }
 
   /** Embeds a query with a query prompt (the stored one of a vector set, or the profile's). */
   async embedQuery(text: string, template: string = this.profile.queryTemplate): Promise<Float32Array> {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
-    return (await this.#embed([this.#clip(template.replace("${q}", () => text))]))[0]!;
+    let vectors: Float32Array[];
+    try {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
+      vectors = await this.#embed([this.#clip(template.replace("${q}", () => text))]);
+    } catch (error) {
+      if (error instanceof EmbedderError) this.observer?.failed(false, this.#reason(error));
+      throw error;
+    }
+    this.observer?.succeeded(false);
+    return vectors[0]!;
   }
 
   /** Verify actual inference; model discovery is optional in compatible APIs. */

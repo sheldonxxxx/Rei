@@ -156,6 +156,15 @@ export interface IndexStatus {
    * in SQLite, so this backlog is a delay in ranking, never a loss of history.
    */
   indexing?: { pending: number; lastError: string | null };
+  /** Present while calls to the embedding provider fail, for history, Knowledge or a query alike. */
+  failing?: EmbeddingFailure;
+}
+
+/** A provider that is not answering: since when (epoch ms), how many calls in a row, and why in plain words. */
+export interface EmbeddingFailure {
+  since: number;
+  failures: number;
+  error: string;
 }
 
 // ---- HTTP -----------------------------------------------------------------------------------------------------------
