@@ -140,6 +140,11 @@ export interface GatewayDeps {
    */
   modelHeaderTimeoutMs?: number;
   /**
+   * The longest silence between two body chunks of a model call. Default 15 minutes, opencode's chunk limit; a
+   * reasoning model can think for a long time after its headers. Other calls keep `idleTimeoutMs`.
+   */
+  modelIdleTimeoutMs?: number;
+  /**
    * For calls to a transcription provider: the wait for response headers, the longest silence between two body chunks
    * and, for a call that holds a capped slot, its ceiling (in place of `cappedCallMaxMs`). Default 15 minutes.
    */

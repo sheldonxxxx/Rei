@@ -2,7 +2,7 @@
 // REI_LOG_LEVEL (info), GATEWAY_PORT (8780), GATEWAY_DATA (/data), GATEWAY_HOST (0.0.0.0; a comma-separated list binds
 // each address), GATEWAY_SHARED_LISTEN (host:port of the listener for outside callers; unset means none),
 // GATEWAY_REI_BUDGET (JSON caps for Rei's own caller; unset means none), GATEWAY_CAPPED_CALL_MAX_MS (600000),
-// GATEWAY_READER_URL (the shared reader, for POST /read; unset means none), GATEWAY_ALLOWED_UPSTREAMS (extra origins), GATEWAY_CONNECT_TIMEOUT_MS (30000), GATEWAY_MODEL_HEADER_TIMEOUT_MS (300000: header wait for a model call), GATEWAY_IDLE_TIMEOUT_MS (60000),
+// GATEWAY_READER_URL (the shared reader, for POST /read; unset means none), GATEWAY_ALLOWED_UPSTREAMS (extra origins), GATEWAY_CONNECT_TIMEOUT_MS (30000), GATEWAY_MODEL_HEADER_TIMEOUT_MS (300000: header wait for a model call), GATEWAY_MODEL_IDLE_TIMEOUT_MS (900000: silence between model-call chunks), GATEWAY_IDLE_TIMEOUT_MS (60000),
 // GATEWAY_TRANSCRIPTION_TIMEOUT_MS (900000: header wait, idle limit and ceiling for transcription providers). Web search (POST /search) is configured in the web
 // app only: providers, an external SearXNG URL and every API key are saved settings (see node/search-setup.ts).
 // MCP connectors and notifications: REI_VAPID_SUBJECT (Web Push `sub`, default https://example.com/), GATEWAY_MCP_DEV_HOSTS
@@ -79,6 +79,7 @@ const apps = createGatewayApps({
   log,
   connectTimeoutMs: config.connectTimeoutMs,
   modelHeaderTimeoutMs: config.modelHeaderTimeoutMs,
+  modelIdleTimeoutMs: config.modelIdleTimeoutMs,
   idleTimeoutMs: config.idleTimeoutMs,
   transcriptionTimeoutMs: config.transcriptionTimeoutMs,
   secrets,

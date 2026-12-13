@@ -539,12 +539,15 @@ describe("transcription time limits", () => {
     const plain = loadConfig(base);
     expect(plain.connectTimeoutMs).toBe(30_000);
     expect(plain.modelHeaderTimeoutMs).toBe(300_000);
+    expect(plain.modelIdleTimeoutMs).toBe(900_000);
     expect(plain.transcriptionTimeoutMs).toBe(900_000);
     expect(loadConfig({ ...base, GATEWAY_TRANSCRIPTION_TIMEOUT_MS: "120000" }).transcriptionTimeoutMs).toBe(120_000);
     expect(loadConfig({ ...base, GATEWAY_MODEL_HEADER_TIMEOUT_MS: "120000" }).modelHeaderTimeoutMs).toBe(120_000);
+    expect(loadConfig({ ...base, GATEWAY_MODEL_IDLE_TIMEOUT_MS: "120000" }).modelIdleTimeoutMs).toBe(120_000);
     expect(() => loadConfig({ ...base, GATEWAY_MODEL_HEADER_TIMEOUT_MS: "10" })).toThrow(
       "GATEWAY_MODEL_HEADER_TIMEOUT_MS",
     );
+    expect(() => loadConfig({ ...base, GATEWAY_MODEL_IDLE_TIMEOUT_MS: "10" })).toThrow("GATEWAY_MODEL_IDLE_TIMEOUT_MS");
     expect(() => loadConfig({ ...base, GATEWAY_TRANSCRIPTION_TIMEOUT_MS: "10" })).toThrow(
       "GATEWAY_TRANSCRIPTION_TIMEOUT_MS",
     );

@@ -543,7 +543,7 @@ describe("timeouts and failures", () => {
   });
 
   it("errors the stream and records upstream_idle_timeout when the upstream goes silent", async () => {
-    const rig = await startRig({ handler: () => ({ kind: "stall", stallMs: 2000 }), idleTimeoutMs: 200 });
+    const rig = await startRig({ handler: () => ({ kind: "stall", stallMs: 2000 }), modelIdleTimeoutMs: 200 });
     try {
       const res = await rig.post("PING", { step: "step-idle" });
       expect(res.status).toBe(200);
