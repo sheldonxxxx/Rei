@@ -98,7 +98,10 @@ export class KnowledgeMeaning {
   #unsubscribe: (() => void) | undefined;
   /** The model key whose vectors are complete, until a page changes or the model does. */
   #settledKey: string | undefined;
-  /** Sections the model refused (a 4xx for that input): skipped until their text changes, not retried forever. */
+  /**
+   * Sections the model refused (a 4xx for that input) or could not embed in time: skipped until their text changes or
+   * the server restarts, not retried forever.
+   */
   readonly #refused = new Set<string>();
   #cache: Loaded | undefined;
   #cacheStale = true;
@@ -214,7 +217,7 @@ export class KnowledgeMeaning {
       this.#ok();
       return "done";
     }
-    let vectors: Float32Array[];
+    let vectors: (Float32Array | null)[];
     try {
       vectors = await model.embedDocuments(batch.map((p) => p.text));
     } catch (error) {
@@ -225,24 +228,31 @@ export class KnowledgeMeaning {
       for (const p of batch) {
         try {
           const [v] = await model.embedDocuments([p.text]);
-          vectors.push(v!);
+          vectors.push(v ?? null);
         } catch (one) {
           if (!(one instanceof EmbedderError)) throw one;
           if (one.kind !== "client") return this.#fail(one);
-          this.#refused.add(`${model.key}\u0000${p.pageId}\u0000${p.key}`);
-          this.#d.log.warn("knowledge.meaning_refused", { pageId: p.pageId });
+          this.#setAside(model.key, p, "knowledge.meaning_refused");
           vectors.push(new Float32Array(0));
         }
       }
     }
+    batch.forEach((p, i) => {
+      if (vectors[i] === null) this.#setAside(model.key, p, "knowledge.meaning_timed_out");
+    });
     if (this.#d.model()?.key !== model.key) return "more"; // switched while embedding: start again with the new one
     this.#store(model.key, batch, vectors);
     this.#ok();
     return "more";
   }
 
+  #setAside(modelKey: string, p: Pending, event: string): void {
+    this.#refused.add(`${modelKey}\u0000${p.pageId}\u0000${p.key}`);
+    this.#d.log.warn(event, { pageId: p.pageId });
+  }
+
   /** Stores what is still current: a page may have been edited or trashed while the model was working. */
-  #store(modelKey: string, batch: Pending[], vectors: Float32Array[]): void {
+  #store(modelKey: string, batch: Pending[], vectors: (Float32Array | null)[]): void {
     const pageIds = [...new Set(batch.map((p) => p.pageId))];
     const live = new Set(this.#d.knowledge.indexedSections(pageIds).map((s) => `${s.pageId}\u0000${s.key}`));
     this.#db.transaction(() => {

@@ -887,6 +887,32 @@ describe("Knowledge retrieval and agent metadata regression", () => {
     meaning.stop();
   });
 
+  it("sets aside a section the model cannot embed in time instead of asking again", async () => {
+    await start();
+    k().create({ parentId: null, title: "Slow page", body: "TOOSLOW" }, USER);
+    k().create({ parentId: null, title: "Quick page", body: "Fine" }, USER);
+    const asked: string[] = [];
+    const meaning = new KnowledgeMeaning({
+      knowledge: k(),
+      log: nullLogger,
+      model: () => ({
+        key: "slow-section",
+        embedDocuments: async (texts) => {
+          asked.push(...texts);
+          return texts.map((t) => (t.includes("TOOSLOW") ? null : Float32Array.from([1, 0])));
+        },
+        embedQuery: async () => Float32Array.from([1, 0]),
+      }),
+    });
+    await meaning.settle();
+    const status = meaning.status();
+    expect(status.state).toBe("ready");
+    expect(status.embedded).toBeLessThan(status.sections);
+    await meaning.settle();
+    expect(asked.filter((t) => t.includes("TOOSLOW"))).toHaveLength(1);
+    meaning.stop();
+  });
+
   it("lets agents author source, mutate tags, read properties and browse with tag-only queries", async () => {
     await start();
     const id = await chat(server!);

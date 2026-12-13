@@ -32,6 +32,10 @@ The server sends inference through authenticated gateway routes. Only `/embeddin
 
 **Test connection** in the web app checks discovery, inference and dimensions for the values on the form. A successful local test does not establish checkpoint provenance or a remote provider's privacy policy.
 
+## Slow providers
+
+Each call waits at most 30 seconds, so Rei bounds a call for documents by estimated tokens (4,000) as well as by the number of inputs (64). One input longer than that goes alone. A call that times out is halved and retried, down to a single input. A single input that times out while the provider still answers a tiny request is tried once more and then skipped, with a `memory.entry_not_embeddable` or `knowledge.meaning_timed_out` warning; it stays findable by keyword. A skipped history entry is tried again after a rebuild, and a skipped Knowledge section after it is edited or the server restarts. If the tiny request times out too, the provider counts as down and nothing is skipped.
+
 ## Web search
 
 Configure **Settings → Providers → Web search** in the web app; the CLI and `containers/.secrets/` have no search settings. Choose keyless Exa, Exa with an API key, Brave, Tavily, TinyFish, an external SearXNG instance, or Off. Existing provider combinations can be retained with **Keep current providers**. Keys are write-only and blank input retains the saved key. SearXNG requires its URL and optionally authentication. Changes apply immediately and persist in the gateway.

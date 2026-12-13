@@ -43,6 +43,8 @@ export class FakeEmbedder {
   status: number | undefined;
   /** Inputs that make the server answer 400 (it "refuses" them). */
   refuse: string[] = [];
+  /** Inputs the server never answers in time: a call holding one times out. */
+  slow: string[] = [];
   calls: { path: string; inputs: string[] }[] = [];
   key: string | undefined;
   authorizations: (string | null)[] = [];
@@ -61,6 +63,8 @@ export class FakeEmbedder {
     if (url.pathname === "/v1/embeddings") {
       const body = JSON.parse(String(init?.body)) as { input: string[]; model: string };
       this.calls.push({ path: url.pathname, inputs: body.input });
+      if (body.input.some((t) => this.slow.some((s) => t.includes(s))))
+        throw new DOMException("aborted", "TimeoutError");
       if (this.status !== undefined) return new Response("no", { status: this.status });
       if (body.input.some((t) => this.refuse.some((r) => t.includes(r))))
         return new Response("too large", { status: 400 });
