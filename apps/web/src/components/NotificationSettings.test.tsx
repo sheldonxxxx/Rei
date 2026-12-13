@@ -106,7 +106,7 @@ describe("Notify me about", () => {
     "Replies",
     "Scheduled task results",
     "Scheduled task problems",
-    "Backup problems",
+    "Backup and system problems",
   ];
   const sw = (name: string) => screen.getByRole("switch", { name });
 
@@ -139,10 +139,10 @@ describe("Notify me about", () => {
   it("puts the switch back and says why when saving fails", async () => {
     setup({ api: { updateDeviceNotifications: vi.fn().mockRejectedValue(new ApiError(500, "internal", "x")) } });
     openCategories();
-    await screen.findByRole("switch", { name: "Backup problems" });
-    fireEvent.click(sw("Backup problems"));
+    await screen.findByRole("switch", { name: "Backup and system problems" });
+    fireEvent.click(sw("Backup and system problems"));
     await screen.findByRole("alert");
-    expect(sw("Backup problems").getAttribute("aria-checked")).toBe("true");
+    expect(sw("Backup and system problems").getAttribute("aria-checked")).toBe("true");
   });
 
   it("shows nothing when the server can't say", async () => {
