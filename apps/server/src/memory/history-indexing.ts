@@ -24,7 +24,8 @@ export { realTimers, type Timers } from "./worker.ts";
  */
 export interface SemanticModel {
   key: string;
-  embedDocuments(texts: string[]): Promise<Float32Array[]>;
+  /** Null for a text the model could not embed in time. */
+  embedDocuments(texts: string[]): Promise<(Float32Array | null)[]>;
   embedQuery(text: string): Promise<Float32Array>;
 }
 

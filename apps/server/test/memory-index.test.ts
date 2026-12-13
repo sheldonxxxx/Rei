@@ -228,6 +228,24 @@ describe("meaning search with an embedder", () => {
     expect((await search("refuseme")).hits.length).toBeGreaterThan(0);
   });
 
+  it("records an entry that is never embedded in time, and carries on with the rest", async () => {
+    const fake = new FakeEmbedder();
+    fake.slow = ["TOOSLOW"];
+    server = await startSignedIn(withEmbedder(fake));
+    const id = await chat(server);
+    await talk(id, "TOOSLOW for this provider");
+    await talk(id, "This one is fine, about harbours");
+    await memory().history.settle();
+    const status = await index();
+    expect(status.state).toBe("ready");
+    expect(status.embedded).toBeLessThan(status.entries);
+    expect((await search("harbours")).hits.some((h) => h.vectorRank !== null)).toBe(true);
+    const asked = fake.calls.length;
+    memory().history.catchUp();
+    await memory().history.settle();
+    expect(fake.calls.slice(asked).some((c) => c.inputs.some((t) => t.includes("TOOSLOW")))).toBe(false);
+  });
+
   it("limits a search to a date range", async () => {
     server = await startSignedIn();
     const id = await chat(server);

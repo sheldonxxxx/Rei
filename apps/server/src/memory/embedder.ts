@@ -84,6 +84,14 @@ export function embeddingBase(raw: string): string {
 /** Legacy identity default; current provider profiles declare their own context limit. */
 export const CONTEXT_TOKENS = 900;
 export const EMBED_TIMEOUT_MS = 30_000;
+/**
+ * How much one call for documents carries, in estimated tokens and inputs. A provider takes time in proportion to the
+ * text, so a count alone does not keep a call inside the timeout. A longer input goes alone. The token bound also keeps
+ * a batch far under the gateway's request size limit.
+ */
+export const MAX_BATCH_TOKENS = 4_000;
+export const MAX_BATCH_INPUTS = 64;
+const HEALTH_INPUT = "embedding health check";
 
 export interface EmbedderConfig {
   url: string;
@@ -129,16 +137,43 @@ export const identityKey = semanticKey;
  * - network: no answer (down, refused, timed out)
  * - server: it answered with an error that may pass (5xx, 429) or with something that is not embeddings
  * - client: it refused this input (other 4xx); another input may work
+ *
+ * `timedOut` marks a call that ran out of time, which a smaller one may not.
  */
 export class EmbedderError extends Error {
   readonly kind: "network" | "server" | "client";
   readonly status: number | undefined;
-  constructor(kind: "network" | "server" | "client", message: string, status?: number) {
+  readonly timedOut: boolean;
+  constructor(kind: "network" | "server" | "client", message: string, status?: number, timedOut = false) {
     super(message);
     this.name = "EmbedderError";
     this.kind = kind;
     this.status = status;
+    this.timedOut = timedOut;
   }
+}
+
+const isAbort = (error: unknown): boolean =>
+  error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+const noAnswerInTime = () => new EmbedderError("network", "The embedder did not answer in time.", undefined, true);
+
+/** Consecutive inputs grouped under the bounds of one call. */
+function batches(inputs: string[]): string[][] {
+  const out: string[][] = [];
+  let batch: string[] = [];
+  let tokens = 0;
+  for (const input of inputs) {
+    const cost = estimateTokens(input);
+    if (batch.length > 0 && (tokens + cost > MAX_BATCH_TOKENS || batch.length >= MAX_BATCH_INPUTS)) {
+      out.push(batch);
+      batch = [];
+      tokens = 0;
+    }
+    batch.push(input);
+    tokens += cost;
+  }
+  if (batch.length > 0) out.push(batch);
+  return out;
 }
 
 /** Whether the endpoint is somewhere other than this box: not a compose service name, loopback or a private address. */
@@ -259,21 +294,18 @@ export class Embedder {
         redirect: "error",
       });
     } catch (error) {
-      const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-      throw new EmbedderError(
-        "network",
-        timedOut ? "The embedder did not answer in time." : "The embedder cannot be reached.",
-      );
+      throw isAbort(error) ? noAnswerInTime() : new EmbedderError("network", "The embedder cannot be reached.");
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
       const kind = res.status >= 500 || res.status === 429 || res.status === 408 ? "server" : "client";
-      throw new EmbedderError(kind, `The embedder answered ${res.status}.`, res.status);
+      const timedOut = res.status === 408 || res.status === 504;
+      throw new EmbedderError(kind, `The embedder answered ${res.status}.`, res.status, timedOut);
     }
     try {
       return await res.json();
-    } catch {
-      throw new EmbedderError("server", "The embedder's answer was not JSON.");
+    } catch (error) {
+      throw isAbort(error) ? noAnswerInTime() : new EmbedderError("server", "The embedder's answer was not JSON.");
     }
   }
 
@@ -283,7 +315,7 @@ export class Embedder {
       method: "POST",
       body: JSON.stringify({
         model: this.apiModel,
-        input: inputs.map((t) => clipToContext(t, this.profile.contextTokens ?? CONTEXT_TOKENS)),
+        input: inputs,
         encoding_format: "float",
       }),
     })) as { model?: unknown; data?: { index?: number; embedding?: unknown }[] };
@@ -312,19 +344,59 @@ export class Embedder {
     });
   }
 
-  /** Embeds documents (the profile's document prompt is applied). */
-  embedDocuments(texts: string[], profile: Pick<ModelProfile, "docTemplate"> = this.profile): Promise<Float32Array[]> {
-    return this.#embed(texts.map((t) => profile.docTemplate.replace("${t}", () => t)));
+  #clip(input: string): string {
+    return clipToContext(input, this.profile.contextTokens ?? CONTEXT_TOKENS);
+  }
+
+  /** One batch. One that runs out of time is halved down to single inputs; a single one that still does is skipped. */
+  async #embedBatch(inputs: string[]): Promise<(Float32Array | null)[]> {
+    try {
+      return await this.#embed(inputs);
+    } catch (error) {
+      if (!(error instanceof EmbedderError) || !error.timedOut) throw error;
+      if (inputs.length > 1) {
+        const half = Math.ceil(inputs.length / 2);
+        const first = await this.#embedBatch(inputs.slice(0, half));
+        return first.concat(await this.#embedBatch(inputs.slice(half)));
+      }
+      // A hung provider looks the same as an input too long for it: only a tiny call that gets through says which.
+      await this.#embed([HEALTH_INPUT]).catch(() => {
+        throw error;
+      });
+      // Once more, now that the provider has answered: it may only have been busy.
+      try {
+        return await this.#embed(inputs);
+      } catch (again) {
+        if (!(again instanceof EmbedderError) || !again.timedOut) throw again;
+        return [null];
+      }
+    }
+  }
+
+  /**
+   * Embeds documents (the profile's document prompt is applied), in as many calls as their size needs. A vector is null
+   * when the provider answers but not in time for that text: the caller records it rather than asking again and again.
+   */
+  async embedDocuments(
+    texts: string[],
+    profile: Pick<ModelProfile, "docTemplate"> = this.profile,
+  ): Promise<(Float32Array | null)[]> {
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
+    const inputs = texts.map((t) => this.#clip(profile.docTemplate.replace("${t}", () => t)));
+    const out: (Float32Array | null)[] = [];
+    for (const batch of batches(inputs)) out.push(...(await this.#embedBatch(batch)));
+    return out;
   }
 
   /** Embeds a query with a query prompt (the stored one of a vector set, or the profile's). */
   async embedQuery(text: string, template: string = this.profile.queryTemplate): Promise<Float32Array> {
-    return (await this.#embed([template.replace("${q}", () => text)]))[0]!;
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
+    return (await this.#embed([this.#clip(template.replace("${q}", () => text))]))[0]!;
   }
 
   /** Verify actual inference; model discovery is optional in compatible APIs. */
   async probe(): Promise<{ build: string; quant: string }> {
-    await this.embedQuery("embedding health check");
+    await this.embedQuery(HEALTH_INPUT);
     return { build: this.provider, quant: this.profile.quant };
   }
 

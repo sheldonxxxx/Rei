@@ -243,14 +243,14 @@ export class IndexWorker {
         pending.map((p) => p.text),
         { docTemplate: target.identity.docTemplate },
       );
-      await this.#storeVectors(target, pending, vectors);
+      await this.#keep(target, pending, vectors);
     } catch (error) {
       if (!(error instanceof EmbedderError) || error.kind !== "client") return this.#fail(error);
       // The server refused this batch (an input it will not take). Find the one it refuses; the rest goes in.
       for (const p of pending) {
         try {
           const [v] = await embedder.embedDocuments([p.text], { docTemplate: target.identity.docTemplate });
-          await this.#storeVectors(target, [p], [v!]);
+          await this.#keep(target, [p], [v ?? null]);
         } catch (single) {
           if (single instanceof EmbedderError && single.kind === "client") {
             index.markEmbedFailed(p.id);
@@ -264,6 +264,27 @@ export class IndexWorker {
     return "more";
   }
 
+  /** Stores what was embedded, and records what the model could not embed in time so that it is not tried again. */
+  async #keep(
+    set: VectorSet,
+    pending: ReturnType<HistoryIndex["pendingEntries"]>,
+    vectors: (Float32Array | null)[],
+  ): Promise<void> {
+    const embedded: typeof pending = [];
+    const made: Float32Array[] = [];
+    pending.forEach((p, i) => {
+      const vector = vectors[i];
+      if (vector) {
+        embedded.push(p);
+        made.push(vector);
+      } else {
+        this.#d.index.markEmbedFailed(p.id);
+        this.#d.log.warn("memory.entry_not_embeddable", { entryId: p.id, reason: "timeout" });
+      }
+    });
+    if (embedded.length > 0) await this.#storeVectors(set, embedded, made);
+  }
+
   /**
    * One entry's vectors, in the order that keeps SQLite honest about what is searchable: the vector goes to wherever
    * it lives, and only then does `history_vectors` say this entry is embedded. A write that failed therefore stays
@@ -271,14 +292,7 @@ export class IndexWorker {
    */
   async #storeVectors(
     set: VectorSet,
-    pending: {
-      id: number;
-      session_id: string;
-      text: string;
-      message_id: string | null;
-      pi_entry_id: string | null;
-      chunk_index: number;
-    }[],
+    pending: ReturnType<HistoryIndex["pendingEntries"]>,
     vectors: Float32Array[],
   ): Promise<void> {
     const { index, retrieval } = this.#d;
