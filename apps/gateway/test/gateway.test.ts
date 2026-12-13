@@ -503,6 +503,26 @@ describe("timeouts and failures", () => {
     }
   });
 
+  it("recognises a model call behind a nested provider base path", async () => {
+    // OpenCode Go's base URL is https://opencode.ai/inference/go/openai/v1, so the gateway path is nested and
+    // the exact /v1/responses match missed it; the upstream header still names .../v1/responses.
+    const rig = await startRig({
+      handler: () => ({ kind: "late", delayMs: 1000, text: "late" }),
+      modelHeaderTimeoutMs: 150,
+    });
+    try {
+      const res = await rig.post("PING", {
+        path: "/v1/inference/go/openai/v1/responses",
+        upstream: `${rig.fake.url}/responses`,
+        step: "step-late-nested",
+      });
+      expect(res.status).toBe(504);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("gateway_start_timeout");
+    } finally {
+      await rig.stop();
+    }
+  });
+
   it("keeps the general connect timeout and upstream_timeout for a call that is not a model call", async () => {
     const rig = await startRig({
       handler: () => ({ kind: "late", delayMs: 1000, text: "late" }),
@@ -510,7 +530,11 @@ describe("timeouts and failures", () => {
       modelHeaderTimeoutMs: 5_000,
     });
     try {
-      const res = await rig.post("PING", { path: "/v1/embeddings", step: "step-late-embed" });
+      const res = await rig.post("PING", {
+        path: "/v1/embeddings",
+        upstream: `${rig.fake.url}/embeddings`,
+        step: "step-late-embed",
+      });
       expect(res.status).toBe(504);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe("upstream_timeout");
     } finally {
