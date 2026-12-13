@@ -264,7 +264,11 @@ describe("Gemini chat through the gateway", () => {
           });
         }),
     );
-    const { internal } = apps(upstream, { connectTimeoutMs: 20, transcriptionTimeoutMs: 5_000 });
+    const { internal } = apps(upstream, {
+      connectTimeoutMs: 20,
+      modelHeaderTimeoutMs: 20,
+      transcriptionTimeoutMs: 5_000,
+    });
     const audio = {
       model: "gemini-3-flash",
       messages: [

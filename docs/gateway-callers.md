@@ -126,7 +126,7 @@ const stream = await client.responses.create({
 
 Optional: `x-rei-step-id` (up to 64 characters) is stored with the call record, to tie a call to the caller's own job.
 
-The gateway waits 30 seconds for a provider's response headers (`GATEWAY_CONNECT_TIMEOUT_MS`, `30000`) and 60 seconds between two chunks of a response body (`GATEWAY_IDLE_TIMEOUT_MS`, `60000`). Past either it answers `504 upstream_timeout` or ends the stream.
+The gateway waits 30 seconds for a provider's response headers (`GATEWAY_CONNECT_TIMEOUT_MS`, `30000`) and 60 seconds between two chunks of a response body (`GATEWAY_IDLE_TIMEOUT_MS`, `60000`). A model call (`POST /v1/chat/completions`, `/v1/responses` or `/v1/messages`) waits up to `GATEWAY_MODEL_HEADER_TIMEOUT_MS` (`300000`, 5 minutes) for headers instead, because a reasoning model can think for minutes before its first event. Past a limit it answers `504 upstream_timeout` (or `504 gateway_start_timeout` for a model call's headers) or ends the stream. The gateway's model wait is a net above Rei's own per-model deadlines (first event 2 minutes by default, in **Settings → Models**), so the server's deadline usually fires first and says so; a model whose first-event deadline is raised gets the full five minutes.
 
 ### Transcription models
 
@@ -196,7 +196,8 @@ The body is `{"error": {"code", "message"}}`. A response from the gateway rather
 | 400    | `missing_upstream`      | No upstream is known for the provider                                | Send `x-rei-upstream`           |
 | 403    | `upstream_not_allowed`  | The upstream URL is not on the allowlist                             | Use a connected provider        |
 | 400    | `wrong_provider_type`   | The provider does not serve this path (a decision or transcription provider) | Use the path its type serves |
-| 504    | `upstream_timeout`      | The provider sent no response headers in time                        | Retry later                     |
+| 504    | `gateway_start_timeout` | A model call sent no response headers in time                         | Retry later; raise `GATEWAY_MODEL_HEADER_TIMEOUT_MS` if the model is slow to start |
+| 504    | `upstream_timeout`      | A call that is not a model call sent no response headers in time      | Retry later                     |
 
 A `429` without `x-rei-refused-by` is the provider's own, passed through unchanged. A stream cut after the 10-minute ceiling ends early; the call record says `capped_call_timeout`.
 

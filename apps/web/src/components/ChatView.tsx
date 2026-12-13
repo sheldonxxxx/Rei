@@ -31,6 +31,7 @@ import { useReadMarker } from "../lib/readMarker.ts";
 import { sessionHref, triggerHref, useLocation } from "../lib/route.ts";
 import { nestedLiveCalls, scriptCards } from "../lib/script.ts";
 import { type KnowledgeQuickViewTarget, useChatPanels } from "../lib/sidePanels.ts";
+import { useNow } from "../lib/useNow.ts";
 import { useTrace } from "../lib/useTrace.ts";
 import type { PendingMessage } from "../state/session.ts";
 import { continuable, isRunning } from "../state/session.ts";
@@ -789,14 +790,18 @@ export function ChatView({
         row.message.error?.message === failure.error.message,
     );
   // What the run is doing that its reply doesn't show yet: a retry after a failed model call, or a summary being made.
+  const generationRetry = state.live?.generation?.retry;
   const liveNote =
-    state.live?.compaction?.status === "running"
-      ? "Summarizing earlier messages…"
-      : state.live?.generation?.retry
-        ? `Retrying (attempt ${state.live.generation.retry.attempt})…`
-        : state.live?.compaction?.status === "failed"
-          ? "Couldn't summarize earlier messages."
-          : null;
+    state.live?.compaction?.status === "running" ? (
+      "Summarizing earlier messages…"
+    ) : generationRetry ? (
+      <RetryNote
+        attempt={generationRetry.attempt}
+        {...(generationRetry.at === undefined ? {} : { at: generationRetry.at })}
+      />
+    ) : state.live?.compaction?.status === "failed" ? (
+      "Couldn't summarize earlier messages."
+    ) : null;
   const focusHandled = useRef<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useLayoutEffect(() => {
@@ -1396,6 +1401,14 @@ function TriggerRunOf({ api, triggerId }: { api: Api; triggerId: string }) {
       Run of <a href={triggerHref(triggerId)}>{name ?? "a trigger"}</a>
     </>
   );
+}
+
+/** Counts down Pi's backoff before the next model attempt, so a slow retry does not look like a stuck run. */
+function RetryNote({ attempt, at }: { attempt: number; at?: number }) {
+  const now = useNow(1_000);
+  // Clamped like the retry itself: clock skew must not turn the note into "Retrying in 4200s".
+  const seconds = at === undefined ? 0 : Math.min(900, Math.max(0, Math.ceil((at - now) / 1_000)));
+  return <>{seconds > 0 ? `Retrying in ${seconds}s (attempt ${attempt})…` : `Retrying (attempt ${attempt})…`}</>;
 }
 
 /** Where this chat came from, when it isn't a plain chat: a session an agent started, or a branch. (A trigger's run says so in the header.) */

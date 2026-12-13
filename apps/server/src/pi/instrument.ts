@@ -17,6 +17,7 @@ import {
 import { createGatewayFetch, deadlineMessage, derivedBase } from "./gateway-fetch.ts";
 import type { Deadlines } from "./model-config.ts";
 import { NATIVE_SEARCH_REPLACES, withNativeSearch } from "./native-search.ts";
+import { classifyProviderFailure, type ProviderFailure } from "./retry-policy.ts";
 import type { StepHandle, StepRecorder } from "./steps.ts";
 
 export interface CallInfo {
@@ -59,6 +60,13 @@ export interface InstrumentDeps {
   refuse?(info: CallInfo): string | undefined;
   /** Applied to the error text of a failed call before Pi stores it (upstream error bodies can echo headers). */
   scrub?(text: string): string;
+  /**
+   * The last model failure of this tree, or `undefined` when a call starts or succeeds. Pi decides whether
+   * to retry from the message it got; the tree's settings function reads this to choose the retry budget.
+   */
+  onFailure?(failure: ProviderFailure | undefined): void;
+  /** The clock that stamps failures (the tree's clock, so the settings policy compares like with like). */
+  now?(): number;
 }
 
 type AnyFn = (...args: any[]) => any;
@@ -148,6 +156,8 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
     ) => {
       const scrub = deps.scrub ?? ((text: string) => text);
       const info = deps.resolveCall(options, completion);
+      // A new attempt starts a new retry decision: the failure that scheduled it no longer applies.
+      deps.onFailure?.(undefined);
       const refusal = deps.refuse?.(info);
       if (refusal !== undefined) {
         const refused = createAssistantMessageEventStream();
@@ -324,6 +334,16 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
           status = error.stopReason === "aborted" ? "aborted" : "error";
           terminal = { type: "error", reason: status, error };
         } finally {
+          // Recorded before Pi reads the settings for its retry decision: the budget depends on this failure.
+          deps.onFailure?.(
+            status === "error" && final?.errorMessage
+              ? {
+                  kind: classifyProviderFailure(final.errorMessage),
+                  ...(step.retryAfterMs === undefined ? {} : { retryAfterMs: step.retryAfterMs }),
+                  at: (deps.now ?? Date.now)(),
+                }
+              : undefined,
+          );
           try {
             step.finish(status, final, status === "error" ? mapModelError(final?.errorMessage).code : undefined);
           } catch {

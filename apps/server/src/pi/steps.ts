@@ -30,6 +30,8 @@ export class StepHandle {
   gatewayDown = false;
   /** HTTP error status of the most recent attempt, even when the SDK loses it. */
   httpErrorStatus: number | undefined;
+  /** The provider's `retry-after` on that attempt, in milliseconds. */
+  retryAfterMs: number | undefined;
   usageEvidence: UsageEvidence | null | undefined;
   firstByteMs: number | undefined;
   /** Aborts whatever request of this step is in flight (the total deadline uses it). */

@@ -24,6 +24,7 @@ export async function startChild(dir: string, env: Record<string, string> = {}):
   const proc = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", MAIN], {
     env: {
       PATH: process.env.PATH ?? "",
+      ...(process.env.HOME === undefined ? {} : { HOME: process.env.HOME }),
       REI_DATA: dir,
       REI_PORT: "0",
       REI_HOST: "127.0.0.1",

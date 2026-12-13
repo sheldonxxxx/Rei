@@ -487,13 +487,30 @@ describe("credentials", () => {
 });
 
 describe("timeouts and failures", () => {
-  it("answers 504 upstream_timeout when the upstream does not answer within the connect timeout", async () => {
+  it("answers 504 gateway_start_timeout when a model call's headers are late", async () => {
     const rig = await startRig({
       handler: () => ({ kind: "late", delayMs: 1000, text: "late" }),
-      connectTimeoutMs: 150,
+      modelHeaderTimeoutMs: 150,
     });
     try {
       const res = await rig.post("PING", { step: "step-late" });
+      expect(res.status).toBe(504);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe("gateway_start_timeout");
+      const [call] = await rig.getCalls("step-late");
+      expect(call).toMatchObject({ status: 504, error: { code: "gateway_start_timeout" } });
+    } finally {
+      await rig.stop();
+    }
+  });
+
+  it("keeps the general connect timeout and upstream_timeout for a call that is not a model call", async () => {
+    const rig = await startRig({
+      handler: () => ({ kind: "late", delayMs: 1000, text: "late" }),
+      connectTimeoutMs: 150,
+      modelHeaderTimeoutMs: 5_000,
+    });
+    try {
+      const res = await rig.post("PING", { path: "/v1/embeddings", step: "step-late-embed" });
       expect(res.status).toBe(504);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe("upstream_timeout");
     } finally {

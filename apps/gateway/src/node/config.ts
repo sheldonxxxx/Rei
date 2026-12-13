@@ -35,6 +35,11 @@ export interface GatewayConfig {
   upstreams: UpstreamRule[];
   /** GATEWAY_CONNECT_TIMEOUT_MS: the wait for an upstream's response headers. Default 30 s. */
   connectTimeoutMs: number;
+  /**
+   * GATEWAY_MODEL_HEADER_TIMEOUT_MS: the header wait for a model call (chat, responses, messages). Default 5 minutes,
+   * because a reasoning model can take that long before its first event.
+   */
+  modelHeaderTimeoutMs: number;
   idleTimeoutMs: number;
   /** GATEWAY_TRANSCRIPTION_TIMEOUT_MS: header wait, idle limit and capped-call ceiling for transcription providers. */
   transcriptionTimeoutMs: number;
@@ -83,6 +88,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const transcriptionTimeoutMs = Number(env.GATEWAY_TRANSCRIPTION_TIMEOUT_MS ?? 900_000);
   if (!Number.isFinite(transcriptionTimeoutMs) || transcriptionTimeoutMs < 1000)
     throw new Error(`GATEWAY_TRANSCRIPTION_TIMEOUT_MS must be at least 1000: ${env.GATEWAY_TRANSCRIPTION_TIMEOUT_MS}`);
+  const modelHeaderTimeoutMs = Number(env.GATEWAY_MODEL_HEADER_TIMEOUT_MS ?? 300_000);
+  if (!Number.isFinite(modelHeaderTimeoutMs) || modelHeaderTimeoutMs < 1000)
+    throw new Error(`GATEWAY_MODEL_HEADER_TIMEOUT_MS must be at least 1000: ${env.GATEWAY_MODEL_HEADER_TIMEOUT_MS}`);
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
   return {
     embeddingUrl: env.GATEWAY_EMBEDDING_URL || undefined,
@@ -98,6 +106,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     standinFile,
     upstreams: [...DEFAULT_UPSTREAMS, ...parseUpstreamRules(env.GATEWAY_ALLOWED_UPSTREAMS ?? "")],
     connectTimeoutMs: Number(env.GATEWAY_CONNECT_TIMEOUT_MS ?? 30_000),
+    modelHeaderTimeoutMs,
     idleTimeoutMs: Number(env.GATEWAY_IDLE_TIMEOUT_MS ?? 60_000),
     transcriptionTimeoutMs,
     mcpDevHosts: (env.GATEWAY_MCP_DEV_HOSTS ?? "")
