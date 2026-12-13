@@ -35,6 +35,7 @@ const MODEL_ERROR_COPY: Record<string, string> = {
     "The model provider's quota or billing limit was reached. Check the provider account or choose another model.",
   rate_limited: "The model provider is rate limiting requests. Wait a moment and try again.",
   provider_timeout: "The model provider did not answer in time. Try again.",
+  provider_slow_start: "The model provider did not start answering in time. Try again or choose another model.",
   provider_unreachable: "The gateway could not reach the model provider. Check the provider connection and try again.",
   provider_unavailable: "The model provider is temporarily unavailable. Try again or choose another model.",
   provider_stream_interrupted: "The response from the model provider ended before the reply finished. Try again.",
@@ -68,6 +69,8 @@ const PROVIDER_ERROR_SIGNALS = [
     /\b(?:usage(?:_| )limit(?:_reached)?|usage_not_included|subscription_sharing_(?:workplace_individual_)?usage_limit_exceeded|GoUsageLimitError|FreeUsageLimitError)\b/i,
   ],
   ["rate_limited", /\b(?:rate_limit(?:_exceeded|_error)?|rate_limited|rate limit)\b/i],
+  // Our own wait for response headers, not an HTTP timeout the provider sent: say the provider was slow to start.
+  ["provider_slow_start", /\bgateway_start_timeout\b/i],
   ["provider_timeout", /\b(?:upstream_timeout|capped_call_timeout|request_timeout)\b/i],
   ["provider_unreachable", /\bupstream_unreachable\b/i],
   [
@@ -101,7 +104,9 @@ function mapProviderError(detail: string): ErrorInfo {
   const fromStatus = HTTP_ERROR_CODES[status] ?? (status >= 500 ? "provider_unavailable" : undefined);
   const code = (signal === "provider_unavailable" ? (fromStatus ?? signal) : (signal ?? fromStatus)) ?? "model_error";
   const message = MODEL_ERROR_COPY[code]!;
-  return { code, message: Number.isNaN(status) ? message : message.replace(".", ` (HTTP ${status}).`) };
+  // A local deadline (a 504 the gateway made up) is not an HTTP answer from the provider: do not cite the status.
+  if (Number.isNaN(status) || code === "provider_slow_start") return { code, message };
+  return { code, message: message.replace(".", ` (HTTP ${status}).`) };
 }
 
 /** Turns Pi's recorded failure into safe user-facing copy for chat and the Trace. */

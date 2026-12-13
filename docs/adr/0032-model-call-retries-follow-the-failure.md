@@ -1,0 +1,32 @@
+# Model-call retries follow the failure
+
+Status: accepted (2026-12-13). Caller guide: [docs/gateway-callers.md](../gateway-callers.md).
+
+A model call through `opencode-go` failed three times at exactly 30 seconds and surfaced "The model provider did not answer in time (HTTP 504)." The 30 seconds were the gateway's general header wait, not the provider's own timeout, and Pi's fixed retry budget (three attempts, two-second base delay) spent all of it inside the same overload window. The fix separates a deadline we chose from an answer the provider sent, and lets the retry budget depend on which one failed.
+
+## Decisions
+
+- **The gateway's wait for a model call's headers is a net, not the limit.** `POST /v1/chat/completions`, `/v1/responses` and `/v1/messages` wait up to `GATEWAY_MODEL_HEADER_TIMEOUT_MS` (`300000`, 5 minutes; opencode's client uses the same) instead of the 30-second `GATEWAY_CONNECT_TIMEOUT_MS`. Rei's own per-model first-event deadline (120 seconds by default, **Settings → Models**) sits below it, so the server's configurable deadline usually fires first and says so; a model whose deadline is raised gets the full five minutes. Other calls keep 30 seconds.
+- **A local deadline is not an HTTP timeout.** The gateway answers `504 gateway_start_timeout` when its own header wait runs out, and keeps `504 upstream_timeout` for calls that are not model calls. Rei maps the first to `provider_slow_start` ("did not start answering") and does not cite the HTTP status in chat; a 504 the provider actually sent still maps to `provider_timeout`.
+- **One retry schedule, several budgets.** Pi's settings function is read before every retry, so Rei records the last failure per tree and returns a policy for it (`apps/server/src/pi/retry-policy.ts`):
+  - a 408 or 504 the provider sent: ten retries, the existing exponential schedule capped at 10 seconds (opencode's `ModelRetry` numbers);
+  - our own wait for headers or a call: three retries, because each attempt already waited minutes;
+  - no network path to the provider's host (`ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`, `ENETDOWN`, `upstream_unreachable`): its own long budget with a 30-second gap, since the outage behind it usually outlasts the general allowance;
+  - certificate validation: none, because another attempt cannot change the trust store;
+  - anything else, including ordinary 5xx and 429s: the user's settings, unchanged.
+- **`retry-after` wins over the backoff.** The gateway records it on the failed step, and the policy sets both the base delay and the cap to it, so Pi waits exactly the provider's delay. It is clamped to 15 minutes.
+- **The retry is visible.** The live conversation carries the retry's `at`, and the chat counts down ("Retrying in 8s (attempt 2)…") instead of looking stuck. The attempt counter and event already came from Pi.
+
+## Considered and not done
+
+- **Raising the 30-second limit for every call.** Images, embeddings and reads are not model calls and do not need five minutes; a stuck call would hold a budget slot longer.
+- **Retrying every 5xx and 429 ten times.** It changes flows unrelated to the report (a fake gateway that always answers 502 would hold a test run for over a minute) and duplicates calls that may have run. Only the reported 408/504 shape gets the larger budget.
+- **Capping retries by wall time instead of attempts.** Pi consumes `maxRetries`, `baseDelayMs` and `maxAgentDelayMs`; a per-tree policy is what its settings function can express. The run limit still bounds the whole run.
+- **Retrying `deadline_exceeded`.** A first-event or total deadline is our decision to stop, not a transient provider failure; Pi does not retry those, and this change keeps that.
+
+## Consequences
+
+- A slow start between 30 seconds and the model's first-event deadline now succeeds instead of failing.
+- A provider that answers 504 spends up to ten attempts with opencode's backoff before the run fails; the retry's wait is visible in chat.
+- A provider host that stops resolving can hold a run for about fifteen minutes, with a 30-second gap between attempts. That matches opencode's separate budget, shortened to leave room under Rei's default 30-minute run limit.
+- The gateway's 5-minute net only takes effect when the per-model deadline is raised above it; otherwise the server deadline remains the observable limit.

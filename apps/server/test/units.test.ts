@@ -227,5 +227,14 @@ describe("logs and error text", () => {
       code: "provider_unavailable",
       message: "The model provider is temporarily unavailable (HTTP 500). Try again or choose another model.",
     });
+    // Our own header wait is not an HTTP timeout the provider sent: say it was slow to start, without citing the 504.
+    const slow = mapModelError(
+      "provider_error: HTTP 504: gateway_start_timeout: the upstream did not start answering within 300 s",
+    );
+    expect(slow.code).toBe("provider_slow_start");
+    expect(slow.message).not.toContain("HTTP");
+    const upstream = mapModelError("provider_error: HTTP 504: upstream_timeout");
+    expect(upstream.code).toBe("provider_timeout");
+    expect(upstream.message).toContain("(HTTP 504)");
   });
 });

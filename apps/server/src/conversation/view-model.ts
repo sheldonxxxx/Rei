@@ -312,7 +312,13 @@ export function liveOf(
       attempt: live.generation.attempt,
       text: textOf(live.generation.message as unknown as AssistantMessage),
       ...(live.generation.retry
-        ? { retry: { attempt: live.generation.attempt, error: live.generation.retry.error } }
+        ? {
+            retry: {
+              attempt: live.generation.attempt,
+              error: live.generation.retry.error,
+              at: live.generation.retry.at,
+            },
+          }
         : {}),
     };
   }

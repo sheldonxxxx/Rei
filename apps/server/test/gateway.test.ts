@@ -216,6 +216,56 @@ describe("deadlines", () => {
   });
 });
 
+describe("retries", () => {
+  it("gives a provider 504 its own retry budget, past the user's smaller one", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: (seen) =>
+        seen.n <= 3
+          ? {
+              kind: "status",
+              status: 504,
+              body: JSON.stringify({
+                error: { code: "upstream_timeout", message: "The upstream did not answer in time." },
+              }),
+            }
+          : { kind: "text", text: "finally" },
+    });
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      config: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 10, maxAgentDelayMs: 20 } },
+    });
+    const d = await (await ask(server, "hello?")).settled();
+    expect(d.runs[0]!.status).toBe("completed");
+    expect(d.messages.find((m) => m.role === "assistant")?.text).toBe("finally");
+    expect(gateway.seen).toHaveLength(4);
+  });
+
+  it("waits the provider's retry-after before the next attempt", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: (seen) =>
+        seen.n === 1
+          ? {
+              kind: "status",
+              status: 503,
+              headers: { "retry-after": "1" },
+              body: JSON.stringify({ error: { message: "overloaded", type: "server_error" } }),
+            }
+          : { kind: "text", text: "after the wait" },
+    });
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      config: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 10, maxAgentDelayMs: 20 } },
+    });
+    const started = Date.now();
+    const d = await (await ask(server, "hello?")).settled();
+    expect(d.runs[0]!.status).toBe("completed");
+    expect(gateway.seen).toHaveLength(2);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900);
+  });
+});
+
 describe("secrets", () => {
   it("never writes the stand-in anywhere but its own file, even when an upstream error echoes it", async () => {
     let echo = false;

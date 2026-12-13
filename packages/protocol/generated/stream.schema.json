@@ -938,6 +938,9 @@
                 },
                 "error": {
                   "type": "string"
+                },
+                "at": {
+                  "type": "integer"
                 }
               },
               "required": [

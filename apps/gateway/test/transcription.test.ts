@@ -454,10 +454,10 @@ describe("routing transcription calls", () => {
 });
 
 describe("transcription time limits", () => {
-  it("gives a Chat Completions call with input_audio the transcription limit; a call without audio times out at 30 s", async () => {
+  it("gives a Chat Completions call with input_audio the transcription limit; a call without audio waits the model header limit", async () => {
     await providers.save(gemini);
     vi.useFakeTimers();
-    // Defaults: 30 s for headers, 15 minutes for audio.
+    // Defaults: 5 minutes for a model call's headers, 15 minutes for audio.
     const upstream = slowUpstream(10 * 60_000);
     const { internal } = apps(upstream);
     const send = (body: unknown) =>
@@ -468,10 +468,10 @@ describe("transcription time limits", () => {
       });
     const chatCall = send({ model: "gemini-flash-latest", messages: [{ role: "user", content: "hi" }] });
     await reached(upstream, 1);
-    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.advanceTimersByTimeAsync(300_000);
     const chatResponse = await chatCall;
     expect(chatResponse.status).toBe(504);
-    expect(await chatResponse.json()).toMatchObject({ error: { code: "upstream_timeout" } });
+    expect(await chatResponse.json()).toMatchObject({ error: { code: "gateway_start_timeout" } });
 
     const audioCall = send(audioChat);
     await reached(upstream, 2);
@@ -538,8 +538,13 @@ describe("transcription time limits", () => {
     const base = { REI_STANDIN: "a-stand-in-token-long-enough" };
     const plain = loadConfig(base);
     expect(plain.connectTimeoutMs).toBe(30_000);
+    expect(plain.modelHeaderTimeoutMs).toBe(300_000);
     expect(plain.transcriptionTimeoutMs).toBe(900_000);
     expect(loadConfig({ ...base, GATEWAY_TRANSCRIPTION_TIMEOUT_MS: "120000" }).transcriptionTimeoutMs).toBe(120_000);
+    expect(loadConfig({ ...base, GATEWAY_MODEL_HEADER_TIMEOUT_MS: "120000" }).modelHeaderTimeoutMs).toBe(120_000);
+    expect(() => loadConfig({ ...base, GATEWAY_MODEL_HEADER_TIMEOUT_MS: "10" })).toThrow(
+      "GATEWAY_MODEL_HEADER_TIMEOUT_MS",
+    );
     expect(() => loadConfig({ ...base, GATEWAY_TRANSCRIPTION_TIMEOUT_MS: "10" })).toThrow(
       "GATEWAY_TRANSCRIPTION_TIMEOUT_MS",
     );

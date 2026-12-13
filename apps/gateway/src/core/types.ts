@@ -135,6 +135,11 @@ export interface GatewayDeps {
   /** Wait for response headers (connect + request + first reply). Default 30 s. */
   connectTimeoutMs?: number;
   /**
+   * The header wait for a model call (POST /v1/chat/completions, /v1/responses or /v1/messages): a reasoning model can
+   * take minutes before its first event, so this is longer than the general connect limit. Default 5 minutes.
+   */
+  modelHeaderTimeoutMs?: number;
+  /**
    * For calls to a transcription provider: the wait for response headers, the longest silence between two body chunks
    * and, for a call that holds a capped slot, its ceiling (in place of `cappedCallMaxMs`). Default 15 minutes.
    */

@@ -81,7 +81,7 @@ export const ConversationLiveSchema = named(
       obj({
         attempt: int(),
         text: str(),
-        retry: opt(obj({ attempt: int(), error: opt(str()) })),
+        retry: opt(obj({ attempt: int(), error: opt(str()), at: opt(int()) })),
       }),
     ),
     tools: opt(

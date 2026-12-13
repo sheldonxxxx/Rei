@@ -28,6 +28,7 @@ export interface RigOptions {
   /** Do not seed any credential. */
   signedOut?: boolean;
   connectTimeoutMs?: number;
+  modelHeaderTimeoutMs?: number;
   idleTimeoutMs?: number;
   failureBackoffMs?: number;
   /** The gateway's outbound fetch (the end-to-end test points api.openai.com at the fake upstream with it). */
@@ -93,6 +94,7 @@ export async function startRig(options: RigOptions = {}) {
     redactor,
     log,
     ...(options.connectTimeoutMs ? { connectTimeoutMs: options.connectTimeoutMs } : {}),
+    ...(options.modelHeaderTimeoutMs ? { modelHeaderTimeoutMs: options.modelHeaderTimeoutMs } : {}),
     ...(options.idleTimeoutMs ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });

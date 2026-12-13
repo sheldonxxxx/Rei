@@ -95,6 +95,7 @@ import {
 import type { ModelRuntime } from "./models.ts";
 import { createPolicyExtension, type ToolCatalog } from "./policy-ext.ts";
 import { createRecallRouterExtension } from "./recall-router.ts";
+import { type RetryPolicy, retryHints } from "./retry-policy.ts";
 import {
   createHomeEventsExtension,
   createSessionExtension,
@@ -115,7 +116,7 @@ const CONNECTOR_EVENTS = new Set(["plugins.changed", "agent.upserted", "agent.re
 const CONNECTOR_RETRY_MS = 60_000;
 
 export interface TreeSettings {
-  retry: { enabled: boolean; maxRetries: number; baseDelayMs: number; maxAgentDelayMs: number };
+  retry: RetryPolicy;
   restartLimit?: number;
   partialIntervalMs?: number;
 }
@@ -480,8 +481,12 @@ export class TreeManager {
     const groups = new ToolGroups();
     const deferred = (name: string) =>
       groups.isDeferred(name) || d.mcp?.directory.registered(treeId, name) !== undefined;
+    // Per tree: the last model failure sets the retry budget for the next attempt (see retry-policy.ts).
+    const hints = retryHints();
     const models = instrumentModels(d.runtime.models, {
       recorder: d.recorder,
+      onFailure: hints.record,
+      now: () => d.clock.now(),
       resolveCall: (options, completion) => {
         const tree = holder.tree;
         const fromProvider =
@@ -790,7 +795,7 @@ export class TreeManager {
         // A function, so edits in Settings > Context reach conversations that are already open at their next model call.
         settings: () => ({
           compaction: compactionSettings(d.store),
-          retry: this.#retry(),
+          retry: hints.policy(this.#retry(), d.clock.now()),
           afterFailedRun: "continue",
           ...(d.settings.restartLimit !== undefined ? { restartLimit: d.settings.restartLimit } : {}),
           ...(d.settings.partialIntervalMs !== undefined

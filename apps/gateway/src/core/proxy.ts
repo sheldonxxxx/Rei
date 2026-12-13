@@ -71,6 +71,14 @@ import { TokenError } from "./types.ts";
 import { checkUpstream, downstreamResponseHeaders, isOpenCodeGo, upstreamRequestHeaders } from "./upstream.ts";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+/**
+ * The header wait for a model call. A reasoning model can think for minutes before its first event, so this
+ * follows opencode's client (five minutes for response headers) instead of the general connect limit.
+ */
+const DEFAULT_MODEL_HEADER_TIMEOUT_MS = 300_000;
+/** Paths whose response headers wait for a model to start answering. */
+const MODEL_CALL_PATHS = new Set(["/v1/chat/completions", "/v1/responses", "/v1/messages"]);
+const isModelCall = (method: string, path: string) => method === "POST" && MODEL_CALL_PATHS.has(path);
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BODY = 64 * 1024 * 1024;
 const DEFAULT_CAPPED_CALL_MAX_MS = 600_000;
@@ -201,6 +209,7 @@ export function createGatewayApps(deps: GatewayDeps): {
   const fetchFn: typeof fetch = deps.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const now = deps.now ?? Date.now;
   const connectMs = deps.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  const modelHeaderMs = deps.modelHeaderTimeoutMs ?? DEFAULT_MODEL_HEADER_TIMEOUT_MS;
   const idleMs = deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxBody = deps.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const cappedMs = deps.cappedCallMaxMs ?? DEFAULT_CAPPED_CALL_MAX_MS;
@@ -333,6 +342,7 @@ export function createGatewayApps(deps: GatewayDeps): {
     if (ambiguous)
       return fail(400, "ambiguous_provider", "More than one provider has this name; send the provider's id instead.");
     const url = new URL(req.url);
+    const modelCall = isModelCall(method, url.pathname);
     const decision = url.pathname === SYSTEM_ONE_PATH;
     const named = req.headers.get(UPSTREAM_HEADER);
     let target: URL | null = null;
@@ -457,7 +467,7 @@ export function createGatewayApps(deps: GatewayDeps): {
       }
       if (longLimits && connection?.kind !== "transcription") armCeiling(transcriptionMs);
     }
-    const headersMs = longLimits ? transcriptionMs : connectMs;
+    const headersMs = longLimits ? transcriptionMs : modelCall ? modelHeaderMs : connectMs;
     const silenceMs = longLimits ? transcriptionMs : idleMs;
 
     let bearer: string;
@@ -520,7 +530,14 @@ export function createGatewayApps(deps: GatewayDeps): {
       clearTimeout(connectTimer);
       detach();
       if (abortedBy === "ceiling") return fail(504, CEILING.code, CEILING.message);
-      if (abortedBy === "connect") return fail(504, "upstream_timeout", "The upstream did not answer in time.");
+      if (abortedBy === "connect")
+        return modelCall
+          ? fail(
+              504,
+              "gateway_start_timeout",
+              `The upstream did not start answering within ${Math.round(headersMs / 1000)} s.`,
+            )
+          : fail(504, "upstream_timeout", "The upstream did not answer in time.");
       if (abortedBy === "client") return fail(499, "client_aborted", "The client closed the request.");
       const code =
         cause instanceof Error && cause.cause && typeof cause.cause === "object" && "code" in cause.cause

@@ -1,5 +1,6 @@
 import { PROVIDER_HEADER, STEP_ID_HEADER, UPSTREAM_HEADER } from "@rei/protocol";
 import { DEADLINE_PREFIX, GATEWAY_DOWN_PREFIX } from "./errors.ts";
+import { RETRY_AFTER_MAX_MS } from "./retry-policy.ts";
 import type { DeadlineKind, StepHandle } from "./steps.ts";
 
 const OPENAI_BASE = "https://api.openai.com/v1";
@@ -33,6 +34,19 @@ export function deadlineMessage(kind: DeadlineKind, step: StepHandle): string {
 
 const urlOf = (input: string | URL | Request): string =>
   typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+/** The provider's `retry-after` or `retry-after-ms`, in milliseconds, clamped to fifteen minutes. */
+export function retryAfterFrom(headers: Headers): number | undefined {
+  const millis = Number.parseFloat(headers.get("retry-after-ms")?.trim() ?? "");
+  let value: number | undefined = Number.isFinite(millis) ? millis : undefined;
+  const after = headers.get("retry-after")?.trim();
+  if (value === undefined && after !== undefined && after !== "") {
+    const seconds = Number.parseFloat(after);
+    value = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(after) - Date.now();
+  }
+  if (value === undefined || !Number.isFinite(value)) return undefined;
+  return Math.min(Math.max(Math.ceil(value), 0), RETRY_AFTER_MAX_MS);
+}
 
 /** An SSE event line is anything that is not blank and not a `:` comment (keep-alives do not count as events). */
 class EventDetector {
@@ -75,6 +89,7 @@ export function createGatewayFetch(options: GatewayFetchOptions): typeof fetch {
 
   return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     step.httpErrorStatus = undefined;
+    step.retryAfterMs = undefined;
     step.gatewayDown = false;
     const original = urlOf(input);
     const base = options.derivedBase?.replace(/\/+$/, "");
@@ -155,7 +170,10 @@ export function createGatewayFetch(options: GatewayFetchOptions): typeof fetch {
       throw new Error(`${GATEWAY_DOWN_PREFIX} connection refused or lost (${code}), fetch failed`);
     }
     step.firstByteMs ??= Date.now() - step.startedAt;
-    if (response.status >= 400) step.httpErrorStatus = response.status;
+    if (response.status >= 400) {
+      step.httpErrorStatus = response.status;
+      step.retryAfterMs = retryAfterFrom(response.headers);
+    }
 
     if (!response.ok || response.body === null) {
       // Error bodies are small and not event streams; only the total cap applies to them.

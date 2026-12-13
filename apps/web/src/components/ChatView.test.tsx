@@ -1512,6 +1512,25 @@ describe("ChatView: the Conversation View", () => {
     expect(screen.getByText("Summarizing earlier messages…")).toBeTruthy();
   });
 
+  it("shows the backoff before a retried model call, with the attempt number", () => {
+    const first = setup();
+    act(() =>
+      first.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          live: {
+            runId: "r1",
+            generation: { attempt: 2, text: "", retry: { attempt: 2, at: Date.now() + 5_000 } },
+          },
+          runs: [run({ id: "r1" })],
+        }),
+      }),
+    );
+    expect(screen.getByText(/Retrying in \d+s \(attempt 2\)…/)).toBeTruthy();
+  });
+
   it("reconnects for a fresh snapshot when the stream skips a frame", () => {
     const first = setup();
     act(() => first.emit({ type: "snapshot", epoch: "e", rev: 0, view: viewOf({}) }));

@@ -21,7 +21,7 @@ export type Behavior =
   | { kind: "stall_first" } // headers go out, then nothing
   | { kind: "stall_mid"; text: string } // one delta, then nothing
   | { kind: "hang_headers" } // never answer at all
-  | { kind: "status"; status: number; body?: string };
+  | { kind: "status"; status: number; body?: string; headers?: Record<string, string> };
 
 export interface FakeGatewayOptions {
   bearer: string;
@@ -94,7 +94,7 @@ export async function startFakeGateway(options: FakeGatewayOptions) {
       }
       const b = await behavior(rec);
       if (b.kind === "status") {
-        res.writeHead(b.status, { "content-type": "application/json" });
+        res.writeHead(b.status, { "content-type": "application/json", ...b.headers });
         res.end(b.body ?? JSON.stringify({ error: { message: `scripted ${b.status}`, type: "server_error" } }));
         return;
       }
