@@ -76,9 +76,24 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
  * follows opencode's client (five minutes for response headers) instead of the general connect limit.
  */
 const DEFAULT_MODEL_HEADER_TIMEOUT_MS = 300_000;
-/** Paths whose response headers wait for a model to start answering. */
-const MODEL_CALL_PATHS = new Set(["/v1/chat/completions", "/v1/responses", "/v1/messages"]);
-const isModelCall = (method: string, path: string) => method === "POST" && MODEL_CALL_PATHS.has(path);
+/**
+ * Paths whose response headers wait for a model to start answering. Match the ending, not the whole path: a
+ * provider's base URL can carry its own path (OpenCode Go uses /inference/go/openai/v1), and the gateway also
+ * knows the upstream the caller named, which is the path that matters when the two differ.
+ */
+const MODEL_CALL_ENDINGS = ["/chat/completions", "/responses", "/messages"] as const;
+const isModelPath = (pathname: string) =>
+  MODEL_CALL_ENDINGS.some((ending) => pathname === ending || pathname.endsWith(ending));
+const isModelCall = (method: string, path: string, upstream: string | null) => {
+  if (method !== "POST") return false;
+  if (isModelPath(path)) return true;
+  if (upstream === null) return false;
+  try {
+    return isModelPath(new URL(upstream).pathname);
+  } catch {
+    return false;
+  }
+};
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BODY = 64 * 1024 * 1024;
 const DEFAULT_CAPPED_CALL_MAX_MS = 600_000;
@@ -342,9 +357,9 @@ export function createGatewayApps(deps: GatewayDeps): {
     if (ambiguous)
       return fail(400, "ambiguous_provider", "More than one provider has this name; send the provider's id instead.");
     const url = new URL(req.url);
-    const modelCall = isModelCall(method, url.pathname);
     const decision = url.pathname === SYSTEM_ONE_PATH;
     const named = req.headers.get(UPSTREAM_HEADER);
+    const modelCall = isModelCall(method, url.pathname, named);
     let target: URL | null = null;
     if (decision) {
       if (method !== "POST") return fail(405, "method_not_allowed", "Use POST for decision requests.");
