@@ -39,7 +39,7 @@ for svc in garage qdrant; do
 done
 
 # Who can reach the private network. Of Rei's and Dodai's own services, nothing but the control plane should be able to.
-# (Callers on rei-storage-shared reach Garage's S3 port only: containers/smoke-storage/run.sh checks that.)
+# (Callers on rei-storage-shared reach Garage's S3 port and Qdrant with their own token: containers/smoke-storage/run.sh checks that.)
 for svc in gateway reader egress exec browser edge; do
   if [[ -n $("${compose[@]}" ps -q "$svc" 2>/dev/null)$("${shared[@]}" ps -q "$svc" 2>/dev/null) ]]; then
     report "$svc cannot reach rei-garage:3900" "$([[ $(reach "$svc" rei-garage 3900) == no ]] && echo ok)"
@@ -48,9 +48,12 @@ for svc in gateway reader egress exec browser edge; do
 done
 report "the control plane reaches rei-garage:3900" "$([[ $(reach control rei-garage 3900) == yes ]] && echo ok)"
 report "the control plane reaches rei-qdrant:6333" "$([[ $(reach control rei-qdrant 6333) == yes ]] && echo ok)"
-# Garage's admin and RPC ports are not on the callers' network, and Qdrant is not on it at all.
+# Qdrant is on the callers' network, where a caller's token names its own collections only (docs/adr/0031); that
+# needs JWT RBAC on, or the API key would be the only way in and callers would have nothing to use.
 shared_net=$project-storage-shared
-report "qdrant is not on $shared_net" "$([[ $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$shared_net" 2>/dev/null) != *qdrant* ]] && echo ok)"
+report "qdrant is on $shared_net" "$([[ $(docker network inspect -f '{{range .Containers}}{{.Name}} {{end}}' "$shared_net" 2>/dev/null) == *qdrant* ]] && echo ok)"
+qid=$("${shared[@]}" ps -q qdrant 2>/dev/null)
+report "qdrant has JWT RBAC on" "$([[ $(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$qid" 2>/dev/null) == *QDRANT__SERVICE__JWT_RBAC=true* ]] && echo ok)"
 
 # Rei's own clients, against the live services, from inside the storage network.
 network=$project-storage
