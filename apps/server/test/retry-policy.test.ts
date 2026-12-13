@@ -21,6 +21,13 @@ describe("classifyProviderFailure", () => {
     expect(classifyProviderFailure("provider_error: HTTP 500: server_error")).toBe("other");
     expect(classifyProviderFailure("provider_error: HTTP 429: rate_limited")).toBe("other");
     expect(classifyProviderFailure("gateway_start_timeout: the upstream did not answer")).toBe("slow-start");
+    expect(
+      classifyProviderFailure("deadline_exceeded: timed out waiting for the first response event within 120 s"),
+    ).toBe("slow-start");
+    expect(
+      classifyProviderFailure("deadline_exceeded: timed out waiting for the next response event within 60 s"),
+    ).toBe("slow-start");
+    expect(classifyProviderFailure("deadline_exceeded: the call took longer than 600 s")).toBe("other");
     expect(classifyProviderFailure("provider_error: HTTP 502: upstream_unreachable")).toBe("unreachable");
     expect(classifyProviderFailure("getaddrinfo ENOTFOUND opencode.ai")).toBe("unreachable");
     expect(classifyProviderFailure("CERT_HAS_EXPIRED certificate has expired")).toBe("certificate");

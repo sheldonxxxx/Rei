@@ -56,8 +56,12 @@ export interface ModelsResponse {
   thinkingLevels?: Record<string, ThinkingLevel[]>;
 }
 
-/** Built-in model call deadlines, in milliseconds. */
-export const DEFAULT_MODEL_DEADLINES = { firstEventMs: 120_000, idleMs: 500_000, totalMs: 600_000 } as const;
+/**
+ * Built-in model call deadlines, in milliseconds, following opencode's client: 5 minutes for response headers (the
+ * gateway's `GATEWAY_MODEL_HEADER_TIMEOUT_MS`), 15 minutes without a response event, and no practical whole-call cap
+ * (the run limit still ends a run). The settings ceiling is 2 hours, so that stands in for opencode's unlimited total.
+ */
+export const DEFAULT_MODEL_DEADLINES = { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 } as const;
 
 /** GET /api/settings/models: defaults and the chat call deadlines. All times are milliseconds. */
 export interface ModelSetting {

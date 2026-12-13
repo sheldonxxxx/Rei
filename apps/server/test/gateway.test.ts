@@ -203,11 +203,25 @@ describe("deadlines", () => {
     expect(d.runs[0]!.error?.code).toBe("deadline_exceeded");
   });
 
-  it("does not retry a deadline or an outage inside Pi", async () => {
+  it("retries a slow first event, then reports the deadline", async () => {
     gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "stall_first" }) });
     server = await startSignedIn({
       gatewayUrl: gateway.url,
       modelsJson: models({ firstEventMs: 400, idleMs: 5_000, totalMs: 20_000 }),
+      config: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 50, maxAgentDelayMs: 100 } },
+    });
+    const d = await (await ask(server, "hello?")).settled();
+    expect(d.runs[0]!.status).toBe("failed");
+    expect(d.runs[0]!.error?.code).toBe("deadline_exceeded");
+    // The slow-start budget is three retries, beyond the two in settings.
+    expect(gateway.seen).toHaveLength(4);
+  });
+
+  it("does not retry the whole-call cap", async () => {
+    gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "stall_first" }) });
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      modelsJson: models({ firstEventMs: 5_000, idleMs: 5_000, totalMs: 300 }),
       config: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 50, maxAgentDelayMs: 100 } },
     });
     const d = await (await ask(server, "hello?")).settled();

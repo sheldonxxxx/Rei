@@ -27,8 +27,10 @@ export function gatewayTarget(gatewayUrl: string, original: string): string {
 export function deadlineMessage(kind: DeadlineKind, step: StepHandle): string {
   const d = step.deadlines;
   const secs = (ms: number) => (ms >= 1000 ? `${Math.round(ms / 1000)} s` : `${ms} ms`);
-  if (kind === "first_event") return `${DEADLINE_PREFIX} no response event within ${secs(d.firstEventMs)}`;
-  if (kind === "idle") return `${DEADLINE_PREFIX} no response event for ${secs(d.idleMs)}`;
+  if (kind === "first_event")
+    return `${DEADLINE_PREFIX} timed out waiting for the first response event within ${secs(d.firstEventMs)}`;
+  if (kind === "idle")
+    return `${DEADLINE_PREFIX} timed out waiting for the next response event within ${secs(d.idleMs)}`;
   return `${DEADLINE_PREFIX} the call took longer than ${secs(d.totalMs)}`;
 }
 

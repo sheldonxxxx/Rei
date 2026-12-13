@@ -1,7 +1,7 @@
 import { DEFAULT_MODEL_DEADLINES } from "@rei/protocol";
 
 /** Default chat and automatic-title model configuration. Agents may override the chat model. */
-/** Model-call deadlines: no first event in 120 s, 30 s without an event, 10 minutes per call including retries. */
+/** Model-call deadlines: no first event in 15 minutes, 15 minutes without an event, 2 hours per call including retries. */
 export interface Deadlines {
   firstEventMs: number;
   idleMs: number;
@@ -68,8 +68,8 @@ function positive(value: unknown, fallback: number): number {
 }
 
 /**
- * A default is either a model id (`"gpt-6.1-sol"`) or an object `{ "model": "...", "firstEventMs": 120000, "idleMs": 30000,
- * "totalMs": 600000 }`. Anything missing or invalid falls back to the default.
+ * A default is either a model id (`"gpt-6.1-sol"`) or an object `{ "model": "...", "firstEventMs": 900000, "idleMs": 900000,
+ * "totalMs": 7200000 }`. Anything missing or invalid falls back to the default.
  */
 export function parseModelsConfig(raw: unknown): ModelsConfig {
   const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};

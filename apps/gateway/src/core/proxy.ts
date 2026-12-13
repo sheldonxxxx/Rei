@@ -76,6 +76,8 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
  * follows opencode's client (five minutes for response headers) instead of the general connect limit.
  */
 const DEFAULT_MODEL_HEADER_TIMEOUT_MS = 300_000;
+/** The longest silence between model-call body chunks; opencode's chunk limit. */
+const DEFAULT_MODEL_IDLE_TIMEOUT_MS = 900_000;
 /**
  * Paths whose response headers wait for a model to start answering. Match the ending, not the whole path: a
  * provider's base URL can carry its own path (OpenCode Go uses /inference/go/openai/v1), and the gateway also
@@ -225,6 +227,7 @@ export function createGatewayApps(deps: GatewayDeps): {
   const now = deps.now ?? Date.now;
   const connectMs = deps.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const modelHeaderMs = deps.modelHeaderTimeoutMs ?? DEFAULT_MODEL_HEADER_TIMEOUT_MS;
+  const modelIdleMs = deps.modelIdleTimeoutMs ?? DEFAULT_MODEL_IDLE_TIMEOUT_MS;
   const idleMs = deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxBody = deps.maxBodyBytes ?? DEFAULT_MAX_BODY;
   const cappedMs = deps.cappedCallMaxMs ?? DEFAULT_CAPPED_CALL_MAX_MS;
@@ -483,7 +486,7 @@ export function createGatewayApps(deps: GatewayDeps): {
       if (longLimits && connection?.kind !== "transcription") armCeiling(transcriptionMs);
     }
     const headersMs = longLimits ? transcriptionMs : modelCall ? modelHeaderMs : connectMs;
-    const silenceMs = longLimits ? transcriptionMs : idleMs;
+    const silenceMs = longLimits ? transcriptionMs : modelCall ? modelIdleMs : idleMs;
 
     let bearer: string;
     let decisionInput: DecisionRequest | undefined;

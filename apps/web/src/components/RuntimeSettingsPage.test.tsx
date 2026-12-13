@@ -207,7 +207,7 @@ describe("RuntimeSettingsPage", () => {
     await waitFor(() => expect(api.updateContextSettings).toHaveBeenCalledWith({ compaction: null, home: null }));
     expect(api.updateBehaviorSettings).toHaveBeenCalledWith(null);
     expect(api.updateModelSettings).toHaveBeenCalledWith({
-      standard: { firstEventMs: 120_000, idleMs: 500_000, totalMs: 600_000 },
+      standard: { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 },
     });
   });
 

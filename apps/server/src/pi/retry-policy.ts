@@ -18,7 +18,7 @@ export interface RetryPolicy {
 export type ProviderFailureKind =
   /** A 408 or 504 the provider sent (or its timeout wording): sending again may work. */
   | "provider"
-  /** The wait for response headers, or a whole call, ran out on our side. */
+  /** The wait for response headers, or for the first or next stream event, ran out on our side. */
   | "slow-start"
   /** No network path to the provider's host: DNS, route or interface. */
   | "unreachable"
@@ -51,7 +51,7 @@ export const PROVIDER_GAP_MAX_MS = 10_000;
 const CERTIFICATE =
   /(?:ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|HOSTNAME_MISMATCH|UNKNOWN_CA|certificate (?:verify|validation) failed|self[ -]signed certificate)/i;
 const UNREACHABLE = /\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|upstream_unreachable)\b/i;
-const SLOW_START = /\bgateway_start_timeout\b/i;
+const SLOW_START = /\bgateway_start_timeout\b|\bdeadline_exceeded:\s*timed out\b/i;
 const TIMEOUT =
   /\b(?:upstream_timeout|request_timeout|capped_call_timeout|upstream_idle_timeout)\b|(?<![\w.])(?:408|504)(?![\w.])|\btimed? ?out\b|\btimeout\b/i;
 
@@ -77,7 +77,8 @@ const clampRetryAfter = (ms: number | undefined): number | undefined => {
  * - An unreachable host gets its own long budget with a 30 s gap, because the outage behind it usually
  *   outlasts the general allowance; a 2xx or a failure of another kind replaces the hint.
  * - A provider-sent 408 or 504 gets ten retries, the schedule opencode uses.
- * - Our own header wait timed out after minutes, so it gets three.
+ * - Our own wait for headers or the next stream event timed out, so it gets three. The whole-call cap
+ *   is not retried: it is the run's stop, not a slow provider.
  * - A provider's `retry-after` wins over the backoff: the delay is set to it exactly.
  */
 export function retryPolicyFor(base: RetryPolicy, hint: ProviderFailure | undefined, now: number): RetryPolicy {

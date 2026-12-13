@@ -29,6 +29,7 @@ export interface RigOptions {
   signedOut?: boolean;
   connectTimeoutMs?: number;
   modelHeaderTimeoutMs?: number;
+  modelIdleTimeoutMs?: number;
   idleTimeoutMs?: number;
   failureBackoffMs?: number;
   /** The gateway's outbound fetch (the end-to-end test points api.openai.com at the fake upstream with it). */
@@ -95,6 +96,7 @@ export async function startRig(options: RigOptions = {}) {
     log,
     ...(options.connectTimeoutMs ? { connectTimeoutMs: options.connectTimeoutMs } : {}),
     ...(options.modelHeaderTimeoutMs ? { modelHeaderTimeoutMs: options.modelHeaderTimeoutMs } : {}),
+    ...(options.modelIdleTimeoutMs ? { modelIdleTimeoutMs: options.modelIdleTimeoutMs } : {}),
     ...(options.idleTimeoutMs ? { idleTimeoutMs: options.idleTimeoutMs } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
