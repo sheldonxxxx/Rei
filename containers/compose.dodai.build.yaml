@@ -10,3 +10,6 @@ services:
   reader:
     image: "${REI_PROJECT:-rei}/reader:dev"
     build: { context: .., dockerfile: containers/reader/Dockerfile }
+  # The gateway's image, for its Node; built with the gateway.
+  qdrant-admin:
+    image: "${REI_PROJECT:-rei}/gateway:dev"

@@ -53,7 +53,7 @@ describe("the rei-ai package", { timeout: 60_000 }, () => {
     const compose = readFileSync(join(out, "assets/compose.yaml"), "utf8");
     const dodai = readFileSync(join(out, "assets/compose.dodai.yaml"), "utf8");
     const lines = `${compose}\n${dodai}`.split("\n").filter((l) => /^\s*image: \$\{REI_IMAGES/.test(l));
-    expect(lines.length).toBe(8); // edge shares the control image
+    expect(lines.length).toBe(9); // edge shares the control image, qdrant-admin the gateway image
     for (const [i, image] of IMAGES.entries())
       expect(`${compose}\n${dodai}`).toContain(
         `image: \${REI_IMAGES:-ghcr.io/someone}/rei-${image}:1.2.3@${digest(i + 1)}`,

@@ -202,7 +202,7 @@ A `429` without `x-rei-refused-by` is the provider's own, passed through unchang
 
 ## Storage
 
-A caller that needs object storage can have its own bucket in Dodai's Garage. Storage is **not** behind the gateway: the caller talks S3 to Garage directly with its own key, and the key can use only its own bucket. The gateway never sees it and does not depend on it. (Qdrant is Dodai's too, but only Rei uses it for now; callers get Garage only.)
+A caller that needs object storage can have its own bucket in Dodai's Garage. Storage is **not** behind the gateway: the caller talks S3 to Garage directly with its own key, and the key can use only its own bucket. The gateway never sees it and does not depend on it. A caller that needs vector search can also have its own [Qdrant collections](#vector-search).
 
 ```sh
 ./rei callers add media --storage              # the gateway token, as above, then the storage credentials
@@ -222,7 +222,7 @@ Storage for media (network rei-storage-shared, external)
   secret    …                         (shown once)
 ```
 
-- **Connecting.** The caller's compose project joins `rei-storage-shared` (an `external: true` network named `rei-storage-shared`) and uses `http://rei-garage:3900`, region `garage`, with path-style addressing (`forcePathStyle`; virtual-host style is off). The network has no route out and carries only Garage's S3 port: the admin and RPC ports, Qdrant and Rei's control plane are not on it. Callers on it can reach each other's S3 port, so the key is what keeps a bucket private. Run `docker compose up` of the caller after `./rei start`, because Dodai creates the network.
+- **Connecting.** The caller's compose project joins `rei-storage-shared` (an `external: true` network named `rei-storage-shared`) and uses `http://rei-garage:3900`, region `garage`, with path-style addressing (`forcePathStyle`; virtual-host style is off). The network has no route out and carries Garage's S3 port and Qdrant's API: Garage's admin and RPC ports and Rei's control plane are not on it. Callers on it can reach each other's S3 port, so the key is what keeps a bucket private. Run `docker compose up` of the caller after `./rei start`, because Dodai creates the network.
 - **What the key can do.** Read, write and list in `caller-<id>`. It cannot list other buckets, read or write `rei-files`, or create a bucket. Rei's own key cannot read a caller's bucket either, and no longer has `createBucket`.
 - **Ids.** The id must also be a valid bucket name: lower-case letters, digits and hyphens, not starting or ending with a hyphen. The gateway also allows `_`, so an id with one cannot have storage. `rei` is reserved.
 - **Where the credentials are kept.** Garage keeps the key, as signing needs it. Nothing is recorded on Rei's side and the gateway's caller store does not change. The caller puts the key id and secret in its own secrets, never in this repository. Run `set --storage` again to see the key id, and `rotate --storage` for a new secret.
@@ -230,6 +230,36 @@ Storage for media (network rei-storage-shared, external)
 - **Partial failure.** If storage fails after the gateway token was made, the CLI says what exists and to run `./rei callers set <id> --storage`. Every step can be repeated.
 - **Behind the scenes.** The CLI runs `garage json-api` inside Dodai's garage container, which talks to the node over RPC. It needs no admin token, and the host CLI never reads a storage secret; the only secret it prints is the new key's own.
 - **Backup.** Dodai's Garage volume holds every caller's bucket. A restore rolls all of them back together ([storage](storage.md#backup-and-recovery)).
+
+## Vector search
+
+A caller that needs BM25 or vector search can have collections of its own in Dodai's Qdrant, the one Rei's history search uses. Like storage, this is **not** behind the gateway: the caller talks to Qdrant directly with a token that names its collections and nothing else ([ADR 0031](adr/0031-callers-get-qdrant-collections.md)).
+
+```sh
+./rei callers add kb --qdrant kb_lexical_v1 --qdrant kb_dense_v1:768   # the gateway token, then the collections and a Qdrant token
+./rei callers set kb --qdrant kb_dense_v2:1024                         # an existing caller: adds a collection, prints a token for all of them
+./rei callers rotate kb --qdrant                                       # a new token; every older one stops working at once
+./rei callers revoke kb                                                # also ends its Qdrant tokens; the collections are kept
+./rei callers purge kb                                                 # also drops a revoked caller's collections (asks you to type the id)
+./rei callers list                                                     # also one line per caller with collections
+```
+
+`--storage` and `--qdrant` combine. `add`, `set` and `rotate` print:
+
+```text
+Qdrant for kb (network rei-storage-shared, external)
+  URL          http://rei-qdrant:6333  header Authorization: Bearer <token>
+  collection   kb_lexical_v1 (no dense vectors)  (created)
+  collection   kb_dense_v1 (768, cosine)  (created)
+  token        eyJ…   (shown once)
+```
+
+- **Names are fixed in advance.** Qdrant's access lists match exact names and only a manage key can create a collection, so the CLI makes the collections and the token lists them. A collection is `<id>_<suffix>`, the suffix 1 to 48 lower-case letters, digits or `_`. `--qdrant <name>` makes one with no dense vectors (for BM25 over a payload field); `--qdrant <name>:<dims>` one with a cosine dense vector of that size. A new embedding model means a new collection name: `set --qdrant <id>_dense_v2:<dims>`. The id follows the storage rule (no `_`, so one caller's prefix is never the start of another's); `rei` and `dodai` are reserved.
+- **What the token can do.** In its own collections: read, upsert, delete points and payloads, search and query (BM25 text queries, dense, filtered), count, and create or drop payload indexes, including the full-text index with BM25 scoring. `GET /collections` and telemetry show only its own collections. It cannot create, drop or reconfigure a collection, touch any other collection, Rei's included, read metrics, or take store-wide snapshots. No token is `401`.
+- **Connecting.** Join `rei-storage-shared` as for storage and call `http://rei-qdrant:6333` with `Authorization: Bearer <token>` (or the `api-key` header). The caller's own database stays the authority; the collections are derived data it can rebuild.
+- **Where it is kept.** The token is a JWT signed with Qdrant's API key. Its claims name the collections, each read-write, and a grant record: a point in `dodai_grants` with the caller id and a random nonce. Rotating writes a new nonce, so every older token is refused; revoking clears it. `set --qdrant` keeps the nonce, so tokens printed before still work for the collections they name. The caller puts the token in its own secrets; `set` prints a fresh one for all its collections whenever needed.
+- **Behind the scenes.** The CLI runs Dodai's one-off `qdrant-admin` container (the gateway image, on `rei-storage` only), which has the API key in its own environment, makes the requests and signs the token. The host CLI never reads the key. Qdrant runs with `JWT_RBAC` on; Rei keeps using the API key.
+- **Backup.** Callers' collections are in Dodai's Qdrant volume. They are derived data: after a restore without them, the caller rebuilds from its own database.
 
 ## Checking it
 
@@ -239,12 +269,12 @@ containers/smoke-gateway-shared/run.sh --model <id>    # also one small model ca
 containers/smoke-storage/run.sh                        # a caller's storage is its own (also run by smoke-storage.sh)
 ```
 
-The first creates a throwaway caller, calls the shared listener from a container on the shared network, and revokes the caller. The last makes a throwaway caller with storage, uses its key from a container on `rei-storage-shared`, checks what the key and the network can and cannot reach, rotates and revokes it, and deletes its bucket.
+The first creates a throwaway caller, calls the shared listener from a container on the shared network, and revokes the caller. The last makes a throwaway caller with storage and Qdrant collections, uses its key and token from a container on `rei-storage-shared`, checks what they and the network can and cannot reach, rotates and revokes them, and deletes its bucket and collections.
 
 ## What is not built
 
 - Reaching the gateway or storage from another machine. The shared networks are local to the docker host.
-- Qdrant for callers. Qdrant is on `rei-storage` for Rei only; callers get Garage only. A caller that needs vectors comes with its own access design (per-caller tokens, exact collection names).
+- Expiring Qdrant tokens, Rei on its own Qdrant token instead of the API key, and Qdrant quotas or snapshots per caller.
 - Storage quotas per caller, per-bucket restore, and emptying a caller's bucket for it.
 - Priority between callers, or keeping part of a subscription for Rei. Give a caller a low cap instead.
 - Images for callers. `POST /images` and `GET /image/models` are on the Rei-only listener ([Images](images.md)).

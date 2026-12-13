@@ -21,7 +21,9 @@
 # Storage (docs/storage.md, docs/adr/0021). Garage and Qdrant keep Rei's files and indexes. An outside caller that needs
 # object storage is signed up with ./rei callers add <id> --storage: its own bucket and its own Garage key, which it
 # uses directly over rei-storage-shared (<REI_PROJECT>-storage-shared). Storage is not behind the gateway, and the gateway and reader never depend on it.
-# Qdrant is for Rei only for now: it is not on the storage-shared network.
+# A caller that needs vector search is given collections with ./rei callers add <id> --qdrant <name>[:<dims>]: Qdrant
+# (also on rei-storage-shared) with a JWT that names those collections only (docs/adr/0031). qdrant-admin is the one-off
+# container the CLI runs to make them.
 #
 # Networks:
 #   gateway-admin   the gateway and Rei's control plane. No route out.
@@ -31,8 +33,9 @@
 #   reader-egress   the reader. The public internet.
 #   storage         Garage (<net>.237.2), Qdrant (.3) and Rei's control plane (<REI_PROJECT>-storage). No route out. Garage's admin API
 #                   binds here only.
-#   storage-shared  Garage and whatever outside callers join (<REI_PROJECT>-storage-shared). No route out. S3 only: Garage's admin
-#                   and RPC ports and Qdrant are not on it. Callers on it can reach each other.
+#   storage-shared  Garage, Qdrant and whatever outside callers join (<REI_PROJECT>-storage-shared). No route out. Garage's S3
+#                   port and Qdrant's HTTP API: Garage's admin and RPC ports are not on it. Callers on it can reach each
+#                   other; a caller's key or token is what keeps its data its own.
 # Rei's egress proxy refuses all the internal subnets (EGRESS_REFUSE_CIDRS in compose.yaml), so nothing an agent drives
 # reaches the gateway, the reader or storage.
 #
@@ -154,14 +157,17 @@ services:
       retries: 3
     restart: unless-stopped
 
-  # Rei's search indexes: BM25 over the history passages and the dense vectors of the configured embedding model.
-  # Derived data: SQLite stays the authority, and an empty Qdrant only means search catches up. No published port, API key
-  # required, and Rei is its only user for now (it is on rei-storage only). Snapshots go to their own volume; they speed a restore up, they are not what it needs (docs/storage.md).
+  # Search indexes: Rei's BM25 over the history passages and the dense vectors of the configured embedding model, and
+  # callers' own collections. Derived data: each owner's database stays the authority, and an empty Qdrant only means
+  # search catches up. No published port. The API key is the master key (Rei uses it) and signs callers' JWTs
+  # (JWT_RBAC): a caller's token names its own collections and a grant record in dodai_grants that revoke and rotate
+  # change (docs/adr/0031). Snapshots go to their own volume; they speed a restore up, they are not what it needs (docs/storage.md).
   qdrant:
     logging: *logging
     image: qdrant/qdrant:v1.20.0
     environment:
       QDRANT__SERVICE__API_KEY: ${QDRANT__SERVICE__API_KEY:?run containers/init.sh}
+      QDRANT__SERVICE__JWT_RBAC: "true"
       QDRANT__CLUSTER__ENABLED: "false"
       QDRANT__TELEMETRY_DISABLED: "true"
       QDRANT__LOG_LEVEL: INFO
@@ -176,6 +182,7 @@ services:
       - qdrant-snapshots:/qdrant/snapshots
     networks:
       storage: { ipv4_address: "${REI_NET:-10.89}.237.3", aliases: [rei-qdrant] }
+      storage-shared: { aliases: [rei-qdrant] }
     healthcheck:
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333"]
       interval: 30s
@@ -183,6 +190,26 @@ services:
       start_period: 15s
       retries: 3
     restart: unless-stopped
+
+  # Not a service: the one-off container ./rei callers runs (docker compose run --rm) to make a caller's collections,
+  # write its grant record and sign its token. It reads a list of requests on stdin, adds the API key from its own
+  # environment, so the host CLI never holds it, and prints the results. The gateway image only for its Node.
+  qdrant-admin:
+    profiles: [admin]
+    logging: *logging
+    image: ${REI_IMAGES:-ghcr.io/sheldonxxxx}/rei-gateway:${REI_VERSION:-dev}
+    entrypoint: ["node"]
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT__SERVICE__API_KEY:?run containers/init.sh}
+      QDRANT_URL: http://rei-qdrant:6333
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    networks: [storage]
+    restart: "no"
 
 networks:
   # Each fixed address is below .128; ip_range keeps Docker's own picks (other projects' containers joining while the

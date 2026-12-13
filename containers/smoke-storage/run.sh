@@ -2,9 +2,9 @@
 # Checks that a caller's storage is its own, on the running stack (docs/gateway-callers.md#storage, docs/adr/0021). Run it
 # on the machine where docker runs, from any directory:
 #   containers/smoke-storage/run.sh        (containers/smoke-storage.sh runs it too)
-# It makes a caller named smoke-<random> with ./rei callers add --storage, uses its Garage key from a throwaway container
-# that joins rei-storage-shared and an ordinary bridge network (as a real caller's container does), then rotates and
-# revokes the caller and deletes its bucket. It also checks what that network and the agent's paths (the sandbox's
+# It makes a caller named smoke-<random> with ./rei callers add --storage --qdrant, uses its Garage key and its Qdrant
+# token from a throwaway container that joins rei-storage-shared and an ordinary bridge network (as a real caller's
+# container does), then rotates and revokes the caller and deletes its bucket and collections. It also checks what that network and the agent's paths (the sandbox's
 # egress proxy, the browser listener, the page reader) can and cannot reach. Keys go to the container in its environment
 # and are never printed. Prints PASS/FAIL lines only. Exit status 1 if anything failed. REI_ENV_DIR, REI_PROJECT
 # and REI_NET pick the stack the way ./rei does (../stack-env.sh); the networks are <REI_PROJECT>-storage-shared and so on.
@@ -23,6 +23,7 @@ garage=$("${shared[@]}" ps -q garage 2>/dev/null)
 [[ -n $gid && -n $garage ]] || { echo "FAIL  the gateway and Garage are running: run ./rei start"; exit 1; }
 image=$(docker inspect -f '{{.Config.Image}}' "$gid")
 probe="$PWD/smoke-storage/probe.mjs"
+qprobe="$PWD/smoke-storage/qdrant-probe.mjs"
 garage_ip() { docker inspect -f "{{(index .NetworkSettings.Networks \"$1\").IPAddress}}" "$garage"; }
 shared_ip=$(garage_ip "$project-storage-shared")
 admin_ip=$(garage_ip "$project-storage")
@@ -38,10 +39,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
-out=$(rei callers add "$caller" --note "storage smoke test" --storage)
+lexical="${caller}_lex"
+dense="${caller}_dense"
+out=$(rei callers add "$caller" --note "storage smoke test" --storage --qdrant "$lexical" --qdrant "$dense:4")
 key_id=$(printf '%s\n' "$out" | awk '$1 == "key" && $2 == "id" { print $3 }')
 secret=$(printf '%s\n' "$out" | awk '$1 == "secret" { print $2 }')
+qtoken=$(printf '%s\n' "$out" | awk '$1 == "token" && $3 == "(shown" { print $2 }')
 report "a caller can be given storage" "$([[ $key_id == GK* && -n $secret && $out == *"bucket $bucket"* ]] && echo ok)"
+report "a caller can be given Qdrant collections" "$([[ -n $qtoken && $out == *"collection   $lexical (no dense vectors)  (created)"* && $out == *"collection   $dense (4, cosine)  (created)"* ]] && echo ok)"
 [[ $key_id == GK* ]] || { echo "FAIL  no key was issued, so nothing else can be checked"; exit 1; }
 
 # Runs the probe in a container on <project>-storage-shared plus the default bridge: "<check> <observed>" lines.
@@ -76,6 +81,36 @@ expect "it cannot list Rei's bucket (403)" list-rei 403
 expect "it cannot create a bucket (403)" create-bucket 403
 expect "it can delete its own object" delete-own 204
 
+echo "---- the caller's Qdrant token ----"
+run_qprobe() { # network..., env from PROBE_ENV
+  local name="smoke-qdrant-probe-$$-$RANDOM" nets=("$@") args=() e
+  for e in "${PROBE_ENV[@]}"; do args+=(-e "$e"); done
+  docker create --name "$name" --network "${nets[0]}" "${args[@]}" -v "$qprobe:/probe.mjs:ro" --entrypoint node "$image" /probe.mjs >/dev/null || return 1
+  for n in "${nets[@]:1}"; do docker network connect "$n" "$name" >/dev/null; done
+  docker start -a "$name" 2>&1
+  docker rm -f "$name" >/dev/null 2>&1
+}
+PROBE_ENV=(SMOKE_MODE=access SMOKE_TOKEN="$qtoken" SMOKE_LEXICAL="$lexical" SMOKE_DENSE="$dense")
+out=$(run_qprobe "$project-storage-shared" bridge)
+expect "it reads its own collection" info-own 200
+expect "it builds its own BM25 index" index-own 200
+expect "it writes a passage" upsert-own 200
+expect "BM25 finds the passage" bm25-own 200:hit
+expect "it writes a dense vector" upsert-dense 200
+expect "the nearest vector is its own" dense-own 200:hit
+expect "the collection list shows only its own" list "200:$dense,$lexical"
+expect "it cannot read Rei's collection (403)" info-rei 403
+expect "it cannot scroll Rei's collection (403)" scroll-rei 403
+expect "it cannot write to Rei's collection (403)" upsert-rei 403
+expect "it cannot read the grant records (403)" grants 403
+expect "it cannot create a collection (403)" create 403
+expect "it cannot drop its own collection (403)" drop-own 403
+expect "telemetry shows only its own collections" telemetry "200:$dense,$lexical"
+expect "it cannot read metrics (403)" metrics 403
+expect "it cannot snapshot the whole store (403)" snapshot-all 403
+expect "no token is refused (401)" no-token 401
+expect "it deletes its own points" delete-own 200
+
 echo "---- Rei's key ----"
 out=$(docker run --rm --network "$project-storage-shared" --env-file "$env_dir/.secrets/secrets.env" -e SMOKE_MODE=rei -e SMOKE_BUCKET="$bucket" -v "$probe:/probe.mjs:ro" --entrypoint node "$image" /probe.mjs 2>&1)
 expect "Rei's key cannot read the caller's bucket (403)" rei-get-caller 403
@@ -96,9 +131,9 @@ expect "it cannot reach control by name" control blocked
 expect "it cannot reach Garage's admin port by name" admin-name blocked
 expect "it cannot reach Garage's admin port by address" admin-ip blocked
 expect "it cannot reach Garage's RPC port" rpc blocked
-expect "it cannot reach Qdrant (6333)" qdrant blocked
-expect "it cannot reach Qdrant (6334)" qdrant-grpc blocked
-expect "it cannot reach Qdrant by address" qdrant-ip blocked
+expect "it reaches Qdrant on rei-qdrant:6333 (a token is the boundary)" qdrant reached
+expect "it reaches Qdrant's gRPC port (the same tokens apply)" qdrant-grpc reached
+expect "it cannot reach Qdrant on Rei's storage network address" qdrant-ip blocked
 expect "it cannot reach Garage on Rei's storage network" storage-net blocked
 expect "it reaches S3 on rei-garage:3900" s3 reached
 out=$(run_probe "$project-storage-shared" bridge)
@@ -136,15 +171,29 @@ expect "the old key is refused after rotate (403)" refused 403
 PROBE_ENV=(SMOKE_MODE=refused SMOKE_KEY_ID="$new_id" SMOKE_SECRET="$new_secret" SMOKE_BUCKET="$bucket")
 out=$(run_probe "$project-storage-shared" bridge)
 expect "the new key works" refused 200
+out=$(rei callers rotate "$caller" --qdrant)
+new_qtoken=$(printf '%s\n' "$out" | awk '$1 == "token" && $3 == "(shown" { print $2 }')
+report "rotate --qdrant issues a new token" "$([[ -n $new_qtoken && $new_qtoken != "$qtoken" ]] && echo ok)"
+PROBE_ENV=(SMOKE_MODE=refused SMOKE_TOKEN="$qtoken" SMOKE_LEXICAL="$lexical")
+out=$(run_qprobe "$project-storage-shared" bridge)
+expect "the old Qdrant token is refused after rotate (401)" refused 401
+PROBE_ENV=(SMOKE_MODE=refused SMOKE_TOKEN="$new_qtoken" SMOKE_LEXICAL="$lexical")
+out=$(run_qprobe "$project-storage-shared" bridge)
+expect "the new Qdrant token works" refused 200
 rei callers revoke "$caller" >/dev/null
+out=$(run_qprobe "$project-storage-shared" bridge)
+expect "the new Qdrant token is refused after revoke (401)" refused 401
+PROBE_ENV=(SMOKE_MODE=refused SMOKE_KEY_ID="$new_id" SMOKE_SECRET="$new_secret" SMOKE_BUCKET="$bucket")
 out=$(run_probe "$project-storage-shared" bridge)
 expect "the new key is refused after revoke (403)" refused 403
 list=$(rei callers list)
 report "revoke keeps the bucket and shows no key in the list" "$([[ $list == *"$caller  storage $bucket  no key (revoked)"* ]] && echo ok)"
+report "revoke keeps the collections and lists them as revoked" "$([[ $list == *"$caller  qdrant revoked  $lexical"* ]] && echo ok)"
 out=$(rei callers purge "$caller" --yes)
 report "purge deletes the empty bucket" "$([[ $out == *"$bucket deleted"* ]] && echo ok)"
+report "purge drops the collections" "$([[ $out == *"Qdrant collections dropped: $lexical, $dense"* ]] && echo ok)"
 list=$(rei callers list)
-report "the bucket is gone from the list" "$([[ $list != *"storage $bucket"* ]] && echo ok)"
+report "the bucket and collections are gone from the list" "$([[ $list != *"storage $bucket"* && $list != *"$caller  qdrant"* ]] && echo ok)"
 trap - EXIT
 rei callers revoke "$reader_caller" >/dev/null
 

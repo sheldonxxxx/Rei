@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { callers } from "../src/commands/callers.ts";
 import { GarageAdmin, restrictReiStorageKey, StorageError, validateStorageId } from "../src/storage/garage.ts";
+import { fakeQdrant } from "./fake-qdrant.ts";
 import type { Rig } from "./fakes.ts";
 import { makeRig, SHARED } from "./fakes.ts";
 
@@ -122,6 +123,8 @@ function fakeGarage(rig: Rig, opts: { gatewayList?: string } = {}) {
     }
     return interactive(cmd, args);
   };
+  // revoke, list and purge also look at Qdrant; this caller has none there.
+  fakeQdrant(rig);
   return { buckets, keys, requests, gatewayCalls };
 }
 
