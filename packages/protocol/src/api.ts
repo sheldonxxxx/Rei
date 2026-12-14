@@ -184,6 +184,7 @@ export interface UpdateContextSettingsRequest {
 
 /** Agent behavior limits and options (Settings > Behavior). Defaults come from the server; changes apply from the next call. */
 export interface BehaviorSettings {
+  /** Run limits; -1 turns that limit off, any other value is a whole number from 1 to its ceiling. */
   runLimits: { maxModelCalls: number; maxRunMinutes: number };
   retry: { maxRetries: number; baseDelaySeconds: number };
   memory: { injectProfile: boolean; injectRecent: boolean; historyHits: number };

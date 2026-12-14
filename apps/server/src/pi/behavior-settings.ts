@@ -2,8 +2,13 @@ import type { BehaviorSettings, BehaviorSettingsResponse } from "@rei/protocol";
 import type { AppStore } from "../store/store.ts";
 
 export const BEHAVIOR_KEY = "behavior_settings";
-/** Hard safety ceilings: a saved value above one is clamped, and no limit can be zero. */
+/** Hard safety ceilings: a saved value above one is clamped, and only `UNLIMITED` may sit below one. */
 export const CEILINGS = { maxModelCalls: 500, maxRunMinutes: 24 * 60, maxRetries: 10 } as const;
+/** A run limit of -1 turns the limit off; there is no other way to ask for no limit. */
+export const UNLIMITED = -1;
+
+/** A server default run limit: zero or less already means no limit there, so it reads as `UNLIMITED`. */
+const defaultRunLimit = (value: number, ceiling: number): number => (value < 1 ? UNLIMITED : Math.min(value, ceiling));
 
 export interface BehaviorDefaults {
   maxModelCalls: number;
@@ -20,8 +25,8 @@ export const CONFIGLESS: BehaviorDefaults = {
 
 export const defaultBehavior = (d: BehaviorDefaults): BehaviorSettings => ({
   runLimits: {
-    maxModelCalls: Math.min(Math.max(d.maxModelCalls, 1), CEILINGS.maxModelCalls),
-    maxRunMinutes: Math.min(Math.max(Math.round(d.maxRunMs / 60_000), 1), CEILINGS.maxRunMinutes),
+    maxModelCalls: defaultRunLimit(d.maxModelCalls, CEILINGS.maxModelCalls),
+    maxRunMinutes: defaultRunLimit(Math.round(d.maxRunMs / 60_000), CEILINGS.maxRunMinutes),
   },
   retry: {
     maxRetries: d.retry.enabled ? Math.min(d.retry.maxRetries, CEILINGS.maxRetries) : 0,
@@ -55,6 +60,14 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
     if (!whole(src[key], min, max)) throw new Error(`${label} must be a whole number from ${min} to ${max}.`);
     return src[key] as number;
   };
+  /** A run limit accepts -1 (no limit) as well as 1..ceiling. */
+  const limit = (src: Record<string, unknown>, key: string, label: string, max: number) => {
+    if (src[key] === undefined) return undefined;
+    if (src[key] === UNLIMITED) return UNLIMITED;
+    if (!whole(src[key], 1, max))
+      throw new Error(`${label} must be -1 for no limit, or a whole number from 1 to ${max}.`);
+    return src[key] as number;
+  };
   const flag = (src: Record<string, unknown>, key: string, label: string) => {
     if (src[key] === undefined) return undefined;
     if (typeof src[key] !== "boolean") throw new Error(`${label} must be on or off.`);
@@ -77,9 +90,9 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
       throw new Error(`Unknown setting group: ${name}.`);
   const rl = part("runLimits");
   next.runLimits.maxModelCalls =
-    num(rl, "maxModelCalls", "Model calls per run", 1, CEILINGS.maxModelCalls) ?? next.runLimits.maxModelCalls;
+    limit(rl, "maxModelCalls", "Model calls per run", CEILINGS.maxModelCalls) ?? next.runLimits.maxModelCalls;
   next.runLimits.maxRunMinutes =
-    num(rl, "maxRunMinutes", "Run time limit (minutes)", 1, CEILINGS.maxRunMinutes) ?? next.runLimits.maxRunMinutes;
+    limit(rl, "maxRunMinutes", "Run time limit (minutes)", CEILINGS.maxRunMinutes) ?? next.runLimits.maxRunMinutes;
   const re = part("retry");
   next.retry.maxRetries = num(re, "maxRetries", "Retries", 0, CEILINGS.maxRetries) ?? next.retry.maxRetries;
   next.retry.baseDelaySeconds = num(re, "baseDelaySeconds", "Retry delay", 1, 60) ?? next.retry.baseDelaySeconds;

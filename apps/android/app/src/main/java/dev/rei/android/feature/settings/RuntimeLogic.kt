@@ -95,8 +95,8 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_limits_title),
             UiText.Resource(R.string.settings_runtime_sec_limits_blurb, maxCalls, maxMinutes),
             fields = listOf(
-                RuntimeField("runLimits.maxModelCalls", UiText.Resource(R.string.settings_runtime_f_calls_label), UiText.Resource(R.string.settings_runtime_f_calls_help), default("runLimits", "maxModelCalls"), 1, maxCalls),
-                RuntimeField("runLimits.maxRunMinutes", UiText.Resource(R.string.settings_runtime_f_minutes_label), UiText.Resource(R.string.settings_runtime_f_minutes_help), default("runLimits", "maxRunMinutes"), 1, maxMinutes),
+                RuntimeField("runLimits.maxModelCalls", UiText.Resource(R.string.settings_runtime_f_calls_label), UiText.Resource(R.string.settings_runtime_f_calls_help), default("runLimits", "maxModelCalls"), -1, maxCalls),
+                RuntimeField("runLimits.maxRunMinutes", UiText.Resource(R.string.settings_runtime_f_minutes_label), UiText.Resource(R.string.settings_runtime_f_minutes_help), default("runLimits", "maxRunMinutes"), -1, maxMinutes),
             ),
         ),
         RuntimeSection(

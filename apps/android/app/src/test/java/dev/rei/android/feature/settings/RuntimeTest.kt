@@ -85,6 +85,17 @@ class RuntimeTest {
     }
 
     @Test
+    fun minusOneTurnsARunLimitOff() {
+        val draft = runtimeDraft(context, behavior, standard)
+        val edited = draft.copy(
+            texts = draft.texts + ("runLimits.maxModelCalls" to "-1") + ("runLimits.maxRunMinutes" to "-1"),
+        )
+        val limits = (runtimeSave(sections, edited, standard) as RuntimeSave.Ready).behavior["runLimits"] as JsonObject
+        assertEquals(JsonPrimitive(-1L), limits["maxModelCalls"])
+        assertEquals(JsonPrimitive(-1L), limits["maxRunMinutes"])
+    }
+
+    @Test
     fun outOfRangeNamesTheFieldAndItsTab() {
         val draft = runtimeDraft(context, behavior, standard)
         val edited = draft.copy(texts = draft.texts + ("runLimits.maxModelCalls" to "501"))
@@ -92,9 +103,8 @@ class RuntimeTest {
         assertEquals(RuntimeTab.Runs, invalid.tab)
         assertEquals(
             dev.rei.android.ui.UiText.Resource(
-                dev.rei.android.R.string.settings_range_between,
+                dev.rei.android.R.string.settings_range_unlimited,
                 dev.rei.android.ui.UiText.Resource(dev.rei.android.R.string.settings_runtime_f_calls_label),
-                "1",
                 "500",
             ),
             invalid.message,

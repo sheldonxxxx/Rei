@@ -1018,7 +1018,7 @@ export class TreeManager {
   /**
    * Loop guard: the message to refuse a run's next model call with when it already made `maxModelCallsPerRun` calls or has
    * been going for `maxRunMs`. Counted from the trace steps (durable), so a restart does not reset it. It only ever runs
-   * between model calls, never in the middle of a tool call.
+   * between model calls, never in the middle of a tool call. A limit of -1 (Settings > Runs) turns that guard off.
    */
   loopGuard(runId: string | undefined): string | undefined {
     if (runId === undefined) return undefined;

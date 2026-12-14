@@ -19,12 +19,16 @@ class SettingsLogicTest {
         assertNull(parseWholeNumber("101", 2, 100))
         assertEquals(100L, parseWholeNumber("100", 2, 100))
         assertNull(parseWholeNumber("9".repeat(30), 1))
+        assertEquals(-1L, parseWholeNumber("-1", -1, 500))
+        assertNull(parseWholeNumber("-2", -1, 500))
+        assertNull(parseWholeNumber("-", -1, 500))
     }
 
     @Test fun rangeMessagesMatchTheWeb() {
         assertEquals(UiText.Resource(R.string.settings_range_between, UiText.Literal("Retries"), "0", "10"), rangeMessage(UiText.Literal("Retries"), 0, 10))
         assertEquals(UiText.Resource(R.string.settings_range_min, UiText.Literal("Room"), "1"), rangeMessage(UiText.Literal("Room"), 1, null))
         assertEquals(UiText.Resource(R.string.settings_range_between, UiText.Literal("T"), "1", "7,200"), rangeMessage(UiText.Literal("T"), 1, 7200))
+        assertEquals(UiText.Resource(R.string.settings_range_unlimited, UiText.Literal("Calls"), "500"), rangeMessage(UiText.Literal("Calls"), -1, 500))
     }
 
     @Test fun limitInputsClearSetOrRefuse() {

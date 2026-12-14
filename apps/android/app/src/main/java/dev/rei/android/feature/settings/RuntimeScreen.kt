@@ -73,6 +73,7 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
                             field.label.asString(),
                             supportingText = stringResource(R.string.settings_runtime_field_help_default, field.help.asString(), field.defaultText.asString()),
                             enabled = !writes.busy,
+                            allowNegative = field.min < 0,
                         )
                     }
                 }

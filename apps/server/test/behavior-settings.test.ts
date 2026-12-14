@@ -34,6 +34,8 @@ describe("behavior settings", () => {
     expect(behaviorSettings(store, CONFIGLESS).runLimits).toEqual({ maxModelCalls: 50, maxRunMinutes: 30 });
     const retryOff = defaultBehavior({ ...CONFIGLESS, retry: { enabled: false, maxRetries: 0, baseDelayMs: 2000 } });
     expect(retryOff.retry.maxRetries).toBe(0);
+    const noLimit = defaultBehavior({ ...CONFIGLESS, maxModelCalls: 0, maxRunMs: 0 });
+    expect(noLimit.runLimits).toEqual({ maxModelCalls: -1, maxRunMinutes: -1 });
   });
 
   it("saves partial updates, keeps other groups, and resets with null", () => {
@@ -92,16 +94,21 @@ describe("behavior settings", () => {
     expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: false, model: null });
   });
 
-  it("never allows a zero or above-ceiling run limit, and rejects bad input without saving", () => {
+  it("accepts -1 as no run limit, and never allows a zero or above-ceiling one", () => {
     const { store } = fixture();
+    updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: -1, maxRunMinutes: -1 } });
+    expect(behaviorSettings(store, CONFIGLESS).runLimits).toEqual({ maxModelCalls: -1, maxRunMinutes: -1 });
+    updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: 10, maxRunMinutes: 20 } });
+    expect(behaviorSettings(store, CONFIGLESS).runLimits).toEqual({ maxModelCalls: 10, maxRunMinutes: 20 });
     expect(() => updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: 0 } })).toThrow(/Model calls/);
+    expect(() => updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: -2 } })).toThrow(/Model calls/);
     expect(() =>
       updateBehavior(store, CONFIGLESS, { runLimits: { maxRunMinutes: CEILINGS.maxRunMinutes + 1 } }),
     ).toThrow();
     expect(() => updateBehavior(store, CONFIGLESS, { retry: { maxRetries: 11 } })).toThrow(/Retries/);
     expect(() => updateBehavior(store, CONFIGLESS, { memory: { injectProfile: "no" } })).toThrow(/on or off/);
     expect(() => updateBehavior(store, CONFIGLESS, { bogus: {} })).toThrow(/Unknown/);
-    expect(behaviorSettings(store, CONFIGLESS)).toEqual(defaultBehavior(CONFIGLESS));
+    expect(behaviorSettings(store, CONFIGLESS).runLimits).toEqual({ maxModelCalls: 10, maxRunMinutes: 20 });
   });
 
   it("falls back per group when a stored value is corrupt", () => {

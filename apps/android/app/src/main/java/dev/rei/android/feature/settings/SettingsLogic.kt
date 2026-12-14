@@ -13,14 +13,16 @@ import java.util.Locale
 /** A whole number from a form field, or null when the text is not one or is outside [min]..[max]. */
 internal fun parseWholeNumber(text: String, min: Long, max: Long? = null): Long? {
     val trimmed = text.trim()
-    if (trimmed.isEmpty() || trimmed.length > 18 || !trimmed.all(Char::isDigit)) return null
+    val digits = if (trimmed.startsWith("-")) trimmed.drop(1) else trimmed
+    if (digits.isEmpty() || digits.length > 18 || !digits.all(Char::isDigit)) return null
     val value = trimmed.toLong()
     return value.takeIf { it >= min && (max == null || it <= max) }
 }
 
 /** The web's message for a number outside its range, so the two clients refuse the same input in the same words. */
 internal fun rangeMessage(label: UiText, min: Long, max: Long?): UiText =
-    if (max == null) UiText.Resource(R.string.settings_range_min, label, grouped(min))
+    if (min < 0 && max != null) UiText.Resource(R.string.settings_range_unlimited, label, grouped(max))
+    else if (max == null) UiText.Resource(R.string.settings_range_min, label, grouped(min))
     else UiText.Resource(R.string.settings_range_between, label, grouped(min), grouped(max))
 
 internal fun grouped(value: Long): String = NumberFormat.getIntegerInstance(Locale.getDefault()).format(value)
