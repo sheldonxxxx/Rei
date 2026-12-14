@@ -434,6 +434,18 @@ details[open] > summary.md-callout-title::after {
   max-width: 100%;
   height: auto;
 }
+/* The expanded viewer draws the same SVG at the stage's width, ignoring Mermaid's inline max-width so it can zoom. */
+.mermaid-viewer-canvas {
+  will-change: transform;
+}
+.mermaid-viewer-canvas svg {
+  display: block;
+  width: 100%;
+  /* biome-ignore lint/complexity/noImportantStyles: Mermaid writes the max-width inline on the SVG it returns. */
+  max-width: none !important;
+  height: auto;
+  pointer-events: none;
+}
 .code-block pre {
   margin: 0;
   padding: 14px 16px;

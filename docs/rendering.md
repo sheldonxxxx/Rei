@@ -37,7 +37,7 @@ Lines indented by four spaces or a tab, with the blank lines between them, are a
 
 ### Highlighting and diagrams (optional)
 
-The parser treats every fence the same, so these need no dialect support. A client MAY colour a code block whose language it knows, and MAY draw a closed `mermaid` fence as a diagram (never while `open` is true; a diagram that fails to parse is shown as code). A client that does neither shows them as plain code. The web client does both: highlight.js (common languages) and Mermaid in strict mode with plain-text labels, both loaded on first use.
+The parser treats every fence the same, so these need no dialect support. A client MAY colour a code block whose language it knows, and MAY draw a closed `mermaid` fence as a diagram (never while `open` is true; a diagram that fails to parse is shown as code). A client that does neither shows them as plain code. The web client does both: highlight.js (common languages) and Mermaid in strict mode with plain-text labels, both loaded on first use. A diagram can be expanded into a viewer that zooms (buttons, ctrl/⌘ + wheel, pinch) and pans (drag, wheel, arrow keys).
 
 ## Inline
 

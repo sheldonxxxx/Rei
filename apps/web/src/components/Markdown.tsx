@@ -9,6 +9,9 @@ import { useTheme } from "../lib/theme.tsx";
 import { CitationChip } from "./CitationChip.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { MermaidViewer } from "./MermaidViewer.tsx";
+import { Modal } from "./Modal.tsx";
 import { Tip } from "./Tip.tsx";
 
 /** What a Knowledge page knows about its links; without it, `page:` and `file:` links are plain links into Knowledge and the Library. */
@@ -836,6 +839,7 @@ function MermaidBlock({ text }: { text: string }) {
   const id = `mmd${useId().replace(/\W/g, "")}`;
   const [state, setState] = useState<MermaidState>({ kind: "pending" });
   const [source, setSource] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "pending" });
@@ -892,6 +896,12 @@ function MermaidBlock({ text }: { text: string }) {
       <div className="code-head">
         <span>mermaid</span>
         <span className="code-actions">
+          <IconButton
+            icon="expand"
+            label="Expand diagram"
+            className="text-muted-foreground"
+            onClick={() => setExpanded(true)}
+          />
           <Tip label={source ? "Show diagram" : "Show source"}>
             <Button
               type="button"
@@ -921,6 +931,17 @@ function MermaidBlock({ text }: { text: string }) {
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid's strict security level sanitizes the SVG it returns.
           dangerouslySetInnerHTML={{ __html: state.svg }}
         />
+      )}
+      {expanded && (
+        <Modal
+          variant="viewer"
+          title="Diagram"
+          closeLabel="Close diagram"
+          bodyClassName="p-0"
+          onClose={() => setExpanded(false)}
+        >
+          <MermaidViewer svg={state.svg} />
+        </Modal>
       )}
     </div>
   );
