@@ -14,7 +14,7 @@ import {
   SESSION_COOKIE,
   ServerToDeviceSchema,
 } from "@rei/protocol";
-import fixtures from "@rei/protocol/fixtures/device-link.json";
+import fixtures from "@rei/protocol/fixtures/device-link.json" with { type: "json" };
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { totpCode } from "../src/auth/totp.ts";

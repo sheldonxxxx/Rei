@@ -1,21 +1,6 @@
 import Foundation
 import Security
 
-/// What Rei.app asks Rei Link over XPC. Rei Link owns the settings and the link; Rei.app only shows and changes them.
-/// Payloads are JSON (`LinkSettings`, `LinkStatus`) so the interface stays small and Codable.
-@objc protocol LinkServiceProtocol {
-  /// The current `LinkStatus`.
-  func status(reply: @escaping @Sendable (Data) -> Void)
-  /// Replaces the settings the owner can change (the server address is kept) and answers the new `LinkStatus`.
-  func update(_ settings: Data, reply: @escaping @Sendable (Data) -> Void)
-  /// The server this Mac is signed in to (its origin), whose device credential Rei Link reads from the keychain.
-  func signedIn(_ server: String, reply: @escaping @Sendable (Data) -> Void)
-  /// Signed out: close the link, forget the server and turn every switch off.
-  func signedOut(reply: @escaping @Sendable (Data) -> Void)
-  /// Close the link and turn every switch off (the menu, the pane and the shortcut).
-  func stopLending(reply: @escaping @Sendable (Data) -> Void)
-}
-
 /// Rei Link's settings, in `~/Library/Application Support/Rei/link.json` (0600).
 struct LinkSettings: Codable, Equatable, Sendable {
   /// The server's origin; nil when signed out.
@@ -97,6 +82,8 @@ struct LinkStatus: Codable, Equatable, Sendable {
   var busy = 0
   /// Why the last attempt failed, for the pane.
   var problem: String?
+  /// macOS holds Rei Link's "open at login" until the owner allows it in System Settings → General → Login Items.
+  var needsApproval = false
 
   static func decode(_ data: Data) -> LinkStatus? { try? JSONDecoder().decode(LinkStatus.self, from: data) }
   var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
@@ -118,10 +105,15 @@ enum LinkIdentity {
 
   /// Rei.app's bundle identifier; its keychain access group is the team prefix plus this.
   static let appBundleId = "org.rei.desktop"
+  /// Rei Link's bundle identifier.
+  static let helperBundleId = "org.rei.link"
+
+  /// The app group both apps share, for the socket between them.
+  static func appGroup(_ team: String) -> String { "\(team).org.rei" }
   /// The keychain service of the device credentials (Rei/Keychain.swift).
   static let credentialService = "org.rei.desktop.device"
 
-  /// A code requirement for the other side of the XPC connection: the same team and the given identifier.
+  /// A code requirement for the other side of the socket: the same team and the given identifier.
   static func requirement(identifier: String, team: String) -> String {
     "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
   }

@@ -1,8 +1,12 @@
 import AppKit
+import Darwin
 import Security
+import ServiceManagement
 
-/// Rei Link: the login item that lends this Mac to Rei (ADR 0033). It runs outside the App Sandbox, keeps running
-/// after Rei.app quits, and holds the device link while lending is on. Rei.app changes its settings over XPC.
+/// Rei Link: the helper that lends this Mac to Rei (ADR 0033). It runs outside the App Sandbox, keeps running after
+/// Rei.app quits, and holds the device link while lending is on. Rei.app opens it and changes its settings over a
+/// Unix socket (Shared/LinkSocket.swift). While lending is on it opens itself at login; when lending stops it
+/// unregisters and quits. (A sandboxed app may register only sandboxed login items, so Rei.app cannot do it.)
 @main
 @MainActor
 enum ReiLinkMain {
@@ -21,15 +25,15 @@ final class LinkController {
   private let client = LinkClient()
   private let menu = StatusMenu()
   private let hotKey = HotKey()
-  private var listener: NSXPCListener?
-  private var service: LinkListener?
+  private var server: LinkSocketServer?
+  private var idleQuit: Task<Void, Never>?
 
   var settings: LinkSettings { store.settings }
 
   var status: LinkStatus {
     LinkStatus(
       state: client.state, settings: store.settings, deviceLabel: client.deviceLabel, busy: client.busy,
-      problem: client.problem)
+      problem: client.problem, needsApproval: SMAppService.mainApp.status == .requiresApproval)
   }
 
   func start() {
@@ -42,15 +46,42 @@ final class LinkController {
     }
     menu.onStop = { [weak self] in self?.stopLending() }
     menu.onOpen = { Self.openRei() }
-    if let id = Bundle.main.bundleIdentifier, LinkIdentity.team != nil {
-      let listener = NSXPCListener(machServiceName: id)
-      let service = LinkListener(controller: self)
-      listener.delegate = service
-      listener.resume()
-      self.listener = listener
-      self.service = service
+    if DevLink.target == nil {
+      guard let team = LinkIdentity.team, let path = LinkSocket.path() else {
+        // An ad hoc build cannot prove who is asking, so it serves no one.
+        NSApp.terminate(nil)
+        return
+      }
+      // Another copy already answers: leave it be.
+      let probe = (try? JSONEncoder().encode(LinkRequest(op: .status))) ?? Data()
+      if LinkSocket.exchange(probe, path: path, peer: LinkIdentity.helperBundleId, team: team, timeout: 1) != nil {
+        NSApp.terminate(nil)
+        return
+      }
+      let server = LinkSocketServer(path: path, team: team) { [weak self] data in
+        await self?.handle(data) ?? Data()
+      }
+      guard server.start() else {
+        NSApp.terminate(nil)
+        return
+      }
+      self.server = server
     }
     apply()
+  }
+
+  /// One request from Rei.app.
+  private func handle(_ data: Data) -> Data {
+    if let request = try? JSONDecoder().decode(LinkRequest.self, from: data) {
+      switch request.op {
+      case .status: break
+      case .update: if let settings = request.settings { update(settings) }
+      case .signedIn: if let server = request.server { signedIn(server) }
+      case .signedOut: signedOut()
+      case .stopLending: stopLending()
+      }
+    }
+    return status.data
   }
 
   func update(_ next: LinkSettings) {
@@ -100,6 +131,27 @@ final class LinkController {
       hotKey.unregister()
     }
     refresh()
+    if DevLink.target == nil { openAtLogin(settings.lend) }
+  }
+
+  /// Opens at login while lending; otherwise unregisters and quits once Rei.app has had its answer.
+  private func openAtLogin(_ lending: Bool) {
+    idleQuit?.cancel()
+    idleQuit = nil
+    if lending {
+      if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
+      return
+    }
+    if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
+      try? SMAppService.mainApp.unregister()
+    }
+    idleQuit = Task { [weak self] in
+      // Long enough for Rei.app to read the reply and send what it opened Rei Link for.
+      try? await Task.sleep(for: .seconds(15))
+      guard !Task.isCancelled, let self, !self.store.settings.lend else { return }
+      self.server?.stop()
+      NSApp.terminate(nil)
+    }
   }
 
   /// What this Mac lends. The browser, folders and MCP servers fill this in as they arrive.
@@ -113,62 +165,74 @@ final class LinkController {
   }
 }
 
-/// Accepts XPC connections from Rei.app only: same team, Rei.app's identifier.
-final class LinkListener: NSObject, NSXPCListenerDelegate, @unchecked Sendable {
-  private let controller: LinkController
+/// Accepts Rei.app's requests on the socket: one JSON line in, one JSON line out, Rei.app's signature checked first.
+final class LinkSocketServer: @unchecked Sendable {
+  private let path: String
+  private let team: String
+  private let handler: @MainActor (Data) async -> Data
+  private var fd: Int32 = -1
+  private var source: DispatchSourceRead?
+  private let queue = DispatchQueue(label: "org.rei.link.socket")
 
-  init(controller: LinkController) { self.controller = controller }
+  init(path: String, team: String, handler: @escaping @MainActor (Data) async -> Data) {
+    self.path = path
+    self.team = team
+    self.handler = handler
+  }
 
-  func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-    guard let team = LinkIdentity.team else { return false }
-    connection.setCodeSigningRequirement(LinkIdentity.requirement(identifier: LinkIdentity.appBundleId, team: team))
-    connection.exportedInterface = NSXPCInterface(with: LinkServiceProtocol.self)
-    connection.exportedObject = LinkService(controller: controller)
-    connection.resume()
+  func start() -> Bool {
+    guard var address = LinkSocket.address(path) else { return false }
+    unlink(path)
+    fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+      close(fd)
+      return false
+    }
+    let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+    source.setEventHandler { [weak self] in self?.accept() }
+    source.resume()
+    self.source = source
     return true
   }
-}
 
-final class LinkService: NSObject, LinkServiceProtocol, @unchecked Sendable {
-  private let controller: LinkController
-
-  init(controller: LinkController) { self.controller = controller }
-
-  func status(reply: @escaping @Sendable (Data) -> Void) {
-    Task { @MainActor in reply(controller.status.data) }
+  func stop() {
+    source?.cancel()
+    source = nil
+    if fd >= 0 { close(fd) }
+    fd = -1
+    unlink(path)
   }
 
-  func update(_ settings: Data, reply: @escaping @Sendable (Data) -> Void) {
-    Task { @MainActor in
-      if let next = try? JSONDecoder().decode(LinkSettings.self, from: settings) { controller.update(next) }
-      reply(controller.status.data)
+  private func accept() {
+    let client = Darwin.accept(fd, nil, nil)
+    guard client >= 0 else { return }
+    var noSignal: Int32 = 1
+    setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+    var wait = timeval(tv_sec: 5, tv_usec: 0)
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+    // Rei.app, or Rei Link checking for another copy of itself.
+    guard LinkSocket.peer(client, is: LinkIdentity.appBundleId, team: team)
+      || LinkSocket.peer(client, is: LinkIdentity.helperBundleId, team: team),
+      let request = LinkSocket.readLine(client)
+    else {
+      close(client)
+      return
     }
-  }
-
-  func signedIn(_ server: String, reply: @escaping @Sendable (Data) -> Void) {
+    let handler = self.handler
     Task { @MainActor in
-      controller.signedIn(server)
-      reply(controller.status.data)
-    }
-  }
-
-  func signedOut(reply: @escaping @Sendable (Data) -> Void) {
-    Task { @MainActor in
-      controller.signedOut()
-      reply(controller.status.data)
-    }
-  }
-
-  func stopLending(reply: @escaping @Sendable (Data) -> Void) {
-    Task { @MainActor in
-      controller.stopLending()
-      reply(controller.status.data)
+      let reply = await handler(request)
+      _ = LinkSocket.write(client, reply + Data("\n".utf8))
+      close(client)
     }
   }
 }
 
 /// Development only: with `REI_LINK_DEV_SERVER` (a loopback origin) and `REI_LINK_DEV_TOKEN` set, a Debug build of
-/// Rei Link lends to that server without Rei.app, XPC or the keychain, and keeps its settings in a temporary file
+/// Rei Link lends to that server without Rei.app, the socket or the keychain, and keeps its settings in a temporary file
 /// (apps/macos/README.md). Release builds ignore both.
 enum DevLink {
   static let target: (server: String, token: String)? = {

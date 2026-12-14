@@ -11,11 +11,9 @@ CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
 REI_ENTITLEMENTS = Rei.entitlements
 
-// Rei Link, the login item that lends this Mac (ADR 0033). It needs a team: Rei.app is sandboxed and may reach only
-// Mach services named under one of its app groups, so a team build names Rei Link "<team>.org.rei.link" under the
-// app group "<team>.org.rei", and Rei Link reads the device credential from Rei.app's keychain access group. An ad hoc
-// build embeds Rei Link but never starts it.
-REI_LINK_BUNDLE_ID = org.rei.link
+// Rei Link, the helper that lends this Mac (ADR 0033), needs a team: it and Rei talk over a socket in their shared
+// app group "<team>.org.rei", each checking the other's team signature, and Rei Link reads the device credential from
+// Rei's keychain access group. An ad hoc build embeds Rei Link but never starts it.
 REI_LINK_ENTITLEMENTS = ReiLink.entitlements
 
 #include? "Local.xcconfig"

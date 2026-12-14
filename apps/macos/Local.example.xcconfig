@@ -6,6 +6,5 @@ DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // The Keychain access group for the data protection keychain. Needs the team above.
 REI_ENTITLEMENTS = Rei.team.entitlements
 
-// Rei Link: named under the app group, with access to the sign-in (see Signing.xcconfig).
-REI_LINK_BUNDLE_ID = $(DEVELOPMENT_TEAM).org.rei.link
+// Rei Link: the shared app group and access to the sign-in (see Signing.xcconfig).
 REI_LINK_ENTITLEMENTS = ReiLink.team.entitlements

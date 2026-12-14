@@ -52,6 +52,7 @@ private struct ThisMacLending: View {
     let settings = linkSettings()
     Form {
       Section {
+        // Follows Rei Link's own state, so a start that failed shows as off.
         Toggle(isOn: Binding(get: { settings.lend }, set: { on in change(model) { $0.lend = on } })) {
           GeneralLabel(
             "Lend from this Mac",
@@ -64,7 +65,7 @@ private struct ThisMacLending: View {
         }
         if link.needsApproval {
           HStack {
-            Text("Allow Rei Link in System Settings → General → Login Items, then come back.")
+            Text("Allow Rei Link in System Settings → General → Login Items, so lending resumes after you log in.")
               .foregroundStyle(Ink.attention).fixedSize(horizontal: false, vertical: true)
             Spacer()
             Button("Open System Settings") { link.openLoginItemsSettings() }
