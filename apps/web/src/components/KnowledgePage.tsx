@@ -116,6 +116,7 @@ export function KnowledgePage({
 
   const tree = useMemo(() => buildTree(nodes ?? []), [nodes]);
   const view = pageId === TRASH_ROUTE ? "trash" : pageId ? "page" : "overview";
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   return (
     <section className="knowledge-page flex h-full min-h-0 min-w-0" aria-label="Knowledge" data-enter="fade">
@@ -170,7 +171,7 @@ export function KnowledgePage({
           />
         )}
         {error && <InlineAlert className="m-3">{error}</InlineAlert>}
-        <div className="knowledge-scroll min-h-0 flex-1 overflow-auto">
+        <div className="knowledge-scroll min-h-0 flex-1 overflow-auto" ref={scrollRef}>
           {view === "overview" && (
             <Overview api={api} rev={rev} tree={tree} wide={wide} onNew={() => setCreating({ parentId: null })} />
           )}
@@ -190,6 +191,7 @@ export function KnowledgePage({
               onEditingStarted={() => setEditNext(null)}
               onAsk={onAsk}
               onNewChild={(parentId) => setCreating({ parentId })}
+              scrollerRef={scrollRef}
             />
           )}
         </div>

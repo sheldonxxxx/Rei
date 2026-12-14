@@ -8,6 +8,7 @@ import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { parseMarkdown } from "../lib/markdown.ts";
 import { knowledgeHref } from "../lib/route.ts";
+import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
 import type { KnowledgeQuickViewTarget } from "../lib/sidePanels.ts";
 import { Icon } from "./Icon.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
@@ -94,16 +95,18 @@ export function KnowledgeQuickView({ id, api, target, rev, closing = false, onOp
   useEffect(() => {
     if (!shownDetail || closing || lastScrolledNonce.current === target.nonce) return;
     lastScrolledNonce.current = target.nonce;
+    const scroller = scrollRef.current;
     if (target.anchor) {
       const slugs = parseMarkdown(shownDetail.body).flatMap((b) => (b.t === "h" && b.slug ? [b.slug] : []));
       const at = findSlug(slugs, target.anchor);
       const heading = at >= 0 ? document.getElementById(sectionElementId(slugs[at]!)) : null;
       if (heading && articleRef.current?.contains(heading)) {
-        heading.scrollIntoView?.({ block: "start" });
+        // Only this panel's body scrolls: scrollIntoView would also move the app shell and hide both headers.
+        scrollSectionIntoView(scroller, heading);
         return;
       }
     }
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    if (scroller) scroller.scrollTop = 0;
   }, [shownDetail, closing, target.nonce, target.anchor]);
 
   const refs: MarkdownRefs = useMemo(

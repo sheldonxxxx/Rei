@@ -1,7 +1,7 @@
 import type { Agent, KnowledgePageDetail, KnowledgeRevision, KnowledgeTreeNode } from "@rei/protocol";
 import { findSlug } from "@rei/protocol";
 import { parseKnowledgeSource, serializeKnowledgeSource } from "@rei/protocol/knowledge-source";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import {
@@ -22,6 +22,7 @@ import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
 import { parseMarkdown } from "../lib/markdown.ts";
 import { knowledgeHref, navigate, sessionHref, useHash } from "../lib/route.ts";
+import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
 import { ago, formatWhen } from "../lib/time.ts";
 import { ConfirmDialog, DialogError, DialogWarning } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
@@ -56,6 +57,7 @@ export function KnowledgePageView({
   onEditingStarted,
   onAsk,
   onNewChild,
+  scrollerRef,
 }: {
   api: Api;
   pageId: string;
@@ -69,6 +71,8 @@ export function KnowledgePageView({
   onEditingStarted: () => void;
   onAsk: (page: { id: string; title: string }, question: string, agentId: string) => Promise<void>;
   onNewChild: (parentId: string) => void;
+  /** The pane this page scrolls in, so a section link moves it and never the app shell. */
+  scrollerRef?: RefObject<HTMLDivElement | null> | undefined;
 }) {
   const [detail, setDetail] = useState<KnowledgePageDetail | null>(null);
   const [missing, setMissing] = useState(false);
@@ -142,8 +146,12 @@ export function KnowledgePageView({
     const slugs = parseMarkdown(shownBody).flatMap((b) => (b.t === "h" && b.slug ? [b.slug] : []));
     const at = findSlug(slugs, hash.slice(1));
     const target = at >= 0 ? document.getElementById(sectionElementId(slugs[at]!)) : article.current;
-    target?.scrollIntoView?.({ block: "start" });
-  }, [shownBody, hash, moves, pageId]);
+    // The section's own pane scrolls; the app shell must not (it would hide the header above).
+    scrollSectionIntoView(
+      scrollerRef?.current ?? article.current?.closest<HTMLElement>(".knowledge-scroll") ?? null,
+      target,
+    );
+  }, [shownBody, hash, moves, pageId, scrollerRef]);
 
   const refs: MarkdownRefs = useMemo(
     () => ({
