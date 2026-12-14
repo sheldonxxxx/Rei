@@ -60,11 +60,12 @@ Secretlint uses the recommended preset. Two exact synthetic fixture values used 
 | `test`   | `npm run test:coverage`; `coverage/` is uploaded as an artifact                                                                                      |
 | `web`    | `npm run build`                                                                                                                                      |
 | `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `package-lock.json` or the workflow changed |
+| `macos`  | `npm run check:macos` on `macos-26` with its default Xcode: the operation catalog matches the published OpenAPI document, the offline checks pass and the app builds ad hoc signed, only when `apps/macos/**`, `packages/protocol/generated/**`, `packages/protocol/fixtures/**`, `package.json` or the workflow changed |
 | `images` | `docker build` of `containers/{control,gateway,reader,egress,exec}` (repository root as context) and `containers/browser`, with the GitHub Actions layer cache and no push, only when `apps/**`, `packages/**`, `containers/**`, `package-lock.json` or the workflow changed |
 
-`android` and `images` always run and report a result: a filter step (`dorny/paths-filter`, using git rather than the API, so no extra permission) decides whether the build steps run. A skipped build is a green check, so either job can be a required status check.
+`android`, `macos` and `images` always run and report a result: a filter step (`dorny/paths-filter`, using git rather than the API, so no extra permission) decides whether the build steps run. A skipped build is a green check, so any of them can be a required status check.
 
-CI covers what `npm run verify` covers, plus the Android and image builds, on a clean checkout on Linux. It does not run the opt-in suites (real Chromium, LibreOffice, the embedder evaluation, the runtime benchmark), `npm run check:security`, live-browser flows or any provider-specific check. A green run does not mean the app was deployed.
+CI covers what `npm run verify` covers, plus the Android and image builds, on a clean checkout on Linux, and the Mac app on macOS. It does not run the opt-in suites (real Chromium, LibreOffice, the embedder evaluation, the runtime benchmark), `npm run check:security`, live-browser flows or any provider-specific check. A green run does not mean the app was deployed.
 
 `.github/workflows/nightly.yml` (every night, and by hand from **Actions → Nightly**) installs Rei the way a user does. It builds the six images from `main` into a registry on the runner, tagged like a release, builds `rei-ai` pinned to their digests with `scripts/cli-package.mjs`, packs and installs it into a temporary prefix, and runs `rei setup --non-interactive`, `rei status`, `rei doctor` and the packaged smoke scripts from a temporary `REI_HOME`. It then removes that stack, sets up the latest published `rei-ai` and runs `rei upgrade` to the night's package; until a release beyond the `0.0.0` placeholder is on npm it skips that part with a notice. It needs no secrets and publishes nothing. `npm run package:cli` builds the same package locally, into `apps/cli/dist/npm`.
 
@@ -72,7 +73,7 @@ CI covers what `npm run verify` covers, plus the Android and image builds, on a 
 
 To change a pinned action, update the SHA and the version comment together. To update the pinned gitleaks release, change `GITLEAKS_VERSION` and `GITLEAKS_SHA256` in the workflow; the checksum comes from the release's checksums file.
 
-`ci.yml` is also callable (`workflow_call`): the release workflow runs it first. When called for a tag, it skips its own `android` and `images` jobs, because the release builds the real ones. Releases are described in [Versioning](versioning.md#releasing). Branch protection and a tag ruleset are repository settings and later work, not part of this workflow.
+`ci.yml` is also callable (`workflow_call`): the release workflow runs it first. When called for a tag, it skips its own `android` and `images` jobs, because the release builds the real ones, and its `macos` job, because nothing is released for the Mac yet. Releases are described in [Versioning](versioning.md#releasing). Branch protection and a tag ruleset are repository settings and later work, not part of this workflow.
 
 ## Dependencies and UI assets
 

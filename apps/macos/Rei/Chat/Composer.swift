@@ -1,0 +1,799 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The message box: inline `@` mentions, `/` skills and `/compact`, attachments, the permission profile, what a
+/// message sent mid-reply does, Stop, and context usage. Return sends, Shift-Return adds a line.
+struct Composer: View {
+  @Bindable var model: Workspace
+  let id: String
+  let view: Conversation
+  let room: ChatRoom
+  @State private var cursor = 0
+  @State private var height: CGFloat = 24
+  @State private var picker: ComposerPicker?
+  @State private var active = 0
+  @State private var importing = false
+  @State private var library = false
+  @State private var requested: String?
+  @State private var mode: String?
+  @State private var focusToken = UUID()
+
+  private var text: String { model.drafts[id] ?? "" }
+  private var mentions: [Value] { model.mentions[id] ?? [] }
+  private var files: [Value] { model.files[id] ?? [] }
+  private var skills: [Value] { model.skills[id] ?? [] }
+  private var queued: Bool { room.runs.contains { $0.status == "queued" } }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if let picker {
+        ComposerPickerList(
+          picker: picker, choices: choices(picker), active: $active, choose: { choose($0, in: picker) })
+      }
+      if !files.isEmpty || !skills.isEmpty { chips }
+      ZStack(alignment: .topLeading) {
+        if text.isEmpty {
+          Text("Message \(model.agent?.name ?? "Rei")  ·  @ to mention, / for skills")
+            .font(.system(size: 15)).foregroundStyle(Ink.support.opacity(0.8)).padding(.leading, 5)
+            .allowsHitTesting(false)
+        }
+        ComposerTextView(
+          text: text, mentions: mentions, cursor: $cursor, height: $height, focusToken: focusToken,
+          changed: edited, key: key
+        )
+        .frame(height: min(max(height, 22), 220))
+      }
+      .padding(.horizontal, 2)
+      toolbar
+      if let reason = sendReason {
+        Text(reason).font(.caption).foregroundStyle(Ink.support)
+      }
+    }
+    .padding(14).floatingControl().frame(maxWidth: 824)
+    .padding(.horizontal, 20).padding(.bottom, 18)
+    .disabled(!model.connected)
+    .onAppear { focusToken = UUID() }
+    .onChange(of: room.focusComposer) { focusToken = UUID() }
+    .onChange(of: model.working) { if !model.working { focusToken = UUID() } }
+    .onChange(of: room.restore?.id) { restoreDraft() }
+    .task(id: picker?.source == .slash ? "slash" : picker == nil ? "" : "context") { await loadPickerData() }
+    .dropDestination(for: URL.self) { urls, _ in
+      let local = urls.filter(\.isFileURL)
+      guard !local.isEmpty else { return false }
+      Task { await model.upload(local, to: id) }
+      return true
+    }
+    .fileImporter(isPresented: $importing, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+      do {
+        let urls = try result.get()
+        Task { await model.upload(urls, to: id) }
+      } catch { model.report(error) }
+    }
+    .sheet(isPresented: $library) { ComposerLibraryPicker(model: model, id: id) }
+    .alert(
+      "Change permission profile?",
+      isPresented: Binding(get: { requested != nil }, set: { if !$0 { requested = nil } }), presenting: requested
+    ) { profile in
+      Button("Cancel", role: .cancel) {}
+      Button("Use " + profile.displayName) {
+        Task { await model.perform("sessions/" + id, method: "PATCH", body: ["profile": .string(profile)]) }
+      }
+    } message: { profile in
+      Text(
+        profile == "yolo"
+          ? "YOLO lets tools act without routine approval prompts in this chat."
+          : profile == "strict"
+            ? "Strict asks before every action that changes something."
+            : "Standard asks before actions that change things outside Rei.")
+    }
+  }
+
+  // MARK: Pieces
+
+  private var chips: some View {
+    Scroller(.horizontal, showsIndicators: false) {
+      HStack(spacing: 6) {
+        ForEach(files, id: \.self) { file in
+          ComposerChip(text: file["name"].text, systemImage: "doc") { model.files[id]?.removeAll { $0 == file } }
+        }
+        ForEach(skills, id: \.self) { skill in
+          ComposerChip(text: skill["name"].text, systemImage: "wand.and.stars") {
+            model.skills[id]?.removeAll { $0 == skill }
+          }
+        }
+      }
+    }
+  }
+
+  private var toolbar: some View {
+    HStack(spacing: 10) {
+      Button("Add", systemImage: "plus") { open(.init(source: .plus, start: cursor, end: cursor, query: "")) }
+        .labelStyle(.iconOnly).help("Attach files or add context")
+      Menu {
+        ForEach(["strict", "standard", "yolo"], id: \.self) { profile in
+          Button {
+            if profile != (view.session.profile ?? "standard") { requested = profile }
+          } label: {
+            if profile == (view.session.profile ?? "standard") {
+              Label(profile.displayName, systemImage: "checkmark")
+            } else {
+              Text(profile.displayName)
+            }
+          }
+        }
+      } label: {
+        Label((view.session.profile ?? "standard").displayName, systemImage: "shield")
+      }
+      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Permission profile")
+      ComposerModelMenu(model: model, room: room)
+      if model.working { ProgressView().controlSize(.small) }
+      Spacer()
+      ContextUsageButton(model: model, id: id, running: view.busy, revision: room.runs.last.map { $0.id + $0.status })
+      if view.busy {
+        Picker("When you send now", selection: Binding(get: { mode ?? room.whenBusy }, set: { mode = $0 })) {
+          Text("Steer").tag("steer")
+          Text("Queue").tag("queue")
+        }
+        .pickerStyle(.segmented).labelsHidden().fixedSize()
+        .help("Steer: the reply reads your message now. Queue: it is sent after the reply finishes.")
+        Button("Stop", systemImage: "stop.circle.fill") { Task { await model.action("sessions/\(id)/cancel") } }
+          .labelStyle(.iconOnly).font(.system(size: 22)).help(queued ? "Stop the reply (queued messages stay)" : "Stop the reply")
+          .keyboardShortcut(".", modifiers: .command)
+      }
+      Button { submit() } label: {
+        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+          .foregroundStyle(canSend ? Ink.accent : Ink.support.opacity(0.5))
+      }
+      .accessibilityLabel("Send").help(view.busy ? "Send (Return). ⌘Return sends with the other Steer/Queue choice." : "Send (Return)")
+      .disabled(!canSend)
+      .background {
+        Button("Send With the Other Choice") { submit(flip: true) }
+          .keyboardShortcut(.return, modifiers: .command).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+      }
+    }
+    .buttonStyle(.plain).font(.system(size: 15)).foregroundStyle(Ink.support)
+  }
+
+  // MARK: Sending
+
+  private var compacting: Bool { view.liveInfo["manualCompaction"] != .null }
+
+  private var sendReason: String? {
+    if compacting { return "The conversation is being compacted. You can send when it finishes." }
+    if skills.contains(where: { $0["unavailable"].flag }) { return "A selected skill is unavailable. Remove it to send." }
+    if !skills.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty {
+      return "Add a message to send with the selected skills."
+    }
+    return nil
+  }
+
+  private var canSend: Bool {
+    model.canSend(id) && sendReason == nil && !model.working
+      && !(view.busy && ChatDraftText.compact(text) != nil)
+  }
+
+  /// `flip` sends with the other choice than the Steer/Queue switch shows (⌘Return), for one message.
+  private func submit(flip: Bool = false) {
+    guard canSend else { return }
+    picker = nil
+    if let compact = ChatDraftText.compact(text), files.isEmpty, skills.isEmpty {
+      var body: Value = ["requestId": .string(UUID().uuidString)]
+      if let guidance = compact.instructions { body["instructions"] = .string(guidance) }
+      Task {
+        if await model.perform("sessions/\(id.segment)/compact", body: body) != nil {
+          model.drafts[id] = nil
+          model.mentions[id] = nil
+        }
+      }
+      return
+    }
+    let chosen = mode ?? room.whenBusy
+    let sent = flip ? (chosen == "steer" ? "queue" : "steer") : chosen
+    Task { await model.send(mode: view.busy ? sent : nil) }
+  }
+
+  private func restoreDraft() {
+    guard let message = room.restore else { return }
+    room.restore = nil
+    model.drafts[id] = message.text
+    model.mentions[id] = message.mentions ?? []
+    model.skills[id] = message.selectedSkills ?? []
+    focusToken = UUID()
+  }
+
+  // MARK: Editing
+
+  private func edited(_ next: String, _ caret: Int) {
+    let edit = ChatDraftText.changed(text, mentions, next)
+    model.drafts[id] = edit.text.isEmpty ? nil : edit.text
+    model.mentions[id] = edit.mentions.isEmpty ? nil : edit.mentions
+    cursor = edit.text == next ? caret : edit.cursor
+    updatePicker(edit.text, cursor)
+  }
+
+  private func updatePicker(_ text: String, _ caret: Int) {
+    if let slash = ChatDraftText.slashQuery(text, cursor: caret),
+      !mentions.contains(where: { slash.start < Int($0["end"].numeric) && slash.end > Int($0["start"].numeric) })
+    {
+      open(.init(source: .slash, start: slash.start, end: slash.end, query: slash.query))
+    } else if let at = ChatDraftText.mentionQuery(text, cursor: caret),
+      !mentions.contains(where: { at.start >= Int($0["start"].numeric) && at.start < Int($0["end"].numeric) })
+    {
+      open(.init(source: .at, start: at.start, end: caret, query: at.query))
+    } else if picker?.source != .plus {
+      picker = nil
+    }
+  }
+
+  private func open(_ next: ComposerPicker) {
+    let changedSource = picker?.source != next.source
+    picker = next
+    if changedSource { active = 0 }
+    let list = choices(next)
+    active = ChatDraftText.best(list.map { ($0.label, $0.disabled) }, query: next.query)
+  }
+
+  /// Keys the text view hands over while the list is open, plus Return to send.
+  private func key(_ key: ComposerKey) -> Bool {
+    if let picker {
+      let list = choices(picker)
+      switch key {
+      case .up:
+        active = max(0, active - 1)
+        return true
+      case .down:
+        active = min(max(0, list.count - 1), active + 1)
+        return true
+      case .escape:
+        self.picker = nil
+        return true
+      case .submit, .tab:
+        if list.indices.contains(active), !list[active].disabled {
+          choose(list[active], in: picker)
+          return true
+        }
+        if key == .tab { return false }
+      }
+    }
+    switch key {
+    case .submit:
+      submit()
+      return true
+    case .escape:
+      if view.busy {
+        Task { await model.action("sessions/\(id)/cancel") }
+        return true
+      }
+      return false
+    default: return false
+    }
+  }
+
+  // MARK: Choices
+
+  private func choices(_ picker: ComposerPicker) -> [ComposerChoice] {
+    picker.source == .slash ? slashChoices(picker.query) : contextChoices(picker)
+  }
+
+  private func slashChoices(_ query: String) -> [ComposerChoice] {
+    var out: [ComposerChoice] = [
+      .init(
+        kind: .command, id: "compact", label: "/compact",
+        detail: "Summarize older messages to free up context. Add guidance after it.", disabled: view.busy)
+    ]
+    let full = skills.count >= 5
+    for skill in pickerData.skills {
+      let chosen = skills.contains { $0["id"] == skill["id"] }
+      let chars = skill["bodyChars"].numeric
+      let size = chars >= 1000 ? String(format: "%.1fk characters", chars / 1000) : "\(Int(chars)) characters"
+      out.append(
+        .init(
+          kind: .skill, id: skill["id"].text, label: skill["name"].text,
+          detail: chosen
+            ? "Already added to this message"
+            : full
+              ? "Up to 5 skills per message"
+              : (skill["description"].text.isEmpty ? "" : skill["description"].text + " · ") + size,
+          disabled: chosen || full, value: skill))
+    }
+    let q = query.lowercased()
+    return out.filter { q.isEmpty || ($0.label + " " + $0.detail).lowercased().contains(q) }
+  }
+
+  private func contextChoices(_ picker: ComposerPicker) -> [ComposerChoice] {
+    let q = picker.query.lowercased()
+    var out: [ComposerChoice] = [
+      .init(kind: .upload, id: "upload", label: "Upload Attachment", detail: "Files from this Mac", systemImage: "paperclip")
+    ]
+    if picker.source == .plus {
+      out.append(
+        .init(kind: .library, id: "library", label: "Choose from Library", detail: "Files saved in your Library", systemImage: "books.vertical"))
+    }
+    for connector in pickerData.connectors {
+      let status = connector["status"].text
+      out.append(
+        .init(
+          kind: .mention("connector"), id: connector["id"].text, label: connector["name"].text,
+          detail: status == "connected" ? "Connector" : status == "needs_auth" ? "Sign in required" : "Unavailable",
+          disabled: status != "connected", systemImage: "cable.connector"))
+    }
+    for chat in model.chats.filter({ $0.id != id }).prefix(q.isEmpty ? 5 : 8) {
+      out.append(.init(kind: .mention("chat"), id: chat.id, label: chat.name, detail: "Chat", systemImage: "bubble.left"))
+    }
+    let pages = pickerData.pages.filter {
+      q.isEmpty || ($0["title"].text + " " + $0["description"].text).lowercased().contains(q)
+    }
+    for page in pages.prefix(q.isEmpty ? 5 : 8) {
+      out.append(
+        .init(
+          kind: .mention("page"), id: page["id"].text, label: page["title"].text,
+          detail: page["description"].text.isEmpty ? "Knowledge page" : "Knowledge page · " + page["description"].text,
+          systemImage: "doc.text"))
+    }
+    let spaces = pickerData.spaces.filter {
+      q.isEmpty || ($0["title"].text + " " + $0["description"].text).lowercased().contains(q)
+    }
+    for space in spaces.prefix(q.isEmpty ? 5 : 8) {
+      out.append(
+        .init(
+          kind: .mention("space"), id: space["id"].text, label: space["title"].text,
+          detail: space["description"].text.isEmpty ? "Space" : "Space · " + space["description"].text,
+          systemImage: "square.grid.2x2"))
+    }
+    return out.filter { q.isEmpty || ($0.label + " " + $0.detail).lowercased().contains(q) }
+  }
+
+  @State private var pickerData = ComposerPickerData()
+
+  private func choose(_ choice: ComposerChoice, in picker: ComposerPicker) {
+    switch choice.kind {
+    case .upload:
+      clearToken(picker)
+      importing = true
+    case .library:
+      clearToken(picker)
+      library = true
+    case .command:
+      let edit = ChatDraftText.replace(text, mentions, picker.start, picker.end, "/compact ")
+      model.drafts[id] = edit.text
+      cursor = edit.cursor
+    case .skill:
+      clearToken(picker)
+      if let skill = choice.value { model.skills[id, default: []].append(skill) }
+    case .mention(let kind):
+      let label = "@" + choice.label
+      let edit = ChatDraftText.replace(text, mentions, picker.start, picker.end, label + " ")
+      let start = edit.cursor - (label as NSString).length - 1
+      var next = edit.mentions
+      next.append([
+        "kind": .string(kind), "id": .string(choice.id), "label": .string(choice.label),
+        "start": .number(Double(start)), "end": .number(Double(start + (label as NSString).length)),
+      ])
+      model.drafts[id] = edit.text
+      model.mentions[id] = next
+      cursor = edit.cursor
+    }
+    self.picker = nil
+    focusToken = UUID()
+  }
+
+  /// Removes the typed `/word` or `@word` that opened the list.
+  private func clearToken(_ picker: ComposerPicker) {
+    guard picker.source != .plus, picker.end > picker.start else { return }
+    let edit = ChatDraftText.replace(text, mentions, picker.start, picker.end, "")
+    model.drafts[id] = edit.text.isEmpty ? nil : edit.text
+    model.mentions[id] = edit.mentions
+    cursor = edit.cursor
+  }
+}
+
+// MARK: - Picker model
+
+struct ComposerPicker: Equatable {
+  enum Source: Equatable { case plus, at, slash }
+  var source: Source
+  var start: Int
+  var end: Int
+  var query: String
+}
+
+struct ComposerChoice: Identifiable {
+  enum Kind: Equatable { case upload, library, command, skill, mention(String) }
+  let kind: Kind
+  let id: String
+  let label: String
+  let detail: String
+  var disabled = false
+  var systemImage = "wand.and.stars"
+  var value: Value?
+
+  init(
+    kind: Kind, id: String, label: String, detail: String, disabled: Bool = false, systemImage: String? = nil,
+    value: Value? = nil
+  ) {
+    self.kind = kind
+    self.id = id
+    self.label = label
+    self.detail = detail
+    self.disabled = disabled
+    self.systemImage = systemImage ?? (kind == .command ? "text.badge.minus" : "wand.and.stars")
+    self.value = value
+  }
+}
+
+/// What the lists offer, fetched when the composer opens a list.
+@MainActor @Observable
+final class ComposerPickerData {
+  var skills: [Value] = []
+  var connectors: [Value] = []
+  var pages: [Value] = []
+  var spaces: [Value] = []
+  var loadedFor: String?
+}
+
+private struct ComposerPickerList: View {
+  let picker: ComposerPicker
+  let choices: [ComposerChoice]
+  @Binding var active: Int
+  let choose: (ComposerChoice) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(picker.source == .slash ? "Commands and skills" : picker.source == .at ? "Mention" : "Add to this message")
+        .font(.caption.weight(.semibold)).foregroundStyle(Ink.support).padding(.horizontal, 10).padding(.bottom, 4)
+      if choices.isEmpty {
+        Text(picker.query.isEmpty ? "Nothing to add." : "No matches for “\(picker.query)”.")
+          .font(.callout).foregroundStyle(Ink.support).padding(10)
+      }
+      ScrollViewReader { proxy in
+        Scroller {
+          VStack(spacing: 2) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+              Button {
+                choose(choice)
+              } label: {
+                HStack(spacing: 10) {
+                  Image(systemName: choice.systemImage).frame(width: 18).foregroundStyle(Ink.support)
+                  VStack(alignment: .leading, spacing: 1) {
+                    Text(choice.label).lineLimit(1)
+                    if !choice.detail.isEmpty {
+                      Text(choice.detail).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
+                    }
+                  }
+                  Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(index == active ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain).disabled(choice.disabled).opacity(choice.disabled ? 0.5 : 1)
+              .onHover { if $0 { active = index } }
+              .id(index)
+            }
+          }
+        }
+        .frame(maxHeight: 260)
+        .onChange(of: active) { proxy.scrollTo(active) }
+      }
+    }
+    .padding(.top, 2)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+private struct ComposerChip: View {
+  let text: String
+  let systemImage: String
+  let remove: () -> Void
+  var body: some View {
+    HStack(spacing: 5) {
+      Image(systemName: systemImage).foregroundStyle(Ink.support)
+      Text(text).lineLimit(1)
+      Button("Remove \(text)", systemImage: "xmark", action: remove).labelStyle(.iconOnly).buttonStyle(.plain)
+        .foregroundStyle(Ink.support)
+    }
+    .font(.callout).padding(.horizontal, 9).padding(.vertical, 4)
+    .background(Ink.inset, in: Capsule())
+  }
+}
+
+extension Composer {
+  /// Loads what the lists offer whenever one opens.
+  func loadPickerData() async {
+    guard let picker else { return }
+    if picker.source == .slash {
+      if let result = try? await model.api.call("sessions/\(id.segment)/skills") {
+        pickerData.skills = result["skills"].list
+      }
+    } else if pickerData.loadedFor != id {
+      pickerData.loadedFor = id
+      async let connectors = try? model.api.call("connectors")
+      async let pages = try? model.api.call("knowledge/tree")
+      async let spaces = try? model.api.call("spaces", query: ["status": "active"])
+      pickerData.connectors = await connectors?["connectors"].list ?? []
+      pickerData.pages = await pages?["pages"].list ?? []
+      pickerData.spaces = await spaces?["spaces"].list ?? []
+    }
+    if let current = self.picker { open(current) }
+  }
+}
+
+// MARK: - Text view
+
+enum ComposerKey { case submit, up, down, escape, tab }
+
+/// A growing plain-text editor that reports the caret and hands list keys to the composer. Mentions are tinted.
+struct ComposerTextView: NSViewRepresentable {
+  let text: String
+  let mentions: [Value]
+  @Binding var cursor: Int
+  @Binding var height: CGFloat
+  let focusToken: UUID
+  let changed: (String, Int) -> Void
+  let key: (ComposerKey) -> Bool
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scroll = NSTextView.scrollableTextView()
+    scroll.drawsBackground = false
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.borderType = .noBorder
+    let view = scroll.documentView as! NSTextView
+    view.delegate = context.coordinator
+    view.isRichText = false
+    view.importsGraphics = false
+    view.allowsUndo = true
+    view.drawsBackground = false
+    view.font = .systemFont(ofSize: 15)
+    view.textColor = .labelColor
+    view.textContainerInset = NSSize(width: 0, height: 2)
+    view.textContainer?.lineFragmentPadding = 5
+    view.isAutomaticQuoteSubstitutionEnabled = false
+    view.isAutomaticDashSubstitutionEnabled = false
+    view.setAccessibilityLabel("Message")
+    context.coordinator.view = view
+    view.string = text
+    context.coordinator.tint()
+    DispatchQueue.main.async { context.coordinator.measure() }
+    return scroll
+  }
+
+  func updateNSView(_ scroll: NSScrollView, context: Context) {
+    let coordinator = context.coordinator
+    coordinator.parent = self
+    guard let view = coordinator.view else { return }
+    if view.string != text {
+      view.string = text
+      let length = (text as NSString).length
+      view.setSelectedRange(NSRange(location: min(cursor, length), length: 0))
+      coordinator.measure()
+    } else if view.selectedRange().location != cursor, view.selectedRange().length == 0,
+      coordinator.lastReported != cursor
+    {
+      view.setSelectedRange(NSRange(location: min(cursor, (text as NSString).length), length: 0))
+    }
+    coordinator.tint()
+    if coordinator.focused != focusToken {
+      coordinator.focused = focusToken
+      DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+    }
+  }
+
+  @MainActor
+  final class Coordinator: NSObject, NSTextViewDelegate {
+    var parent: ComposerTextView
+    weak var view: NSTextView?
+    var focused: UUID?
+    var lastReported = 0
+
+    init(_ parent: ComposerTextView) { self.parent = parent }
+
+    func textDidChange(_ notification: Notification) {
+      guard let view else { return }
+      let caret = view.selectedRange().location
+      lastReported = caret
+      parent.changed(view.string, caret)
+      measure()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+      guard let view, view.selectedRange().length == 0 else { return }
+      let caret = view.selectedRange().location
+      if caret != parent.cursor {
+        lastReported = caret
+        DispatchQueue.main.async { self.parent.cursor = caret }
+      }
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+      switch selector {
+      case #selector(NSResponder.insertNewline(_:)):
+        if shift { return false }
+        return textView.hasMarkedText() ? false : parent.key(.submit)
+      case #selector(NSResponder.moveUp(_:)): return parent.key(.up)
+      case #selector(NSResponder.moveDown(_:)): return parent.key(.down)
+      case #selector(NSResponder.cancelOperation(_:)): return parent.key(.escape)
+      case #selector(NSResponder.insertTab(_:)): return parent.key(.tab)
+      default: return false
+      }
+    }
+
+    func measure() {
+      guard let view, let container = view.textContainer, let layout = view.layoutManager else { return }
+      layout.ensureLayout(for: container)
+      let next = ceil(layout.usedRect(for: container).height + view.textContainerInset.height * 2)
+      if abs(next - parent.height) > 0.5 { parent.height = next }
+    }
+
+    /// Tints mention ranges so they read as one token.
+    func tint() {
+      guard let view, let storage = view.textStorage, !view.hasMarkedText() else { return }
+      let full = NSRange(location: 0, length: storage.length)
+      storage.beginEditing()
+      storage.removeAttribute(.backgroundColor, range: full)
+      storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: full)
+      for mention in parent.mentions {
+        let start = Int(mention["start"].numeric)
+        let end = Int(mention["end"].numeric)
+        guard start >= 0, end <= storage.length, end > start else { continue }
+        let range = NSRange(location: start, length: end - start)
+        storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: range)
+        storage.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.12), range: range)
+      }
+      storage.endEditing()
+    }
+  }
+}
+
+// MARK: - Library picker
+
+private struct ComposerLibraryPicker: View {
+  let model: Workspace
+  let id: String
+  @State private var query = ""
+  @State private var items: [Value]?
+  @State private var error: String?
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        Text("Choose from Library").font(.title3.bold())
+        Spacer()
+        SearchField(prompt: "Search files", text: $query).frame(width: 220)
+      }
+      InlineError(message: error)
+      if let items {
+        if items.isEmpty {
+          EmptyState(title: query.isEmpty ? "Library is empty" : "No files match", systemImage: "books.vertical")
+        } else {
+          List(KeyedValue.rows(items, key: "id")) { row in
+            let item = row.value
+            let added = (model.files[id] ?? []).contains { $0["fileId"] == item["id"] }
+            Button {
+              var current = item["current"]
+              current["name"] = item["name"]
+              if current["fileId"] == .null { current["fileId"] = item["id"] }
+              if current["versionId"] == .null { current["versionId"] = item["current"]["id"] }
+              model.files[id, default: []].append(current)
+              dismiss()
+            } label: {
+              HStack {
+                Image(systemName: "doc").foregroundStyle(Ink.support)
+                Text(item["name"].text).lineLimit(1)
+                Spacer()
+                if added { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
+                Text(Format.relative(item["updatedAt"].numeric)).font(.caption).foregroundStyle(Ink.support)
+              }.contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(added)
+          }
+        }
+      } else {
+        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+      }
+    }
+    .padding(20).frame(width: 560, height: 460)
+    .task(id: query) {
+      do {
+        try await Task.sleep(for: .milliseconds(query.isEmpty ? 0 : 250))
+        let result = try await model.api.call("files", query: query.isEmpty ? [:] : ["q": query])
+        items = result["files"].list
+        error = nil
+      } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+  }
+}
+
+struct MessageActions: View {
+  let message: Message
+  let model: Workspace
+  @State private var editing = false
+  @State private var forking = false
+  @State private var text = ""
+  var body: some View {
+    if let id = model.selection, message.editable == true || message.forkable == true || message.versions != nil {
+      Menu("Message actions", systemImage: "ellipsis") {
+        if message.editable == true {
+          Button("Edit and resend…") {
+            text = message.text
+            editing = true
+          }
+        }
+        if message.forkable == true {
+          Button("Fork from Here…") { forking = true }
+        }
+        if let version = message.versions {
+          ForEach(["prev", "next"], id: \.self) { direction in
+            Button(direction == "prev" ? "Previous version" : "Next version") {
+              Task { await model.action("sessions/\(id)/version", ["messageId": message.id, "to": direction]) }
+            }.disabled(
+              direction == "prev" ? version["index"].numeric <= 1 : version["index"].numeric >= version["count"].numeric
+            )
+          }
+        }
+      }.labelStyle(.iconOnly).menuStyle(.borderlessButton).fixedSize().help("Message actions")
+        .sheet(isPresented: $editing) {
+          VStack {
+            TextEditor(text: $text).font(.system(size: 16))
+            HStack {
+              Button("Cancel") { editing = false }
+              Button("Resend") {
+                editing = false
+                Task { await model.action("sessions/\(id)/edit", ["messageId": message.id, "text": text]) }
+              }.disabled(text.isEmpty)
+            }
+          }.padding().frame(width: 500, height: 300)
+        }
+        .sheet(isPresented: $forking) { ForkSheet(model: model, chatID: id, messageID: message.id) }
+    }
+  }
+}
+
+/// "Fork from here": a plain confirm, then a new chat that starts with this conversation up to the message.
+private struct ForkSheet: View {
+  let model: Workspace
+  let chatID: String
+  let messageID: String
+  @State private var busy = false
+  @State private var error: String?
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Fork from here").font(.headline)
+      Text("The original stays as it is.").foregroundStyle(Ink.support)
+      InlineError(message: error)
+      HStack {
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+        Button(busy ? "Forking…" : "Fork into a New Chat") { Task { await fork() } }
+          .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(busy)
+      }
+    }
+    .padding(20).frame(width: 380)
+    .interactiveDismissDisabled(busy)
+  }
+
+  private func fork() async {
+    busy = true
+    error = nil
+    do {
+      let result = try await model.api.call(
+        "sessions/\(chatID.segment)/fork", method: "POST", body: ["messageId": .string(messageID)])
+      dismiss()
+      await model.refresh()
+      model.openChat(result["session"]["id"].text)
+    } catch {
+      self.error = error.localizedDescription
+      busy = false
+    }
+  }
+}
