@@ -14,8 +14,8 @@ import type { UpgradeHandler } from "./upgrades.ts";
 const PING_MS = 25_000;
 /** A link that has not answered a ping for this long is closed. */
 const DEAD_MS = 60_000;
-/** A 1 MiB stream chunk plus its id, a page snapshot, a screenshot: 32 MiB leaves room. */
-const MAX_PAYLOAD = 32 * 1024 * 1024;
+/** A page snapshot, a screenshot, or a 25 MiB upload riding in one CDP message as base64 (about 34 MiB). */
+const MAX_PAYLOAD = 64 * 1024 * 1024;
 
 export interface DeviceLinkDeps {
   links: DeviceLinks;

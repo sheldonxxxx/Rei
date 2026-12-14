@@ -202,6 +202,11 @@ export interface BehaviorSettings {
    * current tool round; `queue` waits and starts the next reply once this one finishes.
    */
   chat: { whenBusy: SendWhenBusy };
+  /**
+   * Linked devices: the largest file a device's browser download sends to Rei (MiB, 1 to 1024; default 100). A larger
+   * one stays on the device only.
+   */
+  devices: { downloadLimitMiB: number };
 }
 /** What a message sent while a reply is running does: join it (`steer`) or wait for it to finish (`queue`). */
 export type SendWhenBusy = "steer" | "queue";

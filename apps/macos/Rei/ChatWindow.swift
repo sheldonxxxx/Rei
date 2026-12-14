@@ -101,6 +101,12 @@ private struct ChatArea: View {
   let id: String
   @State private var room: ChatRoom
 
+  /// The linked device the chat's browser window is on, when it is not Rei's own browser.
+  private var browserDevice: String? {
+    let name = model.chats.first { $0.id == id }?.browser?["device"].text ?? ""
+    return name.isEmpty ? nil : name
+  }
+
   init(model: Workspace, id: String) {
     self.model = model
     self.id = id
@@ -116,7 +122,8 @@ private struct ChatArea: View {
         if room.browserOpen {
           if !room.browserExpanded { Divider() }
           BrowserView(
-            api: model.api, id: id, layout: room.browserExpanded ? .focus : .side, room: room,
+            api: model.api, id: id, layout: room.browserExpanded ? .focus : .side,
+            device: browserDevice, room: room,
             close: { room.browserOpen = false },
             toggleExpand: { room.browserExpanded.toggle() }
           )

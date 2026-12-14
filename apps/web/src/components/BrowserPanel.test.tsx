@@ -57,6 +57,15 @@ describe("browser panel: watching", () => {
     expect((screen.getByLabelText("Address") as HTMLInputElement).disabled).toBe(true);
   });
 
+  it("names the linked device whose browser the window is in, and nothing for Rei's own browser", () => {
+    const own = setup();
+    expect(screen.queryByText(/^On /)).toBeNull();
+    own.rerender(withBrowser({ device: "Studio Mac" }));
+    expect(screen.getByText("On Studio Mac")).toBeTruthy();
+    own.rerender(withBrowser());
+    expect(screen.queryByText(/^On /)).toBeNull();
+  });
+
   it("sizes the picture to the window's aspect ratio and follows viewport and page messages", async () => {
     setup();
     await connect(false);

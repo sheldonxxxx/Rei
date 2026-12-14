@@ -315,6 +315,22 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
         },
       ],
     },
+    {
+      tab: "tools",
+      title: "Device downloads",
+      blurb: "What happens when the agent's browser on a linked device downloads a file.",
+      switches: [],
+      fields: [
+        {
+          key: "devices.downloadLimitMiB",
+          label: "Largest browser download from a device (MiB)",
+          help: "A larger file stays on the device only.",
+          defaultText: bDefault("devices", "downloadLimitMiB"),
+          min: 1,
+          max: 1024,
+        },
+      ],
+    },
   ];
 }
 
@@ -359,6 +375,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         "generation.maxOutputTokens": s.generation.maxOutputTokens === null ? "" : String(s.generation.maxOutputTokens),
         "discovery.maxConnectorTools": String(s.discovery.maxConnectorTools),
         "discovery.maxSkills": String(s.discovery.maxSkills),
+        "devices.downloadLimitMiB": String(s.devices.downloadLimitMiB),
       };
       for (const [field] of TIMEOUT_FIELDS) {
         nextDraft[`timeout.${field}`] = String(Math.round(standard[field] / 1000));
@@ -460,6 +477,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
       memory: { ...group("memory"), injectProfile: flags.injectProfile, injectRecent: flags.injectRecent },
       generation: group("generation"),
       discovery: group("discovery"),
+      devices: group("devices"),
       search: { useOpenAiNativeSearch: flags.nativeSearch },
       codeMode: { enabled: flags.codeMode },
       delegationRouting: { enabled: flags.delegationRouting, model: delegationModel || null },

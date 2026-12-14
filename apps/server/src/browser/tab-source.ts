@@ -26,6 +26,11 @@ export interface TabSource {
   send(tabId: string, method: string, params?: object, sessionId?: string): Promise<unknown>;
   /** CDP events of a tab, and of its child sessions with their `sessionId`. */
   onEvent(listener: (tabId: string, method: string, params: unknown, sessionId?: string) => void): () => void;
+  /**
+   * A page in one of the source's tabs opened another tab (`window.open`, a link to a new tab), which the source
+   * attached: it becomes a target with that opener, and Playwright reports it as a popup.
+   */
+  onOpened(listener: (tab: OpenedTab, openerTabId: string) => void): () => void;
   /** A tab is gone: closed by the owner, taken back, or its debugger detached. */
   onClosed(listener: (tabId: string, reason: string) => void): () => void;
 }

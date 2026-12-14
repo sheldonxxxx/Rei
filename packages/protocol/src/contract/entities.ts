@@ -149,7 +149,7 @@ true satisfies Same<Static<typeof TakeoverSchema>, Takeover>;
 
 export const SessionBrowserSchema = named(
   "SessionBrowser",
-  obj({ url: str(), title: str(), takeover: nullable(TakeoverSchema) }),
+  obj({ url: str(), title: str(), takeover: nullable(TakeoverSchema), device: opt(str()) }),
 );
 true satisfies Same<Static<typeof SessionBrowserSchema>, SessionBrowser>;
 

@@ -9,6 +9,7 @@ import { BackupService, type BackupServiceDeps } from "./backup/service.ts";
 import type { BlobStore } from "./blobs/blob-store.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
 import { LiveHub } from "./browser/live.ts";
+import { type DeviceBrowser, RoutingBrowserDriver } from "./browser/routing-driver.ts";
 import { BrowserService } from "./browser/service.ts";
 import { TakeoverService } from "./browser/takeover-service.ts";
 import type { Db } from "./db/db.ts";
@@ -223,6 +224,11 @@ export interface ControlPlaneDeps {
   egressListener?: EgressListener;
   /** The browser's driver, when `config.browser.mode` is not `off` (the Node host builds the DevTools one; tests pass a fake). */
   browserDriver?: BrowserDriver;
+  /**
+   * The owner's browser on a linked device (ADR 0033): the Node host builds it from the device's tabs, a CDP relay and
+   * the CDP driver. Without it, browser_open cannot use a device's browser.
+   */
+  deviceBrowser?: (links: DeviceLinks, deviceId: string) => DeviceBrowser;
   /** The web tools' outside connections (the Node host builds the egress client from `exec.egressProxy`). */
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
@@ -610,9 +616,47 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const triggerScheduler = new TriggerScheduler(triggerStore, triggerRunner, clock, log);
   // The browser: built once the trees and the adapter exist. Its tools are installed per tree as the trees open.
   let browser: ControlPlane["browser"];
+  const deviceLinks = new DeviceLinks({
+    clock,
+    log,
+    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+  });
   if (deps.browserDriver && config.browser.mode !== "off") {
+    const makeDevice = deps.deviceBrowser;
+    const driver = makeDevice
+      ? new RoutingBrowserDriver({
+          container: deps.browserDriver,
+          links: deviceLinks,
+          log,
+          device: (deviceId) => makeDevice(deviceLinks, deviceId),
+        })
+      : deps.browserDriver;
     const service = new BrowserService({
-      driver: deps.browserDriver,
+      driver,
+      downloadLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+      saveDownload: async (sessionId, download) => {
+        const session = store.getSessionRow(sessionId);
+        const creator = (session && store.getAgent(session.agent_id)?.name) || "Agent";
+        const file = await attachments.upload(
+          sessionId,
+          new File([download.file as Uint8Array<ArrayBuffer>], download.name, { type: download.mediaType }),
+          undefined,
+          creator,
+        );
+        const run = store.runningRun(sessionId);
+        if (run) await store.addFileOutputs(sessionId, run.id, [file]);
+        return file;
+      },
+      ...(makeDevice
+        ? {
+            devices: () =>
+              deviceLinks
+                .list()
+                .flatMap((d) =>
+                  d.offers.browser ? [{ deviceId: d.deviceId, label: d.label, browser: d.offers.browser.name }] : [],
+                ),
+          }
+        : {}),
       store,
       approvals,
       takeovers: takeoverStore,
@@ -636,7 +680,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       log,
       ...(config.browser.takeoverIdleMs !== undefined ? { config: { idleMs: config.browser.takeoverIdleMs } } : {}),
     });
-    const live = new LiveHub({ driver: deps.browserDriver, browser: service, takeovers });
+    const live = new LiveHub({ driver, browser: service, takeovers });
+    if (driver instanceof RoutingBrowserDriver)
+      driver.onDownload((sessionId, download) => void service.download(sessionId, download));
     service.watched = (sessionId) => live.viewerCount(sessionId) > 0;
     browserRef.current = { browser: service, takeovers };
     // The proxy lets the browser out only while someone is using it.
@@ -647,7 +693,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     };
     browser = { service, takeovers, live };
   }
-  const deviceLinks = new DeviceLinks({ clock, log });
   const notifications = new NotificationService({
     fcmEnabled: config.fcmEnabled === true,
     store,

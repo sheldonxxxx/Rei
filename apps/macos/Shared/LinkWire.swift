@@ -7,7 +7,7 @@ enum LinkWire {
   static let path = "api/devices/current/link"
   static let streamIdBytes = 16
   static let streamChunkBytes = 1024 * 1024
-  static let maxMessageBytes = 32 * 1024 * 1024
+  static let maxMessageBytes = 64 * 1024 * 1024
 
   /// How the server closed the link. URLSessionWebSocketTask does not report codes it does not know (4401 reads as
   /// `.invalid`), so the server's fixed reason words are the reliable signal; the code is used when it gets through.

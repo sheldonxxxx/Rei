@@ -4,7 +4,7 @@ A chat starts with its **core tools**. Everything else it can use (the browser, 
 
 ## What the model sees
 
-- **The Capabilities index** is one prompt section. It lists the deferred groups, the connectors this agent may use (with their state when one needs sign-in or is failing), and up to 30 of the agent's skills, most used first. The same capabilities always render the same text, so the prompt cache holds between changes. Its worst case is held under 1,200 tokens by `test/capabilities-index.test.ts`.
+- **The Capabilities index** is one prompt section. It lists the deferred groups, the connectors this agent may use (with their state when one needs sign-in or is failing), the browsers linked devices lend right now (`browser_open`'s `on`, see [chat permissions](chat-permissions.md#your-browser-on-a-linked-device)), and up to 30 of the agent's skills, most used first. The same capabilities always render the same text, so the prompt cache holds between changes. Its worst case is held under 1,200 tokens by `test/capabilities-index.test.ts`.
 - **`search_capabilities`** takes a short description of the task (`query`), exact names (`load`), or both:
   - A matching built-in tool loads its whole group.
   - Connector tools load one by one: at most five per search, with the rest listed as "also relevant".

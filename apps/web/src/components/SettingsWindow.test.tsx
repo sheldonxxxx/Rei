@@ -13,6 +13,7 @@ const settings = {
   memory: { injectProfile: true, injectRecent: true, historyHits: 8 },
   generation: { maxOutputTokens: null },
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
+  devices: { downloadLimitMiB: 100 },
   search: { useOpenAiNativeSearch: false },
   codeMode: { enabled: false },
   delegationRouting: { enabled: false, model: null },

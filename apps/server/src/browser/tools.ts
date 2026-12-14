@@ -309,6 +309,8 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     lead?: string,
     view: SnapshotView = "full",
   ): Promise<ToolOut> => {
+    // A page in the owner's own browser can show their accounts: reading it marks the chat as holding private data.
+    browser.pageRead(sessionId);
     const page = (await browser.syncPage(sessionId)) ?? browser.page(sessionId) ?? { url: "", title: "" };
     const cached = offset > 0 ? browser.cachedSnapshot(sessionId) : undefined;
     if (offset > 0 && cached && cached.view !== view)
@@ -365,14 +367,25 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     }
   };
 
+  /** The device browser `on` names; undefined when the call is for Rei's own browser. */
+  const deviceFor = (a: { on?: unknown }) =>
+    typeof a.on === "string" && a.on.trim() !== "" ? browser.findDeviceBrowser(a.on) : undefined;
   const open = policyTool(
     catalog,
     policy("read_external", "open", {
       destination: (a: { url: string }) => originOf(String(a.url ?? "").trim()),
       browserOpen: true,
+      deviceBrowser: (a) => {
+        const found = deviceFor(a);
+        return found && !("error" in found) ? { deviceId: found.deviceId } : found;
+      },
       // The URL can carry private data out. Strict still evaluates this as a send after a private read.
       classFor: (_a: unknown, taint: readonly TaintLabel[]) => (taint.includes("private") ? "send" : "read_external"),
-      summary: (a: { url: string }) => `Open ${clip(String(a.url ?? ""), 250)} in the browser`,
+      summary: (a: { url: string; on?: string }) => {
+        const found = deviceFor(a);
+        const where = found && !("error" in found) ? `${found.browser} on ${found.label}` : "the browser";
+        return `Open ${clip(String(a.url ?? ""), 250)} in ${where}`;
+      },
     }),
     {
       name: "browser_open",
@@ -381,12 +394,21 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
         "Open a web page (http or https) in your browser window and return it as readable text: headings, prose, links as Markdown, and [ref=p3e12] marks on what you can click or fill in. Call browser_snapshot for the full element tree when you need it. Use it for pages that need JavaScript, a sign-in or interaction; web_fetch is cheaper for plain reading.",
       parameters: obj({
         url: str({ description: "The full address, starting with http:// or https://." }),
+        on: opt(
+          str({
+            description:
+              "Open it in the user's own browser on a linked device (its name or id, from the capabilities index) instead of yours: signed in as the user. Leave out for your own browser. Switching closes the chat's other window.",
+            maxLength: 120,
+          }),
+        ),
       }),
       execute: async (args, api, abort) => {
         const session = sessionOf(api.conversationId);
         return guarded(session?.id, async (sessionId) => {
           const url = parseFetchUrl(args.url);
-          await browser.acquire(sessionId, abort.abortSignal);
+          const device = deviceFor(args);
+          if (device && "error" in device) throw new BrowserError(device.error);
+          await browser.acquire(sessionId, abort.abortSignal, device?.deviceId);
           browser.allowHost(sessionId, hostOf(url));
           await browser.run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, url.href));
           return look(sessionId, 0, abort.abortSignal, undefined, "text");
@@ -1109,6 +1131,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
         const session = sessionOf(api.conversationId);
         return guarded(session?.id, async (sessionId) => {
           const annotate = args.annotate === true;
+          browser.pageRead(sessionId);
           const shot = await browser.run(sessionId, abort.abortSignal, () =>
             browser.driver.screenshot(sessionId, annotate ? { annotate } : undefined),
           );

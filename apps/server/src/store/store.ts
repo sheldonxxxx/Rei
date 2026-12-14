@@ -130,6 +130,8 @@ export interface SessionRow {
   pending_approvals: number;
   browser_url: string | null;
   browser_title: string | null;
+  /** The label of the linked device whose browser the window is in; null for Rei's own browser. */
+  browser_device: string | null;
   trigger_id: string | null;
   hide_in_list: number;
   last_run_status: string | null;
@@ -239,7 +241,15 @@ const toSession = (r: SessionRow, takeover: Takeover | null = null): Session => 
   taint: JSON.parse(r.taint) as TaintLabel[],
   pendingApprovals: r.pending_approvals,
   unread: r.unread,
-  browser: r.browser_url === null ? null : { url: r.browser_url, title: r.browser_title ?? "", takeover },
+  browser:
+    r.browser_url === null
+      ? null
+      : {
+          url: r.browser_url,
+          title: r.browser_title ?? "",
+          takeover,
+          ...(r.browser_device ? { device: r.browser_device } : {}),
+        },
   ...(r.origin === "trigger" ? { triggerId: r.trigger_id } : {}),
   ...(r.origin === "trigger" && r.hide_in_list === 1 ? { hideInList: true } : {}),
   createdAt: r.created_at,
@@ -1795,16 +1805,22 @@ export class AppStore {
   }
 
   /** The session's browser window as last seen (null: it has none). Announced as `session.upserted` when it changed. */
-  setBrowser(sessionId: string, page: { url: string; title: string } | null): void {
+  setBrowser(sessionId: string, page: { url: string; title: string; device?: string } | null): void {
     this.tx(() => {
       const row = this.getSessionRow(sessionId);
       if (!row) return;
-      if ((row.browser_url ?? null) === (page?.url ?? null) && (row.browser_title ?? null) === (page?.title ?? null))
+      const device = page?.device ?? null;
+      if (
+        (row.browser_url ?? null) === (page?.url ?? null) &&
+        (row.browser_title ?? null) === (page?.title ?? null) &&
+        (row.browser_device ?? null) === device
+      )
         return;
       this.db.run(
-        "UPDATE sessions SET browser_url = ?, browser_title = ? WHERE id = ?",
+        "UPDATE sessions SET browser_url = ?, browser_title = ?, browser_device = ? WHERE id = ?",
         page?.url ?? null,
         page ? page.title : null,
+        device,
         sessionId,
       );
       this.#emitSession(sessionId);

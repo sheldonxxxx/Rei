@@ -1,0 +1,333 @@
+// The owner's browser on a linked device (ADR 0033, spec §4.5), end to end: the browser tools in a chat, the routing
+// driver, a CDP relay per connection, and a fake device on a real link whose tabs are a real Chromium's (03's fixture),
+// reached through a proxy so that pages on any host load from this test. Opt in with REI_BROWSER_CDP, the DevTools
+// endpoint of a Chromium that can reach this machine's loopback.
+import { createHash } from "node:crypto";
+import { createServer, type Server as HttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
+import { DEVICE_LINK_PATH, type DeviceOffers, encodeStreamFrame } from "@rei/protocol";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { totpCode } from "../src/auth/totp.ts";
+import { deviceLinkUpgrade } from "../src/node/device-link.ts";
+import { attachUpgrades } from "../src/node/upgrades.ts";
+import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
+import { ChromiumTabSource } from "./fixtures/chromium-tab-source.ts";
+import { approve, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
+import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
+import { until } from "./helpers/client.ts";
+import { PASSWORD } from "./helpers/server.ts";
+import { chat, detail, say } from "./helpers/sessions.ts";
+import { callTool, toolResults } from "./helpers/web.ts";
+
+const ENDPOINT = process.env.REI_BROWSER_CDP;
+
+const PAGES: Record<string, string> = {
+  "/": `<!doctype html><title>Inbox</title><h1>Your inbox</h1><p>3 unread messages</p><button style="position:fixed;left:0;top:0;width:200px;height:100px" onclick="document.title='clicked'">Archive</button>`,
+  "/other": `<!doctype html><title>Other</title><p>another page</p>`,
+  "/upload": `<!doctype html><title>Upload</title><input type="file" aria-label="Attachment" onchange="const f=this.files[0];f.text().then((t)=>document.title=f.name+'|'+t)">`,
+};
+
+/** An HTTP proxy that answers every request itself: the device's browser loads http://<any host>/ from here. */
+async function pageProxy(): Promise<{ address: string; server: HttpServer }> {
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? "/", "http://x").pathname;
+    const body = PAGES[path];
+    res.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+    res.end(body ?? "not found");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  return { address: `127.0.0.1:${(server.address() as AddressInfo).port}`, server };
+}
+
+const OFFERS: DeviceOffers = {
+  browser: { name: "Chrome", version: "158", extension: "0.1.0" },
+  workspace: null,
+  mcp: [],
+};
+
+/** The device side of the link: answers the `browser` channel from a real Chromium, as Rei Link and the extension do. */
+class FakeDevice {
+  readonly ws: WebSocket;
+  readonly source: ChromiumTabSource;
+  readonly tabs: string[] = [];
+  readonly calls: string[] = [];
+  #next = 0;
+
+  constructor(ws: WebSocket, source: ChromiumTabSource) {
+    this.ws = ws;
+    this.source = source;
+    source.onEvent((tabId, method, params, sessionId) =>
+      this.#send({ type: "event", channel: "browser", event: { type: "tab.event", tabId, method, params, sessionId } }),
+    );
+    source.onClosed((tabId, reason) =>
+      this.#send({ type: "event", channel: "browser", event: { type: "tab.closed", tabId, reason } }),
+    );
+    source.onOpened((tab, openerTabId) =>
+      this.#send({ type: "event", channel: "browser", event: { type: "tab.opened", ...tab, openerTabId } }),
+    );
+    ws.on("message", (data, binary) => {
+      if (binary) return;
+      const frame = JSON.parse(data.toString()) as {
+        type: string;
+        id?: string;
+        channel?: string;
+        method?: string;
+        params?: Record<string, unknown>;
+      };
+      if (frame.type === "call" && frame.channel === "browser")
+        void this.#call(frame.id!, frame.method!, frame.params!);
+    });
+  }
+
+  async #call(id: string, method: string, p: Record<string, unknown>): Promise<void> {
+    this.calls.push(method);
+    try {
+      let result: unknown = {};
+      const size = { width: Number(p.width), height: Number(p.height) };
+      if (method === "tab.open") {
+        result = await this.source.open(String(p.url), size);
+        this.tabs.push((result as { tabId: string }).tabId);
+      } else if (method === "tab.close") await this.source.close(String(p.tabId));
+      else if (method === "tab.resize") await this.source.resize(String(p.tabId), size);
+      else if (method === "tab.send")
+        result = await this.source.send(
+          String(p.tabId),
+          String(p.method),
+          p.params as object | undefined,
+          p.sessionId as string | undefined,
+        );
+      else throw new Error(`unknown method ${method}`);
+      this.#send({ type: "result", id, result: result ?? {} });
+    } catch (error) {
+      this.#send({ type: "error", id, code: "failed", message: error instanceof Error ? error.message : "failed" });
+    }
+  }
+
+  /** A file the owner's browser downloaded from `tabId`; `file` absent: only announced (larger than the limit). */
+  download(tabId: string, name: string, file: Uint8Array | undefined, size = file?.length ?? 0): void {
+    const event = { type: "download", tabId, name, size, mediaType: "text/plain", path: `/Users/me/Downloads/${name}` };
+    if (!file) {
+      this.#send({ type: "event", channel: "browser", event });
+      return;
+    }
+    const stream = (++this.#next).toString(16).padStart(32, "0");
+    const sha256 = createHash("sha256").update(file).digest("hex");
+    this.#send({ type: "event", channel: "browser", event, transfer: { stream, size: file.length, sha256 } });
+    this.ws.send(encodeStreamFrame(stream, file));
+    this.ws.send(encodeStreamFrame(stream, new Uint8Array(0)));
+  }
+
+  #send(frame: unknown): void {
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(frame));
+  }
+}
+
+describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () => {
+  let server: (BrowserServer & { totpSecret: string }) | undefined;
+  let http: ReturnType<typeof serve> | undefined;
+  let closeSockets: (() => void) | undefined;
+  let proxy: HttpServer | undefined;
+  const devices: FakeDevice[] = [];
+
+  afterEach(async () => {
+    for (const d of devices.splice(0)) {
+      d.ws.terminate();
+      await d.source.dispose();
+    }
+    closeSockets?.();
+    (http as { closeAllConnections?: () => void } | undefined)?.closeAllConnections?.();
+    await new Promise<void>((r) => (http ? http.close(() => r()) : r()));
+    await new Promise<void>((r) => (proxy ? proxy.close(() => r()) : r()));
+    await server?.destroy();
+    server = http = closeSockets = proxy = undefined;
+  });
+
+  /** A server with a fake container browser, and a Mac linked to it that lends its Chrome. */
+  async function boot() {
+    const s = (await startBrowserServer()) as BrowserServer & { totpSecret: string };
+    server = s;
+    http = serve({ fetch: s.host.plane.app.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise((r) => http!.once("listening", r));
+    closeSockets = attachUpgrades(http as never, [
+      deviceLinkUpgrade({ links: s.host.plane.deviceLinks, auth: s.host.plane.auth, log: s.host.log }),
+    ]);
+    const port = (http!.address() as AddressInfo).port;
+    const pages = await pageProxy();
+    proxy = pages.server;
+    s.clock.advance(31_000);
+    const login = await s.host.plane.app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rei-client": "macos/1" },
+      body: JSON.stringify({ password: PASSWORD, totpCode: await totpCode(s.totpSecret, s.clock.now()) }),
+    });
+    const { deviceId, token } = (await login.json()) as { deviceId: string; token: string };
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${DEVICE_LINK_PATH}`, {
+      headers: { authorization: `Bearer ${token}` },
+      maxPayload: 64 * 1024 * 1024,
+    });
+    await new Promise((r) => ws.once("open", r));
+    const device = new FakeDevice(ws, new ChromiumTabSource(ENDPOINT!, { proxy: pages.address }));
+    devices.push(device);
+    const welcomed = new Promise((r) => ws.once("message", r));
+    ws.send(JSON.stringify({ type: "hello", protocol: 1, client: { kind: "macos", version: "1.0" }, offers: OFFERS }));
+    await welcomed;
+    await until(() => s.host.plane.deviceLinks.online(deviceId), 5_000, "the device online");
+    const label = s.host.plane.deviceLinks.list()[0]!.label;
+    return { s, device, deviceId, label };
+  }
+
+  const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+
+  it("opens on the device after one approval per chat, keeps chats apart, and marks reads as private", async () => {
+    const { s, device, deviceId, label } = await boot();
+    const a = await chat(s);
+    const b = await chat(s);
+    const open = tool("browser_open", { url: "http://mail.example/", on: label });
+
+    // Standard: the first open on the device asks, naming the device and its browser.
+    await say(s, a, open);
+    const [card] = await waitPending(s, a);
+    expect(card).toMatchObject({ connector: "browser", operation: "device", destination: deviceId });
+    expect(card!.lengths).toEqual(["once", "session"]);
+    expect(card!.summary).toBe(`Open http://mail.example/ in Chrome on ${label}`);
+    await approve(s, a, { length: "session" });
+    expect(toolResults(s, a).at(-1)!.text).toContain("3 unread messages");
+    expect(device.calls).toContain("tab.open");
+    expect(s.host.plane.browser!.service.deviceOf(a)).toBe(deviceId);
+    expect((await detail(s, a)).session.browser).toMatchObject({ url: "http://mail.example/", device: label });
+
+    // The page text came back, and the chat now holds private data.
+    const look = await callTool(s, a, "browser_snapshot", { view: "text" });
+    expect(look.last!.isError).toBe(false);
+    expect(look.last!.text).toContain("3 unread messages");
+    expect(taintOf(s, a)).toContain("private");
+
+    // "For this chat": the next open on the device does not ask.
+    const again = await callTool(s, a, "browser_open", { url: "http://mail.example/other", on: deviceId });
+    expect(again.last!.text).toContain("another page");
+    expect(await pending(s)).toEqual([]);
+
+    // Another chat without `on` uses Rei's own browser; the device's window stays with its chat.
+    await callTool(s, b, "browser_open", { url: "https://shop.example/" });
+    expect(s.fake.hasWindow(b)).toBe(true);
+    expect(s.fake.hasWindow(a)).toBe(false);
+    expect(s.host.plane.browser!.service.deviceOf(b)).toBeUndefined();
+    expect(device.tabs).toHaveLength(1);
+
+    // Switching chat A to Rei's own browser closes its device window.
+    await callTool(s, a, "browser_open", { url: "https://shop.example/" });
+    expect(s.fake.hasWindow(a)).toBe(true);
+    await until(() => device.calls.includes("tab.close"), 5_000, "the device tab closed");
+  });
+
+  it("uploads a Library file into a device's page after its own approval outside YOLO", async () => {
+    const { s, label } = await boot();
+    const id = await chat(s);
+    await say(s, id, tool("browser_open", { url: "http://files.example/upload", on: label }));
+    await approve(s, id, { length: "session" });
+    const form = new FormData();
+    form.append("file", new File(["hello"], "report.txt", { type: "text/plain" }));
+    const res = await s.client.fetcher("/api/files", {
+      method: "POST",
+      body: form,
+      headers: { cookie: `rei_session=${s.client.cookie}`, "x-rei": "1" },
+    });
+    const file = ((await res.json()) as { file: { id: string; current: { versionId: string } } }).file;
+    const look = await callTool(s, id, "browser_snapshot", { view: "interactive" });
+    const ref = /\[ref=(p\w+)\]/.exec(look.last!.text)![1]!;
+    await say(
+      s,
+      id,
+      tool("browser_upload", { ref, source: { type: "library", fileId: file.id, versionId: file.current.versionId } }),
+    );
+    const [card] = await waitPending(s, id);
+    expect(card).toMatchObject({ actionClass: "send", lengths: ["once"] });
+    await approve(s, id, { length: "once" });
+    const driver = s.host.plane.browser!.service.driver;
+    await until(async () => (await driver.pageInfo(id)).title === "report.txt|hello", 10_000, "the uploaded file");
+  });
+
+  it("never asks in YOLO, refuses a trigger's run, and lists the online devices for an unknown name", async () => {
+    const { s, label } = await boot();
+    const yolo = await chat(s);
+    await setProfile(s, yolo, "yolo");
+    const result = await callTool(s, yolo, "browser_open", { url: "http://mail.example/", on: label });
+    expect(result.last!.isError).toBe(false);
+    expect(await pending(s)).toEqual([]);
+
+    const unknown = await callTool(s, yolo, "browser_open", { url: "http://mail.example/", on: "Laptop" });
+    expect(unknown.last!.isError).toBe(true);
+    expect(unknown.last!.text).toContain(`Chrome on ${JSON.stringify(label)}`);
+
+    const run = await chat(s);
+    await setProfile(s, run, "yolo");
+    s.host.plane.store.db.run("UPDATE sessions SET origin = 'trigger' WHERE id = ?", run);
+    const refused = await callTool(s, run, "browser_open", { url: "http://mail.example/", on: label });
+    expect(refused.last!.isError).toBe(true);
+    expect(refused.last!.text).toContain("trigger's run cannot use the owner's browser");
+    expect(s.host.plane.browser!.service.deviceOf(run)).toBeUndefined();
+  });
+
+  it("saves a download as a Library file and tells the agent; a larger one stays on the device", async () => {
+    const { s, device, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://mail.example/", on: label });
+    const tabId = device.tabs[0]!;
+
+    device.download(tabId, "report.txt", new TextEncoder().encode("the report"));
+    await until(
+      () =>
+        s.host.plane.store.db.get("SELECT id FROM attachments WHERE session_id = ? AND name = 'report.txt'", id) !==
+        undefined,
+      5_000,
+      "the download saved",
+    );
+    const next = await callTool(s, id, "browser_snapshot", { view: "text" });
+    expect(next.last!.text).toMatch(/Downloaded "report\.txt" \(Library file \S+\), also saved on .+ at \/Users\/me/);
+
+    updateBehavior(s.host.plane.store, CONFIGLESS, { devices: { downloadLimitMiB: 1 } });
+    const service = s.host.plane.browser!.service;
+    const notes: string[] = [];
+    const note = service.note.bind(service);
+    service.note = (sessionId, text) => {
+      notes.push(text);
+      note(sessionId, text);
+    };
+    device.download(tabId, "big.iso", undefined, 2 * 1024 * 1024);
+    await until(() => notes.length > 0, 5_000, "the kept-on-device note");
+    const after = await callTool(s, id, "browser_snapshot", { view: "text" });
+    expect(after.last!.text).toContain('Downloaded "big.iso" on');
+    expect(after.last!.text).toContain("kept on");
+    expect(after.last!.text).toContain("larger than 1 MiB");
+  });
+
+  it("leaves the offline reason when the link drops, and live frames and input work on a device window", async () => {
+    const { s, device, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://mail.example/", on: label });
+
+    // Takeover's path: a screencast and input on the device window.
+    const driver = s.host.plane.browser!.service.driver;
+    const frames: Uint8Array[] = [];
+    const stop = await driver.startScreencast(id, (jpeg) => frames.push(jpeg));
+    await until(() => frames.length > 0, 10_000, "a live frame");
+    await stop();
+    // A click through the takeover's input path lands on the page in the owner's browser.
+    const snapshot = (await driver.snapshot(id)).raw;
+    expect(snapshot).toContain("Archive");
+    const at = { x: 100, y: 50 };
+    for (const action of ["down", "up"] as const)
+      await driver.input(id, { type: "mouse", action, ...at, button: "left", clickCount: 1 });
+    await until(async () => (await driver.pageInfo(id)).title === "clicked", 5_000, "the click");
+
+    device.ws.close();
+    await until(() => !s.host.plane.browser!.service.hasWindow(id), 5_000, "the window lost");
+    const after = await callTool(s, id, "browser_snapshot", {});
+    expect(after.last!.isError).toBe(true);
+    expect(after.last!.text).toContain("The device went offline");
+  });
+});

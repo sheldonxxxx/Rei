@@ -350,6 +350,9 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
               {title || host || "Browser"}
             </h3>
             <div className="flex min-w-0 items-center gap-2">
+              {browser?.device && (
+                <span className="browser-device shrink-0 text-xs text-muted-foreground">On {browser.device}</span>
+              )}
               {host && title && <span className="browser-host truncate text-xs text-muted-foreground">{host}</span>}
               <Badge
                 variant={live.status === "denied" || closed ? "destructive" : "secondary"}

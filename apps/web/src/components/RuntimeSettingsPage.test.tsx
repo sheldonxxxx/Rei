@@ -19,6 +19,7 @@ const settings: BehaviorSettings = {
   memory: { injectProfile: true, injectRecent: true, historyHits: 8 },
   generation: { maxOutputTokens: null },
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
+  devices: { downloadLimitMiB: 100 },
   search: { useOpenAiNativeSearch: false },
   codeMode: { enabled: false },
   delegationRouting: { enabled: false, model: null },
@@ -163,6 +164,23 @@ describe("RuntimeSettingsPage", () => {
     fireEvent.click(save());
     await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
     expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({ codeMode: { enabled: true } });
+  });
+
+  it("shows the device download limit, rejects a value out of range and saves a new one", async () => {
+    const api = setup();
+    await roomForAnswer();
+    openTab("Tools");
+    const limit = screen.getByLabelText("Largest browser download from a device (MiB)") as HTMLInputElement;
+    expect(limit.value).toBe("100");
+    expect(screen.getByText(/A larger file stays on the device only\. Default: 100\./)).toBeTruthy();
+    fireEvent.change(limit, { target: { value: "2048" } });
+    fireEvent.click(save());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/1 to 1,024/);
+    expect(api.updateBehaviorSettings).not.toHaveBeenCalled();
+    fireEvent.change(limit, { target: { value: "250" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
+    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({ devices: { downloadLimitMiB: 250 } });
   });
 
   it("shows steering on by default and saves queue when it is turned off", async () => {

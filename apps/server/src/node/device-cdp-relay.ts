@@ -14,12 +14,12 @@
 // and its disable only when the last session lets go.
 //
 // One client per relay; the endpoint's path is unguessable, and only loopback connections without an Origin are
-// accepted. Unsupported browser-level methods return a CDP error and are logged as `device.relay_unsupported`.
+// accepted. When the client leaves, the relay closes and closes its tabs. Unsupported browser-level methods return a CDP error and are logged as `device.relay_unsupported`.
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
-import type { TabSize, TabSource } from "../browser/tab-source.ts";
+import type { OpenedTab, TabSize, TabSource } from "../browser/tab-source.ts";
 import type { Logger } from "../util/log.ts";
 
 export interface DeviceCdpRelayOptions {
@@ -49,6 +49,8 @@ interface Target {
   primary?: string;
   /** Child session ids of the tab's frames and workers. */
   children: Set<string>;
+  /** The target of the tab that opened this one. */
+  openerId?: string;
 }
 
 interface Session {
@@ -73,6 +75,7 @@ const MAX_MESSAGE = 64 * 1024 * 1024;
 /** Enables that change state per call; each one reaches the tab. */
 const PARAMETERISED_ENABLES = new Set(["Fetch"]);
 const SCREENCAST = "Page.screencast";
+const UNCLAIMED_MS = 30_000;
 
 export class DeviceCdpRelay {
   readonly #opts: Required<Pick<DeviceCdpRelayOptions, "size">> & DeviceCdpRelayOptions;
@@ -119,6 +122,11 @@ export class DeviceCdpRelay {
       server.once("error", reject);
     });
     relay.#listen();
+    // A relay nobody connects to (a connection attempt that failed) does not linger.
+    const unclaimed = setTimeout(() => {
+      if (!relay.#accepted) void relay.close();
+    }, UNCLAIMED_MS);
+    unclaimed.unref?.();
     return relay;
   }
 
@@ -128,16 +136,26 @@ export class DeviceCdpRelay {
     return `ws://127.0.0.1:${port}${this.#path}`;
   }
 
-  /** The client disconnected or the relay closed. The tabs stay open: their owner decides what happens to them. */
+  /** The client disconnected or the relay closed; the relay has closed the tabs it held. */
   onClose(listener: () => void): () => void {
     this.#closeListeners.add(listener);
     return () => this.#closeListeners.delete(listener);
   }
 
+  /** The target a tab is, while the relay holds it. */
+  targetIdOf(tabId: string): string | undefined {
+    return this.#byTab.get(tabId)?.targetId;
+  }
+
+  /** Closes the endpoint and the tabs it held: a client that leaves has let go of its windows. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
     for (const off of this.#unsubscribe) off();
+    const tabs = [...this.#byTab.keys()];
+    this.#targets.clear();
+    this.#byTab.clear();
+    await Promise.all(tabs.map((tabId) => this.#opts.source.close(tabId).catch(() => undefined)));
     this.#client?.close(1001, "relay closed");
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
     for (const listener of this.#closeListeners) listener();
@@ -161,6 +179,7 @@ export class DeviceCdpRelay {
     const { source } = this.#opts;
     this.#unsubscribe.push(
       source.onEvent((tabId, method, params, sessionId) => this.#tabEvent(tabId, method, params, sessionId)),
+      source.onOpened((tab, openerTabId) => void this.#adopt(tab, openerTabId)),
       source.onClosed((tabId) => {
         const target = this.#byTab.get(tabId);
         if (target) this.#gone(target);
@@ -356,6 +375,16 @@ export class DeviceCdpRelay {
   async #create(url: string): Promise<string> {
     const size = { ...this.#opts.size };
     const tab = await this.#opts.source.open(url, size);
+    return (await this.#register(tab, size)).targetId;
+  }
+
+  /** A tab one of the relay's tabs opened: announced like a new target with its opener, so Playwright sees a popup. */
+  async #adopt(tab: OpenedTab, openerTabId: string): Promise<void> {
+    if (this.#closed || this.#byTab.has(tab.tabId)) return;
+    await this.#register(tab, { ...this.#opts.size }, this.#byTab.get(openerTabId)?.targetId);
+  }
+
+  async #register(tab: OpenedTab, size: TabSize, openerId?: string): Promise<Target> {
     // Playwright ties a page's main frame to its target id (Chrome gives the main frame the target's id), so the
     // target keeps the tab's own id, as the tab itself reports it.
     const own = (await this.#opts.source.send(tab.tabId, "Target.getTargetInfo").catch(() => undefined)) as
@@ -371,12 +400,13 @@ export class DeviceCdpRelay {
       windowId: this.#nextWindow++,
       size,
       children: new Set(),
+      ...(openerId ? { openerId } : {}),
     };
     this.#targets.set(target.targetId, target);
     this.#byTab.set(target.tabId, target);
     if (this.#discover) this.#event(undefined, "Target.targetCreated", { targetInfo: this.#info(target) });
     if (this.#autoAttach) this.#attachPrimary(target);
-    return target.targetId;
+    return target;
   }
 
   #attachPrimary(target: Target): void {
@@ -487,6 +517,7 @@ export class DeviceCdpRelay {
       url: target.url,
       attached,
       canAccessOpener: false,
+      ...(target.openerId ? { openerId: target.openerId } : {}),
       browserContextId: this.#contextId,
     };
   }

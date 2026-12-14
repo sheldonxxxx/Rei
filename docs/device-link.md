@@ -15,7 +15,7 @@ So far the server side of the link exists: the endpoint, the registry of linked 
 - Revoking the device, or signing it out, closes its link with `4410`. Stop reconnecting after `4401` or `4410` and ask the owner to sign in again.
 - Each of these closes carries a fixed reason word: `denied` (4401), `replaced` (4409), `revoked` (4410). Some WebSocket clients do not report codes they do not know (Apple's `URLSessionWebSocketTask` among them), so read the reason when the code is missing.
 
-Frames are capped at 32 MiB. The schemas are in `packages/protocol/src/contract/device-link.ts`; the server checks every text frame against `DeviceToServerSchema` and closes the link with `1008` on one that does not match.
+Frames are capped at 64 MiB (a 25 MiB browser upload travels as base64 inside one CDP message). The schemas are in `packages/protocol/src/contract/device-link.ts`; the server checks every text frame against `DeviceToServerSchema` and closes the link with `1008` on one that does not match.
 
 ## Messages
 
@@ -40,6 +40,26 @@ From the server:
 | `{ type: "cancel", id }` | The server gave up on call `id` (its deadline passed, or the agent stopped). Stop the work if you can; an answer that still arrives is ignored. |
 
 Channels are `browser`, `env`, `env-outside` and `mcp:<key>`.
+
+### The browser channel
+
+The server reaches the lent browser's tabs through calls, and the device reports what happens in them through events. Rei opens only the tabs it uses: a page in one of them that opens another tab adds that tab too.
+
+| Call | Answer |
+| --- | --- |
+| `tab.open { url, width, height }` | `{ tabId, url, title }`: a new window with one tab, attached to the debugger. |
+| `tab.close { tabId }` | `{}` once it is closed. |
+| `tab.resize { tabId, width, height }` | `{}`: the tab's window gets that size. |
+| `tab.send { tabId, method, params?, sessionId? }` | The DevTools command's result; a failure answers `error` with Chrome's message. `sessionId` names a child session of the tab (a frame in another process, a worker). |
+
+| Event | Meaning |
+| --- | --- |
+| `tab.event { tabId, method, params, sessionId? }` | A DevTools event from the tab. |
+| `tab.opened { tabId, url, title, openerTabId }` | A page in one of Rei's tabs opened this tab, which is now attached too. |
+| `tab.closed { tabId, reason }` | The tab is gone (the owner closed it, or the debugger let go). |
+| `download { tabId, name, size, mediaType, path }` | The browser downloaded a file from the tab and saved it at `path`; the file follows as a transfer when it fits `limits.transferBytes`. |
+
+The browser opens only `http` and `https` pages: an extension's debugger cannot navigate a tab to a `data:` URL.
 
 ### Offers
 
@@ -66,7 +86,7 @@ After that, both sides send binary frames: the 16 stream-id bytes, then up to 1 
 
 ## File transfers
 
-An `event` with `transfer: { stream, size, sha256 }` is followed by binary frames on that stream id and a frame with no data. The server checks the size and the SHA-256 before it passes the event on with the file. Do not send the bytes of a file larger than `limits.transferBytes`: send the event without `transfer`.
+An `event` with `transfer: { stream, size, sha256 }` is followed by binary frames on that stream id and a frame with no data. The server checks the size and the SHA-256 before it passes the event on with the file. Do not send the bytes of a file larger than `limits.transferBytes`: send the event without `transfer`. The limit is **Settings → Runtime → Device downloads** (100 MiB by default); a device gets the current value when it links.
 
 Events on a link are delivered in the order they were sent, files included.
 

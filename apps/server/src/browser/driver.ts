@@ -116,8 +116,11 @@ export interface ElementInfo {
 export type DriverEvent =
   /** The window's page changed (navigation, title, or load finished). */
   | { type: "page"; key: string; url: string; title: string }
-  /** The window is gone: the user or the page closed it, it crashed, or the whole browser restarted. */
-  | { type: "closed"; key: string; reason: "closed" | "crashed" | "restarted" }
+  /**
+   * The window is gone: the user or the page closed it, it crashed, the whole browser restarted, or (a device's
+   * window) the device went offline or stopped lending its browser.
+   */
+  | { type: "closed"; key: string; reason: "closed" | "crashed" | "restarted" | "offline" | "withdrawn" }
   /** A JS dialog. `handled`: the driver already answered it (mode "auto"); else it waits for `handleDialog`. */
   | {
       type: "dialog";
@@ -157,8 +160,11 @@ export interface BrowserDriver {
   onEvent(listener: (event: DriverEvent) => void): () => void;
 
   // ---- windows --------------------------------------------------------------------------------------------------
-  /** A new window (about:blank, or `url`). Resolves when it is ready. Replaces a window already open for the key. */
-  openWindow(key: string, url?: string): Promise<PageInfo>;
+  /**
+   * A new window (about:blank, or `url`). Resolves when it is ready. Replaces a window already open for the key.
+   * `device`: open it in the owner's browser on that linked device instead of Rei's own (ADR 0033).
+   */
+  openWindow(key: string, url?: string, device?: string): Promise<PageInfo>;
   closeWindow(key: string): Promise<void>;
   hasWindow(key: string): boolean;
   pageInfo(key: string): Promise<PageInfo>;

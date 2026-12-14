@@ -22,6 +22,7 @@ class RecordingSource implements TabSource {
   readonly closed: string[] = [];
   readonly #events = new Set<(tabId: string, method: string, params: unknown, sessionId?: string) => void>();
   readonly #closes = new Set<(tabId: string, reason: string) => void>();
+  readonly #opens = new Set<(tab: OpenedTab, openerTabId: string) => void>();
   #next = 0;
 
   async open(url: string): Promise<OpenedTab> {
@@ -46,6 +47,15 @@ class RecordingSource implements TabSource {
   onClosed(listener: (tabId: string, reason: string) => void): () => void {
     this.#closes.add(listener);
     return () => this.#closes.delete(listener);
+  }
+  onOpened(listener: (tab: OpenedTab, openerTabId: string) => void): () => void {
+    this.#opens.add(listener);
+    return () => this.#opens.delete(listener);
+  }
+  /** A page in `openerTabId` opened a tab. */
+  popup(openerTabId: string, url: string): void {
+    const tab = { tabId: `tab-${++this.#next}`, url, title: "" };
+    for (const l of this.#opens) l(tab, openerTabId);
   }
   emit(tabId: string, method: string, params: unknown = {}, sessionId?: string): void {
     for (const l of this.#events) l(tabId, method, params, sessionId);
@@ -234,6 +244,18 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     expect((await c.call("Runtime.enable", {}, "CHILD")).error).toBeDefined();
   });
 
+  it("announces a tab that a page opened as a target with its opener", async () => {
+    const { c, source, targetId } = await connected();
+    source.popup("tab-1", "https://example.test/");
+    await c.settle();
+    expect(c.events("Target.attachedToTarget").at(-1)).toMatchObject({
+      params: { targetInfo: { targetId: "TARGET-tab-2", openerId: targetId, url: "https://example.test/" } },
+    });
+    expect(await c.ok("Target.getTargets")).toMatchObject({
+      targetInfos: [{ targetId }, { targetId: "TARGET-tab-2", openerId: targetId }],
+    });
+  });
+
   it("detaches every session of a tab its owner closed", async () => {
     const { c, source, targetId, primary } = await connected();
     const { sessionId: browser } = (await c.ok("Target.attachToBrowserTarget")) as { sessionId: string };
@@ -278,7 +300,8 @@ describe("DeviceCdpRelay with a recording tab source", () => {
   });
 
   it("serves one loopback client on its own path, without an Origin", async () => {
-    const relay = await relayOver(new RecordingSource());
+    const source = new RecordingSource();
+    const relay = await relayOver(source);
     const url = new URL(relay.endpoint);
     expect(url.hostname).toBe("127.0.0.1");
     expect(url.pathname).toMatch(/^\/devtools\/browser\/[\w-]{32}$/);
@@ -287,7 +310,9 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     const first = await client(relay.endpoint);
     await expect(client(relay.endpoint)).rejects.toThrow("HTTP 409");
     expect(await first.ok("Browser.getVersion")).toMatchObject({ protocolVersion: "1.3" });
-    // The relay is single use: once its client leaves, it closes.
+    await first.ok("Target.setAutoAttach", { autoAttach: true, flatten: true });
+    await first.ok("Target.createTarget", { url: "about:blank" });
+    // The relay is single use: once its client leaves, it closes, and closes its tabs.
     let closed = false;
     relay.onClose(() => {
       closed = true;
@@ -295,6 +320,7 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     first.ws.close();
     await new Promise((r) => setTimeout(r, 100));
     expect(closed).toBe(true);
+    expect(source.closed).toEqual(["tab-1"]);
   });
 });
 

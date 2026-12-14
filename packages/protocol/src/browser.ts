@@ -41,6 +41,8 @@ export interface SessionBrowser {
   title: string;
   /** The session's takeover that is pending or active, if any. */
   takeover: Takeover | null;
+  /** The linked device whose browser the window is in, by its name (ADR 0033); absent for Rei's own browser. */
+  device?: string;
 }
 
 // ---- HTTP -----------------------------------------------------------------------------------------------------------

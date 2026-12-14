@@ -4430,6 +4430,9 @@
                 "type": "null"
               }
             ]
+          },
+          "device": {
+            "type": "string"
           }
         },
         "required": [
@@ -33423,6 +33426,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33434,7 +33449,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -33589,6 +33605,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33600,7 +33628,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -33873,6 +33902,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33884,7 +33925,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -34039,6 +34081,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -34050,7 +34104,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -34278,6 +34333,15 @@
                               "steer",
                               "queue"
                             ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "devices": {
+                        "type": "object",
+                        "properties": {
+                          "downloadLimitMiB": {
+                            "type": "integer"
                           }
                         },
                         "additionalProperties": false

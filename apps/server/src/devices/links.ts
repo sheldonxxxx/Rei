@@ -68,8 +68,11 @@ export interface DeviceEvent {
 export interface DeviceLinksDeps {
   clock: Clock;
   log: Logger;
-  /** The largest file transfer accepted (default 100 MiB). */
-  transferLimitBytes?: number;
+  /**
+   * The largest file transfer accepted (default 100 MiB; Settings → Runtime). Read when a device links and when a
+   * transfer is announced, so a change reaches a device the next time it links.
+   */
+  transferLimitBytes?: number | (() => number);
 }
 
 const DEFAULT_TRANSFER_LIMIT = 100 * 1024 * 1024;
@@ -116,7 +119,7 @@ interface Link {
 export class DeviceLinks {
   readonly #clock: Clock;
   readonly #log: Logger;
-  readonly #transferLimit: number;
+  readonly #limit: () => number;
   readonly #links = new Map<string, Link>();
   readonly #eventListeners = new Map<string, Set<(event: DeviceEvent) => void>>();
   readonly #changeListeners = new Set<(deviceId: string) => void>();
@@ -125,7 +128,8 @@ export class DeviceLinks {
   constructor(deps: DeviceLinksDeps) {
     this.#clock = deps.clock;
     this.#log = deps.log;
-    this.#transferLimit = deps.transferLimitBytes ?? DEFAULT_TRANSFER_LIMIT;
+    const limit = deps.transferLimitBytes ?? DEFAULT_TRANSFER_LIMIT;
+    this.#limit = typeof limit === "function" ? limit : () => limit;
   }
 
   /**
@@ -355,7 +359,7 @@ export class DeviceLinks {
             sha256,
             chunks: [],
             received: 0,
-            ...(size > this.#transferLimit ? { failed: "The file is larger than the server accepts." } : {}),
+            ...(size > this.#limit() ? { failed: "The file is larger than the server accepts." } : {}),
           });
           return;
         }
@@ -386,7 +390,7 @@ export class DeviceLinks {
       type: "welcome",
       deviceId: link.deviceId,
       label: link.label,
-      limits: { transferBytes: this.#transferLimit },
+      limits: { transferBytes: this.#limit() },
     });
     this.#log.info("device.link_open", { kind: message.client.kind, ...offerCounts(message.offers) });
     this.#changed(link.deviceId);

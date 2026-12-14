@@ -1,12 +1,14 @@
 // The browser windows of the sessions: who has one, the cap, which one gives way, who waits, what the page showed
 // the agent between its calls, and whether the browser is "in use" (the egress proxy asks). The portable core: the
 // driver (DevTools in production, a fake in tests) is the only thing that touches a browser.
+
 import type { TaintLabel } from "@rei/protocol";
 import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore } from "../store/store.ts";
 import type { TakeoverStore } from "../store/takeovers.ts";
 import type { Clock } from "../util/clock.ts";
 import type { Logger } from "../util/log.ts";
+import type { DeviceDownload } from "./device-tab-source.ts";
 import {
   BrowserActionError,
   type BrowserDriver,
@@ -17,8 +19,10 @@ import {
 import { replacementRef, type SnapshotTarget, type SnapshotView, uniqueSnapshotTarget } from "./snapshot-view.ts";
 
 export interface BrowserConfig {
-  /** Windows open at once (default 3). */
+  /** Windows open at once in Rei's own browser (default 3). Device windows count apart (`maxDeviceWindows`). */
   maxWindows: number;
+  /** Windows open at once in the owner's browser on one linked device (default 3). */
+  maxDeviceWindows: number;
   /** How long a call waits for a window to free up (default 120 s) before the busy error. */
   busyWaitMs: number;
   /** How often a waiting call looks again (a run that ended frees its window without telling anyone). */
@@ -36,6 +40,7 @@ export interface BrowserConfig {
 export const IDLE_CHECK_MS = 60_000;
 export const DEFAULT_BROWSER_CONFIG: BrowserConfig = {
   maxWindows: 3,
+  maxDeviceWindows: 3,
   busyWaitMs: 120_000,
   busyPollMs: 1_000,
   takeoverWaitMs: 15 * 60_000,
@@ -52,7 +57,23 @@ export class BrowserError extends Error {
   }
 }
 
+type BrowserServiceSave = (
+  sessionId: string,
+  download: DeviceDownload & { file: Uint8Array },
+) => Promise<{ id: string }>;
+
+/** A linked device lending its browser. */
+export interface DeviceBrowserEntry {
+  deviceId: string;
+  /** The device's name, as the owner set it (e.g. "Mac mini"). */
+  label: string;
+  /** The browser's name (e.g. "Chrome"). */
+  browser: string;
+}
+
 interface Win {
+  /** The linked device whose browser the window is in; undefined for Rei's own browser. */
+  device: string | undefined;
   url: string;
   title: string;
   /** Hosts this session opened with browser_open (or was allowed to): a private session's navigation stays inside them. */
@@ -66,6 +87,14 @@ interface Win {
   notes: string[];
 }
 
+const LOST: Record<Extract<DriverEvent, { type: "closed" }>["reason"], string> = {
+  closed: "The browser window was closed. Open the page again with browser_open.",
+  crashed: "The browser window was closed. Open the page again with browser_open.",
+  restarted: "The browser restarted, so the page is gone. Open it again with browser_open.",
+  offline: "The device went offline, so the page is gone. Open it again with browser_open once the device is back.",
+  withdrawn: "The device stopped lending its browser, so the page is gone.",
+};
+
 const BROWSER_CONNECTOR = "browser";
 const BROWSER_OPEN = "open";
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -77,6 +106,9 @@ export class BrowserService {
   readonly #store: AppStore;
   readonly #approvals: ApprovalStore;
   readonly #takeovers: TakeoverStore;
+  readonly #devices: (() => DeviceBrowserEntry[]) | undefined;
+  readonly #saveDownload: BrowserServiceSave | undefined;
+  readonly #downloadLimit: (() => number) | undefined;
   readonly #clock: Clock;
   readonly #log: Logger;
   /** In least-recently-used order: the first entry gives way first. */
@@ -106,8 +138,17 @@ export class BrowserService {
     clock: Clock;
     log: Logger;
     config?: Partial<BrowserConfig>;
+    /** The owners' browsers lent by linked devices right now (ADR 0033); absent when the host cannot use them. */
+    devices?: () => DeviceBrowserEntry[];
+    /** Saves a file a device's browser downloaded as a Library file in the chat's files. */
+    saveDownload?: (sessionId: string, download: DeviceDownload & { file: Uint8Array }) => Promise<{ id: string }>;
+    /** The largest download a device sends (bytes), for the notice about one it kept. */
+    downloadLimitBytes?: () => number;
   }) {
+    this.#saveDownload = deps.saveDownload;
+    this.#downloadLimit = deps.downloadLimitBytes;
     this.driver = deps.driver;
+    this.#devices = deps.devices;
     this.#store = deps.store;
     this.#approvals = deps.approvals;
     this.#takeovers = deps.takeovers;
@@ -157,14 +198,9 @@ export class BrowserService {
           this.#wins.delete(event.key);
           this.#snapshots.delete(event.key);
           this.#baselines.delete(event.key);
-          this.#lost.set(
-            event.key,
-            event.reason === "restarted"
-              ? "The browser restarted, so the page is gone. Open it again with browser_open."
-              : "The browser window was closed. Open the page again with browser_open.",
-          );
+          this.#lost.set(event.key, LOST[event.reason]);
           // "restarted": the driver already let go of the connection. Otherwise this may have been the last window.
-          if (event.reason !== "restarted") this.#releaseIfEmpty();
+          if (event.reason !== "restarted") this.#releaseIfEmpty(win.device);
           if (!this.#takeovers.openFor(event.key)) this.#store.setBrowser(event.key, null);
           // Reason "restarted": a takeover still waiting survives it (its window is opened again when you start it); an active one cannot.
           this.onWindowClosed?.(event.key, event.reason);
@@ -202,7 +238,7 @@ export class BrowserService {
     const send = () => {
       win.timer = undefined;
       win.lastEmit = this.#clock.now();
-      this.#store.setBrowser(sessionId, { url: win.url, title: win.title });
+      this.#store.setBrowser(sessionId, this.#shown(win));
     };
     if (win.timer) clearTimeout(win.timer);
     win.timer = undefined;
@@ -230,6 +266,78 @@ export class BrowserService {
     return this.#lost.get(sessionId) ?? "No page is open. Call browser_open first.";
   }
 
+  /** The linked devices lending their browser now. */
+  deviceBrowsers(): DeviceBrowserEntry[] {
+    return this.#devices?.() ?? [];
+  }
+
+  /**
+   * The device browser `on` names, by id or label (case-insensitive), or the sentence telling the agent which ones it
+   * can use.
+   */
+  findDeviceBrowser(on: string): DeviceBrowserEntry | { error: string } {
+    const all = this.deviceBrowsers();
+    const want = on.trim().toLowerCase();
+    const hit = all.find((d) => d.deviceId.toLowerCase() === want) ?? all.find((d) => d.label.toLowerCase() === want);
+    if (hit) return hit;
+    if (all.length === 0)
+      return { error: "No linked device is lending its browser now. Leave out on to use your own browser." };
+    const names = all.map((d) => `${d.browser} on ${JSON.stringify(d.label)}`).join("; ");
+    return { error: `No device named ${JSON.stringify(on)} is lending its browser now. Online: ${names}.` };
+  }
+
+  /**
+   * A file the session's device window downloaded: saved as a Library file in the chat's files, and the agent hears
+   * of it with its next browser call. One too large to send stays on the device, and the notice says so.
+   */
+  async download(sessionId: string, download: DeviceDownload): Promise<void> {
+    const deviceId = this.#wins.get(sessionId)?.device;
+    const label = this.deviceBrowsers().find((d) => d.deviceId === deviceId)?.label ?? "the device";
+    const where = download.path ? ` at ${download.path}` : "";
+    const name = JSON.stringify(download.name);
+    let text: string;
+    if (download.file && this.#saveDownload) {
+      try {
+        const saved = await this.#saveDownload(sessionId, { ...download, file: download.file });
+        text = `Downloaded ${name} (Library file ${saved.id}), also saved on ${label}${where}.`;
+        this.#log.info("browser.device_download_saved", { sessionId, size: download.file.length });
+      } catch (error) {
+        text = `Downloaded ${name} on ${label}${where}, but it could not be saved to the Library: ${error instanceof Error ? error.message : "it failed"}`;
+        this.#log.warn("browser.device_download_failed", {
+          sessionId,
+          error: error instanceof Error ? error.name : "error",
+        });
+      }
+    } else {
+      const limit = this.#downloadLimit?.();
+      const why =
+        limit !== undefined && download.size > limit
+          ? `larger than ${Math.round(limit / (1024 * 1024))} MiB`
+          : (download.fileError ?? "it did not arrive");
+      text = `Downloaded ${name} on ${label}${where}; kept on ${label} only (${why}), so it is not in the Library.`;
+      this.#log.info("browser.device_download_kept", { sessionId, size: download.size });
+    }
+    this.note(sessionId, text);
+  }
+
+  /** The linked device whose browser the session's window is in; undefined for Rei's own browser or no window. */
+  deviceOf(sessionId: string): string | undefined {
+    return this.#wins.get(sessionId)?.device;
+  }
+
+  /** Something the agent should hear with its next browser call (a download from a device window). */
+  note(sessionId: string, text: string): void {
+    this.#wins.get(sessionId)?.notes.push(text);
+  }
+
+  /**
+   * The agent read the window's page (a snapshot, its text, a screenshot). A page in the owner's own browser holds
+   * their signed-in accounts, so reading it marks the chat as holding private data (ADR 0033 decision 10).
+   */
+  pageRead(sessionId: string): void {
+    if (this.#wins.get(sessionId)?.device !== undefined) this.#store.addTaint(sessionId, ["private"]);
+  }
+
   takeNotes(sessionId: string): string[] {
     const win = this.#wins.get(sessionId);
     if (!win) return [];
@@ -253,9 +361,11 @@ export class BrowserService {
    * a takeover active, or a browser call or user input happened lately. Idle windows' background traffic is refused.
    */
   inUse(): boolean {
-    if (this.#wins.size === 0) return false;
+    // Only Rei's own browser goes through the proxy: device windows do not count.
+    const own = [...this.#wins].filter(([, win]) => win.device === undefined).map(([id]) => id);
+    if (own.length === 0) return false;
     if (this.#clock.now() - this.#lastActivity < this.config.activityMs) return true;
-    for (const sessionId of this.#wins.keys()) {
+    for (const sessionId of own) {
       if (this.#takeovers.openFor(sessionId)?.status === "active") return true;
       if (this.#store.nonTerminalRuns(sessionId).some((r) => r.status === "running")) return true;
     }
@@ -278,7 +388,7 @@ export class BrowserService {
     this.#wins.delete(sessionId);
     this.#snapshots.delete(sessionId);
     this.#baselines.delete(sessionId);
-    this.#store.setBrowser(sessionId, this.#takeovers.openFor(sessionId) ? { url: win.url, title: win.title } : null);
+    this.#store.setBrowser(sessionId, this.#takeovers.openFor(sessionId) ? this.#shown(win) : null);
     await this.driver
       .closeWindow(sessionId)
       .catch((error) =>
@@ -286,13 +396,14 @@ export class BrowserService {
       );
     this.#log.debug("browser.window_closed", { sessionId, reason });
     if (reason === "idle") this.#lost.set(sessionId, this.#idleMessage());
+    else if (reason === "switched") this.#lost.delete(sessionId);
     else if (reason === "evicted")
       this.#lost.set(
         sessionId,
         "The browser window was given to another session, so the page is gone. Open it again with browser_open.",
       );
     // An eviction is followed by the window it made room for, so the connection stays.
-    if (reason !== "evicted") this.#releaseIfEmpty();
+    if (reason !== "evicted") this.#releaseIfEmpty(win.device);
     this.#wake();
   }
 
@@ -309,10 +420,24 @@ export class BrowserService {
     return `The browser window was closed after ${span} without use, so the page is gone. Open it again with browser_open.`;
   }
 
-  /** The last window is gone: stop sweeping and let go of the browser, so its container can stop Chromium. */
-  #releaseIfEmpty(): void {
-    if (this.#wins.size > 0) return;
-    this.#stopSweeper();
+  /**
+   * A window closed: once its browser has none left, let go of the browsers without a window (the driver decides per
+   * browser), so the container can stop Chromium and a device's relay closes; stop sweeping once no window is left.
+   */
+  /** What the session shows of its window: the page, and the device's name when it is a device's browser. */
+  #shown(win: Win): { url: string; title: string; device?: string } {
+    const label =
+      win.device === undefined ? undefined : this.deviceBrowsers().find((d) => d.deviceId === win.device)?.label;
+    return {
+      url: win.url,
+      title: win.title,
+      ...(win.device !== undefined ? { device: label ?? "a linked device" } : {}),
+    };
+  }
+
+  #releaseIfEmpty(device: string | undefined): void {
+    if (this.#wins.size === 0) this.#stopSweeper();
+    for (const win of this.#wins.values()) if (win.device === device) return;
     void this.driver
       .release()
       .catch((error) =>
@@ -364,26 +489,31 @@ export class BrowserService {
    * The session's window, opened when it has none: under the cap, or in place of the least recently used window whose
    * session has no run going and no takeover open. When none can give way the call waits, then fails as busy.
    */
-  async acquire(sessionId: string, signal?: AbortSignal): Promise<void> {
+  async acquire(sessionId: string, signal?: AbortSignal, device?: string): Promise<void> {
     await this.waitForControl(sessionId, signal);
     const have = this.#wins.get(sessionId);
     this.markActivity(sessionId);
-    if (have) {
+    if (have && have.device === device) {
       this.#touch(sessionId, have);
       return;
     }
+    // The window is in the other browser: it closes, and the page opens where it was asked for.
+    if (have) await this.#serial(() => this.#closeWindow(sessionId, "switched"));
+    const cap = device === undefined ? this.config.maxWindows : this.config.maxDeviceWindows;
     const deadline = Date.now() + this.config.busyWaitMs;
     for (;;) {
       const made = await this.#serial(async () => {
         if (this.#wins.has(sessionId)) return true;
-        if (this.#wins.size >= this.config.maxWindows) {
-          const victim = [...this.#wins.keys()].find((id) => id !== sessionId && this.#evictable(id));
+        const peers = [...this.#wins].filter(([, win]) => win.device === device).map(([id]) => id);
+        if (peers.length >= cap) {
+          const victim = peers.find((id) => id !== sessionId && this.#evictable(id));
           if (victim === undefined) return false;
           await this.#closeWindow(victim, "evicted");
           this.#log.info("browser.window_evicted", { sessionId: victim, for: sessionId });
         }
-        const page = await this.driver.openWindow(sessionId);
+        const page = await this.driver.openWindow(sessionId, undefined, device);
         const win: Win = {
+          device,
           url: page.url,
           title: page.title,
           hosts: new Set(),
@@ -404,7 +534,11 @@ export class BrowserService {
       if (made) return;
       if (signal?.aborted) throw new BrowserError("The call was cancelled.");
       if (Date.now() >= deadline)
-        throw new BrowserError(`The browser is busy (${this.config.maxWindows} chats are using it); try again later.`);
+        throw new BrowserError(
+          device === undefined
+            ? `The browser is busy (${this.config.maxWindows} chats are using it); try again later.`
+            : `The browser on that device is busy (${cap} chats are using it); try again later.`,
+        );
       await this.#sleepOrWake(Math.min(this.config.busyPollMs, Math.max(1, deadline - Date.now())), signal);
     }
   }

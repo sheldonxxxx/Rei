@@ -48,9 +48,15 @@ import { BrowserRefs } from "./browser-refs.ts";
 export interface CdpDriverOptions {
   /**
    * `http://browser:9223`: the DevTools HTTP endpoint (the hostname is resolved here; Chromium refuses other Host
-   * headers). A `ws://` endpoint, such as a device CDP relay's, is used as given.
+   * headers). A `ws://` endpoint, such as a device CDP relay's, is used as given; a function gives one per connection
+   * (a relay serves one connection).
    */
-  endpoint: string;
+  endpoint: string | (() => Promise<string>);
+  /**
+   * The owner's browser on a linked device (ADR 0033): no keeper window and no download behavior (the relay's browser
+   * has only the tabs it opened), and downloads are left to the device, which sends them itself.
+   */
+  device?: boolean;
   log: Logger;
   /** The size every window is given (the container's screen). */
   window?: { width: number; height: number };
@@ -340,6 +346,7 @@ export class CdpBrowserDriver implements BrowserDriver {
   // ---- connection ------------------------------------------------------------------------------------------------
 
   async #endpoint(): Promise<string> {
+    if (typeof this.#opts.endpoint === "function") return this.#opts.endpoint();
     const url = new URL(this.#opts.endpoint);
     // A WebSocket endpoint (a device relay's, whose path is its secret) is used as given.
     if (url.protocol === "ws:" || url.protocol === "wss:") return url.href;
@@ -368,7 +375,8 @@ export class CdpBrowserDriver implements BrowserDriver {
         const context = browser.contexts()[0];
         if (!context) throw new Error("the browser has no default context");
         const bcdp = await browser.newBrowserCDPSession();
-        await bcdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
+        if (!this.#opts.device)
+          await bcdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
         browser.on("disconnected", () => this.#lost(browser));
         this.#browser = browser;
         this.#context = context;
@@ -389,6 +397,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   /** Windows that were open before this connection are not ours: close them all but one, which stays so the browser never quits. */
   async #adopt(context: BrowserContext, bcdp: CDPSession): Promise<void> {
+    if (this.#opts.device) return;
     const pages = await this.#profilePages(context, bcdp);
     this.#keeper = pages[0];
     for (const page of pages.slice(1)) await page.close().catch(() => undefined);
@@ -565,6 +574,12 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   // ---- windows -----------------------------------------------------------------------------------------------------
 
+  /** The window key whose page is this target. */
+  keyOfTarget(targetId: string): string | undefined {
+    for (const win of this.#wins.values()) if (win.targetId === targetId) return win.key;
+    return undefined;
+  }
+
   hasWindow(key: string): boolean {
     const win = this.#wins.get(key);
     return !!win && !win.closing && !win.page.isClosed();
@@ -680,6 +695,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         .catch(() => undefined);
     });
     page.on("download", (download) => {
+      if (this.#opts.device) return;
       void download.cancel().catch(() => undefined);
       this.#emit({
         type: "note",

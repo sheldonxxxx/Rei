@@ -24,19 +24,49 @@ export class ChromiumTabSource implements TabSource {
   readonly #tabs = new Map<string, Tab>();
   readonly #events = new Set<(tabId: string, method: string, params: unknown, sessionId?: string) => void>();
   readonly #closes = new Set<(tabId: string, reason: string) => void>();
+  readonly #opens = new Set<(tab: OpenedTab, openerTabId: string) => void>();
   #browser: Promise<{ call: (method: string, params?: object) => Promise<unknown>; ws: WebSocket }> | undefined;
+  #context: Promise<string> | undefined;
+  readonly #proxy: string | undefined;
   #next = 0;
 
-  /** `endpoint`: the DevTools HTTP endpoint, such as http://127.0.0.1:9222. */
-  constructor(endpoint: string) {
+  /**
+   * `endpoint`: the DevTools HTTP endpoint, such as http://127.0.0.1:9222. `proxy`: open the tabs in a browser context
+   * that loads every page through this HTTP proxy (`127.0.0.1:8080`), so a test can serve any host on port 80.
+   */
+  constructor(endpoint: string, options: { proxy?: string } = {}) {
     this.#origin = new URL(endpoint).origin;
+    this.#proxy = options.proxy;
   }
 
   async open(url: string, size: TabSize): Promise<OpenedTab> {
-    const res = await fetch(`${this.#origin}/json/new?about:blank`, { method: "PUT" });
-    if (!res.ok) throw new Error(`json/new: HTTP ${res.status}`);
-    const target = (await res.json()) as { id: string; webSocketDebuggerUrl: string };
-    const ws = new WebSocket(this.#local(target.webSocketDebuggerUrl), { maxPayload: 256 * 1024 * 1024 });
+    const browser = await this.#browserConnection();
+    let target: { id: string; webSocketDebuggerUrl: string };
+    if (this.#proxy) {
+      const proxyServer = this.#proxy;
+      this.#context ??= browser
+        .call("Target.createBrowserContext", { proxyServer, proxyBypassList: "<-loopback>" })
+        .then((r) => (r as { browserContextId: string }).browserContextId);
+      const browserContextId = await this.#context;
+      const { targetId } = (await browser.call("Target.createTarget", { url: "about:blank", browserContextId })) as {
+        targetId: string;
+      };
+      target = { id: targetId, webSocketDebuggerUrl: `ws://${new URL(this.#origin).host}/devtools/page/${targetId}` };
+    } else {
+      const res = await fetch(`${this.#origin}/json/new?about:blank`, { method: "PUT" });
+      if (!res.ok) throw new Error(`json/new: HTTP ${res.status}`);
+      target = (await res.json()) as { id: string; webSocketDebuggerUrl: string };
+    }
+    await this.#attach(target.id, target.webSocketDebuggerUrl);
+    await this.resize(target.id, size);
+    if (url !== "about:blank") await this.send(target.id, "Page.navigate", { url });
+    return { tabId: target.id, url, title: "" };
+  }
+
+  /** Reaches a tab through its own page connection, as chrome.debugger reaches one tab. */
+  async #attach(targetId: string, wsUrl: string): Promise<void> {
+    const target = { id: targetId };
+    const ws = new WebSocket(this.#local(wsUrl), { maxPayload: 256 * 1024 * 1024 });
     await new Promise<void>((resolve, reject) => {
       ws.once("open", () => resolve());
       ws.once("error", reject);
@@ -66,9 +96,6 @@ export class ChromiumTabSource implements TabSource {
       for (const w of tab.pending.values()) w.reject(new Error("tab closed"));
       if (!tab.closing) for (const l of this.#closes) l(target.id, "detached");
     });
-    await this.resize(target.id, size);
-    if (url !== "about:blank") await this.send(target.id, "Page.navigate", { url });
-    return { tabId: target.id, url, title: "" };
   }
 
   async close(tabId: string): Promise<void> {
@@ -102,6 +129,11 @@ export class ChromiumTabSource implements TabSource {
     return () => this.#events.delete(listener);
   }
 
+  onOpened(listener: (tab: OpenedTab, openerTabId: string) => void): () => void {
+    this.#opens.add(listener);
+    return () => this.#opens.delete(listener);
+  }
+
   onClosed(listener: (tabId: string, reason: string) => void): () => void {
     this.#closes.add(listener);
     return () => this.#closes.delete(listener);
@@ -111,6 +143,9 @@ export class ChromiumTabSource implements TabSource {
   async dispose(): Promise<void> {
     for (const tabId of [...this.#tabs.keys()]) await this.close(tabId).catch(() => undefined);
     const browser = await this.#browser?.catch(() => undefined);
+    const context = await this.#context?.catch(() => undefined);
+    if (browser && context)
+      await browser.call("Target.disposeBrowserContext", { browserContextId: context }).catch(() => undefined);
     browser?.ws.close();
   }
 
@@ -132,7 +167,29 @@ export class ChromiumTabSource implements TabSource {
       });
       const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
       ws.on("message", (data) => {
-        const m = JSON.parse(data.toString()) as { id?: number; result?: unknown; error?: { message: string } };
+        const m = JSON.parse(data.toString()) as {
+          id?: number;
+          method?: string;
+          params?: { targetInfo?: { targetId: string; type: string; url: string; openerId?: string } };
+          result?: unknown;
+          error?: { message: string };
+        };
+        // A page in one of our tabs opened a tab: attach it the way the extension attaches a tab its tab opened.
+        const info = m.params?.targetInfo;
+        if (
+          m.method === "Target.targetCreated" &&
+          info?.type === "page" &&
+          info.openerId &&
+          this.#tabs.has(info.openerId)
+        ) {
+          const opener = info.openerId;
+          void this.#attach(info.targetId, `ws://${new URL(this.#origin).host}/devtools/page/${info.targetId}`).then(
+            () => {
+              for (const l of this.#opens) l({ tabId: info.targetId, url: info.url, title: "" }, opener);
+            },
+          );
+          return;
+        }
         if (m.id === undefined) return;
         const waiter = pending.get(m.id);
         pending.delete(m.id);
@@ -146,6 +203,7 @@ export class ChromiumTabSource implements TabSource {
           pending.set(n, { resolve, reject });
           ws.send(JSON.stringify({ id: n, method, params }));
         });
+      await call("Target.setDiscoverTargets", { discover: true });
       return { call, ws };
     })();
     return this.#browser;

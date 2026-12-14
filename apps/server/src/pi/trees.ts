@@ -728,6 +728,7 @@ export class TreeManager {
         ...(d.skills ? { skills: d.skills } : {}),
         ...(d.plugins ? { plugins: d.plugins } : {}),
         ...(d.mcp ? { connectors: d.mcp.directory } : {}),
+        ...(browser ? { deviceBrowsers: () => browser.browser.deviceBrowsers() } : {}),
       }),
     );
     // After the memory and Knowledge notes: where things go, and the check before the final answer.
