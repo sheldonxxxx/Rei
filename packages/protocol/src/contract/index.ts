@@ -3,6 +3,7 @@ export * from "./background.ts";
 export * from "./capabilities.ts";
 export * from "./chat.ts";
 export * from "./define.ts";
+export * from "./device-link.ts";
 export * from "./entities.ts";
 export * from "./errors.ts";
 export { openApiDocument, streamSchemaDocument } from "./generate.ts";

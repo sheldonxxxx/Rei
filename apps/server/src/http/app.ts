@@ -217,6 +217,7 @@ import type { BackgroundJob, BackgroundTaskService } from "../background/service
 import type { BlobStore } from "../blobs/blob-store.ts";
 import type { BrowserService } from "../browser/service.ts";
 import type { TakeoverService } from "../browser/takeover-service.ts";
+import type { DeviceLinks } from "../devices/links.ts";
 import { knowledgeMcpRoutes } from "../knowledge/mcp-routes.ts";
 import { mountKnowledgeMcpServer } from "../knowledge/mcp-server.ts";
 import { KNOWLEDGE_MCP_ENDPOINT_PATH, type KnowledgeMcpTokenStore } from "../knowledge/mcp-tokens.ts";
@@ -327,6 +328,8 @@ export interface AppDeps {
   plugins?: PluginService;
   /** Web Push notifications. */
   notifications?: NotificationService;
+  /** The devices' links (ADR 0033). */
+  deviceLinks?: DeviceLinks;
   /** MCP connectors. */
   mcp?: McpService;
   providers?: ProviderService;
@@ -655,6 +658,7 @@ export function createApp(deps: AppDeps): Hono {
     current: device.id === currentDevice(c).id,
     active: deps.notifications?.active(device.id) ?? false,
     channels: deps.notifications?.channels(device.id) ?? [],
+    link: NATIVE_CLIENT_KINDS.includes(device.kind) ? (deps.deviceLinks?.state(device.id) ?? { online: false }) : null,
   });
   mountRoute(app, listDevicesRoute, contract, (c) => ({ devices: auth.devices().map((d) => deviceView(c, d)) }));
   mountRoute(app, renameDeviceRoute, contract, (c, { body }) =>

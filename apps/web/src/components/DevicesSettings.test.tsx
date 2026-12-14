@@ -12,6 +12,7 @@ const device = (over: Partial<Device>): Device => ({
   current: false,
   active: false,
   channels: [],
+  link: null,
   ...over,
 });
 
@@ -47,6 +48,39 @@ it("lists devices with this one marked, the ones in use, and their notification 
   expect(await screen.findByText("This device")).toBeTruthy();
   expect(screen.getByText("In use")).toBeTruthy();
   expect(screen.getByText(/Apple notifications \(not set up on this server\)/)).toBeTruthy();
+});
+
+it("says what a linked device lends, and which native devices are not linked", async () => {
+  setup([
+    device({ id: "dev_here", current: true }),
+    device({
+      id: "dev_mac",
+      label: "Rei on MacBook",
+      kind: "macos",
+      link: {
+        online: true,
+        connectedAt: 1,
+        offers: {
+          browser: { name: "Chrome", version: "143", extension: "1.0.0" },
+          workspace: {
+            folders: [
+              { key: "a", name: "site", path: "/Users/me/site", readOnly: false },
+              { key: "b", name: "notes", path: "/Users/me/notes", readOnly: true },
+            ],
+            os: "macos",
+            shell: "/bin/zsh",
+            home: "/Users/me",
+            sandboxNetwork: false,
+            envVersion: "1.8.0",
+          },
+          mcp: [{ key: "fs", name: "Files", fingerprint: "0".repeat(64) }],
+        },
+      },
+    }),
+    device({ id: "dev_phone", label: "Rei on Pixel", kind: "android", link: { online: false } }),
+  ]);
+  expect(await screen.findByText(/Lending: Chrome, 2 folders, 1 MCP server/)).toBeTruthy();
+  expect(screen.getByText(/Not linked/)).toBeTruthy();
 });
 
 it("renames a device", async () => {

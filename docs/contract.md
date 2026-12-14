@@ -63,6 +63,10 @@ Tests read streams through a reader that checks every frame against the stream c
 
 Control messages are JSON text frames defined in `packages/protocol/src/browser.ts`. Screen frames are binary JPEGs. The server accepts browser input only while a takeover is active for that session.
 
+## Device link
+
+`GET /api/devices/current/link` upgrades to a WebSocket over which a native device lends tools from its machine. Only a device's bearer credential is accepted. See [Device link](device-link.md) for the frames, byte streams and close codes (`4401`, `4409`, `4410`); the schemas are in `packages/protocol/src/contract/device-link.ts`.
+
 ## Notifications and links
 
 Every delivery channel (Web Push today; APNs and FCM once their adapters exist) carries the same payload: `{ event, sessionId, messageId?, title, body }`, plain text, with the body replaced by a generic line when previews are hidden. It names a place, never an action. A client builds its own route from the ids. The web app opens `/s/<sessionId>?m=<messageId>`, which scrolls to that message. `sessionId` is `""` for a test notification, which opens the app's start. The payload still carries `path`, the old web hash route (`#/s/<id>`), for service workers cached before path routes. It is deprecated: build from the ids.

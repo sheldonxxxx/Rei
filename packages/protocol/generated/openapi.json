@@ -1210,6 +1210,16 @@
             "items": {
               "$ref": "#/components/schemas/DeliveryChannel"
             }
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceLinkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1220,10 +1230,30 @@
           "lastSeenAt",
           "current",
           "active",
-          "channels"
+          "channels",
+          "link"
         ],
         "additionalProperties": false,
         "title": "Device"
+      },
+      "DeviceLinkState": {
+        "type": "object",
+        "properties": {
+          "online": {
+            "type": "boolean"
+          },
+          "connectedAt": {
+            "type": "integer"
+          },
+          "offers": {
+            "$ref": "#/components/schemas/DeviceOffers"
+          }
+        },
+        "required": [
+          "online"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceLinkState"
       },
       "DeviceNotifications": {
         "type": "object",
@@ -1266,6 +1296,155 @@
         ],
         "additionalProperties": false,
         "title": "DeviceNotifications"
+      },
+      "DeviceOffers": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "version": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "extension": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "name",
+                  "version",
+                  "extension"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "folders": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_-]{1,40}$",
+                          "description": "Stable id of a lent item on its device."
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "readOnly": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "name",
+                        "path",
+                        "readOnly"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 50
+                  },
+                  "os": {
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  },
+                  "shell": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "home": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "sandboxNetwork": {
+                    "type": "boolean"
+                  },
+                  "envVersion": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "folders",
+                  "os",
+                  "shell",
+                  "home",
+                  "sandboxNetwork",
+                  "envVersion"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mcp": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_-]{1,40}$",
+                  "description": "Stable id of a lent item on its device."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "browser",
+          "workspace",
+          "mcp"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceOffers"
       },
       "EditLogEntry": {
         "type": "object",

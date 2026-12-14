@@ -33,6 +33,7 @@
 - [The shared web reader](reader.md): the service that fetches and extracts pages for every caller
 - [Events](events.md): letting another service start triggers with a signed message
 - [Client contract](contract.md)
+- [Device link](device-link.md): how a native client lends tools from its machine
 - [Versioning](versioning.md)
 - [Local code quality](code-quality.md)
 

@@ -13,6 +13,7 @@ import { BrowserService } from "./browser/service.ts";
 import { TakeoverService } from "./browser/takeover-service.ts";
 import type { Db } from "./db/db.ts";
 import { initializeDatabase } from "./db/schema.ts";
+import { DeviceLinks } from "./devices/links.ts";
 import { EventReceiver } from "./events/receive.ts";
 import { EventSources, SecretBox } from "./events/sources.ts";
 import type { ExecBackend } from "./exec/backend.ts";
@@ -280,6 +281,8 @@ export interface ControlPlane {
   plugins: PluginService;
   /** Web Push settings and the worker that sends the outbox's notify rows. */
   notifications: NotificationService;
+  /** The devices' links: what each linked device lends, and the calls to it (ADR 0033). */
+  deviceLinks: DeviceLinks;
   /** MCP connectors: the gateway's connectors with the app's policy on them. */
   mcp: McpService;
   /** The connectors' tools under their tool names, as trees register them. */
@@ -644,6 +647,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     };
     browser = { service, takeovers, live };
   }
+  const deviceLinks = new DeviceLinks({ clock, log });
   const notifications = new NotificationService({
     fcmEnabled: config.fcmEnabled === true,
     store,
@@ -739,6 +743,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     attachments,
     auth,
     notifications,
+    deviceLinks,
     titles,
     memoryExtraction: memoryMaintenance,
     background,
@@ -800,6 +805,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     backup,
     skills: skillStore,
     notifications,
+    deviceLinks,
     mcp,
     connectorTools,
     catalog,
@@ -862,6 +868,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();
       await notifications.stop();
+      deviceLinks.closeAll(1001, "server stopping");
       await memoryMaintenance.stop();
       await background.stop();
       await titles.stop();

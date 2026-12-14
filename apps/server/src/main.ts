@@ -1,9 +1,11 @@
 // Entry point of the control-plane server: `node src/main.ts`. Everything it reads comes from the environment
 // (see src/node/config.ts); everything it does lives in createControlPlane.
 import { serve } from "@hono/node-server";
-import { attachBrowserLive } from "./node/browser-live.ts";
+import { browserLiveUpgrade } from "./node/browser-live.ts";
 import { readConfig } from "./node/config.ts";
+import { deviceLinkUpgrade } from "./node/device-link.ts";
 import { createNodeHost } from "./node/host.ts";
+import { attachUpgrades } from "./node/upgrades.ts";
 
 const config = readConfig();
 const host = await createNodeHost(config);
@@ -25,15 +27,21 @@ const server = serve(
   },
 );
 
-const closeLive = host.plane.browser
-  ? attachBrowserLive(server, {
-      live: host.plane.browser.live,
-      auth: host.plane.auth,
-      store: host.plane.store,
-      log: host.log,
-      publicUrl: config.control.publicUrl,
-    })
-  : () => {};
+// WebSockets: the browser live view (when the browser is on) and the device link.
+const closeSockets = attachUpgrades(server, [
+  ...(host.plane.browser
+    ? [
+        browserLiveUpgrade({
+          live: host.plane.browser.live,
+          auth: host.plane.auth,
+          store: host.plane.store,
+          log: host.log,
+          publicUrl: config.control.publicUrl,
+        }),
+      ]
+    : []),
+  deviceLinkUpgrade({ links: host.plane.deviceLinks, auth: host.plane.auth, log: host.log }),
+]);
 
 let stopping = false;
 async function shutdown(signal: string): Promise<void> {
@@ -42,7 +50,7 @@ async function shutdown(signal: string): Promise<void> {
   host.log.info("server.stopping", { signal });
   const hardStop = setTimeout(() => process.exit(1), 15_000);
   hardStop.unref();
-  closeLive();
+  closeSockets();
   server.close();
   (server as { closeAllConnections?: () => void }).closeAllConnections?.();
   await host.plane.stop();

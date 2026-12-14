@@ -13,6 +13,21 @@ const CHANNEL_NAMES: Record<string, string> = {
   fcm: "Android notifications",
 };
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** What a native device lends over its link (ADR 0033); undefined for a device that cannot lend. */
+export function lendingText(link: Device["link"]): string | undefined {
+  if (!link) return undefined;
+  if (!link.online || !link.offers) return "Not linked";
+  const { browser, workspace, mcp } = link.offers;
+  const parts = [
+    ...(browser ? [browser.name] : []),
+    ...(workspace && workspace.folders.length > 0 ? [plural(workspace.folders.length, "folder", "folders")] : []),
+    ...(mcp.length > 0 ? [plural(mcp.length, "MCP server", "MCP servers")] : []),
+  ];
+  return parts.length > 0 ? `Lending: ${parts.join(", ")}` : "Linked, lending nothing";
+}
+
 /** Every sign-in, newest use first: rename one, or sign it out. Signing this device out signs you out here. */
 export function DevicesSettings({
   api,
@@ -109,6 +124,7 @@ export function DevicesSettings({
                               `${CHANNEL_NAMES[c.kind] ?? c.kind}${c.state === "not_configured" ? " (not set up on this server)" : c.state === "failing" ? " (failing)" : ""}`,
                           )
                           .join(", ")}`}
+                      {lendingText(device.link) && ` · ${lendingText(device.link)}`}
                     </p>
                   </div>
                   {confirming === device.id ? (
