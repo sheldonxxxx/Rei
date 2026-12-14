@@ -46,7 +46,10 @@ import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-pic
 import { BrowserRefs } from "./browser-refs.ts";
 
 export interface CdpDriverOptions {
-  /** `http://browser:9223`: the DevTools HTTP endpoint (the hostname is resolved here; Chromium refuses other Host headers). */
+  /**
+   * `http://browser:9223`: the DevTools HTTP endpoint (the hostname is resolved here; Chromium refuses other Host
+   * headers). A `ws://` endpoint, such as a device CDP relay's, is used as given.
+   */
   endpoint: string;
   log: Logger;
   /** The size every window is given (the container's screen). */
@@ -338,6 +341,8 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async #endpoint(): Promise<string> {
     const url = new URL(this.#opts.endpoint);
+    // A WebSocket endpoint (a device relay's, whose path is its secret) is used as given.
+    if (url.protocol === "ws:" || url.protocol === "wss:") return url.href;
     if (!net.isIP(url.hostname) && url.hostname !== "localhost") {
       const { address } = await dns.lookup(url.hostname, { family: 4 });
       url.hostname = address;
