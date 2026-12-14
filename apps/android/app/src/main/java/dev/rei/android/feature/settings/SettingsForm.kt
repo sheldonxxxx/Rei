@@ -104,7 +104,7 @@ internal fun FormGroup(
     }
 }
 
-/** A text field for a whole number; the keyboard is numeric. [error] shows under it. */
+/** A text field for a whole number; the keyboard is numeric unless [allowNegative] (then it is text, so -1 is reachable). [error] shows under it. */
 @Composable
 internal fun NumberField(
     value: String,
@@ -115,17 +115,24 @@ internal fun NumberField(
     error: String? = null,
     enabled: Boolean = true,
     placeholder: String? = null,
+    allowNegative: Boolean = false,
 ) {
     ReiTextField(
         value = value,
-        onValueChange = { onValueChange(it.filter(Char::isDigit).take(12)) },
+        onValueChange = { typed ->
+            val kept = typed.filterIndexed { index, c -> c.isDigit() || (allowNegative && index == 0 && c == '-') }
+            onValueChange(kept.take(12))
+        },
         label = label,
         modifier = modifier,
         supportingText = supportingText,
         error = error,
         enabled = enabled,
         placeholder = placeholder,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = if (allowNegative) KeyboardType.Text else KeyboardType.Number,
+            autoCorrectEnabled = false,
+        ),
     )
 }
 

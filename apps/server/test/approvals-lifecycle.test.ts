@@ -237,6 +237,19 @@ describe("loop guards", () => {
     expect(d.runs[0]!.endedAt! - d.runs[0]!.startedAt).toBeLessThan(10_000);
   });
 
+  it("lets -1 turn the model-call limit off", async () => {
+    server = await startSignedIn({ config: { maxModelCallsPerRun: 1 } });
+    const a = await chat(server);
+    const limited = await sayAndSettle(server, a, "[list]");
+    expect(limited.runs[0]!.status).toBe("failed");
+    expect(limited.runs[0]!.error).toMatchObject({ code: "loop_guard" });
+    await server.client.call("PUT", "/api/settings/behavior", {
+      body: { runLimits: { maxModelCalls: -1 } },
+    });
+    const free = await sayAndSettle(server, a, "[list]");
+    expect(free.runs.at(-1)!.status).toBe("completed");
+  });
+
   it("does not count a normal run against the limits", async () => {
     server = await startSignedIn({ config: { maxModelCallsPerRun: 2 } });
     const a = await chat(server);

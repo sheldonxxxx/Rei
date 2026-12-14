@@ -98,9 +98,13 @@ const DEFAULT_FLAGS: Flags = {
 
 const whole = (n: number) => n.toLocaleString();
 const rangeMessage = (f: NumberField) =>
-  f.max === undefined
-    ? `“${f.label}” must be a whole number, ${f.min} or more.`
-    : `“${f.label}” must be a whole number from ${f.min} to ${whole(f.max)}.`;
+  f.min < 0
+    ? f.max === undefined
+      ? `“${f.label}” must be -1 for no limit, or a whole number, 1 or more.`
+      : `“${f.label}” must be -1 for no limit, or a whole number from 1 to ${whole(f.max)}.`
+    : f.max === undefined
+      ? `“${f.label}” must be a whole number, ${f.min} or more.`
+      : `“${f.label}” must be a whole number from ${f.min} to ${whole(f.max)}.`;
 
 /** Every section of the page, in order, with the defaults and limits the server reported. */
 function sectionsFor({ context, behavior }: Loaded): Section[] {
@@ -174,23 +178,23 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
     {
       tab: "runs",
       title: "Run limits",
-      blurb: `Safety limits that stop a run that loops. They can't be turned off; the highest allowed is ${ceilings.maxModelCalls} calls and ${ceilings.maxRunMinutes} minutes.`,
+      blurb: `Safety limits that stop a run that loops. Set one to -1 to turn it off; the highest limit allowed is ${ceilings.maxModelCalls} calls and ${ceilings.maxRunMinutes} minutes.`,
       switches: [],
       fields: [
         {
           key: "runLimits.maxModelCalls",
           label: "Model calls per run",
-          help: "A run is stopped before its next call after this many.",
+          help: "A run is stopped before its next call after this many. -1 turns this off.",
           defaultText: bDefault("runLimits", "maxModelCalls"),
-          min: 1,
+          min: -1,
           max: ceilings.maxModelCalls,
         },
         {
           key: "runLimits.maxRunMinutes",
           label: "Longest run (minutes)",
-          help: "A run over this time is stopped before its next model call.",
+          help: "A run over this time is stopped before its next model call. -1 turns this off.",
           defaultText: bDefault("runLimits", "maxRunMinutes"),
-          min: 1,
+          min: -1,
           max: ceilings.maxRunMinutes,
         },
       ],
@@ -431,7 +435,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
           values[f.key] = null;
           continue;
         }
-        const n = /^\d+$/.test(text) ? Number(text) : Number.NaN;
+        const n = /^-?\d+$/.test(text) ? Number(text) : Number.NaN;
         if (!(n >= f.min && (f.max === undefined || n <= f.max))) {
           setTab(section.tab);
           return setError(rangeMessage(f));
@@ -536,7 +540,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
                           <Label htmlFor={`${id}-${f.key}`}>{f.label}</Label>
                           <Input
                             id={`${id}-${f.key}`}
-                            inputMode="numeric"
+                            inputMode={f.min < 0 ? undefined : "numeric"}
                             value={draft[f.key] ?? ""}
                             disabled={busy}
                             aria-describedby={`${id}-${f.key}-help`}
