@@ -77,7 +77,7 @@ Never move or reuse a tag. If a release is bad, fix forward with the next patch 
 | Android | `android` | Runs `apps/android/tools/release-apk.sh` with the signing key from the `release` environment's secrets, then uploads the APK and the update feed. |
 | Release | `release` | Waits for every job above, then creates the GitHub Release with `gh release create --generate-notes --verify-tag`, attaches the APK and `android-update.json`, and lists the image references and digests in the notes. |
 
-The CI workflow skips its own Android and image builds on a tag, because the release builds the real ones.
+The CI workflow skips its own Android and image builds on a tag, because the release builds the real ones. It skips the Mac check too: the Mac app is built from source and not part of a release yet.
 
 ### What a release contains
 

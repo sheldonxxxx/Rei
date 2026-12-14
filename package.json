@@ -29,6 +29,7 @@
     "check:secrets": "secretlint \"**/*\"",
     "check:ui": "node scripts/check-ui.mjs",
     "check:ui:prune": "node scripts/check-ui.mjs --prune",
+    "check:macos": "sh apps/macos/Tests/ci.sh",
     "check:security": "npm audit --audit-level=low",
     "test:coverage": "vitest run --coverage",
     "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets && npm run check:ui",

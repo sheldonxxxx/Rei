@@ -1,0 +1,7 @@
+// Copy to Local.xcconfig and set your team ID (Xcode › Settings › Accounts, or the team list in Signing & Capabilities).
+// A free personal team works.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+// The Keychain access group for the data protection keychain. Needs the team above.
+REI_ENTITLEMENTS = Rei.team.entitlements

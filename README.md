@@ -10,7 +10,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
 ![Status: personal project](https://img.shields.io/badge/status-personal%20project-orange)
 
-[Install](docs/installation.md) · [Android client](apps/android/README.md) · [User guide](docs/user-guide.md) · [Architecture](#architecture) · [All docs](docs/README.md)
+[Install](docs/installation.md) · [Android client](apps/android/README.md) · [Mac client](apps/macos/README.md) · [User guide](docs/user-guide.md) · [Architecture](#architecture) · [All docs](docs/README.md)
 
 </div>
 
@@ -18,7 +18,7 @@ Hosted AI assistants are becoming the most personal software we use — learning
 
 **Rei** is the opposite: a self-hosted assistant running on your own machine with Docker. You bring the models and keep the memory, files, knowledge and rules. Everyday chat stays quiet and fast; one click opens the full trace behind any reply — every prompt, tool call, policy decision and token count. Before anything sensitive runs, Rei stops and asks.
 
-It ships as a web app (PWA), a native [Android client](apps/android/README.md) and the `rei` CLI (`./rei` in a checkout) for setup, upgrades and backups.
+It ships as a web app (PWA), a native [Android client](apps/android/README.md), a native [Mac client](apps/macos/README.md) (built from source for now) and the `rei` CLI (`./rei` in a checkout) for setup, upgrades and backups.
 
 <img src="docs/assets/approval.png" alt="Rei asking for approval before an agent fetches a web page" width="860">
 
@@ -105,6 +105,7 @@ See the [installation guide](docs/installation.md) for configuration, upgrades, 
 - [Backups](docs/backup-user.md): daily local backups and one-command restore.
 - [Architecture](docs/architecture.md) and [decision records](docs/adr/): how the services fit together and why.
 - [Android client](apps/android/README.md): native app for chat, approvals, remote browser, files and notifications.
+- [Mac client](apps/macos/README.md): native SwiftUI app for chat, approvals, the remote browser, Knowledge, Spaces and settings.
 - [All documentation](docs/README.md): complete index of feature guides and internals.
 
 ## Use it as a reference for your own assistant
@@ -129,6 +130,7 @@ apps/
   server/     control plane: API, SQLite, agent runtime, memory, library
   web/        React/Vite frontend (PWA)
   android/    native Android client (Kotlin / Jetpack Compose)
+  macos/      native Mac client (Swift / SwiftUI)
   gateway/    model, embedding, search, MCP and push gateway
   reader/     shared profile-free web reader
   egress/     network proxy for the sandbox and browser

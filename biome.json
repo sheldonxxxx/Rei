@@ -19,6 +19,8 @@
       "!!package-lock.json",
       "!!packages/protocol/generated",
       "!!apps/web/src/styles/vendor",
+      "!!apps/macos/Rei/Operations.json",
+      "!!apps/macos/Rei/Assets.xcassets",
       "!!**/*.md"
     ]
   },

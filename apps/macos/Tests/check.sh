@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/checks"; rmdir "$tmp"' EXIT
+swiftc -swift-version 6 Rei/Chat/Markdown.swift Rei/Surfaces/Bindings.swift Rei/Value.swift Rei/Kit/Catalog.swift Rei/API.swift Rei/Protocol.swift Rei/Workspace.swift Tests/Checks.swift -o "$tmp/checks"
+"$tmp/checks"

@@ -1,0 +1,14 @@
+// Code signing. Ad hoc by default, so anyone can build Rei without an Apple account. An ad hoc app's identity is a
+// hash of its binary, so every rebuild looks like a new app to Keychain and macOS asks again before Rei can read its
+// saved sign-in. To sign with your own team instead, which keeps the identity stable across rebuilds, copy
+// Local.example.xcconfig to Local.xcconfig (ignored by git) and put your team ID in it.
+//
+// A team-signed build also gets a Keychain access group (Rei.team.entitlements), so Rei keeps its sign-in in the
+// data protection keychain, where access comes from the app's signature and macOS never asks. That entitlement needs
+// a provisioning profile, which Xcode makes for a team; an ad hoc build keeps the sign-in in the login keychain.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+REI_ENTITLEMENTS = Rei.entitlements
+
+#include? "Local.xcconfig"
