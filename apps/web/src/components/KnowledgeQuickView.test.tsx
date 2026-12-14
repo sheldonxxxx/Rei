@@ -2,7 +2,10 @@ import type { KnowledgePageDetail } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { type Api, ApiError } from "../api/client.ts";
+import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
 import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
+
+vi.mock("../lib/sectionScroll.ts", () => ({ scrollSectionIntoView: vi.fn() }));
 
 const actor = { kind: "agent" as const, id: "a1", name: "Rei" };
 
@@ -84,14 +87,14 @@ describe("KnowledgeQuickView", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("scrolls to matching section anchors", async () => {
-    const scrollIntoView = vi.fn();
-    const origScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = scrollIntoView;
+  it("scrolls to matching section anchors in the preview only", async () => {
+    const scroll = vi.mocked(scrollSectionIntoView);
+    scroll.mockClear();
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     try {
       const p1 = makeDetail("p1", "Plan", "## Day One\n\nWalk\n\n## Day Two\n\nTrain");
       const getKnowledgePage = vi.fn().mockResolvedValue(p1);
-      const { rerender } = render(
+      const { container, rerender } = render(
         <KnowledgeQuickView
           id="qv-2"
           api={{ getKnowledgePage } as unknown as Api}
@@ -100,8 +103,8 @@ describe("KnowledgeQuickView", () => {
           onClose={() => {}}
         />,
       );
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
-      expect(document.getElementById("section-day-two")).toBeTruthy();
+      const body = container.querySelector(".knowledge-panel-body") as HTMLElement;
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith(body, document.getElementById("section-day-two")));
 
       rerender(
         <KnowledgeQuickView
@@ -112,9 +115,11 @@ describe("KnowledgeQuickView", () => {
           onClose={() => {}}
         />,
       );
-      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(scroll).toHaveBeenLastCalledWith(body, document.getElementById("section-day-one")));
+      // The section's pane scrolls, never an ancestor of it.
+      expect(scrollIntoView).not.toHaveBeenCalled();
     } finally {
-      Element.prototype.scrollIntoView = origScrollIntoView;
+      scrollIntoView.mockRestore();
     }
   });
 

@@ -2,7 +2,10 @@ import type { KnowledgeActor, KnowledgeOverview, KnowledgePageDetail, KnowledgeT
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { createApi } from "../api/client.ts";
+import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
 import { KnowledgePage, meaningText } from "./KnowledgePage.tsx";
+
+vi.mock("../lib/sectionScroll.ts", () => ({ scrollSectionIntoView: vi.fn() }));
 
 const agent = { kind: "agent" as const, id: "a1", name: "Rei" };
 const node = (id: string, title: string, extra: Partial<KnowledgeTreeNode> = {}): KnowledgeTreeNode => ({
@@ -192,38 +195,42 @@ describe("Knowledge UI", () => {
   });
 
   it("gives section headings ids and a copy-link button, and scrolls to a linked section", async () => {
-    const scrolled: string[] = [];
-    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-      scrolled.push(this.id);
-    });
+    const scroll = vi.mocked(scrollSectionIntoView);
+    scroll.mockClear();
+    const scrollIntoView = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     window.history.replaceState(null, "", `/knowledge/p1#${encodeURIComponent("第二週-進度")}`);
     try {
       const { api } = setup({ body: "## Week 1\nx\n\n## 第二週 進度\ny\n\n## Notes\n\n## Notes" });
-      const { unmount } = render(<KnowledgePage api={api} pageId="p1" {...props} />);
+      const { container, unmount } = render(<KnowledgePage api={api} pageId="p1" {...props} />);
       const heading = await screen.findByRole("heading", { name: /第二週 進度/ });
       expect(heading.id).toBe("section-第二週-進度");
       expect(screen.getAllByRole("heading", { name: /Notes/ }).map((h) => h.id)).toEqual([
         "section-notes",
         "section-notes-1",
       ]);
-      await waitFor(() => expect(scrolled).toContain("section-第二週-進度"));
-      expect(new Set(scrolled)).toEqual(new Set(["section-第二週-進度"]));
+      const pane = container.querySelector(".knowledge-scroll");
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith(pane, heading));
+      expect(scroll.mock.calls.every(([scroller]) => scroller === pane)).toBe(true);
       fireEvent.click(within(heading).getByRole("button", { name: "Copy section link" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith("[第二週 進度](page:p1#第二週-進度)"));
       unmount();
       // An unknown slug opens the page at its top (the article, not a heading) and without an error.
       window.history.replaceState(null, "", "/knowledge/p1#nope");
       render(<KnowledgePage api={api} pageId="p1" {...props} />);
-      const before = scrolled.length;
+      const before = scroll.mock.calls.length;
       await screen.findByRole("heading", { name: /Week 1/ });
       await new Promise((resolve) => setTimeout(resolve, 50));
-      await waitFor(() => expect(scrolled.slice(before)).toContain(""));
-      expect(scrolled.slice(before).every((id) => !id.startsWith("section-"))).toBe(true);
+      await waitFor(() => {
+        const targets = scroll.mock.calls.slice(before).map(([, target]) => target?.className ?? "");
+        expect(targets.length).toBeGreaterThan(0);
+        expect(targets.every((className) => className.includes("knowledge-article"))).toBe(true);
+      });
+      expect(scrollIntoView).not.toHaveBeenCalled();
       expect(screen.queryByRole("alert")).toBeNull();
     } finally {
-      scroll.mockRestore();
+      scrollIntoView.mockRestore();
       window.history.replaceState(null, "", "/");
     }
   });
