@@ -571,6 +571,15 @@ private struct KnowledgeOverviewView: View {
     }.frame(maxWidth: .infinity, alignment: .leading).card(padding: 14)
   }
 
+  private func pageLine(_ page: KnowledgeNode, showPath: Bool) -> String {
+    var parts: [String] = []
+    if showPath, let path = page.path, !path.isEmpty { parts.append(path) }
+    parts.append(page.updatedBy.name)
+    parts.append(Format.relative(page.updatedAt))
+    if page.children > 0 { parts.append("\(page.children) subpage\(page.children == 1 ? "" : "s")") }
+    return parts.joined(separator: " · ")
+  }
+
   private func pageList(_ pages: [KnowledgeNode], showPath: Bool) -> some View {
     VStack(alignment: .leading, spacing: 2) {
       ForEach(pages) { page in
@@ -579,11 +588,7 @@ private struct KnowledgeOverviewView: View {
             Image(systemName: page.inbox ? "tray" : "doc.text").foregroundStyle(Ink.support)
             VStack(alignment: .leading, spacing: 1) {
               Text(page.title).font(.body.weight(.medium)).lineLimit(1)
-              Text(
-                (showPath && !(page.path ?? "").isEmpty ? page.path! + " · " : "") + page.updatedBy.name + " · "
-                  + Format.relative(page.updatedAt)
-                  + (page.children > 0 ? " · \(page.children) subpage\(page.children == 1 ? "" : "s")" : "")
-              ).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
+              Text(pageLine(page, showPath: showPath)).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
             }
             Spacer(minLength: 4)
             if page.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(Ink.support) }

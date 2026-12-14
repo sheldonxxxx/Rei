@@ -272,16 +272,21 @@ private struct DecidedApproval: View {
       approval.status == "cancelled" && approval.cancelReason == "script_ended"
       ? "The script that asked for this ended"
       : approval.executionLabel ?? (approval.resumesTool == true && approval.status == "approved" ? "Resuming" : nil)
+    // Built in steps: one long `Text` + `String` chain can exceed the type checker's time limit on slower machines.
+    let outcomeText: String = outcome.map { " · " + $0 } ?? ""
+    let targetText: String = target.map { " · " + $0 } ?? ""
+    let scriptText: String = approval.parentCallId != nil ? " · Asked by a script" : ""
+    let detailText: String = " · " + action + targetText + scriptText
+    let decision: Text = Text(approval.decisionLabel).fontWeight(.semibold)
+    let outcomeLine: Text = Text(outcomeText).foregroundColor(failed || attention ? tone : Ink.support)
+    let heading: Text = decision + outcomeLine + Text(detailText).foregroundColor(Ink.support)
     VStack(alignment: .leading, spacing: 8) {
       Button {
         withAnimation(.snappy(duration: 0.2)) { open.toggle() }
       } label: {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           Image(systemName: symbol).foregroundStyle(tone)
-          (Text(approval.decisionLabel).fontWeight(.semibold)
-            + Text(outcome.map { " · " + $0 } ?? "").foregroundColor(failed || attention ? tone : Ink.support)
-            + Text(" · " + action + (target.map { " · " + $0 } ?? "")
-              + (approval.parentCallId != nil ? " · Asked by a script" : "")).foregroundColor(Ink.support))
+          heading
             .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
           Text(ChatWords.when(approval.decidedAt ?? approval.createdAt ?? 0)).font(.caption)
             .foregroundStyle(Ink.support)

@@ -88,12 +88,7 @@ struct ActivityArea: View {
               ? (job["session_id"].text.isEmpty ? "Source deleted" : job["session_id"].text) : summary["sessionTitle"].text)
         ).font(.caption).foregroundStyle(Ink.support)
         if summary != .null {
-          Text(
-            (summary["agentName"].text.isEmpty ? "Agent removed" : summary["agentName"].text)
-              + (job["kind"] == "memory.review" ? " · \(Int(summary["eligibleTurns"].numeric)) user messages" : "")
-              + (summary["model"].text.isEmpty ? "" : " · " + summary["model"].text)
-              + (summary["durationMs"] == .null ? "" : " · " + Format.duration(ms: summary["durationMs"].numeric))
-          ).font(.caption).foregroundStyle(Ink.support)
+          Text(activitySummaryLine(job: job, summary: summary)).font(.caption).foregroundStyle(Ink.support)
         }
         if !job["diagnostic"].text.isEmpty {
           Text(Self.diagnostic(job["diagnostic"].text)).font(.caption)
@@ -136,6 +131,24 @@ struct ActivityArea: View {
       reload += 1
     } catch { self.error = error.localizedDescription }
   }
+}
+
+// The joined lines are built here, not inline in the views: a long `+` chain of conditionals can exceed the Swift
+// type checker's time limit on slower machines.
+private func activitySummaryLine(job: Value, summary: Value) -> String {
+  var parts: [String] = [summary["agentName"].text.isEmpty ? "Agent removed" : summary["agentName"].text]
+  if job["kind"] == "memory.review" { parts.append("\(Int(summary["eligibleTurns"].numeric)) user messages") }
+  if !summary["model"].text.isEmpty { parts.append(summary["model"].text) }
+  if summary["durationMs"] != .null { parts.append(Format.duration(ms: summary["durationMs"].numeric)) }
+  return parts.joined(separator: " · ")
+}
+
+private func attemptLine(_ attempt: Value) -> String {
+  var model: String = attempt["provider"].text.isEmpty ? "Model pending" : attempt["provider"].text
+  if !attempt["model"].text.isEmpty { model += " / " + attempt["model"].text }
+  if attempt["finished_at"] == .null { return model + " · In progress" }
+  let elapsed: Double = max(0, attempt["finished_at"].numeric - attempt["started_at"].numeric)
+  return model + " · " + Format.duration(ms: elapsed)
 }
 
 private struct ActivityDetail: View {
@@ -210,13 +223,7 @@ private struct ActivityDetail: View {
         ForEach(detail["attempts"].list, key: "attempt") { attempt in
           VStack(alignment: .leading, spacing: 2) {
             Text("Attempt \(Int(attempt["attempt"].numeric)) · " + ActivityArea.label(attempt["outcome"].text.isEmpty ? "running" : attempt["outcome"].text))
-            Text(
-              (attempt["provider"].text.isEmpty ? "Model pending" : attempt["provider"].text)
-                + (attempt["model"].text.isEmpty ? "" : " / " + attempt["model"].text) + " · "
-                + (attempt["finished_at"] == .null
-                  ? "In progress"
-                  : Format.duration(ms: max(0, attempt["finished_at"].numeric - attempt["started_at"].numeric)))
-            ).font(.caption).foregroundStyle(Ink.support)
+            Text(attemptLine(attempt)).font(.caption).foregroundStyle(Ink.support)
             if !attempt["usage"].text.isEmpty {
               Text(attempt["usage"].text).font(.caption.monospaced()).foregroundStyle(Ink.support).lineLimit(2)
             }
