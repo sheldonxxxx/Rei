@@ -157,12 +157,19 @@ struct RuntimeSettings: View {
           values[field.key] = .null
           continue
         }
-        guard let n = Int(text), n >= field.min, field.max.map({ n <= $0 }) ?? true else {
+        // A field that allows -1 means "no limit" by it; 0 is still out of range.
+        guard let n = Int(text), n >= field.min, field.max.map({ n <= $0 }) ?? true, field.min >= 0 || n != 0 else {
           tab = section.tab
-          phase = .failed(
-            field.max == nil
-              ? "“\(field.label)” must be a whole number, \(field.min) or more."
-              : "“\(field.label)” must be a whole number from \(field.min) to \(Format.number(Double(field.max!))).")
+          let message: String
+          if field.min < 0, let max = field.max {
+            message =
+              "“\(field.label)” must be -1 for no limit, or a whole number from 1 to \(Format.number(Double(max)))."
+          } else if let max = field.max {
+            message = "“\(field.label)” must be a whole number from \(field.min) to \(Format.number(Double(max)))."
+          } else {
+            message = "“\(field.label)” must be a whole number, \(field.min) or more."
+          }
+          phase = .failed(message)
           return
         }
         values[field.key] = .number(Double(n))
@@ -340,15 +347,16 @@ private struct RuntimeSection {
       RuntimeSection(
         tab: "runs", title: "Run limits",
         blurb:
-          "Safety limits that stop a run that loops. They can’t be turned off; the highest allowed is \(whole(ceilings["maxModelCalls"])) calls and \(whole(ceilings["maxRunMinutes"])) minutes.",
+          "Safety limits that stop a run that loops. Set one to -1 to turn it off; the highest limit allowed is \(whole(ceilings["maxModelCalls"])) calls and \(whole(ceilings["maxRunMinutes"])) minutes.",
         fields: [
           RuntimeField(
-            key: "runLimits.maxModelCalls", label: "Model calls per run", help: "A run is stopped before its next call after this many.",
-            defaultText: d("runLimits", "maxModelCalls"), min: 1, max: Int(ceilings["maxModelCalls"].numeric)),
+            key: "runLimits.maxModelCalls", label: "Model calls per run",
+            help: "A run is stopped before its next call after this many. -1 turns this off.",
+            defaultText: d("runLimits", "maxModelCalls"), min: -1, max: Int(ceilings["maxModelCalls"].numeric)),
           RuntimeField(
             key: "runLimits.maxRunMinutes", label: "Longest run (minutes)",
-            help: "A run over this time is stopped before its next model call.",
-            defaultText: d("runLimits", "maxRunMinutes"), min: 1, max: Int(ceilings["maxRunMinutes"].numeric)),
+            help: "A run over this time is stopped before its next model call. -1 turns this off.",
+            defaultText: d("runLimits", "maxRunMinutes"), min: -1, max: Int(ceilings["maxRunMinutes"].numeric)),
         ]),
       RuntimeSection(
         tab: "runs", title: "Agent chat timeouts", blurb: "How long Rei waits during a model call in an agent chat.",
