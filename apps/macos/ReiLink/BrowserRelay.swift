@@ -336,8 +336,3 @@ struct FilePairingStore: BrowserPairingStore {
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
   }
 }
-
-extension Data {
-  /// Lowercase hex SHA-256.
-  var sha256: String { SHA256.hash(data: self).map { String(format: "%02x", $0) }.joined() }
-}

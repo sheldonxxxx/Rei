@@ -51,7 +51,8 @@ changes.
 ## Status (2026-12-13)
 
 Every area and Settings section is native; no screen uses the first build's generic tool list except
-Settings › Developer, a Mac-only extra that keeps every API operation and imports reachable.
+Settings › Developer, a Mac-only extra that keeps every API operation and imports reachable. Settings › This Mac
+(Rei Link lending, including its MCP servers tab) is Mac-only as well; web has no equivalent.
 
 | # | State | Notes |
 | --- | --- | --- |

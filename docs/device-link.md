@@ -135,3 +135,28 @@ The **Blocked sites** list on the Browser tab names sites the agent can never op
 ### Stop
 
 **Stop Lending** (or its shortcut, ⌃⌥⌘. by default) closes the link: Chrome closes the windows Rei opened, lets go of the tabs you lent, and the server reports the Mac offline. Turning off **Lend your browser** does the same for the browser alone.
+
+## Your MCP servers (Rei for Mac)
+
+Rei's agents can use MCP servers that run on your Mac: the kind a desktop app starts as a program and talks to over its standard input and output (a "stdio" server). Rei Link starts the program when an agent first uses it and stops it after 10 minutes without use. The program runs with your permissions, outside any sandbox, so add only programs you trust.
+
+### Add a server
+
+1. In Rei, open **Settings → This Mac**, turn on **Lend from this Mac**, then open the **MCP servers** tab.
+2. Choose **Add Server…** and give it a name, the command (a program name such as `npx` or `uvx`, found on your login shell's `PATH`, or a full path), its arguments one per line, and optionally a working folder and environment variables.
+3. Or choose **Import from a JSON File…** and pick a file in the `mcpServers` shape most desktop MCP clients use (`command`, `args`, `env`, `cwd`). Servers in the file that are reached by URL are skipped and named.
+
+Each server you turn on appears in **Settings → Connectors** as "<name> on <this Mac>". Its tools take approvals, profiles and tool classes like any connector, starting at **Always Ask**.
+
+### Secrets
+
+Environment variable values are kept in your Keychain, never in Rei Link's settings file and never sent to the server. A value is passed to the program only when Rei Link starts it. Leave a value empty when editing to keep the saved one.
+
+### What changes ask again
+
+Changing a server's command, arguments, environment variable names or working folder makes it a new definition: Rei asks again before its tools run, in every chat. Renaming it or turning it off and on does not.
+
+### When something goes wrong
+
+The tab shows whether each server is running and the last line it wrote before it stopped. Its full error output is in `~/Library/Logs/Rei/mcp-<key>.log` (kept to three files of 1 MiB). A server that exits is started again by the next call, at most three times a minute. Turning a server off, **Stop Lending**, or quitting Rei Link stops it; while the Mac is offline its connectors show "The device is offline".
+

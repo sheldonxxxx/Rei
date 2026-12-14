@@ -11,7 +11,7 @@ struct LinkCallError: Error {
 /// lends, answers the server's calls through the channel handlers later work registers, and carries byte streams.
 @MainActor
 final class LinkClient {
-  typealias CallHandler = @MainActor (_ method: String, _ params: Value) async throws -> Value
+  typealias CallHandler = @MainActor (_ channel: String, _ method: String, _ params: Value) async throws -> Value
 
   struct Stream {
     let onData: @MainActor (Data) -> Void
@@ -181,7 +181,7 @@ final class LinkClient {
     calls[id] = Task { [weak self] in
       let reply: Value
       do {
-        reply = LinkWire.result(id, try await handler(method, params))
+        reply = LinkWire.result(id, try await handler(channel, method, params))
       } catch let error as LinkCallError {
         reply = LinkWire.error(id, code: error.code, message: error.message)
       } catch is CancellationError {

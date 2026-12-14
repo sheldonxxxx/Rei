@@ -60,6 +60,11 @@ final class LinkHelper {
     status = await send(LinkRequest(op: .unpairBrowser))
   }
 
+  /// Hands a local MCP server's environment values to Rei Link, which keeps them in the Keychain. Rei.app keeps no copy.
+  func setMcpSecrets(_ key: String, _ values: [String: String]) async {
+    status = await send(LinkRequest(op: .setMcpSecrets, mcpSecrets: McpSecretsUpdate(key: key, values: values)))
+  }
+
   func stopLending() async {
     status = await send(LinkRequest(op: .stopLending))
   }

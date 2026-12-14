@@ -11,8 +11,8 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var browser = false
   /// Folders a chat can work in (filled by the folders ticket).
   var folders: [Value] = []
-  /// Local MCP servers (filled by the MCP ticket).
-  var mcpServers: [Value] = []
+  /// Local MCP servers the owner lends; environment values are in the Keychain, not here.
+  var mcpServers: [McpServerConfig] = []
   /// Sites the agent may never open in the owner's browser (origins).
   var blockedOrigins: [String] = []
   var shortcut = LinkShortcut.standard
@@ -25,7 +25,10 @@ struct LinkSettings: Codable, Equatable, Sendable {
     lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? false
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
     folders = try c.decodeIfPresent([Value].self, forKey: .folders) ?? []
-    mcpServers = try c.decodeIfPresent([Value].self, forKey: .mcpServers) ?? []
+    // One unreadable entry does not cost the others.
+    mcpServers = (try c.decodeIfPresent([Value].self, forKey: .mcpServers) ?? []).compactMap { entry in
+      (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(McpServerConfig.self, from: $0) }
+    }
     blockedOrigins = try c.decodeIfPresent([String].self, forKey: .blockedOrigins) ?? []
     shortcut = try c.decodeIfPresent(LinkShortcut.self, forKey: .shortcut) ?? .standard
   }
@@ -86,6 +89,34 @@ struct LinkStatus: Codable, Equatable, Sendable {
   var needsApproval = false
   /// The owner's browser and its extension.
   var browser: BrowserStatus?
+  /// The local MCP servers: running or not, their last error, missing environment values.
+  var mcp: [McpServerStatus] = []
+
+  init(
+    state: State, settings: LinkSettings, deviceLabel: String? = nil, busy: Int = 0, problem: String? = nil,
+    needsApproval: Bool = false, browser: BrowserStatus? = nil, mcp: [McpServerStatus] = []
+  ) {
+    self.state = state
+    self.settings = settings
+    self.deviceLabel = deviceLabel
+    self.busy = busy
+    self.problem = problem
+    self.needsApproval = needsApproval
+    self.browser = browser
+    self.mcp = mcp
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    state = try c.decode(State.self, forKey: .state)
+    settings = try c.decode(LinkSettings.self, forKey: .settings)
+    deviceLabel = try c.decodeIfPresent(String.self, forKey: .deviceLabel)
+    busy = try c.decodeIfPresent(Int.self, forKey: .busy) ?? 0
+    problem = try c.decodeIfPresent(String.self, forKey: .problem)
+    needsApproval = try c.decodeIfPresent(Bool.self, forKey: .needsApproval) ?? false
+    browser = try c.decodeIfPresent(BrowserStatus.self, forKey: .browser)
+    mcp = try c.decodeIfPresent([McpServerStatus].self, forKey: .mcp) ?? []
+  }
 
   static func decode(_ data: Data) -> LinkStatus? { try? JSONDecoder().decode(LinkStatus.self, from: data) }
   var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }

@@ -58,6 +58,7 @@ struct Checks {
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try linkChecks()
     browserPairingChecks()
+    try await mcpServerChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -321,4 +322,123 @@ struct Checks {
     precondition(status.browser == BrowserStatus(paired: true))
     print("PASS browser pairing: origins, codes, secrets and extension frames")
   }
+
+  /// Local MCP servers (ticket 07): the fingerprint, the `mcpServers` import, environment values kept out of
+  /// link.json and offers, and the runner relaying a real program's stdio.
+  @MainActor static func mcpServerChecks() async throws {
+    let server = McpServerConfig(
+      key: "files-0a1b2c", name: "Files", command: "npx",
+      arguments: ["-y", "@modelcontextprotocol/server-filesystem", "~/Scratch"], environment: ["DEBUG", "API_KEY"])
+    // Pinned against Node: sha256(JSON.stringify) of the sorted-key object.
+    precondition(server.fingerprint == "5ff80c3b0c94b05936a622bd2decf6834446ccdfd149dd5c0d2f34501cf5472f", server.fingerprint)
+    var renamed = server
+    renamed.name = "My files"
+    renamed.enabled = false
+    renamed.environment = ["API_KEY", "DEBUG"]
+    precondition(renamed.fingerprint == server.fingerprint)
+    for change in [{ (s: inout McpServerConfig) in s.arguments.append("--x") }, { $0.command = "node" },
+                   { $0.workingDirectory = "/tmp" }, { $0.environment.append("TOKEN") }] {
+      var changed = server
+      change(&changed)
+      precondition(changed.fingerprint != server.fingerprint)
+    }
+    precondition(McpServerConfig.validKey(server.key) && !McpServerConfig.validKey("Files") && !McpServerConfig.validKey(""))
+    let key = McpServerConfig.newKey("GitHub (work) ✓", taken: [])
+    precondition(McpServerConfig.validKey(key) && key.hasPrefix("github-work-"), key)
+
+    let file = Data(#"""
+      {"mcpServers": {
+        "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]},
+        "github": {"command": "docker", "args": ["run", "-i"], "env": {"GITHUB_TOKEN": "ghp_secret_value"}, "cwd": "~/src"},
+        "remote": {"url": "https://mcp.example/sse"}
+      }}
+      """#.utf8)
+    let imported = try McpImport.parse(file)
+    precondition(imported.skipped == ["remote"] && imported.servers.map(\.server.name) == ["files", "github"])
+    let github = imported.servers[1]
+    precondition(github.server.environment == ["GITHUB_TOKEN"] && github.values == ["GITHUB_TOKEN": "ghp_secret_value"])
+    precondition(github.server.workingDirectory == "~/src" && github.server.arguments == ["run", "-i"])
+    precondition(Set(imported.servers.map(\.server.key)).count == 2 && imported.servers.allSatisfy { $0.server.valid })
+    precondition((try? McpImport.parse(Data("[]".utf8))) == nil && (try? McpImport.parse(Data("{}".utf8))) == nil)
+    let bare = try McpImport.parse(Data(#"{"x": {"command": "uvx", "args": ["mcp-server-time"]}}"#.utf8))
+    precondition(bare.servers.first?.server.command == "uvx")
+
+    var settings = LinkSettings()
+    settings.mcpServers = imported.servers.map(\.server)
+    let saved = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+    let offered = LinkWire.text(LinkWire.offers(LinkWire.Offers(mcp: settings.mcpServers.map(\.offer))))
+    for text in [saved, offered] { precondition(!text.contains("ghp_secret_value"), text) }
+    precondition(!offered.contains("docker") && offered.contains(github.server.fingerprint))
+    // An unreadable entry is dropped; the rest stay.
+    let mixed = try JSONDecoder().decode(
+      LinkSettings.self, from: Data(#"{"mcpServers":[{"key":"a","name":"A","command":"x"},{"name":"broken"}]}"#.utf8))
+    precondition(mixed.mcpServers.map(\.key) == ["a"])
+    let older = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
+    precondition(older?.mcp == [] && older?.busy == 0)
+
+    // The runner: a real program, its stdio relayed, stopped as a process group.
+    precondition(McpLaunch.loginPath().contains("/usr/bin"))
+    let cat = McpServerConfig(key: "cat", name: "Cat", command: "cat", environment: ["SECRET", "UNSET"])
+    let launch = try McpLaunch.resolve(cat, path: "/usr/bin:/bin", values: ["SECRET": "s", "OTHER": "o"])
+    precondition(launch.executable == "/bin/cat" && launch.directory == NSHomeDirectory())
+    precondition(launch.environment["SECRET"] == "s" && launch.environment["OTHER"] == nil && launch.environment["UNSET"] == nil)
+    precondition(launch.environment.keys.allSatisfy { !$0.hasPrefix("REI_") })
+    for bad in [McpServerConfig(key: "x", name: "X", command: "no-such-program-rei"),
+                McpServerConfig(key: "x", name: "X", command: "cat", workingDirectory: "/no/such/folder")] {
+      precondition((try? McpLaunch.resolve(bad, path: "/usr/bin:/bin", values: [:])) == nil)
+    }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "rei-mcp-check-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let echoed = Echo()
+    let process = try McpProcess.start(
+      launch, log: McpLog(url: folder.appending(path: "mcp-cat.log")), output: { echoed.add($0) },
+      exited: { code, _ in echoed.exit(code) })
+    process.write(Data("{\"jsonrpc\":\"2.0\"}\n".utf8))
+    try await until("echo") { echoed.text == "{\"jsonrpc\":\"2.0\"}\n" }
+    process.stop()
+    try await until("cat exit") { echoed.code != nil }
+    precondition(kill(process.pid, 0) != 0, "the process group is gone")
+    let failing = try McpLaunch.resolve(
+      McpServerConfig(key: "sh", name: "Sh", command: "sh", arguments: ["-c", "echo starting >&2; echo 'bad config' >&2; exit 3"]),
+      path: "/bin", values: [:])
+    let log = McpLog(url: folder.appending(path: "mcp-sh.log"))
+    let failed = Echo()
+    _ = try McpProcess.start(failing, log: log, output: { failed.add($0) }, exited: { code, line in failed.exit(code, line) })
+    try await until("sh exit") { failed.code != nil }
+    precondition(failed.code == 3 && failed.line == "bad config", "\(String(describing: failed.code)) \(String(describing: failed.line))")
+    try await until("log") { (try? String(contentsOf: folder.appending(path: "mcp-sh.log"), encoding: .utf8))?.contains("bad config") == true }
+    // Rotation keeps the log and two older ones.
+    let rotating = folder.appending(path: "mcp-r.log")
+    for n in 1...4 {
+      try Data(repeating: UInt8(48 + n), count: 10).write(to: rotating)
+      McpLog.rotate(rotating)
+    }
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("mcp-r") }.sorted()
+    precondition(names == ["mcp-r.1.log", "mcp-r.2.log"], "\(names)")
+    let newest = try String(contentsOf: folder.appending(path: "mcp-r.1.log"), encoding: .utf8)
+    precondition(newest == String(repeating: "4", count: 10))
+    print("PASS local MCP servers: fingerprint, import, secrets kept out, stdio relay, process groups and logs")
+  }
+
+  @MainActor static func until(_ what: String = "", _ done: () -> Bool) async throws {
+    for _ in 0..<100 {
+      if done() { return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    throw ClientError.server("Timed out: \(what)")
+  }
+}
+
+/// What a test program sent back, from the runner's queues.
+final class Echo: @unchecked Sendable {
+  private let lock = NSLock()
+  private var data = Data()
+  private var exitCode: Int32?
+  private var lastLine: String?
+
+  func add(_ more: Data) { lock.withLock { data.append(more) } }
+  func exit(_ code: Int32, _ line: String? = nil) { lock.withLock { (exitCode, lastLine) = (code, line) } }
+  var text: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
+  var code: Int32? { lock.withLock { exitCode } }
+  var line: String? { lock.withLock { lastLine } }
 }

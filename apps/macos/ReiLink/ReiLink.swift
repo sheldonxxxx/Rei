@@ -31,6 +31,11 @@ final class LinkController {
     store: DevLink.target == nil
       ? LinkIdentity.team.map { KeychainPairingStore(team: $0) as BrowserPairingStore } ?? FilePairingStore.unavailable
       : FilePairingStore(url: FileManager.default.temporaryDirectory.appending(path: "rei-link-dev-browser.json")))
+  private lazy var mcp = McpServers(
+    client: client,
+    secrets: DevLink.target == nil
+      ? LinkIdentity.team.map { KeychainMcpSecretStore(team: $0) as McpSecretStore } ?? FileMcpSecretStore.unavailable
+      : FileMcpSecretStore(url: FileManager.default.temporaryDirectory.appending(path: "rei-link-dev-mcp.json")))
   private var idleQuit: Task<Void, Never>?
 
   var settings: LinkSettings { store.settings }
@@ -42,7 +47,8 @@ final class LinkController {
       browser: BrowserStatus(
         paired: relay.paired,
         connected: relay.browser.map { "\($0["name"].text) \($0["version"].text)".trimmingCharacters(in: .whitespaces) },
-        code: relay.code?.value, codeExpires: relay.code?.expires))
+        code: relay.code?.value, codeExpires: relay.code?.expires),
+      mcp: mcp.status)
   }
 
   func start() {
@@ -55,7 +61,15 @@ final class LinkController {
       if let file { self?.client.sendEvent("browser", event, file: file) } else { self?.client.sendEvent("browser", event) }
     }
     relay.transferBytes = { [weak self] in self?.client.transferBytes ?? 0 }
-    client.handle("browser") { [weak self] method, params in
+    mcp.onChange = { [weak self] in self?.refresh() }
+    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.mcp.terminateAll() }
+    }
+    client.handle("mcp") { [weak self] channel, method, params in
+      guard let self else { throw CancellationError() }
+      return try await self.mcp.call(channel, method, params)
+    }
+    client.handle("browser") { [weak self] _, method, params in
       guard let self else { throw CancellationError() }
       return try await self.relay.call(method, params)
     }
@@ -103,6 +117,7 @@ final class LinkController {
       case .stopLending: stopLending()
       case .pairBrowser: if settings.lend && settings.browser { _ = relay.beginPairing() }
       case .unpairBrowser: relay.unpair()
+      case .setMcpSecrets: if let update = request.mcpSecrets { mcp.setSecrets(update) }
       }
     }
     return status.data
@@ -141,6 +156,7 @@ final class LinkController {
   private func apply() {
     let settings = store.settings
     relay.set(on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins)
+    mcp.set(settings.mcpServers, lending: settings.lend && settings.server != nil)
     if DevLink.target != nil, settings.browser, !relay.paired, relay.code == nil {
       // No Rei.app to show the code in development: print it.
       NSLog("Rei Link: browser pairing code %@", relay.beginPairing())
@@ -189,15 +205,16 @@ final class LinkController {
     }
   }
 
-  /// What this Mac lends: the browser while its switch is on and the extension is connected. Folders and MCP servers
-  /// fill in the rest as they arrive.
+  /// What this Mac lends: the browser while its switch is on and the extension is connected, and the enabled MCP
+  /// servers. Folders fill in the rest as they arrive.
   private func offers(_ settings: LinkSettings) -> LinkWire.Offers {
     var offers = LinkWire.Offers()
     if settings.browser, let browser = relay.browser { offers.browser = browser }
+    offers.mcp = mcp.offers
     return offers
   }
 
-  private func refresh() { menu.show(status) }
+  private func refresh() { menu.show(status, inUse: mcp.inUse) }
 
   private static func openRei() {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: LinkIdentity.appBundleId) else { return }

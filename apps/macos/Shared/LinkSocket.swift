@@ -111,9 +111,12 @@ struct LinkRequest: Codable, Sendable {
     case pairBrowser
     /// Forget the paired browser extension.
     case unpairBrowser
+    /// Save environment values for a local MCP server in the Keychain (`mcpSecrets`).
+    case setMcpSecrets
   }
 
   var op: Op
   var settings: LinkSettings?
   var server: String?
+  var mcpSecrets: McpSecretsUpdate?
 }

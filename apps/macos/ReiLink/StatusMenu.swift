@@ -8,7 +8,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   private var item: NSStatusItem?
   private var status: LinkStatus?
 
-  func show(_ status: LinkStatus) {
+  /// `inUse`: the local MCP servers running now.
+  func show(_ status: LinkStatus, inUse: [String] = []) {
     self.status = status
     guard status.settings.lend else {
       if let item { NSStatusBar.system.removeStatusItem(item) }
@@ -25,7 +26,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       }
     item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Rei Link")
     item.button?.toolTip = headline(status)
-    item.menu = menu(status)
+    item.menu = menu(status, inUse: inUse)
   }
 
   private func headline(_ status: LinkStatus) -> String {
@@ -37,7 +38,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
   }
 
-  private func menu(_ status: LinkStatus) -> NSMenu {
+  private func menu(_ status: LinkStatus, inUse: [String]) -> NSMenu {
     let menu = NSMenu()
     menu.addItem(withTitle: headline(status), action: nil, keyEquivalent: "").isEnabled = false
     if let problem = status.problem, status.state != .lending {
@@ -46,6 +47,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     menu.addItem(.separator())
     for line in Self.lent(status.settings) {
       menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
+    }
+    if !inUse.isEmpty {
+      menu.addItem(withTitle: "In use: \(inUse.joined(separator: ", "))", action: nil, keyEquivalent: "").isEnabled = false
     }
     if status.busy > 0 {
       menu.addItem(withTitle: status.busy == 1 ? "1 request running" : "\(status.busy) requests running", action: nil, keyEquivalent: "")
@@ -64,9 +68,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var lines: [String] = []
     if settings.browser { lines.append("Browser") }
     if !settings.folders.isEmpty { lines.append(settings.folders.count == 1 ? "1 folder" : "\(settings.folders.count) folders") }
-    if !settings.mcpServers.isEmpty {
-      lines.append(settings.mcpServers.count == 1 ? "1 MCP server" : "\(settings.mcpServers.count) MCP servers")
-    }
+    let servers = settings.mcpServers.filter(\.enabled).count
+    if servers > 0 { lines.append(servers == 1 ? "1 MCP server" : "\(servers) MCP servers") }
     return lines.isEmpty ? ["Nothing lent yet"] : lines
   }
 

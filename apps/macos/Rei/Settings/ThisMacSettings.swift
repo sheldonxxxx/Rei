@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings → This Mac: what this Mac lends to Rei's agents through Rei Link (ADR 0033).
 struct ThisMacSettings: View {
@@ -15,7 +16,7 @@ struct ThisMacSettings: View {
       case .lending: ThisMacLending(model: model)
       case .browser: ThisMacBrowser(model: model)
       case .folders: ThisMacPlaceholder(text: "Folders you add here can be chosen as a chat's workspace.")
-      case .mcp: ThisMacPlaceholder(text: "MCP servers you add here run on this Mac and reach Rei as connectors.")
+      case .mcp: ThisMacMcpServers(model: model)
       }
     }
     .generalOpensItem($tab) { ThisMacTab(rawValue: $0) }
@@ -42,6 +43,18 @@ private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
   var settings = linkSettings()
   edit(&settings)
   Task { await LinkHelper.shared.update(settings, server: model.api.origin.absoluteString) }
+}
+
+/// Saves a settings change, waits for Rei Link to take it, then sends environment values for the servers it names.
+/// Rei Link ignores values for a server it does not have yet, so the update comes first.
+@MainActor
+private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void, secrets: [String: [String: String]]) async {
+  var settings = linkSettings()
+  edit(&settings)
+  await LinkHelper.shared.update(settings, server: model.api.origin.absoluteString)
+  for key in secrets.keys.sorted() {
+    if let values = secrets[key], !values.isEmpty { await LinkHelper.shared.setMcpSecrets(key, values) }
+  }
 }
 
 private struct ThisMacLending: View {
@@ -229,5 +242,288 @@ private struct ThisMacPlaceholder: View {
       Section { Text(text).foregroundStyle(Ink.support) }
     }
     .generalForm()
+  }
+}
+
+/// A server being added (`server` is nil) or edited, for the sheet.
+private struct McpEdit: Identifiable {
+  let id = UUID()
+  var server: McpServerConfig?
+}
+
+private struct ThisMacMcpServers: View {
+  let model: Workspace
+  @State private var editing: McpEdit?
+  @State private var removing: McpServerConfig?
+  @State private var imported: String?
+  @State private var importError: String?
+
+  var body: some View {
+    let settings = linkSettings()
+    let statuses = LinkHelper.shared.status?.mcp ?? []
+    Form {
+      Section {
+        if settings.mcpServers.isEmpty {
+          Text("No MCP servers yet.").foregroundStyle(Ink.support)
+        }
+        ForEach(settings.mcpServers) { server in
+          McpServerRow(
+            server: server, status: statuses.first { $0.key == server.key },
+            enabled: Binding(
+              get: { server.enabled },
+              set: { on in change(model) { s in s.mcpServers.indices.filter { s.mcpServers[$0].key == server.key }.forEach { s.mcpServers[$0].enabled = on } } }),
+            edit: { editing = McpEdit(server: server) }, remove: { removing = server })
+        }
+        HStack {
+          Button("Add Server…", systemImage: "plus") { editing = McpEdit(server: nil) }
+          Button("Import from a JSON File…", systemImage: "square.and.arrow.down") { Task { await importFile() } }
+        }
+        if let imported { Text(imported).foregroundStyle(Ink.support).fixedSize(horizontal: false, vertical: true) }
+        InlineError(message: importError)
+        InlineError(message: LinkHelper.shared.problem)
+        if !settings.lend {
+          Text("Turn on Lend from this Mac first.").foregroundStyle(Ink.support)
+        }
+      } header: {
+        Text("MCP servers")
+      } footer: {
+        Text("These programs run on this Mac with your permissions, outside any sandbox. Rei reaches them as connectors named “<name> on <this Mac>”; each tool still asks for approval as you set it in Settings → Connectors. Logs are in ~/Library/Logs/Rei.")
+          .foregroundStyle(Ink.support)
+      }
+      .disabled(!settings.lend)
+    }
+    .generalForm()
+    .sheet(item: $editing) { edit in
+      McpServerEditor(
+        server: edit.server, missing: statuses.first { $0.key == edit.server?.key }?.missing ?? [],
+        taken: Set(settings.mcpServers.map(\.key))
+      ) { server, values in
+        await change(
+          model,
+          { s in
+            if let index = s.mcpServers.firstIndex(where: { $0.key == server.key }) {
+              s.mcpServers[index] = server
+            } else {
+              s.mcpServers.append(server)
+            }
+          }, secrets: [server.key: values])
+      }
+    }
+    .confirmDestructive(
+      $removing, title: { "Remove \($0.name)?" },
+      message: { _ in "Its saved environment values are deleted too." }, action: "Remove"
+    ) { server in
+      change(model) { $0.mcpServers.removeAll { $0.key == server.key } }
+    }
+  }
+
+  /// Asks for a JSON file in the common `mcpServers` shape and adds the stdio servers in it.
+  private func importFile() async {
+    imported = nil
+    importError = nil
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.json]
+    panel.allowsMultipleSelection = false
+    panel.message = "Choose a JSON file with an “mcpServers” section."
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let data = try? Data(contentsOf: url) else {
+      importError = "That file could not be read."
+      return
+    }
+    let result: McpImport.Result
+    do {
+      result = try McpImport.parse(data, taken: Set(linkSettings().mcpServers.map(\.key)))
+    } catch {
+      importError = error == .notJSON ? "That file is not JSON." : "No MCP servers found in that file."
+      return
+    }
+    var secrets: [String: [String: String]] = [:]
+    for item in result.servers { secrets[item.server.key] = item.values.filter { !$0.value.isEmpty } }
+    await change(model, { $0.mcpServers.append(contentsOf: result.servers.map(\.server)) }, secrets: secrets)
+    var lines: [String] = []
+    if !result.servers.isEmpty { lines.append("Imported \(result.servers.count) server\(result.servers.count == 1 ? "" : "s").") }
+    if !result.skipped.isEmpty { lines.append("Skipped remote servers: \(result.skipped.joined(separator: ", ")).") }
+    imported = lines.joined(separator: " ")
+  }
+}
+
+private struct McpServerRow: View {
+  let server: McpServerConfig
+  let status: McpServerStatus?
+  @Binding var enabled: Bool
+  let edit: () -> Void
+  let remove: () -> Void
+
+  var body: some View {
+    HStack(alignment: .top, spacing: 10) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(server.name).font(.body.weight(.medium)).lineLimit(1)
+        Text(Self.state(server, status)).font(.callout).foregroundStyle(Ink.support)
+        if let missing = status?.missing, !missing.isEmpty {
+          Text("Needs values for: \(missing.joined(separator: ", "))").font(.callout).foregroundStyle(Ink.attention)
+        }
+        if let error = status?.lastError, !error.isEmpty { InlineError(message: error) }
+        Text(([server.command] + server.arguments).joined(separator: " "))
+          .font(.system(.caption, design: .monospaced)).foregroundStyle(Ink.support)
+          .lineLimit(1).truncationMode(.middle).help(([server.command] + server.arguments).joined(separator: " "))
+      }
+      Spacer(minLength: 8)
+      Toggle(server.name, isOn: $enabled).labelsHidden().toggleStyle(.switch)
+      IconButton("Edit \(server.name)", systemImage: "pencil", action: edit)
+      IconButton("Remove \(server.name)", systemImage: "trash", role: .destructive, action: remove)
+    }
+  }
+
+  static func state(_ server: McpServerConfig, _ status: McpServerStatus?) -> String {
+    if !server.enabled { return "Off" }
+    return status?.running == true ? "Running" : "Not running"
+  }
+}
+
+/// One environment variable in the editor: its name and a new value. An empty value keeps the saved one.
+private struct McpEnvRow: Identifiable {
+  let id = UUID()
+  var name = ""
+  var value = ""
+}
+
+private struct McpServerEditor: View {
+  let server: McpServerConfig?
+  let missing: [String]
+  let taken: Set<String>
+  let save: (McpServerConfig, [String: String]) async -> Void
+  @Environment(\.dismiss) private var dismiss
+  @State private var name: String
+  @State private var command: String
+  @State private var arguments: String
+  @State private var folder: String
+  @State private var rows: [McpEnvRow]
+  @State private var busy = false
+
+  init(
+    server: McpServerConfig?, missing: [String], taken: Set<String>,
+    save: @escaping (McpServerConfig, [String: String]) async -> Void
+  ) {
+    self.server = server
+    self.missing = missing
+    self.taken = taken
+    self.save = save
+    _name = State(initialValue: server?.name ?? "")
+    _command = State(initialValue: server?.command ?? "")
+    _arguments = State(initialValue: (server?.arguments ?? []).joined(separator: "\n"))
+    _folder = State(initialValue: server?.workingDirectory ?? "")
+    _rows = State(initialValue: (server?.environment ?? []).map { McpEnvRow(name: $0) })
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Form {
+        Section {
+          TextField("Name", text: $name, prompt: Text("Filesystem"))
+          TextField("Command", text: $command, prompt: Text("npx, or a path to a program"))
+            .font(.system(.body, design: .monospaced))
+        }
+        Section {
+          TextEditor(text: $arguments).font(.system(.body, design: .monospaced))
+            .frame(height: 76).scrollContentBackground(.hidden)
+        } header: {
+          Text("Arguments")
+        } footer: {
+          Text("One per line.").foregroundStyle(Ink.support)
+        }
+        Section {
+          HStack {
+            TextField("Working folder", text: $folder, prompt: Text("Your home folder"))
+            Button("Choose…") { choose() }
+          }
+        } header: {
+          Text("Working folder")
+        }
+        Section {
+          ForEach($rows) { $row in
+            HStack {
+              TextField("Name", text: $row.name, prompt: Text("API_KEY"))
+                .font(.system(.body, design: .monospaced)).frame(maxWidth: 200)
+              SecureField("Value", text: $row.value, prompt: Text(placeholder(row)))
+              IconButton("Remove \(row.name)", systemImage: "minus.circle") { rows.removeAll { $0.id == row.id } }
+            }
+          }
+          Button("Add Variable", systemImage: "plus") { rows.append(McpEnvRow()) }
+        } header: {
+          Text("Environment")
+        } footer: {
+          Text("Values are kept in the Keychain on this Mac. Leave a value empty to keep the one saved.")
+            .foregroundStyle(Ink.support)
+        }
+      }
+      .formStyle(.grouped)
+      Divider()
+      HStack {
+        InlineError(message: problem)
+        Spacer()
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+        Button(busy ? "Saving…" : "Save") { Task { await submit() } }
+          .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave || busy)
+      }.padding(16)
+    }
+    .fittingSheet(width: 560, idealHeight: 680)
+  }
+
+  /// The variables the owner filled in; a row with no name and no value is ignored.
+  private var filled: [McpEnvRow] {
+    rows.filter { !($0.name.trimmingCharacters(in: .whitespaces).isEmpty && $0.value.isEmpty) }
+  }
+
+  private var problem: String? {
+    let names = filled.map { $0.name.trimmingCharacters(in: .whitespaces) }
+    if names.contains(where: { $0.isEmpty }) { return "Give every variable a name." }
+    if names.contains(where: { !Self.validVariable($0) }) {
+      return "Variable names use letters, digits and underscores."
+    }
+    if Set(names).count != names.count { return "Each variable name can appear once." }
+    return nil
+  }
+
+  private var canSave: Bool {
+    !name.trimmingCharacters(in: .whitespaces).isEmpty && !command.trimmingCharacters(in: .whitespaces).isEmpty
+      && problem == nil
+  }
+
+  private func placeholder(_ row: McpEnvRow) -> String {
+    guard let server, server.environment.contains(row.name) else { return "Value" }
+    return missing.contains(row.name) ? "Not set" : "Saved"
+  }
+
+  static func validVariable(_ name: String) -> Bool {
+    !name.isEmpty && name.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "_") }
+  }
+
+  private func choose() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = false
+    panel.prompt = "Choose"
+    if panel.runModal() == .OK, let url = panel.url { folder = url.path }
+  }
+
+  private func submit() async {
+    busy = true
+    let trimmedName = name.trimmingCharacters(in: .whitespaces)
+    let names = filled.map { $0.name.trimmingCharacters(in: .whitespaces) }
+    let cwd = folder.trimmingCharacters(in: .whitespaces)
+    let result = McpServerConfig(
+      key: server?.key ?? McpServerConfig.newKey(trimmedName, taken: taken), name: trimmedName,
+      command: command.trimmingCharacters(in: .whitespaces),
+      arguments: arguments.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty },
+      workingDirectory: cwd.isEmpty ? nil : cwd, environment: names, enabled: server?.enabled ?? true)
+    var values: [String: String] = [:]
+    for row in filled where !row.value.isEmpty { values[row.name.trimmingCharacters(in: .whitespaces)] = row.value }
+    // A removed name drops its saved value.
+    for removed in (server?.environment ?? []) where !names.contains(removed) { values[removed] = "" }
+    await save(result, values)
+    busy = false
+    dismiss()
   }
 }
