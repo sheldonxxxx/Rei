@@ -2,7 +2,7 @@
 
 A signed-in native client can lend tools from its own machine to Rei's agents over one WebSocket it opens: folders a chat can work in, the owner's browser and local MCP servers. The decision and its reasons are in [ADR 0033](adr/0033-devices-lend-tools-over-a-link-they-open.md). This page is for client authors. What the agent can do with each lent tool, and how the owner turns it on, comes with the tools.
 
-So far the server side of the link exists: the endpoint, the registry of linked devices and what they lend, calls, byte streams and file transfers, and the device list's link state. Nothing uses a lent tool yet.
+The owner's browser is the first lent tool in use: Rei for Mac lends it through Rei Link and the Rei extension ([Your browser](#your-browser-rei-for-mac) below). Folders and MCP servers come next.
 
 ## Connecting
 
@@ -51,12 +51,14 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.close { tabId }` | `{}` once it is closed. |
 | `tab.resize { tabId, width, height }` | `{}`: the tab's window gets that size. |
 | `tab.send { tabId, method, params?, sessionId? }` | The DevTools command's result; a failure answers `error` with Chrome's message. `sessionId` names a child session of the tab (a frame in another process, a worker). |
+| `tab.adopt {}` | `{ tabId, url, title }`: the tab the owner lent most recently that Rei has not taken yet, as it is (no new tab, no navigation). An `error` when none is waiting. Closing a lent tab gives it back to the owner instead of closing it. |
 
 | Event | Meaning |
 | --- | --- |
 | `tab.event { tabId, method, params, sessionId? }` | A DevTools event from the tab. |
 | `tab.opened { tabId, url, title, openerTabId }` | A page in one of Rei's tabs opened this tab, which is now attached too. |
-| `tab.closed { tabId, reason }` | The tab is gone (the owner closed it, or the debugger let go). |
+| `tab.lent { tabId, url, title }` | The owner lent this tab; `tab.adopt` takes it. |
+| `tab.closed { tabId, reason }` | The tab is gone (the owner closed it or took it back, or the debugger let go). The agent is told `reason` as it stands, so write it for a reader ("The owner took the tab back."). |
 | `download { tabId, name, size, mediaType, path }` | The browser downloaded a file from the tab and saved it at `path`; the file follows as a transfer when it fits `limits.transferBytes`. |
 
 The browser opens only `http` and `https` pages: an extension's debugger cannot navigate a tab to a `data:` URL.
@@ -93,3 +95,37 @@ Events on a link are delivered in the order they were sent, files included.
 ## In the device list
 
 `GET /api/devices` gives each device a `link`: `null` for a device that cannot link (a browser), `{ online: false }` for a native device that is not linked, and `{ online: true, connectedAt, offers }` while it is.
+
+## Your browser (Rei for Mac)
+
+Rei's agents can use your own Chrome, signed in as you: they open their own tabs in it, and you can lend them a tab you have open. Each chat asks you once before it first uses your browser (see [chat permissions](chat-permissions.md)); a trigger's run never can.
+
+### Install the extension
+
+The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei/browser-extension`). In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `apps/browser-extension/dist`. Pin it so its toolbar button stays in view. It asks for no site access: it reaches only the tabs Rei opens and the ones you lend.
+
+### Pair it
+
+1. In Rei, open **Settings → This Mac**. Turn on **Lend from this Mac**, then on the **Browser** tab turn on **Lend your browser**.
+2. Choose **Pair a Browser**. Rei shows a six-digit code; it works once, for five minutes.
+3. Click the Rei extension in Chrome and enter the code.
+
+The status then reads **Connected: Chrome** with its version. Rei Link keeps the pairing secret in your Keychain and accepts only the extension that paired, and only from this Mac (it listens on `127.0.0.1`, ports 47610–47619). **Unpair** forgets the extension; it must be paired again before Rei can use your browser.
+
+### What you see
+
+- Rei opens its pages in a new window, in a blue tab group named **Rei**. A page in one of them that opens another tab adds that tab to the group.
+- Chrome shows a bar saying that Rei is debugging the browser while Rei holds a tab. **Cancel** on that bar ends Rei's hold on the tabs, and the agent is told.
+- A file the agent downloads is saved where Chrome saves your downloads, and also reaches the chat's Library files when it is no larger than **Settings → Runtime → Device downloads** (100 MiB by default).
+
+### Lend a tab
+
+On a page you want the agent to see, click the Rei extension and choose **Lend this tab to Rei**. The tab joins the **Rei** group and the agent can take it as it is (tell it in the chat). **Take back** in the same menu, or dragging the tab out of the group, gives it back; the tab stays open. When the agent is done, it lets go of a lent tab rather than closing it.
+
+### Keep sites from Rei
+
+The **Blocked sites** list on the Browser tab names sites the agent can never open in your browser, with their subdomains. Rei refuses to open one, closes a tab of its own that reaches one, and you cannot lend one.
+
+### Stop
+
+**Stop Lending** (or its shortcut, ⌃⌥⌘. by default) closes the link: Chrome closes the windows Rei opened, lets go of the tabs you lent, and the server reports the Mac offline. Turning off **Lend your browser** does the same for the browser alone.

@@ -35,7 +35,7 @@ Sandbox commands use the agent's [network setting](sandbox-network.md).
 
 ## Your browser on a linked device
 
-A Mac that lends its browser (Settings → This Mac) lets the agent open pages in that browser, signed in as you, with `browser_open`'s `on`. The first open on a device in a chat asks, naming the device and its browser: **Just this once** or **For this chat**. YOLO does not ask. Strict still asks for the page as it does in Rei's own browser, unless the device card already approved that very call. A trigger's run cannot use a device's browser.
+A Mac that lends its browser (Settings → This Mac) lets the agent open pages in that browser, signed in as you, with `browser_open`'s `on`. The first open on a device in a chat asks, naming the device and its browser: **Just this once** or **For this chat**. YOLO does not ask. Strict still asks for the page as it does in Rei's own browser, unless the device card already approved that very call. A trigger's run cannot use a device's browser. A tab you lend with the Rei extension's **Lend this tab to Rei** is taken with `browser_open`'s `on` and no address, under the same card; it can stay on its own site, as a page the agent opened can ([Your browser](device-link.md#your-browser-rei-for-mac)).
 
 Reading a page there (a snapshot, its text, a screenshot) sets the chat's private-data flag, as reading a Library file does. Typing, uploads and the other browser actions then follow the rows above. A file the browser downloads is saved as a Library file in the chat (up to the limit in **Settings → Runtime**, 100 MiB by default) and stays in your Downloads folder too; a larger one stays on the Mac only.
 

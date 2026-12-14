@@ -77,6 +77,15 @@ final class LinkClient {
 
   func sendEvent(_ channel: String, _ event: Value) { send(LinkWire.event(channel, event)) }
 
+  /// Sends an event with a file: the event announces the transfer, then the bytes follow on a new stream, which an
+  /// empty frame ends.
+  func sendEvent(_ channel: String, _ event: Value, file: Data) {
+    let id = LinkWire.newStreamId()
+    send(LinkWire.event(channel, event, transfer: (id, file.count, file.sha256)))
+    send(stream: id, file)
+    if let end = LinkWire.streamFrame(id, Data()) { socket?.send(.data(end)) { _ in } }
+  }
+
   /// Opens, updates or closes the link. `target` nil closes it; a new server or token reconnects.
   func set(target: (server: String, token: String)?, offers: LinkWire.Offers) {
     let changedTarget = target?.server != self.target?.server || target?.token != self.target?.token

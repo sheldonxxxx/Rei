@@ -57,6 +57,7 @@ struct Checks {
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try linkChecks()
+    browserPairingChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -274,5 +275,50 @@ struct Checks {
     let settings = try JSONDecoder().decode(LinkSettings.self, from: Data(#"{"lend":true,"later":1}"#.utf8))
     precondition(settings.lend && !settings.browser && settings.shortcut.label == "⌃⌥⌘.")
     print("PASS device link frames in \(sent.count + received.count + link["streamFrames"].list.count) protocol fixtures")
+  }
+
+  static func browserPairingChecks() {
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    var pairing = BrowserPairing(paired: nil)
+    let page = "https://evil.example"
+    let ext = "chrome-extension://abcdefghijklmnop"
+    precondition(!pairing.allows(origin: page, now: start) && !pairing.allows(origin: ext, now: start) && !pairing.allows(origin: nil, now: start))
+    precondition(pairing.pair(code: "000000", extensionId: "abc", now: start, secret: { "s" }) != .ready(secret: "s"))
+    let code = pairing.begin(now: start, random: { 42 })
+    precondition(code == "000042" && pairing.allows(origin: ext, now: start) && !pairing.allows(origin: page, now: start))
+    precondition(!pairing.allows(origin: "chrome-extension://ABC", now: start))
+    // Five wrong codes end pairing.
+    for _ in 0..<BrowserPairing.maxWrongCodes {
+      precondition(pairing.pair(code: "111111", extensionId: "abcdefghijklmnop", now: start, secret: { "s" }) == .refused("That code is not the one Rei shows."))
+    }
+    precondition(pairing.shown(now: start) == nil)
+    // A code runs out after five minutes.
+    _ = pairing.begin(now: start, random: { 7 })
+    precondition(pairing.shown(now: start.addingTimeInterval(BrowserPairing.codeLifetime + 1)) == nil)
+    let late = pairing.pair(code: "000007", extensionId: "abcdefghijklmnop", now: start.addingTimeInterval(400), secret: { "s" })
+    precondition(late != .ready(secret: "s"))
+    _ = pairing.begin(now: start, random: { 1_234_567 })
+    precondition(pairing.pair(code: "234567", extensionId: "abcdefghijklmnop", now: start, secret: { "secret" }) == .ready(secret: "secret"))
+    // One use; afterwards only the paired extension's origin, with its secret.
+    precondition(pairing.shown(now: start) == nil && pairing.allows(origin: ext, now: start))
+    precondition(!pairing.allows(origin: "chrome-extension://zzzz", now: start))
+    precondition(pairing.hello(secret: "secret", extensionId: "abcdefghijklmnop") == .ready(secret: nil))
+    precondition(pairing.hello(secret: "secreT", extensionId: "abcdefghijklmnop") != .ready(secret: nil))
+    precondition(pairing.hello(secret: "secret", extensionId: "zzzz") != .ready(secret: nil))
+    pairing.forget()
+    precondition(pairing.hello(secret: "secret", extensionId: "abcdefghijklmnop") != .ready(secret: nil))
+    precondition(BrowserPairing.newSecret().count == 64 && BrowserPairing.equal("ab", "ab") && !BrowserPairing.equal("ab", "abc"))
+    precondition(
+      ExtensionFrame.decode(#"{"type":"pair","code":"123456","id":"abc","browser":{"name":"Chrome","version":"158","extension":"0.2.0","x":1}}"#)
+        == .pair(code: "123456", browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], extensionId: "abc"))
+    precondition(ExtensionFrame.decode(#"{"type":"hello","secret":"s"}"#) == .hello(secret: "s", browser: ["name": "Chrome", "version": "", "extension": ""]))
+    precondition(ExtensionFrame.decode(#"{"type":"result","id":"b1","result":{"tabId":"7"}}"#) == .result(id: "b1", result: ["tabId": "7"]))
+    precondition(ExtensionFrame.decode(#"{"type":"error","id":"b1"}"#) == .error(id: "b1", message: "The browser failed."))
+    precondition(ExtensionFrame.decode(#"{"type":"event","event":{"type":"tab.closed"}}"#) == .event(["type": "tab.closed"]))
+    precondition(ExtensionFrame.decode(#"{"type":"event","event":{}}"#) == nil && ExtensionFrame.decode(#"{"type":"result"}"#) == nil)
+    precondition(ExtensionFrame.decode(#"{"type":"ping"}"#) == .ping && ExtensionFrame.decode("nope") == nil)
+    let status = try! JSONDecoder().decode(LinkStatus.self, from: Data(#"{"state":"lending","settings":{},"busy":0,"needsApproval":false,"browser":{"paired":true}}"#.utf8))
+    precondition(status.browser == BrowserStatus(paired: true))
+    print("PASS browser pairing: origins, codes, secrets and extension frames")
   }
 }

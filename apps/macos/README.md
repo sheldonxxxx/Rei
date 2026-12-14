@@ -48,7 +48,7 @@ Settings → This Mac lends this Mac to Rei's agents ([ADR 0033](../../docs/adr/
 
 Lending needs a **team-signed build**. The socket lives in the app group `<team>.org.rei`, both signature checks require the same team, and Rei Link reads the device credential from Rei's keychain access group. `Local.example.xcconfig` sets Rei Link's team entitlements (`REI_LINK_ENTITLEMENTS`); copy that line into an existing `Local.xcconfig`. An ad hoc build embeds Rei Link but never starts it, and the pane says lending needs a team-signed build.
 
-To work on the link without Rei, the socket, the keychain or a login item, run a Debug build of Rei Link against a disposable loopback server: set `REI_LINK_DEV_SERVER` (for example `http://127.0.0.1:8799`) and `REI_LINK_DEV_TOKEN` (a native device credential from that server) and start `Rei Link.app/Contents/MacOS/Rei Link`. It lends at once and keeps its settings in a temporary file. Release builds ignore both variables.
+To work on the link without Rei, the socket, the keychain or a login item, run a Debug build of Rei Link against a disposable loopback server: set `REI_LINK_DEV_SERVER` (for example `http://127.0.0.1:8799`) and `REI_LINK_DEV_TOKEN` (a native device credential from that server) and start `Rei Link.app/Contents/MacOS/Rei Link`. It lends at once and keeps its settings in a temporary file. Add `REI_LINK_DEV_BROWSER=1` to lend the browser too: Rei Link then logs a pairing code for the Rei extension (`apps/browser-extension`) and keeps the pairing in a temporary file, never in the Keychain. Release builds ignore these variables.
 
 ## Verification
 

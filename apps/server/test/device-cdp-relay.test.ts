@@ -2,7 +2,7 @@ import { chromium } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
-import type { OpenedTab, TabSize, TabSource } from "../src/browser/tab-source.ts";
+import { LENT_URL, type OpenedTab, type TabSize, type TabSource } from "../src/browser/tab-source.ts";
 import { CdpBrowserDriver } from "../src/node/browser-cdp.ts";
 import { DeviceCdpRelay } from "../src/node/device-cdp-relay.ts";
 import { nullLogger } from "../src/util/log.ts";
@@ -290,6 +290,10 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     });
     expect((await c.call("Browser.grantPermissions", { permissions: ["geolocation"] }, primary)).error).toBeDefined();
     expect((await c.call("Target.createTarget", { url: "about:blank" }, primary)).error).toBeDefined();
+    // A source without lent tabs cannot give one.
+    expect((await c.call("Target.createTarget", { url: LENT_URL })).error).toMatchObject({
+      message: "This browser has no lent tabs",
+    });
     expect(lines).toEqual([
       'device.relay_unsupported {"method":"Browser.close"}',
       'device.relay_unsupported {"method":"Storage.setCookies"}',

@@ -84,9 +84,37 @@ struct LinkStatus: Codable, Equatable, Sendable {
   var problem: String?
   /// macOS holds Rei Link's "open at login" until the owner allows it in System Settings → General → Login Items.
   var needsApproval = false
+  /// The owner's browser and its extension.
+  var browser: BrowserStatus?
 
   static func decode(_ data: Data) -> LinkStatus? { try? JSONDecoder().decode(LinkStatus.self, from: data) }
   var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+}
+
+/// The browser relay's state, for This Mac → Browser.
+struct BrowserStatus: Codable, Equatable, Sendable {
+  /// An extension is paired (its secret is in the Keychain).
+  var paired = false
+  /// "Chrome 158", while the paired extension is connected.
+  var connected: String?
+  /// The code to type into the extension, while pairing is open.
+  var code: String?
+  var codeExpires: Date?
+
+  init(paired: Bool = false, connected: String? = nil, code: String? = nil, codeExpires: Date? = nil) {
+    self.paired = paired
+    self.connected = connected
+    self.code = code
+    self.codeExpires = codeExpires
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    paired = try c.decodeIfPresent(Bool.self, forKey: .paired) ?? false
+    connected = try c.decodeIfPresent(String.self, forKey: .connected)
+    code = try c.decodeIfPresent(String.self, forKey: .code)
+    codeExpires = try c.decodeIfPresent(Date.self, forKey: .codeExpires)
+  }
 }
 
 enum LinkIdentity {

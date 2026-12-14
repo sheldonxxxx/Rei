@@ -77,7 +77,7 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
     const devices = deps.deviceBrowsers?.() ?? [];
     if (devices.length > 0)
       parts.push(
-        `Browsers (browser_open's on): your own (the default); ${devices.map((d) => `${d.browser} on ${JSON.stringify(d.label)} (online, the user's own, signed in)`).join("; ")}.`,
+        `Browsers (browser_open's on): your own (the default); ${devices.map((d) => `${d.browser} on ${JSON.stringify(d.label)} (online, the user's own, signed in)`).join("; ")}. With on and no url, browser_open takes the tab the user lent you.`,
       );
     const skills = deps.skills?.list(agentId) ?? [];
     if (skills.length > 0) {

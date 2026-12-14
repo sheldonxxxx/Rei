@@ -2,6 +2,12 @@
 // whose chrome.debugger attaches to single tabs and has no Target.* or Browser.* methods. The device CDP relay
 // (src/node/device-cdp-relay.ts) makes a tab source look like a whole browser to Playwright.
 
+/**
+ * The address a window is opened with to take the tab the owner lent Rei (the Rei extension's "Lend this tab to Rei")
+ * instead of opening a new one. Only a tab source with `adoptLent` understands it.
+ */
+export const LENT_URL = "about:blank#rei-lent";
+
 export interface TabSize {
   width: number;
   height: number;
@@ -16,6 +22,9 @@ export interface OpenedTab {
 export interface TabSource {
   /** Opens a tab (in its own window where the browser allows) and attaches to it. */
   open(url: string, size: TabSize): Promise<OpenedTab>;
+  /** Takes the tab the owner lent most recently and attaches to it; rejects when none is waiting. */
+  adoptLent?(): Promise<OpenedTab>;
+  /** Closes a tab Rei opened; a lent tab is given back to the owner instead. */
   close(tabId: string): Promise<void>;
   resize(tabId: string, size: TabSize): Promise<void>;
   /**

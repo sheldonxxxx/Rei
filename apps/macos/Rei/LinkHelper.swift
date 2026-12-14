@@ -51,6 +51,15 @@ final class LinkHelper {
     status = await send(LinkRequest(op: .update, settings: settings), retries: settings.lend ? 10 : 0)
   }
 
+  /// Opens browser pairing; the status then carries the code.
+  func pairBrowser() async {
+    status = await send(LinkRequest(op: .pairBrowser))
+  }
+
+  func unpairBrowser() async {
+    status = await send(LinkRequest(op: .unpairBrowser))
+  }
+
   func stopLending() async {
     status = await send(LinkRequest(op: .stopLending))
   }

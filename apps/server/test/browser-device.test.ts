@@ -53,6 +53,8 @@ class FakeDevice {
   readonly source: ChromiumTabSource;
   readonly tabs: string[] = [];
   readonly calls: string[] = [];
+  /** Tabs the owner lent (the extension's "Lend this tab to Rei"), oldest first. */
+  readonly lent: { tabId: string; url: string; title: string }[] = [];
   #next = 0;
 
   constructor(ws: WebSocket, source: ChromiumTabSource) {
@@ -89,6 +91,10 @@ class FakeDevice {
       if (method === "tab.open") {
         result = await this.source.open(String(p.url), size);
         this.tabs.push((result as { tabId: string }).tabId);
+      } else if (method === "tab.adopt") {
+        const tab = this.lent.pop();
+        if (!tab) throw new Error("No tab is lent to Rei.");
+        result = tab;
       } else if (method === "tab.close") await this.source.close(String(p.tabId));
       else if (method === "tab.resize") await this.source.resize(String(p.tabId), size);
       else if (method === "tab.send")
@@ -117,6 +123,11 @@ class FakeDevice {
     this.#send({ type: "event", channel: "browser", event, transfer: { stream, size: file.length, sha256 } });
     this.ws.send(encodeStreamFrame(stream, file));
     this.ws.send(encodeStreamFrame(stream, new Uint8Array(0)));
+  }
+
+  /** An event from the device on the browser channel, as the extension would send it. */
+  event(event: Record<string, unknown>): void {
+    this.#send({ type: "event", channel: "browser", event });
   }
 
   #send(frame: unknown): void {
@@ -247,6 +258,52 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     await approve(s, id, { length: "once" });
     const driver = s.host.plane.browser!.service.driver;
     await until(async () => (await driver.pageInfo(id)).title === "report.txt|hello", 10_000, "the uploaded file");
+  });
+
+  it("takes the tab the owner lent, on its page, and says when none is lent", async () => {
+    const { s, device, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    const none = await callTool(s, id, "browser_open", { on: label });
+    expect(none.last!.isError).toBe(true);
+    expect(none.last!.text).toContain("No tab is lent to Rei");
+    const noUrl = await callTool(s, id, "browser_open", {});
+    expect(noUrl.last!.isError).toBe(true);
+    expect(noUrl.last!.text).toContain("Give a url");
+
+    // The owner's own tab, already on a page, then lent.
+    const owner = await device.source.open("http://mail.example/", { width: 1000, height: 700 });
+    await until(
+      async () =>
+        (
+          (await device.source.send(owner.tabId, "Runtime.evaluate", {
+            expression: "document.title",
+            returnByValue: true,
+          })) as {
+            result: { value: string };
+          }
+        ).result.value === "Inbox",
+      5_000,
+      "the owner's page",
+    );
+    device.lent.push({ tabId: owner.tabId, url: "http://mail.example/", title: "Inbox" });
+    const taken = await callTool(s, id, "browser_open", { on: label });
+    expect(taken.last!.isError).toBe(false);
+    expect(taken.last!.text).toContain("Inbox");
+    // No navigation: the page the owner had stays.
+    expect(device.calls).toContain("tab.adopt");
+    expect(device.calls).not.toContain("tab.open");
+    expect(s.host.plane.browser!.service.deviceOf(id)).toBeDefined();
+    // Its site is the window's: a link on it may be followed.
+    const look = await callTool(s, id, "browser_snapshot", { view: "text" });
+    expect(look.last!.text).toContain("mail.example");
+
+    // The owner takes it back: the agent is told why the page is gone, and the tab stays open.
+    device.event({ type: "tab.closed", tabId: owner.tabId, reason: "The owner took the tab back." });
+    await until(() => s.host.plane.browser!.service.deviceOf(id) === undefined, 5_000, "the window to close");
+    const gone = await callTool(s, id, "browser_snapshot", { view: "text" });
+    expect(gone.last!.isError).toBe(true);
+    expect(gone.last!.text).toContain("The owner took the tab back.");
   });
 
   it("never asks in YOLO, refuses a trigger's run, and lists the online devices for an unknown name", async () => {

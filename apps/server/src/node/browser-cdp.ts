@@ -41,6 +41,7 @@ import type {
 import { BrowserActionError, SLOW_TYPE_LIMIT } from "../browser/driver.ts";
 import { InputMapper } from "../browser/input.ts";
 import { ACTIONABLE, nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
+import { LENT_URL } from "../browser/tab-source.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-picker.ts";
 import { BrowserRefs } from "./browser-refs.ts";
@@ -57,6 +58,8 @@ export interface CdpDriverOptions {
    * has only the tabs it opened), and downloads are left to the device, which sends them itself.
    */
   device?: boolean;
+  /** Device mode: why the device closed a target's tab, told to the agent with the closed window. */
+  closedReason?: (targetId: string) => string | undefined;
   log: Logger;
   /** The size every window is given (the container's screen). */
   window?: { width: number; height: number };
@@ -596,14 +599,17 @@ export class CdpBrowserDriver implements BrowserDriver {
       context.on("page", onPage);
       let targetId: string | undefined;
       try {
-        ({ targetId } = (await bcdp.send("Target.createTarget", { url: "about:blank", newWindow: true })) as {
-          targetId: string;
-        });
+        // A device's lent tab is taken as it is: no new tab, no navigation.
+        const lent = this.#opts.device === true && url === LENT_URL;
+        ({ targetId } = (await bcdp.send("Target.createTarget", {
+          url: lent ? LENT_URL : "about:blank",
+          newWindow: true,
+        })) as { targetId: string });
         const found = await this.#pageFor(context, targetId, seen);
         if (!found) throw new Error("the window never appeared");
         const win = await this.#setup(key, found.page, found.cdp, targetId);
         this.#wins.set(key, win);
-        if (url) await this.goto(key, url);
+        if (url && !lent) await this.goto(key, url);
         return { url: win.page.url(), title: await win.page.title().catch(() => "") };
       } catch (error) {
         if (targetId) await bcdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
@@ -665,7 +671,8 @@ export class CdpBrowserDriver implements BrowserDriver {
         if (win.closing || this.#wins.get(key) !== win) return;
         this.#wins.delete(key);
         this.#stopScreencast(win);
-        this.#emit({ type: "closed", key, reason: "closed" });
+        const detail = this.#opts.closedReason?.(targetId);
+        this.#emit({ type: "closed", key, reason: "closed", ...(detail ? { detail } : {}) });
       }, 300);
     });
     page.on("crash", () => {

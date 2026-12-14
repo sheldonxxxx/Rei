@@ -119,16 +119,47 @@ private struct ThisMacBrowser: View {
 
   var body: some View {
     let settings = linkSettings()
+    let browser = LinkHelper.shared.status?.browser ?? BrowserStatus()
     Form {
       Section {
-        Toggle(isOn: .constant(false)) {
-          GeneralLabel("Lend your browser", help: "Needs the Rei extension in Chrome.")
+        Toggle(isOn: Binding(get: { settings.browser }, set: { on in change(model) { $0.browser = on } })) {
+          GeneralLabel(
+            "Lend your browser",
+            help: "The agent can open its own tabs in your signed-in Chrome, and use tabs you lend it. Needs the Rei extension.")
         }
         .toggleStyle(.switch)
-        .disabled(true)
+        .disabled(!settings.lend)
+        if !settings.lend {
+          Text("Turn on Lend from this Mac first.").foregroundStyle(Ink.support)
+        }
       } header: {
         Text("Browser")
       }
+      Section {
+        LabeledContent("Status", value: Self.state(browser, on: settings.browser))
+        if let code = browser.code, let expires = browser.codeExpires {
+          LabeledContent("Pairing code") {
+            Text(code.prefix(3) + " " + code.suffix(3))
+              .font(.system(.title2, design: .monospaced)).textSelection(.enabled)
+          }
+          Text("Click the Rei extension in Chrome's toolbar and enter this code. It works once, until \(expires.formatted(date: .omitted, time: .shortened)).")
+            .foregroundStyle(Ink.support).fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+          Button(browser.paired ? "Pair Another Browser" : "Pair a Browser") {
+            Task { await LinkHelper.shared.pairBrowser() }
+          }
+          if browser.paired {
+            Button("Unpair", role: .destructive) { Task { await LinkHelper.shared.unpairBrowser() } }
+          }
+        }
+      } header: {
+        Text("Extension")
+      } footer: {
+        Text("Install the Rei extension in Chrome first (chrome://extensions → Developer mode → Load unpacked), then pair it here.")
+          .foregroundStyle(Ink.support)
+      }
+      .disabled(!settings.lend || !settings.browser)
       Section {
         ForEach(settings.blockedOrigins, id: \.self) { origin in
           HStack {
@@ -160,6 +191,12 @@ private struct ThisMacBrowser: View {
       .disabled(!settings.lend)
     }
     .generalForm()
+  }
+
+  static func state(_ browser: BrowserStatus, on: Bool) -> String {
+    if !on { return "Not lent" }
+    if let connected = browser.connected { return "Connected: \(connected)" }
+    return browser.paired ? "Paired; waiting for the browser" : "No browser paired"
   }
 
   private func add() {

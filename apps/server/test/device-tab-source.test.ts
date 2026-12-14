@@ -9,11 +9,13 @@ function fakeLinks() {
   const events = new Set<(e: DeviceEvent) => void>();
   const changes = new Set<(id: string) => void>();
   let online = true;
+  let adopt: unknown = { tabId: "lent-1", url: "http://docs.example/", title: "Doc" };
   const links = {
     call: async (_id: string, _channel: string, method: string, params: unknown, opts: { timeoutMs: number }) => {
       calls.push({ method, params, timeoutMs: opts.timeoutMs });
       if (method === "tab.open") return { tabId: `tab-${calls.length}`, url: "http://a.example/", title: "A" };
       if (method === "tab.send") return { ok: true };
+      if (method === "tab.adopt") return adopt;
       return {};
     },
     onEvent: (_id: string, _channel: string, l: (e: DeviceEvent) => void) => {
@@ -37,6 +39,9 @@ function fakeLinks() {
       for (const l of changes) l("dev1");
     },
     listeners: () => events.size + changes.size,
+    setAdopt: (v: unknown) => {
+      adopt = v;
+    },
   };
 }
 
@@ -58,6 +63,21 @@ describe("DeviceTabSource", () => {
     expect(f.calls[1]!.timeoutMs).toBeGreaterThan(f.calls[0]!.timeoutMs);
     source.dispose();
     expect(f.listeners()).toBe(0);
+  });
+
+  it("takes the tab the owner lent, whose events then pass", async () => {
+    const f = fakeLinks();
+    const source = new DeviceTabSource(f.links, "dev1");
+    const seen: string[] = [];
+    source.onEvent((tabId, method) => seen.push(`${tabId} ${method}`));
+    f.push({ type: "tab.event", tabId: "lent-1", method: "Page.loadEventFired" });
+    expect(await source.adoptLent()).toEqual({ tabId: "lent-1", url: "http://docs.example/", title: "Doc" });
+    f.push({ type: "tab.event", tabId: "lent-1", method: "Page.frameNavigated" });
+    expect(seen).toEqual(["lent-1 Page.frameNavigated"]);
+    f.setAdopt({ tabId: "lent-2" });
+    expect(await source.adoptLent()).toEqual({ tabId: "lent-2", url: "", title: "" });
+    f.setAdopt({});
+    await expect(source.adoptLent()).rejects.toThrow("did not give a lent tab");
   });
 
   it("passes on events of its own tabs only, adopts tabs they open, and reports downloads", async () => {

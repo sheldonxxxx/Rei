@@ -19,7 +19,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
-import type { OpenedTab, TabSize, TabSource } from "../browser/tab-source.ts";
+import { LENT_URL, type OpenedTab, type TabSize, type TabSource } from "../browser/tab-source.ts";
 import type { Logger } from "../util/log.ts";
 
 export interface DeviceCdpRelayOptions {
@@ -85,6 +85,7 @@ export class DeviceCdpRelay {
   readonly #browserTargetId = randomUUID();
   readonly #targets = new Map<string, Target>();
   readonly #byTab = new Map<string, Target>();
+  readonly #closedReasons = new Map<string, string>();
   readonly #sessions = new Map<string, Session>();
   readonly #children = new Map<string, Target>();
   readonly #closeListeners = new Set<() => void>();
@@ -180,9 +181,11 @@ export class DeviceCdpRelay {
     this.#unsubscribe.push(
       source.onEvent((tabId, method, params, sessionId) => this.#tabEvent(tabId, method, params, sessionId)),
       source.onOpened((tab, openerTabId) => void this.#adopt(tab, openerTabId)),
-      source.onClosed((tabId) => {
+      source.onClosed((tabId, reason) => {
         const target = this.#byTab.get(tabId);
-        if (target) this.#gone(target);
+        if (!target) return;
+        this.#closedReasons.set(target.targetId, reason);
+        this.#gone(target);
       }),
     );
     this.#server.on("connection", (socket: WebSocket) => {
@@ -374,7 +377,9 @@ export class DeviceCdpRelay {
 
   async #create(url: string): Promise<string> {
     const size = { ...this.#opts.size };
-    const tab = await this.#opts.source.open(url, size);
+    const { source } = this.#opts;
+    if (url === LENT_URL && !source.adoptLent) throw new CdpError("This browser has no lent tabs");
+    const tab = url === LENT_URL && source.adoptLent ? await source.adoptLent() : await source.open(url, size);
     return (await this.#register(tab, size)).targetId;
   }
 
@@ -447,6 +452,13 @@ export class DeviceCdpRelay {
   }
 
   /** The tab is gone: every session of it detaches, as when Chrome closes a target. */
+  /** Why the device closed a target's tab, asked once by the driver when the page closes. */
+  closedReason(targetId: string): string | undefined {
+    const reason = this.#closedReasons.get(targetId);
+    this.#closedReasons.delete(targetId);
+    return reason;
+  }
+
   #gone(target: Target): void {
     if (!this.#targets.delete(target.targetId)) return;
     this.#byTab.delete(target.tabId);

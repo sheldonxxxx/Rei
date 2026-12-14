@@ -120,7 +120,13 @@ export type DriverEvent =
    * The window is gone: the user or the page closed it, it crashed, the whole browser restarted, or (a device's
    * window) the device went offline or stopped lending its browser.
    */
-  | { type: "closed"; key: string; reason: "closed" | "crashed" | "restarted" | "offline" | "withdrawn" }
+  | {
+      type: "closed";
+      key: string;
+      reason: "closed" | "crashed" | "restarted" | "offline" | "withdrawn";
+      /** Why a device closed the tab, in its words ("The owner took the tab back."). */
+      detail?: string;
+    }
   /** A JS dialog. `handled`: the driver already answered it (mode "auto"); else it waits for `handleDialog`. */
   | {
       type: "dialog";

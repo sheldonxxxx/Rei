@@ -13,6 +13,7 @@ export function deviceBrowser(links: DeviceLinks, deviceId: string, log: Logger)
   let relay: DeviceCdpRelay | undefined;
   const driver = new CdpBrowserDriver({
     device: true,
+    closedReason: (targetId) => relay?.closedReason(targetId),
     log,
     // A relay serves one connection: the driver reconnecting (after it let go with no window open) gets a new one.
     endpoint: async () => {

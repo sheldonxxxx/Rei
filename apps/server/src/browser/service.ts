@@ -17,6 +17,7 @@ import {
   type PageInfo,
 } from "./driver.ts";
 import { replacementRef, type SnapshotTarget, type SnapshotView, uniqueSnapshotTarget } from "./snapshot-view.ts";
+import { LENT_URL } from "./tab-source.ts";
 
 export interface BrowserConfig {
   /** Windows open at once in Rei's own browser (default 3). Device windows count apart (`maxDeviceWindows`). */
@@ -99,6 +100,16 @@ const BROWSER_CONNECTOR = "browser";
 const BROWSER_OPEN = "open";
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const bareHost = (host: string): string => host.replace(/^www\./, "");
+
+/** The host of an http(s) page, for the sites a lent tab's window may stay on. */
+const hostsOf = (url: string): string[] => {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? [u.hostname.toLowerCase()] : [];
+  } catch {
+    return [];
+  }
+};
 
 export class BrowserService {
   readonly driver: BrowserDriver;
@@ -198,7 +209,10 @@ export class BrowserService {
           this.#wins.delete(event.key);
           this.#snapshots.delete(event.key);
           this.#baselines.delete(event.key);
-          this.#lost.set(event.key, LOST[event.reason]);
+          this.#lost.set(
+            event.key,
+            event.detail ? `${event.detail} Open a page again with browser_open.` : LOST[event.reason],
+          );
           // "restarted": the driver already let go of the connection. Otherwise this may have been the last window.
           if (event.reason !== "restarted") this.#releaseIfEmpty(win.device);
           if (!this.#takeovers.openFor(event.key)) this.#store.setBrowser(event.key, null);
@@ -489,15 +503,20 @@ export class BrowserService {
    * The session's window, opened when it has none: under the cap, or in place of the least recently used window whose
    * session has no run going and no takeover open. When none can give way the call waits, then fails as busy.
    */
-  async acquire(sessionId: string, signal?: AbortSignal, device?: string): Promise<void> {
+  /**
+   * Makes sure the session has a window, in Rei's browser or on `device`. `lent` takes the tab the owner lent on that
+   * device instead (closing the session's current window), and allows its site.
+   */
+  async acquire(sessionId: string, signal?: AbortSignal, device?: string, lent = false): Promise<void> {
     await this.waitForControl(sessionId, signal);
     const have = this.#wins.get(sessionId);
     this.markActivity(sessionId);
-    if (have && have.device === device) {
+    if (have && have.device === device && !lent) {
       this.#touch(sessionId, have);
       return;
     }
-    // The window is in the other browser: it closes, and the page opens where it was asked for.
+    // The window is in the other browser (or a lent tab replaces it): it closes, and the page opens where it was asked
+    // for.
     if (have) await this.#serial(() => this.#closeWindow(sessionId, "switched"));
     const cap = device === undefined ? this.config.maxWindows : this.config.maxDeviceWindows;
     const deadline = Date.now() + this.config.busyWaitMs;
@@ -511,12 +530,12 @@ export class BrowserService {
           await this.#closeWindow(victim, "evicted");
           this.#log.info("browser.window_evicted", { sessionId: victim, for: sessionId });
         }
-        const page = await this.driver.openWindow(sessionId, undefined, device);
+        const page = await this.driver.openWindow(sessionId, lent ? LENT_URL : undefined, device);
         const win: Win = {
           device,
           url: page.url,
           title: page.title,
-          hosts: new Set(),
+          hosts: new Set(lent ? hostsOf(page.url) : []),
           inflight: 0,
           lastUsed: this.#clock.now(),
           lastEmit: Number.NEGATIVE_INFINITY,

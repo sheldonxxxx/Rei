@@ -1,7 +1,7 @@
 // The owner's browser on a linked device as a TabSource (ADR 0033, spec §4.5): tabs reached through the Rei extension
 // over the device link's `browser` channel. Calls: `tab.open {url, width, height}` → `{tabId, url, title}`,
 // `tab.close {tabId}`, `tab.resize {tabId, width, height}`, `tab.send {tabId, method, params?, sessionId?}` → the CDP
-// result. Events: `tab.event {tabId, method, params, sessionId?}`, `tab.opened {tabId, url, title, openerTabId}`,
+// result; `tab.adopt {}` → the tab the owner lent most recently, `{tabId, url, title}`. Events: `tab.event {tabId, method, params, sessionId?}`, `tab.opened {tabId, url, title, openerTabId}`,
 // `tab.closed {tabId, reason}`, and `download` (handled by whoever subscribes to `onDownload`).
 import type { DeviceEvent, DeviceLinks } from "../devices/links.ts";
 import type { OpenedTab, TabSize, TabSource } from "./tab-source.ts";
@@ -59,6 +59,17 @@ export class DeviceTabSource implements TabSource {
     return {
       tabId: result.tabId,
       url: typeof result.url === "string" ? result.url : url,
+      title: typeof result.title === "string" ? result.title : "",
+    };
+  }
+
+  async adoptLent(): Promise<OpenedTab> {
+    const result = (await this.#call("tab.adopt", {}, CALL_MS)) as { tabId?: unknown; url?: unknown; title?: unknown };
+    if (typeof result?.tabId !== "string") throw new Error("The browser did not give a lent tab.");
+    this.#tabs.add(result.tabId);
+    return {
+      tabId: result.tabId,
+      url: typeof result.url === "string" ? result.url : "",
       title: typeof result.title === "string" ? result.title : "",
     };
   }

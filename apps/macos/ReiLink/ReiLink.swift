@@ -26,6 +26,11 @@ final class LinkController {
   private let menu = StatusMenu()
   private let hotKey = HotKey()
   private var server: LinkSocketServer?
+  // Development keeps the pairing in a temporary file, never in the owner's Keychain.
+  private let relay = BrowserRelay(
+    store: DevLink.target == nil
+      ? LinkIdentity.team.map { KeychainPairingStore(team: $0) as BrowserPairingStore } ?? FilePairingStore.unavailable
+      : FilePairingStore(url: FileManager.default.temporaryDirectory.appending(path: "rei-link-dev-browser.json")))
   private var idleQuit: Task<Void, Never>?
 
   var settings: LinkSettings { store.settings }
@@ -33,15 +38,32 @@ final class LinkController {
   var status: LinkStatus {
     LinkStatus(
       state: client.state, settings: store.settings, deviceLabel: client.deviceLabel, busy: client.busy,
-      problem: client.problem, needsApproval: SMAppService.mainApp.status == .requiresApproval)
+      problem: client.problem, needsApproval: SMAppService.mainApp.status == .requiresApproval,
+      browser: BrowserStatus(
+        paired: relay.paired,
+        connected: relay.browser.map { "\($0["name"].text) \($0["version"].text)".trimmingCharacters(in: .whitespaces) },
+        code: relay.code?.value, codeExpires: relay.code?.expires))
   }
 
   func start() {
     client.onChange = { [weak self] in self?.refresh() }
+    relay.onChange = { [weak self] in
+      self?.link()
+      self?.refresh()
+    }
+    relay.onEvent = { [weak self] event, file in
+      if let file { self?.client.sendEvent("browser", event, file: file) } else { self?.client.sendEvent("browser", event) }
+    }
+    relay.transferBytes = { [weak self] in self?.client.transferBytes ?? 0 }
+    client.handle("browser") { [weak self] method, params in
+      guard let self else { throw CancellationError() }
+      return try await self.relay.call(method, params)
+    }
     if let dev = DevLink.target {
       var settings = store.settings
       settings.server = dev.server
       settings.lend = true
+      settings.browser = settings.browser || DevLink.browser
       store.save(settings)
     }
     menu.onStop = { [weak self] in self?.stopLending() }
@@ -79,6 +101,8 @@ final class LinkController {
       case .signedIn: if let server = request.server { signedIn(server) }
       case .signedOut: signedOut()
       case .stopLending: stopLending()
+      case .pairBrowser: if settings.lend && settings.browser { _ = relay.beginPairing() }
+      case .unpairBrowser: relay.unpair()
       }
     }
     return status.data
@@ -116,6 +140,24 @@ final class LinkController {
   /// Brings the link, the status item and the shortcut in line with the settings.
   private func apply() {
     let settings = store.settings
+    relay.set(on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins)
+    if DevLink.target != nil, settings.browser, !relay.paired, relay.code == nil {
+      // No Rei.app to show the code in development: print it.
+      NSLog("Rei Link: browser pairing code %@", relay.beginPairing())
+    }
+    link()
+    if settings.lend {
+      hotKey.register(settings.shortcut) { [weak self] in self?.stopLending() }
+    } else {
+      hotKey.unregister()
+    }
+    refresh()
+    if DevLink.target == nil { openAtLogin(settings.lend) }
+  }
+
+  /// Opens, updates or closes the device link to match the settings and what is connected.
+  private func link() {
+    let settings = store.settings
     if settings.lend, let server = settings.server {
       if let token = DevLink.target?.token ?? Credential.read(server) {
         client.set(target: (server, token), offers: offers(settings))
@@ -125,13 +167,6 @@ final class LinkController {
     } else {
       client.set(target: nil, offers: LinkWire.Offers())
     }
-    if settings.lend {
-      hotKey.register(settings.shortcut) { [weak self] in self?.stopLending() }
-    } else {
-      hotKey.unregister()
-    }
-    refresh()
-    if DevLink.target == nil { openAtLogin(settings.lend) }
   }
 
   /// Opens at login while lending; otherwise unregisters and quits once Rei.app has had its answer.
@@ -154,8 +189,13 @@ final class LinkController {
     }
   }
 
-  /// What this Mac lends. The browser, folders and MCP servers fill this in as they arrive.
-  private func offers(_ settings: LinkSettings) -> LinkWire.Offers { LinkWire.Offers() }
+  /// What this Mac lends: the browser while its switch is on and the extension is connected. Folders and MCP servers
+  /// fill in the rest as they arrive.
+  private func offers(_ settings: LinkSettings) -> LinkWire.Offers {
+    var offers = LinkWire.Offers()
+    if settings.browser, let browser = relay.browser { offers.browser = browser }
+    return offers
+  }
 
   private func refresh() { menu.show(status) }
 
@@ -248,6 +288,15 @@ enum DevLink {
   }()
 
   static let settingsURL = FileManager.default.temporaryDirectory.appending(path: "rei-link-dev.json")
+
+  /// `REI_LINK_DEV_BROWSER=1` also lends the browser and prints the pairing code.
+  static let browser: Bool = {
+    #if DEBUG
+      return target != nil && ProcessInfo.processInfo.environment["REI_LINK_DEV_BROWSER"] == "1"
+    #else
+      return false
+    #endif
+  }()
 }
 
 /// `~/Library/Application Support/Rei/link.json`, readable by the owner only.

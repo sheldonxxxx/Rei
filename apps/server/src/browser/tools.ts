@@ -373,7 +373,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
   const open = policyTool(
     catalog,
     policy("read_external", "open", {
-      destination: (a: { url: string }) => originOf(String(a.url ?? "").trim()),
+      destination: (a: { url?: string }) => originOf(String(a.url ?? "").trim()),
       browserOpen: true,
       deviceBrowser: (a) => {
         const found = deviceFor(a);
@@ -381,19 +381,24 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       },
       // The URL can carry private data out. Strict still evaluates this as a send after a private read.
       classFor: (_a: unknown, taint: readonly TaintLabel[]) => (taint.includes("private") ? "send" : "read_external"),
-      summary: (a: { url: string; on?: string }) => {
+      summary: (a: { url?: string; on?: string }) => {
         const found = deviceFor(a);
         const where = found && !("error" in found) ? `${found.browser} on ${found.label}` : "the browser";
-        return `Open ${clip(String(a.url ?? ""), 250)} in ${where}`;
+        return a.url ? `Open ${clip(String(a.url), 250)} in ${where}` : `Use the tab lent in ${where}`;
       },
     }),
     {
       name: "browser_open",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Open a web page (http or https) in your browser window and return it as readable text: headings, prose, links as Markdown, and [ref=p3e12] marks on what you can click or fill in. Call browser_snapshot for the full element tree when you need it. Use it for pages that need JavaScript, a sign-in or interaction; web_fetch is cheaper for plain reading.",
+        'Open a web page (http or https) in your browser window and return it as readable text: headings, prose, links as Markdown, and [ref=p3e12] marks on what you can click or fill in. Call browser_snapshot for the full element tree when you need it. Use it for pages that need JavaScript, a sign-in or interaction; web_fetch is cheaper for plain reading. With on and no url, it takes the tab the user lent you in their browser (they chose "Lend this tab to Rei" in the Rei extension).',
       parameters: obj({
-        url: str({ description: "The full address, starting with http:// or https://." }),
+        url: opt(
+          str({
+            description:
+              "The full address, starting with http:// or https://. Leave out only with on, to use the tab the user lent you.",
+          }),
+        ),
         on: opt(
           str({
             description:
@@ -405,9 +410,14 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       execute: async (args, api, abort) => {
         const session = sessionOf(api.conversationId);
         return guarded(session?.id, async (sessionId) => {
-          const url = parseFetchUrl(args.url);
           const device = deviceFor(args);
           if (device && "error" in device) throw new BrowserError(device.error);
+          if (!args.url) {
+            if (!device) throw new BrowserError("Give a url, or on with the device whose tab the user lent you.");
+            await browser.acquire(sessionId, abort.abortSignal, device.deviceId, true);
+            return look(sessionId, 0, abort.abortSignal, undefined, "text");
+          }
+          const url = parseFetchUrl(args.url);
           await browser.acquire(sessionId, abort.abortSignal, device?.deviceId);
           browser.allowHost(sessionId, hostOf(url));
           await browser.run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, url.href));
