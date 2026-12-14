@@ -44,6 +44,22 @@ describe("mermaid fences", () => {
     expect(screen.getByText(/A --> B/)).toBeTruthy();
   });
 
+  it("expands a diagram into a viewer that zooms and fits", async () => {
+    mermaid.render.mockResolvedValue({ svg: '<svg data-testid="diagram"></svg>' });
+    render(<Markdown text={fence("mermaid", "graph TD\n  A --> B")} />);
+    await screen.findByTestId("diagram");
+    await userEvent.click(screen.getByRole("button", { name: "Expand diagram" }));
+    const viewer = await screen.findByRole("dialog");
+    expect(within(viewer).getByText("100%")).toBeTruthy();
+    expect((within(viewer).getByRole("button", { name: "Zoom out" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(within(viewer).getByRole("button", { name: "Zoom in" }));
+    expect(within(viewer).getByText("125%")).toBeTruthy();
+    await userEvent.click(within(viewer).getByRole("button", { name: "Fit to view" }));
+    expect(within(viewer).getByText("100%")).toBeTruthy();
+    await userEvent.click(within(viewer).getByRole("button", { name: "Close diagram" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("does not draw a fence that is still open", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
