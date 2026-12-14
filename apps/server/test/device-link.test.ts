@@ -1,16 +1,20 @@
 import { createHash } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import { compile } from "@earendil-works/pi-schema";
 import { serve } from "@hono/node-server";
 import {
   DEVICE_LINK_PATH,
   type DeviceOffers,
+  DeviceToServerSchema,
   decodeStreamFrame,
   encodeStreamFrame,
   LINK_CLOSE_REPLACED,
   LINK_CLOSE_REVOKED,
   LIVE_CLOSE_DENIED,
   SESSION_COOKIE,
+  ServerToDeviceSchema,
 } from "@rei/protocol";
+import fixtures from "@rei/protocol/fixtures/device-link.json";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { totpCode } from "../src/auth/totp.ts";
@@ -128,6 +132,26 @@ const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 10));
   expect(check()).toBe(true);
 };
+
+describe("device link fixtures", () => {
+  // packages/protocol/fixtures/device-link.json is what native clients check their own encoders against.
+  it("match the schemas and the stream frame layout", () => {
+    const device = compile(DeviceToServerSchema);
+    const server = compile(ServerToDeviceSchema);
+    for (const frame of fixtures.deviceToServer) expect(device.errors(frame)).toEqual([]);
+    for (const frame of fixtures.serverToDevice) expect(server.errors(frame)).toEqual([]);
+    const types = (frames: { type: string }[]) => new Set(frames.map((f) => f.type));
+    expect(types(fixtures.deviceToServer)).toEqual(new Set(["hello", "offers", "result", "error", "event"]));
+    expect(types(fixtures.serverToDevice)).toEqual(new Set(["welcome", "call", "cancel"]));
+    for (const { stream, data, frame } of fixtures.streamFrames) {
+      const bytes = Buffer.from(data, "base64");
+      expect(Buffer.from(encodeStreamFrame(stream, bytes)).toString("base64")).toBe(frame);
+      const decoded = decodeStreamFrame(Buffer.from(frame, "base64"))!;
+      expect(decoded.stream).toBe(stream);
+      expect(Buffer.from(decoded.data).toString("base64")).toBe(data);
+    }
+  });
+});
 
 describe("device link", () => {
   it("accepts only a native device's bearer credential", async () => {

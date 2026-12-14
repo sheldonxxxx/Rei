@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./fixtures/device-link.json": "./fixtures/device-link.json",
     "./fixtures/rendering.json": "./fixtures/rendering.json",
     "./knowledge-source": "./src/knowledge-source.ts",
     "./surface-schemas": "./src/surface-schemas.ts"

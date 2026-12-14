@@ -42,6 +42,14 @@ For provider and connector OAuth, open the sign-in link in the system browser. I
 
 The local build is ad hoc signed unless `Local.xcconfig` names a team (copy `Local.example.xcconfig`; a free personal team works, and the first build needs `-allowProvisioningUpdates` so Xcode can create the certificate). A team-signed build gets a Keychain access group (`Rei.team.entitlements`, with a provisioning profile Xcode makes) and keeps its sign-in in the data protection keychain, so macOS never asks for it; a sign-in an older build left in the login keychain moves over the first time it is read, which may ask once. An ad hoc build keeps the sign-in in the login keychain, which identifies the app by a hash of its binary, so macOS asks again after every rebuild. [Passkey setup](https://developer.apple.com/documentation/authenticationservices/supporting-passkeys) needs a signed app with Associated Domains and a matching server association. The default entitlements are domain-independent. Local alerts are opt-in while the app runs. Remote registration requires push signing entitlements. The inspected Rei server accepts APNs channel registration but lacks an APNs delivery adapter, so closed-app delivery is unavailable with that server.
 
+## Rei Link
+
+Settings → This Mac lends this Mac to Rei's agents ([ADR 0033](../../docs/adr/0033-devices-lend-tools-over-a-link-they-open.md), [Device link](../../docs/device-link.md)). The lending runs in **Rei Link**, a login item embedded at `Rei.app/Contents/Library/LoginItems/Rei Link.app`: it runs outside the App Sandbox, keeps lending after Rei quits, holds the device link to the server, and shows a menu bar item while lending is on. ⌃⌥⌘. (changeable in the pane) or Stop Lending in its menu closes the link and turns every switch off. Rei registers it with `SMAppService` when lending is turned on and unregisters it when lending is turned off or this Mac signs out; its settings are in `~/Library/Application Support/Rei/link.json` (0600), and Rei changes them over XPC.
+
+Lending needs a **team-signed build**. Rei is sandboxed and may reach only Mach services named under one of its app groups, so a team build names Rei Link `<team>.org.rei.link` under the app group `<team>.org.rei`, and Rei Link reads the device credential from Rei's keychain access group. `Local.example.xcconfig` sets both (`REI_LINK_BUNDLE_ID`, `REI_LINK_ENTITLEMENTS`); copy those lines into an existing `Local.xcconfig`. An ad hoc build embeds Rei Link but never starts it, and the pane says lending needs a team-signed build.
+
+To work on the link without Rei, the keychain or a login item, run a Debug build of Rei Link against a disposable loopback server: set `REI_LINK_DEV_SERVER` (for example `http://127.0.0.1:8799`) and `REI_LINK_DEV_TOKEN` (a native device credential from that server) and start `Rei Link.app/Contents/MacOS/Rei Link`. It lends at once and keeps its settings in a temporary file. Release builds ignore both variables.
+
 ## Verification
 
 The offline checks use the protocol fixtures and the published OpenAPI document in `packages/protocol`. From the repository root, `npm run check:macos` runs what CI runs: the catalog check, the offline checks and an ad hoc signed Debug build. Regenerate the bundled catalog with `python3 Tests/catalog.py` when the OpenAPI document changes, in the same pull request. To run the parts on their own, from this directory:
@@ -57,7 +65,7 @@ Run the browser fixture after `npm ci` at the repository root, which provides th
 
 ```sh
 mkdir -p .build
-swiftc -swift-version 6 Rei/API.swift Rei/Protocol.swift Rei/Value.swift Rei/Chat/BrowserView.swift Rei/Engawa.swift Tests/BrowserChecks.swift -o .build/browser-checks
+swiftc -swift-version 6 Rei/API.swift Rei/Protocol.swift Shared/Value.swift Rei/Chat/BrowserView.swift Rei/Engawa.swift Tests/BrowserChecks.swift -o .build/browser-checks
 .build/browser-checks
 ```
 

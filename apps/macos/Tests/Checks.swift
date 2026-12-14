@@ -56,6 +56,7 @@ struct Checks {
       }
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
+    try linkChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -224,5 +225,54 @@ struct Checks {
       try await Task.sleep(for: .milliseconds(100))
     }
     throw ClientError.server("Timeout: \(model.messages.map { $0.status })")
+  }
+
+  /// Rei Link's frames against packages/protocol/fixtures/device-link.json, which the server checks against its schemas.
+  static func linkChecks() throws {
+    let link = try JSONDecoder().decode(
+      Value.self, from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/device-link.json")))
+    let sent = link["deviceToServer"].list
+    func same(_ built: Value, _ fixture: Value, _ name: String) throws {
+      let roundTrip = try JSONDecoder().decode(Value.self, from: Data(LinkWire.text(built).utf8))
+      if roundTrip != fixture { throw ClientError.server("Link frame \(name) differs: \(LinkWire.text(built))") }
+    }
+    let offers = sent[1]["offers"]
+    try same(LinkWire.hello(version: "0.2.0", offers: LinkWire.Offers()), sent[0], "hello")
+    try same(
+      LinkWire.offers(LinkWire.Offers(browser: offers["browser"], workspace: offers["workspace"], mcp: offers["mcp"].list)),
+      sent[1], "offers")
+    try same(LinkWire.result("c1", ["ok": .bool(true)]), sent[2], "result")
+    try same(LinkWire.error("c2", code: "refused", message: "Outside the added folders."), sent[3], "error")
+    try same(LinkWire.event("browser", ["type": "tab.closed", "tab": "t1"]), sent[4], "event")
+    let transfer = sent[5]["transfer"]
+    try same(
+      LinkWire.event(
+        "browser", ["type": "download", "name": "report.pdf"],
+        transfer: (transfer["stream"].text, Int(transfer["size"].numeric), transfer["sha256"].text)),
+      sent[5], "event with a file")
+    let received = link["serverToDevice"].list.compactMap { LinkWire.decode(LinkWire.text($0)) }
+    precondition(
+      received == [
+        .welcome(deviceId: "dev_abc", label: "Rei for Mac", transferBytes: 104_857_600),
+        .call(
+          id: "c1", channel: "env", method: "open", params: ["stream": "00112233445566778899aabbccddeeff"],
+          deadlineMs: 30000),
+        .call(id: "c2", channel: "mcp:files", method: "open", params: [:], deadlineMs: 30000),
+        .cancel(id: "c1"),
+      ], "\(received)")
+    precondition(LinkWire.decode(#"{"type":"call","id":"x"}"#) == nil && LinkWire.decode("not json") == nil)
+    for example in link["streamFrames"].list {
+      let data = Data(base64Encoded: example["data"].text)!
+      let frame = LinkWire.streamFrame(example["stream"].text, data)!
+      precondition(frame.base64EncodedString() == example["frame"].text, example["frame"].text)
+      let decoded = LinkWire.decodeStreamFrame(frame)!
+      precondition(decoded.stream == example["stream"].text && decoded.data == data)
+    }
+    precondition(LinkWire.streamFrame("ABC", Data()) == nil && LinkWire.newStreamId().count == 32)
+    precondition(LinkWire.Closed(code: 0, reason: "revoked") == .revoked && LinkWire.Closed(code: 4401, reason: "") == .denied)
+    precondition(LinkWire.Closed(code: 1006, reason: "").final == false)
+    let settings = try JSONDecoder().decode(LinkSettings.self, from: Data(#"{"lend":true,"later":1}"#.utf8))
+    precondition(settings.lend && !settings.browser && settings.shortcut.label == "⌃⌥⌘.")
+    print("PASS device link frames in \(sent.count + received.count + link["streamFrames"].list.count) protocol fixtures")
   }
 }

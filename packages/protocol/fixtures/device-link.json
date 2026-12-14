@@ -1,0 +1,66 @@
+{
+  "deviceToServer": [
+    {
+      "type": "hello",
+      "protocol": 1,
+      "client": { "kind": "macos", "version": "0.2.0" },
+      "offers": { "browser": null, "workspace": null, "mcp": [] }
+    },
+    {
+      "type": "offers",
+      "offers": {
+        "browser": { "name": "Chrome", "version": "143.0.7499.40", "extension": "0.2.0" },
+        "workspace": {
+          "folders": [{ "key": "site", "name": "site", "path": "/Users/me/site", "readOnly": false }],
+          "os": "macos",
+          "shell": "/bin/zsh",
+          "home": "/Users/me",
+          "sandboxNetwork": false,
+          "envVersion": "1.8.0"
+        },
+        "mcp": [
+          {
+            "key": "files",
+            "name": "Files",
+            "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          }
+        ]
+      }
+    },
+    { "type": "result", "id": "c1", "result": { "ok": true } },
+    { "type": "error", "id": "c2", "code": "refused", "message": "Outside the added folders." },
+    { "type": "event", "channel": "browser", "event": { "type": "tab.closed", "tab": "t1" } },
+    {
+      "type": "event",
+      "channel": "browser",
+      "event": { "type": "download", "name": "report.pdf" },
+      "transfer": {
+        "stream": "00112233445566778899aabbccddeeff",
+        "size": 5,
+        "sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+      }
+    }
+  ],
+  "serverToDevice": [
+    {
+      "type": "welcome",
+      "deviceId": "dev_abc",
+      "label": "Rei for Mac",
+      "limits": { "transferBytes": 104857600 }
+    },
+    {
+      "type": "call",
+      "id": "c1",
+      "channel": "env",
+      "method": "open",
+      "params": { "stream": "00112233445566778899aabbccddeeff" },
+      "deadlineMs": 30000
+    },
+    { "type": "call", "id": "c2", "channel": "mcp:files", "method": "open", "params": {}, "deadlineMs": 30000 },
+    { "type": "cancel", "id": "c1" }
+  ],
+  "streamFrames": [
+    { "stream": "00112233445566778899aabbccddeeff", "data": "aGVsbG8=", "frame": "ABEiM0RVZneImaq7zN3u/2hlbGxv" },
+    { "stream": "00112233445566778899aabbccddeeff", "data": "", "frame": "ABEiM0RVZneImaq7zN3u/w==" }
+  ]
+}

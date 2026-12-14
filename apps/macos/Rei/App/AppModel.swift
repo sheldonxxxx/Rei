@@ -18,8 +18,8 @@ final class AppModel {
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-  case general, notifications, providers, models, runtime, memory, capabilities, agents, triggers, permissions, mcp,
-    backups, usage, developer
+  case general, notifications, thisMac, providers, models, runtime, memory, capabilities, agents, triggers, permissions,
+    mcp, backups, usage, developer
 
   var id: String { rawValue }
 
@@ -27,6 +27,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     switch self {
     case .general: "General"
     case .notifications: "Notifications"
+    case .thisMac: "This Mac"
     case .providers: "Providers"
     case .models: "Models"
     case .runtime: "Runtime"
@@ -46,6 +47,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     switch self {
     case .general: "gearshape"
     case .notifications: "bell"
+    case .thisMac: "laptopcomputer"
     case .providers: "key"
     case .models: "cpu"
     case .runtime: "bolt.horizontal"
@@ -63,7 +65,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
   /// Sidebar groups, in order.
   static let groups: [[SettingsSection]] = [
-    [.general, .notifications],
+    [.general, .notifications, .thisMac],
     [.providers, .models, .runtime],
     [.agents, .memory, .capabilities, .triggers, .permissions],
     [.mcp, .backups, .usage],
