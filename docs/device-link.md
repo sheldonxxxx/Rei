@@ -13,6 +13,7 @@ So far the server side of the link exists: the endpoint, the registry of linked 
 - The server pings every 25 seconds and closes a link that has not answered for 60 seconds.
 - One link per device: a new link closes the older one with `4409` once its `hello` arrives.
 - Revoking the device, or signing it out, closes its link with `4410`. Stop reconnecting after `4401` or `4410` and ask the owner to sign in again.
+- Each of these closes carries a fixed reason word: `denied` (4401), `replaced` (4409), `revoked` (4410). Some WebSocket clients do not report codes they do not know (Apple's `URLSessionWebSocketTask` among them), so read the reason when the code is missing.
 
 Frames are capped at 32 MiB. The schemas are in `packages/protocol/src/contract/device-link.ts`; the server checks every text frame against `DeviceToServerSchema` and closes the link with `1008` on one that does not match.
 
