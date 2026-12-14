@@ -1031,6 +1031,7 @@
     <string name="settings_max_chars">Use at most %1$d characters.</string>
     <string name="settings_range_min">“%1$s” must be a whole number, %2$s or more.</string>
     <string name="settings_range_between">“%1$s” must be a whole number from %2$s to %3$s.</string>
+    <string name="settings_range_unlimited">“%1$s” must be -1 for no limit, or a whole number from 1 to %2$s.</string>
     <string name="settings_limit_source_custom">Set by you</string>
     <string name="settings_limit_source_detected">Reported by the provider</string>
     <string name="settings_limit_source_built_in">Built-in default</string>
@@ -1610,11 +1611,11 @@
     <string name="settings_runtime_f_budget_label">Context budget (tokens)</string>
     <string name="settings_runtime_f_budget_help">Working budget for Home chat. Rei starts summarizing before it reaches this limit.</string>
     <string name="settings_runtime_sec_limits_title">Run limits</string>
-    <string name="settings_runtime_sec_limits_blurb">Safety limits that stop a run that loops. They can\'t be turned off; the highest allowed is %1$d calls and %2$d minutes.</string>
+    <string name="settings_runtime_sec_limits_blurb">Safety limits that stop a run that loops. Set one to -1 to turn it off; the highest limit allowed is %1$d calls and %2$d minutes.</string>
     <string name="settings_runtime_f_calls_label">Model calls per run</string>
-    <string name="settings_runtime_f_calls_help">A run is stopped before its next call after this many.</string>
+    <string name="settings_runtime_f_calls_help">A run is stopped before its next call after this many. -1 turns this off.</string>
     <string name="settings_runtime_f_minutes_label">Longest run (minutes)</string>
-    <string name="settings_runtime_f_minutes_help">A run over this time is stopped before its next model call.</string>
+    <string name="settings_runtime_f_minutes_help">A run over this time is stopped before its next model call. -1 turns this off.</string>
     <string name="settings_runtime_sec_timeouts_title">Agent chat timeouts</string>
     <string name="settings_runtime_sec_timeouts_blurb">Set how long Rei waits during a model call in an agent chat.</string>
     <string name="settings_runtime_sec_retries_title">Retries</string>

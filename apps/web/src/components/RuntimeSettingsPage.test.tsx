@@ -125,6 +125,20 @@ describe("RuntimeSettingsPage", () => {
     expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
   });
 
+  it("saves -1 to turn a run limit off", async () => {
+    const api = setup();
+    await roomForAnswer();
+    openTab("Runs");
+    fireEvent.change(screen.getByLabelText("Model calls per run"), { target: { value: "-1" } });
+    fireEvent.change(screen.getByLabelText("Longest run (minutes)"), { target: { value: "-1" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
+    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({
+      runLimits: { maxModelCalls: -1, maxRunMinutes: -1 },
+    });
+    expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
+  });
+
   it("saves an empty output cap as null and the web search switch", async () => {
     const api = setup();
     await roomForAnswer();
