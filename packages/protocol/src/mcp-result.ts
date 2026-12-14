@@ -1,5 +1,6 @@
-// MCP tool results and tool lists as the gateway returns them.
-import type { McpCallResult, McpResultMedia, McpToolInfo } from "@rei/protocol";
+// MCP tool results and tool lists as Rei passes them on: the gateway for remote connectors, the app server for
+// connectors a device lends.
+import type { McpCallResult, McpResultMedia, McpToolInfo } from "./gateway.ts";
 
 export const RESULT_MAX_BYTES = 100 * 1024;
 const enc = new TextEncoder();

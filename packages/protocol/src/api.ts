@@ -643,6 +643,13 @@ export interface Connector {
   providerIdentity?: string;
   /** The plugin that owns it; null when it is standalone. Set by GET /api/connectors. */
   plugin?: ComponentOwner | null;
+  /**
+   * Where it runs: the gateway (a remote server Rei signs in to), or a linked device that lends a local MCP server
+   * (ADR 0033). A device connector's definition is changed on its device only. Absent means the gateway.
+   */
+  source?: "gateway" | "device";
+  /** For a device connector: the device that lends it. */
+  device?: { id: string; label: string };
 }
 /** GET /api/connectors. */
 export interface ConnectorsResponse {

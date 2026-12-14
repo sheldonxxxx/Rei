@@ -1,5 +1,5 @@
+import { flattenResult } from "@rei/protocol";
 import { describe, expect, it } from "vitest";
-import { flattenResult } from "../src/core/mcp/flatten.ts";
 
 describe("typed MCP media", () => {
   it("retains embedded bytes and text, keeps resource links as references, and never fetches", () => {

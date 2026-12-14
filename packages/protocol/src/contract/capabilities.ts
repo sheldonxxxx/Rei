@@ -197,6 +197,8 @@ export const ConnectorSchema = named(
     mcpProfileRevision: opt(str()),
     providerIdentity: opt(str()),
     plugin: opt(nullable(ComponentOwnerSchema)),
+    source: opt(oneOf(["gateway", "device"])),
+    device: opt(obj({ id: str(), label: str() })),
   }),
 );
 true satisfies Same<Static<typeof ConnectorSchema>, Connector>;

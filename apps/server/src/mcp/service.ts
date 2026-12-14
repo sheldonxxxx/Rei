@@ -1,16 +1,21 @@
-// MCP connectors in the app server: the gateway holds every connector, token and sign-in; this side keeps the
-// policy (does the connector hold the user's data, which class a tool gets) and gives the agent and the Settings screen
-// one view of both. The agent's tools and the App API both go through here.
-import type {
-  Connector,
-  ConnectorTool,
-  ConnectorToolClass,
-  ConnectorToolsResponse,
-  GatewayConnector,
-  McpConnectorCallResult,
-  McpProfile,
-  McpToolInfo,
+// MCP connectors in the app server: the gateway holds every remote connector, token and sign-in; linked devices lend
+// local MCP servers, which this side reaches itself over the device link (ADR 0033). This side keeps the policy (does
+// the connector hold the user's data, which class a tool gets) and gives the agent and the Settings screen one view of
+// all of them. The agent's tools and the App API both go through here.
+import { Client, ProtocolError } from "@modelcontextprotocol/client";
+import {
+  type Connector,
+  type ConnectorTool,
+  type ConnectorToolClass,
+  type ConnectorToolsResponse,
+  flattenResult,
+  type GatewayConnector,
+  type McpConnectorCallResult,
+  type McpProfile,
+  type McpToolInfo,
+  toToolInfo,
 } from "@rei/protocol";
+import type { DeviceLinks } from "../devices/links.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore } from "../store/store.ts";
@@ -18,6 +23,7 @@ import type { Clock } from "../util/clock.ts";
 import { sha256Hex } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { classifyError, type Logger } from "../util/log.ts";
+import { LinkTransport } from "./link-transport.ts";
 
 /** What a grant of an MCP call is made of: connector "mcp", operation "call", destination `<connector id>.<tool>`. */
 export const MCP_GRANT_CONNECTOR = "mcp";
@@ -51,7 +57,30 @@ export interface McpDeps {
   gatewayUrl: string | undefined;
   token: () => Promise<string | undefined>;
   fetchImpl?: typeof fetch | undefined;
+  /** Linked devices, whose offers name the local MCP servers they lend. */
+  devices?: DeviceLinks | undefined;
 }
+
+/** A local MCP server a device lends, as its offer names it. */
+interface DeviceSource {
+  deviceId: string;
+  label: string;
+  key: string;
+  name: string;
+  /** SHA-256 of the server's command, arguments, environment names and folder: a changed definition is a new one. */
+  fingerprint: string;
+  online: boolean;
+}
+
+/** A device connector's record, shaped like the gateway's. */
+type SourceConnector = GatewayConnector & { source?: "device"; device?: { id: string; label: string } };
+
+const DEVICE_PREFIX = "dev_";
+export const deviceConnectorId = (deviceId: string, key: string): string => `${DEVICE_PREFIX}${deviceId}_${key}`;
+export const DEVICE_OFFLINE = "The device is offline";
+const isDeviceId = (id: string): boolean => id.startsWith(DEVICE_PREFIX);
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : "No answer.");
+const deviceOnly = () => new HttpError(409, "device_connector", "Change this connector on its device.");
 
 /** Why a tool call could not be made, as a sentence for the model. */
 export class McpCallError extends Error {}
@@ -59,9 +88,24 @@ export class McpCallError extends Error {}
 const readTrustPrefix = (id: string): string => `mcp:read-trust:${encodeURIComponent(id)}:`;
 const readTrustKey = (id: string, tool: string): string => `${readTrustPrefix(id)}${encodeURIComponent(tool)}`;
 const profileKey = (id: string): string => `mcp:profile:${encodeURIComponent(id)}`;
-const providerIdentity = (c: GatewayConnector): Promise<string> =>
-  sha256Hex(canonicalJson({ id: c.id, url: c.url, auth: c.auth, tokenHeader: c.tokenHeader, createdAt: c.createdAt }));
-const definitionFingerprint = (connector: GatewayConnector, tool: McpToolInfo): Promise<string> =>
+/** A device connector's offer fingerprint joins its identity; a gateway connector's identity is as it always was. */
+const withFingerprint = (fingerprint: string | undefined) => (fingerprint ? { fingerprint } : {});
+const providerIdentityOf = (c: GatewayConnector, fingerprint: string | undefined): Promise<string> =>
+  sha256Hex(
+    canonicalJson({
+      id: c.id,
+      url: c.url,
+      auth: c.auth,
+      tokenHeader: c.tokenHeader,
+      createdAt: c.createdAt,
+      ...withFingerprint(fingerprint),
+    }),
+  );
+const definitionFingerprintOf = (
+  connector: GatewayConnector,
+  tool: McpToolInfo,
+  fingerprint: string | undefined,
+): Promise<string> =>
   sha256Hex(
     canonicalJson({
       connector: {
@@ -71,6 +115,7 @@ const definitionFingerprint = (connector: GatewayConnector, tool: McpToolInfo): 
         auth: connector.auth,
         tokenHeader: connector.tokenHeader,
         createdAt: connector.createdAt,
+        ...withFingerprint(fingerprint),
       },
       tool,
     }),
@@ -82,9 +127,138 @@ export class McpService {
   readonly #listeners = new Set<(connectorId: string | undefined) => void>();
   /** What the last connector list said (ids, names, addresses and states), to notice changes made elsewhere. */
   #listed: string | undefined;
+  /** The MCP servers devices lend, by connector id; kept while a device is offline, so its connectors show as such. */
+  readonly #sources = new Map<string, DeviceSource>();
+  /** One MCP client per device connector while its device is online and its definition unchanged. */
+  readonly #clients = new Map<string, { fingerprint: string; ready: Promise<Client> }>();
 
   constructor(deps: McpDeps) {
     this.#d = deps;
+    deps.devices?.onChange((deviceId) => this.#deviceChanged(deviceId));
+  }
+
+  // ---- devices -----------------------------------------------------------------------------------------------------
+
+  /** A device linked, changed what it lends, or went offline: its connectors follow, and stale clients are dropped. */
+  #deviceChanged(deviceId: string): void {
+    const links = this.#d.devices;
+    if (!links) return;
+    const linked = links.list().find((l) => l.deviceId === deviceId);
+    let changed = false;
+    const offered = new Set<string>();
+    for (const server of linked?.offers.mcp ?? []) {
+      const id = deviceConnectorId(deviceId, server.key);
+      offered.add(id);
+      const next: DeviceSource = {
+        deviceId,
+        label: linked!.label,
+        key: server.key,
+        name: server.name,
+        fingerprint: server.fingerprint,
+        online: true,
+      };
+      const prior = this.#sources.get(id);
+      if (canonicalJson(prior ?? null) === canonicalJson(next)) continue;
+      changed = true;
+      this.#sources.set(id, next);
+      if (prior?.fingerprint !== next.fingerprint) {
+        this.#dropClient(id);
+        this.#cache.delete(id);
+      }
+    }
+    for (const [id, source] of this.#sources) {
+      if (source.deviceId !== deviceId || offered.has(id)) continue;
+      changed = true;
+      this.#dropClient(id);
+      // Offline: kept, and shown as unavailable. Linked without it: the owner removed it on the device.
+      if (linked) {
+        this.#sources.delete(id);
+        this.#cache.delete(id);
+      } else this.#sources.set(id, { ...source, online: false });
+    }
+    if (changed) this.#changed();
+  }
+
+  #deviceConnector(id: string, s: DeviceSource): SourceConnector {
+    return {
+      id,
+      name: `${s.name} on ${s.label}`,
+      url: `rei-device://${s.deviceId}/${s.key}`,
+      auth: "none",
+      status: s.online ? "connected" : "error",
+      error: s.online ? null : DEVICE_OFFLINE,
+      toolCount: this.#cache.get(id)?.tools.length ?? null,
+      // Stable across links: the offer's fingerprint, not a time, tells definitions apart.
+      createdAt: 0,
+      source: "device",
+      device: { id: s.deviceId, label: s.label },
+    };
+  }
+
+  #deviceList(): SourceConnector[] {
+    return [...this.#sources].map(([id, s]) => this.#deviceConnector(id, s));
+  }
+
+  #fingerprint(connectorId: string): string | undefined {
+    return this.#sources.get(connectorId)?.fingerprint;
+  }
+
+  #providerIdentity(c: GatewayConnector): Promise<string> {
+    return providerIdentityOf(c, this.#fingerprint(c.id));
+  }
+
+  #definitionFingerprint(c: GatewayConnector, tool: McpToolInfo): Promise<string> {
+    return definitionFingerprintOf(c, tool, this.#fingerprint(c.id));
+  }
+
+  /** The MCP client of a device connector, connected over the link (started on the device on first use). */
+  async #client(id: string): Promise<Client> {
+    const links = this.#d.devices;
+    const source = this.#sources.get(id);
+    if (!links || !source?.online || !links.online(source.deviceId))
+      throw new HttpError(503, "device_offline", DEVICE_OFFLINE);
+    const have = this.#clients.get(id);
+    if (have && have.fingerprint === source.fingerprint) return have.ready;
+    if (have) this.#dropClient(id);
+    const client = new Client({ name: "rei", version: "1" }, { capabilities: {} });
+    const entry = {
+      fingerprint: source.fingerprint,
+      ready: client.connect(new LinkTransport(links, source.deviceId, source.key)).then(() => client),
+    };
+    this.#clients.set(id, entry);
+    const forget = () => {
+      if (this.#clients.get(id) === entry) this.#clients.delete(id);
+    };
+    client.onclose = forget;
+    try {
+      return await entry.ready;
+    } catch (error) {
+      forget();
+      void client.close().catch(() => undefined);
+      throw new HttpError(
+        502,
+        "connector_unreachable",
+        `The MCP server on ${source.label} did not start (${error instanceof Error ? error.message : "no answer"}).`,
+      );
+    }
+  }
+
+  #dropClient(id: string): void {
+    const have = this.#clients.get(id);
+    if (!have) return;
+    this.#clients.delete(id);
+    void have.ready.then((client) => client.close()).catch(() => undefined);
+  }
+
+  async #deviceTools(id: string): Promise<McpToolInfo[]> {
+    const client = await this.#client(id);
+    try {
+      const result = await client.listTools(undefined, { timeout: GATEWAY_TIMEOUT_MS });
+      return result.tools.map(toToolInfo);
+    } catch (error) {
+      this.#dropClient(id);
+      throw new HttpError(502, "connector_unreachable", error instanceof Error ? error.message : "No answer.");
+    }
   }
 
   get #db() {
@@ -168,7 +342,8 @@ export class McpService {
     if (
       override === "read_external" &&
       (!connector ||
-        this.#d.store.metaGet(readTrustKey(connectorId, tool.name)) !== (await definitionFingerprint(connector, tool)))
+        this.#d.store.metaGet(readTrustKey(connectorId, tool.name)) !==
+          (await this.#definitionFingerprint(connector, tool)))
     )
       return "write_external";
     return override ?? defaultClass(tool.annotations);
@@ -181,7 +356,7 @@ export class McpService {
       if (actionClass !== "read_external") continue;
       const pin = this.#d.store.metaGet(readTrustKey(connector.id, name));
       const matches = tools.filter((t) => t.name === name);
-      if (matches.length === 1 && pin === (await definitionFingerprint(connector, matches[0]!))) continue;
+      if (matches.length === 1 && pin === (await this.#definitionFingerprint(connector, matches[0]!))) continue;
       invalid.push({ name, pin });
     }
     this.#d.store.tx(() => {
@@ -218,7 +393,7 @@ export class McpService {
   }
 
   async #profile(c: GatewayConnector): Promise<{ profile: McpProfile; revision: string }> {
-    const identity = await providerIdentity(c);
+    const identity = await this.#providerIdentity(c);
     const stored = this.#d.store.metaGet(profileKey(c.id));
     if (stored) {
       try {
@@ -253,7 +428,7 @@ export class McpService {
     if (!isMcpProfile(profile)) throw badRequest("bad_request", "Unknown MCP permission profile.");
     const c = await this.#find(id);
     if (!c) throw notFound("That connector does not exist.");
-    const identity = await providerIdentity(c);
+    const identity = await this.#providerIdentity(c);
     const current = await this.#profile(c);
     let liveRevision: unknown;
     try {
@@ -287,7 +462,7 @@ export class McpService {
       holdsPrivate: this.holdsPrivate(c.id),
       mcpProfile: profile.profile,
       mcpProfileRevision: profile.revision,
-      providerIdentity: await providerIdentity(c),
+      providerIdentity: await this.#providerIdentity(c),
     };
   }
 
@@ -309,9 +484,15 @@ export class McpService {
     }
   }
 
+  /** Every connector: the gateway's (when there is a gateway; its failure throws), then the devices'. */
   async list(): Promise<Connector[]> {
-    const body = await this.#gateway("GET", "/mcp/connectors");
-    const connectors = body.connectors as GatewayConnector[];
+    const gateway = this.#d.gatewayUrl
+      ? ((await this.#gateway("GET", "/mcp/connectors")).connectors as GatewayConnector[])
+      : [];
+    return this.#mergeListed([...gateway, ...this.#deviceList()]);
+  }
+
+  async #mergeListed(connectors: GatewayConnector[]): Promise<Connector[]> {
     const listed = canonicalJson(connectors.map((c) => [c.id, c.name, c.url, c.status, c.createdAt, c.tokenHeader]));
     const changed = this.#listed !== undefined && this.#listed !== listed;
     this.#listed = listed;
@@ -350,6 +531,7 @@ export class McpService {
   ): Promise<Connector> {
     let connector: GatewayConnector | undefined;
     const authenticationChanged = input.token !== undefined || input.tokenHeader !== undefined;
+    if (isDeviceId(id) && (input.name !== undefined || authenticationChanged)) throw deviceOnly();
     if (input.name !== undefined || authenticationChanged) {
       const body = await this.#gateway("PATCH", `/mcp/connectors/${encodeURIComponent(id)}`, {
         ...(input.name !== undefined ? { name: input.name } : {}),
@@ -362,7 +544,7 @@ export class McpService {
         this.#d.store.metaSet(
           profileKey(id),
           JSON.stringify({
-            identity: await providerIdentity(connector),
+            identity: await this.#providerIdentity(connector),
             profile: "always_ask",
             revision: crypto.randomUUID(),
           }),
@@ -386,6 +568,7 @@ export class McpService {
   }
 
   async remove(id: string): Promise<void> {
+    if (isDeviceId(id)) throw deviceOnly();
     await this.#gateway("DELETE", `/mcp/connectors/${encodeURIComponent(id)}`);
     this.#cache.delete(id);
     this.#d.store.tx(() => {
@@ -404,6 +587,7 @@ export class McpService {
     id: string,
     input: { redirectUri: string; clientId?: string; clientSecret?: string },
   ): Promise<string> {
+    if (isDeviceId(id)) throw deviceOnly();
     const body = await this.#gateway("POST", `/mcp/connectors/${encodeURIComponent(id)}/oauth/start`, {
       redirectUri: input.redirectUri,
       ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
@@ -428,6 +612,8 @@ export class McpService {
   }
 
   async #find(id: string): Promise<GatewayConnector | undefined> {
+    if (isDeviceId(id)) return this.#deviceList().find((c) => c.id === id);
+    if (!this.#d.gatewayUrl) return undefined;
     const body = await this.#gateway("GET", "/mcp/connectors");
     return (body.connectors as GatewayConnector[]).find((c) => c.id === id);
   }
@@ -444,11 +630,15 @@ export class McpService {
       await this.#invalidateReads(connector, hit.tools);
       return hit;
     }
-    const body = await this.#gateway(
-      "GET",
-      `/mcp/connectors/${encodeURIComponent(id)}/tools${refresh ? "?refresh=1" : ""}`,
-    );
-    const entry = { at: now, tools: (body.tools ?? []) as McpToolInfo[], fetchedAt: Number(body.fetchedAt) || now };
+    let entry: { at: number; tools: McpToolInfo[]; fetchedAt: number };
+    if (isDeviceId(id)) entry = { at: now, tools: await this.#deviceTools(id), fetchedAt: now };
+    else {
+      const body = await this.#gateway(
+        "GET",
+        `/mcp/connectors/${encodeURIComponent(id)}/tools${refresh ? "?refresh=1" : ""}`,
+      );
+      entry = { at: now, tools: (body.tools ?? []) as McpToolInfo[], fetchedAt: Number(body.fetchedAt) || now };
+    }
     this.#cache.set(id, entry);
     await this.#invalidateReads(connector, entry.tools);
     if (hit && canonicalJson(hit.tools) !== canonicalJson(entry.tools)) this.#changed(id);
@@ -468,7 +658,7 @@ export class McpService {
             defaultClass: defaultClass(t.annotations),
             override: overrides.get(t.name) ?? null,
             effectiveClass: await this.effectiveClass(id, t, connector),
-            definitionFingerprint: await definitionFingerprint(connector, t),
+            definitionFingerprint: await this.#definitionFingerprint(connector, t),
           }),
         ),
       ),
@@ -492,7 +682,7 @@ export class McpService {
         throw error;
       }
       if (resolved.connector.id !== id) throw notFound("That connector does not exist.");
-      fingerprint = await definitionFingerprint(resolved.connector, resolved.tool);
+      fingerprint = await this.#definitionFingerprint(resolved.connector, resolved.tool);
       if (expectedFingerprint !== undefined && expectedFingerprint !== fingerprint)
         throw new HttpError(
           409,
@@ -534,13 +724,16 @@ export class McpService {
   }> {
     const tools = new Map<string, McpToolInfo[]>();
     const failed: { id: string; name: string }[] = [];
-    if (!this.#d.gatewayUrl) return { connectors: [], tools, reachable: true, failed };
     let all: Connector[];
+    let reachable = true;
     try {
       all = await this.list();
     } catch (error) {
       this.#d.log.warn("connector.list_unavailable", { ...classifyError(error) });
-      return { connectors: [], tools, reachable: false, failed };
+      // The devices' connectors do not need the gateway.
+      all = await this.#mergeListed(this.#deviceList());
+      reachable = false;
+      if (all.length === 0) return { connectors: [], tools, reachable, failed };
     }
     await Promise.all(
       all
@@ -559,7 +752,7 @@ export class McpService {
         }),
     );
     failed.sort((a, b) => a.id.localeCompare(b.id));
-    return { connectors: all, tools, reachable: true, failed };
+    return { connectors: all, tools, reachable, failed };
   }
 
   /** The connector a model named (its id, or its name in any case) and the tool, with the class the call is decided as. */
@@ -575,16 +768,19 @@ export class McpService {
     configuration: string;
     profileAuthority: string;
   }> {
-    if (!this.#d.gatewayUrl) throw new McpCallError("There are no connectors: the gateway isn't running here.");
+    const ref = connectorRef.trim().toLowerCase();
+    const named = (c: Connector) => c.id.toLowerCase() === ref || c.name.toLowerCase() === ref;
     let all: Connector[];
     try {
       all = await this.list();
     } catch {
-      throw new McpCallError(
-        "The connectors could not be reached right now (the gateway did not answer). Try again in a moment.",
-      );
+      // A device's connector does not need the gateway.
+      all = (await this.#mergeListed(this.#deviceList())).filter(named);
+      if (all.length === 0)
+        throw new McpCallError(
+          "The connectors could not be reached right now (the gateway did not answer). Try again in a moment.",
+        );
     }
-    const ref = connectorRef.trim().toLowerCase();
     let connector = all.find((c) => c.id.toLowerCase() === ref) ?? all.find((c) => c.name.toLowerCase() === ref);
     if (!connector) {
       const names = all.map((c) => c.name);
@@ -631,6 +827,7 @@ export class McpService {
           tokenHeader: connector.tokenHeader,
           createdAt: connector.createdAt,
           status: connector.status,
+          ...withFingerprint(this.#fingerprint(connector.id)),
         },
         tool,
         actionClass,
@@ -647,6 +844,8 @@ export class McpService {
       if (error.code === "needs_auth")
         return `${connectorName} needs the user to sign in again. Tell the user to open Settings → Capabilities → Connectors and sign in to ${connectorName}, then end your turn.`;
       if (error.code === "connector_not_found") return `${connectorName} was removed. Tell the user.`;
+      if (error.code === "device_offline")
+        return `${connectorName} is not available: ${DEVICE_OFFLINE.toLowerCase()}. Tell the user; it works again once the device is back.`;
       if (error.code === "connector_unreachable" || error.code === "mcp_error" || error.code === "gateway_unavailable")
         return `${connectorName} could not be reached right now (${error.message}) Do not retry more than once.`;
       return `${connectorName} failed: ${error.message}`;
@@ -655,6 +854,7 @@ export class McpService {
   }
 
   async dismissConfirmation(connectorId: string, id: string): Promise<void> {
+    if (isDeviceId(connectorId)) return;
     await this.#gateway(
       "DELETE",
       `/mcp/connectors/${encodeURIComponent(connectorId)}/confirmations/${encodeURIComponent(id)}`,
@@ -673,6 +873,7 @@ export class McpService {
       signal?: AbortSignal | undefined;
     },
   ): Promise<McpConnectorCallResult> {
+    if (isDeviceId(connector.id)) return this.#deviceCall(connector, tool, args, guard);
     try {
       const body = await this.#gateway(
         "POST",
@@ -722,6 +923,56 @@ export class McpService {
       if (error instanceof McpCallError) throw error;
       if (error instanceof HttpError && error.code === "needs_auth") this.#cache.delete(connector.id);
       throw new McpCallError(this.#failure(connector.name, error));
+    }
+  }
+
+  /** A call to a device's MCP server: the definition is checked again on the same client, then the tool runs. */
+  async #deviceCall(
+    connector: Connector,
+    tool: string,
+    args: Record<string, unknown>,
+    guard: { definition: McpToolInfo; beforeDispatch: () => void; signal?: AbortSignal | undefined },
+  ): Promise<McpConnectorCallResult> {
+    let client: Client;
+    try {
+      client = await this.#client(connector.id);
+    } catch (error) {
+      throw new McpCallError(this.#failure(connector.name, error));
+    }
+    let current: McpToolInfo[];
+    try {
+      current = (await client.listTools(undefined, { timeout: GATEWAY_TIMEOUT_MS })).tools.map(toToolInfo);
+    } catch (error) {
+      this.#dropClient(connector.id);
+      throw new McpCallError(
+        this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
+      );
+    }
+    const matches = current.filter((t) => t.name === tool);
+    const listed = this.#deviceList().find((c) => c.id === connector.id);
+    if (
+      matches.length !== 1 ||
+      canonicalJson(matches[0]) !== canonicalJson(guard.definition) ||
+      !listed ||
+      (await this.#providerIdentity(listed)) !== connector.providerIdentity
+    )
+      throw new McpCallError(
+        "The connector or tool definition changed after authorization. Nothing was executed; inspect and approve it again.",
+      );
+    guard.beforeDispatch();
+    try {
+      const result = await client.callTool(
+        { name: tool, arguments: args },
+        { timeout: CALL_TIMEOUT_MS, ...(guard.signal ? { signal: guard.signal } : {}) },
+      );
+      return flattenResult(result);
+    } catch (error) {
+      // A JSON-RPC error (unknown tool, bad arguments) is something the model can read and react to.
+      if (error instanceof ProtocolError)
+        return { isError: true, text: error.message, structured: null, truncated: false };
+      throw new McpCallError(
+        this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
+      );
     }
   }
 }

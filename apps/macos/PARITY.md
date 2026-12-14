@@ -62,7 +62,7 @@ Settings › Developer, a Mac-only extra that keeps every API operation and impo
 | D Spaces | done | List with tags, Archived and Trash; create from blueprints; full Space with history and restore, agent access, feeds, export; Canvas runs in an isolated `WKWebView` (non-persistent store, opaque origin, server CSP as a meta tag, all navigation refused, files handed over as bytes) speaking web's `rei:*` bridge |
 | E Providers, Models, Runtime | done | Runtime keeps one draft across Context, Runs and Tools, like web |
 | F General … Usage | done | Backups (create with shown-once password, connect, forget, schedule, retention, history); Usage (Rei and gateway callers, daily chart) |
-| G Capabilities, Triggers, Activity | done | Triggers list with filters and event sources, detail with runs, create and edit form with schedule editor; Background Activity with retry and Undo |
+| G Capabilities, Triggers, Activity | done | Triggers list with filters and event sources, detail with runs, create and edit form with schedule editor; Background Activity with retry and Undo. Connectors lent by a linked device (Rei Link) show read-only, as on web: a device badge and Offline state, "Lent by …", no rename, sign-in, token or remove; profile, private-data switch and tool classes stay editable |
 
 ### Floating chat, fork dialog and browser panel
 

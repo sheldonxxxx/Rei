@@ -11,7 +11,7 @@ A chat starts with its **core tools**. Everything else it can use (the browser, 
   - A query that only names a connector ("GitHub") returns that connector's directory, one line per tool, and loads nothing.
   - A name in `load` that is not a tool or group is explained, not just reported as not found. A connector's name ("DeepWiki") returns its directory. A tool's own MCP name (`search_notes`) gives its full name. A connector tool that is no longer available says why: its connector was removed, needs sign-in, is not working, no longer lists the tool, or is not allowed for this agent. This works for names the server listed since it started.
   - Matching skills are suggested for `use_skill`.
-- **Connector tools** are named `<connector>__<tool>`. Each one is a Pi tool with its own schema and policy. Loading a tool grants nothing: every call still goes through approvals, the binding check and the gateway.
+- **Connector tools** are named `<connector>__<tool>`. Each one is a Pi tool with its own schema and policy. Loading a tool grants nothing: every call still goes through approvals, the binding check and the gateway (for a connector a device lends, its [device link](device-link.md#mcp-servers)).
 - **An @-mentioned connector** adds its directory to the message (see `composer-context.md`). Nothing is loaded.
 - Loaded tools stay offered for the rest of the branch, including after compaction and in forks.
 

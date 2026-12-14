@@ -86,6 +86,12 @@ The browser opens only `http` and `https` pages: an extension's debugger cannot 
 
 After that, both sides send binary frames: the 16 stream-id bytes, then up to 1 MiB of data. A frame with no data closes the stream; when the link closes, every stream ends.
 
+### MCP servers
+
+An `mcp:<key>` stream is the stdio of the MCP server the offer names: newline-delimited JSON-RPC, as a stdio MCP server reads and writes it. Start the server on `open`, pipe the stream to its stdin and its stdout to the stream; stderr is not part of it. The server keeps one stream per MCP server while the device stays linked and the offer's `fingerprint` does not change.
+
+Each offered server is a connector in **Settings → Connectors**, named "<server name> on <device label>", with the device's badge. It takes the same profiles, chat approvals and tool classes as any other connector. Its command and settings change on the device only: the API refuses to rename or remove it (409). A new `fingerprint` is a new definition, so approvals given for the old one are asked again. While the device is offline the connector is unavailable with "The device is offline", and its tools come back when the device links again; a server dropped from the offer is gone from Rei.
+
 ## File transfers
 
 An `event` with `transfer: { stream, size, sha256 }` is followed by binary frames on that stream id and a frame with no data. The server checks the size and the SHA-256 before it passes the event on with the file. Do not send the bytes of a file larger than `limits.transferBytes`: send the event without `transfer`. The limit is **Settings → Runtime → Device downloads** (100 MiB by default); a device gets the current value when it links.

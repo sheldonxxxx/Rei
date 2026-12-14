@@ -435,6 +435,12 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const triggerStore = new TriggerStore(store, catalog, eventSources);
   approvals.onTriggerAllow = (id, entry) => triggerStore.addAllow(id, entry);
   const skillStore = new SkillStore(store, { browser: !!deps.browserDriver && config.browser.mode !== "off" });
+  // Linked devices (ADR 0033): they lend MCP servers to the connectors and their browser to the browser tools.
+  const deviceLinks = new DeviceLinks({
+    clock,
+    log,
+    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+  });
   const mcp = new McpService({
     store,
     approvals,
@@ -443,6 +449,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     gatewayUrl: deps.mcp?.gatewayUrl ?? config.gatewayUrl,
     token: () => deps.standin.read(),
     fetchImpl: deps.fetchImpl,
+    devices: deviceLinks,
   });
   const plugins = new PluginService(store, skillStore, mcp);
   const connectorTools = new ConnectorToolDirectory({ mcp, store, plugins });
@@ -616,11 +623,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const triggerScheduler = new TriggerScheduler(triggerStore, triggerRunner, clock, log);
   // The browser: built once the trees and the adapter exist. Its tools are installed per tree as the trees open.
   let browser: ControlPlane["browser"];
-  const deviceLinks = new DeviceLinks({
-    clock,
-    log,
-    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
-  });
   if (deps.browserDriver && config.browser.mode !== "off") {
     const makeDevice = deps.deviceBrowser;
     const driver = makeDevice
