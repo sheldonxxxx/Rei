@@ -52,6 +52,7 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.resize { tabId, width, height }` | `{}`: the tab's window gets that size. |
 | `tab.send { tabId, method, params?, sessionId? }` | The DevTools command's result; a failure answers `error` with Chrome's message. `sessionId` names a child session of the tab (a frame in another process, a worker). |
 | `tab.adopt {}` | `{ tabId, url, title }`: the tab the owner lent most recently that Rei has not taken yet, as it is (no new tab, no navigation). An `error` when none is waiting. Closing a lent tab gives it back to the owner instead of closing it. |
+| `tab.takeover { tabId, active }` | `{}`: marks the tab as in (or out of) an active takeover. `Page.bringToFront` is refused unless the tab is in takeover. |
 
 | Event | Meaning |
 | --- | --- |
@@ -61,7 +62,7 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.closed { tabId, reason }` | The tab is gone (the owner closed it or took it back, or the debugger let go). The agent is told `reason` as it stands, so write it for a reader ("The owner took the tab back."). |
 | `download { tabId, name, size, mediaType, path }` | The browser downloaded a file from the tab and saved it at `path`; the file follows as a transfer when it fits `limits.transferBytes`. |
 
-The browser opens only `http` and `https` pages: an extension's debugger cannot navigate a tab to a `data:` URL.
+The browser opens only `http` and `https` pages: the extension refuses restricted schemes (`file:`, `chrome:`, `chrome-extension:`, `chrome-untrusted:`, `devtools:`, `view-source:`, `javascript:` and `data:`), blocks destructive browser-profile methods, and only allows `Page.bringToFront` while `tab.takeover` is active.
 
 ### Offers
 

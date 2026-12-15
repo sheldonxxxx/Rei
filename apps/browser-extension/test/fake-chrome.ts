@@ -32,6 +32,22 @@ export class FakeChrome {
   readonly store = new Map<string, unknown>();
   /** Tabs whose attach fails (another debugger holds them). */
   readonly refuseAttach = new Set<number>();
+  /** Tabs whose attach fails with a specific Chrome error message. */
+  readonly attachErrors = new Map<number, string>();
+  /** How many times attach was attempted for each tab. */
+  readonly attachCalls = new Map<number, number>();
+  /** Commands (`tabId:method`) whose next `sendCommand` stays pending until released; the key is consumed once. */
+  readonly heldCommands = new Set<string>();
+  /** Pending held commands, in the order they were sent, with their resolvers. */
+  readonly pendingCommands: {
+    target: DebuggeeTarget;
+    method: string;
+    params?: object;
+    resolve(value: unknown): void;
+    reject(error: unknown): void;
+  }[] = [];
+  /** Results returned for specific `tabId:method` commands. */
+  readonly commandResults = new Map<string, unknown>();
   #nextTab = 100;
   #nextWindow = 10;
   #nextGroup = 1;
@@ -53,11 +69,26 @@ export class FakeChrome {
     return tab;
   }
 
+  /** Simulates Chrome detaching the debugger from a tab (without the extension calling `detach`). */
+  detachDebugger(tabId: number, reason: string): void {
+    this.attached.delete(tabId);
+    this.onDetach.fire({ tabId }, reason);
+  }
+
+  /** Resolves every pending held command with `value` (or `{}` by default). */
+  releaseHeld(value: unknown = {}): void {
+    for (const pending of this.pendingCommands.splice(0)) pending.resolve(value);
+  }
+
   readonly api: ChromeApi = {
     debugger: {
       attach: async (target) => {
-        if (this.refuseAttach.has(target.tabId!)) throw new Error("Another debugger is already attached");
-        this.attached.add(target.tabId!);
+        const tabId = target.tabId!;
+        this.attachCalls.set(tabId, (this.attachCalls.get(tabId) ?? 0) + 1);
+        const message = this.attachErrors.get(tabId);
+        if (message) throw new Error(message);
+        if (this.refuseAttach.has(tabId)) throw new Error("Another debugger is already attached");
+        this.attached.add(tabId);
       },
       detach: async (target) => {
         this.attached.delete(target.tabId!);
@@ -65,6 +96,13 @@ export class FakeChrome {
       sendCommand: async (target, method, params) => {
         if (!this.attached.has(target.tabId!)) throw new Error("Debugger is not attached to the tab");
         this.sent.push({ target, method, ...(params ? { params } : {}) });
+        const key = `${target.tabId}:${method}`;
+        if (this.heldCommands.delete(key)) {
+          return new Promise((resolve, reject) => {
+            this.pendingCommands.push({ target, method, ...(params ? { params } : {}), resolve, reject });
+          });
+        }
+        if (this.commandResults.has(key)) return this.commandResults.get(key);
         return method === "Runtime.evaluate" ? { result: { value: 2 } } : undefined;
       },
       onEvent: this.onEvent,

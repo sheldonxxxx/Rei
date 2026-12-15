@@ -256,4 +256,364 @@ describe("TabRelay", () => {
     await expect(t.open()).rejects.toThrow("Another debugger");
     expect(t.chrome.tabsById.size).toBe(0);
   });
+
+  it("refuses destructive browser methods and restricted URLs before Chrome sees them", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    const blocked = [
+      "Network.clearBrowserCookies",
+      "Network.clearBrowserCache",
+      "Storage.clearCookies",
+      "Storage.deleteCookies",
+      "Storage.clearDataForOrigin",
+      "Storage.clearDataForStorageKey",
+      "Storage.getTrustTokens",
+      "Browser.close",
+      "Browser.grantPermissions",
+      "Browser.setPermission",
+      "Browser.resetPermissions",
+      "ServiceWorker.stopAllWorkers",
+    ];
+    for (const method of blocked) {
+      await expect(t.relay.call("tab.send", { tabId, method, params: {} })).rejects.toThrow(method);
+      expect(t.chrome.sent.some((s) => s.method === method)).toBe(false);
+    }
+
+    const schemes = [
+      "file:///etc/passwd",
+      "chrome://settings",
+      "chrome-extension://abcdef/page.html",
+      "chrome-untrusted://x/",
+      "devtools://devtools/bundled/inspector.html",
+      "view-source:https://mail.example/",
+      "javascript:alert(1)",
+      "data:text/html,hi",
+    ];
+    const tabsBefore = t.chrome.tabsById.size;
+    for (const url of schemes) {
+      const scheme = `${url.slice(0, url.indexOf(":") + 1).toLowerCase()}`;
+      await expect(t.relay.call("tab.send", { tabId, method: "Page.navigate", params: { url } })).rejects.toThrow(
+        scheme,
+      );
+      await expect(t.relay.call("tab.send", { tabId, method: "Target.createTarget", params: { url } })).rejects.toThrow(
+        scheme,
+      );
+      await expect(t.relay.call("tab.open", { url })).rejects.toThrow(scheme);
+    }
+    await expect(
+      t.relay.call("tab.send", { tabId, method: "Page.navigate", params: { url: "FILE:///etc/passwd" } }),
+    ).rejects.toThrow("file:");
+    await expect(
+      t.relay.call("tab.send", { tabId, method: "Page.navigate", params: { url: "  javascript:alert(1)" } }),
+    ).rejects.toThrow("javascript:");
+    await expect(
+      t.relay.call("tab.send", { tabId, method: "Page.navigate", params: { url: "java\tscript:alert(1)" } }),
+    ).rejects.toThrow("javascript:");
+    expect(t.chrome.tabsById.size).toBe(tabsBefore);
+    expect(
+      t.chrome.sent.some((s) => schemes.some((url) => (s.params as { url?: string } | undefined)?.url === url)),
+    ).toBe(false);
+
+    t.relay.setBlocked(["bank.example"]);
+    await expect(
+      t.relay.call("tab.send", { tabId, method: "Target.createTarget", params: { url: "https://bank.example/x" } }),
+    ).rejects.toThrow("bank.example");
+    t.relay.setBlocked([]);
+
+    await t.relay.call("tab.send", {
+      tabId,
+      method: "Page.navigate",
+      params: { url: "about:blank#settings", referrer: "https://mail.example/" },
+    });
+    expect(t.chrome.sent.at(-1)).toEqual({
+      target: { tabId: id },
+      method: "Page.navigate",
+      params: { url: "about:blank", referrer: "https://mail.example/" },
+    });
+  });
+
+  it("allows Page.bringToFront only during an active takeover", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    await expect(t.relay.call("tab.send", { tabId, method: "Page.bringToFront" })).rejects.toThrow(/takeover/);
+    expect(t.chrome.sent.some((s) => s.method === "Page.bringToFront")).toBe(false);
+
+    await t.relay.call("tab.takeover", { tabId, active: true });
+    await t.relay.call("tab.send", { tabId, method: "Page.bringToFront" });
+    expect(t.chrome.sent.at(-1)!.method).toBe("Page.bringToFront");
+
+    t.relay.setTakeover(tabId, false);
+    await expect(t.relay.call("tab.send", { tabId, method: "Page.bringToFront" })).rejects.toThrow(/takeover/);
+    t.relay.setTakeover(id, true);
+    expect(await t.relay.call("tab.send", { tabId, method: "Page.bringToFront" })).toEqual({});
+    await expect(t.relay.call("tab.takeover", { tabId: 99999, active: true })).rejects.toThrow("not one Rei opened");
+  });
+
+  it("rejects inflight tab.send promises at once when the debugger detaches", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    t.chrome.heldCommands.add(`${id}:Page.getLayoutMetrics`);
+    const pending = t.relay.call("tab.send", { tabId, method: "Page.getLayoutMetrics" });
+    await t.flush();
+    expect(t.chrome.pendingCommands).toHaveLength(1);
+    const started = Date.now();
+    t.chrome.detachDebugger(id, "canceled_by_user");
+    await expect(pending).rejects.toThrow(/canceled_by_user/);
+    expect(Date.now() - started).toBeLessThan(100);
+    expect(t.relay.holds(id)).toBeUndefined();
+
+    const other = await t.open();
+    const otherId = Number(other.tabId);
+    t.chrome.heldCommands.add(`${otherId}:Runtime.evaluate`);
+    const second = t.relay.call("tab.send", {
+      tabId: other.tabId,
+      method: "Runtime.evaluate",
+      params: { expression: "1" },
+    });
+    await t.flush();
+    t.chrome.detachDebugger(otherId, "replaced_with_devtools");
+    await expect(second).rejects.toThrow("replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.attached.has(otherId)).toBe(true);
+  });
+
+  it("never auto-reattaches when the owner cancels debugging", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    const attachments = t.chrome.attachCalls.get(id);
+    t.chrome.detachDebugger(id, "canceled_by_user");
+    await t.flush();
+    expect(t.chrome.attachCalls.get(id)).toBe(attachments);
+    expect(t.chrome.attached.has(id)).toBe(false);
+    expect(t.relay.holds(id)).toBeUndefined();
+    expect(t.events.at(-1)).toEqual({
+      type: "tab.closed",
+      tabId,
+      reason: "The owner stopped Rei's debugging of the tab.",
+    });
+  });
+
+  it("restores active domains and replays only inflight read-only commands with their real results", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    await t.relay.call("tab.send", { tabId, method: "Page.enable" });
+    await t.relay.call("tab.send", {
+      tabId,
+      method: "Fetch.enable",
+      params: { patterns: [{ urlPattern: "*" }] },
+    });
+    await t.relay.call("tab.send", {
+      tabId,
+      method: "Fetch.enable",
+      params: { patterns: [{ urlPattern: "https://mail.example/*" }] },
+    });
+    await t.relay.call("tab.send", { tabId, method: "Network.enable" });
+    await t.relay.call("tab.send", { tabId, method: "Network.disable" });
+    await t.relay.call("tab.send", { tabId, method: "Runtime.enable", sessionId: "s1" });
+    for (let i = 0; i < 70; i++) await t.relay.call("tab.send", { tabId, method: "Page.getLayoutMetrics" });
+    await t.relay.call("tab.send", { tabId, method: "Page.captureScreenshot" });
+    await t.relay.call("tab.send", { tabId, method: "Input.dispatchMouseEvent", params: {} });
+
+    t.chrome.commandResults.set(`${id}:DOM.describeNode`, { node: { nodeId: 7 } });
+    t.chrome.commandResults.set(`${id}:Page.getLayoutMetrics`, { cssLayoutViewport: { clientWidth: 800 } });
+    t.chrome.heldCommands.add(`${id}:DOM.describeNode`);
+    t.chrome.heldCommands.add(`${id}:Page.getLayoutMetrics`);
+    t.chrome.heldCommands.add(`${id}:Runtime.evaluate`);
+    const read = t.relay.call("tab.send", { tabId, method: "DOM.describeNode", params: { nodeId: 7 } });
+    const metrics = t.relay.call("tab.send", { tabId, method: "Page.getLayoutMetrics" });
+    const mutate = t.relay.call("tab.send", {
+      tabId,
+      method: "Runtime.evaluate",
+      params: { expression: "1" },
+    });
+    await t.flush();
+    expect(t.chrome.pendingCommands).toHaveLength(3);
+    t.chrome.sent.length = 0;
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    const rejected = expect(mutate).rejects.toThrow("replaced_with_devtools");
+    await t.flush();
+    await expect(read).resolves.toEqual({ node: { nodeId: 7 } });
+    await expect(metrics).resolves.toEqual({ cssLayoutViewport: { clientWidth: 800 } });
+    await rejected;
+    expect(t.chrome.attached.has(id)).toBe(true);
+    expect(t.relay.holds(id)).toBe("opened");
+    expect(t.events.filter((e) => e.type === "tab.closed")).toEqual([]);
+    expect(t.chrome.sent.map((s) => s.method)).toEqual([
+      "Page.enable",
+      "Fetch.enable",
+      "DOM.describeNode",
+      "Page.getLayoutMetrics",
+    ]);
+    expect(t.chrome.sent.find((s) => s.method === "Fetch.enable")!.params).toEqual({
+      patterns: [{ urlPattern: "https://mail.example/*" }],
+    });
+    for (const method of ["Input.dispatchMouseEvent", "Runtime.evaluate", "Page.captureScreenshot", "Page.navigate"])
+      expect(t.chrome.sent.some((s) => s.method === method)).toBe(false);
+  });
+
+  it("waits for recovery for incoming sends and closes out on a repeated non-user detach", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    await t.relay.call("tab.send", { tabId, method: "Page.enable" });
+    t.chrome.heldCommands.add(`${id}:Page.enable`);
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.pendingCommands).toHaveLength(1);
+
+    let state = "pending";
+    const waiting = t.relay.call("tab.send", {
+      tabId,
+      method: "Runtime.evaluate",
+      params: { expression: "1" },
+    });
+    void waiting.then(
+      () => {
+        state = "done";
+      },
+      () => {
+        state = "rejected";
+      },
+    );
+    await t.flush();
+    expect(state).toBe("pending");
+    t.chrome.releaseHeld();
+    await expect(waiting).resolves.toEqual({ result: { value: 2 } });
+    expect(state).toBe("done");
+    expect(t.relay.holds(id)).toBe("opened");
+
+    const attachments = t.chrome.attachCalls.get(id);
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.attachCalls.get(id)).toBe(attachments);
+    expect(t.chrome.attached.has(id)).toBe(false);
+    expect(t.relay.holds(id)).toBeUndefined();
+    expect(t.events.at(-1)).toEqual({
+      type: "tab.closed",
+      tabId,
+      reason: "The tab's debugger detached again after recovery (replaced_with_devtools).",
+    });
+  });
+
+  it("ignores late settlement from an earlier send attempt during replay", async () => {
+    for (const kind of ["resolve", "reject"] as const) {
+      const t = setup();
+      const { tabId } = await t.open();
+      const id = Number(tabId);
+      const key = `${id}:Page.getLayoutMetrics`;
+      t.chrome.commandResults.set(key, { fresh: true });
+      t.chrome.heldCommands.add(key);
+      const read = t.relay.call("tab.send", { tabId, method: "Page.getLayoutMetrics" });
+      await t.flush();
+      expect(t.chrome.pendingCommands).toHaveLength(1);
+      t.chrome.heldCommands.add(key);
+      t.chrome.detachDebugger(id, "replaced_with_devtools");
+      await t.flush();
+      expect(t.chrome.pendingCommands).toHaveLength(2);
+      if (kind === "resolve") t.chrome.pendingCommands[0]!.resolve({ stale: true });
+      else t.chrome.pendingCommands[0]!.reject(new Error("stale attempt failed"));
+      await t.flush();
+      let state = "pending";
+      void read.then(
+        () => {
+          state = "done";
+        },
+        () => {
+          state = "failed";
+        },
+      );
+      await t.flush();
+      expect(state).toBe("pending");
+      t.chrome.pendingCommands[1]!.resolve({ fresh: true });
+      await expect(read).resolves.toEqual({ fresh: true });
+    }
+  });
+
+  it("cancels recovery and drops the tab when the debugger detaches again while recovering", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    await t.relay.call("tab.send", { tabId, method: "Page.enable" });
+    t.chrome.heldCommands.add(`${id}:Page.enable`);
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.pendingCommands).toHaveLength(1);
+    expect(t.chrome.attached.has(id)).toBe(true);
+    const attachments = t.chrome.attachCalls.get(id);
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.attachCalls.get(id)).toBe(attachments);
+    expect(t.chrome.attached.has(id)).toBe(false);
+    expect(t.relay.holds(id)).toBeUndefined();
+    expect(t.events.at(-1)).toEqual({
+      type: "tab.closed",
+      tabId,
+      reason: "The tab's debugger detached again during recovery (replaced_with_devtools).",
+    });
+    t.chrome.releaseHeld();
+    await t.flush();
+    expect(t.relay.holds(id)).toBeUndefined();
+  });
+
+  it("normalizes about:blank fragments on tab.open and cleans up if the initial navigation fails", async () => {
+    const t = setup();
+    const blank = (await t.relay.call("tab.open", { url: "about:blank#settings" })) as {
+      tabId: string;
+      url: string;
+    };
+    expect(blank.url).toBe("about:blank");
+    expect(t.chrome.sent.some((s) => s.method === "Page.navigate")).toBe(false);
+    await t.relay.call("tab.close", { tabId: blank.tabId });
+
+    const u = setup();
+    u.chrome.heldCommands.add("100:Page.navigate");
+    const opening = u.relay.call("tab.open", { url: "https://mail.example/" });
+    await u.flush();
+    expect(u.chrome.pendingCommands).toHaveLength(1);
+    u.chrome.detachDebugger(100, "replaced_with_devtools");
+    await expect(opening).rejects.toThrow("replaced_with_devtools");
+    await u.flush();
+    expect(u.chrome.tabsById.has(100)).toBe(false);
+    expect(u.relay.holds(100)).toBeUndefined();
+    expect(u.events.filter((e) => e.type === "tab.closed")).toEqual([]);
+  });
+
+  it("skips foreign extension popups and drops a tab cleanly when a chrome-extension URL breaks attach", async () => {
+    const t = setup();
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    t.chrome.onCreated.fire({
+      id: 700,
+      windowId: 3,
+      pendingUrl: "chrome-extension://other/panel.html",
+      openerTabId: id,
+    });
+    await t.flush();
+    expect(t.relay.holds(700)).toBeUndefined();
+    expect(t.chrome.attachCalls.has(700)).toBe(false);
+
+    const tab = t.chrome.ownerTab("https://docs.example/");
+    t.chrome.attachErrors.set(tab.id!, "Cannot access a chrome-extension:// URL of different extension");
+    await expect(t.relay.lend(tab.id!)).rejects.toThrow("Chrome will not let Rei attach");
+    expect(t.relay.holds(tab.id!)).toBeUndefined();
+    expect(t.events.some((e) => e.type === "tab.lent" && e.tabId === String(tab.id))).toBe(false);
+
+    t.chrome.attachErrors.set(id, "Cannot access a chrome-extension:// URL of different extension");
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    await t.flush();
+    expect(t.relay.holds(id)).toBeUndefined();
+    expect(t.chrome.attached.has(id)).toBe(false);
+    expect(t.events.at(-1)).toMatchObject({
+      type: "tab.closed",
+      tabId,
+      reason: expect.stringContaining("chrome-extension:// URL"),
+    });
+    await expect(t.relay.call("tab.send", { tabId, method: "Runtime.evaluate" })).rejects.toThrow("not one Rei opened");
+  });
 });
