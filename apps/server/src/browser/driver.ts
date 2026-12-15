@@ -113,6 +113,25 @@ export interface ElementInfo {
   editable: boolean;
 }
 
+/** A completed or interrupted browser download (without bytes; the driver event carries them separately). */
+export interface DriverDownload {
+  downloadId?: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  path: string;
+  state: "complete" | "interrupted";
+  error?: string;
+}
+
+/** A resource `browser_download(url)` captured inside the page and ready to save to Library. */
+export interface CapturedDownload {
+  name: string;
+  mediaType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+  url: string;
+}
+
 export type DriverEvent =
   /** The window's page changed (navigation, title, or load finished). */
   | { type: "page"; key: string; url: string; title: string }
@@ -145,7 +164,11 @@ export type DriverEvent =
   | { type: "blocked"; key: string; host: string }
   | { type: "viewport"; key: string; width: number; height: number }
   /** Something the agent should know on its next call (a file chooser or a download the driver refused). */
-  | { type: "note"; key: string; text: string };
+  | { type: "note"; key: string; text: string }
+  /** A download began in one of Rei's own windows (after an agent action or an explicit browser_download). */
+  | { type: "download.started"; key: string; downloadId?: string; name: string; totalBytes: number }
+  /** A download finished or failed; `file` holds the bytes when it fits the limit. */
+  | { type: "download"; key: string; download: DriverDownload; file?: Uint8Array };
 
 export type PointerInput = Extract<LiveClientMessage, { type: "mouse" | "wheel" | "key" | "text" }>;
 
@@ -209,6 +232,12 @@ export interface BrowserDriver {
   ): Promise<{ data: string; mimeType: "image/jpeg"; labels?: ScreenshotLabel[] }>;
   /** "auto": accept alerts, dismiss the rest, tell the service. "ask": wait for `handleDialog` (a takeover). */
   setDialogMode(key: string, mode: "auto" | "ask"): void;
+  /** Marks this window as expecting a download (an explicit browser_download) for a short window. */
+  armDownload(key: string): void;
+  /** Captures an http(s)/blob:/data: URL inside the page (its cookies/session apply) for direct Library save. */
+  captureDownload(key: string, url: string): Promise<CapturedDownload>;
+  /** Container browsers validate downloads against the current Library download limit. */
+  setDownloadLimitBytes?(limit: () => number): void;
   /** Refuse navigations (documents and frames) for which this returns false; null: no guard. */
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void;
 

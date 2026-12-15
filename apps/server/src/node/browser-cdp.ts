@@ -4,7 +4,10 @@
 // bounded by guards so a hung page cannot hold a tool call forever.
 import { randomBytes } from "node:crypto";
 import dns from "node:dns/promises";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import {
   type Browser,
@@ -12,6 +15,7 @@ import {
   type CDPSession,
   chromium,
   type Dialog,
+  type Download,
   type ElementHandle,
   errors,
   type FileChooser,
@@ -26,6 +30,7 @@ import type {
   BrowserUploadFile,
   BrowserUploadTarget,
   BrowserWait,
+  CapturedDownload,
   DialogKind,
   DriverEvent,
   ElementInfo,
@@ -45,6 +50,7 @@ import { LENT_URL } from "../browser/tab-source.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-picker.ts";
 import { BrowserRefs } from "./browser-refs.ts";
+import { installSaveFilePicker } from "./browser-save-picker.ts";
 
 export interface CdpDriverOptions {
   /**
@@ -63,6 +69,11 @@ export interface CdpDriverOptions {
   log: Logger;
   /** The size every window is given (the container's screen). */
   window?: { width: number; height: number };
+  /**
+   * Shared directory for container downloads (`REI_BROWSER_DOWNLOAD_DIR`, mounted into both the control plane and the
+   * browser container). Absent: a per-driver temp directory, shared by all of its windows.
+   */
+  downloadDir?: string;
   /** No browser call waits longer than this (default 30 s). */
   guardMs?: number;
   /** How often a window's url and title are looked at (default 1.5 s). */
@@ -98,6 +109,35 @@ interface Win {
   title: string;
   /** We are closing it: its close event is not news. */
   closing: boolean;
+  /** Last agent action (click, typing, navigation) for allowing a resulting download. */
+  lastAgentActionAt: number;
+  /** Explicit browser_download armed this window for a short window. */
+  downloadArmedAt?: number;
+  /** CDP identifier for the takeover script that disables the save-picker hook on new documents. */
+  savePickerScriptId?: string;
+}
+
+const DOWNLOAD_ENTRY_TTL_MS = 5 * 60_000;
+
+interface CdpDownloadState {
+  guid: string;
+  url: string;
+  suggestedFilename: string;
+  totalBytes: number;
+  state: string;
+  claimed: boolean;
+  at: number;
+  done: Promise<string>;
+  finish: (state: string) => void;
+}
+
+const DOWNLOAD_ACTION_MS = 15_000;
+const DOWNLOAD_ARM_MS = 60_000;
+const DEFAULT_DOWNLOAD_LIMIT = 100 * 1024 * 1024;
+
+/** Whether a container download is close enough to an agent action / explicit browser_download to be allowed. */
+export function isAgentDownload(lastActionAt: number, armedAt: number | undefined, now: number): boolean {
+  return now - lastActionAt < DOWNLOAD_ACTION_MS || (armedAt !== undefined && now - armedAt < DOWNLOAD_ARM_MS);
 }
 
 const ACTION_MS = 10_000;
@@ -148,6 +188,50 @@ const DESCRIBE = `(el) => {
   const editable = tag === "textarea" || (tag === "input" && !nonText.includes(inputType)) || !!el.isContentEditable;
   const ac = attr("autocomplete");
   return { role: attr("role") || implicit(), name, type: inputType, autocomplete: ac ? ac.toLowerCase() : null, editable };
+}`;
+
+/** Captures an authenticated page resource (http/https/blob:/data:) as base64 for direct Library save. */
+const CAPTURE_DOWNLOAD = `async (arg) => {
+  let absolute;
+  try { absolute = new URL(String(arg.url), location.href).href; }
+  catch { return { ok: false, error: "That is not a valid URL." }; }
+  let targetUrl;
+  try { targetUrl = new URL(absolute); }
+  catch { return { ok: false, error: "That is not a valid URL." }; }
+  if (!["http:", "https:", "blob:", "data:"].includes(targetUrl.protocol))
+    return { ok: false, error: "Only http(s), blob: or data: URLs can be downloaded." };
+  let response;
+  try { response = await fetch(absolute, { credentials: "include" }); }
+  catch (error) {
+    return { ok: false, error: "The page could not fetch that address: " + String((error && error.message) || error) };
+  }
+  if (!response.ok && response.type !== "opaque")
+    return { ok: false, error: "The page could not fetch that address (HTTP " + response.status + ")." };
+  const blob = await response.blob();
+  if (blob.size > arg.maxBytes) return { ok: false, error: "That file is larger than the download limit." };
+  let filename = "";
+  const disposition = response.headers.get("content-disposition") || "";
+  const star = /filename\\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (star) { try { filename = decodeURIComponent(star[1].trim().replace(/^"|"$/g, "")); } catch {} }
+  if (!filename) {
+    const plain = /filename="?([^";]+)"?/i.exec(disposition);
+    if (plain) filename = plain[1].trim();
+  }
+  if (!filename) {
+    try {
+      const path = new URL(absolute);
+      if (path.protocol === "http:" || path.protocol === "https:") {
+        const part = path.pathname.split("/").filter(Boolean).pop() || "";
+        if (part) filename = decodeURIComponent(part);
+      }
+    } catch {}
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk)
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  return { ok: true, name: filename || "download", mediaType: blob.type || "", base64: btoa(binary) };
 }`;
 
 /** The focused <select>, if any: its options as the picker shows them. */
@@ -326,6 +410,13 @@ export class CdpBrowserDriver implements BrowserDriver {
   #context: BrowserContext | undefined;
   #bcdp: CDPSession | undefined;
   #keeper: Page | undefined;
+  #downloadLimit: (() => number) | undefined;
+  /** Shared directory where every container window's downloads are written (allowAndName, by guid). */
+  #downloadDir: string | undefined;
+  /** Whether #downloadDir is a fallback temp directory this driver created and removes on close. */
+  #ownDownloadDir = false;
+  /** Browser-level CDP download events (guid → url, progress), shared across all windows. */
+  readonly #downloads = new Map<string, CdpDownloadState>();
   #connecting: Promise<void> | undefined;
   /** Window creation is one at a time (parallel Target.createTarget calls confuse the page matching). */
   #chain: Promise<unknown> = Promise.resolve();
@@ -384,13 +475,20 @@ export class CdpBrowserDriver implements BrowserDriver {
         const context = browser.contexts()[0];
         if (!context) throw new Error("the browser has no default context");
         const bcdp = await browser.newBrowserCDPSession();
-        if (!this.#opts.device)
-          await bcdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
         browser.on("disconnected", () => this.#lost(browser));
         this.#browser = browser;
         this.#context = context;
         this.#bcdp = bcdp;
+        this.#downloads.clear();
+        bcdp.on("Browser.downloadWillBegin", (event: { guid?: string; url?: string; suggestedFilename?: string }) =>
+          this.#noteDownloadStart(event),
+        );
+        bcdp.on("Browser.downloadProgress", (event: { guid?: string; totalBytes?: number; state?: string }) =>
+          this.#noteDownloadProgress(event),
+        );
         await context.addInitScript(installOpenFilePicker);
+        await context.addInitScript(installSaveFilePicker);
+        if (!this.#opts.device) await this.#setupDownloads(bcdp);
         await this.#adopt(context, bcdp);
         this.#startPolling();
         this.#opts.log.info("browser.connected", {});
@@ -402,6 +500,63 @@ export class CdpBrowserDriver implements BrowserDriver {
       }
     }
     throw new Error(`The browser is not reachable (${first(lastError)}).`);
+  }
+
+  /** Creates the shared download directory and configures Chrome once for every window (allowAndName isolates by guid). */
+  async #setupDownloads(bcdp: CDPSession): Promise<void> {
+    if (!this.#downloadDir) {
+      const configured = this.#opts.downloadDir?.trim();
+      this.#ownDownloadDir = !configured;
+      this.#downloadDir =
+        configured || join(tmpdir(), `rei-browser-downloads-${process.pid}-${randomBytes(6).toString("hex")}`);
+    }
+    mkdirSync(this.#downloadDir, { recursive: true, mode: 0o700 });
+    chmodSync(this.#downloadDir, 0o700);
+    await bcdp.send("Browser.setDownloadBehavior", {
+      behavior: "allowAndName",
+      downloadPath: this.#downloadDir,
+      eventsEnabled: true,
+    });
+  }
+
+  #noteDownloadStart(event: { guid?: string; url?: string; suggestedFilename?: string }): void {
+    if (!event.guid || !event.url || this.#downloads.has(event.guid)) return;
+    const now = Date.now();
+    for (const [guid, entry] of [...this.#downloads]) {
+      if (now - entry.at > DOWNLOAD_ENTRY_TTL_MS) {
+        entry.finish("canceled");
+        this.#downloads.delete(guid);
+      }
+    }
+    let finish!: (state: string) => void;
+    const done = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    this.#downloads.set(event.guid, {
+      guid: event.guid,
+      url: event.url,
+      suggestedFilename: event.suggestedFilename ?? "",
+      totalBytes: 0,
+      state: "inProgress",
+      claimed: false,
+      at: now,
+      done,
+      finish,
+    });
+  }
+
+  #noteDownloadProgress(event: { guid?: string; totalBytes?: number; state?: string }): void {
+    if (!event.guid) return;
+    const entry = this.#downloads.get(event.guid);
+    if (!entry) return;
+    if (typeof event.totalBytes === "number") entry.totalBytes = event.totalBytes;
+    if (event.state) entry.state = event.state;
+    if (event.state === "completed" || event.state === "canceled") entry.finish(event.state);
+  }
+
+  #finishDownloads(state: string): void {
+    for (const entry of this.#downloads.values()) entry.finish(state);
+    this.#downloads.clear();
   }
 
   /** Windows that were open before this connection are not ours: close them all but one, which stays so the browser never quits. */
@@ -428,6 +583,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const keys = [...this.#wins.keys()];
     for (const win of this.#wins.values()) this.#stopScreencast(win);
     this.#wins.clear();
+    this.#finishDownloads("canceled");
     if (this.#releasing) {
       this.#opts.log.info("browser.released", {});
       return;
@@ -551,6 +707,10 @@ export class CdpBrowserDriver implements BrowserDriver {
     return win;
   }
 
+  #acted(win: Win): void {
+    win.lastAgentActionAt = Date.now();
+  }
+
   #action<T>(win: Win, what: string, ref: string, act: (el: ElementHandle<Node>) => Promise<T>): Promise<T> {
     const deadline = Date.now() + this.#opts.guardMs;
     return this.#guard(what, async () => {
@@ -558,6 +718,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       const url = win.page.url();
       try {
         if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
+        this.#acted(win);
         return await act(el);
       } catch (error) {
         if (error instanceof BrowserActionError) throw error;
@@ -671,7 +832,13 @@ export class CdpBrowserDriver implements BrowserDriver {
       url: page.url(),
       title: "",
       closing: false,
+      lastAgentActionAt: 0,
     };
+    // A lent tab is already on its document (addInitScript only runs on later loads): install the save-picker hook now.
+    await within(
+      page.evaluate(installSaveFilePicker).catch(() => undefined),
+      2_000,
+    );
 
     // A browser that dies closes its pages just before the connection drops. Wait a beat so that case is told apart:
     // #lost reports it as "restarted" (a waiting takeover survives that), and a window you closed is "closed".
@@ -713,12 +880,16 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
     page.on("download", (download) => {
       if (this.#opts.device) return;
-      void download.cancel().catch(() => undefined);
-      this.#emit({
-        type: "note",
-        key,
-        text: `The page tried to download a file (${download.suggestedFilename().slice(0, 100)}); downloads are not allowed.`,
-      });
+      if (!isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
+        void download.cancel().catch(() => undefined);
+        this.#emit({
+          type: "note",
+          key,
+          text: `The page tried to download a file (${download.suggestedFilename().slice(0, 100)}); downloads are not allowed.`,
+        });
+        return;
+      }
+      void this.#onDownload(win, download);
     });
     cdp.on("Page.frameNavigated", (event: { frame?: { id?: string; parentId?: string } }) => {
       if (event.frame?.id && !event.frame.parentId) win.mainFrameId = event.frame.id;
@@ -740,6 +911,84 @@ export class CdpBrowserDriver implements BrowserDriver {
     await this.#guard("close window", async () => {
       await this.#bcdp?.send("Target.closeTarget", { targetId: win.targetId }).catch(() => undefined);
     }).catch(() => undefined);
+  }
+
+  /** Matches Playwright's download event to the browser-level CDP download event (url + suggested filename). */
+  async #matchCdpDownload(download: Download): Promise<CdpDownloadState | undefined> {
+    const url = download.url();
+    const suggested = download.suggestedFilename();
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const match = [...this.#downloads.values()].find(
+        (entry) =>
+          !entry.claimed &&
+          entry.url === url &&
+          (entry.suggestedFilename === "" || entry.suggestedFilename === suggested),
+      );
+      if (match) {
+        match.claimed = true;
+        return match;
+      }
+      await sleep(10);
+    }
+    return undefined;
+  }
+
+  /** Completed container download: read the temp file (within the limit), emit it, then always delete the temp file. */
+  async #onDownload(win: Win, download: Download): Promise<void> {
+    const name = (download.suggestedFilename() || "download").slice(0, 240);
+    const cdp = await this.#matchCdpDownload(download);
+    this.#emit({
+      type: "download.started",
+      key: win.key,
+      name,
+      totalBytes: cdp?.totalBytes ?? 0,
+    });
+    let file: Uint8Array | undefined;
+    let error: string | undefined;
+    let path = "";
+    let size = 0;
+    let temp: string | undefined;
+    try {
+      if (!cdp || !this.#downloadDir) {
+        error = "The download could not be tracked.";
+      } else {
+        const state = await cdp.done;
+        temp = join(this.#downloadDir, cdp.guid);
+        this.#downloads.delete(cdp.guid);
+        if (state !== "completed") {
+          error = state === "canceled" ? "The download was canceled." : `The download ended ${state}.`;
+        } else if (!existsSync(temp)) {
+          error = "The download did not produce a file.";
+        } else {
+          path = temp;
+          size = statSync(temp).size;
+          const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+          if (size > limit) {
+            error = `The file is larger than the ${Math.max(1, Math.round(limit / (1024 * 1024)))} MiB download limit.`;
+          } else {
+            file = new Uint8Array(readFileSync(temp)) as Uint8Array<ArrayBuffer>;
+          }
+        }
+      }
+    } catch (caught) {
+      error = error ?? first(caught);
+    } finally {
+      if (temp) rmSync(temp, { force: true });
+    }
+    const state = error ? "interrupted" : "complete";
+    this.#emit({
+      type: "download",
+      key: win.key,
+      download: {
+        name,
+        size,
+        mediaType: "application/octet-stream",
+        path,
+        state,
+        ...(error ? { error } : {}),
+      },
+      ...(file ? { file } : {}),
+    });
   }
 
   async pageInfo(key: string): Promise<PageInfo> {
@@ -783,10 +1032,64 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
   }
 
+  armDownload(key: string): void {
+    const win = this.#wins.get(key);
+    if (!win) return;
+    const now = Date.now();
+    win.downloadArmedAt = now;
+    win.lastAgentActionAt = now;
+  }
+
+  setDownloadLimitBytes(limit: () => number): void {
+    this.#downloadLimit = limit;
+  }
+
+  async captureDownload(key: string, url: string): Promise<CapturedDownload> {
+    const win = this.#win(key);
+    const maxBytes = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+    const result = (await this.#guard("capture download", () =>
+      win.page.evaluate(`(${CAPTURE_DOWNLOAD})(${JSON.stringify({ url, maxBytes })})`),
+    )) as { ok: boolean; error?: string; name?: string; mediaType?: string; base64?: string };
+    if (!result.ok) throw new Error(result.error ?? "The page could not fetch that address.");
+    const bytes = new Uint8Array(Buffer.from(result.base64 ?? "", "base64")) as Uint8Array<ArrayBuffer>;
+    return {
+      name: result.name || "download",
+      mediaType: result.mediaType || "",
+      bytes,
+      url,
+    };
+  }
+
+  #setSavePickerActive(win: Win, active: boolean): void {
+    void win.page
+      .evaluate((on) => {
+        (window as { __reiSaveFilePickerActive?: boolean }).__reiSaveFilePickerActive = on;
+      }, active)
+      .catch(() => undefined);
+    if (active) {
+      if (!win.savePickerScriptId) return;
+      const identifier = win.savePickerScriptId;
+      win.savePickerScriptId = undefined;
+      void win.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => undefined);
+      return;
+    }
+    if (win.savePickerScriptId) return;
+    void win.cdp
+      .send("Page.addScriptToEvaluateOnNewDocument", {
+        source: "window.__reiSaveFilePickerActive = false;",
+      })
+      .then((result) => {
+        const identifier = (result as { identifier?: string } | undefined)?.identifier;
+        if (identifier) win.savePickerScriptId = identifier;
+      })
+      .catch(() => undefined);
+  }
+
   setDialogMode(key: string, mode: "auto" | "ask"): void {
     const win = this.#wins.get(key);
     if (!win) return;
     win.dialogMode = mode;
+    this.#setSavePickerActive(win, mode === "auto");
     // Leaving a takeover with a dialog still open: answer it the way "auto" would.
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
@@ -918,6 +1221,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async goto(key: string, url: string): Promise<PageInfo> {
     const win = this.#win(key);
+    this.#acted(win);
     try {
       const go = () =>
         this.#guard(
@@ -934,7 +1238,10 @@ export class CdpBrowserDriver implements BrowserDriver {
       await win.page.waitForLoadState("load", { timeout: 5_000 }).catch(() => undefined);
     } catch (error) {
       const text = first(error);
-      if (/Download is starting/i.test(text)) throw new Error("That address is a file download, which is not allowed.");
+      if (/Download is starting/i.test(text))
+        throw new Error(
+          "That address started a file download. Use browser_wait with download=true to get it from the Library, or browser_download with its url.",
+        );
       if (/ERR_BLOCKED_BY_CLIENT/.test(text)) throw new Error("That navigation was blocked.");
       if (/Timeout/i.test(text)) {
         // A slow page is still a page: report what is there.
@@ -1258,6 +1565,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async press(key: string, name: string): Promise<void> {
     const win = this.#win(key);
+    this.#acted(win);
     const press = () => this.#guard("press", () => win.page.keyboard.press(name));
     await (/^(numpad)?enter$/i.test(name) ? this.#settle(win, press) : press()).catch((e: unknown) => {
       throw new Error(`Could not press ${name.slice(0, 40)}: ${first(e)}`);
@@ -1266,6 +1574,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async back(key: string): Promise<boolean> {
     const win = this.#win(key);
+    this.#acted(win);
     // The response is null for a data: page or a same-document step, so ask the history instead. The blank page the
     // window started on is not a page to go back to.
     const history = (await this.#guard("back", () => win.cdp.send("Page.getNavigationHistory"))) as {
@@ -1645,9 +1954,15 @@ export class CdpBrowserDriver implements BrowserDriver {
       this.#stopScreencast(win);
     }
     this.#wins.clear();
+    this.#finishDownloads("canceled");
     const browser = this.#browser;
     this.#browser = undefined;
     // Disconnects without closing Chromium itself: connectOverCDP's close() only drops the connection.
     await browser?.close().catch(() => undefined);
+    if (this.#ownDownloadDir && this.#downloadDir) {
+      rmSync(this.#downloadDir, { recursive: true, force: true });
+      this.#downloadDir = undefined;
+      this.#ownDownloadDir = false;
+    }
   }
 }

@@ -48,7 +48,9 @@ final class LinkController {
       browser: BrowserStatus(
         paired: relay.paired,
         connected: relay.browser.map { "\($0["name"].text) \($0["version"].text)".trimmingCharacters(in: .whitespaces) },
-        code: relay.code?.value, codeExpires: relay.code?.expires),
+        code: relay.code?.value, codeExpires: relay.code?.expires,
+        downloadDir: relay.downloadDir?.path, downloadsReady: relay.downloadDir != nil,
+        downloadsError: relay.downloadProblem),
       folderStatuses: envStreams.folderStatuses,
       workspaceActivity: envStreams.activity,
       mcp: mcp.status)
@@ -175,7 +177,9 @@ final class LinkController {
   /// Brings the link, the status item and the shortcut in line with the settings.
   private func apply() {
     let settings = store.settings
-    relay.set(on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins)
+    relay.set(
+      on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins,
+      saveToDownloads: settings.browserSaveToDownloads)
     mcp.set(settings.mcpServers, lending: settings.lend && settings.server != nil)
     envStreams.set(settings, lending: settings.lend && settings.server != nil)
     if DevLink.target != nil, settings.browser, !relay.paired, relay.code == nil {

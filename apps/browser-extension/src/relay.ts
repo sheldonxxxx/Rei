@@ -9,10 +9,12 @@ import type { BrowserEvent } from "./wire.ts";
 
 const DEBUGGER_VERSION = "1.3";
 const GROUP_TITLE = "Rei";
-/** How long a `Page.downloadWillBegin` waits for Chrome's download item with its URL. */
-const MATCH_MS = 30_000;
+/** How long a CDP `downloadWillBegin` waits for Chrome's download item with its URL. */
+const MATCH_MS = 60_000;
 /** Without that event: a download that starts this soon after Rei acted in a tab is taken to be that tab's. */
-const FALLBACK_MS = 5_000;
+const FALLBACK_MS = 30_000;
+/** Key prefix for a download item → tab mapping persisted across MV3 worker restarts. */
+const DOWNLOAD_KEY = "reiDownload:";
 /** Chrome DevTools methods a tab must never run at Rei's request: they affect the whole browser profile. */
 const BLOCKED_METHODS = new Set([
   "Network.clearBrowserCookies",
@@ -50,11 +52,22 @@ interface Inflight {
   finished: Promise<void>;
 }
 
+interface CdpDownload {
+  tabId: number;
+  guid?: string;
+  url: string;
+  suggestedFilename?: string;
+  at: number;
+  totalBytes?: number;
+}
+
 interface Tab {
   /** The owner lent it: Rei detaches and ungroups it at the end instead of closing it. */
   lent: boolean;
   /** A lent tab Rei has taken (`tab.adopt`). */
   adopted?: boolean;
+  /** The main-frame URL, for matching a download's referrer. */
+  url: string;
   /** When Rei last navigated or sent input to it (the download fallback). */
   actedAt: number;
   /** The owner is in an active takeover of this tab (`tab.takeover`); only then may Page.bringToFront run. */
@@ -79,10 +92,16 @@ export class TabRelay {
   /** Tabs Rei is closing or giving back: their removal is not reported as the owner's. */
   readonly #leaving = new Set<number>();
   #blocked: string[] = [];
-  /** `Page.downloadWillBegin` seen, waiting for the download item. */
-  #willBegin: { tabId: number; url: string; at: number }[] = [];
-  /** Download item id → the tab it came from. */
+  /** CDP `downloadWillBegin` events seen, waiting for their `chrome.downloads` items. */
+  #cdpDownloads: CdpDownload[] = [];
+  /** Download item id → the tab it came from (mirrored in `chrome.storage.session`). */
   readonly #downloads = new Map<number, number>();
+  /** Download item id → its early metadata, for interrupted downloads with no final filename. */
+  readonly #downloadMeta = new Map<number, { tabId: number; name: string; totalBytes: number }>();
+  /** Downloads not attributed to a held tab: if Chrome redirected one into Rei Link's staging folder, rescue it. */
+  readonly #strayDownloads = new Set<number>();
+  /** Rei Link's private app-owned staging directory; `downloadPath` from server CDP calls is pinned to it. */
+  #downloadDir: string | undefined;
   /** Pending `chrome.debugger.sendCommand` calls, keyed by `${tabId}:${sessionId ?? ""}`. */
   readonly #inflight = new Map<string, Set<Inflight>>();
 
@@ -108,7 +127,8 @@ export class TabRelay {
         void this.#release(tabId, "The owner took the tab back.", true);
     };
     const onDownload = (item: DownloadItem) => this.#onDownload(item);
-    const onChanged = (delta: { id: number; state?: { current?: string } }) => void this.#onDownloadChanged(delta);
+    const onChanged = (delta: { id: number; state?: { current?: string }; error?: { current?: string } }) =>
+      void this.#onDownloadChanged(delta);
     c.debugger.onEvent.addListener(onEvent);
     c.debugger.onDetach.addListener(onDetach);
     c.tabs.onRemoved.addListener(onRemoved);
@@ -125,6 +145,13 @@ export class TabRelay {
       c.downloads.onCreated.removeListener(onDownload);
       c.downloads.onChanged.removeListener(onChanged);
     };
+  }
+
+  /** Rei Link's private staging folder for downloads; every held tab saves directly there without a Save As prompt. */
+  setDownloadDir(dir: string | undefined): void {
+    const trimmed = typeof dir === "string" ? dir.trim() : "";
+    this.#downloadDir = trimmed !== "" ? trimmed : undefined;
+    for (const [tabId] of this.#tabs) void this.#configureDownloads(tabId);
   }
 
   /** The sites the owner keeps from Rei: hosts (`bank.example`, with its subdomains) or origins. */
@@ -166,6 +193,7 @@ export class TabRelay {
       case "tab.takeover": {
         const tabId = this.#own(params.tabId);
         this.setTakeover(tabId, params.active === true);
+        this.#tabs.get(tabId)!.actedAt = this.#now();
         return {};
       }
       default:
@@ -176,7 +204,9 @@ export class TabRelay {
   /** Marks whether the owner is in an active takeover of a held tab (server takeover events). */
   setTakeover(tabId: number | string, active: boolean): void {
     const tab = this.#tabs.get(Number(tabId));
-    if (tab) tab.takeover = active;
+    if (!tab) return;
+    tab.takeover = active;
+    if (!active) tab.actedAt = this.#now();
   }
 
   /** Rei takes the tab lent most recently that it has not taken yet. */
@@ -202,8 +232,9 @@ export class TabRelay {
     if (blocked) throw new RelayError(`${blocked} is one of the sites you keep from Rei.`);
     if (!/^https?:/.test(url)) throw new RelayError("Only a web page (http or https) can be lent to Rei.");
     await this.#attach(tabId);
-    this.#tabs.set(tabId, { lent: true, actedAt: 0, takeover: false, domains: new Map() });
+    this.#tabs.set(tabId, { lent: true, url, actedAt: 0, takeover: false, domains: new Map() });
     await this.#group(tabId, tab.windowId);
+    await this.#configureDownloads(tabId);
     this.#emit({ type: "tab.lent", tabId: String(tabId), url, title: tab.title ?? "" });
   }
 
@@ -216,9 +247,11 @@ export class TabRelay {
   async releaseAll(): Promise<void> {
     const tabs = [...this.#tabs];
     this.#tabs.clear();
-    this.#willBegin = [];
+    this.#cdpDownloads = [];
     this.#downloads.clear();
+    this.#downloadMeta.clear();
     for (const [tabId] of tabs) this.#rejectInflight(tabId, "The tab was released.");
+    if (tabs[0] && this.#downloadDir) await this.#resetDownloadBehavior(tabs[0][0]);
     await Promise.all(
       tabs.map(async ([tabId, tab]) => {
         this.#leaving.add(tabId);
@@ -248,8 +281,9 @@ export class TabRelay {
       await this.#chrome.tabs.remove(tabId).catch(() => undefined);
       throw error;
     }
-    this.#tabs.set(tabId, { lent: false, actedAt: this.#now(), takeover: false, domains: new Map() });
+    this.#tabs.set(tabId, { lent: false, url, actedAt: this.#now(), takeover: false, domains: new Map() });
     await this.#group(tabId, win.id);
+    await this.#configureDownloads(tabId);
     if (url !== "about:blank") {
       try {
         await this.#trackedSend(tabId, { tabId }, "Page.navigate", { url });
@@ -268,6 +302,18 @@ export class TabRelay {
     if (BLOCKED_METHODS.has(method)) throw new RelayError(`${method} is blocked by the Rei extension.`);
     if (method === "Page.bringToFront" && !this.#tabs.get(tabId)!.takeover)
       throw new RelayError("Page.bringToFront is only allowed during an active takeover.");
+    if (method === "Browser.setDownloadBehavior" || method === "Page.setDownloadBehavior") {
+      const behavior = String(args?.behavior ?? "");
+      const next: Record<string, unknown> = { ...(args ?? {}) };
+      if (behavior === "allow" || behavior === "allowAndName") {
+        if (!this.#downloadDir) throw new RelayError("No staging download directory is configured.");
+        next.downloadPath = this.#downloadDir;
+        if (method === "Browser.setDownloadBehavior") next.eventsEnabled = true;
+      } else {
+        delete next.downloadPath;
+      }
+      args = next;
+    }
     if (method === "Page.navigate" || method === "Target.createTarget") {
       const raw = String(args?.url ?? "");
       const url = method === "Page.navigate" ? normalizeNavigateUrl(raw) : raw;
@@ -283,7 +329,12 @@ export class TabRelay {
       if (!recovered || this.#tabs.get(tabId) !== tab)
         throw new RelayError("The tab's debugger detached and could not be reattached.");
     }
-    if (method === "Page.navigate" || method.startsWith("Input.") || method === "Page.bringToFront")
+    if (
+      method === "Page.navigate" ||
+      method === "Page.reload" ||
+      method.startsWith("Input.") ||
+      method === "Page.bringToFront"
+    )
       tab.actedAt = this.#now();
     const target: DebuggeeTarget =
       typeof params.sessionId === "string" ? { tabId, sessionId: params.sessionId } : { tabId };
@@ -490,6 +541,7 @@ export class TabRelay {
       if (recovery.cancelled || this.#tabs.get(tabId) !== tab) return false;
       await this.#trackedSend(tabId, { tabId }, `${domain}.enable`, params).catch(() => undefined);
     }
+    if (!recovery.cancelled && this.#tabs.get(tabId) === tab) await this.#configureDownloads(tabId);
     for (const entry of this.#inflightFor(tabId).filter((e) => e.awaitingReplay && !e.settled)) {
       if (recovery.cancelled || this.#tabs.get(tabId) !== tab) return false;
       this.#issue(entry);
@@ -516,14 +568,78 @@ export class TabRelay {
       ...(params !== undefined ? { params } : {}),
       ...(source.sessionId ? { sessionId: source.sessionId } : {}),
     });
-    const p = params as { url?: string; frame?: { url?: string; parentId?: string } } | undefined;
-    if (method === "Page.downloadWillBegin" && p?.url) {
-      const now = this.#now();
-      this.#willBegin = [...this.#willBegin.filter((w) => now - w.at < MATCH_MS), { tabId, url: p.url, at: now }];
+    const p = params as
+      | {
+          url?: string;
+          guid?: string;
+          suggestedFilename?: string;
+          totalBytes?: number;
+          frame?: { url?: string; parentId?: string };
+        }
+      | undefined;
+    if ((method === "Page.downloadWillBegin" || method === "Browser.downloadWillBegin") && p?.url)
+      this.#noteCdpDownload(tabId, {
+        ...(p.guid ? { guid: p.guid } : {}),
+        url: p.url,
+        ...(p.suggestedFilename ? { suggestedFilename: p.suggestedFilename } : {}),
+      });
+    if (method === "Browser.downloadProgress" && p?.guid) {
+      const entry = this.#cdpDownloads.find((d) => d.guid === p.guid);
+      if (entry && typeof p.totalBytes === "number" && p.totalBytes > 0) entry.totalBytes = p.totalBytes;
     }
-    // The main frame reached a blocked site (a redirect, a link): the tab goes.
-    if (method === "Page.frameNavigated" && p?.frame && !p.frame.parentId && !source.sessionId)
+    if (method === "Page.frameNavigated" && p?.frame && !p.frame.parentId && !source.sessionId) {
+      const tab = this.#tabs.get(tabId);
+      if (tab && p.frame.url) tab.url = p.frame.url;
+      // The main frame reached a blocked site (a redirect, a link): the tab goes.
       this.#closeIfBlocked(tabId, p.frame.url ?? "");
+    }
+  }
+
+  #noteCdpDownload(tabId: number, info: { guid?: string; url: string; suggestedFilename?: string }): void {
+    const now = this.#now();
+    this.#cdpDownloads = this.#cdpDownloads.filter((d) => now - d.at < MATCH_MS);
+    const existing = info.guid ? this.#cdpDownloads.find((d) => d.tabId === tabId && d.guid === info.guid) : undefined;
+    if (existing) {
+      existing.url = info.url;
+      if (info.suggestedFilename) existing.suggestedFilename = info.suggestedFilename;
+      existing.at = now;
+      return;
+    }
+    this.#cdpDownloads.push({
+      tabId,
+      ...(info.guid ? { guid: info.guid } : {}),
+      url: info.url,
+      ...(info.suggestedFilename ? { suggestedFilename: info.suggestedFilename } : {}),
+      at: now,
+    });
+  }
+
+  /** Attach Chrome's download behavior for a newly held tab: save directly to Rei Link's staging folder, with events. */
+  async #configureDownloads(tabId: number): Promise<void> {
+    const downloadPath = this.#downloadDir;
+    if (!downloadPath) return;
+    try {
+      await this.#chrome.debugger.sendCommand({ tabId }, "Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath,
+        eventsEnabled: true,
+      });
+    } catch {
+      await this.#chrome.debugger
+        .sendCommand({ tabId }, "Page.setDownloadBehavior", { behavior: "allow", downloadPath })
+        .catch(() => undefined);
+    }
+  }
+
+  /** When the last Rei tab releases, stop redirecting profile-wide downloads into the hidden staging folder. */
+  async #resetDownloadBehavior(tabId: number): Promise<void> {
+    try {
+      await this.#chrome.debugger.sendCommand({ tabId }, "Browser.setDownloadBehavior", { behavior: "default" });
+    } catch {
+      await this.#chrome.debugger
+        .sendCommand({ tabId }, "Page.setDownloadBehavior", { behavior: "default" })
+        .catch(() => undefined);
+    }
   }
 
   async #onCreated(tab: ChromeTab): Promise<void> {
@@ -538,8 +654,9 @@ export class TabRelay {
     } catch {
       return;
     }
-    this.#tabs.set(tabId, { lent: false, actedAt: this.#now(), takeover: false, domains: new Map() });
+    this.#tabs.set(tabId, { lent: false, url, actedAt: this.#now(), takeover: false, domains: new Map() });
     await this.#group(tabId, tab.windowId);
+    await this.#configureDownloads(tabId);
     this.#emit({
       type: "tab.opened",
       tabId: String(tabId),
@@ -550,36 +667,136 @@ export class TabRelay {
   }
 
   #onDownload(item: DownloadItem): void {
-    const now = this.#now();
-    const urls = new Set([item.url, item.finalUrl].filter((u): u is string => !!u));
-    const matched = this.#willBegin.find((w) => urls.has(w.url) && now - w.at < MATCH_MS);
-    let tabId = matched?.tabId;
-    if (matched) this.#willBegin = this.#willBegin.filter((w) => w !== matched);
-    else {
-      // No DevTools event named it: the tab Rei acted in last, if that was a moment ago.
-      const recent = [...this.#tabs]
-        .filter(([, t]) => now - t.actedAt < FALLBACK_MS)
-        .sort((a, b) => b[1].actedAt - a[1].actedAt);
-      tabId = recent[0]?.[0];
+    const matched = this.#matchDownload(item, this.#now());
+    if (!matched) {
+      if (this.#downloadDir) this.#strayDownloads.add(item.id);
+      return;
     }
-    if (tabId !== undefined) this.#downloads.set(item.id, tabId);
+    const tabId = matched.tabId;
+    const name =
+      baseName(item.filename) || matched.suggestedFilename || nameFromUrl(item.finalUrl ?? item.url) || "download";
+    const totalBytes = item.totalBytes > 0 ? item.totalBytes : (matched.totalBytes ?? 0);
+    this.#downloads.set(item.id, tabId);
+    this.#downloadMeta.set(item.id, { tabId, name, totalBytes });
+    void this.#chrome.storage.session.set({ [`${DOWNLOAD_KEY}${item.id}`]: tabId });
+    this.#emit({
+      type: "download.started",
+      tabId: String(tabId),
+      downloadId: item.id,
+      name,
+      totalBytes,
+    });
   }
 
-  async #onDownloadChanged(delta: { id: number; state?: { current?: string } }): Promise<void> {
-    const tabId = this.#downloads.get(delta.id);
+  /** Multi-signal attribution: CDP download event, then referrer tab, then takeover tab, then recent action. */
+  #matchDownload(
+    item: DownloadItem,
+    now: number,
+  ): { tabId: number; suggestedFilename?: string; totalBytes?: number } | undefined {
+    this.#cdpDownloads = this.#cdpDownloads.filter((d) => now - d.at < MATCH_MS);
+    const itemName = baseName(item.filename);
+    const urls = new Set([item.url, item.finalUrl].filter((u): u is string => !!u));
+    let found = -1;
+    if (item.guid) found = this.#cdpDownloads.findIndex((d) => d.guid === item.guid);
+    if (found < 0) {
+      for (let i = this.#cdpDownloads.length - 1; i >= 0; i--) {
+        const entry = this.#cdpDownloads[i]!;
+        if (urls.has(entry.url) || (itemName !== "" && entry.suggestedFilename === itemName)) {
+          found = i;
+          break;
+        }
+      }
+    }
+    if (found >= 0) {
+      const [entry] = this.#cdpDownloads.splice(found, 1);
+      return {
+        tabId: entry!.tabId,
+        ...(entry!.suggestedFilename ? { suggestedFilename: entry!.suggestedFilename } : {}),
+        ...(entry!.totalBytes ? { totalBytes: entry!.totalBytes } : {}),
+      };
+    }
+    const referrer = item.referrer?.trim();
+    if (referrer) {
+      const exact = [...this.#tabs]
+        .filter(([, tab]) => tab.url === referrer)
+        .sort((a, b) => b[1].actedAt - a[1].actedAt)[0];
+      if (exact) return { tabId: exact[0] };
+      const origin = originOf(referrer);
+      if (origin) {
+        const byReferrer = [...this.#tabs]
+          .filter(([, tab]) => originOf(tab.url) === origin)
+          .sort((a, b) => b[1].actedAt - a[1].actedAt)[0];
+        if (byReferrer) return { tabId: byReferrer[0] };
+      }
+    }
+    const takeover = [...this.#tabs].filter(([, tab]) => tab.takeover).sort((a, b) => b[1].actedAt - a[1].actedAt)[0];
+    if (takeover) return { tabId: takeover[0] };
+    // No signal named it: the tab Rei acted in last, if that was a moment ago.
+    const recent = [...this.#tabs]
+      .filter(([, tab]) => now - tab.actedAt < FALLBACK_MS)
+      .sort((a, b) => b[1].actedAt - a[1].actedAt);
+    return recent[0] ? { tabId: recent[0][0] } : undefined;
+  }
+
+  async #onDownloadChanged(delta: {
+    id: number;
+    state?: { current?: string };
+    error?: { current?: string };
+  }): Promise<void> {
     const state = delta.state?.current;
-    if (tabId === undefined || (state !== "complete" && state !== "interrupted")) return;
+    if (state !== "complete" && state !== "interrupted") return;
+    let tabId = this.#downloads.get(delta.id);
+    let fromStorage = false;
+    if (tabId === undefined) {
+      const key = `${DOWNLOAD_KEY}${delta.id}`;
+      const stored = await this.#chrome.storage.session.get([key]);
+      const value = stored[key];
+      if (typeof value === "number") {
+        tabId = value;
+        fromStorage = true;
+      }
+    }
+    const meta = this.#downloadMeta.get(delta.id);
+    const stray = this.#strayDownloads.delete(delta.id);
     this.#downloads.delete(delta.id);
-    if (state !== "complete") return;
+    this.#downloadMeta.delete(delta.id);
+    void this.#chrome.storage.session.remove([`${DOWNLOAD_KEY}${delta.id}`]);
+    if (tabId === undefined) {
+      if (!stray) return;
+      const [item] = await this.#chrome.downloads.search({ id: delta.id });
+      const path = item?.filename ?? "";
+      if (state !== "complete" || !this.#downloadDir || !isInsideDir(path, this.#downloadDir)) return;
+      this.#emit({
+        type: "download.orphan",
+        downloadId: delta.id,
+        name: baseName(path) || item?.url?.split("/").pop() || "download",
+        path,
+      });
+      return;
+    }
+    // A mapping restored from session storage only exists for Rei-attributed downloads; after an MV3 worker restart
+    // #tabs is empty until the server reopens tabs, but the download event must still reach the server.
+    if (!fromStorage && !this.#tabs.has(tabId)) return;
     const [item] = await this.#chrome.downloads.search({ id: delta.id });
-    if (!item?.filename) return;
+    const name =
+      (item && baseName(item.filename)) || meta?.name || (item && nameFromUrl(item.finalUrl ?? item.url)) || "download";
+    const size =
+      item?.fileSize && item.fileSize > 0
+        ? item.fileSize
+        : item?.totalBytes && item.totalBytes > 0
+          ? item.totalBytes
+          : (meta?.totalBytes ?? 0);
+    const error = state === "interrupted" ? (delta.error?.current ?? item?.error ?? "Download interrupted") : undefined;
     this.#emit({
       type: "download",
       tabId: String(tabId),
-      name: baseName(item.filename),
-      size: item.fileSize && item.fileSize > 0 ? item.fileSize : Math.max(item.totalBytes, 0),
-      mediaType: item.mime || "application/octet-stream",
-      path: item.filename,
+      downloadId: delta.id,
+      state,
+      name,
+      size,
+      mediaType: item?.mime || "application/octet-stream",
+      path: item?.filename ?? "",
+      ...(error ? { error } : {}),
     });
   }
 
@@ -597,6 +814,7 @@ export class TabRelay {
     this.#rejectInflight(tabId, "The tab was released.");
     this.#leaving.add(tabId);
     try {
+      if (this.#tabs.size === 0 && this.#downloadDir) await this.#resetDownloadBehavior(tabId);
       await this.#chrome.debugger.detach({ tabId }).catch(() => undefined);
       if (tab.lent || keepOpen) await this.#chrome.tabs.ungroup(tabId).catch(() => undefined);
       else await this.#chrome.tabs.remove(tabId).catch(() => undefined);
@@ -674,3 +892,27 @@ function hostOf(value: string): string {
 }
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() || path;
+
+/** True when `path` is strictly inside `directory` (so a stray download in staging is the one to rescue). */
+function isInsideDir(path: string, directory: string): boolean {
+  const root = directory.replace(/[\\/]+$/, "");
+  if (root === "") return false;
+  return path !== root && (path.startsWith(`${root}/`) || path.startsWith(`${root}\\`));
+}
+
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function nameFromUrl(url: string): string {
+  try {
+    const part = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+    return decodeURIComponent(part);
+  } catch {
+    return "";
+  }
+}

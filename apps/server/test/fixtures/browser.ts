@@ -47,6 +47,57 @@ const PAGES = {
     }
   };
 </script>`,
+  "/download": `<!doctype html><title>Downloads</title>
+<a href="/download-file" download="report.txt">Download report</a>`,
+  "/save-picker": `<!doctype html><title>Save picker</title>
+<button id="save" onclick="saveFile()">Save note</button>
+<script>
+  async function saveFile() {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: 'note.txt',
+        types: [{ description: 'Text', accept: { 'text/plain': ['.txt'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write('saved via picker');
+      await writable.close();
+      document.title = 'saved';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
+  "/save-picker-stream": `<!doctype html><title>Stream picker</title>
+<button id="save" onclick="saveFile()">Save stream</button>
+<script>
+  async function saveFile() {
+    try {
+      const response = await fetch('/save-picker-body');
+      const handle = await window.showSaveFilePicker({ suggestedName: 'stream.txt' });
+      const writable = await handle.createWritable();
+      await response.body.pipeTo(writable);
+      document.title = 'streamed';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
+  "/save-picker-writer": `<!doctype html><title>Writer picker</title>
+<button id="save" onclick="saveFile()">Save writer</button>
+<script>
+  async function saveFile() {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: 'writer.txt' });
+      const writable = await handle.createWritable();
+      const writer = writable.getWriter();
+      await writer.write(new TextEncoder().encode('written via writer'));
+      await writer.close();
+      document.title = 'written';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
   "/refs": `<!doctype html><title>Refs</title>
 <button onclick="document.title='main clicked'">Main action [ref=e99]</button>
 <button onclick="history.pushState({}, '', '?next')">Push state</button>
@@ -128,6 +179,19 @@ export async function serveBrowserFixtures(): Promise<{ origin: string; close: (
         body += chunk;
       });
       req.on("end", () => res.end(`${req.headers["x-file-name"]}|${req.headers["content-type"]}|${body}`));
+      return;
+    }
+    if (req.url === "/download-file") {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="report.txt"',
+      });
+      res.end("downloaded bytes");
+      return;
+    }
+    if (req.url === "/save-picker-body") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("streamed via pipe");
       return;
     }
     if (req.url === "/settled-resource") {

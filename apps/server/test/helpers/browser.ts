@@ -6,6 +6,7 @@ import {
   type BrowserUploadFile,
   type BrowserUploadTarget,
   type BrowserWait,
+  type CapturedDownload,
   type DriverEvent,
   type ElementInfo,
   type HtmlPreviewOptions,
@@ -66,6 +67,7 @@ export class FakeBrowser implements BrowserDriver {
   selected: string[][] = [];
   uploads: BrowserUploadFile[] = [];
   dialogs: { key: string; accept: boolean; text?: string }[] = [];
+  captures = new Map<string, CapturedDownload>();
   viewportSize: Viewport = { width: 1000, height: 700 };
   /** While set, openWindow waits for it. */
   openGate: Promise<void> | undefined;
@@ -74,6 +76,7 @@ export class FakeBrowser implements BrowserDriver {
   focusedFieldValue: { role: string; name: string } | null = { role: "textbox", name: "Card number" };
   previews: HtmlPreviewOptions[] = [];
   previewResponder: ((opts: HtmlPreviewOptions) => Partial<HtmlPreviewResult>) | undefined;
+  downloadLimit: (() => number) | undefined;
   readonly #listeners = new Set<(e: DriverEvent) => void>();
 
   page(url: string, page: FakePage): this {
@@ -282,6 +285,21 @@ export class FakeBrowser implements BrowserDriver {
     const w = this.wins.get(key);
     if (w) w.dialogMode = mode;
     this.calls.push(`dialogMode ${key} ${mode}`);
+  }
+  armDownload(key: string): void {
+    this.#win(key);
+    this.calls.push(`armDownload ${key}`);
+  }
+  async captureDownload(key: string, url: string): Promise<CapturedDownload> {
+    this.#win(key);
+    this.calls.push(`captureDownload ${key} ${url}`);
+    const found = this.captures.get(url);
+    if (!found) throw new Error(`No captured resource at ${url}.`);
+    return { ...found, bytes: found.bytes.slice() as Uint8Array<ArrayBuffer> };
+  }
+  setDownloadLimitBytes(limit: () => number): void {
+    this.downloadLimit = limit;
+    this.calls.push("setDownloadLimitBytes");
   }
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void {
     const w = this.wins.get(key);

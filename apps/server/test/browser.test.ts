@@ -10,6 +10,7 @@ import { ToolCatalog } from "../src/pi/policy-ext.ts";
 import { nullLogger } from "../src/util/log.ts";
 import { approve, askApproval, decide, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, el, type FakeBrowser, startBrowserServer } from "./helpers/browser.ts";
+import { until } from "./helpers/client.ts";
 import { unfence } from "./helpers/fence.ts";
 import { chat, detail, settled } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
@@ -971,6 +972,321 @@ describe("the browser tools", () => {
       expect(s.fake.count("click")).toBe(before);
       // Without a click, a batch is internal and nothing asks, even in Strict.
       expect((await run(s, strict, [{ action: "press", key: "Tab" }])).last!.isError).toBe(false);
+    });
+  });
+
+  describe("downloads", () => {
+    const bytesOf = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>;
+
+    it("browser_wait(download=true) waits for started → finished Library save and returns the file ids", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const pending = callTool(s, id, "browser_wait", { download: true, timeout_s: 2 });
+      await new Promise((r) => setTimeout(r, 20));
+      const bytes = bytesOf("the report");
+      s.fake.emit({ type: "download.started", key: id, name: "report.pdf", totalBytes: bytes.length });
+      s.fake.emit({
+        type: "download",
+        key: id,
+        download: {
+          name: "report.pdf",
+          size: bytes.length,
+          mediaType: "application/pdf; charset=binary",
+          path: "/tmp/report.pdf",
+          state: "complete",
+        },
+        file: bytes,
+      });
+      const result = (await pending).last!;
+      expect(result.isError).toBe(false);
+      const saved = JSON.parse(result.text);
+      expect(saved).toMatchObject({
+        fileId: expect.any(String),
+        versionId: expect.any(String),
+        name: "report.pdf",
+        mediaType: "application/pdf",
+        size: bytes.length,
+      });
+      expect(saved.fileId).not.toBe("");
+      expect(saved.versionId).not.toBe("");
+      expect(
+        s.host.plane.store.db.get<{ media_type: string }>(
+          "SELECT media_type FROM attachments WHERE name = ?",
+          "report.pdf",
+        )?.media_type,
+      ).toBe("application/pdf");
+      // Rejected combinations and bounded timeout.
+      expect((await callTool(s, id, "browser_wait", { download: true, text: "x" })).last!.isError).toBe(true);
+      expect((await callTool(s, id, "browser_wait", { download: true, timeout_s: 61 })).last!.isError).toBe(true);
+      const timeout = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 0.01 })).last!;
+      expect(timeout.isError).toBe(true);
+      expect(timeout.text).toContain("browser_takeover");
+    });
+
+    it("returns a download that finished just before browser_wait and reports interruption/takeover guidance", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const bytes = bytesOf("late file");
+      s.fake.emit({
+        type: "download",
+        key: id,
+        download: {
+          name: "notes.txt",
+          size: bytes.length,
+          mediaType: "application/octet-stream",
+          path: "/tmp/notes.txt",
+          state: "complete",
+        },
+        file: bytes,
+      });
+      await until(
+        () => s.host.plane.store.db.get("SELECT id FROM attachments WHERE name = ?", "notes.txt") !== undefined,
+        5_000,
+        "the completed download",
+      );
+      const result = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 2 })).last!;
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.text)).toMatchObject({ name: "notes.txt", mediaType: "text/plain", size: bytes.length });
+
+      s.fake.emit({
+        type: "download",
+        key: id,
+        download: {
+          name: "broken.bin",
+          size: 99,
+          mediaType: "application/octet-stream",
+          path: "/tmp/broken.bin",
+          state: "interrupted",
+          error: "NETWORK_FAILED",
+        },
+      });
+      const failed = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 2 })).last!;
+      expect(failed.isError).toBe(true);
+      expect(failed.text).toContain("NETWORK_FAILED");
+      expect(failed.text).toContain("browser_takeover");
+    });
+
+    it("browser_download(ref) clicks under policy, arms the download, and waits end-to-end", async () => {
+      const s = await start();
+      s.fake.page(SHOP, { title: "Files", snapshot: '- button "Download report" [ref=e2]' });
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const bytes = bytesOf("the report bytes");
+      const click = vi.spyOn(s.fake, "click").mockImplementation(async (key) => {
+        s.fake.emit({ type: "download.started", key, name: "report.txt", totalBytes: bytes.length });
+        s.fake.emit({
+          type: "download",
+          key,
+          download: {
+            name: "report.txt",
+            size: bytes.length,
+            mediaType: "text/plain",
+            path: "/tmp/report.txt",
+            state: "complete",
+          },
+          file: bytes,
+        });
+      });
+      const result = (await callTool(s, id, "browser_download", { ref: "p1e2", element: "Download report" })).last!;
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.text)).toMatchObject({
+        fileId: expect.any(String),
+        versionId: expect.any(String),
+        name: "report.txt",
+        mediaType: "text/plain",
+        size: bytes.length,
+      });
+      expect(s.fake.calls).toContain(`armDownload ${id}`);
+      expect(click).toHaveBeenCalledWith(id, "p1e2");
+      expect(s.host.plane.catalog.get("browser_download")).toMatchObject({
+        connector: "browser",
+        operation: "download",
+        actionClass: "read_external",
+      });
+      const policy = s.host.plane.catalog.get("browser_download")!;
+      expect(policy.summary({ ref: "p1e2", element: "Download report" }, { pageHost: "shop.example" })).toBe(
+        'Download from "Download report" on shop.example',
+      );
+    });
+
+    it("browser_download(url) captures in-page resources (including blob:/data:) and normalizes MIME", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const bytes = bytesOf("png bytes");
+      s.fake.captures.set("https://files.example/photo.png", {
+        name: "photo.png",
+        mediaType: "application/octet-stream",
+        bytes,
+        url: "https://files.example/photo.png",
+      });
+      s.fake.captures.set("blob:https://shop.example/abc", {
+        name: "diagram.pdf",
+        mediaType: "application/pdf; charset=binary",
+        bytes: bytesOf("pdf"),
+        url: "blob:https://shop.example/abc",
+      });
+      const png = (await callTool(s, id, "browser_download", { url: "https://files.example/photo.png" })).last!;
+      expect(png.isError).toBe(false);
+      expect(JSON.parse(png.text)).toMatchObject({ name: "photo.png", mediaType: "image/png", size: bytes.length });
+      expect(s.fake.calls).toContain(`captureDownload ${id} https://files.example/photo.png`);
+      const pdf = (await callTool(s, id, "browser_download", { url: "blob:https://shop.example/abc" })).last!;
+      expect(pdf.isError).toBe(false);
+      expect(JSON.parse(pdf.text)).toMatchObject({ name: "diagram.pdf", mediaType: "application/pdf", size: 3 });
+      expect((await callTool(s, id, "browser_download", {})).last!.isError).toBe(true);
+      expect(
+        (await callTool(s, id, "browser_download", { ref: "p1e2", url: "https://files.example/photo.png" })).last!
+          .isError,
+      ).toBe(true);
+      s.fake.captures.delete("https://files.example/missing");
+      expect((await callTool(s, id, "browser_download", { url: "https://files.example/missing" })).last).toMatchObject({
+        isError: true,
+        text: expect.stringContaining("No captured resource"),
+      });
+    });
+
+    it("saves container-window downloads into Library and notes unsolicited ones", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const bytes = bytesOf("photo");
+      s.fake.emit({ type: "download.started", key: id, name: "photo.png", totalBytes: bytes.length });
+      s.fake.emit({
+        type: "download",
+        key: id,
+        download: {
+          name: "photo.png",
+          size: bytes.length,
+          mediaType: "application/octet-stream",
+          path: "/tmp/photo.png",
+          state: "complete",
+        },
+        file: bytes,
+      });
+      await until(
+        () => s.host.plane.store.db.get("SELECT id FROM attachments WHERE name = ?", "photo.png") !== undefined,
+        5_000,
+        "the container download",
+      );
+      const row = s.host.plane.store.db.get<{ media_type: string }>(
+        "SELECT media_type FROM attachments WHERE name = ?",
+        "photo.png",
+      );
+      expect(row?.media_type).toBe("image/png");
+      const next = (await callTool(s, id, "browser_snapshot", { view: "text" })).last!;
+      expect(next.text).toMatch(/Downloaded "photo\.png" \(Library file \S+\) into the Library\./);
+      // The same window's completed wait can consume a recent download only once; a fresh one works after.
+      const waited = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 2 })).last!;
+      expect(waited.isError).toBe(false);
+      expect(JSON.parse(waited.text)).toMatchObject({ name: "photo.png", mediaType: "image/png", size: bytes.length });
+    });
+
+    it("validates browser_download(url) schemes, applies the private-site guard, and targets its URL host in policy", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      for (const url of ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)"]) {
+        const result = (await callTool(s, id, "browser_download", { url })).last!;
+        expect(result.isError).toBe(true);
+        expect(result.text).toContain("Only http(s), blob: or data: URLs");
+      }
+      expect(s.fake.calls.some((call) => call.startsWith("captureDownload"))).toBe(false);
+
+      const safe = bytesOf("safe");
+      s.fake.captures.set("https://shop.example/safe.txt", {
+        name: "safe.txt",
+        mediaType: "text/plain",
+        bytes: safe,
+        url: "https://shop.example/safe.txt",
+      });
+      const relative = (await callTool(s, id, "browser_download", { url: "/safe.txt" })).last!;
+      expect(relative.isError).toBe(false);
+      expect(s.fake.calls).toContain(`captureDownload ${id} https://shop.example/safe.txt`);
+
+      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.fake.captures.set("https://files.example/secret.txt", {
+        name: "secret.txt",
+        mediaType: "text/plain",
+        bytes: bytesOf("secret"),
+        url: "https://files.example/secret.txt",
+      });
+      const blocked = (await callTool(s, id, "browser_download", { url: "https://files.example/secret.txt" })).last!;
+      expect(blocked.isError).toBe(true);
+      expect(blocked.text).toContain("files.example");
+      expect(s.fake.calls).not.toContain(`captureDownload ${id} https://files.example/secret.txt`);
+      const allowed = (await callTool(s, id, "browser_download", { url: "https://shop.example/safe.txt" })).last!;
+      expect(allowed.isError).toBe(false);
+
+      const policy = s.host.plane.catalog.get("browser_download")!;
+      const row = s.host.plane.store.getSessionRow(id)!;
+      const facts = await policy.inspect!({ url: "https://files.example/photo.png" }, row, {} as never);
+      expect(policy.destination!({ url: "https://files.example/photo.png" }, facts)).toBe("files.example");
+      const relativeFacts = await policy.inspect!({ url: "/safe.txt" }, row, {} as never);
+      expect(policy.destination!({ url: "/safe.txt" }, relativeFacts)).toBe("shop.example");
+    });
+
+    it("browser_download(ref) does not return a previous unconsumed download instead of the new one", async () => {
+      const s = await start();
+      s.fake.page(SHOP, { title: "Files", snapshot: '- button "Download report" [ref=e2]' });
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const oldBytes = bytesOf("old file");
+      s.fake.emit({
+        type: "download",
+        key: id,
+        download: {
+          name: "old.txt",
+          size: oldBytes.length,
+          mediaType: "text/plain",
+          path: "/tmp/old.txt",
+          state: "complete",
+        },
+        file: oldBytes,
+      });
+      await until(
+        () => s.host.plane.store.db.get("SELECT id FROM attachments WHERE name = ?", "old.txt") !== undefined,
+        5_000,
+        "the earlier download",
+      );
+      const newBytes = bytesOf("new file");
+      vi.spyOn(s.fake, "click").mockImplementation(async (key) => {
+        s.fake.emit({ type: "download.started", key, name: "new.txt", totalBytes: newBytes.length });
+        s.fake.emit({
+          type: "download",
+          key,
+          download: {
+            name: "new.txt",
+            size: newBytes.length,
+            mediaType: "text/plain",
+            path: "/tmp/new.txt",
+            state: "complete",
+          },
+          file: newBytes,
+        });
+      });
+      const result = (await callTool(s, id, "browser_download", { ref: "p1e2", element: "Download report" })).last!;
+      expect(result.isError).toBe(false);
+      expect(JSON.parse(result.text)).toMatchObject({ name: "new.txt", size: newBytes.length });
+    });
+
+    it("fails browser_wait(download=true) promptly when the window closes", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      const waiting = callTool(s, id, "browser_wait", { download: true, timeout_s: 60 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      s.fake.drop(id);
+      const result = (await waiting).last!;
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("closed");
     });
   });
 

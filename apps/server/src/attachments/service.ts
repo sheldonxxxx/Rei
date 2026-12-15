@@ -54,6 +54,62 @@ export interface UploadStream {
 
 /** The most a caller may read of one file into the server's memory with `bytes`. Larger files are streamed. */
 export const MEMORY_READ_MAX_BYTES = 100 * 1024 * 1024;
+
+const EXTENSION_MEDIA_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  avif: "image/avif",
+  svg: "image/svg+xml",
+  ico: "image/x-icon",
+  pdf: "application/pdf",
+  txt: "text/plain",
+  log: "text/plain",
+  md: "text/markdown",
+  html: "text/html",
+  htm: "text/html",
+  css: "text/css",
+  js: "text/javascript",
+  mjs: "text/javascript",
+  json: "application/json",
+  xml: "application/xml",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  zip: "application/zip",
+  gz: "application/gzip",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+  mp4: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
+  odp: "application/vnd.oasis.opendocument.presentation",
+  rtf: "application/rtf",
+  wasm: "application/wasm",
+};
+
+/** Normalizes a browser-reported MIME type: strips parameters and falls back to the filename's extension. */
+export function normalizeMediaType(type: string | undefined, name: string): string {
+  const base = (type ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const valid = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(base) ? base : "";
+  if (valid && valid !== "application/octet-stream") return valid;
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const ext = dot > 0 ? lower.slice(dot + 1) : "";
+  return Object.hasOwn(EXTENSION_MEDIA_TYPES, ext) ? EXTENSION_MEDIA_TYPES[ext]! : valid || "application/octet-stream";
+}
 const INLINE_IMAGE_LIMITS = { maxWidth: 2000, maxHeight: 2000, maxBytes: Math.floor(4.5 * 1024 * 1024) } as const;
 
 /** Maximum bytes of a text attachment inlined when Sandbox is disabled. */
@@ -144,9 +200,7 @@ export class AttachmentService {
         .split(/[\\/]/)
         .pop()
         ?.slice(0, 240) || "attachment";
-    const mediaType = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.type)
-      ? file.type.toLowerCase()
-      : "application/octet-stream";
+    const mediaType = normalizeMediaType(file.type, name);
     // An attachment-specific envelope prevents trace-blob deduplication from coupling their deletion lifetimes.
     const header = envelope(id);
     let staged: StagedFile;

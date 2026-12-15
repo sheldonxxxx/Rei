@@ -1,8 +1,9 @@
+import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DriverEvent } from "../src/browser/driver.ts";
 import { fieldRefusal } from "../src/browser/effects.ts";
 import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
-import { CdpBrowserDriver, isSubframeRequest, labelsOf } from "../src/node/browser-cdp.ts";
+import { CdpBrowserDriver, isAgentDownload, isSubframeRequest, labelsOf } from "../src/node/browser-cdp.ts";
 import { nullLogger } from "../src/util/log.ts";
 import { ACTION_FAILURES, serveBrowserFixtures } from "./fixtures/browser.ts";
 
@@ -80,6 +81,16 @@ describe("labelsOf", () => {
     const tree = Array.from({ length: 300 }, (_, i) => ({ role: "button", ref: `e${i}`, box: box(0, 0) }));
     expect(labelsOf(tree, view)).toHaveLength(150);
     expect(labelsOf(tree, view, 5)).toHaveLength(5);
+  });
+});
+
+describe("isAgentDownload", () => {
+  it("allows downloads shortly after an agent action or explicit browser_download arming", () => {
+    expect(isAgentDownload(1_000, undefined, 5_000)).toBe(true);
+    expect(isAgentDownload(1_000, undefined, 20_000)).toBe(false);
+    expect(isAgentDownload(0, 1_000, 50_000)).toBe(true);
+    expect(isAgentDownload(0, 1_000, 70_000)).toBe(false);
+    expect(isAgentDownload(0, undefined, 100_000)).toBe(false);
   });
 });
 
@@ -213,6 +224,124 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
     await driver.openWindow("c");
     expect(await driver.back("c")).toBe(false);
     await driver.closeWindow("c");
+  });
+
+  it("downloads a clicked file into the shared temp directory, emits it, and deletes the temp file", async () => {
+    const key = "download-test";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/download`);
+      events.length = 0;
+      await driver.click(key, ref(await snapshot(key), "link", "Download report"));
+      await until(() => events.some((event) => event.type === "download"));
+      const done = events.find((event) => event.type === "download")!;
+      expect(done).toMatchObject({
+        type: "download",
+        key,
+        download: { name: "report.txt", state: "complete", size: 16 },
+      });
+      if (done.type === "download") {
+        expect(new TextDecoder().decode(done.file)).toBe("downloaded bytes");
+        expect(existsSync(done.download.path)).toBe(false);
+      }
+      expect(events.some((event) => event.type === "download.started")).toBe(true);
+    } finally {
+      await driver.closeWindow(key);
+    }
+  });
+
+  it("intercepts showSaveFilePicker into a synthetic download without a OS panel and cleans up", async () => {
+    const key = "save-picker-test";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/save-picker`);
+      events.length = 0;
+      await driver.click(key, ref(await snapshot(key), "button", "Save note"));
+      await until(() => events.some((event) => event.type === "download"));
+      const done = events.find((event) => event.type === "download")!;
+      expect(done).toMatchObject({
+        type: "download",
+        key,
+        download: { name: "note.txt", state: "complete", size: 16 },
+      });
+      if (done.type === "download") {
+        expect(new TextDecoder().decode(done.file)).toBe("saved via picker");
+        expect(existsSync(done.download.path)).toBe(false);
+      }
+      expect(await title(key)).toBe("saved");
+    } finally {
+      await driver.closeWindow(key);
+    }
+  });
+
+  it("intercepts showSaveFilePicker when the page pipes a response body into the writable", async () => {
+    const key = "save-picker-stream";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/save-picker-stream`);
+      events.length = 0;
+      await driver.click(key, ref(await snapshot(key), "button", "Save stream"));
+      await until(() => events.some((event) => event.type === "download"));
+      const done = events.find((event) => event.type === "download")!;
+      expect(done).toMatchObject({
+        type: "download",
+        key,
+        download: { name: "stream.txt", state: "complete", size: "streamed via pipe".length },
+      });
+      if (done.type === "download") expect(new TextDecoder().decode(done.file)).toBe("streamed via pipe");
+      expect(await title(key)).toBe("streamed");
+    } finally {
+      await driver.closeWindow(key);
+    }
+  });
+
+  it("intercepts showSaveFilePicker when the page closes a getWriter() writer", async () => {
+    const key = "save-picker-writer";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/save-picker-writer`);
+      events.length = 0;
+      await driver.click(key, ref(await snapshot(key), "button", "Save writer"));
+      await until(() => events.some((event) => event.type === "download"));
+      const done = events.find((event) => event.type === "download")!;
+      expect(done).toMatchObject({
+        type: "download",
+        key,
+        download: { name: "writer.txt", state: "complete", size: "written via writer".length },
+      });
+      if (done.type === "download") expect(new TextDecoder().decode(done.file)).toBe("written via writer");
+      expect(await title(key)).toBe("written");
+    } finally {
+      await driver.closeWindow(key);
+    }
+  });
+
+  it("downloads from two windows into one shared directory without one overwriting the other", async () => {
+    await driver.openWindow("dl-a");
+    await driver.openWindow("dl-b");
+    try {
+      for (const key of ["dl-a", "dl-b"]) await driver.goto(key, `${fixtures.origin}/download`);
+      events.length = 0;
+      for (const key of ["dl-a", "dl-b"]) {
+        const snap = await snapshot(key);
+        await driver.click(key, ref(snap, "link", "Download report"));
+      }
+      await until(
+        () => events.filter((event) => event.type === "download" && event.key.startsWith("dl-")).length === 2,
+      );
+      const done = events.filter((event) => event.type === "download" && event.key.startsWith("dl-"));
+      for (const event of done) {
+        expect(event).toMatchObject({ download: { name: "report.txt", state: "complete", size: 16 } });
+        if (event.type === "download") {
+          expect(new TextDecoder().decode(event.file)).toBe("downloaded bytes");
+          expect(existsSync(event.download.path)).toBe(false);
+        }
+      }
+      expect(new Set(done.map((event) => event.key))).toEqual(new Set(["dl-a", "dl-b"]));
+    } finally {
+      await driver.closeWindow("dl-a");
+      await driver.closeWindow("dl-b");
+    }
   });
 
   it("takes a JPEG screenshot", async () => {

@@ -468,4 +468,13 @@ describe("browser idle setting", () => {
     for (const bad of ["-1", "soon", "1.5"])
       expect(() => readConfig({ ...base, ...env({ REI_BROWSER_IDLE_MS: bad }) })).toThrow(/REI_BROWSER_IDLE_MS/);
   });
+
+  it("reads the shared container download directory from REI_BROWSER_DOWNLOAD_DIR", () => {
+    const base = { REI_MODEL_MODE: "faux" };
+    expect(readConfig({ ...base, ...env({}) }).control.browser.downloadDir).toBeUndefined();
+    expect(
+      readConfig({ ...base, ...env({ REI_BROWSER_DOWNLOAD_DIR: " /run/browser-downloads " }) }).control.browser
+        .downloadDir,
+    ).toBe("/run/browser-downloads");
+  });
 });

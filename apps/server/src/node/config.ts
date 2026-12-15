@@ -110,11 +110,13 @@ function readBrowser(env: NodeJS.ProcessEnv): BrowserConfig {
   if (raw === "off") return { mode: "off" };
   const cdpUrl = text(env, "REI_BROWSER_CDP");
   if (!cdpUrl) throw new Error("REI_BROWSER=cdp needs REI_BROWSER_CDP (for example http://browser:9223)");
+  const downloadDir = text(env, "REI_BROWSER_DOWNLOAD_DIR");
   const maxWindows = int(env, "REI_BROWSER_WINDOWS");
   const idleMs = int(env, "REI_BROWSER_IDLE_MS");
   return {
     mode: "cdp",
     cdpUrl,
+    ...(downloadDir !== undefined ? { downloadDir } : {}),
     ...(maxWindows !== undefined && maxWindows > 0 ? { maxWindows } : {}),
     ...(idleMs !== undefined ? { idleMs } : {}),
   };

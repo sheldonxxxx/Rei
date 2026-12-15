@@ -252,6 +252,14 @@ export class DeviceCdpRelay {
           jsVersion: "",
         };
       case "Browser.setDownloadBehavior":
+        if (params.eventsEnabled === true) {
+          const source = this.#opts.source;
+          await Promise.all(
+            [...this.#targets.values()].map((target) =>
+              source.send(target.tabId, "Browser.setDownloadBehavior", params).catch(() => undefined),
+            ),
+          );
+        }
         return {};
       case "Target.setAutoAttach":
         if (sessionId === undefined && params.autoAttach === true) {

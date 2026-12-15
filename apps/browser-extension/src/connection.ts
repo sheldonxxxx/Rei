@@ -31,6 +31,8 @@ export interface ConnectionDeps {
   socket: (url: string) => SocketLike;
   onCall(method: string, params: Record<string, unknown>): Promise<unknown>;
   onBlocked(blocked: string[]): void;
+  /** Rei Link's private staging folder for downloads, when it is connected. */
+  onDownloadDir?(dir: string | undefined): void;
   /** The link to Rei Link closed after it was up: let go of every tab. */
   onDisconnect(): void;
   onState(state: ConnectionState): void;
@@ -168,6 +170,7 @@ export class RelayConnection {
           this.#attempt = 0;
           this.#set({ state: "connected", port });
           this.#deps.onBlocked(frame.blocked);
+          this.#deps.onDownloadDir?.(frame.downloadDir);
           this.#keepAlive(socket);
           return;
         }

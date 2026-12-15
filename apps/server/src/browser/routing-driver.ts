@@ -4,7 +4,7 @@
 // "offline" or "withdrawn".
 import type { DeviceLinks } from "../devices/links.ts";
 import type { Logger } from "../util/log.ts";
-import type { DeviceDownload } from "./device-tab-source.ts";
+import type { DeviceDownload, DeviceDownloadStart } from "./device-tab-source.ts";
 import type {
   BrowserDriver,
   BrowserScroll,
@@ -26,6 +26,10 @@ export interface DeviceBrowser {
   readonly driver: BrowserDriver;
   /** Downloads from the device's windows, with the window key they came from (undefined: none of ours). */
   onDownload(listener: (key: string | undefined, download: DeviceDownload) => void): () => void;
+  /** Downloads that just started on the device, with the window key they belong to. */
+  onDownloadStart(listener: (key: string | undefined, start: DeviceDownloadStart) => void): () => void;
+  /** Acknowledges a device staging cleanup decision (saved to Library or retained on device). */
+  ackDownload(downloadId: string | number, saved: boolean): void;
   close(): Promise<void>;
 }
 
@@ -59,7 +63,9 @@ export class RoutingBrowserDriver implements BrowserDriver {
   readonly #devices = new Map<string, Device>();
   readonly #listeners = new Set<(event: DriverEvent) => void>();
   readonly #downloads = new Set<(key: string, download: DeviceDownload) => void>();
+  readonly #downloadStarts = new Set<(key: string, start: DeviceDownloadStart) => void>();
   readonly #off: (() => void)[];
+  #downloadLimit: (() => number) | undefined;
   readonly previewHtml?: (opts: HtmlPreviewOptions) => Promise<HtmlPreviewResult>;
 
   constructor(deps: RoutingDriverDeps) {
@@ -86,6 +92,19 @@ export class RoutingBrowserDriver implements BrowserDriver {
   onDownload(listener: (key: string, download: DeviceDownload) => void): () => void {
     this.#downloads.add(listener);
     return () => this.#downloads.delete(listener);
+  }
+
+  /** Downloads that just started in a device window. */
+  onDownloadStart(listener: (key: string, start: DeviceDownloadStart) => void): () => void {
+    this.#downloadStarts.add(listener);
+    return () => this.#downloadStarts.delete(listener);
+  }
+
+  /** Tells the device whether a completed download reached Library. */
+  ackDownload(key: string, downloadId: string | number, saved: boolean): void {
+    const deviceId = this.#routes.get(key);
+    if (deviceId === undefined) return;
+    this.#devices.get(deviceId)?.browser.ackDownload(downloadId, saved);
   }
 
   onEvent(listener: (event: DriverEvent) => void): () => void {
@@ -195,6 +214,17 @@ export class RoutingBrowserDriver implements BrowserDriver {
   handleDialog(key: string, accept: boolean, text?: string): Promise<void> {
     return this.#for(key).handleDialog(key, accept, text);
   }
+  armDownload(key: string): void {
+    this.#for(key).armDownload(key);
+  }
+  captureDownload(key: string, url: string) {
+    return this.#for(key).captureDownload(key, url);
+  }
+  setDownloadLimitBytes(limit: () => number): void {
+    this.#downloadLimit = limit;
+    this.#container.setDownloadLimitBytes?.(limit);
+    for (const device of this.#devices.values()) device.browser.driver.setDownloadLimitBytes?.(limit);
+  }
   elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null> {
     return this.#for(key).elementAt(key, x, y);
   }
@@ -227,6 +257,7 @@ export class RoutingBrowserDriver implements BrowserDriver {
     const have = this.#devices.get(deviceId);
     if (have) return have;
     const browser = this.#make(deviceId);
+    if (this.#downloadLimit) browser.driver.setDownloadLimitBytes?.(this.#downloadLimit);
     const device: Device = {
       browser,
       off: [
@@ -237,10 +268,15 @@ export class RoutingBrowserDriver implements BrowserDriver {
         }),
         browser.onDownload((key, download) => {
           if (key === undefined || this.#routes.get(key) !== deviceId) {
+            void download.staged?.dispose().catch(() => undefined);
             this.#log.info("browser.device_download_unmatched", { deviceId });
             return;
           }
           for (const l of this.#downloads) l(key, download);
+        }),
+        browser.onDownloadStart((key, start) => {
+          if (key === undefined || this.#routes.get(key) !== deviceId) return;
+          for (const l of this.#downloadStarts) l(key, start);
         }),
       ],
     };

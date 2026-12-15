@@ -30,6 +30,7 @@ export class FakeChrome {
   readonly windowSizes = new Map<number, { width?: number; height?: number }>();
   readonly downloadsById = new Map<number, DownloadItem>();
   readonly store = new Map<string, unknown>();
+  readonly sessionStore = new Map<string, unknown>();
   /** Tabs whose attach fails (another debugger holds them). */
   readonly refuseAttach = new Set<number>();
   /** Tabs whose attach fails with a specific Chrome error message. */
@@ -48,6 +49,8 @@ export class FakeChrome {
   }[] = [];
   /** Results returned for specific `tabId:method` commands. */
   readonly commandResults = new Map<string, unknown>();
+  /** Error messages for specific `tabId:method` commands (one shot). */
+  readonly commandErrors = new Map<string, string>();
   #nextTab = 100;
   #nextWindow = 10;
   #nextGroup = 1;
@@ -97,6 +100,11 @@ export class FakeChrome {
         if (!this.attached.has(target.tabId!)) throw new Error("Debugger is not attached to the tab");
         this.sent.push({ target, method, ...(params ? { params } : {}) });
         const key = `${target.tabId}:${method}`;
+        const error = this.commandErrors.get(key);
+        if (error) {
+          this.commandErrors.delete(key);
+          throw new Error(error);
+        }
         if (this.heldCommands.delete(key)) {
           return new Promise((resolve, reject) => {
             this.pendingCommands.push({ target, method, ...(params ? { params } : {}), resolve, reject });
@@ -167,6 +175,16 @@ export class FakeChrome {
         },
         remove: async (keys) => {
           for (const k of keys) this.store.delete(k);
+        },
+      },
+      session: {
+        get: async (keys) =>
+          Object.fromEntries(keys.filter((k) => this.sessionStore.has(k)).map((k) => [k, this.sessionStore.get(k)])),
+        set: async (items) => {
+          for (const [k, v] of Object.entries(items)) this.sessionStore.set(k, v);
+        },
+        remove: async (keys) => {
+          for (const k of keys) this.sessionStore.delete(k);
         },
       },
     },

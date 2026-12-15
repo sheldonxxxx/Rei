@@ -29,6 +29,12 @@ export function deviceBrowser(links: DeviceLinks, deviceId: string, log: Logger)
         const targetId = relay?.targetIdOf(download.tabId);
         listener(targetId === undefined ? undefined : driver.keyOfTarget(targetId), download);
       }),
+    onDownloadStart: (listener) =>
+      source.onDownloadStart((start) => {
+        const targetId = relay?.targetIdOf(start.tabId);
+        listener(targetId === undefined ? undefined : driver.keyOfTarget(targetId), start);
+      }),
+    ackDownload: (downloadId, saved) => source.ackDownload(downloadId, saved),
     close: async () => {
       await driver.close().catch(() => undefined);
       await relay?.close();

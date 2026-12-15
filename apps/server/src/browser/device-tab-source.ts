@@ -4,19 +4,32 @@
 // result; `tab.adopt {}` → the tab the owner lent most recently, `{tabId, url, title}`. Events: `tab.event {tabId, method, params, sessionId?}`, `tab.opened {tabId, url, title, openerTabId}`,
 // `tab.closed {tabId, reason}`, and `download` (handled by whoever subscribes to `onDownload`).
 import type { DeviceEvent, DeviceLinks } from "../devices/links.ts";
+import type { StagedFile } from "../storage/upload-spool.ts";
 import type { OpenedTab, TabSize, TabSource } from "./tab-source.ts";
 
 export const OFFLINE_REASON = "The device went offline";
 
-/** A file the owner's browser downloaded from a lent tab. `file` is absent when it was too large to send. */
+/** A device download that just started, before its file arrives. */
+export interface DeviceDownloadStart {
+  tabId: string;
+  downloadId?: string;
+  name: string;
+  totalBytes: number;
+}
+
+/** A file the owner's browser downloaded from a lent tab. `file`/`staged` is absent when it was too large or failed. */
 export interface DeviceDownload {
   tabId: string;
+  downloadId?: string;
   name: string;
   size: number;
   mediaType: string;
   /** Where the device saved it. */
   path: string;
   file?: Uint8Array;
+  staged?: StagedFile;
+  state?: "complete" | "interrupted";
+  error?: string;
   /** Why the announced file did not arrive whole. */
   fileError?: string;
 }
@@ -35,6 +48,7 @@ export class DeviceTabSource implements TabSource {
   readonly #opens = new Set<Listener<[OpenedTab, string]>>();
   readonly #closes = new Set<Listener<[string, string]>>();
   readonly #downloads = new Set<Listener<[DeviceDownload]>>();
+  readonly #downloadStarts = new Set<Listener<[DeviceDownloadStart]>>();
   readonly #off: (() => void)[];
 
   constructor(links: DeviceLinks, deviceId: string) {
@@ -111,6 +125,17 @@ export class DeviceTabSource implements TabSource {
     return () => this.#downloads.delete(listener);
   }
 
+  /** A download began in one of the device's tabs (for browser_wait(download=true)). */
+  onDownloadStart(listener: (start: DeviceDownloadStart) => void): () => void {
+    this.#downloadStarts.add(listener);
+    return () => this.#downloadStarts.delete(listener);
+  }
+
+  /** Tells Rei Link whether Library persistence succeeded so it can delete (or retain) its staging copy. */
+  ackDownload(downloadId: string | number, saved: boolean): void {
+    void this.#call("download.ack", { downloadId, saved }, 5_000).catch(() => undefined);
+  }
+
   /** Stops listening; the tabs are left to their driver. */
   dispose(): void {
     for (const off of this.#off) off();
@@ -121,11 +146,14 @@ export class DeviceTabSource implements TabSource {
     return this.#links.call(this.#deviceId, "browser", method, params, { timeoutMs });
   }
 
-  #event({ event, file, fileError }: DeviceEvent): void {
+  #event({ event, file, staged, fileError }: DeviceEvent): void {
     if (typeof event !== "object" || event === null) return;
     const e = event as Record<string, unknown>;
     const tabId = typeof e.tabId === "string" ? e.tabId : undefined;
-    if (!tabId) return;
+    if (!tabId) {
+      void staged?.dispose().catch(() => undefined);
+      return;
+    }
     switch (e.type) {
       case "tab.event":
         if (typeof e.method !== "string" || !this.#tabs.has(tabId)) return;
@@ -147,16 +175,37 @@ export class DeviceTabSource implements TabSource {
         if (!this.#tabs.delete(tabId)) return;
         for (const l of this.#closes) l(tabId, typeof e.reason === "string" ? e.reason : "closed");
         return;
-      case "download": {
+      case "download.started": {
         if (!this.#tabs.has(tabId) || typeof e.name !== "string") return;
+        const start: DeviceDownloadStart = {
+          tabId,
+          ...(e.downloadId !== undefined ? { downloadId: String(e.downloadId) } : {}),
+          name: e.name,
+          totalBytes: typeof e.totalBytes === "number" ? e.totalBytes : 0,
+        };
+        for (const l of this.#downloadStarts) l(start);
+        return;
+      }
+      case "download": {
+        if (!this.#tabs.has(tabId) || typeof e.name !== "string") {
+          void staged?.dispose().catch(() => undefined);
+          return;
+        }
+        const state = e.state === "interrupted" ? "interrupted" : e.state === "complete" ? "complete" : undefined;
+        const error = typeof e.error === "string" ? e.error : typeof e.fileError === "string" ? e.fileError : undefined;
+        const why = fileError ?? error ?? (state === "interrupted" ? "The download was interrupted." : undefined);
         const download: DeviceDownload = {
           tabId,
+          ...(e.downloadId !== undefined ? { downloadId: String(e.downloadId) } : {}),
           name: e.name,
-          size: typeof e.size === "number" ? e.size : (file?.length ?? 0),
+          size: typeof e.size === "number" ? e.size : (staged?.size ?? file?.length ?? 0),
           mediaType: typeof e.mediaType === "string" ? e.mediaType : "application/octet-stream",
           path: typeof e.path === "string" ? e.path : "",
+          ...(state ? { state } : {}),
           ...(file ? { file } : {}),
-          ...(fileError ? { fileError } : {}),
+          ...(staged ? { staged } : {}),
+          ...(error ? { error } : {}),
+          ...(why ? { fileError: why } : {}),
         };
         for (const l of this.#downloads) l(download);
         return;

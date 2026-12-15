@@ -179,6 +179,28 @@ private struct ThisMacBrowser: View {
       }
       .disabled(!settings.lend || !settings.browser)
       Section {
+        LabeledContent("Downloads", value: Self.downloadsState(browser, lent: settings.browser && settings.lend))
+        if let dir = browser.downloadDir {
+          Text(dir).font(.system(.caption, design: .monospaced)).foregroundStyle(Ink.support)
+            .textSelection(.enabled)
+        }
+        if let problem = browser.downloadsError {
+          Text(problem).foregroundStyle(Ink.attention).fixedSize(horizontal: false, vertical: true)
+        }
+        Toggle(isOn: Binding(get: { settings.browserSaveToDownloads }, set: { on in change(model) { $0.browserSaveToDownloads = on } })) {
+          GeneralLabel(
+            "Also save downloaded files to ~/Downloads",
+            help: "The chat's Library gets every downloaded file either way. Turning this on also copies it to ~/Downloads (macOS may ask to allow Rei Link access to Downloads).")
+        }
+        .toggleStyle(.switch)
+      } header: {
+        Text("Downloads")
+      } footer: {
+        Text("Agent downloads go to a private staging folder to avoid Save As prompts, then to the chat's Library.")
+          .foregroundStyle(Ink.support)
+      }
+      .disabled(!settings.lend)
+      Section {
         ForEach(settings.blockedOrigins, id: \.self) { origin in
           HStack {
             Text(origin)
@@ -215,6 +237,12 @@ private struct ThisMacBrowser: View {
     if !on { return "Not lent" }
     if let connected = browser.connected { return "Connected: \(connected)" }
     return browser.paired ? "Paired; waiting for the browser" : "No browser paired"
+  }
+
+  static func downloadsState(_ browser: BrowserStatus, lent: Bool) -> String {
+    if !lent { return "Not available (browser not lent)" }
+    if browser.downloadsReady { return "Staging folder ready" }
+    return browser.downloadsError == nil ? "Checking staging folder…" : "Staging folder unavailable"
   }
 
   private func add() {

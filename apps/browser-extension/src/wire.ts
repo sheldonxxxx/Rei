@@ -20,7 +20,7 @@ export type FromRelay =
   /** Pairing worked: keep the secret for the next hello. */
   | { type: "paired"; secret: string }
   /** The hello was accepted: calls may follow. `blocked`: origins the owner keeps from Rei. */
-  | { type: "ready"; blocked: string[] }
+  | { type: "ready"; blocked: string[]; downloadDir?: string }
   /** The code or secret was wrong, or the pairing was removed; a refused secret is forgotten. */
   | { type: "refused"; reason: string }
   | { type: "blocked"; blocked: string[] }
@@ -40,4 +40,17 @@ export type BrowserEvent =
   | { type: "tab.opened"; tabId: string; url: string; title: string; openerTabId: string }
   | { type: "tab.lent"; tabId: string; url: string; title: string }
   | { type: "tab.closed"; tabId: string; reason: string }
-  | { type: "download"; tabId: string; name: string; size: number; mediaType: string; path: string };
+  | { type: "download.started"; tabId: string; downloadId: number; name: string; totalBytes: number }
+  | {
+      type: "download";
+      tabId: string;
+      downloadId: number;
+      state: "complete" | "interrupted";
+      name: string;
+      size: number;
+      mediaType: string;
+      path: string;
+      error?: string;
+    }
+  /** A download in a non-Rei tab that Chrome redirected into the staging folder (consumed by Rei Link). */
+  | { type: "download.orphan"; downloadId: number; name: string; path: string };

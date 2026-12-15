@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { compile } from "@earendil-works/pi-schema";
 import { serve } from "@hono/node-server";
 import {
@@ -21,6 +23,8 @@ import { totpCode } from "../src/auth/totp.ts";
 import { type DeviceEvent, LinkCallError } from "../src/devices/links.ts";
 import { deviceLinkUpgrade } from "../src/node/device-link.ts";
 import { attachUpgrades } from "../src/node/upgrades.ts";
+import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
+import { collect } from "../src/storage/file-object-store.ts";
 import { PASSWORD, startSignedIn, type TestServer } from "./helpers/server.ts";
 
 type Server = TestServer & { totpSecret: string };
@@ -316,9 +320,45 @@ describe("device link", () => {
     send("1".repeat(32), "f".repeat(64));
     device.send({ type: "event", channel: "browser", event: { type: "tab.closed" } });
     await until(() => events.length === 3);
-    expect(new TextDecoder().decode(events[0]!.file)).toBe("a downloaded file");
+    expect(events[0]!.file).toBeUndefined();
+    expect(events[0]!.staged).toBeDefined();
+    expect(new TextDecoder().decode(await collect(events[0]!.staged!.stream()))).toBe("a downloaded file");
+    await events[0]!.staged!.dispose();
     expect(events[1]).toMatchObject({ fileError: "The file did not match its checksum." });
     expect(events[2]).toEqual({ event: { type: "tab.closed" } });
+  });
+
+  it("reports early-ended and over-limit transfers and cleans up staged files", async () => {
+    const { s, port } = await boot();
+    const { deviceId, token } = await nativeLogin(s);
+    const events: DeviceEvent[] = [];
+    s.host.plane.deviceLinks.onEvent(deviceId, "browser", (e) => events.push(e));
+    const device = await link(port, token);
+    const short = new TextEncoder().encode("short");
+    device.send({
+      type: "event",
+      channel: "browser",
+      event: { type: "download", name: "early.txt" },
+      transfer: { stream: "2".repeat(32), size: 20, sha256: "a".repeat(64) },
+    });
+    device.ws.send(encodeStreamFrame("2".repeat(32), short));
+    device.ws.send(encodeStreamFrame("2".repeat(32), new Uint8Array(0)));
+    await until(() => events.length === 1);
+    expect(events[0]).toMatchObject({ fileError: "The file ended early." });
+    expect(events[0]!.staged).toBeUndefined();
+
+    updateBehavior(s.host.plane.store, CONFIGLESS, { devices: { downloadLimitMiB: 1 } });
+    device.send({
+      type: "event",
+      channel: "browser",
+      event: { type: "download", name: "huge.iso" },
+      transfer: { stream: "3".repeat(32), size: 2 * 1024 * 1024, sha256: "b".repeat(64) },
+    });
+    device.ws.send(encodeStreamFrame("3".repeat(32), new Uint8Array(0)));
+    await until(() => events.length === 2);
+    expect(events[1]).toMatchObject({ fileError: "The file is larger than the server accepts." });
+    expect(events[1]!.staged).toBeUndefined();
+    expect(readdirSync(join(s.dir, "uploads"))).toEqual([]);
   });
 
   it("closes the link when the device is revoked", async () => {

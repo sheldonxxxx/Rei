@@ -77,12 +77,27 @@ import { NetworkDecisions } from "./web/tools.ts";
 
 export type ExecMode = "off" | "ssh" | "local";
 
+async function* chunksOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value) yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** The agent computer's browser. */
 export interface BrowserConfig {
   /** `off` (default): no browser tools. `cdp`: the browser container, over DevTools. */
   mode: "off" | "cdp";
   /** `cdp`: the container's DevTools address, for example `http://browser:9223`. */
   cdpUrl?: string;
+  /** `cdp`: shared container download directory (`REI_BROWSER_DOWNLOAD_DIR`); unset: a temp directory. */
+  downloadDir?: string;
   /** Windows open at once (default 3). */
   maxWindows?: number;
   /** Tests: how long a call waits for a window (default 120 s), and how long a takeover may sit without input (default 15 min). */
@@ -387,6 +402,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const deviceLinks = new DeviceLinks({
     clock,
     log,
+    ...(deps.uploadSpool ? { spool: deps.uploadSpool } : {}),
     transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
   });
   const deviceWorkspaces = new DeviceWorkspaces(deviceLinks);
@@ -641,21 +657,28 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
           device: (deviceId) => makeDevice(deviceLinks, deviceId),
         })
       : deps.browserDriver;
+    const downloadLimitBytes = () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024;
+    driver.setDownloadLimitBytes?.(downloadLimitBytes);
     const service = new BrowserService({
       driver,
-      downloadLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+      downloadLimitBytes,
       saveDownload: async (sessionId, download) => {
         const session = store.getSessionRow(sessionId);
         const creator = (session && store.getAgent(session.agent_id)?.name) || "Agent";
-        const file = await attachments.upload(
-          sessionId,
-          new File([download.file as Uint8Array<ArrayBuffer>], download.name, { type: download.mediaType }),
-          undefined,
-          creator,
-        );
+        const source = download.staged
+          ? { name: download.name, type: download.mediaType, chunks: chunksOf(download.staged.stream()) }
+          : new File([download.file as Uint8Array<ArrayBuffer>], download.name, { type: download.mediaType });
+        const file = await attachments.upload(sessionId, source, undefined, creator);
         const run = store.runningRun(sessionId);
         if (run) await store.addFileOutputs(sessionId, run.id, [file]);
-        return file;
+        return {
+          id: file.id,
+          ...(file.fileId ? { fileId: file.fileId } : {}),
+          ...(file.versionId ? { versionId: file.versionId } : {}),
+          name: file.name,
+          mediaType: file.mediaType,
+          size: file.size,
+        };
       },
       ...(makeDevice
         ? {
@@ -691,8 +714,14 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       ...(config.browser.takeoverIdleMs !== undefined ? { config: { idleMs: config.browser.takeoverIdleMs } } : {}),
     });
     const live = new LiveHub({ driver, browser: service, takeovers });
-    if (driver instanceof RoutingBrowserDriver)
-      driver.onDownload((sessionId, download) => void service.download(sessionId, download));
+    if (driver instanceof RoutingBrowserDriver) {
+      driver.onDownload((sessionId, download) => {
+        void service.download(sessionId, download).then((outcome) => {
+          if (download.downloadId !== undefined) driver.ackDownload(sessionId, download.downloadId, outcome.saved);
+        });
+      });
+      driver.onDownloadStart((sessionId, start) => service.downloadStarted(sessionId, start));
+    }
     service.watched = (sessionId) => live.viewerCount(sessionId) > 0;
     browserRef.current = { browser: service, takeovers };
     // The proxy lets the browser out only while someone is using it.

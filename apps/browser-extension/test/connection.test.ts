@@ -45,6 +45,7 @@ function setup(stored: Record<string, unknown> = {}) {
   const states: ConnectionState["state"][] = [];
   const calls: string[] = [];
   const blocked: string[][] = [];
+  const downloadDirs: (string | undefined)[] = [];
   let disconnects = 0;
   const connection = new RelayConnection({
     storage: {
@@ -69,6 +70,7 @@ function setup(stored: Record<string, unknown> = {}) {
       return { echoed: params };
     },
     onBlocked: (b) => blocked.push(b),
+    onDownloadDir: (dir) => downloadDirs.push(dir),
     onDisconnect: () => {
       disconnects++;
     },
@@ -90,7 +92,19 @@ function setup(stored: Record<string, unknown> = {}) {
       t.fn();
     }
   };
-  return { connection, store, sockets, last, fire, timers, states, calls, blocked, disconnects: () => disconnects };
+  return {
+    connection,
+    store,
+    sockets,
+    last,
+    fire,
+    timers,
+    states,
+    calls,
+    blocked,
+    downloadDirs,
+    disconnects: () => disconnects,
+  };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -114,11 +128,12 @@ describe("RelayConnection", () => {
       id: "abcdefghijklmnop",
     });
     t.last().answer({ type: "paired", secret: "s3cret" });
-    t.last().answer({ type: "ready", blocked: ["bank.example"] });
+    t.last().answer({ type: "ready", blocked: ["bank.example"], downloadDir: "/tmp/rei-downloads" });
     await flush();
     expect(t.store.get(SECRET_KEY)).toBe("s3cret");
     expect(t.connection.state).toEqual({ state: "connected", port: 47610 });
     expect(t.blocked).toEqual([["bank.example"]]);
+    expect(t.downloadDirs).toEqual(["/tmp/rei-downloads"]);
 
     t.last().answer({ type: "call", id: "c1", method: "tab.open", params: { url: "x" } });
     t.last().answer({ type: "call", id: "c2", method: "boom", params: {} });

@@ -58,6 +58,7 @@ struct Checks {
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try linkChecks()
     browserPairingChecks()
+    try await browserDownloadChecks()
     try await mcpServerChecks()
     try folderAndSandboxChecks()
     let catalog = try JSONDecoder().decode(
@@ -322,6 +323,106 @@ struct Checks {
     let status = try! JSONDecoder().decode(LinkStatus.self, from: Data(#"{"state":"lending","settings":{},"busy":0,"needsApproval":false,"browser":{"paired":true}}"#.utf8))
     precondition(status.browser == BrowserStatus(paired: true))
     print("PASS browser pairing: origins, codes, secrets and extension frames")
+  }
+
+  /// Browser downloads (ticket 03): 0700 staging, rename retry, structured missing/TCC errors, cleanup and optional copy.
+  static func browserDownloadChecks() async throws {
+    let fm = FileManager.default
+    let temp = fm.temporaryDirectory.appending(path: "rei-downloads-check-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: temp) }
+    try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+    let staging = temp.appending(path: "Staging")
+    let ensured = BrowserDownloadFiles.ensureStagingDirectory(staging)
+    guard case .success(let dir) = ensured else { fatalError("staging failed") }
+    let permissions = (try fm.attributesOfItem(atPath: dir.path)[.posixPermissions] as? NSNumber)?.intValue
+    precondition(permissions == 0o700, "\(String(describing: permissions))")
+
+    // Retry missing files while Chrome renames .crdownload, with the configured backoff.
+    var attempts = 0
+    var delays: [TimeInterval] = []
+    let expected = BrowserDownloadFile(path: "/tmp/f", size: 3, sha256: "abc")
+    let prepared = try await BrowserDownloadFiles.prepare(
+      path: "/tmp/f", limit: 100, staging: dir, delays: [0.1, 0.2],
+      sleep: { delays.append($0) },
+      probe: { _, _ in
+        attempts += 1
+        if attempts < 3 { throw CocoaError(.fileReadNoSuchFile) }
+        return expected
+      })
+    precondition(prepared == expected && attempts == 3 && delays == [0.1, 0.2])
+
+    let tooLarge = BrowserDownloadFiles.errorMessage(
+      BrowserDownloadError.tooLarge(2 * 1024 * 1024), path: "/tmp/big.iso", staging: dir)
+    precondition(tooLarge.contains("2 MiB") && tooLarge.contains("/tmp/big.iso"), tooLarge)
+    let missing = BrowserDownloadFiles.errorMessage(
+      BrowserDownloadError.missing("/tmp/gone.pdf"), path: "/tmp/gone.pdf", staging: dir)
+    precondition(missing.contains("not found") && missing.contains("/tmp/gone.pdf"), missing)
+    let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    let tcc = BrowserDownloadFiles.errorMessage(
+      denied, path: "/Users/me/Downloads/a.pdf", staging: dir)
+    precondition(
+      tcc.contains("System Settings → Privacy & Security → Files and Folders") && tcc.contains("Downloads"), tcc)
+
+    // Streaming hash inspection (1 MiB FileHandle reads).
+    let hashFile = temp.appending(path: "hash.txt")
+    try Data("hello".utf8).write(to: hashFile)
+    let info = try BrowserDownloadFiles.inspect(path: hashFile.path, limit: 100)
+    precondition(
+      info.size == 5 && info.sha256 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      info.sha256)
+
+    // Staging cleanup only after an acknowledged save, and only strictly inside the staging folder.
+    precondition(!BrowserDownloadFiles.isInside(dir.path, dir))
+    let staged = dir.appending(path: "a.txt")
+    try Data("a".utf8).write(to: staged)
+    precondition(BrowserDownloadFiles.isInside(staged.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: staged.path, saved: false, staging: dir))
+    precondition(fm.fileExists(atPath: staged.path))
+    precondition(BrowserDownloadFiles.cleanupStaged(path: staged.path, saved: true, staging: dir))
+    precondition(!fm.fileExists(atPath: staged.path))
+    let outside = temp.appending(path: "outside.txt")
+    try Data("o".utf8).write(to: outside)
+    precondition(!BrowserDownloadFiles.isInside(outside.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: outside.path, saved: true, staging: dir))
+    precondition(fm.fileExists(atPath: outside.path))
+    let linked = dir.appending(path: "link.txt")
+    try fm.createSymbolicLink(at: linked, withDestinationURL: outside)
+    precondition(!BrowserDownloadFiles.isInside(linked.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: linked.path, saved: true, staging: dir))
+    precondition(fm.fileExists(atPath: outside.path))
+    let downloadsFolder = BrowserDownloadFiles.downloadsDirectory()
+    precondition(!BrowserDownloadFiles.isInside(downloadsFolder.path, downloadsFolder))
+
+    // Optional ~/Downloads copy collides safely with -1, -2 suffixes.
+    let downloads = temp.appending(path: "Downloads")
+    try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let first = try BrowserDownloadFiles.copyToDownloads(path: outside.path, destination: downloads)
+    let second = try BrowserDownloadFiles.copyToDownloads(path: outside.path, destination: downloads)
+    precondition(first.lastPathComponent == "outside.txt" && second.lastPathComponent == "outside-1.txt")
+
+    // A non-Rei download redirected into staging is rescued to ~/Downloads without overwriting; outside paths are refused.
+    let stray = dir.appending(path: "stray.txt")
+    try Data("stray".utf8).write(to: stray)
+    let rescued = try BrowserDownloadFiles.rescueStrayDownload(path: stray.path, staging: dir, destination: downloads)
+    precondition(rescued.lastPathComponent == "stray.txt" && !fm.fileExists(atPath: stray.path))
+    let rescuedText = try String(contentsOf: rescued, encoding: .utf8)
+    precondition(rescuedText == "stray")
+    let stray2 = dir.appending(path: "stray.txt")
+    try Data("stray2".utf8).write(to: stray2)
+    let rescued2 = try BrowserDownloadFiles.rescueStrayDownload(path: stray2.path, staging: dir, destination: downloads)
+    precondition(rescued2.lastPathComponent == "stray-1.txt" && !fm.fileExists(atPath: stray2.path))
+    precondition((try? BrowserDownloadFiles.rescueStrayDownload(path: outside.path, staging: dir, destination: downloads)) == nil)
+    precondition(fm.fileExists(atPath: outside.path))
+
+    var settings = LinkSettings()
+    settings.browserSaveToDownloads = true
+    let decoded = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(settings))
+    precondition(decoded.browserSaveToDownloads)
+    let status = try JSONDecoder().decode(
+      BrowserStatus.self,
+      from: Data(#"{"paired":true,"downloadDir":"/tmp/d","downloadsReady":true}"#.utf8))
+    precondition(status.downloadDir == "/tmp/d" && status.downloadsReady && status.downloadsError == nil)
+    print("PASS browser downloads: 0700 staging, rename retry, TCC errors, cleanup and optional copy")
   }
 
   /// Local MCP servers (ticket 07): the fingerprint, the `mcpServers` import, environment values kept out of

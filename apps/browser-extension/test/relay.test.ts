@@ -183,7 +183,7 @@ describe("TabRelay", () => {
     await expect(t.relay.lend(t.chrome.ownerTab("chrome://settings").id!)).rejects.toThrow("Only a web page");
   });
 
-  it("reports a finished download from Rei's tab, matched by its URL or by Rei's last action", async () => {
+  it("reports downloaded, started and interrupted items matched by CDP, referrer, takeover or last action", async () => {
     const t = setup();
     const { tabId } = await t.open();
     t.chrome.onEvent.fire({ tabId: Number(tabId) }, "Page.downloadWillBegin", { url: "https://mail.example/a.pdf" });
@@ -196,17 +196,28 @@ describe("TabRelay", () => {
       fileSize: 12,
     });
     t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(1)!);
+    expect(t.chrome.sessionStore.get("reiDownload:1")).toBe(Number(tabId));
+    expect(t.events.at(-1)).toEqual({
+      type: "download.started",
+      tabId,
+      downloadId: 1,
+      name: "a.pdf",
+      totalBytes: 10,
+    });
     t.chrome.onDownloadChanged.fire({ id: 1, state: { current: "in_progress" } });
     t.chrome.onDownloadChanged.fire({ id: 1, state: { current: "complete" } });
     await t.flush();
     expect(t.events.at(-1)).toEqual({
       type: "download",
       tabId,
+      downloadId: 1,
+      state: "complete",
       name: "a.pdf",
       size: 12,
       mediaType: "application/pdf",
       path: "/Users/me/Downloads/a.pdf",
     });
+    expect(t.chrome.sessionStore.has("reiDownload:1")).toBe(false);
 
     // No DevTools event: Rei clicked in the tab a moment ago.
     await t.relay.call("tab.send", { tabId, method: "Input.dispatchMouseEvent", params: {} });
@@ -217,22 +228,285 @@ describe("TabRelay", () => {
     await t.flush();
     expect(t.events.at(-1)).toMatchObject({
       type: "download",
+      downloadId: 2,
+      state: "complete",
       name: "b.csv",
       size: 4,
       mediaType: "application/octet-stream",
     });
 
-    // Long after: the owner's own download, not reported. An interrupted one is forgotten.
+    // Browser.downloadWillBegin by guid (URL differs on redirect), progress total, then interruption.
+    t.advance(1_000);
+    t.chrome.onEvent.fire({ tabId: Number(tabId) }, "Browser.downloadWillBegin", {
+      guid: "g-redirect",
+      url: "https://mail.example/start",
+      suggestedFilename: "final.bin",
+    });
+    t.chrome.onEvent.fire({ tabId: Number(tabId) }, "Browser.downloadProgress", {
+      guid: "g-redirect",
+      totalBytes: 900,
+      receivedBytes: 10,
+      state: "inProgress",
+    });
+    t.chrome.downloadsById.set(5, {
+      id: 5,
+      guid: "g-redirect",
+      url: "https://cdn.example/other",
+      filename: "",
+      mime: "application/bin",
+      totalBytes: 0,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(5)!);
+    expect(t.events.at(-1)).toEqual({
+      type: "download.started",
+      tabId,
+      downloadId: 5,
+      name: "final.bin",
+      totalBytes: 900,
+    });
+    const item5 = t.chrome.downloadsById.get(5)!;
+    item5.filename = "/tmp/rei-downloads/final.bin";
+    item5.totalBytes = 900;
+    t.chrome.onDownloadChanged.fire({
+      id: 5,
+      state: { current: "interrupted" },
+      error: { current: "NETWORK_FAILED" },
+    });
+    await t.flush();
+    expect(t.events.at(-1)).toEqual({
+      type: "download",
+      tabId,
+      downloadId: 5,
+      state: "interrupted",
+      name: "final.bin",
+      size: 900,
+      mediaType: "application/bin",
+      path: "/tmp/rei-downloads/final.bin",
+      error: "NETWORK_FAILED",
+    });
+    // A later complete delta after interruption is ignored.
+    t.chrome.onDownloadChanged.fire({ id: 5, state: { current: "complete" } });
+    await t.flush();
+
+    // Long after: the owner's own download, not reported.
     t.advance(60_000);
     t.chrome.downloadsById.set(3, { id: 3, url: "https://x.example/c", filename: "/d/c", mime: "", totalBytes: 1 });
     t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(3)!);
     t.chrome.onDownloadChanged.fire({ id: 3, state: { current: "complete" } });
-    t.chrome.onEvent.fire({ tabId: Number(tabId) }, "Page.downloadWillBegin", { url: "https://mail.example/d" });
-    t.chrome.onDownloadCreated.fire({ id: 4, url: "https://mail.example/d", filename: "", mime: "", totalBytes: 1 });
-    t.chrome.onDownloadChanged.fire({ id: 4, state: { current: "interrupted" } });
-    t.chrome.onDownloadChanged.fire({ id: 4, state: { current: "complete" } });
     await t.flush();
-    expect(t.events.filter((e) => e.type === "download")).toHaveLength(2);
+    expect(t.events.filter((e) => e.type === "download" && e.downloadId === 3)).toEqual([]);
+  });
+
+  it("attributes downloads by referrer, active takeover and the 30s action fallback, surviving session storage", async () => {
+    const t = setup();
+    const a = await t.open("https://mail.example/");
+    const b = await t.open("https://docs.example/");
+    const aId = Number(a.tabId);
+    const bId = Number(b.tabId);
+    t.advance(60_000);
+    t.chrome.downloadsById.set(10, {
+      id: 10,
+      url: "https://cdn.example/file.txt",
+      referrer: "https://mail.example/inbox",
+      filename: "/tmp/rei-downloads/file.txt",
+      mime: "text/plain",
+      totalBytes: 5,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(10)!);
+    expect(t.events.at(-1)).toMatchObject({ type: "download.started", tabId: a.tabId, downloadId: 10 });
+
+    // A restarted worker finds the mapping in chrome.storage.session.
+    t.stop();
+    t.chrome.tabsById.get(aId)!.url = "https://mail.example/";
+    t.chrome.tabsById.get(bId)!.url = "https://docs.example/";
+    let clock = 61_000;
+    const events: BrowserEvent[] = [];
+    const relay = new TabRelay(
+      t.chrome.api,
+      (e) => events.push(e),
+      () => clock,
+    );
+    const stop = relay.start();
+    // Even before the worker has re-learned any held tabs, the stored Rei attribution still reports the download.
+    t.chrome.downloadsById.get(10)!.fileSize = 5;
+    t.chrome.onDownloadChanged.fire({ id: 10, state: { current: "complete" } });
+    await t.flush();
+    expect(events.at(-1)).toMatchObject({
+      type: "download",
+      tabId: a.tabId,
+      downloadId: 10,
+      state: "complete",
+      name: "file.txt",
+      size: 5,
+    });
+    await relay.lend(aId);
+    await relay.lend(bId);
+
+    // Active takeover wins with no recent action or referrer.
+    clock += 60_000;
+    await relay.call("tab.takeover", { tabId: a.tabId, active: true });
+    clock += 60_000;
+    t.chrome.downloadsById.set(11, {
+      id: 11,
+      url: "https://x.example/z",
+      filename: "/tmp/z.mp3",
+      mime: "",
+      totalBytes: 2,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(11)!);
+    expect(events.at(-1)).toMatchObject({ type: "download.started", tabId: a.tabId, downloadId: 11 });
+    t.chrome.onDownloadChanged.fire({ id: 11, state: { current: "complete" } });
+    await t.flush();
+
+    // Taking over has ended; a recent action within 30s attributes the fallback.
+    await relay.call("tab.takeover", { tabId: a.tabId, active: false });
+    clock += 1_000;
+    await relay.call("tab.send", { tabId: b.tabId, method: "Input.dispatchMouseEvent", params: {} });
+    clock += 29_000;
+    t.chrome.downloadsById.set(12, {
+      id: 12,
+      url: "https://x.example/q",
+      filename: "/tmp/q.txt",
+      mime: "",
+      totalBytes: 1,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(12)!);
+    expect(events.at(-1)).toMatchObject({ type: "download.started", tabId: b.tabId, downloadId: 12 });
+    t.chrome.onDownloadChanged.fire({ id: 12, state: { current: "complete" } });
+    await t.flush();
+    clock += 31_000;
+    t.chrome.downloadsById.set(13, {
+      id: 13,
+      url: "https://x.example/w",
+      filename: "/tmp/w.txt",
+      mime: "",
+      totalBytes: 1,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(13)!);
+    expect(events.some((e) => e.type === "download.started" && e.downloadId === 13)).toBe(false);
+    stop();
+  });
+
+  it("sets download behavior to Rei Link's staging folder and pins server overrides", async () => {
+    const t = setup();
+    t.relay.setDownloadDir("/tmp/rei-downloads");
+    const { tabId } = await t.open();
+    const id = Number(tabId);
+    expect(t.chrome.sent[0]).toEqual({
+      target: { tabId: id },
+      method: "Browser.setDownloadBehavior",
+      params: { behavior: "allow", downloadPath: "/tmp/rei-downloads", eventsEnabled: true },
+    });
+    const owner = t.chrome.ownerTab("https://docs.example/");
+    await t.relay.lend(owner.id!);
+    expect(t.chrome.sent.some((s) => s.target.tabId === owner.id && s.method === "Browser.setDownloadBehavior")).toBe(
+      true,
+    );
+
+    await t.relay.call("tab.send", {
+      tabId,
+      method: "Browser.setDownloadBehavior",
+      params: { behavior: "allow", downloadPath: "/private/elsewhere", eventsEnabled: false },
+    });
+    expect(t.chrome.sent.at(-1)!.params).toEqual({
+      behavior: "allow",
+      downloadPath: "/tmp/rei-downloads",
+      eventsEnabled: true,
+    });
+    await t.relay.call("tab.send", {
+      tabId,
+      method: "Page.setDownloadBehavior",
+      params: { behavior: "allow", downloadPath: "/private/elsewhere" },
+    });
+    expect(t.chrome.sent.at(-1)!.params).toEqual({
+      behavior: "allow",
+      downloadPath: "/tmp/rei-downloads",
+    });
+
+    // Fallback to Page.setDownloadBehavior when Browser.setDownloadBehavior is not available.
+    const f = setup();
+    f.chrome.commandErrors.set("100:Browser.setDownloadBehavior", "Browser.setDownloadBehavior not supported");
+    f.relay.setDownloadDir("/tmp/rei-downloads");
+    await f.open();
+    expect(f.chrome.sent.map((s) => s.method)).toEqual([
+      "Browser.setDownloadBehavior",
+      "Page.setDownloadBehavior",
+      "Page.navigate",
+    ]);
+    expect(f.chrome.sent[1]!.params).toEqual({ behavior: "allow", downloadPath: "/tmp/rei-downloads" });
+
+    const u = setup();
+    const opened = await u.open();
+    await expect(
+      u.relay.call("tab.send", {
+        tabId: opened.tabId,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "allow", downloadPath: "/x" },
+      }),
+    ).rejects.toThrow("No staging download directory");
+
+    // Restores the download behavior after a non-user detach, and resets it when the last tab releases.
+    const r = setup();
+    r.relay.setDownloadDir("/tmp/rei-downloads");
+    const recovered = await r.open();
+    const rid = Number(recovered.tabId);
+    r.chrome.sent.length = 0;
+    r.chrome.detachDebugger(rid, "replaced_with_devtools");
+    await r.flush();
+    expect(r.chrome.attached.has(rid)).toBe(true);
+    expect(
+      r.chrome.sent.some(
+        (s) =>
+          s.target.tabId === rid &&
+          s.method === "Browser.setDownloadBehavior" &&
+          (s.params as { behavior?: string }).behavior === "allow",
+      ),
+    ).toBe(true);
+    r.chrome.sent.length = 0;
+    await r.relay.call("tab.close", { tabId: recovered.tabId });
+    expect(r.chrome.sent.at(-1)).toEqual({
+      target: { tabId: rid },
+      method: "Browser.setDownloadBehavior",
+      params: { behavior: "default" },
+    });
+  });
+
+  it("emits download.orphan for a non-Rei download Chrome redirected into the staging folder", async () => {
+    const t = setup();
+    t.relay.setDownloadDir("/tmp/rei-downloads");
+    await t.open();
+    t.advance(60_000);
+    t.chrome.downloadsById.set(20, {
+      id: 20,
+      url: "https://other.example/file.pdf",
+      filename: "/tmp/rei-downloads/file.pdf",
+      mime: "application/pdf",
+      totalBytes: 5,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(20)!);
+    expect(t.events.some((e) => e.type === "download.started")).toBe(false);
+    t.chrome.onDownloadChanged.fire({ id: 20, state: { current: "complete" } });
+    await t.flush();
+    expect(t.events.at(-1)).toEqual({
+      type: "download.orphan",
+      downloadId: 20,
+      name: "file.pdf",
+      path: "/tmp/rei-downloads/file.pdf",
+    });
+
+    // A user download outside staging is not reported as stray.
+    t.chrome.downloadsById.set(21, {
+      id: 21,
+      url: "https://other.example/elsewhere.pdf",
+      filename: "/Users/me/Downloads/elsewhere.pdf",
+      mime: "application/pdf",
+      totalBytes: 5,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(21)!);
+    t.chrome.onDownloadChanged.fire({ id: 21, state: { current: "complete" } });
+    await t.flush();
+    expect(t.events.some((e) => e.type === "download.orphan" && e.downloadId === 21)).toBe(false);
+    t.stop();
   });
 
   it("closes the tabs it opened and lets go of lent ones when the link to Rei goes", async () => {

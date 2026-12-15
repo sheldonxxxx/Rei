@@ -56,16 +56,29 @@ export const BROWSER_NOTE = [
   "Never type passwords, one-time codes or card numbers, and never try to get past a sign-in page or CAPTCHA yourself. Call browser_takeover, tell the user why, and end your turn so they can take over in the window.",
   "Don't buy, pay, delete or send anything the user didn't ask for.",
   "After an action that loads or updates a page, use browser_wait for the expected text, address or element. Refs like p3e12 belong to the document they came from.",
+  "For downloads, use browser_download (with a ref to click, or a url to capture) or browser_wait with download=true to wait for a download to reach the Library.",
   "Use browser_check to set a checkbox, browser_scroll for content that loads as you scroll, and browser_hover for menus. Use slowly with browser_type when a field ignores ordinary typing.",
 ].join("\n");
 
 const WAIT_PARAMS = {
-  text: opt(str({ description: "Wait for this text to be visible. Choose exactly one of text, url or ref." })),
+  text: opt(
+    str({ description: "Wait for this text to be visible. Choose exactly one of text, url, ref or download." }),
+  ),
   url: opt(str({ description: "Wait for a URL containing this text, or use a glob with *." })),
   ref: opt(str({ description: "Wait for this ref from the latest snapshot to be visible and enabled." })),
   gone: opt(bool({ description: "Wait for text or a ref to disappear." })),
+  download: opt(
+    bool({
+      description:
+        "Wait for an in-flight or newly triggered download to finish saving into the Library (use alone; default 30 s, max 60 s). Returns { fileId, versionId, name, mediaType, size }.",
+    }),
+  ),
   timeout_s: opt(
-    num({ minimum: 0.001, maximum: 20, description: "Maximum seconds to wait (default 10, maximum 20)." }),
+    num({
+      minimum: 0.001,
+      maximum: 60,
+      description: "Maximum seconds to wait (default 10, maximum 20; with download=true default 30, maximum 60).",
+    }),
   ),
 };
 const waitParameters = obj({
@@ -107,6 +120,7 @@ const scrollWords = (a: ScrollArgs): string =>
   a.ref ? `to ${clip(a.ref, 40)}` : `${a.direction ?? "down"} ${a.pages ?? 1} page${(a.pages ?? 1) === 1 ? "" : "s"}`;
 
 function waitWords(a: WaitArgs, verb = "wait"): string {
+  if (a.download) return `${verb} for a download`;
   const target = WAIT_TARGETS.find((key) => a[key] !== undefined);
   if (!target) return `${verb} on the page`;
   return `${verb} for ${target} ${JSON.stringify(clip(String(a[target]), 120))}${a.gone ? " to disappear" : ""}`;
@@ -175,10 +189,13 @@ export function renderSnapshot(
 }
 
 const KEY = /^[A-Za-z0-9+_ -]{1,40}$/;
+const CAPTURE_SCHEMES = new Set(["http:", "https:", "blob:", "data:"]);
 
 /** What the policy hook learns before a call: the host of the page the window shows now (the destination of a send). */
 interface BrowserFacts {
   pageHost: string | null;
+  /** Host a browser_download(url) target resolves to, when it is http(s). */
+  captureHost?: string | null;
 }
 
 interface BrowserInputFacts extends BrowserFacts {
@@ -239,9 +256,22 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
   const sessionOf = (conversationId: unknown): SessionRow | undefined =>
     store.sessionByConversation(treeId, String(conversationId));
 
-  const inspect = async (_args: unknown, session: SessionRow): Promise<BrowserFacts> => ({
-    pageHost: originOf(browser.page(session.id)?.url),
-  });
+  const inspect = async (args: unknown, session: SessionRow): Promise<BrowserFacts> => {
+    const pageUrl = browser.page(session.id)?.url;
+    const facts: BrowserFacts = { pageHost: originOf(pageUrl) };
+    const raw =
+      args && typeof args === "object" && "url" in args && typeof (args as { url?: unknown }).url === "string"
+        ? (args as { url: string }).url.trim()
+        : "";
+    if (raw !== "") {
+      try {
+        facts.captureHost = originOf(new URL(raw, pageUrl).href);
+      } catch {
+        facts.captureHost = null;
+      }
+    }
+    return facts;
+  };
 
   const inputPolicy = (
     refs: (args: unknown) => string[],
@@ -563,14 +593,45 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     await browser.run(sessionId, signal, () => browser.driver.press(sessionId, a.key));
     return { text: `Pressed ${a.key}.`, looks: /^(numpad)?enter$/i.test(a.key) };
   };
+  const downloadJson = (result: {
+    fileId?: string;
+    versionId?: string;
+    name: string;
+    mediaType: string;
+    size: number;
+  }): string =>
+    JSON.stringify({
+      fileId: result.fileId,
+      versionId: result.versionId,
+      name: result.name,
+      mediaType: result.mediaType,
+      size: result.size,
+    });
   const stepWait = async (sessionId: string, signal: AbortSignal | undefined, a: WaitArgs): Promise<StepOut> => {
+    if (a.download === true) {
+      if (WAIT_TARGETS.some((key) => a[key] !== undefined) || a.gone)
+        throw new BrowserError("Use download=true by itself.");
+      if (!browser.hasWindow(sessionId)) throw new BrowserError(browser.noWindowMessage(sessionId));
+      const seconds = a.timeout_s ?? 30;
+      if (seconds > 60) throw new BrowserError("Download waits are at most 60 seconds.");
+      browser.pageRead(sessionId);
+      const result = await browser.waitForDownload(sessionId, seconds * 1_000, signal);
+      if (!result.saved || !result.fileId || !result.versionId)
+        throw new BrowserError(
+          result.error ??
+            "The download did not reach the Library. If the page opened a prompt or Save dialog, call browser_takeover.",
+        );
+      return { text: downloadJson(result), looks: false };
+    }
     const [target, extra] = WAIT_TARGETS.filter((key) => a[key] !== undefined);
     const value = target === undefined ? undefined : a[target];
-    if (!target || extra || !value?.trim()) throw new BrowserError("Wait for exactly one of text, url or ref.");
+    if (!target || extra || !value?.trim())
+      throw new BrowserError("Wait for exactly one of text, url, ref or download.");
     if (target === "url" && a.gone) throw new BrowserError("Use gone with text or a ref.");
     if (target === "ref") checkRef(value);
     const condition: BrowserWait = { target, value, gone: a.gone === true };
     const seconds = a.timeout_s ?? 10;
+    if (seconds > 20) throw new BrowserError("Waits are at most 20 seconds; use download=true for up to 60.");
     const { matched, elapsed } = await browser.run(sessionId, signal, async () => {
       const start = performance.now();
       try {
@@ -852,7 +913,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       name: "browser_wait",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Wait for text to appear, a URL to match, or a ref to become visible and enabled. Use gone for a spinner or element to disappear. Returns what changed on the page by default, including after a timeout. Use it after a click or submit instead of taking repeated snapshots.",
+        "Wait for text to appear, a URL to match, or a ref to become visible and enabled. Use gone for a spinner or element to disappear. Returns what changed on the page by default, including after a timeout. Use it after a click or submit instead of taking repeated snapshots. With download=true, waits for an in-flight or newly started download to finish saving into the Library and returns { fileId, versionId, name, mediaType, size }.",
       parameters: waitParameters,
       replay: "safe",
       execute: async (args, api, abort) => {
@@ -865,6 +926,93 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             args.view ?? "changes",
           ),
         );
+      },
+    },
+  );
+
+  const download = policyTool(
+    catalog,
+    policy("read_external", "download", {
+      destination: (a: { url?: string }, facts?: BrowserFacts) => {
+        const url = typeof a.url === "string" ? a.url.trim() : "";
+        return (url !== "" ? facts?.captureHost : undefined) ?? facts?.pageHost ?? null;
+      },
+      summary: (a: { ref?: string; element?: string; url?: string }, facts?: BrowserFacts) =>
+        a.url
+          ? `Download ${clip(a.url, 200)}`
+          : `Download from ${namedElement(a.element || a.ref || "an element")}${facts?.pageHost ? ` on ${facts.pageHost}` : ""}`,
+    }),
+    {
+      name: "browser_download",
+      callers: MODEL_AND_SCRIPTS,
+      description:
+        "Download a file into the chat's Library without a Save dialog. With ref, clicks a download link or button by its latest snapshot ref and waits for the browser download to save. With url, captures an http(s), blob: or data: URL inside the page using its session and saves it directly. Returns { fileId, versionId, name, mediaType, size }.",
+      parameters: obj({
+        ref: opt(
+          str({ description: "The ref of the download link or button from the latest snapshot. Use this or url." }),
+        ),
+        element: opt(str({ description: "A few words naming the element, e.g. 'Download report'." })),
+        url: opt(str({ maxLength: 4096, description: "An http(s), blob: or data: URL to capture inside the page." })),
+        timeout_s: opt(
+          num({
+            minimum: 0.001,
+            maximum: 60,
+            description: "Maximum seconds to wait for the download (default 30, max 60).",
+          }),
+        ),
+      }),
+      replay: "unsafe",
+      execute: async (args, api, abort) => {
+        const session = sessionOf(api.conversationId);
+        return guarded(session?.id, async (sessionId) => {
+          if (!browser.hasWindow(sessionId)) throw new BrowserError(browser.noWindowMessage(sessionId));
+          browser.pageRead(sessionId);
+          const ref = typeof args.ref === "string" ? args.ref.trim() : "";
+          const url = typeof args.url === "string" ? args.url.trim() : "";
+          if ((ref === "") === (url === "")) throw new BrowserError("Give either a ref to click or a url to capture.");
+          const timeout = (args.timeout_s ?? 30) * 1_000;
+          if (url !== "") {
+            const pageUrl = browser.page(sessionId)?.url;
+            let target: URL;
+            try {
+              target = new URL(url, pageUrl);
+            } catch {
+              throw new BrowserError("That is not a valid URL.");
+            }
+            if (!CAPTURE_SCHEMES.has(target.protocol))
+              throw new BrowserError("Only http(s), blob: or data: URLs can be downloaded.");
+            if (!browser.allowsCapture(sessionId, target))
+              throw new BrowserError(
+                `The download from ${target.hostname} was blocked by the site guard. Open ${target.hostname} with browser_open first, or call browser_takeover.`,
+              );
+            const captured = await browser.run(sessionId, abort.abortSignal, () =>
+              browser.driver.captureDownload(sessionId, target.href),
+            );
+            const saved = await browser.saveCapturedDownload(sessionId, captured);
+            if (!saved.fileId || !saved.versionId) throw new BrowserError("The file was saved without Library ids.");
+            return ok(downloadJson(saved));
+          }
+          checkRef(ref);
+          await runRefAction(
+            sessionId,
+            abort.abortSignal,
+            ref,
+            "click",
+            async (target) => {
+              browser.armDownload(sessionId);
+              await browser.driver.click(sessionId, target);
+              return { text: "Clicked the download.", looks: false };
+            },
+            args.element,
+          );
+          const result = await browser.waitForDownload(sessionId, timeout, abort.abortSignal);
+          if (!result.saved || !result.fileId || !result.versionId)
+            throw new BrowserError(
+              result.error ??
+                "The download did not reach the Library. If the page opened a prompt or Save dialog, call browser_takeover.",
+            );
+          return ok(downloadJson(result));
+        });
       },
     },
   );
@@ -1208,6 +1356,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       open,
       snapshot,
       click,
+      download,
       upload,
       type,
       select,

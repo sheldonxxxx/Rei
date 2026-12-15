@@ -109,6 +109,8 @@ services:
       # The agent computer: the control plane drives Chromium over CDP on browser-net. "off" turns the tools off.
       REI_BROWSER: ${REI_BROWSER:-cdp}
       REI_BROWSER_CDP: http://browser:9223
+      # Shared with the browser container, so a finished download can be read from the same path and deleted.
+      REI_BROWSER_DOWNLOAD_DIR: /run/browser-downloads
       # A window closes after this long without use (ms, default 3600000); 0 keeps windows open.
       REI_BROWSER_IDLE_MS: ${REI_BROWSER_IDLE_MS-}
       # Optional history search provider. No endpoint means keyword-only search.
@@ -140,6 +142,7 @@ services:
       - control-data:/data
       - exec-client:/run/exec-keys:ro
       - egress-sock:/run/egress
+      - browser-downloads:/run/browser-downloads
       - backup-staging:/backup-staging
       # Compose cannot leave a mount out, so an unset REI_BACKUP_DIR mounts /dev/null (an inert file) and the path variable
       # above stays empty. The folder must be writable by uid 1000 (the control plane's user).
@@ -304,6 +307,7 @@ services:
       - /home/browser:rw,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700,size=64m
     volumes:
       - browser-profile:/profile
+      - browser-downloads:/run/browser-downloads
     networks:
       browser-net: { ipv4_address: "${REI_NET:-10.89}.232.2" }
     depends_on: [egress]
@@ -339,3 +343,4 @@ volumes:
   exec-cache: {}
   egress-sock: {}
   browser-profile: {}
+  browser-downloads: {}

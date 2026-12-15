@@ -7,7 +7,7 @@ import { DEVICE_LINK_PATH, type DeviceOffers } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import { totpCode } from "../src/auth/totp.ts";
-import type { DeviceDownload } from "../src/browser/device-tab-source.ts";
+import type { DeviceDownload, DeviceDownloadStart } from "../src/browser/device-tab-source.ts";
 import { deviceLinkUpgrade } from "../src/node/device-link.ts";
 import { attachUpgrades } from "../src/node/upgrades.ts";
 import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
@@ -46,6 +46,8 @@ async function boot() {
     snapshot: '- heading "Your inbox" [ref=e1]\n- paragraph: 3 unread messages',
   });
   const downloads = new Set<(key: string | undefined, download: DeviceDownload) => void>();
+  const downloadStarts = new Set<(key: string | undefined, start: DeviceDownloadStart) => void>();
+  const acks: { downloadId: string | number; saved: boolean }[] = [];
   let made = 0;
   let closed = 0;
   const s = (await startBrowserServer({
@@ -56,6 +58,13 @@ async function boot() {
         onDownload: (l) => {
           downloads.add(l);
           return () => downloads.delete(l);
+        },
+        onDownloadStart: (l) => {
+          downloadStarts.add(l);
+          return () => downloadStarts.delete(l);
+        },
+        ackDownload: (downloadId, saved) => {
+          acks.push({ downloadId, saved });
         },
         close: async () => {
           closed++;
@@ -95,6 +104,10 @@ async function boot() {
     download: (key: string | undefined, d: DeviceDownload) => {
       for (const l of downloads) l(key, d);
     },
+    downloadStart: (key: string | undefined, start: DeviceDownloadStart) => {
+      for (const l of downloadStarts) l(key, start);
+    },
+    acks,
     made: () => made,
     closed: () => closed,
   };
@@ -176,25 +189,30 @@ describe("a device's browser in a chat", () => {
     expect(chats.slice(0, 3).every((id) => s.fake.hasWindow(id))).toBe(true);
   });
 
-  it("saves a download as a Library file with a notice, and says when a larger one stays on the device", async () => {
-    const { s, label, download } = await boot();
+  it("saves a download as a Library file with a notice, acks Library persistence, and says when a larger one stays on the device", async () => {
+    const { s, label, device, download, downloadStart, acks } = await boot();
     const id = await chat(s);
     await setProfile(s, id, "yolo");
     await callTool(s, id, "browser_open", { url: MAIL, on: label });
+    expect(device.downloadLimit?.()).toBe(100 * 1024 * 1024);
     const bytes = new TextEncoder().encode("the report");
     const file = {
       tabId: "t1",
+      downloadId: "7",
       name: "report.txt",
       size: bytes.length,
       mediaType: "text/plain",
       path: "/Users/me/Downloads/report.txt",
     };
+    downloadStart(id, { tabId: "t1", downloadId: "7", name: "report.txt", totalBytes: bytes.length });
     download(id, { ...file, file: bytes });
     await until(
       () => s.host.plane.store.db.get("SELECT id FROM attachments WHERE name = 'report.txt'") !== undefined,
       5_000,
       "the saved download",
     );
+    await until(() => acks.length === 1, 5_000, "the download ack");
+    expect(acks[0]).toEqual({ downloadId: "7", saved: true });
     const next = await callTool(s, id, "browser_snapshot", { view: "text" });
     expect(next.last!.text).toMatch(
       new RegExp(
@@ -203,11 +221,42 @@ describe("a device's browser in a chat", () => {
     );
 
     updateBehavior(s.host.plane.store, CONFIGLESS, { devices: { downloadLimitMiB: 1 } });
-    download(id, { ...file, name: "big.iso", size: 2 * 1024 * 1024 });
+    expect(device.downloadLimit?.()).toBe(1024 * 1024);
+    download(id, { ...file, downloadId: "8", name: "big.iso", size: 2 * 1024 * 1024 });
+    await until(() => acks.length === 2, 5_000, "the retained download ack");
+    expect(acks[1]).toEqual({ downloadId: "8", saved: false });
     await new Promise((r) => setTimeout(r, 50));
     const after = await callTool(s, id, "browser_snapshot", { view: "text" });
     expect(after.last!.text).toContain(`Downloaded "big.iso" on ${label}`);
     expect(after.last!.text).toContain(`kept on ${label} only (larger than 1 MiB)`);
+  });
+
+  it("marks the chat private when browser_wait(download=true) or browser_download reads a device download", async () => {
+    const { s, device, deviceId } = await boot();
+    const waitChat = await chat(s);
+    await setProfile(s, waitChat, "yolo");
+    await s.host.plane.browser!.service.acquire(waitChat, undefined, deviceId);
+    expect(taintOf(s, waitChat)).not.toContain("private");
+    const waited = (await callTool(s, waitChat, "browser_wait", { download: true, timeout_s: 0.01 })).last!;
+    expect(waited.isError).toBe(true);
+    expect(taintOf(s, waitChat)).toContain("private");
+
+    const downloadChat = await chat(s);
+    await setProfile(s, downloadChat, "yolo");
+    const service = s.host.plane.browser!.service;
+    await service.acquire(downloadChat, undefined, deviceId);
+    service.allowHost(downloadChat, "mail.example");
+    device.captures.set("http://mail.example/report.txt", {
+      name: "report.txt",
+      mediaType: "text/plain",
+      bytes: new TextEncoder().encode("report") as Uint8Array<ArrayBuffer>,
+      url: "http://mail.example/report.txt",
+    });
+    expect(taintOf(s, downloadChat)).not.toContain("private");
+    const result = (await callTool(s, downloadChat, "browser_download", { url: "http://mail.example/report.txt" }))
+      .last!;
+    expect(result.isError).toBe(false);
+    expect(taintOf(s, downloadChat)).toContain("private");
   });
 
   it("closes the device's windows with the reason when it goes offline or stops lending its browser", async () => {

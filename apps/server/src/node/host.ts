@@ -209,7 +209,11 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
   const browserDriver =
     options.browserDriver ??
     (config.control.browser.mode === "cdp"
-      ? new CdpBrowserDriver({ endpoint: config.control.browser.cdpUrl!, log })
+      ? new CdpBrowserDriver({
+          endpoint: config.control.browser.cdpUrl!,
+          ...(config.control.browser.downloadDir ? { downloadDir: config.control.browser.downloadDir } : {}),
+          log,
+        })
       : undefined);
   const standin: StandinSource = config.standinToken
     ? new StaticStandin(config.standinToken)

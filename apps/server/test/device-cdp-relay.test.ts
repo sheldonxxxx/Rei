@@ -171,6 +171,24 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     expect(source.methods()).toEqual(["Runtime.evaluate"]);
   });
 
+  it("forwards Browser.setDownloadBehavior with eventsEnabled: true to held tabs", async () => {
+    const { c, source } = await connected();
+    expect(await c.ok("Browser.setDownloadBehavior", { behavior: "deny" })).toEqual({});
+    expect(source.sent.some((s) => s.method === "Browser.setDownloadBehavior")).toBe(false);
+    expect(
+      await c.ok("Browser.setDownloadBehavior", {
+        behavior: "allow",
+        downloadPath: "/tmp/staging",
+        eventsEnabled: true,
+      }),
+    ).toEqual({});
+    expect(source.sent.find((s) => s.method === "Browser.setDownloadBehavior")).toMatchObject({
+      tabId: "tab-1",
+      method: "Browser.setDownloadBehavior",
+      params: { behavior: "allow", downloadPath: "/tmp/staging", eventsEnabled: true },
+    });
+  });
+
   it("gives alias sessions the events of the domains they enabled, enabling and disabling the tab once", async () => {
     const { c, source, targetId, primary } = await connected();
     const { sessionId: browser } = (await c.ok("Target.attachToBrowserTarget")) as { sessionId: string };
@@ -372,10 +390,41 @@ describe.skipIf(!ENDPOINT)("DeviceCdpRelay over a real Chromium's tabs", () => {
     expect(unsupported).toEqual([]);
   });
 
+  it("installs the save-picker hook into a tab that was already loaded before it was lent", async () => {
+    source = new ChromiumTabSource(ENDPOINT!);
+    const tab = await source.open(`${fixtures.origin}/save-picker`, { width: 1280, height: 800 });
+    await expect
+      .poll(async () => {
+        const result = (await source.send(tab.tabId, "Runtime.evaluate", {
+          expression: "document.readyState",
+          returnByValue: true,
+        })) as { result: { value?: string } };
+        return result.result.value;
+      })
+      .toBe("complete");
+    source.lend(tab);
+    const relay = await relayOver(source, log);
+    const driver = new CdpBrowserDriver({ endpoint: relay.endpoint, device: true, log });
+    try {
+      await driver.openWindow("w", LENT_URL);
+      const raw = await driver.snapshot("w");
+      const snap = mapSnapshotRefs(raw.raw, (r) => snapshotRef(raw, r));
+      const save = /\[ref=(p\d+(?:f\d+)?e\d+)\]/.exec(
+        snap.split("\n").find((l) => l.includes('button "Save note"')) ?? "",
+      )![1]!;
+      await driver.click("w", save);
+      await expect.poll(async () => (await driver.pageInfo("w")).title).toBe("saved");
+      await driver.closeWindow("w");
+    } finally {
+      await driver.close();
+    }
+    expect(unsupported).toEqual([]);
+  });
+
   it("runs CdpBrowserDriver: a window, an ai snapshot, click and type by ref, the file picker shim and a screencast", async () => {
     source = new ChromiumTabSource(ENDPOINT!);
     const relay = await relayOver(source, log);
-    const driver = new CdpBrowserDriver({ endpoint: relay.endpoint, log });
+    const driver = new CdpBrowserDriver({ endpoint: relay.endpoint, device: true, log });
     try {
       await driver.openWindow("w");
       await driver.goto("w", `${fixtures.origin}/upload`);

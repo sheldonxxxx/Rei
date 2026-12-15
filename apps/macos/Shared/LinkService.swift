@@ -9,6 +9,8 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var lend = false
   /// Lend the owner's browser (needs the Rei extension).
   var browser = false
+  /// Also copy finished browser downloads to ~/Downloads (off by default; Library gets them regardless).
+  var browserSaveToDownloads = false
   /// Lend added folders so chats can work in them.
   var foldersEnabled = false
   /// Folders a chat can work in.
@@ -32,6 +34,7 @@ struct LinkSettings: Codable, Equatable, Sendable {
     server = try c.decodeIfPresent(String.self, forKey: .server)
     lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? false
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
+    browserSaveToDownloads = try c.decodeIfPresent(Bool.self, forKey: .browserSaveToDownloads) ?? false
     foldersEnabled = try c.decodeIfPresent(Bool.self, forKey: .foldersEnabled) ?? false
     folders = (try c.decodeIfPresent([Value].self, forKey: .folders) ?? []).compactMap { entry in
       (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(FolderConfig.self, from: $0) }
@@ -155,12 +158,24 @@ struct BrowserStatus: Codable, Equatable, Sendable {
   /// The code to type into the extension, while pairing is open.
   var code: String?
   var codeExpires: Date?
+  /// App-owned staging folder for downloads, when Rei Link created it.
+  var downloadDir: String?
+  /// Whether the download staging folder exists and is writable (the Downloads permission/staging check).
+  var downloadsReady = false
+  /// Why staging is unavailable, if it is.
+  var downloadsError: String?
 
-  init(paired: Bool = false, connected: String? = nil, code: String? = nil, codeExpires: Date? = nil) {
+  init(
+    paired: Bool = false, connected: String? = nil, code: String? = nil, codeExpires: Date? = nil,
+    downloadDir: String? = nil, downloadsReady: Bool = false, downloadsError: String? = nil
+  ) {
     self.paired = paired
     self.connected = connected
     self.code = code
     self.codeExpires = codeExpires
+    self.downloadDir = downloadDir
+    self.downloadsReady = downloadsReady
+    self.downloadsError = downloadsError
   }
 
   init(from decoder: Decoder) throws {
@@ -169,6 +184,9 @@ struct BrowserStatus: Codable, Equatable, Sendable {
     connected = try c.decodeIfPresent(String.self, forKey: .connected)
     code = try c.decodeIfPresent(String.self, forKey: .code)
     codeExpires = try c.decodeIfPresent(Date.self, forKey: .codeExpires)
+    downloadDir = try c.decodeIfPresent(String.self, forKey: .downloadDir)
+    downloadsReady = try c.decodeIfPresent(Bool.self, forKey: .downloadsReady) ?? false
+    downloadsError = try c.decodeIfPresent(String.self, forKey: .downloadsError)
   }
 }
 

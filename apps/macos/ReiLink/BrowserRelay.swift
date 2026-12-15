@@ -18,9 +18,17 @@ final class BrowserRelay {
   /// Fired when the browser connects or goes, pairing changes, or the listener stops.
   var onChange: (@MainActor () -> Void)?
   /// An event from the browser for the link, with the file of a finished download when it fits.
-  var onEvent: (@MainActor (_ event: Value, _ file: Data?) -> Void)?
+  var onEvent: (@MainActor (_ event: Value, _ file: BrowserDownloadFile?) -> Void)?
   /// The largest file sent with a download event (the server's limit).
   var transferBytes: () -> Int = { 0 }
+  /// App-owned staging folder for downloads (`~/Library/Application Support/Rei/Downloads`, mode 0700).
+  private(set) var downloadDir: URL?
+  /// Why staging could not be prepared, shown in This Mac → Browser.
+  private(set) var downloadProblem: String?
+  /// Optional extra copy to `~/Downloads` when the owner turns that setting on.
+  var saveToDownloads = false
+  /// Staging paths awaiting `download.ack` (downloadId → path).
+  private var stagedFiles: [String: String] = [:]
 
   private var pairing: BrowserPairing {
     // The handshake runs off the main actor: it reads a copy.
@@ -43,13 +51,22 @@ final class BrowserRelay {
     let initial = BrowserPairing(paired: store.read())
     pairing = initial
     gate = OSAllocatedUnfairLock(initialState: initial)
+    let staging = BrowserDownloadFiles.stagingURL()
+    switch BrowserDownloadFiles.ensureStagingDirectory(staging) {
+    case .success(let url):
+      downloadDir = url
+    case .failure(let error):
+      downloadDir = nil
+      downloadProblem = BrowserDownloadFiles.errorMessage(error, path: staging.path, staging: nil)
+    }
   }
 
   var paired: Bool { pairing.paired != nil }
   var code: (value: String, expires: Date)? { pairing.shown(now: Date()) }
 
   /// Listens while `on`; stopping drops the extension, which closes the tabs Rei opened.
-  func set(on: Bool, blocked: [String]) {
+  func set(on: Bool, blocked: [String], saveToDownloads: Bool = false) {
+    self.saveToDownloads = saveToDownloads
     if blocked != self.blocked {
       self.blocked = blocked
       send(["type": "blocked", "blocked": .array(blocked.map(Value.string))])
@@ -80,6 +97,14 @@ final class BrowserRelay {
 
   /// A call from the server on the `browser` channel.
   func call(_ method: String, _ params: Value) async throws -> Value {
+    if method == "download.ack" {
+      let id = params["downloadId"].text
+      let saved = params["saved"].flag
+      if let path = stagedFiles.removeValue(forKey: id) {
+        BrowserDownloadFiles.cleanupStaged(path: path, saved: saved, staging: downloadDir)
+      }
+      return .object([:])
+    }
     guard connection != nil, browser != nil else {
       throw LinkCallError(code: "unavailable", message: "The owner's browser is not connected to Rei Link.")
     }
@@ -217,7 +242,9 @@ final class BrowserRelay {
       connection = incoming
       self.browser = browser
       if let secret { write(["type": "paired", "secret": .string(secret)], to: incoming) }
-      write(["type": "ready", "blocked": .array(blocked.map(Value.string))], to: incoming)
+      var ready: Value = ["type": "ready", "blocked": .array(blocked.map(Value.string))]
+      if let downloadDir { ready["downloadDir"] = .string(downloadDir.path) }
+      write(ready, to: incoming)
       onChange?()
     }
   }
@@ -228,25 +255,81 @@ final class BrowserRelay {
     case .error(let id, let message):
       pending.removeValue(forKey: id)?.resume(throwing: LinkCallError(code: "failed", message: message))
     case .event(let event):
-      if event["type"].text == "download" { download(event) } else { onEvent?(event, nil) }
+      switch event["type"].text {
+      case "download": download(event)
+      case "download.orphan": rescueStrayDownload(event)
+      default: onEvent?(event, nil)
+      }
     case .ping: send(["type": "pong"])
     default: break
     }
   }
 
-  /// A finished download: the file goes with the event when it fits the server's limit.
+  /// A finished download: retry the rename briefly, report structured errors, and stream the file when it fits.
   private func download(_ event: Value) {
-    let path = event["path"].text
-    let limit = transferBytes()
-    Task.detached { [weak self] in
-      let url = URL(fileURLWithPath: path)
-      let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-      var file: Data?
-      if values?.isRegularFile == true, let size = values?.fileSize, size <= limit {
-        file = try? Data(contentsOf: url, options: .mappedIfSafe)
+    if event["state"].text == "interrupted" {
+      var next = event
+      if next["fileError"].text.isEmpty {
+        let detail = next["error"].text
+        if !detail.isEmpty { next["fileError"] = .string("The download was interrupted: \(detail)") }
       }
-      let read = file
-      await MainActor.run { self?.onEvent?(event, read) }
+      onEvent?(next, nil)
+      return
+    }
+    let path = event["path"].text
+    let declared = Int(event["size"].numeric)
+    let limit = transferBytes()
+    let maxBytes = limit > 0 ? limit : Int.max
+    let downloadDir = self.downloadDir
+    let copy = saveToDownloads
+    let downloadId = event["downloadId"].text
+    Task.detached { [weak self] in
+      let result: Result<BrowserDownloadFile, Error>
+      if path.isEmpty {
+        result = .failure(BrowserDownloadError.missing(path))
+      } else if limit > 0 && declared > limit {
+        result = .failure(BrowserDownloadError.tooLarge(limit))
+      } else {
+        do {
+          let file = try await BrowserDownloadFiles.prepare(path: path, limit: maxBytes, staging: downloadDir)
+          if copy {
+            let downloads = BrowserDownloadFiles.downloadsDirectory()
+            if !BrowserDownloadFiles.isInside(path, downloads) {
+              _ = try? BrowserDownloadFiles.copyToDownloads(path: path, destination: downloads)
+            }
+          }
+          result = .success(file)
+        } catch {
+          result = .failure(error)
+        }
+      }
+      await MainActor.run {
+        guard let self else { return }
+        switch result {
+        case .success(let file):
+          if !downloadId.isEmpty { self.stagedFiles[downloadId] = file.path }
+          self.onEvent?(event, file)
+        case .failure(let error):
+          var next = event
+          next["fileError"] = .string(
+            BrowserDownloadFiles.errorMessage(error, path: path, staging: self.downloadDir))
+          self.onEvent?(next, nil)
+        }
+      }
+    }
+  }
+
+  /// Chrome's download behavior is profile-wide: a download in a non-Rei tab made during lending lands in staging too.
+  /// Move it out to `~/Downloads` so it is not hidden in Rei Link's private folder.
+  private func rescueStrayDownload(_ event: Value) {
+    let path = event["path"].text
+    guard !path.isEmpty, let staging = downloadDir, BrowserDownloadFiles.isInside(path, staging) else { return }
+    Task.detached {
+      do {
+        _ = try BrowserDownloadFiles.rescueStrayDownload(path: path, staging: staging)
+      } catch {
+        NSLog("Rei Link: could not move a non-Rei download at %@: %@", path, error.localizedDescription)
+      }
     }
   }
 

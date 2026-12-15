@@ -29,8 +29,11 @@ export interface ChromeWindow {
 
 export interface DownloadItem {
   id: number;
+  /** CDP's download guid, when Chrome provides it for matching. */
+  guid?: string;
   url: string;
   finalUrl?: string;
+  referrer?: string;
   /** The absolute path of the file on disk; empty until Chrome picks it. */
   filename: string;
   mime: string;
@@ -38,12 +41,21 @@ export interface DownloadItem {
   fileSize?: number;
   startTime?: string;
   state?: "in_progress" | "interrupted" | "complete";
+  error?: string;
 }
 
 export interface DownloadDelta {
   id: number;
   state?: { current?: string; previous?: string };
   filename?: { current?: string };
+  error?: { current?: string };
+  totalBytes?: { current?: number };
+}
+
+export interface StorageArea {
+  get(keys: string[]): Promise<Record<string, unknown>>;
+  set(items: Record<string, unknown>): Promise<void>;
+  remove(keys: string[]): Promise<void>;
 }
 
 export interface ChromeApi {
@@ -87,10 +99,7 @@ export interface ChromeApi {
     onChanged: ChromeEvent<(delta: DownloadDelta) => void>;
   };
   storage: {
-    local: {
-      get(keys: string[]): Promise<Record<string, unknown>>;
-      set(items: Record<string, unknown>): Promise<void>;
-      remove(keys: string[]): Promise<void>;
-    };
+    local: StorageArea;
+    session: StorageArea;
   };
 }

@@ -55,6 +55,7 @@ class FakeDevice {
   readonly source: ChromiumTabSource;
   readonly tabs: string[] = [];
   readonly calls: string[] = [];
+  readonly acks: Record<string, unknown>[] = [];
   /** Tabs the owner lent (the extension's "Lend this tab to Rei"), oldest first. */
   readonly lent: { tabId: string; url: string; title: string }[] = [];
   #next = 0;
@@ -106,6 +107,7 @@ class FakeDevice {
           p.params as object | undefined,
           p.sessionId as string | undefined,
         );
+      else if (method === "download.ack") this.acks.push(p);
       else throw new Error(`unknown method ${method}`);
       this.#send({ type: "result", id, result: result ?? {} });
     } catch (error) {
@@ -115,12 +117,27 @@ class FakeDevice {
 
   /** A file the owner's browser downloaded from `tabId`; `file` absent: only announced (larger than the limit). */
   download(tabId: string, name: string, file: Uint8Array | undefined, size = file?.length ?? 0): void {
-    const event = { type: "download", tabId, name, size, mediaType: "text/plain", path: `/Users/me/Downloads/${name}` };
+    const downloadId = ++this.#next;
+    const event = {
+      type: "download",
+      tabId,
+      downloadId,
+      name,
+      size,
+      state: "complete",
+      mediaType: "text/plain",
+      path: `/Users/me/Downloads/${name}`,
+    };
+    this.#send({
+      type: "event",
+      channel: "browser",
+      event: { type: "download.started", tabId, downloadId, name, totalBytes: size },
+    });
     if (!file) {
       this.#send({ type: "event", channel: "browser", event });
       return;
     }
-    const stream = (++this.#next).toString(16).padStart(32, "0");
+    const stream = (this.#next++).toString(16).padStart(32, "0");
     const sha256 = createHash("sha256").update(file).digest("hex");
     this.#send({ type: "event", channel: "browser", event, transfer: { stream, size: file.length, sha256 } });
     this.ws.send(encodeStreamFrame(stream, file));

@@ -87,7 +87,12 @@ describe("DeviceTabSource", () => {
     source.onEvent((tabId, method, _p, sessionId) => seen.push(`event ${tabId} ${method} ${sessionId ?? "-"}`));
     source.onOpened((tab, opener) => seen.push(`opened ${tab.tabId} by ${opener}`));
     source.onClosed((tabId, reason) => seen.push(`closed ${tabId} ${reason}`));
-    source.onDownload((d) => seen.push(`download ${d.tabId} ${d.name} ${d.size} ${d.file ? "file" : d.fileError}`));
+    source.onDownload((d) =>
+      seen.push(
+        `download ${d.tabId} ${d.downloadId ?? "-"} ${d.name} ${d.size} ${d.file ? "file" : (d.fileError ?? "")}`,
+      ),
+    );
+    source.onDownloadStart((s) => seen.push(`start ${s.tabId} ${s.downloadId ?? "-"} ${s.name} ${s.totalBytes}`));
     const { tabId } = await source.open("http://a.example/", { width: 1, height: 1 });
 
     f.push({ type: "tab.event", tabId: "someone-elses", method: "Page.loadEventFired" });
@@ -96,8 +101,16 @@ describe("DeviceTabSource", () => {
     f.push({ type: "tab.opened", tabId: "popup", url: "http://b.example/", title: "", openerTabId: tabId });
     f.push({ type: "tab.opened", tabId: "stray", url: "", title: "", openerTabId: "someone-elses" });
     f.push({ type: "tab.event", tabId: "popup", method: "Page.frameNavigated" });
-    f.push({ type: "download", tabId, name: "a.txt", size: 3, path: "/d/a.txt" }, { file: new Uint8Array([1, 2, 3]) });
-    f.push({ type: "download", tabId, name: "b.iso", size: 9e9 }, { fileError: "too large" });
+    f.push({ type: "download.started", tabId, downloadId: 7, name: "a.txt", totalBytes: 3 });
+    f.push({ type: "download.started", tabId: "someone-elses", downloadId: 8, name: "z.txt", totalBytes: 1 });
+    f.push(
+      { type: "download", tabId, downloadId: 7, name: "a.txt", size: 3, path: "/d/a.txt", state: "complete" },
+      { file: new Uint8Array([1, 2, 3]) },
+    );
+    f.push(
+      { type: "download", tabId, downloadId: 8, name: "b.iso", size: 9e9, state: "complete" },
+      { fileError: "too large" },
+    );
     f.push({ type: "download", tabId: "someone-elses", name: "c.txt" });
     f.push({ type: "tab.closed", tabId: "popup", reason: "closed" });
     f.push({ type: "tab.closed", tabId: "popup", reason: "closed" });
@@ -108,10 +121,15 @@ describe("DeviceTabSource", () => {
       `event ${tabId} Runtime.consoleAPICalled s1`,
       `opened popup by ${tabId}`,
       "event popup Page.frameNavigated -",
-      `download ${tabId} a.txt 3 file`,
-      `download ${tabId} b.iso 9000000000 too large`,
+      `start ${tabId} 7 a.txt 3`,
+      `download ${tabId} 7 a.txt 3 file`,
+      `download ${tabId} 8 b.iso 9000000000 too large`,
       "closed popup closed",
     ]);
+
+    source.ackDownload("7", true);
+    await Promise.resolve();
+    expect(f.calls.at(-1)).toMatchObject({ method: "download.ack", params: { downloadId: "7", saved: true } });
   });
 
   it("closes every tab when the device goes offline", async () => {

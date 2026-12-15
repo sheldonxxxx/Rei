@@ -3,6 +3,7 @@
 // driver (DevTools in production, a fake in tests) is the only thing that touches a browser.
 
 import type { TaintLabel } from "@rei/protocol";
+import type { StagedFile } from "../storage/upload-spool.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore } from "../store/store.ts";
 import type { TakeoverStore } from "../store/takeovers.ts";
@@ -13,6 +14,7 @@ import {
   BrowserActionError,
   type BrowserDriver,
   type BrowserSnapshot,
+  type CapturedDownload,
   type DriverEvent,
   type PageInfo,
 } from "./driver.ts";
@@ -58,10 +60,56 @@ export class BrowserError extends Error {
   }
 }
 
+/** A download handed to the Library saver (bytes, or a verified staged file stream). */
+export interface BrowserServiceDownload {
+  downloadId?: string | number;
+  name: string;
+  size: number;
+  mediaType: string;
+  path: string;
+  state?: "complete" | "interrupted";
+  error?: string;
+  file?: Uint8Array;
+  staged?: StagedFile;
+  fileError?: string;
+}
+
+/** The Library result of a finished/blocked download, returned by browser_download and waitForDownload. */
+export interface DownloadOutcome {
+  saved: boolean;
+  name: string;
+  mediaType: string;
+  size: number;
+  fileId?: string;
+  versionId?: string;
+  attachmentId?: string;
+  path?: string;
+  error?: string;
+}
+
 type BrowserServiceSave = (
   sessionId: string,
-  download: DeviceDownload & { file: Uint8Array },
-) => Promise<{ id: string }>;
+  download: BrowserServiceDownload,
+) => Promise<{
+  id: string;
+  fileId?: string;
+  versionId?: string;
+  name?: string;
+  mediaType?: string;
+  size?: number;
+}>;
+
+interface DownloadWaiter {
+  resolve(result: DownloadOutcome): void;
+  reject(error: Error): void;
+}
+
+interface ActiveDownload {
+  downloadId?: string | number;
+  name: string;
+  totalBytes: number;
+  startedAt: number;
+}
 
 /** A linked device lending its browser. */
 export interface DeviceBrowserEntry {
@@ -130,6 +178,9 @@ export class BrowserService {
   readonly #snapshots = new Map<string, { view: SnapshotView; text: string }>();
   /** What the agent last saw of the page (kept through a takeover, so the next diff shows what the user did). */
   readonly #baselines = new Map<string, BrowserSnapshot>();
+  readonly #downloadWaiters = new Map<string, Set<DownloadWaiter>>();
+  readonly #recentDownloads = new Map<string, { at: number; result: DownloadOutcome; consumed: boolean }>();
+  readonly #activeDownloads = new Map<string, ActiveDownload>();
   #lock: Promise<unknown> = Promise.resolve();
   #lastActivity = Number.NEGATIVE_INFINITY;
   #off: (() => void) | undefined;
@@ -151,8 +202,8 @@ export class BrowserService {
     config?: Partial<BrowserConfig>;
     /** The owners' browsers lent by linked devices right now (ADR 0033); absent when the host cannot use them. */
     devices?: () => DeviceBrowserEntry[];
-    /** Saves a file a device's browser downloaded as a Library file in the chat's files. */
-    saveDownload?: (sessionId: string, download: DeviceDownload & { file: Uint8Array }) => Promise<{ id: string }>;
+    /** Saves a file a browser downloaded as a Library file in the chat's files. */
+    saveDownload?: BrowserServiceSave;
     /** The largest download a device sends (bytes), for the notice about one it kept. */
     downloadLimitBytes?: () => number;
   }) {
@@ -203,16 +254,18 @@ export class BrowserService {
           this.onPage?.(event.key, { url: event.url, title: event.title });
         }
         break;
-      case "closed":
+      case "closed": {
+        const lost = win
+          ? event.detail
+            ? `${event.detail} Open a page again with browser_open.`
+            : LOST[event.reason]
+          : LOST[event.reason];
         if (win) {
           if (win.timer) clearTimeout(win.timer);
           this.#wins.delete(event.key);
           this.#snapshots.delete(event.key);
           this.#baselines.delete(event.key);
-          this.#lost.set(
-            event.key,
-            event.detail ? `${event.detail} Open a page again with browser_open.` : LOST[event.reason],
-          );
+          this.#lost.set(event.key, lost);
           // "restarted": the driver already let go of the connection. Otherwise this may have been the last window.
           if (event.reason !== "restarted") this.#releaseIfEmpty(win.device);
           if (!this.#takeovers.openFor(event.key)) this.#store.setBrowser(event.key, null);
@@ -222,7 +275,9 @@ export class BrowserService {
           this.#wake();
           if (this.#wins.size === 0) this.#stopSweeper();
         }
+        this.#failDownloadWaiters(event.key, lost);
         break;
+      }
       case "dialog":
         if (win && event.handled)
           win.notes.push(
@@ -240,6 +295,22 @@ export class BrowserService {
         break;
       case "note":
         if (win) win.notes.push(event.text);
+        break;
+      case "download.started":
+        if (win) this.downloadStarted(event.key, event);
+        break;
+      case "download":
+        if (win)
+          void this.download(event.key, {
+            ...(event.download.downloadId ? { downloadId: event.download.downloadId } : {}),
+            name: event.download.name,
+            size: event.download.size,
+            mediaType: event.download.mediaType,
+            path: event.download.path,
+            state: event.download.state,
+            ...(event.download.error ? { error: event.download.error } : {}),
+            ...(event.file ? { file: event.file } : {}),
+          });
         break;
       default:
         break;
@@ -300,38 +371,242 @@ export class BrowserService {
     return { error: `No device named ${JSON.stringify(on)} is lending its browser now. Online: ${names}.` };
   }
 
+  /** A download began in the session's window: waiters and timeout messages can name it. */
+  downloadStarted(sessionId: string, info: { downloadId?: string | number; name: string; totalBytes: number }): void {
+    this.#activeDownloads.set(sessionId, {
+      ...(info.downloadId !== undefined ? { downloadId: info.downloadId } : {}),
+      name: info.name || "download",
+      totalBytes: info.totalBytes,
+      startedAt: this.#clock.now(),
+    });
+  }
+
   /**
-   * A file the session's device window downloaded: saved as a Library file in the chat's files, and the agent hears
-   * of it with its next browser call. One too large to send stays on the device, and the notice says so.
+   * A file the session's browser downloaded: saved as a Library file in the chat's files, and the agent hears
+   * of it with its next browser call. One too large/failed stays on the device/not in Library, and the notice says so.
    */
-  async download(sessionId: string, download: DeviceDownload): Promise<void> {
+  async download(sessionId: string, download: DeviceDownload | BrowserServiceDownload): Promise<DownloadOutcome> {
     const deviceId = this.#wins.get(sessionId)?.device;
-    const label = this.deviceBrowsers().find((d) => d.deviceId === deviceId)?.label ?? "the device";
+    const label =
+      deviceId === undefined
+        ? undefined
+        : (this.deviceBrowsers().find((d) => d.deviceId === deviceId)?.label ?? "the device");
     const where = download.path ? ` at ${download.path}` : "";
-    const name = JSON.stringify(download.name);
+    const name = download.name || "download";
+    const quoted = JSON.stringify(name);
+    const path = download.path ?? "";
+    const failureReason =
+      download.error ??
+      download.fileError ??
+      (download.state === "interrupted" ? "The download was interrupted." : undefined);
+    let outcome: DownloadOutcome;
     let text: string;
-    if (download.file && this.#saveDownload) {
-      try {
-        const saved = await this.#saveDownload(sessionId, { ...download, file: download.file });
-        text = `Downloaded ${name} (Library file ${saved.id}), also saved on ${label}${where}.`;
-        this.#log.info("browser.device_download_saved", { sessionId, size: download.file.length });
-      } catch (error) {
-        text = `Downloaded ${name} on ${label}${where}, but it could not be saved to the Library: ${error instanceof Error ? error.message : "it failed"}`;
-        this.#log.warn("browser.device_download_failed", {
+    try {
+      if (download.state === "interrupted" || (failureReason && !download.file && !download.staged)) {
+        const why = failureReason ?? "The download was interrupted.";
+        const actionable =
+          download.state === "interrupted" || download.error || download.fileError
+            ? `The download did not finish (${why}). If the page needed a prompt or sign-in, call browser_takeover.`
+            : why;
+        outcome = {
+          saved: false,
+          name,
+          mediaType: download.mediaType || "application/octet-stream",
+          size: download.size,
+          path,
+          error: actionable,
+        };
+        text =
+          deviceId !== undefined
+            ? `Downloaded ${quoted} on ${label}${where}; it did not reach the Library (${why}).`
+            : `Downloaded ${quoted}; it did not reach the Library (${why}).`;
+        this.#log.info("browser.device_download_kept", { sessionId, size: download.size });
+      } else if ((download.file || download.staged) && this.#saveDownload) {
+        try {
+          const saved = await this.#saveDownload(sessionId, download);
+          const savedName = saved.name ?? name;
+          const savedMedia = saved.mediaType ?? download.mediaType ?? "application/octet-stream";
+          const savedSize = saved.size ?? download.size;
+          outcome = {
+            saved: true,
+            name: savedName,
+            mediaType: savedMedia,
+            size: savedSize,
+            ...(saved.fileId || saved.versionId
+              ? { fileId: saved.fileId ?? saved.id, versionId: saved.versionId ?? saved.id }
+              : {}),
+            attachmentId: saved.id,
+            ...(path ? { path } : {}),
+          };
+          text =
+            deviceId !== undefined
+              ? `Downloaded ${quoted} (Library file ${saved.fileId ?? saved.id}), also saved on ${label}${where}.`
+              : `Downloaded ${quoted} (Library file ${saved.fileId ?? saved.id}) into the Library.`;
+          this.#log.info(deviceId !== undefined ? "browser.device_download_saved" : "browser.download_saved", {
+            sessionId,
+            size: savedSize,
+          });
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "it failed";
+          outcome = {
+            saved: false,
+            name,
+            mediaType: download.mediaType || "application/octet-stream",
+            size: download.size,
+            path,
+            error: `it could not be saved to the Library: ${detail}`,
+          };
+          text =
+            deviceId !== undefined
+              ? `Downloaded ${quoted} on ${label}${where}, but it could not be saved to the Library: ${detail}`
+              : `Downloaded ${quoted}, but it could not be saved to the Library: ${detail}`;
+          this.#log.warn(deviceId !== undefined ? "browser.device_download_failed" : "browser.download_failed", {
+            sessionId,
+            error: error instanceof Error ? error.name : "error",
+          });
+        }
+      } else {
+        const limit = this.#downloadLimit?.();
+        const why =
+          limit !== undefined && download.size > limit
+            ? `larger than ${Math.round(limit / (1024 * 1024))} MiB`
+            : (failureReason ?? "it did not arrive");
+        outcome = {
+          saved: false,
+          name,
+          mediaType: download.mediaType || "application/octet-stream",
+          size: download.size,
+          path,
+          error: why,
+        };
+        text =
+          deviceId !== undefined
+            ? `Downloaded ${quoted} on ${label}${where}; kept on ${label} only (${why}), so it is not in the Library.`
+            : `Downloaded ${quoted}; it could not be saved to the Library (${why}).`;
+        this.#log.info(deviceId !== undefined ? "browser.device_download_kept" : "browser.download_kept", {
           sessionId,
-          error: error instanceof Error ? error.name : "error",
+          size: download.size,
         });
       }
-    } else {
-      const limit = this.#downloadLimit?.();
-      const why =
-        limit !== undefined && download.size > limit
-          ? `larger than ${Math.round(limit / (1024 * 1024))} MiB`
-          : (download.fileError ?? "it did not arrive");
-      text = `Downloaded ${name} on ${label}${where}; kept on ${label} only (${why}), so it is not in the Library.`;
-      this.#log.info("browser.device_download_kept", { sessionId, size: download.size });
+    } finally {
+      await download.staged?.dispose().catch(() => undefined);
     }
     this.note(sessionId, text);
+    this.#finishDownload(sessionId, outcome);
+    return outcome;
+  }
+
+  /** Saves a resource captured in-page (`browser_download(url)`) directly into the Library. */
+  async saveCapturedDownload(sessionId: string, captured: CapturedDownload): Promise<DownloadOutcome> {
+    if (!this.#saveDownload) throw new BrowserError("Saving downloads to the Library is not available.");
+    const limit = this.#downloadLimit?.();
+    if (limit !== undefined && captured.bytes.length > limit)
+      throw new BrowserError(
+        `That file is larger than the ${Math.max(1, Math.round(limit / (1024 * 1024)))} MiB download limit.`,
+      );
+    const name = captured.name || "download";
+    try {
+      const saved = await this.#saveDownload(sessionId, {
+        name,
+        mediaType: captured.mediaType || "application/octet-stream",
+        size: captured.bytes.length,
+        path: captured.url,
+        state: "complete",
+        file: captured.bytes,
+      });
+      const outcome: DownloadOutcome = {
+        saved: true,
+        name: saved.name ?? name,
+        mediaType: saved.mediaType ?? captured.mediaType ?? "application/octet-stream",
+        size: saved.size ?? captured.bytes.length,
+        ...(saved.fileId || saved.versionId
+          ? { fileId: saved.fileId ?? saved.id, versionId: saved.versionId ?? saved.id }
+          : {}),
+        attachmentId: saved.id,
+      };
+      this.#log.info("browser.download_saved", { sessionId, size: outcome.size });
+      return outcome;
+    } catch (error) {
+      throw new BrowserError(
+        `Could not save ${JSON.stringify(name)} to the Library: ${error instanceof Error ? error.message : "it failed"}`,
+      );
+    }
+  }
+
+  /** Waits for an in-flight or newly started download to finish transferring and saving into Library. */
+  async waitForDownload(sessionId: string, timeoutMs: number, signal?: AbortSignal): Promise<DownloadOutcome> {
+    if (signal?.aborted) throw new BrowserError("The call was cancelled.");
+    const recent = this.#recentDownloads.get(sessionId);
+    if (recent && !recent.consumed && this.#clock.now() - recent.at < 60_000) {
+      recent.consumed = true;
+      return recent.result;
+    }
+    return new Promise<DownloadOutcome>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        const set = this.#downloadWaiters.get(sessionId);
+        set?.delete(waiter);
+        if (set && set.size === 0) this.#downloadWaiters.delete(sessionId);
+      };
+      const waiter: DownloadWaiter = {
+        resolve: (result) => {
+          cleanup();
+          resolve(result);
+        },
+        reject: (error) => {
+          cleanup();
+          reject(error);
+        },
+      };
+      const onAbort = () => waiter.reject(new BrowserError("The call was cancelled."));
+      const set = this.#downloadWaiters.get(sessionId) ?? new Set<DownloadWaiter>();
+      this.#downloadWaiters.set(sessionId, set);
+      set.add(waiter);
+      timer = setTimeout(() => {
+        const active = this.#activeDownloads.get(sessionId);
+        const seconds = Math.max(1, Math.round(timeoutMs / 1_000));
+        waiter.reject(
+          new BrowserError(
+            active
+              ? `The download "${active.name}" did not finish within ${seconds} s. Try browser_wait with download=true again, or check the page.`
+              : `No download started within ${seconds} s. If the page opened a Save dialog or prompt, call browser_takeover so the user can handle it, or use browser_download with a url.`,
+          ),
+        );
+      }, timeoutMs);
+      (timer as { unref?: () => void }).unref?.();
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  #finishDownload(sessionId: string, result: DownloadOutcome): void {
+    this.#activeDownloads.delete(sessionId);
+    const waiters = [...(this.#downloadWaiters.get(sessionId) ?? [])];
+    this.#downloadWaiters.delete(sessionId);
+    this.#recentDownloads.set(sessionId, {
+      at: this.#clock.now(),
+      result,
+      consumed: waiters.length > 0,
+    });
+    for (const waiter of waiters) waiter.resolve(result);
+  }
+
+  /** The window or session ended: a download wait fails now instead of hanging until its timeout. */
+  #failDownloadWaiters(sessionId: string, message: string): void {
+    const waiters = [...(this.#downloadWaiters.get(sessionId) ?? [])];
+    this.#downloadWaiters.delete(sessionId);
+    this.#activeDownloads.delete(sessionId);
+    this.#recentDownloads.delete(sessionId);
+    for (const waiter of waiters) waiter.reject(new BrowserError(message));
+  }
+
+  /** Forwarded to the routed driver for explicit browser_download downloads. */
+  armDownload(sessionId: string): void {
+    // A prior finished download still waiting to be consumed is not the one this click is about to start.
+    const recent = this.#recentDownloads.get(sessionId);
+    if (recent) recent.consumed = true;
+    this.driver.armDownload(sessionId);
   }
 
   /** The linked device whose browser the session's window is in; undefined for Rei's own browser or no window. */
@@ -403,6 +678,7 @@ export class BrowserService {
     this.#snapshots.delete(sessionId);
     this.#baselines.delete(sessionId);
     this.#store.setBrowser(sessionId, this.#takeovers.openFor(sessionId) ? this.#shown(win) : null);
+    this.#failDownloadWaiters(sessionId, LOST.closed);
     await this.driver
       .closeWindow(sessionId)
       .catch((error) =>
@@ -682,6 +958,11 @@ export class BrowserService {
 
   allowHost(sessionId: string, host: string): void {
     this.#wins.get(sessionId)?.hosts.add(host.toLowerCase());
+  }
+
+  /** Whether a browser_download(url) capture may fetch this URL in the session (private sessions stay on allowed hosts). */
+  allowsCapture(sessionId: string, url: URL): boolean {
+    return this.#allowNavigation(sessionId, url);
   }
 
   /** A private session's navigations stay inside the sites it opened with browser_open or was granted; others go anywhere. */

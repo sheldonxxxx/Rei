@@ -45,6 +45,7 @@ export function startExtension(
     socket,
     onCall: (method, params) => relay.call(method, params),
     onBlocked: (blocked) => relay.setBlocked(blocked),
+    onDownloadDir: (dir) => relay.setDownloadDir(dir),
     onDisconnect: () => void relay.releaseAll(),
     onState: (next) => {
       state = next;

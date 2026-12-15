@@ -53,6 +53,7 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.send { tabId, method, params?, sessionId? }` | The DevTools command's result; a failure answers `error` with Chrome's message. `sessionId` names a child session of the tab (a frame in another process, a worker). |
 | `tab.adopt {}` | `{ tabId, url, title }`: the tab the owner lent most recently that Rei has not taken yet, as it is (no new tab, no navigation). An `error` when none is waiting. Closing a lent tab gives it back to the owner instead of closing it. |
 | `tab.takeover { tabId, active }` | `{}`: marks the tab as in (or out of) an active takeover. `Page.bringToFront` is refused unless the tab is in takeover. |
+| `download.ack { downloadId, saved }` | `{}`: Rei Link deletes its staging copy when `saved` is true, or keeps it when Library save failed or the file exceeded the download limit. |
 
 | Event | Meaning |
 | --- | --- |
@@ -60,7 +61,8 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.opened { tabId, url, title, openerTabId }` | A page in one of Rei's tabs opened this tab, which is now attached too. |
 | `tab.lent { tabId, url, title }` | The owner lent this tab; `tab.adopt` takes it. |
 | `tab.closed { tabId, reason }` | The tab is gone (the owner closed it or took it back, or the debugger let go). The agent is told `reason` as it stands, so write it for a reader ("The owner took the tab back."). |
-| `download { tabId, name, size, mediaType, path }` | The browser downloaded a file from the tab and saved it at `path`; the file follows as a transfer when it fits `limits.transferBytes`. |
+| `download.started { tabId, downloadId, name, totalBytes }` | A download began in the tab. |
+| `download { tabId, downloadId, state, name, size, mediaType, path, error? }` | The download finished (`state: "complete"`) or was interrupted (`state: "interrupted"`). The file follows as a transfer when it finished and fits `limits.transferBytes`. |
 
 The browser opens only `http` and `https` pages: the extension refuses restricted schemes (`file:`, `chrome:`, `chrome-extension:`, `chrome-untrusted:`, `devtools:`, `view-source:`, `javascript:` and `data:`), blocks destructive browser-profile methods, and only allows `Page.bringToFront` while `tab.takeover` is active.
 
@@ -129,7 +131,7 @@ The status then reads **Connected: Chrome** with its version. Rei Link keeps the
 
 - Rei opens its pages in a new window, in a blue tab group named **Rei**. A page in one of them that opens another tab adds that tab to the group.
 - Chrome shows a bar saying that Rei is debugging the browser while Rei holds a tab. **Cancel** on that bar ends Rei's hold on the tabs, and the agent is told.
-- A file the agent downloads is saved where Chrome saves your downloads, and also reaches the chat's Library files when it is no larger than **Settings → Runtime → Device downloads** (100 MiB by default).
+- A file the agent downloads is written to Rei Link's private staging folder (`~/Library/Application Support/Rei/Downloads`, mode `0700`) without a Save As prompt, and reaches the chat's Library files when it is no larger than **Settings → Runtime → Device downloads** (100 MiB by default). The staging copy is removed after the Library save succeeds; it is kept and its path reported if the save fails or the file is over the limit. **This Mac → Browser** can optionally also copy downloads to `~/Downloads`. While a Rei tab is open Chrome's download behavior applies to the profile, so a manual download in a non-Rei tab also lands in staging; Rei Link moves it out to `~/Downloads` (without overwriting), and the extension resets the behavior when the last Rei tab releases.
 
 ### Lend a tab
 

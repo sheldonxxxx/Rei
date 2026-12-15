@@ -16,6 +16,7 @@ import {
   type ServerToDevice,
   STREAM_CHUNK_BYTES,
 } from "@rei/protocol";
+import type { StagedFile, UploadSpool } from "../storage/upload-spool.ts";
 import type { Clock } from "../util/clock.ts";
 import { randomBytes, sha256Hex, toHex } from "../util/encoding.ts";
 import type { Logger } from "../util/log.ts";
@@ -60,7 +61,10 @@ export interface DeviceStream {
 /** An event a device sent, with the file that followed it when there was one. */
 export interface DeviceEvent {
   event: unknown;
+  /** Legacy in-memory bytes when no transfer spool is configured. */
   file?: Uint8Array;
+  /** Streamed, verified staging file on disk (production path). */
+  staged?: StagedFile;
   /** Why the announced file did not arrive whole. */
   fileError?: string;
 }
@@ -68,6 +72,8 @@ export interface DeviceEvent {
 export interface DeviceLinksDeps {
   clock: Clock;
   log: Logger;
+  /** Where incoming transfer chunks are staged while their SHA-256 is checked (production: disk spool). */
+  spool?: UploadSpool;
   /**
    * The largest file transfer accepted (default 100 MiB; Settings → Runtime). Read when a device links and when a
    * transfer is announced, so a change reaches a device the next time it links.
@@ -92,14 +98,62 @@ interface StreamState {
   endReason?: string;
 }
 
+interface ChunkQueue {
+  iterable: AsyncIterable<Uint8Array>;
+  push(chunk: Uint8Array): void;
+  end(): void;
+  fail(error: Error): void;
+}
+
 interface Transfer {
   channel: string;
   event: unknown;
   size: number;
   sha256: string;
-  chunks: Uint8Array[];
+  chunks?: Uint8Array[];
+  staging?: { queue: ChunkQueue; staged: Promise<StagedFile> };
   received: number;
   failed?: string;
+}
+
+/** A pull-based async chunk source fed by incoming binary frames: spool.stage writes each chunk as it arrives. */
+function chunkQueue(): ChunkQueue {
+  const buffered: Uint8Array[] = [];
+  let ended = false;
+  let failure: Error | undefined;
+  let wake: (() => void) | undefined;
+  const notify = () => {
+    const next = wake;
+    wake = undefined;
+    next?.();
+  };
+  async function* iterate(): AsyncGenerator<Uint8Array> {
+    for (;;) {
+      while (buffered.length === 0 && !ended && !failure) await new Promise<void>((resolve) => (wake = resolve));
+      if (failure) throw failure;
+      if (buffered.length > 0) {
+        yield buffered.shift()!;
+        continue;
+      }
+      if (ended) return;
+    }
+  }
+  return {
+    iterable: iterate(),
+    push(chunk) {
+      if (ended || failure) return;
+      buffered.push(chunk);
+      notify();
+    },
+    end() {
+      ended = true;
+      notify();
+    },
+    fail(error) {
+      failure = error;
+      notify();
+    },
+  };
 }
 
 interface Link {
@@ -119,6 +173,7 @@ interface Link {
 export class DeviceLinks {
   readonly #clock: Clock;
   readonly #log: Logger;
+  readonly #spool: UploadSpool | undefined;
   readonly #limit: () => number;
   readonly #links = new Map<string, Link>();
   readonly #eventListeners = new Map<string, Set<(event: DeviceEvent) => void>>();
@@ -128,6 +183,7 @@ export class DeviceLinks {
   constructor(deps: DeviceLinksDeps) {
     this.#clock = deps.clock;
     this.#log = deps.log;
+    this.#spool = deps.spool;
     const limit = deps.transferLimitBytes ?? DEFAULT_TRANSFER_LIMIT;
     this.#limit = typeof limit === "function" ? limit : () => limit;
   }
@@ -352,15 +408,27 @@ export class DeviceLinks {
       case "event":
         if (message.transfer) {
           const { stream, size, sha256 } = message.transfer;
-          link.transfers.set(stream, {
+          const limit = this.#limit();
+          const failed = size > limit ? "The file is larger than the server accepts." : undefined;
+          const transfer: Transfer = {
             channel: message.channel,
             event: message.event,
             size,
             sha256,
-            chunks: [],
             received: 0,
-            ...(size > this.#limit() ? { failed: "The file is larger than the server accepts." } : {}),
-          });
+            ...(failed ? { failed } : {}),
+          };
+          if (this.#spool && !failed) {
+            const queue = chunkQueue();
+            const staged = this.#spool.stage(queue.iterable, { prefix: new Uint8Array(), maxBytes: limit });
+            void staged.catch((error: unknown) => {
+              transfer.failed ??= error instanceof Error ? error.message : "The file could not be staged.";
+            });
+            transfer.staging = { queue, staged };
+          } else {
+            transfer.chunks = [];
+          }
+          link.transfers.set(stream, transfer);
           return;
         }
         this.#deliver(link, async () => this.#emit(link.deviceId, message.channel, { event: message.event }));
@@ -423,11 +491,21 @@ export class DeviceLinks {
     if (frame.data.length > 0) {
       if (transfer.failed) return;
       transfer.received += frame.data.length;
-      if (transfer.received > transfer.size) transfer.failed = "The file was longer than announced.";
-      else transfer.chunks.push(frame.data.slice());
+      if (transfer.received > transfer.size) {
+        transfer.failed = "The file was longer than announced.";
+        transfer.staging?.queue.fail(new Error(transfer.failed));
+      } else if (transfer.staging) {
+        transfer.staging.queue.push(frame.data.slice());
+      } else {
+        transfer.chunks!.push(frame.data.slice());
+      }
       return;
     }
     link.transfers.delete(frame.stream);
+    if (transfer.staging) {
+      if (transfer.failed) transfer.staging.queue.fail(new Error(transfer.failed));
+      else transfer.staging.queue.end();
+    }
     this.#deliver(link, () => this.#finishTransfer(link.deviceId, transfer));
   }
 
@@ -439,12 +517,37 @@ export class DeviceLinks {
 
   async #finishTransfer(deviceId: string, transfer: Transfer): Promise<void> {
     let fileError = transfer.failed;
+    if (transfer.staging) {
+      let staged: StagedFile | undefined;
+      try {
+        staged = await transfer.staging.staged;
+      } catch (error) {
+        fileError ??= error instanceof Error ? error.message : "The file could not be staged.";
+      }
+      if (staged) {
+        if (!fileError && staged.size !== transfer.size) fileError = "The file ended early.";
+        if (!fileError && staged.sha256 !== transfer.sha256) fileError = "The file did not match its checksum.";
+        if (fileError) {
+          await staged.dispose();
+          staged = undefined;
+        }
+      }
+      if (fileError) this.#log.warn("device.transfer_failed", { channel: transfer.channel.split(":")[0] });
+      this.#emit(
+        deviceId,
+        transfer.channel,
+        staged
+          ? { event: transfer.event, staged }
+          : { event: transfer.event, fileError: fileError ?? "it did not arrive" },
+      );
+      return;
+    }
     let file: Uint8Array<ArrayBuffer> | undefined;
     if (!fileError && transfer.received !== transfer.size) fileError = "The file ended early.";
     if (!fileError) {
       file = new Uint8Array(transfer.size);
       let at = 0;
-      for (const chunk of transfer.chunks) {
+      for (const chunk of transfer.chunks ?? []) {
         file.set(chunk, at);
         at += chunk.length;
       }
@@ -491,6 +594,7 @@ export class DeviceLinks {
     for (const call of [...link.calls.values()]) call.reject(new LinkCallError("unavailable", OFFLINE));
     link.calls.clear();
     for (const id of [...link.streams.keys()]) this.#endStream(link, id, "the device went offline");
+    for (const transfer of link.transfers.values()) transfer.staging?.queue.fail(new Error("The device went offline."));
     link.transfers.clear();
     if (wasOnline) this.#log.info("device.link_closed", {});
     if (wasOnline && current && announce) this.#changed(link.deviceId);

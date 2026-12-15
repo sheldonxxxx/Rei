@@ -29,6 +29,7 @@ export class ChromiumTabSource implements TabSource {
   #context: Promise<string> | undefined;
   readonly #proxy: string | undefined;
   #next = 0;
+  readonly #lent: OpenedTab[] = [];
 
   /**
    * `endpoint`: the DevTools HTTP endpoint, such as http://127.0.0.1:9222. `proxy`: open the tabs in a browser context
@@ -61,6 +62,17 @@ export class ChromiumTabSource implements TabSource {
     await this.resize(target.id, size);
     if (url !== "about:blank") await this.send(target.id, "Page.navigate", { url });
     return { tabId: target.id, url, title: "" };
+  }
+
+  /** Offers an already open tab to Rei, as the extension's "Lend this tab to Rei" does. */
+  lend(tab: OpenedTab): void {
+    this.#lent.push(tab);
+  }
+
+  async adoptLent(): Promise<OpenedTab> {
+    const tab = this.#lent.pop();
+    if (!tab) throw new Error("No tab is lent.");
+    return tab;
   }
 
   /** Reaches a tab through its own page connection, as chrome.debugger reaches one tab. */
