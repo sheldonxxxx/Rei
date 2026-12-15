@@ -102,6 +102,15 @@ private struct Transcript: View {
       (model.conversation?.live.tools ?? []).filter { ["sleeping", "waiting"].contains($0["status"].text) }
         .map { $0["callId"].text })
     let newestPending = shown.last { $0.approval?.pending == true }?.id
+    let pendingKey = all.compactMap { $0.approval?.pending == true ? $0.approval?.id : nil }
+      .joined(separator: ",")
+    let stepsKey = room.allRuns.map { run in
+      "\(run.id):\(run.status):"
+        + run.steps.map { "\($0.id):\($0.status):\($0.decision)" }.joined(separator: ",")
+    }.joined(separator: "|")
+    let scrollKey =
+      "\(model.conversation?.session.id ?? "")|\(rows.count)|\(room.traceLoaded)|\(pendingKey)|\(stepsKey)"
+    let latestReply = all.last { $0.role == "assistant" }
     let busy = model.conversation?.busy == true
     let thinking = busy && (all.last?.role == "user" || all.last == nil)
 
@@ -159,16 +168,16 @@ private struct Transcript: View {
             ChatRunFailure(failure: failure, model: model)
           }
           Color.clear.frame(height: 1).id("bottom")
-            .onAppear { following = true }.onDisappear { following = false }
         }
         .padding(.horizontal, 28).padding(.vertical, 24)
         .frame(maxWidth: 820).frame(maxWidth: .infinity)
         .clampsScrollToContent()
+        .followsBottom($following)
       }
       .defaultScrollAnchor(.bottom)
       // Rows below the fold draw after the jump to the bottom and can change its height (tables, tool activity
       // from the trace). While following, land on the real bottom once they settle.
-      .task(id: following ? "\(model.conversation?.session.id ?? "")|\(rows.count)|\(room.traceLoaded)" : nil) {
+      .task(id: following ? scrollKey : nil) {
         guard following, model.targetMessage == nil else { return }
         for delay in [120, 450] {
           try? await Task.sleep(for: .milliseconds(delay))
@@ -206,11 +215,22 @@ private struct Transcript: View {
         } catch ClientError.expired { model.expired = true } catch
         { /* A read receipt can be retried when the chat becomes visible again. */  }
       }
-      .onChange(of: all.last?.text) {
+      .onChange(of: latestReply?.text) {
         if following && model.targetMessage == nil { proxy.scrollTo("bottom", anchor: .bottom) }
       }
+      .onChange(of: pendingKey) { old, new in
+        guard model.targetMessage == nil else { return }
+        let known = Set(old.split(separator: ","))
+        let added = new.split(separator: ",").contains { !known.contains($0) }
+        guard added else { return }
+        // A new approval needs the reader, even if they were looking further up the chat.
+        following = true
+        proxy.scrollTo("bottom", anchor: .bottom)
+      }
       .onChange(of: all.last?.id) {
-        if model.targetMessage == nil && (following || all.last?.role == "user") {
+        guard model.targetMessage == nil else { return }
+        if all.last?.role == "user" { following = true }
+        if following || all.last?.role == "user" {
           proxy.scrollTo("bottom", anchor: .bottom)
         }
       }

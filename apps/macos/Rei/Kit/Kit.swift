@@ -490,6 +490,70 @@ extension View {
   /// not drawn yet by estimate; when they draw shorter (a long chat's tables, tool activity loading in), the view
   /// can be left scrolled into blank space below the last row. Put this inside the scroll view's content.
   func clampsScrollToContent() -> some View { background(ScrollClamp()) }
+
+  /// Reports whether the reader is at the end of an enclosing vertical scroll view as they scroll it. Growing content
+  /// does not count as leaving the end, so a transcript keeps following new rows unless the reader scrolls up.
+  func followsBottom(_ following: Binding<Bool>) -> some View { background(ScrollFollow(following: following)) }
+}
+
+private struct ScrollFollow: NSViewRepresentable {
+  @Binding var following: Bool
+  func makeNSView(context: Context) -> Probe { Probe() }
+  func updateNSView(_ view: Probe, context: Context) {
+    view.following = $following
+    view.attach()
+  }
+
+  final class Probe: NSView {
+    var following: Binding<Bool>?
+    private weak var watched: NSScrollView?
+    private var observers: [NSObjectProtocol] = []
+    private var lastSize = CGSize.zero
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      attach()
+    }
+
+    func attach() {
+      guard let scroll = enclosingScrollView, scroll !== watched else { return }
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = []
+      watched = scroll
+      let clip = scroll.contentView
+      clip.postsBoundsChangedNotifications = true
+      lastSize = clip.bounds.size
+      observers.append(
+        NotificationCenter.default.addObserver(
+          forName: NSView.boundsDidChangeNotification, object: clip, queue: .main
+        ) { [weak self] _ in
+          MainActor.assumeIsolated { self?.scrolled() }
+        })
+    }
+
+    private func scrolled() {
+      guard let scroll = watched, let document = scroll.documentView else { return }
+      let clip = scroll.contentView
+      let visible = clip.bounds
+      let height = document.frame.height
+      guard height > 0 else { return }
+      // Resizing the window or panel changes the clip's size, not where the reader stopped reading.
+      if abs(visible.width - lastSize.width) > 0.5 || abs(visible.height - lastSize.height) > 0.5 {
+        lastSize = visible.size
+        return
+      }
+      let atEnd = document.isFlipped ? visible.maxY >= height - 12 : visible.minY <= 12
+      if following?.wrappedValue != atEnd { following?.wrappedValue = atEnd }
+    }
+
+    override func viewWillMove(toWindow window: NSWindow?) {
+      super.viewWillMove(toWindow: window)
+      guard window == nil else { return }
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = []
+      watched = nil
+    }
+  }
 }
 
 private struct ScrollClamp: NSViewRepresentable {
