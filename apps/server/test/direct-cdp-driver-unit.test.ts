@@ -1,0 +1,1139 @@
+// DirectCdpDriver unit tests over a fake TabSource: the CDP flows, snapshot refs, actions, uploads, downloads,
+// dialogs, navigation guards, takeover events and closes, all without a real Chromium or playwright-core.
+import { describe, expect, it } from "vitest";
+import type { DriverEvent, ElementInfo } from "../src/browser/driver.ts";
+import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
+import { LENT_URL, type OpenedTab, type TabSize, type TabSource } from "../src/browser/tab-source.ts";
+import { DirectCdpDriver } from "../src/node/direct-cdp-driver.ts";
+import { nullLogger } from "../src/util/log.ts";
+
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+interface FakeEl {
+  id: number;
+  role: string;
+  name: string;
+  tag: string;
+  type?: string;
+  href?: string | null;
+  cursor?: string;
+  rect: Rect;
+  visible?: boolean;
+  disabled?: boolean;
+  readOnly?: boolean;
+  fillable?: boolean;
+  checked?: boolean;
+  kind?: "input" | "chooser";
+}
+interface Tab {
+  tabId: string;
+  url: string;
+  title: string;
+  loaderId: number;
+  elements: Map<number, FakeEl>;
+  focused?: number;
+  inputValue: string;
+  text: string;
+  history: { id: number; url: string }[];
+  historyIndex: number;
+  scripts: { id: string; source: string }[];
+  bindings: string[];
+  dialog: Record<string, unknown>[];
+  selects: unknown[][];
+  uploaded?: { name: string; mediaType: string; base64: string };
+  fetchPatterns: unknown[];
+  focusEmulation: boolean[];
+  navigationGuard?: unknown;
+  streamingReads: number;
+  armPickerCalls: number;
+  savedPickerActive?: boolean;
+  screencast?: { data: string; sessionId: number };
+  iframe?: { frameId: string; loaderId: string; url: string; role: string; sessionId?: string };
+  extraAx?: { id: number; role: string; name: string }[];
+  actions: { method: string; params?: Record<string, unknown>; sessionId?: string }[];
+}
+
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+const DEFAULT_ELEMENTS = (): Map<number, FakeEl> =>
+  new Map<number, FakeEl>([
+    [10, { id: 10, role: "generic", name: "", tag: "div", rect: { x: 0, y: 0, width: 1280, height: 900 } }],
+    [11, { id: 11, role: "heading", name: "Hello", tag: "h1", rect: { x: 10, y: 10, width: 100, height: 20 } }],
+    [12, { id: 12, role: "button", name: "Go", tag: "button", rect: { x: 10, y: 60, width: 120, height: 36 } }],
+    [
+      13,
+      {
+        id: 13,
+        role: "textbox",
+        name: "Name",
+        tag: "input",
+        type: "text",
+        fillable: true,
+        rect: { x: 10, y: 120, width: 200, height: 30 },
+      },
+    ],
+    [
+      14,
+      {
+        id: 14,
+        role: "link",
+        name: "Out",
+        tag: "a",
+        href: "/out",
+        cursor: "pointer",
+        rect: { x: 300, y: 60, width: 80, height: 20 },
+      },
+    ],
+    [
+      15,
+      {
+        id: 15,
+        role: "checkbox",
+        name: "Agree",
+        tag: "input",
+        type: "checkbox",
+        checked: false,
+        rect: { x: 10, y: 170, width: 20, height: 20 },
+      },
+    ],
+    [16, { id: 16, role: "combobox", name: "Colour", tag: "select", rect: { x: 10, y: 210, width: 120, height: 30 } }],
+    [
+      18,
+      {
+        id: 18,
+        role: "button",
+        name: "Choose",
+        tag: "button",
+        kind: "chooser",
+        rect: { x: 10, y: 260, width: 100, height: 30 },
+      },
+    ],
+    [
+      19,
+      {
+        id: 19,
+        role: "button",
+        name: "Attachment",
+        tag: "input",
+        type: "file",
+        kind: "input",
+        rect: { x: 10, y: 310, width: 120, height: 30 },
+      },
+    ],
+    [
+      20,
+      {
+        id: 20,
+        role: "switch",
+        name: "Notify",
+        tag: "div",
+        checked: false,
+        rect: { x: 200, y: 170, width: 40, height: 20 },
+      },
+    ],
+  ]);
+
+function info(el: FakeEl): ElementInfo {
+  return {
+    role: el.role,
+    name: el.name,
+    type: el.type ?? null,
+    autocomplete: null,
+    editable: Boolean(el.fillable),
+  };
+}
+
+function axTree(tab: Tab) {
+  const bodyChildren = [
+    "heading",
+    "button",
+    "textbox",
+    "link",
+    "checkbox",
+    "combobox",
+    "choose",
+    "attachment",
+    "switch",
+  ];
+  const extraNodes: unknown[] = [];
+  for (const [index, extra] of (tab.extraAx ?? []).entries()) {
+    const nodeId = `extra${index}`;
+    bodyChildren.push(nodeId);
+    extraNodes.push({ nodeId, role: { value: extra.role }, name: { value: extra.name }, backendDOMNodeId: extra.id });
+  }
+  if (tab.iframe) bodyChildren.push("presentational-frame");
+  const nodes: unknown[] = [
+    { nodeId: "root", role: { value: "RootWebArea" }, name: { value: tab.title }, childIds: ["body"] },
+    {
+      nodeId: "body",
+      role: { value: "generic" },
+      name: { value: "" },
+      backendDOMNodeId: 10,
+      childIds: bodyChildren,
+    },
+    {
+      nodeId: "heading",
+      role: { value: "heading" },
+      name: { value: "Hello" },
+      backendDOMNodeId: 11,
+      properties: [{ name: "level", value: { value: 1 } }],
+      childIds: ["headingtext"],
+    },
+    { nodeId: "headingtext", role: { value: "StaticText" }, name: { value: "Hello" } },
+    {
+      nodeId: "button",
+      role: { value: "button" },
+      name: { value: "Go" },
+      backendDOMNodeId: 12,
+      childIds: ["buttontext"],
+    },
+    { nodeId: "buttontext", role: { value: "StaticText" }, name: { value: "Go" } },
+    { nodeId: "textbox", role: { value: "textbox" }, name: { value: "Name" }, backendDOMNodeId: 13 },
+    { nodeId: "link", role: { value: "link" }, name: { value: "Out" }, backendDOMNodeId: 14 },
+    {
+      nodeId: "checkbox",
+      role: { value: "checkbox" },
+      name: { value: "Agree" },
+      backendDOMNodeId: 15,
+      properties: [{ name: "checked", value: { value: Boolean(tab.elements.get(15)?.checked) } }],
+    },
+    { nodeId: "combobox", role: { value: "combobox" }, name: { value: "Colour" }, backendDOMNodeId: 16 },
+    {
+      nodeId: "option",
+      role: { value: "option" },
+      name: { value: "Red" },
+      properties: [{ name: "selected", value: { value: true } }],
+    },
+    { nodeId: "choose", role: { value: "button" }, name: { value: "Choose" }, backendDOMNodeId: 18 },
+    { nodeId: "attachment", role: { value: "button" }, name: { value: "Attachment" }, backendDOMNodeId: 19 },
+    {
+      nodeId: "switch",
+      role: { value: "switch" },
+      name: { value: "Notify" },
+      backendDOMNodeId: 20,
+      properties: [{ name: "checked", value: { value: Boolean(tab.elements.get(20)?.checked) } }],
+    },
+    ...extraNodes,
+    ...(tab.iframe
+      ? [
+          {
+            nodeId: "presentational-frame",
+            role: { value: tab.iframe.role },
+            name: { value: "" },
+            backendDOMNodeId: 30,
+          },
+        ]
+      : []),
+  ];
+  return { nodes };
+}
+
+function childAxTree() {
+  return {
+    nodes: [
+      { nodeId: "croot", role: { value: "RootWebArea" }, name: { value: "Widget" }, childIds: ["cinside"] },
+      { nodeId: "cinside", role: { value: "textbox" }, name: { value: "Inside" }, backendDOMNodeId: 31 },
+    ],
+  };
+}
+
+class FakeCdpSource implements TabSource {
+  readonly tabs = new Map<string, Tab>();
+  readonly events = new Set<(tabId: string, method: string, params: unknown, sessionId?: string) => void>();
+  readonly closes = new Set<(tabId: string, reason: string) => void>();
+  readonly opens = new Set<(tab: OpenedTab, openerTabId: string) => void>();
+  readonly sent: { tabId: string; method: string; params?: Record<string, unknown>; sessionId?: string }[] = [];
+  domSnapshotProvider: ((tab: Tab, params: Record<string, unknown>, sessionId?: string) => unknown) | undefined;
+  savePickerGate: Promise<void> | undefined;
+  lent: OpenedTab | undefined;
+  #nextTab = 0;
+  #nextWorld = 0;
+
+  async open(url: string, _size: TabSize): Promise<OpenedTab> {
+    const tabId = `TAB${++this.#nextTab}`;
+    const tab = this.#tab(tabId, url);
+    return { tabId, url: tab.url, title: tab.title };
+  }
+  async adoptLent(): Promise<OpenedTab> {
+    if (!this.lent) throw new Error("No tab is lent.");
+    const tab = this.#tab(this.lent.tabId, this.lent.url);
+    return { tabId: tab.tabId, url: this.lent.url, title: this.lent.title };
+  }
+  async close(tabId: string): Promise<void> {
+    this.tabs.delete(tabId);
+  }
+  async resize(_tabId: string, _size: TabSize): Promise<void> {}
+  onEvent(listener: (tabId: string, method: string, params: unknown, sessionId?: string) => void): () => void {
+    this.events.add(listener);
+    return () => this.events.delete(listener);
+  }
+  onClosed(listener: (tabId: string, reason: string) => void): () => void {
+    this.closes.add(listener);
+    return () => this.closes.delete(listener);
+  }
+  onOpened(listener: (tab: OpenedTab, openerTabId: string) => void): () => void {
+    this.opens.add(listener);
+    return () => this.opens.delete(listener);
+  }
+  emit(tabId: string, method: string, params: unknown = {}, sessionId?: string): void {
+    for (const listener of this.events) listener(tabId, method, params, sessionId);
+  }
+  gone(tabId: string, reason: string): void {
+    this.tabs.delete(tabId);
+    for (const listener of this.closes) listener(tabId, reason);
+  }
+  popup(fromTabId: string, url: string): void {
+    const tabId = `POPUP${++this.#nextTab}`;
+    for (const listener of this.opens) listener({ tabId, url, title: "" }, fromTabId);
+  }
+
+  addIframe(tabId: string, options: { role?: string; sessionId?: string } = {}): void {
+    const tab = this.tabs.get(tabId)!;
+    const iframe = {
+      frameId: "CHILD",
+      loaderId: "CL1",
+      url: "http://widget.test/frame",
+      role: options.role ?? "IframePresentational",
+      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+    };
+    tab.iframe = iframe;
+    tab.elements.set(30, {
+      id: 30,
+      role: "iframe",
+      name: "",
+      tag: "iframe",
+      rect: { x: 40, y: 300, width: 300, height: 150 },
+    });
+    tab.elements.set(31, {
+      id: 31,
+      role: "textbox",
+      name: "Inside",
+      tag: "input",
+      type: "text",
+      fillable: true,
+      rect: { x: 20, y: 30, width: 180, height: 30 },
+    });
+    if (options.sessionId) {
+      this.emit(tabId, "Target.attachedToTarget", {
+        sessionId: options.sessionId,
+        targetInfo: { targetId: "IT1", type: "iframe", url: iframe.url, parentFrameId: tabId },
+      });
+    }
+  }
+
+  #tab(tabId: string, url: string): Tab {
+    const title = url.includes("/next") ? "Next" : url.includes("/submitted") ? "Settled" : "Actions";
+    const tab: Tab = {
+      tabId,
+      url,
+      title,
+      loaderId: 1,
+      elements: DEFAULT_ELEMENTS(),
+      inputValue: "",
+      text: url.includes("waiting") ? "Preparing order" : "Page text",
+      history: [{ id: 1, url }],
+      historyIndex: 0,
+      scripts: [],
+      bindings: [],
+      dialog: [],
+      selects: [],
+      fetchPatterns: [],
+      focusEmulation: [],
+      streamingReads: 0,
+      armPickerCalls: 0,
+      actions: [],
+    };
+    this.tabs.set(tabId, tab);
+    return tab;
+  }
+
+  #navigate(tab: Tab, url: string, pushHistory: boolean): void {
+    tab.url = url;
+    tab.title = url.includes("/next") ? "Next" : url.includes("/submitted") ? "Settled" : "Actions";
+    tab.loaderId++;
+    tab.elements = DEFAULT_ELEMENTS();
+    tab.focused = undefined;
+    tab.inputValue = "";
+    tab.text = url.includes("/submitted") ? "Settled body" : url.includes("waiting") ? "Preparing order" : "Page text";
+    if (pushHistory && tab.history[tab.historyIndex]?.url !== url) {
+      tab.history = tab.history.slice(0, tab.historyIndex + 1);
+      tab.history.push({ id: tab.history[tab.historyIndex]!.id + 1, url });
+      tab.historyIndex = tab.history.length - 1;
+    }
+    this.emit(tab.tabId, "Page.frameStartedNavigating", {
+      frameId: tab.tabId,
+      url,
+      loaderId: `L${tab.loaderId}`,
+      navigationType: "differentDocument",
+    });
+    this.emit(tab.tabId, "Page.frameNavigated", {
+      frame: { id: tab.tabId, loaderId: `L${tab.loaderId}`, url },
+    });
+    this.emit(tab.tabId, "Page.lifecycleEvent", {
+      frameId: tab.tabId,
+      loaderId: `L${tab.loaderId}`,
+      name: "DOMContentLoaded",
+    });
+    this.emit(tab.tabId, "Page.lifecycleEvent", { frameId: tab.tabId, loaderId: `L${tab.loaderId}`, name: "load" });
+    this.emit(tab.tabId, "net.quiet", {});
+  }
+
+  async send(
+    tabId: string,
+    method: string,
+    params: Record<string, unknown> = {},
+    sessionId?: string,
+  ): Promise<unknown> {
+    this.sent.push({ tabId, method, params, ...(sessionId ? { sessionId } : {}) });
+    if (method === "Runtime.enable") throw new Error("Runtime.enable must never be called");
+    const tab = this.tabs.get(tabId);
+    if (!tab) throw new Error("No tab with given id");
+    tab.actions.push({ method, params, ...(sessionId ? { sessionId } : {}) });
+    switch (method) {
+      case "Page.getFrameTree":
+        if (sessionId && tab.iframe && sessionId === tab.iframe.sessionId) {
+          return {
+            frameTree: {
+              frame: {
+                id: tab.iframe.frameId,
+                parentId: tab.tabId,
+                loaderId: tab.iframe.loaderId,
+                url: tab.iframe.url,
+              },
+            },
+          };
+        }
+        return {
+          frameTree: {
+            frame: { id: tab.tabId, loaderId: `L${tab.loaderId}`, url: tab.url },
+            ...(tab.iframe
+              ? {
+                  childFrames: [
+                    {
+                      frame: {
+                        id: tab.iframe.frameId,
+                        parentId: tab.tabId,
+                        loaderId: tab.iframe.loaderId,
+                        url: tab.iframe.url,
+                      },
+                    },
+                  ],
+                }
+              : {}),
+          },
+        };
+      case "Page.navigate": {
+        const url = String(params.url ?? "");
+        const errorText =
+          url.includes("blocked") && tab.navigationGuard === "deny" ? "net::ERR_BLOCKED_BY_CLIENT" : undefined;
+        if (!errorText) this.#navigate(tab, url, true);
+        return { frameId: tab.tabId, loaderId: `L${tab.loaderId}`, ...(errorText ? { errorText } : {}) };
+      }
+      case "Page.reload":
+        this.#navigate(tab, tab.url, false);
+        return {};
+      case "Page.getNavigationHistory":
+        return {
+          currentIndex: tab.historyIndex,
+          entries: tab.history.map((entry) => ({ id: entry.id, url: entry.url })),
+        };
+      case "Page.navigateToHistoryEntry": {
+        const entry = tab.history.find((e) => e.id === params.entryId);
+        if (entry) {
+          tab.historyIndex = tab.history.indexOf(entry);
+          this.#navigate(tab, entry.url, false);
+        }
+        return {};
+      }
+      case "Accessibility.getFullAXTree":
+        return tab.iframe && params.frameId === tab.iframe.frameId ? childAxTree() : axTree(tab);
+      case "Page.createIsolatedWorld":
+        return { executionContextId: ++this.#nextWorld };
+      case "DOM.resolveNode": {
+        const backend = Number(params.backendNodeId);
+        if (!tab.elements.has(backend)) throw new Error("No node with given id found");
+        return { object: { objectId: `obj-${backend}` } };
+      }
+      case "DOM.describeNode": {
+        const backend = Number(params.backendNodeId);
+        if (!tab.elements.has(backend)) throw new Error("No node with given id found");
+        return {
+          node: {
+            backendNodeId: backend,
+            nodeName: "DIV",
+            localName: "div",
+            frameId: backend === 30 && tab.iframe ? tab.iframe.frameId : tab.tabId,
+          },
+        };
+      }
+      case "DOMSnapshot.captureSnapshot":
+        return this.domSnapshotProvider ? this.domSnapshotProvider(tab, params, sessionId) : {};
+      case "Emulation.setFocusEmulationEnabled":
+        tab.focusEmulation.push(params.enabled === true);
+        return {};
+      case "Runtime.addBinding":
+        tab.bindings.push(String(params.name));
+        return {};
+      case "Page.addScriptToEvaluateOnNewDocument":
+        if (this.savePickerGate && String(params.source ?? "").includes("__reiSaveFilePickerActive = false"))
+          await this.savePickerGate;
+        tab.scripts.push({ id: `s${tab.scripts.length + 1}`, source: String(params.source ?? "") });
+        return { identifier: `s${tab.scripts.length}` };
+      case "Page.removeScriptToEvaluateOnNewDocument":
+        return {};
+      case "Page.setLifecycleEventsEnabled":
+      case "Page.setInterceptFileChooserDialog":
+      case "Target.setAutoAttach":
+      case "Page.enable":
+      case "Page.stopScreencast":
+      case "Page.screencastFrameAck":
+      case "Page.handleJavaScriptDialog":
+        if (method === "Page.handleJavaScriptDialog") tab.dialog.push(params);
+        return {};
+      case "Fetch.enable":
+        tab.fetchPatterns = Array.isArray(params.patterns) ? (params.patterns as unknown[]) : [];
+        return {};
+      case "Fetch.disable":
+        tab.fetchPatterns = [];
+        return {};
+      case "Fetch.continueRequest":
+      case "Fetch.continueResponse":
+      case "Fetch.failRequest":
+        return {};
+      case "Fetch.takeResponseBodyAsStream":
+        return { stream: "S1" };
+      case "IO.read": {
+        tab.streamingReads++;
+        if (tab.streamingReads === 1)
+          return { data: Buffer.from("downloaded bytes").toString("base64"), base64Encoded: true, eof: false };
+        return { data: "", eof: true };
+      }
+      case "IO.close":
+        return {};
+      case "Page.captureScreenshot":
+        return { data: JPEG };
+      case "Page.startScreencast":
+        this.emit(tab.tabId, "Page.screencastFrame", { data: JPEG, sessionId: 1, metadata: {} });
+        return {};
+      case "Page.getLayoutMetrics":
+        return { cssLayoutViewport: { clientWidth: 1280, clientHeight: 900 } };
+      case "Runtime.evaluate":
+        return { result: { value: this.#evaluate(tab, String(params.expression ?? "")) } };
+      case "Runtime.callFunctionOn":
+        return {
+          result: {
+            value: this.#callFunction(
+              tab,
+              String(params.objectId ?? ""),
+              String(params.functionDeclaration ?? ""),
+              (params.arguments as { value?: unknown }[] | undefined) ?? [],
+            ),
+          },
+        };
+      case "Input.dispatchMouseEvent": {
+        if (params.type === "mouseReleased") {
+          const hit = [...tab.elements.values()]
+            .reverse()
+            .find(
+              (el) =>
+                Number(params.x) >= el.rect.x &&
+                Number(params.x) <= el.rect.x + el.rect.width &&
+                Number(params.y) >= el.rect.y &&
+                Number(params.y) <= el.rect.y + el.rect.height,
+            );
+          if (hit) this.#click(tab, hit);
+          if (!(tab.url === "http://example.test/form" && hit?.name === "Go")) {
+            this.emit(tab.tabId, "Page.navigatedWithinDocument", { frameId: tab.tabId, url: tab.url });
+          }
+        }
+        return {};
+      }
+      case "Input.dispatchKeyEvent": {
+        if (params.type === "keyDown" || params.type === "rawKeyDown" || params.type === "keyDown") {
+          if (params.key === "Delete" && tab.focused !== undefined) tab.inputValue = "";
+          else if (params.key === "Enter") this.#navigate(tab, "http://example.test/submitted", true);
+          else if (typeof params.text === "string" && params.text !== "\r" && tab.focused !== undefined) {
+            tab.inputValue += params.text;
+            tab.title = `typed:${tab.inputValue}`;
+          }
+        }
+        return {};
+      }
+      case "Input.insertText": {
+        if (tab.focused !== undefined) {
+          tab.inputValue += String(params.text ?? "");
+          tab.title = `typed:${tab.inputValue}`;
+        }
+        return {};
+      }
+      default:
+        return {};
+    }
+  }
+
+  #click(tab: Tab, el: FakeEl): void {
+    if (el.role === "button" && el.name === "Go" && tab.url === "http://example.test/form") {
+      tab.title = "clicked";
+      this.emit(tab.tabId, "Page.navigatedWithinDocument", { frameId: tab.tabId, url: tab.url });
+      return;
+    }
+    if (el.role === "checkbox" || el.role === "switch") el.checked = !el.checked;
+    if (el.role === "textbox") tab.focused = el.id;
+    if (el.kind === "chooser") {
+      this.emit(tab.tabId, "Page.fileChooserOpened", { backendNodeId: 19, frameId: tab.tabId });
+    }
+  }
+
+  #evaluate(tab: Tab, expression: string): unknown {
+    if (expression.includes("text.includes(")) {
+      const match = /text\.includes\(("(?:[^"\\]|\\.)*")\)/.exec(expression);
+      const needle = match ? (JSON.parse(match[1]!) as string) : "";
+      return tab.text.includes(needle);
+    }
+    if (expression.includes("__reiSaveFilePickerActive")) {
+      tab.savedPickerActive = expression.includes("true");
+      return true;
+    }
+    if (expression.includes("__reiArmOpenFilePicker")) {
+      tab.armPickerCalls++;
+      return false;
+    }
+    if (expression.includes("selection.finished")) return null;
+    if (expression.includes("selection.cancel")) return undefined;
+    if (expression.includes('dispatchEvent(new Event("input"')) return true;
+    if (expression.includes('tagName !== "SELECT"')) return null;
+    if (expression.includes('credentials: "include"')) {
+      return {
+        ok: true,
+        name: "captured.txt",
+        mediaType: "text/plain",
+        base64: Buffer.from("captured bytes").toString("base64"),
+      };
+    }
+    if (expression.includes("window.innerWidth")) return [1280, 900];
+    if (expression.includes("MutationObserver")) return undefined;
+    if (expression.includes("requestAnimationFrame")) return undefined;
+    if (expression.includes("document.activeElement") && expression.includes("el.closest")) {
+      const el = tab.focused !== undefined ? tab.elements.get(tab.focused) : undefined;
+      return el ? info(el) : null;
+    }
+    if (expression.includes("document.elementFromPoint")) return null;
+    if (expression.includes("attachShadow") || expression.includes("querySelectorAll")) return undefined;
+    return undefined;
+  }
+
+  #callFunction(tab: Tab, objectId: string, declaration: string, args: { value?: unknown }[]): unknown {
+    const id = Number(objectId.replace("obj-", ""));
+    const el = tab.elements.get(id);
+    if (!el) throw new Error("No node with given id found");
+    if (declaration.includes("contentX")) {
+      return {
+        tag: el.tag,
+        cursor: el.cursor ?? "auto",
+        href: el.href ?? null,
+        ...(args[0]?.value ? { rect: el.rect, contentX: el.rect.x, contentY: el.rect.y } : {}),
+      };
+    }
+    if (declaration.includes("clientLeft")) return { x: 0, y: 0 };
+    if (declaration.includes("const consts")) {
+      return {
+        stale: false,
+        tag: el.tag,
+        type: el.type ?? null,
+        role: el.role,
+        disabled: Boolean(el.disabled),
+        readOnly: Boolean(el.readOnly),
+        editable: Boolean(el.fillable),
+        fillable: Boolean(el.fillable),
+        visible: el.visible !== false,
+        rect: el.rect,
+        cursor: el.cursor ?? "auto",
+      };
+    }
+    if (declaration.includes("elementFromPoint")) return null;
+    if (declaration.includes("selectNodeContents")) {
+      tab.focused = id;
+      return true;
+    }
+    if (declaration.includes("focused: describe(active)")) {
+      const focused = tab.focused !== undefined ? tab.elements.get(tab.focused) : el;
+      return { target: info(el), focused: focused ? info(focused) : null };
+    }
+    if (declaration.includes("aria-checked")) {
+      return { role: el.role, type: el.type ?? null, checked: Boolean(el.checked) };
+    }
+    if (declaration.includes("HTMLSelectElement")) {
+      const values = Array.isArray(args[0]?.value) ? (args[0]!.value as string[]) : [];
+      if (values.includes("Tall")) return { error: "options-not-found", labels: ["Red", "Green"] };
+      return { ok: true };
+    }
+    if (declaration.includes("webkitdirectory")) return el.kind ?? null;
+    if (declaration.includes("atob(b64)")) {
+      tab.uploaded = {
+        name: String(args[0]?.value),
+        mediaType: String(args[1]?.value),
+        base64: String(args[2]?.value),
+      };
+      tab.title = `uploaded:${String(args[0]?.value)}`;
+      return 1;
+    }
+    if (declaration.includes("scrollIntoView")) return undefined;
+    if (declaration.includes("el.closest")) return info(el);
+    return undefined;
+  }
+}
+
+const snapshotOf = async (driver: DirectCdpDriver, key: string) => {
+  const snapshot = await driver.snapshot(key);
+  return mapSnapshotRefs(snapshot.raw, (ref) => snapshotRef(snapshot, ref));
+};
+const refOf = (text: string, role: string, name: string): string =>
+  /\[ref=(p\w+)\]/.exec(text.split("\n").find((line) => line.includes(`${role} "${name}"`)) ?? "")![1]!;
+
+async function setup() {
+  const source = new FakeCdpSource();
+  const driver = new DirectCdpDriver({ source, log: nullLogger, pollMs: 600_000, guardMs: 5_000 });
+  const events: DriverEvent[] = [];
+  driver.onEvent((event) => events.push(event));
+  return { source, driver, events };
+}
+
+describe("DirectCdpDriver over a fake TabSource", () => {
+  it("opens, snapshots with refs, acts by ref, screenshots, inputs, waits and goes back", async () => {
+    const { source, driver, events } = await setup();
+    await driver.openWindow("w");
+    await driver.goto("w", "http://example.test/form");
+    await driver.openWindow("lent");
+    source.lent = { tabId: "LENT", url: "http://example.test/lent", title: "Lent" };
+    // The lent tab is taken as-is.
+    await driver.openWindow("lent2", LENT_URL);
+    await driver.closeWindow("lent2");
+
+    const snap = await snapshotOf(driver, "w");
+    expect(snap).toContain('heading "Hello"');
+    expect(snap).toContain('button "Go"');
+    expect(snap).toMatch(/link "Out" \[ref=p\d+e\d+\] \[cursor=pointer\]/);
+    expect(snap).toContain("- /url: /out");
+    const rawSnap = await driver.snapshot("w");
+    expect(rawSnap.prefixes.get("")).toMatch(/^p\d+$/);
+    expect((await driver.pageInfo("w")).title).toBe("Actions");
+    expect(await driver.describe("w", refOf(snap, "button", "Go"))).toMatchObject({ role: "button", name: "Go" });
+    expect(await driver.describe("w", refOf(snap, "link", "Out"))).toMatchObject({ role: "link", name: "Out" });
+    expect(await driver.describe("w", refOf(snap, "button", "Go").replace(/e\d+$/, "e99999"))).toBeNull();
+    expect(await driver.viewport("w")).toEqual({ width: 1280, height: 900 });
+
+    await driver.click("w", refOf(snap, "button", "Go"));
+    await expect.poll(async () => (await driver.pageInfo("w")).title).toBe("clicked");
+    const checkRef = refOf(snap, "checkbox", "Agree");
+    expect(await driver.check("w", checkRef, true)).toBe(false);
+    expect(await driver.check("w", checkRef, true)).toBe(true);
+    expect(await driver.check("w", refOf(snap, "switch", "Notify"), true)).toBe(false);
+    expect(await driver.hover("w", refOf(snap, "button", "Go"))).toBeUndefined();
+    expect(await driver.scroll("w", { ref: refOf(snap, "button", "Go") })).toBeUndefined();
+    expect(await driver.scroll("w", { direction: "down", pages: 1 })).toBeUndefined();
+
+    await driver.type("w", refOf(snap, "textbox", "Name"), "Ada", false);
+    await expect.poll(async () => (await driver.pageInfo("w")).title).toBe("typed:Ada");
+    await driver.type("w", refOf(snap, "textbox", "Name"), "Abé中", false, {
+      refusalForField: () => undefined,
+    });
+    await expect.poll(async () => (await driver.pageInfo("w")).title).toBe("typed:Abé中");
+    await driver.select("w", refOf(snap, "combobox", "Colour"), ["Red"]);
+    await expect(driver.select("w", refOf(snap, "combobox", "Colour"), ["Tall"])).rejects.toMatchObject({
+      failure: { reason: "options-not-found", labels: ["Red", "Green"] },
+    });
+    await expect(driver.check("w", refOf(snap, "button", "Go"), true)).rejects.toMatchObject({
+      failure: { reason: "not-checkable" },
+    });
+    await expect(driver.type("w", refOf(snap, "button", "Go"), "x", false)).rejects.toMatchObject({
+      failure: { reason: "not-fillable" },
+    });
+
+    const shot = await driver.screenshot("w");
+    expect(shot.mimeType).toBe("image/jpeg");
+    const annotated = await driver.screenshot("w", { annotate: true });
+    expect(annotated.labels?.length).toBeGreaterThan(0);
+    expect(annotated.labels?.find((label) => label.name === "Go")?.ref).toMatch(/^p\d+e\d+$/);
+
+    // Takeover input paths and select overlay.
+    await driver.input("w", { type: "mouse", action: "down", x: 70, y: 78, button: "left", clickCount: 1 });
+    await driver.input("w", { type: "mouse", action: "up", x: 70, y: 78, button: "left", clickCount: 1 });
+    await driver.input("w", { type: "wheel", x: 10, y: 10, dx: 0, dy: 100 });
+    await driver.input("w", { type: "key", action: "down", key: "a", code: "KeyA", text: "a", modifiers: 0 });
+    await driver.input("w", { type: "key", action: "up", key: "a", code: "KeyA", modifiers: 0 });
+    await driver.input("w", { type: "text", text: "ada" });
+    await driver.setSelectValues("w", ["r"]);
+    expect(await driver.describe("w", null)).toMatchObject({ role: "textbox", name: "Name" });
+    expect(await driver.focusedField("w")).toMatchObject({ role: "textbox", name: "Name" });
+    expect(await driver.elementAt("w", 30, 75)).toBeNull();
+
+    const frames: Uint8Array[] = [];
+    const stop = await driver.startScreencast("w", (frame) => frames.push(frame));
+    expect(frames.length).toBeGreaterThan(0);
+    await stop();
+    await driver.press("w", "Tab");
+    const beforeGone = await snapshotOf(driver, "w");
+    source.tabs.get("TAB1")!.elements.delete(14);
+    expect(await driver.wait("w", { target: "ref", value: refOf(beforeGone, "link", "Out"), gone: true }, 100)).toBe(
+      true,
+    );
+    await driver.press("w", "Enter");
+    expect(await driver.wait("w", { target: "url", value: "**/submitted", gone: false }, 100)).toBe(true);
+    expect(await driver.wait("w", { target: "text", value: "Page text", gone: false }, 100)).toBe(false);
+    expect(await driver.wait("w", { target: "text", value: "missing", gone: true }, 100)).toBe(true);
+    expect(await driver.back("w")).toBe(true);
+    await driver.navigate("w", "reload");
+    expect(driver.hasWindow("w")).toBe(true);
+    expect(source.sent.some((call) => call.method === "Runtime.enable")).toBe(false);
+    expect(events.length).toBeGreaterThan(0);
+
+    await driver.release();
+    await driver.closeWindow("w");
+    expect(driver.hasWindow("w")).toBe(false);
+    await driver.close();
+  });
+
+  it("keeps ADR 0023 ref generations across navigations and rejects stale and earlier-page refs", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    const snap = await snapshotOf(driver, "w");
+    const go = refOf(snap, "button", "Go");
+    const parse = /^p(\d+)e(\d+)$/.exec(go)!;
+
+    // Removed within the same document: stale.
+    source.tabs.get("TAB1")!.elements.delete(12);
+    await expect(driver.click("w", go)).rejects.toMatchObject({ failure: { reason: "stale" } });
+    // Navigating retires the generation: earlier page.
+    source.tabs.get("TAB1")!.elements = DEFAULT_ELEMENTS();
+    await driver.goto("w", "http://example.test/next");
+    await expect(driver.click("w", go)).rejects.toMatchObject({ failure: { reason: "earlier-page" } });
+    const next = await snapshotOf(driver, "w");
+    const fresh = refOf(next, "button", "Go");
+    expect(fresh).not.toBe(go);
+    expect(Number(/^p(\d+)/.exec(fresh)![1])).toBeGreaterThan(Number(parse[1]!));
+    await expect(driver.click("w", "not-a-ref")).rejects.toThrow(/ref/);
+    await driver.close();
+  });
+
+  it("uploads, captures resources, handles dialogs, guards main frames and saves page/attachment downloads", async () => {
+    const { source, driver, events } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    const snap = await snapshotOf(driver, "w");
+    const input = refOf(snap, "button", "Attachment");
+    const chooser = refOf(snap, "button", "Choose");
+    const inputTarget = await driver.uploadTarget("w", input);
+    expect(inputTarget).toMatchObject({ kind: "input", windowId: "TAB1", pageUrl: "http://example.test/form" });
+    const file = { name: "note.txt", mediaType: "text/plain", bytes: new TextEncoder().encode("hello") };
+    await driver.upload("w", input, inputTarget, file, () => {});
+    expect(source.tabs.get("TAB1")!.uploaded).toMatchObject({ name: "note.txt", mediaType: "text/plain" });
+    expect((await driver.pageInfo("w")).title).toBe("uploaded:note.txt");
+    const chooserTarget = await driver.uploadTarget("w", chooser);
+    await driver.upload("w", chooser, chooserTarget, file, () => {});
+    expect(source.tabs.get("TAB1")!.armPickerCalls).toBe(1);
+    await expect(
+      driver.upload("w", input, inputTarget, file, () => {
+        throw new Error("Approval was revoked.");
+      }),
+    ).rejects.toThrow("Approval was revoked.");
+
+    const captured = await driver.captureDownload("w", "http://example.test/file");
+    expect(captured).toMatchObject({ name: "captured.txt", mediaType: "text/plain", url: "http://example.test/file" });
+    expect(new TextDecoder().decode(captured.bytes)).toBe("captured bytes");
+
+    // Dialogs auto and ask.
+    source.emit("TAB1", "Page.javascriptDialogOpening", { type: "alert", message: "hi" });
+    await expect.poll(() => source.tabs.get("TAB1")!.dialog.length).toBe(1);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "dialog", kind: "alert", handled: true, accepted: true }),
+    );
+    driver.setDialogMode("w", "ask");
+    source.emit("TAB1", "Page.javascriptDialogOpening", {
+      type: "prompt",
+      message: "sure?",
+      defaultPrompt: "maybe",
+    });
+    await expect.poll(() => events.some((e) => e.type === "dialog" && !e.handled)).toBe(true);
+    await driver.handleDialog("w", true, "yes");
+    expect(source.tabs.get("TAB1")!.dialog.at(-1)).toEqual({ accept: true, promptText: "yes" });
+    driver.setDialogMode("w", "auto");
+    await expect.poll(() => source.tabs.get("TAB1")!.savedPickerActive).toBe(true);
+
+    // Navigation guard: main frame refused, subframe allowed, ordinary main frame passed.
+    driver.setNavigationGuard("w", (url) => url.hostname !== "blocked.test");
+    await expect.poll(() => source.tabs.get("TAB1")!.fetchPatterns.length).toBe(2);
+    source.emit("TAB1", "Fetch.requestPaused", {
+      requestId: "r1",
+      frameId: "TAB1",
+      request: { url: "http://blocked.test/x" },
+    });
+    await expect.poll(() => events.some((e) => e.type === "blocked" && e.host === "blocked.test")).toBe(true);
+    source.emit("TAB1", "Fetch.requestPaused", {
+      requestId: "r2",
+      frameId: "CHILD",
+      request: { url: "http://widget.test/frame" },
+    });
+    source.emit("TAB1", "Fetch.requestPaused", {
+      requestId: "r3",
+      frameId: "TAB1",
+      request: { url: "http://example.test/ok" },
+    });
+    await expect
+      .poll(() => source.tabs.get("TAB1")!.actions.filter((a) => a.method === "Fetch.continueRequest").length)
+      .toBeGreaterThanOrEqual(2);
+    driver.setNavigationGuard("w", null);
+
+    // Attachment response captured in Path C.
+    const mark = events.length;
+    driver.armDownload("w");
+    source.emit("TAB1", "Fetch.requestPaused", {
+      requestId: "r4",
+      frameId: "TAB1",
+      request: { url: "http://example.test/report.txt" },
+      responseStatusCode: 200,
+      responseHeaders: [
+        { name: "content-type", value: "text/plain" },
+        { name: "content-disposition", value: 'attachment; filename="report.txt"' },
+      ],
+    });
+    await expect.poll(() => events.slice(mark).some((e) => e.type === "download")).toBe(true);
+    const downloaded = events.slice(mark).find((e) => e.type === "download");
+    expect(downloaded).toMatchObject({
+      download: { name: "report.txt", state: "complete", size: "downloaded bytes".length },
+    });
+    expect(new TextDecoder().decode(downloaded!.type === "download" ? downloaded!.file : undefined)).toBe(
+      "downloaded bytes",
+    );
+
+    // Page-delivered download through the binding (Path B).
+    const bootstrap = source.tabs.get("TAB1")!.scripts[0]?.source ?? "";
+    const config = JSON.parse(/window\.__reiDownloadConfig = (\{.*?\});/.exec(bootstrap)![1]!) as {
+      binding: string;
+      nonce: string;
+    };
+    const markB = events.length;
+    driver.armDownload("w");
+    const payload = (msg: object) => JSON.stringify({ ...msg, nonce: config.nonce });
+    source.emit("TAB1", "Runtime.bindingCalled", {
+      name: config.binding,
+      payload: payload({ type: "start", id: "d1", name: "page.txt", mediaType: "text/plain", size: 5 }),
+    });
+    source.emit("TAB1", "Runtime.bindingCalled", {
+      name: config.binding,
+      payload: payload({ type: "chunk", id: "d1", data: Buffer.from("hello").toString("base64") }),
+    });
+    source.emit("TAB1", "Runtime.bindingCalled", { name: config.binding, payload: payload({ type: "end", id: "d1" }) });
+    expect(events.slice(markB).some((e) => e.type === "download" && e.download.name === "page.txt")).toBe(true);
+    driver.setDownloadLimitBytes(() => 1024);
+    await driver.close();
+  });
+
+  it("reports closes, popups, offline and lent-tab reasons", async () => {
+    const { source, driver, events } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    source.popup("TAB1", "http://popup.test/");
+    await expect.poll(() => events.some((e) => e.type === "popup" && e.url === "http://popup.test/")).toBe(true);
+    source.emit("TAB1", "Page.frameNavigated", {
+      frame: { id: "TAB1", loaderId: "L9", url: "http://example.test/next" },
+    });
+    source.gone("TAB1", "The owner took the tab back.");
+    await expect
+      .poll(() => events.some((e) => e.type === "closed" && e.detail === "The owner took the tab back."))
+      .toBe(true);
+
+    await driver.openWindow("offline", "http://example.test/form");
+    const offlineTab = [...source.tabs.keys()][0]!;
+    source.gone(offlineTab, "The device went offline");
+    await expect
+      .poll(() => events.some((e) => e.type === "closed" && e.key === "offline" && e.reason === "offline"))
+      .toBe(true);
+    await driver.close();
+  });
+
+  it("reads IframePresentational child frames once per snapshot and focuses OOPIF fields on the iframe session", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const tab = source.tabs.get("TAB1")!;
+    source.addIframe("TAB1", { role: "IframePresentational", sessionId: "S1" });
+    tab.elements.set(21, {
+      id: 21,
+      role: "textbox",
+      name: "Note",
+      tag: "div",
+      fillable: true,
+      rect: { x: 300, y: 320, width: 180, height: 40 },
+    });
+    tab.extraAx = [{ id: 21, role: "textbox", name: "Note" }];
+    const renderedAxCount = () =>
+      source.sent.filter(
+        (call) =>
+          call.method === "Accessibility.getFullAXTree" &&
+          call.params?.frameId !== undefined &&
+          call.params?.depth !== 1,
+      ).length;
+    const before = renderedAxCount();
+    const snap = await snapshotOf(driver, "w");
+    expect(renderedAxCount() - before).toBe(2);
+    expect(snap).toContain('textbox "Inside"');
+    expect(snap).toContain('textbox "Note"');
+    const raw = await driver.snapshot("w");
+    expect([...raw.prefixes.entries()].some(([key, value]) => /^f\d+$/.test(key) && /^p\d+f\d+$/.test(value))).toBe(
+      true,
+    );
+    expect(
+      source.sent.filter((call) => call.method === "DOM.describeNode" && call.params?.backendNodeId === 30),
+    ).toHaveLength(1);
+
+    const inside = refOf(snap, "textbox", "Inside");
+    await driver.type("w", inside, "hi", false);
+    const focus = source.sent.find((call) => call.method === "DOM.focus" && call.params?.backendNodeId === 31);
+    expect(focus?.sessionId).toBe("S1");
+    expect((await driver.pageInfo("w")).title).toBe("typed:hi");
+    expect(source.sent.some((call) => call.method === "Runtime.enable")).toBe(false);
+    await driver.close();
+  });
+
+  it("focuses contenteditable fields before selecting their contents and normalizes CRLF in slow typing", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const tab = source.tabs.get("TAB1")!;
+    tab.elements.set(21, {
+      id: 21,
+      role: "textbox",
+      name: "Note",
+      tag: "div",
+      fillable: true,
+      rect: { x: 300, y: 320, width: 180, height: 40 },
+    });
+    tab.extraAx = [{ id: 21, role: "textbox", name: "Note" }];
+    const snap = await snapshotOf(driver, "w");
+    const note = refOf(snap, "textbox", "Note");
+    await driver.type("w", note, "Ada", false);
+    const typeFn = source.sent
+      .filter((call) => call.method === "Runtime.callFunctionOn")
+      .map((call) => String(call.params?.functionDeclaration ?? ""))
+      .find((declaration) => declaration.includes("selectNodeContents"));
+    expect(typeFn).toBeDefined();
+    expect(typeFn!.indexOf("el.focus()")).toBeGreaterThanOrEqual(0);
+    expect(typeFn!.indexOf("el.focus()")).toBeLessThan(typeFn!.indexOf("el.isContentEditable"));
+
+    const mark = tab.actions.length;
+    await driver.type("w", note, "a\r\nb\r c", false, { refusalForField: () => undefined });
+    const typed = tab.actions.slice(mark);
+    const textEvents = typed
+      .filter(
+        (action) =>
+          action.method === "Input.insertText" ||
+          (action.method === "Input.dispatchKeyEvent" &&
+            action.params?.type === "keyDown" &&
+            typeof action.params?.text === "string"),
+      )
+      .map((action) =>
+        action.method === "Input.insertText"
+          ? `insert:${String(action.params?.text)}`
+          : `key:${String(action.params?.text)}`,
+      );
+    expect(textEvents).toEqual(["key:a", "insert:\n", "key:b", "insert:\n", "key: ", "key:c"]);
+    expect((await driver.pageInfo("w")).title).toBe("typed:a\nb\n c");
+    await driver.close();
+  });
+
+  it("uses DOMSnapshot metadata per frame and subtracts scroll offsets from screenshot boxes", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    let scrollY = 0;
+    source.domSnapshotProvider = (snapshotTab, params) => {
+      const strings: string[] = [];
+      const indexOf = (value: string) => {
+        let index = strings.indexOf(value);
+        if (index < 0) {
+          index = strings.length;
+          strings.push(value);
+        }
+        return index;
+      };
+      const elements = [...snapshotTab.elements.values()];
+      const backendNodeId = elements.map((el) => el.id);
+      const nodeIndex = elements.map((_, index) => index);
+      const styles = elements.map((el) => [indexOf(el.cursor ?? "auto")]);
+      const bounds = elements.map((el) => [el.rect.x, el.rect.y + scrollY, el.rect.width, el.rect.height]);
+      const attributes = elements.map((el) => (el.href ? [indexOf("href"), indexOf(el.href)] : []));
+      return {
+        strings,
+        documents: [
+          {
+            frameId: indexOf(snapshotTab.tabId),
+            scrollOffsetX: 0,
+            scrollOffsetY: scrollY,
+            nodes: { backendNodeId, attributes },
+            layout: { nodeIndex, styles, bounds: params.includeDOMRects ? bounds : [] },
+          },
+        ],
+      };
+    };
+    const resolveBefore = source.sent.filter((call) => call.method === "DOM.resolveNode").length;
+    const snap = await snapshotOf(driver, "w");
+    expect(snap).toMatch(/link "Out" \[ref=p\d+e\d+\] \[cursor=pointer\]/);
+    expect(snap).toContain("- /url: /out");
+    expect(source.sent.filter((call) => call.method === "DOM.resolveNode").length).toBe(resolveBefore);
+    expect(source.sent.some((call) => call.method === "DOMSnapshot.captureSnapshot")).toBe(true);
+
+    scrollY = 50;
+    const annotated = await driver.screenshot("w", { annotate: true });
+    const go = annotated.labels?.find((label) => label.role === "button" && label.name === "Go");
+    expect(go).toBeDefined();
+    const overlay = source.sent
+      .map((call) => String(call.params?.expression ?? ""))
+      .find((expression) => expression.includes('"items"'));
+    expect(overlay).toContain(`"ref":"${go!.ref}","x":10,"y":60,"width":120,"height":36`);
+    await driver.close();
+  });
+
+  it("aborts failed navigations immediately instead of waiting for lifecycle events", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    source.tabs.get("TAB1")!.navigationGuard = "deny";
+    const started = Date.now();
+    await expect(driver.goto("w", "http://blocked.test/")).rejects.toThrow("That navigation was blocked.");
+    expect(Date.now() - started).toBeLessThan(500);
+    await driver.close();
+  });
+
+  it("attaches only iframe child sessions and removes a racing save-picker init script", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    source.emit("TAB1", "Target.attachedToTarget", {
+      sessionId: "WS1",
+      targetInfo: { targetId: "SW1", type: "service_worker", url: "http://example.test/sw.js" },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(source.sent.filter((call) => call.sessionId === "WS1")).toHaveLength(0);
+    source.emit("TAB1", "Target.attachedToTarget", {
+      sessionId: "S1",
+      targetInfo: { targetId: "IT1", type: "iframe", url: "http://widget.test/frame", parentFrameId: "TAB1" },
+    });
+    await expect
+      .poll(() => source.sent.some((call) => call.method === "Runtime.addBinding" && call.sessionId === "S1"))
+      .toBe(true);
+    expect(source.sent.some((call) => call.sessionId === "WS1")).toBe(false);
+
+    let release!: () => void;
+    source.savePickerGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    driver.setDialogMode("w", "ask");
+    driver.setDialogMode("w", "auto");
+    release();
+    await expect
+      .poll(() =>
+        source.sent.some(
+          (call) =>
+            call.method === "Page.removeScriptToEvaluateOnNewDocument" && typeof call.params?.identifier === "string",
+        ),
+      )
+      .toBe(true);
+    await driver.close();
+  });
+});

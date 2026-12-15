@@ -26,9 +26,27 @@ const ENDPOINT = process.env.REI_BROWSER_CDP;
 const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Inbox</title><h1>Your inbox</h1><p>3 unread messages</p><button style="position:fixed;left:0;top:0;width:200px;height:100px" onclick="document.title='clicked'">Archive</button>`,
   "/other": `<!doctype html><title>Other</title><p>another page</p>`,
-  "/upload": `<!doctype html><title>Upload</title><input type="file" aria-label="Attachment" onchange="const f=this.files[0];f.text().then((t)=>document.title=f.name+'|'+t)">`,
-  "/embed": `<!doctype html><title>App</title><h1>App</h1><iframe src="http://widget.example/frame"></iframe><a href="http://other.example/other">Leave</a>`,
-  "/frame": `<!doctype html><title>Widget</title><button>Verify widget</button>`,
+  "/form": `<!doctype html><title>Actions</title>
+<input aria-label="Name" oninput="document.title='typed:'+this.value" style="position:fixed;left:10px;top:10px;width:200px;height:30px">
+<button style="position:fixed;left:10px;top:60px;width:120px;height:36px" onclick="document.title='clicked'">Go</button>
+<button style="position:fixed;left:200px;top:60px;width:120px;height:36px" onclick="alert('hi');document.title='after alert'">Alert</button>
+<a href="/other" style="position:fixed;left:360px;top:60px">Next</a>`,
+  "/upload": `<!doctype html><title>Upload</title>
+<input type="file" aria-label="Attachment" onchange="const f=this.files[0];f.text().then((t)=>document.title=f.name+'|'+t)">
+<button id="open" onclick="pick()">Open drawing</button>
+<script>
+  async function pick() {
+    try {
+      const [handle] = await window.showOpenFilePicker({ types: [{ accept: { 'application/json': ['.json'] } }] });
+      const file = await handle.getFile();
+      document.title = file.name + '|' + (await file.text()) + '|native handle';
+    } catch (error) {
+      document.title = error.name;
+    }
+  }
+</script>`,
+  "/embed": `<!doctype html><title>App</title><h1>App</h1><iframe src="http://widget.example/frame"></iframe><a href="http://other.example/other">Leave</a><script>window.addEventListener("message", (event) => { document.title = String(event.data); });</script>`,
+  "/frame": `<!doctype html><title>Widget</title><button>Verify widget</button><input aria-label="Widget field" oninput="window.parent.postMessage('frame:' + this.value, '*')">`,
   "/downloads": `<!doctype html><title>Downloads</title>
 <a id="attachment" href="/attachment-file">Download attachment</a>
 <a id="blob" download="blob.txt">Download blob</a>
@@ -95,6 +113,8 @@ class FakeDevice {
   readonly source: ChromiumTabSource;
   readonly tabs: string[] = [];
   readonly calls: string[] = [];
+  /** Every tab-level CDP command sent to the device browser channel. */
+  readonly cdpTrace: { tabId: string; method: string; sessionId?: string }[] = [];
   readonly acks: Record<string, unknown>[] = [];
   /** Tabs the owner lent (the extension's "Lend this tab to Rei"), oldest first. */
   readonly lent: { tabId: string; url: string; title: string }[] = [];
@@ -140,14 +160,19 @@ class FakeDevice {
         result = tab;
       } else if (method === "tab.close") await this.source.close(String(p.tabId));
       else if (method === "tab.resize") await this.source.resize(String(p.tabId), size);
-      else if (method === "tab.send")
+      else if (method === "tab.send") {
+        this.cdpTrace.push({
+          tabId: String(p.tabId),
+          method: String(p.method),
+          ...(typeof p.sessionId === "string" ? { sessionId: p.sessionId } : {}),
+        });
         result = await this.source.send(
           String(p.tabId),
           String(p.method),
           p.params as object | undefined,
           p.sessionId as string | undefined,
         );
-      else if (method === "download.ack") this.acks.push(p);
+      } else if (method === "download.ack") this.acks.push(p);
       else throw new Error(`unknown method ${method}`);
       this.#send({ type: "result", id, result: result ?? {} });
     } catch (error) {
@@ -322,6 +347,172 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     await until(async () => (await driver.pageInfo(id)).title === "report.txt|hello", 10_000, "the uploaded file");
   });
 
+  const createLibraryFile = async (s: BrowserServer, name: string, contents: string, mediaType = "text/plain") => {
+    const form = new FormData();
+    form.append("file", new File([contents], name, { type: mediaType }));
+    const res = await s.client.fetcher("/api/files", {
+      method: "POST",
+      body: form,
+      headers: { cookie: `rei_session=${s.client.cookie}`, "x-rei": "1" },
+    });
+    return ((await res.json()) as { file: { id: string; current: { versionId: string } } }).file;
+  };
+
+  it("uploads a Library file through showOpenFilePicker on a secure device page", async () => {
+    const { s, label, secureOrigin } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    const file = await createLibraryFile(s, "drawing.json", "{}", "application/json");
+    await callTool(s, id, "browser_open", { url: `${secureOrigin}/upload`, on: label });
+    const snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const line = snap.split("\n").find((text) => text.includes('"Open drawing"'));
+    const ref = /\[ref=(p\w+)\]/.exec(line ?? "")![1]!;
+    const uploaded = await callTool(s, id, "browser_upload", {
+      ref,
+      source: { type: "library", fileId: file.id, versionId: file.current.versionId },
+    });
+    expect(uploaded.last!.isError).toBe(false);
+    const driver = s.host.plane.browser!.service.driver;
+    await until(
+      async () => (await driver.pageInfo(id)).title === "drawing.json|{}|native handle",
+      10_000,
+      "native handle upload",
+    );
+  });
+
+  it("rejects refs from earlier documents across navigations, including refs inside cross-origin iframes", async () => {
+    const { s, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://mail.example/form", on: label });
+    const snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const goRef = /\[ref=(p\w+)\]/.exec(snap.split("\n").find((line) => line.includes('button "Go"')) ?? "")![1]!;
+    await callTool(s, id, "browser_open", { url: "http://mail.example/other", on: label });
+    const clicked = await callTool(s, id, "browser_click", { ref: goRef, element: "Go" });
+    expect(clicked.last!.isError).toBe(true);
+    expect(clicked.last!.text).toContain("earlier page");
+
+    await callTool(s, id, "browser_open", { url: "http://app.example/embed", on: label });
+    await until(
+      async () =>
+        (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last?.text.includes("Verify widget") ||
+        false,
+      10_000,
+      "cross-origin iframe content",
+    );
+    const embed = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const frameLine = embed.split("\n").find((line) => line.includes('button "Verify widget"'));
+    const frameRef = /\[ref=(p\d+f\d+e\d+)\]/.exec(frameLine ?? "")?.[1];
+    expect(frameRef).toBeDefined();
+    const fieldRef = /\[ref=(p\w+)\]/.exec(
+      embed.split("\n").find((line) => line.includes('textbox "Widget field"')) ?? "",
+    )?.[1];
+    expect(fieldRef).toBeDefined();
+    const typedInFrame = await callTool(s, id, "browser_type", { ref: fieldRef!, text: "Ada" });
+    expect(typedInFrame.last, typedInFrame.last?.text).toMatchObject({ isError: false });
+    await until(
+      async () => (await s.host.plane.browser!.service.driver.pageInfo(id)).title === "frame:Ada",
+      5_000,
+      "typing inside cross-origin iframe",
+    );
+    await callTool(s, id, "browser_open", { url: "http://mail.example/other", on: label });
+    const oldFrame = await callTool(s, id, "browser_click", { ref: frameRef!, element: "Verify widget" });
+    expect(oldFrame.last!.isError).toBe(true);
+    expect(oldFrame.last!.text).toContain("earlier page");
+  });
+
+  it("emits zero Runtime.enable commands on the device browser channel across open, snapshot, click, type, upload, download and takeover flows", async () => {
+    const { s, device, label, secureOrigin } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    const file = await createLibraryFile(s, "report.txt", "hello");
+    const refOf = (text: string, needle: string) =>
+      /\[ref=(p\w+)\]/.exec(text.split("\n").find((line) => line.includes(needle)) ?? "")![1]!;
+
+    // Open, snapshot, type, click.
+    await callTool(s, id, "browser_open", { url: "http://mail.example/form", on: label });
+    let snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const typed = await callTool(s, id, "browser_type", {
+      ref: refOf(snap, 'textbox "Name"'),
+      text: "Ada",
+    });
+    expect(typed.last, typed.last?.text).toMatchObject({ isError: false });
+    await until(
+      async () => (await s.host.plane.browser!.service.driver.pageInfo(id)).title === "typed:Ada",
+      5_000,
+      "typed",
+    );
+    await callTool(s, id, "browser_click", { ref: refOf(snap, 'button "Go"'), element: "Go" });
+    await until(
+      async () => (await s.host.plane.browser!.service.driver.pageInfo(id)).title === "clicked",
+      5_000,
+      "clicked",
+    );
+
+    // Upload through a file input and through showOpenFilePicker.
+    await callTool(s, id, "browser_open", { url: `${secureOrigin}/upload`, on: label });
+    snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const source = { type: "library", fileId: file.id, versionId: file.current.versionId };
+    expect(
+      (await callTool(s, id, "browser_upload", { ref: refOf(snap, 'button "Attachment"'), source })).last!.isError,
+    ).toBe(false);
+    await until(
+      async () => (await s.host.plane.browser!.service.driver.pageInfo(id)).title === "report.txt|hello",
+      10_000,
+      "input upload",
+    );
+    expect(
+      (await callTool(s, id, "browser_upload", { ref: refOf(snap, 'button "Open drawing"'), source })).last!.isError,
+    ).toBe(false);
+    await until(
+      async () => (await s.host.plane.browser!.service.driver.pageInfo(id)).title === "report.txt|hello|native handle",
+      10_000,
+      "picker upload",
+    );
+
+    // Download an attachment and a save-picker file to Library.
+    await callTool(s, id, "browser_open", { url: "http://mail.example/downloads", on: label });
+    snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const attachment = await callTool(s, id, "browser_download", {
+      ref: refOf(snap, '"Download attachment"'),
+      element: "Download attachment",
+    });
+    expect(attachment.last).toMatchObject({ isError: false });
+    await callTool(s, id, "browser_open", { url: `${secureOrigin}/download-picker`, on: label });
+    snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+    const picker = await callTool(s, id, "browser_download", {
+      ref: refOf(snap, '"Save note"'),
+      element: "Save note",
+    });
+    expect(picker.last).toMatchObject({ isError: false });
+
+    // Takeover: live frames, pointer input, a paused dialog and a reload.
+    const driver = s.host.plane.browser!.service.driver;
+    await callTool(s, id, "browser_open", { url: "http://mail.example/form", on: label });
+    const frames: Uint8Array[] = [];
+    const stop = await driver.startScreencast(id, (jpeg) => frames.push(jpeg));
+    await until(() => frames.length > 0, 10_000, "a live frame");
+    await stop();
+    for (const action of ["down", "up"] as const) {
+      await driver.input(id, { type: "mouse", action, x: 70, y: 78, button: "left", clickCount: 1 });
+    }
+    await until(async () => (await driver.pageInfo(id)).title === "clicked", 5_000, "takeover click");
+    driver.setDialogMode(id, "ask");
+    for (const action of ["down", "up"] as const) {
+      await driver.input(id, { type: "mouse", action, x: 260, y: 78, button: "left", clickCount: 1 });
+    }
+    await driver.handleDialog(id, true);
+    await until(async () => (await driver.pageInfo(id)).title === "after alert", 5_000, "dialog answered");
+    driver.setDialogMode(id, "auto");
+    await driver.navigate(id, "reload");
+
+    expect(device.cdpTrace.filter((call) => call.method === "Runtime.enable")).toEqual([]);
+    expect(device.cdpTrace.some((call) => call.method === "Accessibility.getFullAXTree")).toBe(true);
+    expect(device.cdpTrace.some((call) => call.method === "Page.createIsolatedWorld")).toBe(true);
+    expect(device.cdpTrace.some((call) => call.method === "Page.getFrameTree")).toBe(true);
+    expect(device.cdpTrace.some((call) => call.method.toLowerCase().includes("setdownloadbehavior"))).toBe(false);
+  });
+
   it("takes the tab the owner lent, on its page, and says when none is lent", async () => {
     const { s, device, label } = await boot();
     const id = await chat(s);
@@ -424,7 +615,7 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
   });
 
   it("delivers attachment, blob, data and save-picker downloads directly to Library when the debugger rejects download behavior", async () => {
-    const { s, label, secureOrigin } = await boot();
+    const { s, device, label, secureOrigin } = await boot();
     const id = await chat(s);
     await setProfile(s, id, "yolo");
     await callTool(s, id, "browser_open", { url: "http://mail.example/downloads", on: label });
@@ -459,6 +650,8 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
       .all<{ name: string }>("SELECT name FROM attachments WHERE session_id = ? ORDER BY name", id)
       .map((row) => row.name);
     expect(names).toEqual(["attachment.txt", "blob.txt", "data.txt", "picker-note.txt", "remote.txt"]);
+    expect(device.cdpTrace.some((call) => call.method.toLowerCase().includes("setdownloadbehavior"))).toBe(false);
+    expect(device.cdpTrace.filter((call) => call.method === "Runtime.enable")).toEqual([]);
   });
 
   it("leaves the offline reason when the link drops, and live frames and input work on a device window", async () => {

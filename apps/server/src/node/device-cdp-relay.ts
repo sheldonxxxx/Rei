@@ -1,7 +1,8 @@
 // A loopback DevTools endpoint that looks like a whole browser to Playwright (`chromium.connectOverCDP`) and sends
 // page traffic to a TabSource: tabs reached one at a time, such as the owner's Chrome through the Rei extension (ADR
 // 0033, spec §4.5). The extension's chrome.debugger has no Target.* or Browser.* methods, so the relay answers those
-// itself and gives each tab the sessions Playwright expects.
+// itself and gives each tab the sessions Playwright expects. The production device browser now uses DirectCdpDriver
+// over the TabSource directly; this relay remains for the legacy device-mode Playwright tests and ad hoc use.
 //
 // Sessions, as Chrome has them and Playwright uses them:
 // - the root (no sessionId) and browser sessions (`Target.attachToBrowserTarget`) take browser-level commands;
