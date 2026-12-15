@@ -7,7 +7,13 @@ export type PopupRequest =
   | { type: "pair"; code: string; tabId?: number }
   | { type: "unpair"; tabId?: number }
   | { type: "lend"; tabId?: number }
-  | { type: "takeBack"; tabId?: number };
+  | { type: "takeBack"; tabId?: number }
+  | { type: "continueTakeover"; tabId?: number };
+
+export interface PopupTakeover {
+  agent?: string;
+  reason?: string;
+}
 
 export interface PopupStatus {
   state: ConnectionState["state"];
@@ -16,9 +22,16 @@ export interface PopupStatus {
   /** Whether Rei holds the tab the popup was opened on, and how. */
   tab: "opened" | "lent" | null;
   error: string | null;
+  /** Active takeover info for the current tab, if any. */
+  takeover: PopupTakeover | null;
 }
 
-export function popupStatus(state: ConnectionState, tab: "opened" | "lent" | undefined, error?: string): PopupStatus {
+export function popupStatus(
+  state: ConnectionState,
+  tab: "opened" | "lent" | undefined,
+  error?: string,
+  takeover?: PopupTakeover,
+): PopupStatus {
   const text =
     state.state === "unpaired"
       ? "Not paired. Enter the code Rei shows under Settings → This Mac → Browser."
@@ -29,5 +42,5 @@ export function popupStatus(state: ConnectionState, tab: "opened" | "lent" | und
           : state.state === "offline"
             ? "Rei is not lending on this Mac. Turn on lending in Rei."
             : `Rei refused: ${state.reason}`;
-  return { state: state.state, text, tab: tab ?? null, error: error ?? null };
+  return { state: state.state, text, tab: tab ?? null, error: error ?? null, takeover: takeover ?? null };
 }

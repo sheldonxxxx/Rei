@@ -540,8 +540,14 @@ export class DirectCdpDriver implements BrowserDriver {
     this.#poll.unref?.();
   }
 
-  #send(win: WindowState, method: string, params?: object, sessionId?: string): Promise<unknown> {
-    return this.#opts.source.send(win.tabId, method, params, sessionId);
+  #send(
+    win: WindowState,
+    method: string,
+    params?: object,
+    sessionId?: string,
+    options?: { background?: boolean },
+  ): Promise<unknown> {
+    return this.#opts.source.send(win.tabId, method, params, sessionId, options);
   }
 
   #listen(win: WindowState, method: string, listener: (params: unknown, sessionId?: string) => void): () => void {
@@ -777,7 +783,9 @@ export class DirectCdpDriver implements BrowserDriver {
     const main = win.docs.get(win.mainFrameId);
     if (!main) return win.title;
     const result = (await within(
-      this.#send(win, "Accessibility.getFullAXTree", { frameId: main.frameId, depth: 1 }, main.sessionId),
+      this.#send(win, "Accessibility.getFullAXTree", { frameId: main.frameId, depth: 1 }, main.sessionId, {
+        background: true,
+      }),
       2_000,
     )) as { nodes?: AxNode[] } | undefined;
     const root = result?.nodes?.find((n) => n.role?.value === "RootWebArea") ?? result?.nodes?.[0];

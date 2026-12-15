@@ -246,7 +246,13 @@ class FakeCdpSource implements TabSource {
   readonly events = new Set<(tabId: string, method: string, params: unknown, sessionId?: string) => void>();
   readonly closes = new Set<(tabId: string, reason: string) => void>();
   readonly opens = new Set<(tab: OpenedTab, openerTabId: string) => void>();
-  readonly sent: { tabId: string; method: string; params?: Record<string, unknown>; sessionId?: string }[] = [];
+  readonly sent: {
+    tabId: string;
+    method: string;
+    params?: Record<string, unknown>;
+    sessionId?: string;
+    background?: boolean;
+  }[] = [];
   domSnapshotProvider: ((tab: Tab, params: Record<string, unknown>, sessionId?: string) => unknown) | undefined;
   savePickerGate: Promise<void> | undefined;
   lent: OpenedTab | undefined;
@@ -398,8 +404,15 @@ class FakeCdpSource implements TabSource {
     method: string,
     params: Record<string, unknown> = {},
     sessionId?: string,
+    options?: { background?: boolean },
   ): Promise<unknown> {
-    this.sent.push({ tabId, method, params, ...(sessionId ? { sessionId } : {}) });
+    this.sent.push({
+      tabId,
+      method,
+      params,
+      ...(sessionId ? { sessionId } : {}),
+      ...(options?.background ? { background: true } : {}),
+    });
     if (method === "Runtime.enable") throw new Error("Runtime.enable must never be called");
     const tab = this.tabs.get(tabId);
     if (!tab) throw new Error("No tab with given id");
@@ -966,6 +979,29 @@ describe("DirectCdpDriver over a fake TabSource", () => {
     await expect
       .poll(() => events.some((e) => e.type === "closed" && e.key === "offline" && e.reason === "offline"))
       .toBe(true);
+    await driver.close();
+  });
+
+  it("marks idle title polling as background work", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    source.emit("TAB1", "Page.loadEventFired", {});
+    await expect
+      .poll(() =>
+        source.sent.some(
+          (call) =>
+            call.method === "Accessibility.getFullAXTree" &&
+            call.params?.depth === 1 &&
+            call.sessionId === undefined &&
+            call.background === true,
+        ),
+      )
+      .toBe(true);
+    expect(
+      source.sent.filter(
+        (call) => call.method === "Accessibility.getFullAXTree" && call.params?.depth === 1 && !call.background,
+      ),
+    ).toEqual([]);
     await driver.close();
   });
 

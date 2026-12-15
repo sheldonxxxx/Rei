@@ -1,7 +1,8 @@
 // The owner's browser on a linked device as a TabSource (ADR 0033, spec §4.5): tabs reached through the Rei extension
 // over the device link's `browser` channel. Calls: `tab.open {url, width, height}` → `{tabId, url, title}`,
-// `tab.close {tabId}`, `tab.resize {tabId, width, height}`, `tab.send {tabId, method, params?, sessionId?}` → the CDP
-// result; `tab.adopt {}` → the tab the owner lent most recently, `{tabId, url, title}`. Events: `tab.event {tabId, method, params, sessionId?}`, `tab.opened {tabId, url, title, openerTabId}`,
+// `tab.close {tabId}`, `tab.resize {tabId, width, height}`, `tab.send {tabId, method, params?, sessionId?, background?}`
+// → the CDP result (`background`: idle polling, not agent activity); `tab.adopt {}` → the tab the owner lent most
+// recently, `{tabId, url, title}`. Events: `tab.event {tabId, method, params, sessionId?}`, `tab.opened {tabId, url, title, openerTabId}`,
 // `tab.closed {tabId, reason}`, and `download` (handled by whoever subscribes to `onDownload`).
 import type { DeviceEvent, DeviceLinks } from "../devices/links.ts";
 import type { StagedFile } from "../storage/upload-spool.ts";
@@ -98,10 +99,22 @@ export class DeviceTabSource implements TabSource {
     await this.#call("tab.resize", { tabId, width: size.width, height: size.height }, CALL_MS);
   }
 
-  send(tabId: string, method: string, params?: object, sessionId?: string): Promise<unknown> {
+  send(
+    tabId: string,
+    method: string,
+    params?: object,
+    sessionId?: string,
+    options?: { background?: boolean },
+  ): Promise<unknown> {
     return this.#call(
       "tab.send",
-      { tabId, method, ...(params ? { params } : {}), ...(sessionId ? { sessionId } : {}) },
+      {
+        tabId,
+        method,
+        ...(params ? { params } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(options?.background ? { background: true } : {}),
+      },
       SEND_MS,
     );
   }

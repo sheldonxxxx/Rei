@@ -10,7 +10,6 @@ import type {
   DebuggeeTarget,
   DownloadDelta,
   DownloadItem,
-  ExecuteScriptInjection,
   WebRequestDetails,
   WebRequestEvent,
   WebRequestFilter,
@@ -59,13 +58,13 @@ export class FakeChrome {
   readonly notificationCalls: { id: string; options: ChromeNotificationOptions }[] = [];
   readonly notificationsById = new Map<string, ChromeNotificationOptions>();
   readonly clearedNotifications: string[] = [];
-  readonly scriptingCalls: ExecuteScriptInjection[] = [];
   readonly alarmCalls: { name: string; info: { delayInMinutes?: number; periodInMinutes?: number } }[] = [];
   readonly alarms = new Map<string, { name: string; scheduledTime?: number; periodInMinutes?: number }>();
   readonly clearedAlarms: string[] = [];
   readonly badgeTexts: { text: string; tabId?: number }[] = [];
   readonly badgeColors: { color: string; tabId?: number }[] = [];
   badgeText = "";
+  badgeColor = "";
   /** Tabs whose attach fails (another debugger holds them). */
   readonly refuseAttach = new Set<number>();
   /** Tabs whose attach fails with a specific Chrome error message. */
@@ -389,12 +388,6 @@ export class FakeChrome {
       },
       onClicked: this.onNotificationClicked,
     },
-    scripting: {
-      executeScript: async (injection) => {
-        this.scriptingCalls.push(injection);
-        return [];
-      },
-    },
     alarms: {
       create: async (name, info) => {
         this.alarmCalls.push({ name, info });
@@ -414,6 +407,7 @@ export class FakeChrome {
       },
       setBadgeBackgroundColor: async (details) => {
         this.badgeColors.push(details);
+        if (details.tabId === undefined) this.badgeColor = details.color;
       },
     },
     runtime: { getURL: (path) => `chrome-extension://fake/${path}` },

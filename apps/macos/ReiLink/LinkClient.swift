@@ -218,6 +218,11 @@ private final class BrowserFileReader: @unchecked Sendable {
   }
 }
 
+/// True for the server's idle browser title polling: answered, but not agent activity (no menu bar RUN look).
+func isBackgroundLinkCall(channel: String, method: String, params: Value) -> Bool {
+  channel == "browser" && method == "tab.send" && params["background"].flag
+}
+
 /// The device link (docs/device-link.md): one WebSocket to the server while lending is on. It says what this Mac
 /// lends, answers the server's calls through the channel handlers later work registers, and carries byte streams.
 @MainActor
@@ -233,7 +238,12 @@ final class LinkClient {
   private(set) var deviceLabel: String?
   private(set) var problem: String?
   private(set) var transferBytes = 0
-  var busy: Int { calls.count }
+  private struct Call {
+    let task: Task<Void, Never>
+    /// Idle browser title polling from the server: answered, but not shown as agent activity.
+    let background: Bool
+  }
+  var busy: Int { calls.values.reduce(0) { $0 + ($1.background ? 0 : 1) } }
   /// Fired whenever state, label, problem or busy changes.
   var onChange: (@MainActor () -> Void)?
 
@@ -242,7 +252,7 @@ final class LinkClient {
   private var target: (server: String, token: String)?
   private var offers = LinkWire.Offers()
   private var handlers: [String: CallHandler] = [:]
-  private var calls: [String: Task<Void, Never>] = [:]
+  private var calls: [String: Call] = [:]
   private var streams: [String: Stream] = [:]
   private var attempt = 0
   private var retry: Task<Void, Never>?
@@ -423,8 +433,10 @@ final class LinkClient {
     case .call(let id, let channel, let method, let params, let deadlineMs):
       call(id: id, channel: channel, method: method, params: params, deadlineMs: deadlineMs)
     case .cancel(let id):
-      calls.removeValue(forKey: id)?.cancel()
-      changed()
+      if let call = calls.removeValue(forKey: id) {
+        call.task.cancel()
+        if !call.background { changed() }
+      }
     case nil: break
     }
   }
@@ -435,22 +447,26 @@ final class LinkClient {
       send(LinkWire.error(id, code: "unavailable", message: "This Mac does not lend that."))
       return
     }
-    calls[id] = Task { [weak self] in
-      let reply: Value
-      do {
-        reply = LinkWire.result(id, try await handler(channel, method, params))
-      } catch let error as LinkCallError {
-        reply = LinkWire.error(id, code: error.code, message: error.message)
-      } catch is CancellationError {
-        reply = LinkWire.error(id, code: "cancelled", message: "The call was cancelled.")
-      } catch {
-        reply = LinkWire.error(id, code: "failed", message: error.localizedDescription)
-      }
-      guard let self, self.calls.removeValue(forKey: id) != nil else { return }
-      self.send(reply)
-      self.changed()
-    }
-    changed()
+    let background = isBackgroundLinkCall(channel: channel, method: method, params: params)
+    calls[id] = Call(
+      task: Task { [weak self] in
+        let reply: Value
+        do {
+          reply = LinkWire.result(id, try await handler(channel, method, params))
+        } catch let error as LinkCallError {
+          reply = LinkWire.error(id, code: error.code, message: error.message)
+        } catch is CancellationError {
+          reply = LinkWire.error(id, code: "cancelled", message: "The call was cancelled.")
+        } catch {
+          reply = LinkWire.error(id, code: "failed", message: error.localizedDescription)
+        }
+        guard let self, let finished = self.calls.removeValue(forKey: id) else { return }
+        self.send(reply)
+        if !finished.background { self.changed() }
+      },
+      background: background
+    )
+    if !background { changed() }
   }
 
   private func binary(_ data: Data) {
@@ -505,7 +521,7 @@ final class LinkClient {
     fileQueue = Task {}
     socket?.cancel(with: .normalClosure, reason: nil)
     socket = nil
-    for task in calls.values { task.cancel() }
+    for call in calls.values { call.task.cancel() }
     calls.removeAll()
     let ended = streams.values
     streams.removeAll()

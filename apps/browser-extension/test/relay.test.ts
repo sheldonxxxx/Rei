@@ -863,47 +863,47 @@ describe("TabRelay", () => {
     await t.flush();
     expect(t.chrome.groupDetails.get(groupId)!.collapsed).toBe(true);
 
-    // Takeover expands/unmutes the group, activates the tab, shows the notification and injects the card.
+    // Takeover expands/unmutes the group, activates the tab, shows the notification and tracks takeover state.
     await t.relay.call("tab.takeover", { tabId: a.tabId, active: true, agent: "Helper", reason: "Sign in" });
     expect(t.chrome.groupDetails.get(groupId)!.collapsed).toBe(false);
     expect(t.chrome.tabsById.get(id)!.muted).toBe(false);
     expect(t.chrome.tabsById.get(id)!.active).toBe(true);
+    expect(t.relay.takeoverOf(id)).toEqual({ agent: "Helper", reason: "Sign in" });
     expect(t.chrome.notificationCalls.at(-1)).toMatchObject({
       id: `rei-takeover-${id}`,
       options: { type: "basic", title: "Helper needs you on mail.example", message: "Sign in" },
-    });
-    const injection = t.chrome.scriptingCalls.at(-1)!;
-    expect(injection).toMatchObject({ target: { tabId: id }, world: "ISOLATED" });
-    expect(injection.args?.[0]).toMatchObject({
-      tabId: id,
-      title: "Helper needs you on mail.example",
-      reason: "Sign in",
     });
 
     // A duplicate start (TakeoverService.start after the pending handoff) is idempotent.
     await t.relay.call("tab.takeover", { tabId: a.tabId, active: true, agent: "Helper", reason: "Sign in" });
     expect(t.chrome.notificationCalls).toHaveLength(1);
-    expect(t.chrome.scriptingCalls).toHaveLength(1);
-    // Navigating during takeover re-injects the card without another notification.
+    // Navigating during takeover updates the tab url without firing another notification.
     const liveTab = t.chrome.tabsById.get(id)!;
     liveTab.url = "https://accounts.example/login";
     t.chrome.onUpdated.fire(id, { status: "complete", url: liveTab.url }, liveTab);
     await t.flush();
     expect(t.chrome.notificationCalls).toHaveLength(1);
-    expect(t.chrome.scriptingCalls).toHaveLength(2);
-    expect(t.chrome.scriptingCalls.at(-1)!.args?.[0]).toMatchObject({
-      tabId: id,
-      title: "Helper needs you on accounts.example",
-      reason: "Sign in",
-    });
 
     expect(t.relay.activeTakeovers()).toBe(1);
     expect(t.relay.continueTakeover(id)).toBe(true);
     expect(t.events.at(-1)).toEqual({ type: "tab.takeoverContinue", tabId: String(id) });
     await t.relay.call("tab.takeover", { tabId: a.tabId, active: false });
     expect(t.chrome.clearedNotifications).toContain(`rei-takeover-${id}`);
-    expect(t.chrome.scriptingCalls.at(-1)).toMatchObject({ target: { tabId: id }, world: "ISOLATED" });
+    expect(t.relay.takeoverOf(id)).toBeUndefined();
     expect(t.relay.activeTakeovers()).toBe(0);
+
+    // User-initiated takeover (no reason) notifies without claiming an agent needs input.
+    await t.relay.call("tab.takeover", { tabId: b.tabId, active: true });
+    expect(t.relay.takeoverOf(Number(b.tabId))).toEqual({});
+    expect(t.chrome.notificationCalls.at(-1)).toMatchObject({
+      id: `rei-takeover-${b.tabId}`,
+      options: {
+        type: "basic",
+        title: "You are in control on news.example",
+        message: "Click Continue in the Rei toolbar button or in Rei when you are done.",
+      },
+    });
+    await t.relay.call("tab.takeover", { tabId: b.tabId, active: false });
   });
 
   it("persists agent-opened and lent tabs across worker restarts and reaps only stale opened tabs", async () => {
@@ -1008,13 +1008,9 @@ describe("TabRelay", () => {
     expect(relay.holds(movedId)).toBeUndefined();
     expect(t.chrome.attached.has(movedId)).toBe(false);
     expect(t.chrome.tabsById.get(bId)!.groupId).toBe(groupId);
-    // The restored takeover re-injects its card without another notification.
+    // Takeover state survives worker restart without firing a duplicate notification.
     expect(t.chrome.notificationCalls).toHaveLength(1);
-    expect(t.chrome.scriptingCalls.at(-1)!.args?.[0]).toMatchObject({
-      tabId: bId,
-      title: "Helper needs you on news.example",
-      reason: "Sign in",
-    });
+    expect(relay.takeoverOf(bId)).toEqual({ agent: "Helper", reason: "Sign in" });
     stop();
   });
 

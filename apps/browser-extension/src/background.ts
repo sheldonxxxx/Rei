@@ -8,6 +8,8 @@ import type { BrowserInfo } from "./wire.ts";
 
 export const IDLE_ALARM = "rei-idle-tabs";
 const BADGE_COLOR = { ON: "#2563eb", RUN: "#d97706", WAIT: "#dc2626" } as const;
+/** A browser action is many closely spaced CDP calls; keep RUN up between them instead of flashing ON. */
+const RUN_HOLD_MS = 1_500;
 
 interface Runtime {
   id: string;
@@ -44,21 +46,58 @@ export function startExtension(
   let state: ConnectionState = { state: "connecting" };
   let calls = 0;
   let relay!: TabRelay;
-  let shown = "";
-  const setBadge = (text: keyof typeof BADGE_COLOR | "") => {
-    if (text === shown) return;
-    shown = text;
-    void Promise.resolve(c.action.setBadgeText({ text })).catch(() => undefined);
-    if (text !== "") {
-      void Promise.resolve(c.action.setBadgeBackgroundColor({ color: BADGE_COLOR[text] })).catch(() => undefined);
+  // Badge text and background colour are two async Chrome calls. Paint them one change at a time so they cannot cross.
+  let badge: keyof typeof BADGE_COLOR | "" = "";
+  let paintedText: keyof typeof BADGE_COLOR | "" = "";
+  let paintedColor: string | undefined;
+  let painting = false;
+  let runHeld = false;
+  let runTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearRunTimer = () => {
+    if (runTimer !== undefined) {
+      clearTimeout(runTimer);
+      runTimer = undefined;
     }
+  };
+  const resetRun = () => {
+    clearRunTimer();
+    runHeld = false;
+  };
+  const paintBadge = async () => {
+    if (painting) return;
+    painting = true;
+    try {
+      while (badge !== paintedText) {
+        const text = badge;
+        const ops: Promise<unknown>[] = [];
+        if (text === "") {
+          ops.push(Promise.resolve(c.action.setBadgeText({ text })).catch(() => undefined));
+        } else {
+          const color = BADGE_COLOR[text];
+          if (paintedColor !== color) {
+            ops.push(Promise.resolve(c.action.setBadgeBackgroundColor({ color })).catch(() => undefined));
+            paintedColor = color;
+          }
+          ops.push(Promise.resolve(c.action.setBadgeText({ text })).catch(() => undefined));
+        }
+        await Promise.all(ops);
+        paintedText = text;
+      }
+    } finally {
+      painting = false;
+    }
+  };
+  const setBadge = (text: keyof typeof BADGE_COLOR | "") => {
+    if (text === badge) return;
+    badge = text;
+    void paintBadge();
   };
   const updateBadge = () => {
     if (!relay) return;
     if (relay.activeTakeovers() > 0) setBadge("WAIT");
-    else if (calls > 0) setBadge("RUN");
-    else if (state.state === "connected") setBadge("ON");
-    else setBadge("");
+    else if (state.state !== "connected") setBadge("");
+    else if (calls > 0 || runHeld) setBadge("RUN");
+    else setBadge("ON");
   };
   const connection: RelayConnection = new RelayConnection({
     storage: c.storage.local,
@@ -66,13 +105,29 @@ export function startExtension(
     extensionId: runtime.id,
     socket,
     onCall: async (method, params) => {
-      calls++;
-      updateBadge();
+      // Idle title polling is not the agent driving the tab; do not flash RUN for it.
+      const background = params.background === true;
+      if (!background) {
+        calls++;
+        runHeld = true;
+        clearRunTimer();
+        updateBadge();
+      }
       try {
         return await relay.call(method, params);
       } finally {
-        calls--;
-        updateBadge();
+        if (!background) {
+          calls--;
+          if (calls === 0) {
+            clearRunTimer();
+            runTimer = setTimeout(() => {
+              runTimer = undefined;
+              runHeld = false;
+              updateBadge();
+            }, RUN_HOLD_MS);
+          }
+          updateBadge();
+        }
       }
     },
     onBlocked: (blocked) => relay.setBlocked(blocked),
@@ -84,6 +139,7 @@ export function startExtension(
     },
     onState: (next) => {
       state = next;
+      if (next.state !== "connected") resetRun();
       updateBadge();
     },
     setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -120,23 +176,20 @@ export function startExtension(
           throw new Error("Rei is not connected. Turn on lending in Rei first.");
         await relay.lend(tabId);
       } else if (request.type === "takeBack" && tabId !== undefined) await relay.takeBack(tabId);
+      else if (request.type === "continueTakeover" && tabId !== undefined) {
+        if (!relay.continueTakeover(tabId)) throw new Error("This tab is not waiting for takeover.");
+      }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     }
-    return popupStatus(state, tabId === undefined ? undefined : relay.holds(tabId), error);
+    return popupStatus(
+      state,
+      tabId === undefined ? undefined : relay.holds(tabId),
+      error,
+      tabId === undefined ? undefined : relay.takeoverOf(tabId),
+    );
   };
-  runtime.onMessage.addListener((message, sender, reply) => {
-    const request = message as { type?: unknown; tabId?: unknown };
-    if (request.type === "takeover-continue" && typeof request.tabId === "number") {
-      const senderTabId = (sender as { tab?: { id?: unknown } } | undefined)?.tab?.id;
-      if (typeof senderTabId === "number" && senderTabId !== request.tabId) {
-        reply({ ok: false });
-        return true;
-      }
-      const ok = relay.continueTakeover(request.tabId);
-      reply({ ok });
-      return true;
-    }
+  runtime.onMessage.addListener((message, _sender, reply) => {
     void answer(message as PopupRequest).then(reply);
     return true;
   });
@@ -146,6 +199,7 @@ export function startExtension(
     answer,
     stop: () => {
       stopRelay();
+      resetRun();
       c.alarms.onAlarm.removeListener(onAlarm);
     },
   };

@@ -15,6 +15,18 @@ function render(status: PopupStatus): void {
   $("error").hidden = status.error === null;
   $("pairing").hidden = status.state !== "unpaired" && status.state !== "refused";
   $("paired").hidden = status.state === "unpaired";
+  const takeoverBox = $("takeover");
+  const continueBtn = $<HTMLButtonElement>("continue-takeover");
+  if (status.takeover === null) {
+    takeoverBox.hidden = true;
+    $("takeover-note").textContent = "";
+    continueBtn.disabled = false;
+  } else {
+    takeoverBox.hidden = false;
+    $("takeover-note").textContent = status.takeover.reason
+      ? `${status.takeover.agent ? `${status.takeover.agent}: ` : ""}${status.takeover.reason}`
+      : "You are in control of this tab.";
+  }
   const lend = $<HTMLButtonElement>("lend");
   const back = $<HTMLButtonElement>("take-back");
   lend.hidden = status.tab !== null;
@@ -51,5 +63,11 @@ $("pair-form").addEventListener("submit", (event) => {
 });
 $("lend").addEventListener("click", () => void ask({ type: "lend" }));
 $("take-back").addEventListener("click", () => void ask({ type: "takeBack" }));
+$("continue-takeover").addEventListener("click", () => {
+  const btn = $<HTMLButtonElement>("continue-takeover");
+  btn.disabled = true;
+  void ask({ type: "continueTakeover" });
+  setTimeout(() => void ask({ type: "status" }), 500);
+});
 $("unpair").addEventListener("click", () => void ask({ type: "unpair" }));
 void ask({ type: "status" });

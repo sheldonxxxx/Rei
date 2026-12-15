@@ -198,10 +198,7 @@ export class TabRelay {
         void this.#release(tabId, "The owner took the tab back.", true);
         return;
       }
-      if (change.status === "complete" && held.takeover) {
-        if (typeof change.url === "string") held.url = change.url;
-        this.#showCard(tabId);
-      }
+      if (typeof change.url === "string") held.url = change.url;
     };
     const onDownload = (item: DownloadItem) => this.#onDownload(item);
     const onChanged = (delta: { id: number; state?: { current?: string }; error?: { current?: string } }) =>
@@ -258,7 +255,14 @@ export class TabRelay {
     return count;
   }
 
-  /** The in-Chrome card's Continue button: tell the server to finish this tab's takeover. */
+  /** Returns takeover details when this held tab is currently in takeover, or undefined. */
+  takeoverOf(tabId: number): { agent?: string; reason?: string } | undefined {
+    const tab = this.#tabs.get(tabId);
+    if (!tab?.takeover) return undefined;
+    return { ...(tab.takeoverInfo ?? {}) };
+  }
+
+  /** The popup's Continue button: tell the server to finish this tab's takeover. */
   continueTakeover(tabId: number | string): boolean {
     const tab = this.#tabs.get(Number(tabId));
     if (!tab?.takeover) return false;
@@ -368,10 +372,6 @@ export class TabRelay {
         if (groupId !== undefined) this.#groups.remember(groupId, chromeTab.windowId);
         if (takeover) {
           await this.#groups.revealForTakeover(record.tabId).catch(() => undefined);
-          await this.#handoff.showCard(record.tabId, {
-            ...(takeoverInfo ?? {}),
-            url: chromeTab.url ?? "",
-          });
         }
       }
       await this.#saveTabs();
@@ -502,30 +502,6 @@ export class TabRelay {
       await this.#handoff.hide(id);
     }
     await this.#saveTabs();
-  }
-
-  /** Re-injects the card on a new document (or after a worker restart) without another OS notification. */
-  #showCard(tabId: number): void {
-    const tab = this.#tabs.get(tabId);
-    if (!tab?.takeover) return;
-    void this.#chrome.tabs
-      .get(tabId)
-      .then(
-        (current) => {
-          const held = this.#tabs.get(tabId);
-          if (!held?.takeover || held !== tab) return;
-          return this.#handoff.showCard(tabId, {
-            ...(held.takeoverInfo ?? {}),
-            url: current.url ?? held.url,
-          });
-        },
-        () => {
-          const held = this.#tabs.get(tabId);
-          if (!held?.takeover || held !== tab) return;
-          return this.#handoff.showCard(tabId, { ...(held.takeoverInfo ?? {}), url: held.url });
-        },
-      )
-      .catch(() => undefined);
   }
 
   /** Rei takes the tab lent most recently that it has not taken yet. */

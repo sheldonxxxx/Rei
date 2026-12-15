@@ -69,6 +69,21 @@ describe("DeviceTabSource", () => {
     expect(f.listeners()).toBe(0);
   });
 
+  it("marks background commands so the extension does not show RUN for idle polling", async () => {
+    const f = fakeLinks();
+    const source = new DeviceTabSource(f.links, "dev1");
+    const tab = await source.open("http://a.example/", { width: 1, height: 1 });
+    await source.send(tab.tabId, "Accessibility.getFullAXTree", { frameId: "f", depth: 1 }, undefined, {
+      background: true,
+    });
+    await source.send(tab.tabId, "Runtime.evaluate", { expression: "1" });
+    expect(f.calls.slice(-2).map((c) => c.params)).toEqual([
+      { tabId: "tab-1", method: "Accessibility.getFullAXTree", params: { frameId: "f", depth: 1 }, background: true },
+      { tabId: "tab-1", method: "Runtime.evaluate", params: { expression: "1" } },
+    ]);
+    source.dispose();
+  });
+
   it("takes the tab the owner lent, whose events then pass", async () => {
     const f = fakeLinks();
     const source = new DeviceTabSource(f.links, "dev1");

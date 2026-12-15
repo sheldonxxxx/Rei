@@ -50,13 +50,6 @@ export interface ChromeNotificationOptions {
   requireInteraction?: boolean;
 }
 
-export interface ExecuteScriptInjection {
-  target: { tabId: number; allFrames?: boolean };
-  world?: "ISOLATED" | "MAIN";
-  func: (...args: never[]) => unknown;
-  args?: unknown[];
-}
-
 export interface DownloadItem {
   id: number;
   /** CDP's download guid, when Chrome provides it for matching. */
@@ -185,9 +178,6 @@ export interface ChromeApi {
     create(id: string, options: ChromeNotificationOptions): Promise<unknown>;
     clear(id: string): Promise<unknown>;
     onClicked: ChromeEvent<(id: string) => void>;
-  };
-  scripting: {
-    executeScript(injection: ExecuteScriptInjection): Promise<unknown>;
   };
   alarms: {
     create(name: string, info: { delayInMinutes?: number; periodInMinutes?: number }): Promise<unknown>;

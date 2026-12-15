@@ -58,6 +58,7 @@ struct Checks {
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try linkChecks()
     browserPairingChecks()
+    statusMenuHoldChecks()
     try await browserDownloadChecks()
     try await mcpServerChecks()
     try folderAndSandboxChecks()
@@ -456,6 +457,28 @@ struct Checks {
     let status = try! JSONDecoder().decode(LinkStatus.self, from: Data(#"{"state":"lending","settings":{},"busy":0,"needsApproval":false,"browser":{"paired":true}}"#.utf8))
     precondition(status.browser == BrowserStatus(paired: true))
     print("PASS browser pairing: Crockford codes, ECDH/PBKDF2, mutual HMAC and sealed secret vectors")
+  }
+
+  /// The menu bar icon stays filled across closely spaced device-link calls instead of flickering.
+  static func statusMenuHoldChecks() {
+    precondition(isBackgroundLinkCall(channel: "browser", method: "tab.send", params: ["background": .bool(true)]))
+    precondition(!isBackgroundLinkCall(channel: "browser", method: "tab.send", params: ["background": .bool(false)]))
+    precondition(!isBackgroundLinkCall(channel: "browser", method: "tab.takeover", params: ["background": .bool(true)]))
+    precondition(!isBackgroundLinkCall(channel: "env", method: "open", params: ["background": .bool(true)]))
+    var hold = ActiveHold(duration: 1.5)
+    let start = Date(timeIntervalSince1970: 1_000)
+    precondition(hold.active(live: true, now: start))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(0.2)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(1.0)))
+    precondition(!hold.active(live: false, now: start.addingTimeInterval(1.71)))
+    precondition(hold.active(live: true, now: start.addingTimeInterval(3)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(3.4)))
+    precondition(hold.active(live: true, now: start.addingTimeInterval(3.5)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(7)))
+    precondition(!hold.active(live: false, now: start.addingTimeInterval(8.51)))
+    hold.reset()
+    precondition(!hold.active(live: false, now: start))
+    print("PASS menu bar activity hold: no flicker across short calls")
   }
 
   /// Browser downloads (ticket 03): 0700 staging, rename retry, structured missing/TCC errors, cleanup and optional copy.

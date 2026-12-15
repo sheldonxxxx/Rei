@@ -107,6 +107,12 @@ describe("the service worker", () => {
       text: "Rei refused: Wrong code.",
       tab: null,
       error: "x",
+      takeover: null,
+    });
+    expect(
+      popupStatus({ state: "connected", port: 1 }, "opened", undefined, { agent: "Helper", reason: "Sign in" }),
+    ).toMatchObject({
+      takeover: { agent: "Helper", reason: "Sign in" },
     });
   });
 
@@ -132,8 +138,8 @@ describe("the service worker", () => {
         return socket as never;
       },
     );
-    const until = async (check: () => boolean) => {
-      const end = Date.now() + 2_000;
+    const until = async (check: () => boolean, timeoutMs = 3_000) => {
+      const end = Date.now() + timeoutMs;
       while (Date.now() < end) {
         if (check()) return;
         await new Promise((resolve) => setTimeout(resolve, 2));
@@ -165,7 +171,7 @@ describe("the service worker", () => {
       result: { tabId: string };
     };
     const tabId = Number(opened.result.tabId);
-    expect(chrome.badgeText).toBe("ON");
+    expect(chrome.badgeText).toBe("RUN");
 
     chrome.heldCommands.add(`${tabId}:Page.getLayoutMetrics`);
     socket.answer({
@@ -190,12 +196,15 @@ describe("the service worker", () => {
       id: `rei-takeover-${tabId}`,
       options: { title: "Helper needs you on mail.example", message: "Sign in" },
     });
-    const forged = await new Promise((resolve) =>
-      listener!({ type: "takeover-continue", tabId }, { tab: { id: tabId + 1 } }, resolve),
-    );
-    expect(forged).toEqual({ ok: false });
-    const reply = await new Promise((resolve) => listener!({ type: "takeover-continue", tabId }, {}, resolve));
-    expect(reply).toEqual({ ok: true });
+    expect(await ext.answer({ type: "status", tabId })).toMatchObject({
+      state: "connected",
+      tab: "opened",
+      takeover: { agent: "Helper", reason: "Sign in" },
+    });
+    expect(await ext.answer({ type: "continueTakeover", tabId })).toMatchObject({
+      error: null,
+      takeover: { agent: "Helper", reason: "Sign in" },
+    });
     await until(() =>
       socket.sent.some(
         (frame) =>
@@ -208,6 +217,15 @@ describe("the service worker", () => {
     });
     socket.answer({ type: "call", id: "c4", method: "tab.takeover", params: { tabId: String(tabId), active: false } });
     await until(() => chrome.badgeText === "ON");
+    expect(await ext.answer({ type: "status", tabId })).toMatchObject({
+      state: "connected",
+      tab: "opened",
+      takeover: null,
+    });
+    expect(await ext.answer({ type: "continueTakeover", tabId })).toMatchObject({
+      error: "This tab is not waiting for takeover.",
+      takeover: null,
+    });
     expect(chrome.alarmCalls.map((entry) => entry.name)).toContain(IDLE_ALARM);
     expect(chrome.alarmCalls).toHaveLength(1);
 
@@ -215,6 +233,104 @@ describe("the service worker", () => {
     socket.drop();
     await until(() => chrome.badgeText === "");
     await ext.connection.unpair().catch(() => undefined);
+    ext.stop();
+  });
+
+  it("holds RUN across closely spaced calls instead of flickering back to ON", async () => {
+    const chrome = new FakeChrome();
+    chrome.store.set(SECRET_KEY, "secret");
+    const runtime = {
+      id: "abcdefghijklmnop",
+      getManifest: () => ({ version: "0.2.0" }),
+      getURL: (path: string) => `chrome-extension://fake/${path}`,
+      onMessage: { addListener: () => undefined },
+      onStartup: { addListener: () => undefined },
+    };
+    const sockets: WorkerSocket[] = [];
+    const ext = startExtension(
+      chrome.api,
+      runtime as never,
+      { name: "Chrome", version: "158", extension: "0.2.0" },
+      (url) => {
+        const socket = new WorkerSocket(url);
+        sockets.push(socket);
+        return socket as never;
+      },
+    );
+    const until = async (check: () => boolean, timeoutMs = 3_000) => {
+      const end = Date.now() + timeoutMs;
+      while (Date.now() < end) {
+        if (check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      throw new Error("condition not reached");
+    };
+    await until(() => sockets.length > 0);
+    const socket = sockets[0]!;
+    socket.open();
+    const hello = socket.sent[0]!;
+    const serverNonce = randomNonce();
+    socket.answer({
+      type: "challenge",
+      serverNonce,
+      hmac: await authHmac("secret", "server", 47610, RELAY_PATH, hello.clientNonce as string, serverNonce),
+    });
+    await until(() => socket.sent.some((frame) => frame.type === "auth"));
+    socket.answer({ type: "ready", blocked: [], settings: { tabPlacement: "group" } });
+    await until(() => chrome.badgeText === "ON" && chrome.badgeColor === "#2563eb");
+
+    socket.answer({ type: "call", id: "open", method: "tab.open", params: { url: "https://one.example/" } });
+    await until(() => socket.sent.some((frame) => frame.type === "result" && frame.id === "open"));
+    const opened = socket.sent.find((frame) => frame.type === "result" && frame.id === "open") as {
+      result: { tabId: string };
+    };
+    const tabId = Number(opened.result.tabId);
+
+    chrome.heldCommands.add(`${tabId}:Page.getLayoutMetrics`);
+    socket.answer({
+      type: "call",
+      id: "first",
+      method: "tab.send",
+      params: { tabId: String(tabId), method: "Page.getLayoutMetrics" },
+    });
+    await until(() => chrome.badgeText === "RUN" && chrome.badgeColor === "#d97706");
+    chrome.releaseHeld();
+    await until(() => socket.sent.some((frame) => frame.type === "result" && frame.id === "first"));
+
+    // A second call arrives immediately after the first returns; the badge must stay RUN rather than flashing ON.
+    chrome.heldCommands.add(`${tabId}:DOM.getDocument`);
+    socket.answer({
+      type: "call",
+      id: "second",
+      method: "tab.send",
+      params: { tabId: String(tabId), method: "DOM.getDocument" },
+    });
+    await until(() => chrome.pendingCommands.length > 0);
+    expect(chrome.badgeText).toBe("RUN");
+    expect(chrome.badgeColor).toBe("#d97706");
+    expect(chrome.badgeTexts.filter((entry) => entry.text === "ON")).toHaveLength(1);
+
+    chrome.releaseHeld();
+    await until(() => socket.sent.some((frame) => frame.type === "result" && frame.id === "second"));
+    await until(() => chrome.badgeText === "ON" && chrome.badgeColor === "#2563eb");
+    expect(chrome.badgeTexts.filter((entry) => entry.text === "ON")).toHaveLength(2);
+
+    // Idle title polling from the server is background work and must not flash RUN.
+    socket.answer({
+      type: "call",
+      id: "poll",
+      method: "tab.send",
+      params: {
+        tabId: String(tabId),
+        method: "Accessibility.getFullAXTree",
+        params: { frameId: "frame", depth: 1 },
+        background: true,
+      },
+    });
+    await until(() => socket.sent.some((frame) => frame.type === "result" && frame.id === "poll"));
+    expect(chrome.badgeText).toBe("ON");
+    expect(chrome.badgeColor).toBe("#2563eb");
+    expect(chrome.badgeTexts.filter((entry) => entry.text === "ON")).toHaveLength(2);
     ext.stop();
   });
 
