@@ -129,19 +129,17 @@ export function Main({
   } = useRoute();
   const wide = useMediaQuery("(min-width: 768px)");
   const [sidebarFolded, setSidebarFolded] = useStoredFlag(SIDEBAR_KEY);
-  const [sidebarHiddenForPanel, setSidebarHiddenForPanel] = useState(false);
-  // On a phone the sidebar is a screen of its own, so folding it away only means something on wide screens.
-  const sidebarCollapsed = wide && sidebarFolded;
+  const [knowledgePreviewOpen, setKnowledgePreviewOpen] = useState(false);
   const focusSidebarToggle = useRef(false);
   const toggleSidebar = useCallback(() => {
     focusSidebarToggle.current = true;
-    if (sidebarHiddenForPanel) {
-      setSidebarHiddenForPanel(false);
+    if (knowledgePreviewOpen) {
+      setKnowledgePreviewOpen(false);
       setSidebarFolded(false);
       return;
     }
     setSidebarFolded((c) => !c);
-  }, [sidebarHiddenForPanel, setSidebarFolded]);
+  }, [knowledgePreviewOpen, setSidebarFolded]);
   const [full, setFull] = useStoredFlag(FULL_MODE_KEY);
   const fullMode = useMemo(() => ({ full, setFull: (next: boolean) => setFull(next) }), [full, setFull]);
   // Reloaded when Settings closes, where connectors are added, renamed and removed.
@@ -188,9 +186,12 @@ export function Main({
   const behindId =
     sessionId ??
     (settings && lastChat.current && !global.removedSessionIds?.includes(lastChat.current) ? lastChat.current : null);
-  const sidebarHidden =
-    wide && !background && !library && !knowledge && !spacesRoute && !!behindId && sidebarHiddenForPanel;
-  const sidebarState = sidebarHidden ? "hidden" : sidebarCollapsed ? "collapsed" : "open";
+  // A Knowledge quick view folds the sidebar to its icon rail while it is open, without touching the saved preference.
+  const sidebarFoldedForPreview =
+    wide && !background && !library && !knowledge && !spacesRoute && !!behindId && knowledgePreviewOpen;
+  // On a phone the sidebar is a screen of its own, so folding it away only means something on wide screens.
+  const sidebarCollapsed = wide && (sidebarFolded || sidebarFoldedForPreview);
+  const sidebarState = sidebarCollapsed ? "collapsed" : "open";
   const closeSettings = useCallback(() => go(behindId), [go, behindId]);
   // The sidebar's chat list follows this agent.
   const activeAgentId = selectActiveAgentId(global, behindId);
@@ -260,13 +261,13 @@ export function Main({
 
   // The button that was pressed goes away with the fold (or comes back with the unfold): keep focus on its counterpart.
   useEffect(() => {
-    if (sidebarHidden || !focusSidebarToggle.current) return;
+    if (!focusSidebarToggle.current) return;
     focusSidebarToggle.current = false;
     // preventScroll: the sidebar is still sliding open, and focusing its button would scroll the clipped nav sideways.
     document
       .querySelector<HTMLElement>(sidebarCollapsed ? "[data-sidebar-show]" : "[data-sidebar-hide]")
       ?.focus({ preventScroll: true });
-  }, [sidebarCollapsed, sidebarHidden]);
+  }, [sidebarCollapsed]);
 
   /** "Ask about this page": a new chat whose first message mentions the page; the agent reads its latest version. */
   async function askAboutPage(page: { id: string; title: string }, question: string, agentId: string) {
@@ -399,7 +400,7 @@ export function Main({
           }}
         >
           <div
-            className="app grid grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)] md:data-[sidebar=hidden]:grid-cols-[0px_minmax(0,1fr)]"
+            className="app grid grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)]"
             data-view={library || knowledge || spacesRoute || background || behindId ? "chat" : "list"}
             data-sidebar={sidebarState}
           >
@@ -438,7 +439,6 @@ export function Main({
               onSearch={() => setSearchOpen(true)}
               onNewAgent={() => setNewAgentOpen(true)}
               collapsed={sidebarCollapsed}
-              hidden={sidebarHidden}
               onCollapse={toggleSidebar}
               notice={<EmbeddingBanner failing={embeddingFailing} className="mx-2.5 my-2 text-xs md:hidden" />}
             />
@@ -499,7 +499,7 @@ export function Main({
                   onUnauthorized={onUnauthorized}
                   focusMessageId={messageId}
                   knowledgeRev={pageRev.knowledge}
-                  onKnowledgeOpenChange={setSidebarHiddenForPanel}
+                  onKnowledgeOpenChange={setKnowledgePreviewOpen}
                 />
               ) : (
                 <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center">
