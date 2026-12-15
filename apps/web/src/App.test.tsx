@@ -354,6 +354,35 @@ describe("Settings window", () => {
     expect(document.querySelector(".app")?.getAttribute("data-view")).toBe("chat");
   });
 
+  it("shows a connected device in the sidebar and opens General → Account from it", async () => {
+    const api = {
+      ...settingsApi(),
+      getDevices: vi.fn().mockResolvedValue({
+        devices: [
+          {
+            id: "dev_mac",
+            label: "MacBook",
+            kind: "macos",
+            createdAt: 1,
+            lastSeenAt: 1,
+            current: false,
+            active: false,
+            channels: [],
+            link: { online: true, connectedAt: 1, offers: { browser: null, workspace: null, mcp: [] } },
+          },
+        ],
+      }),
+    };
+    setup(api);
+    const region = await screen.findByRole("region", { name: "Connected devices" });
+    const link = within(region).getByRole("link", { name: "MacBook: Linked, lending nothing. Manage devices" });
+    expect(link.getAttribute("href")).toBe("/settings/general/account");
+    fireEvent.click(link);
+    expect(await screen.findByRole("dialog", { name: "Settings" })).toBeTruthy();
+    expect(await within(dialog()).findByRole("tab", { name: "Account", selected: true })).toBeTruthy();
+    expect(await within(dialog()).findByRole("region", { name: "Devices" })).toBeTruthy();
+  });
+
   it("holds the first-time setup dialog until Settings closes, so two modals never stack and blur it", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     sessionStorage.clear();

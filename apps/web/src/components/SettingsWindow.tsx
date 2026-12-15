@@ -11,7 +11,9 @@ import { useFullMode } from "../lib/fullMode.tsx";
 import type { SettingsRoute, SettingsSection } from "../lib/route.ts";
 import {
   currentRoute,
+  type GeneralTab,
   isCapabilityView,
+  isGeneralTab,
   navigate,
   SETTINGS_PATH,
   SETTINGS_SECTIONS,
@@ -211,7 +213,13 @@ function SettingsWindowBody({
     "row flex min-h-10 w-full items-center gap-2.5 rounded-2xl px-3 text-sm text-foreground no-underline outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/30 aria-[current=page]:bg-accent aria-[current=page]:font-medium";
   const content =
     section === "general" ? (
-      <GeneralSettings api={api} agents={agents} companion={companion} onLogout={onLogout} />
+      <GeneralSettings
+        api={api}
+        agents={agents}
+        companion={companion}
+        tab={isGeneralTab(route.id) ? route.id : null}
+        onLogout={onLogout}
+      />
     ) : section === "notifications" ? (
       <NotificationsPage api={api} />
     ) : section === "usage" ? (
@@ -362,17 +370,22 @@ function GeneralSettings({
   api,
   agents,
   companion,
+  tab: requestedTab = null,
   onLogout,
 }: {
   api: Api;
   agents: Agent[];
   companion: Companion | null;
+  tab?: GeneralTab | null;
   onLogout: () => void;
 }) {
   const { full, setFull } = useFullMode();
   const labelId = useId();
   const helpId = useId();
-  const [tab, setTab] = useState<"appearance" | "assistant" | "account">("appearance");
+  const [tab, setTab] = useState<GeneralTab>(requestedTab ?? "appearance");
+  useEffect(() => {
+    setTab(requestedTab ?? "appearance");
+  }, [requestedTab]);
   return (
     <PageShell title="General">
       <Tabs value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="min-w-0 gap-5">

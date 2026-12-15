@@ -1,4 +1,4 @@
-import { type Agent, isPinScheduleActive, type Session, type SpaceSummary } from "@rei/protocol";
+import { type Agent, type Device, isPinScheduleActive, type Session, type SpaceSummary } from "@rei/protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils.ts";
 import { describeError } from "../api/client.ts";
 import { approvalGroups } from "../lib/approvals.ts";
 import { APP_VERSION } from "../lib/brand.ts";
+import { connectedDevices } from "../lib/devices.ts";
 import { effectiveStatus } from "../lib/policy.ts";
 import { SETTINGS_PATH, spaceHref } from "../lib/route.ts";
 import { dateGroup } from "../lib/time.ts";
@@ -22,6 +23,7 @@ import { useNow } from "../lib/useNow.ts";
 import type { GlobalState } from "../state/global.ts";
 import { selectActiveAgentId, selectPendingTakeovers, selectSessions } from "../state/global.ts";
 import { Avatar } from "./Avatar.tsx";
+import { ConnectedDevices, ConnectedDevicesRailLink } from "./ConnectedDevices.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
@@ -44,6 +46,8 @@ interface Props {
   spacesOpen?: boolean;
   backgroundOpen?: boolean;
   spaces?: SpaceSummary[];
+  /** The signed-in devices; any native device with an open link shows under Connected devices. */
+  devices?: Device[] | null;
   creating: boolean;
   /** Starts a chat with the listed agent (the active one). */
   onNewChat: () => void;
@@ -81,6 +85,7 @@ export function Sidebar({
   spacesOpen = false,
   backgroundOpen = false,
   spaces = [],
+  devices = null,
   creating,
   onNewChat,
   showTriggers = false,
@@ -129,6 +134,7 @@ export function Sidebar({
   const requests = global.approvals.filter((a) => !a.groupId || readGroups.get(a.groupId)?.[0]?.id === a.id);
   const waitingCount = requests.length + takeovers.length;
   const homeOf = (a: Agent): Session | undefined => global.sessions.find((s) => s.id === a.homeSessionId);
+  const onlineDevices = connectedDevices(devices);
 
   const pinned = sessions.filter((s) => s.pinned);
   const regularSessions = sessions.filter((s) => !s.pinned);
@@ -266,6 +272,7 @@ export function Sidebar({
         backgroundOpen={backgroundOpen}
         settingsOpen={settingsOpen}
         agents={global.agents}
+        devices={onlineDevices}
         selectedId={selectedId}
       />
     );
@@ -562,6 +569,8 @@ export function Sidebar({
         )}
       </div>
 
+      <ConnectedDevices devices={onlineDevices} />
+
       <div className="sidebar-foot flex items-center gap-2 border-t border-sidebar-border px-2.5 pb-[calc(0.75rem+var(--safe-b))] pt-2.5">
         <a
           href={SETTINGS_PATH}
@@ -645,6 +654,7 @@ function SidebarRail({
   backgroundOpen,
   settingsOpen,
   agents,
+  devices,
   selectedId,
 }: {
   onExpand: () => void;
@@ -654,6 +664,7 @@ function SidebarRail({
   backgroundOpen: boolean;
   settingsOpen: boolean;
   agents: Agent[];
+  devices: Device[];
   selectedId: string | null;
 }) {
   return (
@@ -693,7 +704,8 @@ function SidebarRail({
             </Tip>
           ))}
         </div>
-        <div className="mt-auto">
+        <div className="mt-auto flex flex-col items-center gap-1">
+          <ConnectedDevicesRailLink devices={devices} />
           <RailLink href={SETTINGS_PATH} label="Settings" icon="settings" current={settingsOpen} />
         </div>
       </div>

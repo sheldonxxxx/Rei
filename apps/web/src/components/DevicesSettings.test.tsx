@@ -1,6 +1,6 @@
 import type { Device } from "@rei/protocol";
 import { expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { DevicesSettings } from "./DevicesSettings.tsx";
 
 const device = (over: Partial<Device>): Device => ({
@@ -81,6 +81,35 @@ it("says what a linked device lends, and which native devices are not linked", a
   ]);
   expect(await screen.findByText(/Lending: Chrome, 2 folders, 1 MCP server/)).toBeTruthy();
   expect(screen.getByText(/Not linked/)).toBeTruthy();
+});
+
+it("refreshes while open, so a device linking or disconnecting shows without reopening", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let list = [device({ id: "dev_mac", label: "MacBook", kind: "macos", link: { online: false } })];
+    const api = {
+      getDevices: vi.fn(async () => ({ devices: list })),
+      renameDevice: vi.fn(),
+      revokeDevice: vi.fn(),
+    };
+    render(<DevicesSettings api={api} onLogout={vi.fn()} />);
+    expect(await screen.findByText("Not linked")).toBeTruthy();
+    list = [
+      device({
+        id: "dev_mac",
+        label: "MacBook",
+        kind: "macos",
+        link: { online: true, connectedAt: 1, offers: { browser: null, workspace: null, mcp: [] } },
+      }),
+    ];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(await screen.findByText("Linked, lending nothing")).toBeTruthy();
+    expect(api.getDevices.mock.calls.length).toBeGreaterThanOrEqual(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("renames a device", async () => {

@@ -1,32 +1,20 @@
 import type { Device } from "@rei/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { cn } from "cn";
+import { useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { lendingText } from "../lib/devices.ts";
 import { ago } from "../lib/time.ts";
+import { useDevices } from "../lib/useDevices.ts";
 
 const CHANNEL_NAMES: Record<string, string> = {
   webpush: "Browser notifications",
   apns: "Apple notifications",
   fcm: "Android notifications",
 };
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
-/** What a native device lends over its link (ADR 0033); undefined for a device that cannot lend. */
-export function lendingText(link: Device["link"]): string | undefined {
-  if (!link) return undefined;
-  if (!link.online || !link.offers) return "Not linked";
-  const { browser, workspace, mcp } = link.offers;
-  const parts = [
-    ...(browser ? [browser.name] : []),
-    ...(workspace && workspace.folders.length > 0 ? [plural(workspace.folders.length, "folder", "folders")] : []),
-    ...(mcp.length > 0 ? [plural(mcp.length, "MCP server", "MCP servers")] : []),
-  ];
-  return parts.length > 0 ? `Lending: ${parts.join(", ")}` : "Linked, lending nothing";
-}
 
 /** Every sign-in, newest use first: rename one, or sign it out. Signing this device out signs you out here. */
 export function DevicesSettings({
@@ -36,28 +24,18 @@ export function DevicesSettings({
   api: Pick<Api, "getDevices" | "renameDevice" | "revokeDevice">;
   onLogout: () => void;
 }) {
-  const [devices, setDevices] = useState<Device[] | null>(null);
+  const { devices, error: loadError, reload } = useDevices(api);
   const [editing, setEditing] = useState<{ id: string; label: string } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(async () => {
-    try {
-      setDevices((await api.getDevices()).devices);
-    } catch (e) {
-      setError(describeError(e));
-    }
-  }, [api]);
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     try {
       await work();
-      await load();
+      await reload();
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -79,13 +57,14 @@ export function DevicesSettings({
       if (device.current) onLogout();
     });
 
+  const message = error || loadError;
   return (
     <section className="border-t py-5 space-y-3" aria-label="Devices">
       <h3 className="text-sm font-medium">Devices</h3>
       <p className="text-sm text-muted-foreground">
         Every browser and app signed in to Rei. Notifications wait while you are using any of them.
       </p>
-      {devices === null && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {devices === null && !message && <p className="text-sm text-muted-foreground">Loading…</p>}
       {devices && (
         <ul className="divide-y rounded-2xl border">
           {devices.map((device) => (
@@ -124,8 +103,19 @@ export function DevicesSettings({
                               `${CHANNEL_NAMES[c.kind] ?? c.kind}${c.state === "not_configured" ? " (not set up on this server)" : c.state === "failing" ? " (failing)" : ""}`,
                           )
                           .join(", ")}`}
-                      {lendingText(device.link) && ` · ${lendingText(device.link)}`}
                     </p>
+                    {device.link && lendingText(device.link) && (
+                      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                        <span
+                          className={cn(
+                            "mt-1 size-1.5 shrink-0 rounded-full",
+                            device.link.online ? "bg-live" : "bg-muted-foreground/40",
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span>{lendingText(device.link)}</span>
+                      </p>
+                    )}
                   </div>
                   {confirming === device.id ? (
                     <div className="flex gap-2">
@@ -162,9 +152,9 @@ export function DevicesSettings({
           ))}
         </ul>
       )}
-      {error && (
+      {message && (
         <p role="alert" className="text-sm text-destructive">
-          {error}
+          {message}
         </p>
       )}
     </section>

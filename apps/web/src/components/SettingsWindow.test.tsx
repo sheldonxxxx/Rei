@@ -188,4 +188,10 @@ describe("Settings tabs", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Account" }), { button: 0, ctrlKey: false });
     expect(await screen.findByRole("region", { name: "Passkeys" })).toBeTruthy();
   });
+
+  it("opens the Account tab from /settings/general/account", async () => {
+    setup(vi.fn(), { section: "general", id: "account" });
+    expect(await screen.findByRole("tab", { name: "Account", selected: true })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Passkeys" })).toBeTruthy();
+  });
 });

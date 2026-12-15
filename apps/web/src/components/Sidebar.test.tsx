@@ -1,4 +1,4 @@
-import type { Agent } from "@rei/protocol";
+import type { Agent, Device } from "@rei/protocol";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
@@ -19,6 +19,23 @@ const agent: Agent = {
   defaultProfile: "standard",
   homeSessionId: "home",
 };
+
+const device = (over: Partial<Device> = {}): Device => ({
+  id: "dev_mac",
+  label: "MacBook",
+  kind: "macos",
+  createdAt: 1,
+  lastSeenAt: 1,
+  current: false,
+  active: false,
+  channels: [],
+  link: {
+    online: true,
+    connectedAt: 1,
+    offers: { browser: null, workspace: null, mcp: [] },
+  },
+  ...over,
+});
 
 const renderSidebar = (over: Partial<GlobalState> = {}) =>
   render(
@@ -163,6 +180,80 @@ describe("Sidebar: settings", () => {
       />,
     );
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  });
+});
+
+describe("Sidebar: connected devices", () => {
+  const renderWithDevices = (devices: Device[], collapsed = false) =>
+    render(
+      <Sidebar
+        global={{ ...initialGlobalState, ready: true, agents: [agent] }}
+        selectedId={null}
+        creating={false}
+        onNewChat={() => {}}
+        devices={devices}
+        collapsed={collapsed}
+        onCollapse={collapsed ? () => {} : undefined}
+      />,
+    );
+
+  it("shows an online device even when it lends nothing yet, and links to Devices settings", () => {
+    renderWithDevices([device()]);
+    const region = screen.getByRole("region", { name: "Connected devices" });
+    expect(within(region).getByText("MacBook")).toBeTruthy();
+    expect(within(region).getByText("Linked, lending nothing")).toBeTruthy();
+    const link = within(region).getByRole("link", { name: "MacBook: Linked, lending nothing. Manage devices" });
+    expect(link.getAttribute("href")).toBe("/settings/general/account");
+  });
+
+  it("says what a connected device lends and omits devices that are offline or cannot lend", () => {
+    renderWithDevices([
+      device({
+        id: "dev_mac",
+        link: {
+          online: true,
+          connectedAt: 1,
+          offers: {
+            browser: { name: "Chrome", version: "143", extension: "1.0.0" },
+            workspace: {
+              folders: [
+                { key: "a", name: "site", path: "/Users/me/site", readOnly: false },
+                { key: "b", name: "notes", path: "/Users/me/notes", readOnly: true },
+              ],
+              os: "macos",
+              shell: "/bin/zsh",
+              home: "/Users/me",
+              sandboxNetwork: false,
+              envVersion: "1.8.0",
+            },
+            mcp: [{ key: "fs", name: "Files", fingerprint: "0".repeat(64) }],
+          },
+        },
+      }),
+      device({ id: "dev_mac2", label: "Offline Mac", link: { online: false } }),
+      device({ id: "dev_web", label: "Safari", kind: "web", link: null }),
+    ]);
+    const region = screen.getByRole("region", { name: "Connected devices" });
+    expect(within(region).getByText("Lending: Chrome, 2 folders, 1 MCP server")).toBeTruthy();
+    expect(within(region).getAllByRole("link")).toHaveLength(1);
+    expect(screen.queryByText("Offline Mac")).toBeNull();
+    expect(screen.queryByText("Safari")).toBeNull();
+  });
+
+  it("is absent when no device is linked", () => {
+    renderWithDevices([
+      device({ id: "dev_mac2", link: { online: false } }),
+      device({ id: "dev_web", kind: "web", link: null }),
+    ]);
+    expect(screen.queryByRole("region", { name: "Connected devices" })).toBeNull();
+  });
+
+  it("keeps a device shortcut in the collapsed rail with its state in the tooltip", async () => {
+    renderWithDevices([device()], true);
+    const link = screen.getByRole("link", { name: "MacBook: Linked, lending nothing" });
+    expect(link.getAttribute("href")).toBe("/settings/general/account");
+    await userEvent.setup().hover(link);
+    expect((await screen.findByRole("tooltip")).textContent).toBe("MacBook: Linked, lending nothing");
   });
 });
 

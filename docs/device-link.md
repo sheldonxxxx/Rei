@@ -109,7 +109,7 @@ Events on a link are delivered in the order they were sent, files included.
 
 ## In the device list
 
-`GET /api/devices` gives each device a `link`: `null` for a device that cannot link (a browser), `{ online: false }` for a native device that is not linked, and `{ online: true, connectedAt, offers }` while it is.
+`GET /api/devices` gives each device a `link`: `null` for a device that cannot link (a browser), `{ online: false }` for a native device that is not linked, and `{ online: true, connectedAt, offers }` while it is. While a native device is linked, the web app lists it under **Connected devices** at the foot of the sidebar with what it lends (or **Linked, lending nothing**); choosing it opens **Settings → General → Account → Devices**, which refreshes while open.
 
 ## Your browser (Rei for Mac)
 
