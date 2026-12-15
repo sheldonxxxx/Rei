@@ -594,7 +594,9 @@ export class DirectCdpDriver implements BrowserDriver {
             parentFrameId: typeof info.parentFrameId === "string" ? info.parentFrameId : undefined,
           });
           void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }, childId).catch(() => undefined);
-          if (win.inspection.network) void this.#send(win, "Network.enable", {}, childId).catch(() => undefined);
+          if (win.inspection.network) {
+            void this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, childId).catch(() => undefined);
+          }
           if (win.inspection.console) void this.#send(win, "Log.enable", {}, childId).catch(() => undefined);
           if (win.fetchKey || win.fetchKeys.size > 0) void this.#updateFetchSession(win, childId);
         }
@@ -3754,6 +3756,11 @@ export class DirectCdpDriver implements BrowserDriver {
     }
     state.capture?.clear();
     state.capture = undefined;
+    if (!disable) {
+      state.consoleBinding = undefined;
+      state.consoleScriptId = undefined;
+      return;
+    }
     if (kind === "console" && state.consoleBinding) {
       const binding = state.consoleBinding;
       if (state.consoleScriptId) {
@@ -3775,7 +3782,6 @@ export class DirectCdpDriver implements BrowserDriver {
       state.consoleBinding = undefined;
       state.consoleScriptId = undefined;
     }
-    if (!disable) return;
     const method = kind === "network" ? "Network.disable" : "Log.disable";
     await this.#send(win, method).catch(() => undefined);
     await Promise.all(
