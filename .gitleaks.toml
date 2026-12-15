@@ -26,4 +26,16 @@ regexes = [
   '''^standin\-SECRET\-0123456789abcdef$''', # apps/cli/test/fakes.ts
   '''^tBHItJI5svbpez7KI4CCXg$''', # apps/server/test/devices.test.ts, apps/server/test/notify.test.ts
   '''^tok\-secret\-1234567890$''', # apps/gateway/test/mcp.test.ts
+  '''^truncated\-secret\-123$''', # apps/server/test/browser-redaction.test.ts
+  '''^body\-secret\-123$''', # apps/server/test/browser-redaction.test.ts
+  '''^cookie\-secret\-123$''', # apps/server/test/browser-redaction.test.ts
+  '''^shared\-secret\-123$''', # apps/server/test/browser-redaction.test.ts
+  '''^header\-secret\-123$''', # apps/server/test/browser-redaction.test.ts
+  '''^5xt9_6Yx9jFdoXzyWBm6MYl7hRKfYAEmFBDA1fkOsyw$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^3tlqeloACFQ23YCL6uF2Y1N-o7rdnnOvTLnO3epjRLc$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^xzE37Iu3OTda0C2dZme4FBUxayqkHxBpO7PdJKX0dHc$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^eCd6hRs1TgaN6bLC6DOiNXII06u9SsuyYKG2hy4f_tI$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^__qx1otpBrtDo0EVnjgt5zFiFjq9qofgR_zaaMsHZ08$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^dvV_1koJIb3PgyCGReh1UZyNMvZ9X0-wEYvxlFZsfDM$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90$''', # packages/protocol/fixtures/browser-pairing.json
 ]
