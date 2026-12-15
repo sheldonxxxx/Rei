@@ -111,12 +111,13 @@ private struct Transcript: View {
     let scrollKey =
       "\(model.conversation?.session.id ?? "")|\(rows.count)|\(room.traceLoaded)|\(pendingKey)|\(stepsKey)"
     let latestReply = all.last { $0.role == "assistant" }
+    let latestShownReply = shown.last { $0.role == "assistant" }?.id
     let busy = model.conversation?.busy == true
     let thinking = busy && (all.last?.role == "user" || all.last == nil)
 
     ScrollViewReader { proxy in
       Scroller {
-        LazyVStack(alignment: .leading, spacing: 20) {
+        LazyVStack(alignment: .leading, spacing: 28) {
           if model.cursor != nil {
             Button(model.loadingHistory ? "Loading…" : "Load Earlier Messages") {
               following = false
@@ -143,19 +144,24 @@ private struct Transcript: View {
             case .memory(let messages):
               ChatMemoryChips(messages: messages, model: model)
             case .message(let message):
-              ChatMessageRow(
-                message: message, model: model, room: room,
-                shortcuts: message.id == newestPending,
-                highlighted: highlighted == message.id
-              )
-              .id(message.id)
-              ForEach(anchors[message.id] ?? []) { run in
-                if !quiet.contains(run.id) {
-                  ChatToolActivity(
-                    run: run, outcomes: outcomes, waitingForApproval: waiting.contains(run.id), parked: parked,
-                    room: room, toggled: { _ in following = false })
+              VStack(alignment: .leading, spacing: 10) {
+                ChatMessageRow(
+                  message: message, model: model, room: room,
+                  shortcuts: message.id == newestPending,
+                  highlighted: highlighted == message.id,
+                  latest: message.id == latestShownReply
+                )
+                .id(message.id)
+                ForEach(anchors[message.id] ?? []) { run in
+                  if !quiet.contains(run.id) {
+                    ChatToolActivity(
+                      run: run, outcomes: outcomes, waitingForApproval: waiting.contains(run.id), parked: parked,
+                      room: room, toggled: { _ in following = false })
+                  }
                 }
               }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(.top, message.role == "user" && row.id != rows.first?.id ? 8 : 0)
             }
           }
           if thinking {
@@ -301,7 +307,11 @@ private struct ChatMessageRow: View {
   let room: ChatRoom
   let shortcuts: Bool
   let highlighted: Bool
+  let latest: Bool
   @State private var hover = false
+  @State private var editing = false
+  @State private var editText = ""
+  @State private var forking = false
 
   var body: some View {
     Group {
@@ -331,6 +341,12 @@ private struct ChatMessageRow: View {
     .background(highlighted ? Ink.attention.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
     .animation(.easeOut(duration: 0.3), value: highlighted)
     .onHover { hover = $0 }
+    .sheet(isPresented: $editing) { editSheet }
+    .sheet(isPresented: $forking) {
+      if let id = model.selection {
+        ForkSheet(model: model, chatID: id, messageID: message.id)
+      }
+    }
   }
 
   // A message you sent: right-aligned on an inset surface.
@@ -348,7 +364,7 @@ private struct ChatMessageRow: View {
       }
       chips
       attachments
-      footer(alignment: .trailing)
+      userFooter
     }
     .frame(maxWidth: .infinity, alignment: .trailing)
   }
@@ -358,7 +374,6 @@ private struct ChatMessageRow: View {
       HStack(spacing: 8) {
         ChatAvatar(avatar: room.agent.avatar, size: 24)
         Text(model.agent?.name ?? "Rei").font(.callout.weight(.semibold))
-        if let at = message.createdAt { Text(ChatWords.when(at)).font(.caption).foregroundStyle(Ink.support) }
       }
       if let thoughts = message.thinking, !thoughts.joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         DisclosureGroup {
@@ -388,7 +403,7 @@ private struct ChatMessageRow: View {
       } else if message.status == "aborted" {
         Label("Stopped", systemImage: "stop.circle").font(.callout).foregroundStyle(Ink.support)
       }
-      footer(alignment: .leading)
+      assistantFooter
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -450,21 +465,117 @@ private struct ChatMessageRow: View {
     }
   }
 
-  private func footer(alignment: HorizontalAlignment) -> some View {
-    HStack(spacing: 6) {
-      if let version = message.versions, version["count"].numeric > 1 {
-        Text("\(Int(version["index"].numeric)) of \(Int(version["count"].numeric))")
-          .font(.caption).monospacedDigit().foregroundStyle(Ink.support)
+  private var isVersioned: Bool { (message.versions?["count"].numeric ?? 0) > 1 }
+
+  /// Like web: actions stay visible on the newest reply and on versioned messages; otherwise they wait for hover.
+  private var showsActions: Bool {
+    hover || isVersioned || (message.role == "assistant" && latest)
+  }
+
+  private var canEdit: Bool { message.role == "user" && message.editable == true && model.selection != nil }
+
+  private var canFork: Bool { message.role == "assistant" && message.forkable == true && model.selection != nil }
+
+  private var inspectRun: String? {
+    guard message.role == "assistant", let run = message.runId,
+      room.allRuns.contains(where: { $0.id == run })
+    else { return nil }
+    return run
+  }
+
+  @ViewBuilder private var userFooter: some View {
+    if isVersioned || canEdit || !message.text.isEmpty {
+      HStack(spacing: 2) {
+        versionControls
+        if canEdit {
+          footerButton("Edit", systemImage: "pencil") {
+            editText = message.text
+            editing = true
+          }
+        }
+        if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy message") }
       }
-      if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy message") }
-      MessageActions(message: message, model: model)
-      if message.role == "assistant", let run = message.runId, room.allRuns.contains(where: { $0.id == run }) {
-        IconButton("Show in Inspector", systemImage: "sidebar.right") { room.openInspector(run: run) }
-          .foregroundStyle(Ink.support)
+      .opacity(showsActions ? 1 : 0.0001)
+      .accessibilityElement(children: .contain)
+    }
+  }
+
+  @ViewBuilder private var versionControls: some View {
+    if let version = message.versions, version["count"].numeric > 1, let id = model.selection {
+      let index = Int(version["index"].numeric)
+      let count = Int(version["count"].numeric)
+      footerButton("Previous version", systemImage: "chevron.left") {
+        Task { await model.action("sessions/\(id)/version", ["messageId": message.id, "to": "prev"]) }
+      }
+      .disabled(index <= 1)
+      Text("\(index)/\(count)")
+        .font(.caption).monospacedDigit().foregroundStyle(Ink.support)
+        .accessibilityLabel("Version \(index) of \(count)")
+      footerButton("Next version", systemImage: "chevron.right") {
+        Task { await model.action("sessions/\(id)/version", ["messageId": message.id, "to": "next"]) }
+      }
+      .disabled(index >= count)
+    }
+  }
+
+  /// As on web, a reply's actions appear once it has finished; a failed one keeps only its finished line.
+  private var done: Bool { message.status == "complete" || message.status == "aborted" }
+
+  private var assistantFooter: some View {
+    let run = message.runId.flatMap { id in room.allRuns.first { $0.id == id } }
+    let finished = finishedLine(run: run)
+    let hasActions = done && (!message.text.isEmpty || canFork || inspectRun != nil)
+    return VStack(alignment: .leading, spacing: 6) {
+      if let finished {
+        Text(finished)
+          .font(.caption).monospacedDigit().foregroundStyle(Ink.support)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if hasActions {
+        HStack(spacing: 2) {
+          if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy reply") }
+          if canFork {
+            footerButton("Fork from here", systemImage: "arrow.triangle.branch") { forking = true }
+          }
+          if let inspectRun {
+            footerButton("Inspect", systemImage: "eye") { room.openInspector(run: inspectRun) }
+          }
+        }
+        .opacity(showsActions ? 1 : 0.0001)
+        .accessibilityElement(children: .contain)
       }
     }
-    .opacity(hover ? 1 : 0.0001)
-    .accessibilityElement(children: .contain)
+  }
+
+  /// "Finished Dec 15, 2026 at 5:47 PM · 111.6 tok/s", the same line web shows under a reply.
+  private func finishedLine(run: ChatRun?) -> String? {
+    guard (done || message.status == "error"), let finishedAt = message.finishedAt, finishedAt > 0 else { return nil }
+    var line = "Finished " + Format.dateTime(finishedAt)
+    if let throughput = run?.outputTokensPerSecond {
+      line += " · " + ChatWords.throughput(throughput)
+    }
+    return line
+  }
+
+  private func footerButton(_ label: String, systemImage: String, action: @escaping () -> Void) -> some View {
+    IconButton(label, systemImage: systemImage, action: action).foregroundStyle(Ink.support)
+  }
+
+  private var editSheet: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Edit and resend").font(.headline)
+      TextEditor(text: $editText).font(.system(size: 16))
+      HStack {
+        Spacer()
+        Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+        Button("Resend") {
+          guard let id = model.selection else { return }
+          let text = editText
+          editing = false
+          Task { await model.action("sessions/\(id)/edit", ["messageId": message.id, "text": text]) }
+        }.disabled(editText.isEmpty).buttonStyle(.borderedProminent)
+      }
+    }.padding(20).frame(width: 500, height: 300)
   }
 }
 
