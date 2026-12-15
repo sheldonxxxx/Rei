@@ -403,9 +403,14 @@ struct Checks {
     var settings = LinkSettings()
     settings.browserSaveToDownloads = true
     settings.browserHumanInput = true
+    settings.browserTabPlacement = .window
     let decoded = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(settings))
     precondition(decoded.browserSaveToDownloads && decoded.browserHumanInput)
+    precondition(decoded.browserTabPlacement == .window)
     precondition(!LinkSettings().browserHumanInput)
+    precondition(LinkSettings().browserTabPlacement == .group)
+    let oldPlacement = try JSONDecoder().decode(LinkSettings.self, from: Data(#"{"lend":true}"#.utf8))
+    precondition(oldPlacement.browserTabPlacement == .group)
     let status = try JSONDecoder().decode(
       BrowserStatus.self,
       from: Data(#"{"paired":true,"downloadDir":"/tmp/d","downloadsReady":true}"#.utf8))

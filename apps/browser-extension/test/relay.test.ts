@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { TabRelay } from "../src/relay.ts";
+import { DETACH_NOTIFICATION_ID } from "../src/debugging-bar-notice.ts";
+import { IDLE_TAB_MS, TABS_KEY, TabRelay } from "../src/relay.ts";
 import type { BrowserEvent } from "../src/wire.ts";
 import { FakeChrome } from "./fake-chrome.ts";
 
@@ -24,13 +25,15 @@ function setup() {
     advance: (ms: number) => {
       now += ms;
     },
+    now: () => now,
     flush: () => new Promise((r) => setTimeout(r, 0)),
   };
 }
 
 describe("TabRelay", () => {
-  it("opens a tab in its own window and group, attached, and sends Rei's commands to it", async () => {
+  it("opens a tab in its own window and group in separate-window mode, attached, and sends Rei's commands to it", async () => {
     const t = setup();
+    t.relay.setTabPlacement("window");
     const { tabId } = await t.open();
     const id = Number(tabId);
     expect(t.chrome.attached.has(id)).toBe(true);
@@ -821,5 +824,213 @@ describe("TabRelay", () => {
       reason: expect.stringContaining("chrome-extension:// URL"),
     });
     await expect(t.relay.call("tab.send", { tabId, method: "Runtime.evaluate" })).rejects.toThrow("not one Rei opened");
+  });
+
+  it("opens agent tabs in a collapsed, muted Rei group after pinned tabs, auto-collapses, and reveals on takeover", async () => {
+    const t = setup();
+    t.chrome.ownerTab("https://pinned.example/", "Pinned", { pinned: true });
+    const current = t.chrome.ownerTab("https://docs.example/", "Docs");
+    const a = await t.open("https://mail.example/");
+    const id = Number(a.tabId);
+    const tab = t.chrome.tabsById.get(id)!;
+    expect(t.chrome.windowsById.size).toBe(1);
+    expect(tab.windowId).toBe(1);
+    expect(tab.active).toBe(false);
+    expect(tab.muted).toBe(true);
+    expect(current.active).toBe(true);
+    expect(tab.groupId).toBeDefined();
+    const groupId = tab.groupId!;
+    expect(t.chrome.groupDetails.get(groupId)).toMatchObject({
+      title: "Rei",
+      color: "blue",
+      collapsed: true,
+      windowId: 1,
+    });
+    expect(t.chrome.groupMoves.at(-1)).toMatchObject({ groupId, windowId: 1, index: 1 });
+
+    const b = await t.open("https://news.example/");
+    expect(t.chrome.tabsById.get(Number(b.tabId))!.groupId).toBe(groupId);
+    expect(t.chrome.tabsById.get(Number(b.tabId))!.muted).toBe(true);
+    expect(t.chrome.windowsById.size).toBe(1);
+    await t.relay.call("tab.resize", { tabId: a.tabId, width: 800, height: 600 });
+    expect(t.chrome.windowSizes.size).toBe(0);
+
+    // The owner switches to a tab outside the group: it collapses.
+    await t.chrome.api.tabGroups.update(groupId, { collapsed: false });
+    const elsewhere = t.chrome.ownerTab("https://calm.example/", "Calm");
+    t.chrome.onActivated.fire({ tabId: elsewhere.id!, windowId: 1 });
+    await t.flush();
+    await t.flush();
+    expect(t.chrome.groupDetails.get(groupId)!.collapsed).toBe(true);
+
+    // Takeover expands/unmutes the group, activates the tab, shows the notification and injects the card.
+    await t.relay.call("tab.takeover", { tabId: a.tabId, active: true, agent: "Helper", reason: "Sign in" });
+    expect(t.chrome.groupDetails.get(groupId)!.collapsed).toBe(false);
+    expect(t.chrome.tabsById.get(id)!.muted).toBe(false);
+    expect(t.chrome.tabsById.get(id)!.active).toBe(true);
+    expect(t.chrome.notificationCalls.at(-1)).toMatchObject({
+      id: `rei-takeover-${id}`,
+      options: { type: "basic", title: "Helper needs you on mail.example", message: "Sign in" },
+    });
+    const injection = t.chrome.scriptingCalls.at(-1)!;
+    expect(injection).toMatchObject({ target: { tabId: id }, world: "ISOLATED" });
+    expect(injection.args?.[0]).toMatchObject({
+      tabId: id,
+      title: "Helper needs you on mail.example",
+      reason: "Sign in",
+    });
+
+    // A duplicate start (TakeoverService.start after the pending handoff) is idempotent.
+    await t.relay.call("tab.takeover", { tabId: a.tabId, active: true, agent: "Helper", reason: "Sign in" });
+    expect(t.chrome.notificationCalls).toHaveLength(1);
+    expect(t.chrome.scriptingCalls).toHaveLength(1);
+    // Navigating during takeover re-injects the card without another notification.
+    const liveTab = t.chrome.tabsById.get(id)!;
+    liveTab.url = "https://accounts.example/login";
+    t.chrome.onUpdated.fire(id, { status: "complete", url: liveTab.url }, liveTab);
+    await t.flush();
+    expect(t.chrome.notificationCalls).toHaveLength(1);
+    expect(t.chrome.scriptingCalls).toHaveLength(2);
+    expect(t.chrome.scriptingCalls.at(-1)!.args?.[0]).toMatchObject({
+      tabId: id,
+      title: "Helper needs you on accounts.example",
+      reason: "Sign in",
+    });
+
+    expect(t.relay.activeTakeovers()).toBe(1);
+    expect(t.relay.continueTakeover(id)).toBe(true);
+    expect(t.events.at(-1)).toEqual({ type: "tab.takeoverContinue", tabId: String(id) });
+    await t.relay.call("tab.takeover", { tabId: a.tabId, active: false });
+    expect(t.chrome.clearedNotifications).toContain(`rei-takeover-${id}`);
+    expect(t.chrome.scriptingCalls.at(-1)).toMatchObject({ target: { tabId: id }, world: "ISOLATED" });
+    expect(t.relay.activeTakeovers()).toBe(0);
+  });
+
+  it("persists agent-opened and lent tabs across worker restarts and reaps only stale opened tabs", async () => {
+    const t = setup();
+    const opened = await t.open("https://mail.example/");
+    const lent = t.chrome.ownerTab("https://docs.example/", "Doc");
+    await t.relay.lend(lent.id!);
+    const stored = t.chrome.store.get(TABS_KEY) as Record<string, unknown>[];
+    expect(stored).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ tabId: Number(opened.tabId), opened: true, lent: false, lastUsedAt: 1_000 }),
+        expect.objectContaining({ tabId: lent.id, opened: false, lent: true, lastUsedAt: 1_000 }),
+      ]),
+    );
+
+    // A worker restart creates a fresh relay over the same Chrome tabs and storage.
+    t.stop();
+    const restarted: BrowserEvent[] = [];
+    const relay = new TabRelay(
+      t.chrome.api,
+      (event) => restarted.push(event),
+      () => t.now(),
+    );
+    const stop = relay.start();
+    await relay.ready();
+    expect(relay.holds(Number(opened.tabId))).toBe("opened");
+    expect(relay.holds(lent.id!)).toBe("lent");
+
+    // Activity updates the persisted last-used time that survives another restart.
+    t.advance(5_000);
+    await relay.call("tab.send", { tabId: opened.tabId, method: "Runtime.evaluate", params: { expression: "1" } });
+    await t.flush();
+    const touched = (t.chrome.store.get(TABS_KEY) as Record<string, unknown>[]).find(
+      (entry) => entry.tabId === Number(opened.tabId),
+    );
+    expect(touched?.lastUsedAt).toBe(t.now());
+
+    t.advance(IDLE_TAB_MS + 1);
+    expect(await relay.reapIdle()).toBe(1);
+    expect(t.chrome.tabsById.has(Number(opened.tabId))).toBe(false);
+    expect(t.chrome.tabsById.has(lent.id!)).toBe(true);
+    expect(relay.holds(lent.id!)).toBe("lent");
+    stop();
+  });
+
+  it("idle cleanup spares lent, pinned, takeover and dragged-out tabs and prunes missing entries", async () => {
+    const t = setup();
+    const opened = await t.open("https://mail.example/");
+    const pinned = await t.open("https://pinned.example/");
+    t.chrome.tabsById.get(Number(pinned.tabId))!.pinned = true;
+    const takeover = await t.open("https://takeover.example/");
+    await t.relay.call("tab.takeover", { tabId: takeover.tabId, active: true, agent: "Rei", reason: "Help" });
+    const dragged = await t.open("https://dragged.example/");
+    t.chrome.tabsById.get(Number(dragged.tabId))!.groupId = -1;
+    const missing = await t.open("https://missing.example/");
+    t.chrome.tabsById.delete(Number(missing.tabId));
+    const lent = t.chrome.ownerTab("https://docs.example/", "Doc");
+    await t.relay.lend(lent.id!);
+    t.advance(IDLE_TAB_MS + 1);
+    expect(await t.relay.reapIdle()).toBe(1);
+    expect(t.chrome.tabsById.has(Number(opened.tabId))).toBe(false);
+    expect(t.chrome.tabsById.has(Number(pinned.tabId))).toBe(true);
+    expect(t.chrome.tabsById.has(Number(takeover.tabId))).toBe(true);
+    expect(t.chrome.tabsById.has(Number(dragged.tabId))).toBe(true);
+    expect(t.chrome.tabsById.has(lent.id!)).toBe(true);
+    const stored = t.chrome.store.get(TABS_KEY) as Record<string, unknown>[];
+    expect(stored.some((entry) => entry.tabId === Number(missing.tabId))).toBe(false);
+  });
+
+  it("releases an opened tab dragged into another group and skips restoring unattached or moved tabs", async () => {
+    const t = setup();
+    const a = await t.open("https://mail.example/");
+    const id = Number(a.tabId);
+    t.chrome.onUpdated.fire(id, { groupId: 424242 }, t.chrome.tabsById.get(id)!);
+    await t.flush();
+    await t.flush();
+    expect(t.relay.holds(id)).toBeUndefined();
+    expect(t.chrome.tabsById.has(id)).toBe(true);
+
+    const b = await t.open("https://news.example/");
+    const bad = await t.open("https://bad.example/");
+    const moved = await t.open("https://moved.example/");
+    const bId = Number(b.tabId);
+    const badId = Number(bad.tabId);
+    const movedId = Number(moved.tabId);
+    const groupId = t.chrome.tabsById.get(bId)!.groupId!;
+    await t.relay.call("tab.takeover", { tabId: b.tabId, active: true, agent: "Helper", reason: "Sign in" });
+    t.stop();
+    // One tab is now in a foreign group, one cannot be attached, and one still has a live takeover card.
+    t.chrome.tabsById.get(movedId)!.groupId = -1;
+    t.chrome.attachErrors.set(badId, "Cannot access a chrome-extension:// URL of different extension");
+    const events: BrowserEvent[] = [];
+    const relay = new TabRelay(
+      t.chrome.api,
+      (event) => events.push(event),
+      () => t.now(),
+    );
+    const stop = relay.start();
+    await relay.ready();
+    expect(relay.holds(bId)).toBe("opened");
+    expect(relay.holds(badId)).toBeUndefined();
+    expect(relay.holds(movedId)).toBeUndefined();
+    expect(t.chrome.attached.has(movedId)).toBe(false);
+    expect(t.chrome.tabsById.get(bId)!.groupId).toBe(groupId);
+    // The restored takeover re-injects its card without another notification.
+    expect(t.chrome.notificationCalls).toHaveLength(1);
+    expect(t.chrome.scriptingCalls.at(-1)!.args?.[0]).toMatchObject({
+      tabId: bId,
+      title: "Helper needs you on news.example",
+      reason: "Sign in",
+    });
+    stop();
+  });
+
+  it("coalesces a burst of canceled_by_user detaches into one notification explaining how to re-lend", async () => {
+    const t = setup();
+    const a = await t.open();
+    const b = await t.open();
+    t.chrome.detachDebugger(Number(a.tabId), "canceled_by_user");
+    t.advance(1_000);
+    t.chrome.detachDebugger(Number(b.tabId), "canceled_by_user");
+    const notices = () => t.chrome.notificationCalls.filter((call) => call.id === DETACH_NOTIFICATION_ID);
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]!.options.message).toMatch(/Lend this tab to Rei/i);
+    t.advance(5_000);
+    const later = await t.open();
+    t.chrome.detachDebugger(Number(later.tabId), "canceled_by_user");
+    expect(notices()).toHaveLength(2);
   });
 });

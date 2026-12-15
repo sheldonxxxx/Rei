@@ -46,6 +46,7 @@ function setup(stored: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const blocked: string[][] = [];
   const downloadDirs: (string | undefined)[] = [];
+  const settings: { tabPlacement?: string }[] = [];
   let disconnects = 0;
   const connection = new RelayConnection({
     storage: {
@@ -71,6 +72,7 @@ function setup(stored: Record<string, unknown> = {}) {
     },
     onBlocked: (b) => blocked.push(b),
     onDownloadDir: (dir) => downloadDirs.push(dir),
+    onSettings: (next) => settings.push(next),
     onDisconnect: () => {
       disconnects++;
     },
@@ -103,6 +105,7 @@ function setup(stored: Record<string, unknown> = {}) {
     calls,
     blocked,
     downloadDirs,
+    settings,
     disconnects: () => disconnects,
   };
 }
@@ -128,22 +131,30 @@ describe("RelayConnection", () => {
       id: "abcdefghijklmnop",
     });
     t.last().answer({ type: "paired", secret: "s3cret" });
-    t.last().answer({ type: "ready", blocked: ["bank.example"], downloadDir: "/tmp/rei-downloads" });
+    t.last().answer({
+      type: "ready",
+      blocked: ["bank.example"],
+      downloadDir: "/tmp/rei-downloads",
+      settings: { tabPlacement: "window" },
+    });
     await flush();
     expect(t.store.get(SECRET_KEY)).toBe("s3cret");
     expect(t.connection.state).toEqual({ state: "connected", port: 47610 });
     expect(t.blocked).toEqual([["bank.example"]]);
     expect(t.downloadDirs).toEqual(["/tmp/rei-downloads"]);
+    expect(t.settings).toEqual([{ tabPlacement: "window" }]);
 
     t.last().answer({ type: "call", id: "c1", method: "tab.open", params: { url: "x" } });
     t.last().answer({ type: "call", id: "c2", method: "boom", params: {} });
     t.last().answer({ type: "blocked", blocked: [] });
+    t.last().answer({ type: "settings", settings: { tabPlacement: "group" } });
     await flush();
     expect(t.last().sent.slice(1)).toEqual([
       { type: "result", id: "c1", result: { echoed: { url: "x" } } },
       { type: "error", id: "c2", message: "it broke" },
     ]);
     expect(t.blocked.at(-1)).toEqual([]);
+    expect(t.settings).toEqual([{ tabPlacement: "window" }, { tabPlacement: "group" }]);
     t.connection.event({ type: "tab.closed", tabId: "1", reason: "closed" });
     expect(t.last().sent.at(-1)).toEqual({
       type: "event",

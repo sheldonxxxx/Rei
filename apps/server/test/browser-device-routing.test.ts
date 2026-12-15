@@ -47,6 +47,7 @@ async function boot() {
   });
   const downloads = new Set<(key: string | undefined, download: DeviceDownload) => void>();
   const downloadStarts = new Set<(key: string | undefined, start: DeviceDownloadStart) => void>();
+  const takeoverContinues = new Set<(key: string) => void>();
   const acks: { downloadId: string | number; saved: boolean }[] = [];
   let made = 0;
   let closed = 0;
@@ -62,6 +63,10 @@ async function boot() {
         onDownloadStart: (l) => {
           downloadStarts.add(l);
           return () => downloadStarts.delete(l);
+        },
+        onTakeoverContinue: (l) => {
+          takeoverContinues.add(l);
+          return () => takeoverContinues.delete(l);
         },
         ackDownload: (downloadId, saved) => {
           acks.push({ downloadId, saved });
@@ -106,6 +111,9 @@ async function boot() {
     },
     downloadStart: (key: string | undefined, start: DeviceDownloadStart) => {
       for (const l of downloadStarts) l(key, start);
+    },
+    takeoverContinue: (key: string) => {
+      for (const l of takeoverContinues) l(key);
     },
     acks,
     made: () => made,
@@ -280,5 +288,111 @@ describe("a device's browser in a chat", () => {
     const offline = await callTool(s, id, "browser_snapshot", {});
     expect(offline.last!.text).toContain("The device went offline");
     expect(booted.closed()).toBe(2);
+  });
+
+  it("shows the device handoff for a pending request, completes it from Continue, and clears it on cancel or expiry", async () => {
+    const { s, device, label, takeoverContinue } = await boot();
+    const continued = await chat(s);
+    await setProfile(s, continued, "yolo");
+    await callTool(s, continued, "browser_open", { url: MAIL, on: label });
+    const asked = await callTool(s, continued, "browser_takeover", { reason: "Sign in to the bank" });
+    expect(asked.last!.isError).toBe(false);
+    const pending = (await s.client.get(`/api/sessions/${continued}/browser`)).body.takeover;
+    expect(pending.status).toBe("pending");
+    // The device tab gets the handoff immediately while the database row stays pending.
+    await until(
+      () => device.takeovers.find((entry) => entry.key === continued && entry.active) || undefined,
+      5_000,
+      "the pending handoff to the extension",
+    );
+    expect(device.takeovers.find((entry) => entry.key === continued && entry.active)).toMatchObject({
+      key: continued,
+      active: true,
+      reason: "Sign in to the bank",
+      agent: expect.any(String),
+    });
+    expect(device.wins.get(continued)!.dialogMode).toBe("ask");
+    expect(device.wins.get(continued)!.guard).toBeNull();
+    // Agent browser calls park while the device takeover is pending too.
+    const tk = s.host.plane.browser!.takeovers;
+    expect(tk.park(continued, "tree", "task")).toBe(pending.id);
+    let unblocked = false;
+    const waiting = s.host.plane.browser!.service.waitForControl(continued).then(() => {
+      unblocked = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unblocked).toBe(false);
+
+    // Continue starts the pending request and finishes it without POST /browser/takeover.
+    takeoverContinue(continued);
+    await waiting;
+    expect(unblocked).toBe(true);
+    await until(
+      async () =>
+        (await s.client.get(`/api/sessions/${continued}/browser`)).body.takeover === null ? true : undefined,
+      5_000,
+      "the takeover to finish from Continue",
+    );
+    const row = s.host.plane.store.db.get<{ status: string; note: string | null }>(
+      "SELECT status, note FROM takeovers WHERE id = ?",
+      pending.id,
+    )!;
+    expect(row).toMatchObject({ status: "done", note: null });
+    expect(JSON.parse(s.host.plane.store.getSessionRow(continued)!.taint)).toContain("external");
+    expect(device.takeovers.at(-1)).toMatchObject({ key: continued, active: false });
+    expect(device.wins.get(continued)!.dialogMode).toBe("auto");
+    expect(device.wins.get(continued)!.guard).not.toBeNull();
+    expect(tk.park(continued, "tree", "task")).toBeUndefined();
+
+    // Cancelling a pending device takeover also clears the chrome handoff.
+    const cancelledChat = await chat(s);
+    await setProfile(s, cancelledChat, "yolo");
+    await callTool(s, cancelledChat, "browser_open", { url: MAIL, on: label });
+    await callTool(s, cancelledChat, "browser_takeover", { reason: "Sign in again" });
+    const pendingCancel = (await s.client.get(`/api/sessions/${cancelledChat}/browser`)).body.takeover;
+    await until(
+      () => device.takeovers.find((entry) => entry.key === cancelledChat && entry.active) || undefined,
+      5_000,
+      "the pending handoff",
+    );
+    expect((await s.client.post(`/api/takeovers/${pendingCancel.id}/end`, { action: "cancel" })).status).toBe(200);
+    expect(device.takeovers.at(-1)).toMatchObject({ key: cancelledChat, active: false });
+    expect(device.wins.get(cancelledChat)!.dialogMode).toBe("auto");
+    expect(device.wins.get(cancelledChat)!.guard).not.toBeNull();
+
+    // An expired pending device takeover clears the handoff as well.
+    const expiredChat = await chat(s);
+    await setProfile(s, expiredChat, "yolo");
+    await callTool(s, expiredChat, "browser_open", { url: MAIL, on: label });
+    await callTool(s, expiredChat, "browser_takeover", { reason: "Expire me" });
+    const pendingExpire = (await s.client.get(`/api/sessions/${expiredChat}/browser`)).body.takeover;
+    await until(
+      () => device.takeovers.find((entry) => entry.key === expiredChat && entry.active) || undefined,
+      5_000,
+      "the pending handoff",
+    );
+    s.clock.advance(25 * 3_600_000);
+    await tk.sweep();
+    expect(
+      s.host.plane.store.db.get<{ status: string; note: string | null }>(
+        "SELECT status, note FROM takeovers WHERE id = ?",
+        pendingExpire.id,
+      ),
+    ).toMatchObject({ status: "cancelled", note: "The request expired." });
+    expect(device.takeovers.at(-1)).toMatchObject({ key: expiredChat, active: false });
+    expect(device.wins.get(expiredChat)!.dialogMode).toBe("auto");
+
+    // Deleting the session also clears a pending device takeover.
+    const deletedChat = await chat(s);
+    await setProfile(s, deletedChat, "yolo");
+    await callTool(s, deletedChat, "browser_open", { url: MAIL, on: label });
+    await callTool(s, deletedChat, "browser_takeover", { reason: "Session will go" });
+    await until(
+      () => device.takeovers.find((entry) => entry.key === deletedChat && entry.active) || undefined,
+      5_000,
+      "the pending handoff",
+    );
+    expect((await s.client.call("DELETE", `/api/sessions/${deletedChat}`)).status).toBe(200);
+    expect(device.takeovers.at(-1)).toMatchObject({ key: deletedChat, active: false });
   });
 });

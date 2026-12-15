@@ -116,6 +116,7 @@ class FakeDevice {
   /** Every tab-level CDP command sent to the device browser channel. */
   readonly cdpTrace: { tabId: string; method: string; sessionId?: string }[] = [];
   readonly acks: Record<string, unknown>[] = [];
+  readonly takeovers: { tabId: string; active: boolean; agent?: string; reason?: string }[] = [];
   /** Tabs the owner lent (the extension's "Lend this tab to Rei"), oldest first. */
   readonly lent: { tabId: string; url: string; title: string }[] = [];
   #next = 0;
@@ -172,6 +173,13 @@ class FakeDevice {
           p.params as object | undefined,
           p.sessionId as string | undefined,
         );
+      } else if (method === "tab.takeover") {
+        this.takeovers.push({
+          tabId: String(p.tabId),
+          active: p.active === true,
+          ...(typeof p.agent === "string" ? { agent: p.agent } : {}),
+          ...(typeof p.reason === "string" ? { reason: p.reason } : {}),
+        });
       } else if (method === "download.ack") this.acks.push(p);
       else throw new Error(`unknown method ${method}`);
       this.#send({ type: "result", id, result: result ?? {} });
@@ -702,5 +710,31 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     const clicked = await callTool(s, id, "browser_click", { ref: leaveRef!, element: "Leave" });
     expect(clicked.last!.text).toContain("Navigation to other.example was blocked");
     expect((await s.host.plane.browser!.service.driver.pageInfo(id)).url).not.toContain("other.example");
+  });
+
+  it("notifies the device extension of takeover start/end and completes takeover on Continue", async () => {
+    const { s, device, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://mail.example/", on: label });
+    const asked = await callTool(s, id, "browser_takeover", { reason: "Sign in" });
+    expect(asked.last!.isError).toBe(false);
+    const pending = (await s.client.get(`/api/sessions/${id}/browser`)).body.takeover;
+    expect(pending.status).toBe("pending");
+    await until(() => device.takeovers.some((entry) => entry.active) || undefined, 5_000, "tab.takeover start");
+    expect(device.takeovers.find((entry) => entry.active)).toMatchObject({
+      active: true,
+      reason: "Sign in",
+      agent: expect.any(String),
+    });
+    device.event({ type: "tab.takeoverContinue", tabId: device.tabs[0]! });
+    await until(
+      async () => ((await s.client.get(`/api/sessions/${id}/browser`)).body.takeover === null ? true : undefined),
+      5_000,
+      "takeover completion",
+    );
+    const row = s.host.plane.store.db.get<{ status: string }>("SELECT status FROM takeovers WHERE id = ?", pending.id)!;
+    expect(row.status).toBe("done");
+    await until(() => device.takeovers.some((entry) => !entry.active) || undefined, 5_000, "tab.takeover end");
   });
 });

@@ -174,6 +174,8 @@ export class BrowserService {
   readonly #log: Logger;
   /** In least-recently-used order: the first entry gives way first. */
   readonly #wins = new Map<string, Win>();
+  /** Sessions whose driver control state is lifted (active takeover or pending device handoff). */
+  readonly #control = new Set<string>();
   readonly #waiters = new Set<() => void>();
   readonly #listeners = new Set<(event: DriverEvent) => void>();
   readonly #lost = new Map<string, string>();
@@ -191,6 +193,8 @@ export class BrowserService {
   onWindowClosed: ((sessionId: string, reason: string) => void) | undefined;
   /** Set by the takeover service: the page changed (for the takeover's record). */
   onPage: ((sessionId: string, page: PageInfo) => void) | undefined;
+  /** Set by the takeover service: the owner pressed Continue on the in-Chrome takeover card. */
+  onTakeoverContinue: ((sessionId: string) => void) | undefined;
   /** Set by the host: someone is watching the session's window in the live view. */
   watched: ((sessionId: string) => boolean) | undefined;
 
@@ -233,6 +237,7 @@ export class BrowserService {
     this.#stopSweeper();
     for (const win of this.#wins.values()) if (win.timer) clearTimeout(win.timer);
     this.#wins.clear();
+    this.#control.clear();
     await this.driver.close().catch(() => undefined);
     this.#wake();
   }
@@ -265,6 +270,7 @@ export class BrowserService {
         if (win) {
           if (win.timer) clearTimeout(win.timer);
           this.#wins.delete(event.key);
+          this.#control.delete(event.key);
           this.#snapshots.delete(event.key);
           this.#baselines.delete(event.key);
           this.#lost.set(event.key, lost);
@@ -297,6 +303,9 @@ export class BrowserService {
         break;
       case "note":
         if (win) win.notes.push(event.text);
+        break;
+      case "takeoverContinue":
+        if (win) this.onTakeoverContinue?.(event.key);
         break;
       case "download.started":
         if (win) this.downloadStarted(event.key, event);
@@ -685,6 +694,7 @@ export class BrowserService {
     if (!win) return;
     if (win.timer) clearTimeout(win.timer);
     this.#wins.delete(sessionId);
+    this.#control.delete(sessionId);
     this.#snapshots.delete(sessionId);
     this.#baselines.delete(sessionId);
     this.#store.setBrowser(sessionId, this.#takeovers.openFor(sessionId) ? this.#shown(win) : null);
@@ -897,7 +907,7 @@ export class BrowserService {
    */
   async waitForControl(sessionId: string, signal?: AbortSignal): Promise<void> {
     const deadline = Date.now() + this.config.takeoverWaitMs;
-    while (this.#takeovers.openFor(sessionId)?.status === "active") {
+    while (this.#takeovers.openFor(sessionId)?.status === "active" || this.#control.has(sessionId)) {
       if (signal?.aborted) throw new BrowserError("The call was cancelled.");
       if (Date.now() >= deadline)
         throw new BrowserError(
@@ -1017,8 +1027,22 @@ export class BrowserService {
   /** You are in control (true) or not (false): dialogs go to you and the private-session guard stands down. */
   setControl(sessionId: string, control: boolean): void {
     if (!this.#wins.has(sessionId)) return;
+    if (control) this.#control.add(sessionId);
+    else this.#control.delete(sessionId);
     this.driver.setDialogMode(sessionId, control ? "ask" : "auto");
     this.driver.setNavigationGuard(sessionId, control ? null : (url) => this.#allowNavigation(sessionId, url));
+    if (control) {
+      const open = this.#takeovers.openFor(sessionId);
+      const session = this.#store.getSessionRow(sessionId);
+      const agent = session ? this.#store.getAgent(session.agent_id)?.name : undefined;
+      this.driver.setTakeover?.(sessionId, {
+        active: true,
+        ...(open?.reason ? { reason: open.reason } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    } else {
+      this.driver.setTakeover?.(sessionId, { active: false });
+    }
     this.#snapshots.delete(sessionId); // the page may look different when the agent next looks
   }
 

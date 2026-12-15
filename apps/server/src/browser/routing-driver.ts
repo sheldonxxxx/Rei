@@ -28,6 +28,8 @@ export interface DeviceBrowser {
   onDownload(listener: (key: string | undefined, download: DeviceDownload) => void): () => void;
   /** Downloads that just started on the device, with the window key they belong to. */
   onDownloadStart(listener: (key: string | undefined, start: DeviceDownloadStart) => void): () => void;
+  /** The owner pressed Continue on an in-Chrome takeover card, with its window key. */
+  onTakeoverContinue(listener: (key: string) => void): () => void;
   /** Acknowledges a device staging cleanup decision (saved to Library or retained on device). */
   ackDownload(downloadId: string | number, saved: boolean): void;
   close(): Promise<void>;
@@ -196,6 +198,9 @@ export class RoutingBrowserDriver implements BrowserDriver {
   setDialogMode(key: string, mode: "auto" | "ask"): void {
     this.#for(key).setDialogMode(key, mode);
   }
+  setTakeover(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void {
+    this.#for(key).setTakeover?.(key, info);
+  }
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void {
     this.#for(key).setNavigationGuard(key, allow);
   }
@@ -277,6 +282,10 @@ export class RoutingBrowserDriver implements BrowserDriver {
         browser.onDownloadStart((key, start) => {
           if (key === undefined || this.#routes.get(key) !== deviceId) return;
           for (const l of this.#downloadStarts) l(key, start);
+        }),
+        browser.onTakeoverContinue((key) => {
+          if (this.#routes.get(key) !== deviceId) return;
+          this.#emit({ type: "takeoverContinue", key });
         }),
       ],
     };

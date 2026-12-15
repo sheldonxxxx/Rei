@@ -165,6 +165,8 @@ export type DriverEvent =
   | { type: "viewport"; key: string; width: number; height: number }
   /** Something the agent should know on its next call (a file chooser or a download the driver refused). */
   | { type: "note"; key: string; text: string }
+  /** The owner pressed Continue on the in-Chrome takeover card for a device window. */
+  | { type: "takeoverContinue"; key: string }
   /** A download began in one of Rei's own windows (after an agent action or an explicit browser_download). */
   | { type: "download.started"; key: string; downloadId?: string; name: string; totalBytes: number }
   /** A download finished or failed; `file` holds the bytes when it fits the limit. */
@@ -232,6 +234,8 @@ export interface BrowserDriver {
   ): Promise<{ data: string; mimeType: "image/jpeg"; labels?: ScreenshotLabel[] }>;
   /** "auto": accept alerts, dismiss the rest, tell the service. "ask": wait for `handleDialog` (a takeover). */
   setDialogMode(key: string, mode: "auto" | "ask"): void;
+  /** Marks a window's tab as in (or out of) a human takeover, for device-side cards and notifications. */
+  setTakeover?(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void;
   /** Marks this window as expecting a download (an explicit browser_download) for a short window. */
   armDownload(key: string): void;
   /** Captures an http(s)/blob:/data: URL inside the page (its cookies/session apply) for direct Library save. */

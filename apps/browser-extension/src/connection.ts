@@ -1,7 +1,15 @@
 // The extension's socket to Rei Link on this Mac (spec §4.5): it finds Rei Link on the first of ports 47610–47619
 // that answers, pairs once with the six-digit code Rei.app shows, then says hello with the stored secret every time.
 // It reconnects with backoff while Rei Link is away, and pings while connected so Chrome keeps the service worker.
-import { type BrowserEvent, type BrowserInfo, type FromRelay, RELAY_PATH, RELAY_PORTS, type ToRelay } from "./wire.ts";
+import {
+  type BrowserEvent,
+  type BrowserInfo,
+  type BrowserSettings,
+  type FromRelay,
+  RELAY_PATH,
+  RELAY_PORTS,
+  type ToRelay,
+} from "./wire.ts";
 
 export const SECRET_KEY = "reiLinkSecret";
 const ANSWER_MS = 3_000;
@@ -33,6 +41,8 @@ export interface ConnectionDeps {
   onBlocked(blocked: string[]): void;
   /** Rei Link's private staging folder for downloads, when it is connected. */
   onDownloadDir?(dir: string | undefined): void;
+  /** Browser settings from Rei Link (tab placement), in `ready` and on later updates. */
+  onSettings?(settings: BrowserSettings): void;
   /** The link to Rei Link closed after it was up: let go of every tab. */
   onDisconnect(): void;
   onState(state: ConnectionState): void;
@@ -171,6 +181,7 @@ export class RelayConnection {
           this.#set({ state: "connected", port });
           this.#deps.onBlocked(frame.blocked);
           this.#deps.onDownloadDir?.(frame.downloadDir);
+          if (frame.settings) this.#deps.onSettings?.(frame.settings);
           this.#keepAlive(socket);
           return;
         }
@@ -182,6 +193,7 @@ export class RelayConnection {
 
   #handle(frame: FromRelay, socket: SocketLike): void {
     if (frame.type === "blocked") this.#deps.onBlocked(frame.blocked);
+    else if (frame.type === "settings") this.#deps.onSettings?.(frame.settings);
     else if (frame.type === "call")
       void this.#deps.onCall(frame.method, frame.params ?? {}).then(
         (result) =>

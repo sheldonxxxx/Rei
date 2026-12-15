@@ -20,12 +20,21 @@ export type FromRelay =
   /** Pairing worked: keep the secret for the next hello. */
   | { type: "paired"; secret: string }
   /** The hello was accepted: calls may follow. `blocked`: origins the owner keeps from Rei. */
-  | { type: "ready"; blocked: string[]; downloadDir?: string }
+  | { type: "ready"; blocked: string[]; downloadDir?: string; settings?: BrowserSettings }
+  /** The owner changed a browser setting (tab placement): apply it to new tabs. */
+  | { type: "settings"; settings: BrowserSettings }
   /** The code or secret was wrong, or the pairing was removed; a refused secret is forgotten. */
   | { type: "refused"; reason: string }
   | { type: "blocked"; blocked: string[] }
   | { type: "call"; id: string; method: string; params: Record<string, unknown> }
   | { type: "pong" };
+
+export type TabPlacement = "group" | "window";
+
+export interface BrowserSettings {
+  /** "group" opens in a collapsed, muted "Rei" group in the active window; "window" opens a separate window. */
+  tabPlacement?: TabPlacement;
+}
 
 export interface BrowserInfo {
   /** "Chrome", "Edge", "Brave" and the like. */
@@ -40,6 +49,7 @@ export type BrowserEvent =
   | { type: "tab.opened"; tabId: string; url: string; title: string; openerTabId: string }
   | { type: "tab.lent"; tabId: string; url: string; title: string }
   | { type: "tab.closed"; tabId: string; reason: string }
+  | { type: "tab.takeoverContinue"; tabId: string }
   | { type: "download.started"; tabId: string; downloadId: number; name: string; totalBytes: number }
   | {
       type: "download";

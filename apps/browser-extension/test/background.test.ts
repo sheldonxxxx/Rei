@@ -1,7 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { browserInfo, startExtension } from "../src/background.ts";
+import { browserInfo, IDLE_ALARM, startExtension } from "../src/background.ts";
+import { SECRET_KEY } from "../src/connection.ts";
 import { popupStatus } from "../src/popup-protocol.ts";
+import { IDLE_TAB_MS, TABS_KEY } from "../src/relay.ts";
 import { FakeChrome } from "./fake-chrome.ts";
+
+class WorkerSocket {
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  readyState = 0;
+  readonly sent: Record<string, unknown>[] = [];
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  close(): void {
+    this.readyState = 3;
+  }
+  drop(): void {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  answer(frame: unknown): void {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+}
 
 describe("the service worker", () => {
   it("names the browser from its brands", () => {
@@ -73,5 +105,161 @@ describe("the service worker", () => {
       tab: null,
       error: "x",
     });
+  });
+
+  it("renders ON/RUN/WAIT toolbar badges, forwards the in-Chrome Continue click and handles settings", async () => {
+    const chrome = new FakeChrome();
+    chrome.store.set(SECRET_KEY, "secret");
+    let listener: ((m: unknown, s: unknown, reply: (a: unknown) => void) => boolean | undefined) | undefined;
+    const runtime = {
+      id: "abcdefghijklmnop",
+      getManifest: () => ({ version: "0.2.0" }),
+      getURL: (path: string) => `chrome-extension://fake/${path}`,
+      onMessage: { addListener: (l: typeof listener) => (listener = l) },
+      onStartup: { addListener: () => undefined },
+    };
+    const sockets: WorkerSocket[] = [];
+    const ext = startExtension(
+      chrome.api,
+      runtime as never,
+      { name: "Chrome", version: "158", extension: "0.2.0" },
+      (url) => {
+        const socket = new WorkerSocket(url);
+        sockets.push(socket);
+        return socket as never;
+      },
+    );
+    const until = async (check: () => boolean) => {
+      const end = Date.now() + 2_000;
+      while (Date.now() < end) {
+        if (check()) return;
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      throw new Error("condition not reached");
+    };
+    await until(() => sockets.length > 0);
+    const socket = sockets[0]!;
+    socket.open();
+    expect(socket.sent[0]).toMatchObject({ type: "hello", secret: "secret" });
+    socket.answer({ type: "ready", blocked: [], settings: { tabPlacement: "window" } });
+    await until(() => chrome.badgeText === "ON");
+    expect(ext.relay.tabPlacement).toBe("window");
+
+    socket.answer({ type: "call", id: "c1", method: "tab.open", params: { url: "https://mail.example/" } });
+    await until(() => socket.sent.some((frame) => frame.type === "result" && frame.id === "c1"));
+    const opened = socket.sent.find((frame) => frame.type === "result" && frame.id === "c1") as {
+      result: { tabId: string };
+    };
+    const tabId = Number(opened.result.tabId);
+    expect(chrome.badgeText).toBe("ON");
+
+    chrome.heldCommands.add(`${tabId}:Page.getLayoutMetrics`);
+    socket.answer({
+      type: "call",
+      id: "c2",
+      method: "tab.send",
+      params: { tabId: String(tabId), method: "Page.getLayoutMetrics" },
+    });
+    await until(() => chrome.badgeText === "RUN");
+    chrome.releaseHeld();
+    await until(() => chrome.badgeText === "ON");
+
+    socket.answer({
+      type: "call",
+      id: "c3",
+      method: "tab.takeover",
+      params: { tabId: String(tabId), active: true, agent: "Helper", reason: "Sign in" },
+    });
+    await until(() => chrome.badgeText === "WAIT");
+    await until(() => chrome.notificationCalls.length > 0);
+    expect(chrome.notificationCalls.at(-1)).toMatchObject({
+      id: `rei-takeover-${tabId}`,
+      options: { title: "Helper needs you on mail.example", message: "Sign in" },
+    });
+    const forged = await new Promise((resolve) =>
+      listener!({ type: "takeover-continue", tabId }, { tab: { id: tabId + 1 } }, resolve),
+    );
+    expect(forged).toEqual({ ok: false });
+    const reply = await new Promise((resolve) => listener!({ type: "takeover-continue", tabId }, {}, resolve));
+    expect(reply).toEqual({ ok: true });
+    await until(() =>
+      socket.sent.some(
+        (frame) =>
+          frame.type === "event" && (frame.event as { type?: string } | undefined)?.type === "tab.takeoverContinue",
+      ),
+    );
+    expect(socket.sent.at(-1)).toEqual({
+      type: "event",
+      event: { type: "tab.takeoverContinue", tabId: String(tabId) },
+    });
+    socket.answer({ type: "call", id: "c4", method: "tab.takeover", params: { tabId: String(tabId), active: false } });
+    await until(() => chrome.badgeText === "ON");
+    expect(chrome.alarmCalls.map((entry) => entry.name)).toContain(IDLE_ALARM);
+    expect(chrome.alarmCalls).toHaveLength(1);
+
+    // Losing the link clears ON instead of showing a stale connected badge.
+    socket.drop();
+    await until(() => chrome.badgeText === "");
+    await ext.connection.unpair().catch(() => undefined);
+    ext.stop();
+  });
+
+  it("does not recreate an existing idle alarm when the worker wakes", async () => {
+    const chrome = new FakeChrome();
+    chrome.alarms.set(IDLE_ALARM, { name: IDLE_ALARM, periodInMinutes: 5 });
+    let listener: ((m: unknown, s: unknown, reply: (a: unknown) => void) => boolean | undefined) | undefined;
+    const runtime = {
+      id: "abcdefghijklmnop",
+      getManifest: () => ({ version: "0.2.0" }),
+      onMessage: { addListener: (l: typeof listener) => (listener = l) },
+      onStartup: { addListener: () => undefined },
+    };
+    const ext = startExtension(
+      chrome.api,
+      runtime as never,
+      { name: "Chrome", version: "158", extension: "0.2.0" },
+      () => new WorkerSocket("ws://127.0.0.1:47610/extension") as never,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(chrome.alarmCalls).toEqual([]);
+    ext.stop();
+  });
+
+  it("reaps an already-expired stored tab when the worker starts", async () => {
+    const chrome = new FakeChrome();
+    const tab = chrome.ownerTab("https://old.example/");
+    const tabId = tab.id!;
+    const groupId = await chrome.api.tabs.group({ tabIds: tabId, createProperties: { windowId: 1 } });
+    await chrome.api.tabGroups.update(groupId, { title: "Rei", color: "blue", collapsed: true });
+    chrome.store.set(TABS_KEY, [
+      {
+        tabId,
+        opened: true,
+        lent: false,
+        lastUsedAt: Date.now() - IDLE_TAB_MS - 1,
+        groupId,
+        placement: "group",
+      },
+    ]);
+    let listener: ((m: unknown, s: unknown, reply: (a: unknown) => void) => boolean | undefined) | undefined;
+    const runtime = {
+      id: "abcdefghijklmnop",
+      getManifest: () => ({ version: "0.2.0" }),
+      onMessage: { addListener: (l: typeof listener) => (listener = l) },
+      onStartup: { addListener: () => undefined },
+    };
+    const ext = startExtension(
+      chrome.api,
+      runtime as never,
+      { name: "Chrome", version: "158", extension: "0.2.0" },
+      () => new WorkerSocket("ws://127.0.0.1:47610/extension") as never,
+    );
+    const end = Date.now() + 2_000;
+    while (chrome.tabsById.has(tabId) && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(chrome.tabsById.has(tabId)).toBe(false);
+    expect(chrome.store.get(TABS_KEY)).toEqual([]);
+    ext.stop();
   });
 });

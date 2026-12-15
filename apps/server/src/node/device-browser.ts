@@ -24,6 +24,11 @@ export function deviceBrowser(links: DeviceLinks, deviceId: string, log: Logger)
       source.onDownloadStart((start) => {
         listener(driver.keyOfTab(start.tabId), start);
       }),
+    onTakeoverContinue: (listener) =>
+      source.onTakeoverContinue((tabId) => {
+        const key = driver.keyOfTab(tabId);
+        if (key !== undefined) listener(key);
+      }),
     ackDownload: (downloadId, saved) => source.ackDownload(downloadId, saved),
     close: async () => {
       await driver.close().catch(() => undefined);

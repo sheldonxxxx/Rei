@@ -179,6 +179,27 @@ private struct ThisMacBrowser: View {
       }
       .disabled(!settings.lend || !settings.browser)
       Section {
+        Picker(
+          selection: Binding(
+            get: { settings.browserTabPlacement },
+            set: { placement in change(model) { $0.browserTabPlacement = placement } })
+        ) {
+          ForEach([BrowserTabPlacement.group, .window], id: \.self) { placement in
+            Text(placement.label).tag(placement)
+          }
+        } label: {
+          GeneralLabel(
+            "Tab placement",
+            help: "Where the agent opens its tabs: in a muted, collapsed Rei group in the active Chrome window, or in its own separate window.")
+        }
+      } header: {
+        Text("Tabs")
+      } footer: {
+        Text("The Rei group sits after your pinned tabs, collapses when you switch away, and expands while you complete a takeover.")
+          .foregroundStyle(Ink.support)
+      }
+      .disabled(!settings.lend || !settings.browser)
+      Section {
         Toggle(isOn: Binding(get: { settings.browserHumanInput }, set: { on in change(model) { $0.browserHumanInput = on } })) {
           GeneralLabel(
             "Human-paced pointer & typing",

@@ -49,6 +49,7 @@ export class DeviceTabSource implements TabSource {
   readonly #closes = new Set<Listener<[string, string]>>();
   readonly #downloads = new Set<Listener<[DeviceDownload]>>();
   readonly #downloadStarts = new Set<Listener<[DeviceDownloadStart]>>();
+  readonly #takeoverContinues = new Set<Listener<[string]>>();
   readonly #off: (() => void)[];
 
   constructor(links: DeviceLinks, deviceId: string) {
@@ -105,6 +106,23 @@ export class DeviceTabSource implements TabSource {
     );
   }
 
+  async setTakeover(
+    tabId: string,
+    active: boolean,
+    details: { reason?: string | null; agent?: string } = {},
+  ): Promise<void> {
+    await this.#call(
+      "tab.takeover",
+      {
+        tabId,
+        active,
+        ...(details.agent ? { agent: details.agent } : {}),
+        ...(details.reason ? { reason: details.reason } : {}),
+      },
+      CALL_MS,
+    );
+  }
+
   onEvent(listener: (tabId: string, method: string, params: unknown, sessionId?: string) => void): () => void {
     this.#events.add(listener);
     return () => this.#events.delete(listener);
@@ -129,6 +147,12 @@ export class DeviceTabSource implements TabSource {
   onDownloadStart(listener: (start: DeviceDownloadStart) => void): () => void {
     this.#downloadStarts.add(listener);
     return () => this.#downloadStarts.delete(listener);
+  }
+
+  /** The owner pressed Continue on the device's in-Chrome takeover card. */
+  onTakeoverContinue(listener: (tabId: string) => void): () => void {
+    this.#takeoverContinues.add(listener);
+    return () => this.#takeoverContinues.delete(listener);
   }
 
   /** Tells Rei Link whether Library persistence succeeded so it can delete (or retain) its staging copy. */
@@ -174,6 +198,10 @@ export class DeviceTabSource implements TabSource {
       case "tab.closed":
         if (!this.#tabs.delete(tabId)) return;
         for (const l of this.#closes) l(tabId, typeof e.reason === "string" ? e.reason : "closed");
+        return;
+      case "tab.takeoverContinue":
+        if (!this.#tabs.has(tabId)) return;
+        for (const l of this.#takeoverContinues) l(tabId);
         return;
       case "download.started": {
         if (!this.#tabs.has(tabId) || typeof e.name !== "string") return;

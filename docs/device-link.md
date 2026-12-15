@@ -52,7 +52,7 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.resize { tabId, width, height }` | `{}`: the tab's window gets that size. |
 | `tab.send { tabId, method, params?, sessionId? }` | The DevTools command's result; a failure answers `error` with Chrome's message. `sessionId` names a child session of the tab (a frame in another process, a worker). |
 | `tab.adopt {}` | `{ tabId, url, title }`: the tab the owner lent most recently that Rei has not taken yet, as it is (no new tab, no navigation). An `error` when none is waiting. Closing a lent tab gives it back to the owner instead of closing it. |
-| `tab.takeover { tabId, active }` | `{}`: marks the tab as in (or out of) an active takeover. `Page.bringToFront` is refused unless the tab is in takeover. |
+| `tab.takeover { tabId, active, agent?, reason? }` | `{}`: marks the tab as in (or out of) an active takeover. Starts the in-Chrome handoff (group expand, notification, card) and refuses `Page.bringToFront` unless the tab is in takeover. |
 | `download.ack { downloadId, saved }` | `{}`: Rei Link deletes its staging copy when `saved` is true, or keeps it when Library save failed or the file exceeded the download limit. |
 
 | Event | Meaning |
@@ -61,6 +61,7 @@ The server reaches the lent browser's tabs through calls, and the device reports
 | `tab.opened { tabId, url, title, openerTabId }` | A page in one of Rei's tabs opened this tab, which is now attached too. |
 | `tab.lent { tabId, url, title }` | The owner lent this tab; `tab.adopt` takes it. |
 | `tab.closed { tabId, reason }` | The tab is gone (the owner closed it or took it back, or the debugger let go). The agent is told `reason` as it stands, so write it for a reader ("The owner took the tab back."). |
+| `tab.takeoverContinue { tabId }` | The owner pressed **Continue** on the in-Chrome takeover card; the server finishes the takeover as done. |
 | `download.started { tabId, downloadId, name, totalBytes }` | A download began in the tab. |
 | `download { tabId, downloadId, state, name, size, mediaType, path, error? }` | The download finished (`state: "complete"`) or was interrupted (`state: "interrupted"`). The file follows as a transfer when it finished and fits `limits.transferBytes`. |
 
@@ -117,7 +118,7 @@ Rei's agents can use your own Chrome, signed in as you: they open their own tabs
 
 ### Install the extension
 
-The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei/browser-extension`). In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `apps/browser-extension/dist`. Pin it so its toolbar button stays in view. It requests host access for an observe-only `webRequest` listener used to detect when a page's network has settled; it does not inject content scripts or block requests, and otherwise reaches only the tabs Rei opens and the ones you lend.
+The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei/browser-extension`). In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `apps/browser-extension/dist`. Pin it so its toolbar button and badge stay in view. It requests host access for an observe-only `webRequest` listener used to detect when a page's network has settled, `scripting` for the isolated Shadow DOM takeover card, and `notifications` and `alarms` for takeover and debugging-bar notices and idle tab cleanup. It does not block requests, and otherwise reaches only the tabs Rei opens and the ones you lend.
 
 ### Pair it
 
@@ -129,8 +130,10 @@ The status then reads **Connected: Chrome** with its version. Rei Link keeps the
 
 ### What you see
 
-- Rei opens its pages in a new window, in a blue tab group named **Rei**. A page in one of them that opens another tab adds that tab to the group.
-- Chrome shows a bar saying that Rei is debugging the browser while Rei holds a tab. **Cancel** on that bar ends Rei's hold on the tabs, and the agent is told.
+- By default, when Rei opens a tab, it goes in the active Chrome window inside a muted, collapsed blue tab group named **Rei**, immediately after your pinned tabs. A page in one of them that opens another tab adds that tab to the group. The group collapses when you switch to a tab outside it, and expands and unmutes when a takeover starts. **This Mac → Browser → Tab placement** can switch to **Separate window** instead.
+- When an agent asks you to take over a device tab, Chrome shows a notification naming the agent and site, and an isolated Shadow DOM card in the top-right corner shows the reason with a **Continue** button. Pressing **Continue** finishes the takeover exactly like finishing it in Rei; the remote phone/web frame-stream takeover keeps working alongside it. The extension badge shows `ON` when connected, `RUN` while the agent is executing, and `WAIT` while you are in control.
+- Agent-opened tabs are cleaned up after an hour idle, even across Chrome extension service-worker restarts. Tabs you lent, tabs you pinned, tabs in active takeover, and tabs you drag out of the **Rei** group are never closed.
+- Chrome shows a bar saying that Rei is debugging the browser while Rei holds a tab. **Cancel** on that bar ends Rei's hold on the tabs, and the agent is told; one coalesced notification explains how to **Lend this tab to Rei** again.
 - Agent downloads are intercepted before Chrome's download manager (from `showSaveFilePicker`, `<a download>`/`blob:`/`data:` links and document responses) and saved directly to the chat's Library files without a Save As prompt, up to **Settings → Runtime → Device downloads** (100 MiB by default). Real Chrome rejects `Browser.setDownloadBehavior` and `Page.setDownloadBehavior` under `chrome.debugger`, so the extension does not rely on them; `chrome.downloads` and Rei Link's private fallback folder (`~/Library/Application Support/Rei/Downloads`, mode `0700`) remain the reporting path for human-takeover and unintercepted fallback downloads. **This Mac → Browser** can optionally copy fallback downloads to `~/Downloads` when Chrome saves them elsewhere.
 - **This Mac → Browser** also has an optional **Human-paced pointer & typing** switch (off by default). When on, the device browser moves the agent's pointer along minimum-jerk curved paths and types with bounded per-character cadence variation. Pages with loading interstitials are settled before snapshotting, while visible verification challenges are reported so the agent asks you to take over rather than trying to solve them.
 - Rei drives linked-device tabs directly over CDP without Playwright or `Runtime.enable`; page helpers run in short-lived isolated worlds, and focus emulation is limited to individual actions. The extension still uses `chrome.debugger` for the tab itself.

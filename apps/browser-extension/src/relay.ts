@@ -7,11 +7,17 @@
 // under chrome.debugger ("Not allowed"), so agent downloads are intercepted by the server before DownloadManager and
 // chrome.downloads below reports only takeover/fallback downloads.
 import type { ChromeApi, ChromeTab, DebuggeeTarget, DownloadItem } from "./chrome-api.ts";
+import { DetachNotifier } from "./debugging-bar-notice.ts";
+import { GROUP_TITLE, ReiTabGroups, type TabPlacement } from "./groups.ts";
+import { HandoffNotices, takeoverTabId } from "./handoff-notice.ts";
 import { NET_QUIET_EVENT, NetQuietTracker } from "./net-quiet.ts";
 import type { BrowserEvent } from "./wire.ts";
 
 const DEBUGGER_VERSION = "1.3";
-const GROUP_TITLE = "Rei";
+/** chrome.storage.local key holding agent-opened/lent tab records across service-worker restarts. */
+export const TABS_KEY = "reiTabs";
+/** How long an agent-opened tab may go unused before the alarm reaper closes it. */
+export const IDLE_TAB_MS = 60 * 60_000;
 /** How long a CDP `downloadWillBegin` waits for Chrome's download item with its URL. */
 const MATCH_MS = 60_000;
 /** Without that event: a download that starts this soon after Rei acted in a tab is taken to be that tab's. */
@@ -64,6 +70,27 @@ interface CdpDownload {
   totalBytes?: number;
 }
 
+interface TakeoverInfo {
+  agent?: string;
+  reason?: string;
+}
+
+interface PersistedTab {
+  tabId: number;
+  opened: boolean;
+  lent: boolean;
+  lastUsedAt: number;
+  takeover?: boolean;
+  takeoverInfo?: TakeoverInfo;
+  groupId?: number;
+  placement?: TabPlacement | "lent";
+}
+
+export interface RelayOptions {
+  /** Called when the takeover/held-tab state changes (background toolbar badges). */
+  onStateChange?: () => void;
+}
+
 interface Tab {
   /** The owner lent it: Rei detaches and ungroups it at the end instead of closing it. */
   lent: boolean;
@@ -73,8 +100,16 @@ interface Tab {
   url: string;
   /** When Rei last navigated or sent input to it (the download fallback). */
   actedAt: number;
+  /** When Rei last used this tab at all (idle cleanup). */
+  lastUsedAt: number;
   /** The owner is in an active takeover of this tab (`tab.takeover`); only then may Page.bringToFront run. */
   takeover: boolean;
+  /** The agent and reason shown on the takeover card, kept so navigation can re-inject it. */
+  takeoverInfo?: TakeoverInfo;
+  /** How the tab was opened; group-placed tabs do not resize the owner's active window. */
+  placement: TabPlacement | "lent";
+  /** The "Rei" group this tab joined, when Chrome grouped it. */
+  groupId?: number;
   /** Active main-target domain enables capped at the latest params (`Page`, `Network`, `Fetch`, ...). */
   domains: Map<string, Record<string, unknown> | undefined>;
   /** At most one auto-reattach per tab; later non-user detaches close the tab out. */
@@ -91,7 +126,15 @@ export class TabRelay {
   readonly #chrome: ChromeApi;
   readonly #emit: (event: BrowserEvent) => void;
   readonly #now: () => number;
+  readonly #options: RelayOptions;
   readonly #tabs = new Map<number, Tab>();
+  readonly #groups: ReiTabGroups;
+  readonly #handoff: HandoffNotices;
+  readonly #detachNotices: DetachNotifier;
+  #tabPlacement: TabPlacement = "group";
+  #ready: Promise<void> = Promise.resolve();
+  #savePromise: Promise<void> | undefined;
+  #dirtySave = false;
   /** Tabs Rei is closing or giving back: their removal is not reported as the owner's. */
   readonly #leaving = new Set<number>();
   #blocked: string[] = [];
@@ -113,10 +156,19 @@ export class TabRelay {
   /** Scoped observe-only network quiet tracker for agent-held tabs (ticket 04). */
   readonly #netQuiet: NetQuietTracker;
 
-  constructor(chrome: ChromeApi, emit: (event: BrowserEvent) => void, now: () => number = Date.now) {
+  constructor(
+    chrome: ChromeApi,
+    emit: (event: BrowserEvent) => void,
+    now: () => number = Date.now,
+    options: RelayOptions = {},
+  ) {
     this.#chrome = chrome;
     this.#emit = emit;
     this.#now = now;
+    this.#options = options;
+    this.#groups = new ReiTabGroups(chrome);
+    this.#handoff = new HandoffNotices(chrome);
+    this.#detachNotices = new DetachNotifier(chrome, now);
     this.#netQuiet = new NetQuietTracker({
       webRequest: chrome.webRequest,
       isHeld: (tabId) => this.#tabs.has(tabId),
@@ -135,22 +187,42 @@ export class TabRelay {
       this.#gone(tabId, "The tab was closed.");
     };
     const onCreated = (tab: ChromeTab) => void this.#onCreated(tab);
-    const onUpdated = (tabId: number, change: { groupId?: number }) => {
-      // Moved out of the "Rei" group: the owner took the tab back.
-      if (change.groupId === -1 && this.#tabs.has(tabId) && !this.#leaving.has(tabId))
+    const onUpdated = (tabId: number, change: { groupId?: number; status?: string; url?: string }) => {
+      const held = this.#tabs.get(tabId);
+      if (!held || this.#leaving.has(tabId)) return;
+      // Moved out of the "Rei" group (ungrouped or dragged into another group): the owner took the tab back.
+      if (
+        change.groupId === -1 ||
+        (held.groupId !== undefined && typeof change.groupId === "number" && change.groupId !== held.groupId)
+      ) {
         void this.#release(tabId, "The owner took the tab back.", true);
+        return;
+      }
+      if (change.status === "complete" && held.takeover) {
+        if (typeof change.url === "string") held.url = change.url;
+        this.#showCard(tabId);
+      }
     };
     const onDownload = (item: DownloadItem) => this.#onDownload(item);
     const onChanged = (delta: { id: number; state?: { current?: string }; error?: { current?: string } }) =>
       void this.#onDownloadChanged(delta);
+    const onActivated = (info: { tabId: number; windowId: number }) =>
+      void this.#groups.onActivated(info).catch(() => undefined);
+    const onNotificationClicked = (id: string) => {
+      const tabId = takeoverTabId(id);
+      if (tabId !== undefined && this.#tabs.has(tabId)) void this.#focusTab(tabId);
+    };
     c.debugger.onEvent.addListener(onEvent);
     c.debugger.onDetach.addListener(onDetach);
     c.tabs.onRemoved.addListener(onRemoved);
     c.tabs.onCreated.addListener(onCreated);
     c.tabs.onUpdated.addListener(onUpdated);
+    c.tabs.onActivated.addListener(onActivated);
+    c.notifications.onClicked.addListener(onNotificationClicked);
     c.downloads.onCreated.addListener(onDownload);
     c.downloads.onChanged.addListener(onChanged);
     const stopNetQuiet = this.#netQuiet.start();
+    this.#ready = this.#restorePersisted();
     return () => {
       stopNetQuiet();
       c.debugger.onEvent.removeListener(onEvent);
@@ -158,9 +230,183 @@ export class TabRelay {
       c.tabs.onRemoved.removeListener(onRemoved);
       c.tabs.onCreated.removeListener(onCreated);
       c.tabs.onUpdated.removeListener(onUpdated);
+      c.tabs.onActivated.removeListener(onActivated);
+      c.notifications.onClicked.removeListener(onNotificationClicked);
       c.downloads.onCreated.removeListener(onDownload);
       c.downloads.onChanged.removeListener(onChanged);
     };
+  }
+
+  /** Resolves once persisted tab state from an earlier worker has been restored. */
+  ready(): Promise<void> {
+    return this.#ready;
+  }
+
+  /** How the next opened tab is placed: in the collapsed "Rei" group or in a separate window. */
+  setTabPlacement(placement: string | undefined): void {
+    this.#tabPlacement = placement === "window" ? "window" : "group";
+  }
+
+  get tabPlacement(): TabPlacement {
+    return this.#tabPlacement;
+  }
+
+  /** Active takeovers among held tabs (or 0). */
+  activeTakeovers(): number {
+    let count = 0;
+    for (const tab of this.#tabs.values()) if (tab.takeover) count++;
+    return count;
+  }
+
+  /** The in-Chrome card's Continue button: tell the server to finish this tab's takeover. */
+  continueTakeover(tabId: number | string): boolean {
+    const tab = this.#tabs.get(Number(tabId));
+    if (!tab?.takeover) return false;
+    this.#emit({ type: "tab.takeoverContinue", tabId: String(tabId) });
+    return true;
+  }
+
+  async #focusTab(tabId: number): Promise<void> {
+    await this.#groups.revealForTakeover(tabId).catch(() => undefined);
+  }
+
+  #touch(tabId: number): void {
+    const tab = this.#tabs.get(tabId);
+    if (!tab) return;
+    tab.lastUsedAt = this.#now();
+    this.#schedulePersist();
+  }
+
+  #snapshotTabs(): PersistedTab[] {
+    return [...this.#tabs].map(([tabId, tab]) => ({
+      tabId,
+      opened: !tab.lent,
+      lent: tab.lent,
+      lastUsedAt: tab.lastUsedAt,
+      ...(tab.takeover ? { takeover: true } : {}),
+      ...(tab.takeover && tab.takeoverInfo ? { takeoverInfo: tab.takeoverInfo } : {}),
+      ...(tab.groupId !== undefined ? { groupId: tab.groupId } : {}),
+      placement: tab.lent ? "lent" : tab.placement,
+    }));
+  }
+
+  #saveTabs(): Promise<void> {
+    this.#dirtySave = true;
+    if (!this.#savePromise) {
+      this.#savePromise = (async () => {
+        while (this.#dirtySave) {
+          this.#dirtySave = false;
+          const snapshot = this.#snapshotTabs();
+          await this.#chrome.storage.local.set({ [TABS_KEY]: snapshot }).catch(() => undefined);
+        }
+        this.#savePromise = undefined;
+      })();
+    }
+    return this.#savePromise;
+  }
+
+  #schedulePersist(): void {
+    void this.#saveTabs();
+  }
+
+  async #restorePersisted(): Promise<void> {
+    try {
+      const stored = (await this.#chrome.storage.local.get([TABS_KEY]).catch(() => ({}))) as Record<string, unknown>;
+      const raw = stored[TABS_KEY];
+      if (!Array.isArray(raw)) return;
+      for (const item of raw) {
+        if (typeof item !== "object" || item === null) continue;
+        const record = item as Partial<PersistedTab>;
+        if (typeof record.tabId !== "number" || !Number.isSafeInteger(record.tabId)) continue;
+        const chromeTab = await this.#chrome.tabs.get(record.tabId).catch(() => undefined);
+        if (!chromeTab) continue;
+        const lent = record.lent === true;
+        let groupId: number | undefined;
+        if (!lent) {
+          const actualGroup = chromeTab.groupId;
+          const valid =
+            typeof actualGroup === "number" &&
+            actualGroup >= 0 &&
+            (await this.#chrome.tabGroups.get(actualGroup).catch(() => undefined))?.title === GROUP_TITLE &&
+            (typeof record.groupId !== "number" || record.groupId === actualGroup);
+          if (!valid || typeof actualGroup !== "number") {
+            await this.#chrome.debugger.detach({ tabId: record.tabId }).catch(() => undefined);
+            continue;
+          }
+          groupId = actualGroup;
+        } else if (typeof record.groupId === "number" && record.groupId >= 0) {
+          groupId = record.groupId;
+        }
+        const attached = await this.#attach(record.tabId).then(
+          () => true,
+          (error: unknown) => /already attached/i.test(error instanceof Error ? error.message : String(error)),
+        );
+        if (!attached) continue;
+        const now = this.#now();
+        const lastUsedAt = typeof record.lastUsedAt === "number" ? record.lastUsedAt : now;
+        const placement: TabPlacement | "lent" = lent ? "lent" : record.placement === "window" ? "window" : "group";
+        const takeover = record.takeover === true;
+        const rawInfo = record.takeoverInfo;
+        const takeoverInfo: TakeoverInfo | undefined =
+          rawInfo && typeof rawInfo === "object"
+            ? {
+                ...(typeof rawInfo.agent === "string" && rawInfo.agent ? { agent: rawInfo.agent } : {}),
+                ...(typeof rawInfo.reason === "string" && rawInfo.reason ? { reason: rawInfo.reason } : {}),
+              }
+            : undefined;
+        this.#tabs.set(record.tabId, {
+          lent,
+          url: chromeTab.url ?? "",
+          actedAt: lastUsedAt,
+          lastUsedAt,
+          takeover,
+          ...(takeover && takeoverInfo ? { takeoverInfo } : {}),
+          placement,
+          ...(groupId !== undefined ? { groupId } : {}),
+          domains: new Map(),
+        });
+        if (groupId !== undefined) this.#groups.remember(groupId, chromeTab.windowId);
+        if (takeover) {
+          await this.#groups.revealForTakeover(record.tabId).catch(() => undefined);
+          await this.#handoff.showCard(record.tabId, {
+            ...(takeoverInfo ?? {}),
+            url: chromeTab.url ?? "",
+          });
+        }
+      }
+      await this.#saveTabs();
+      this.#options.onStateChange?.();
+    } catch {
+      // A corrupt or unavailable store leaves no restored tabs; the relay still works.
+    }
+  }
+
+  /** Closes agent-opened tabs that have been idle, sparing lent, pinned, ungrouped and takeover tabs. */
+  async reapIdle(): Promise<number> {
+    const now = this.#now();
+    const reaped: number[] = [];
+    let dirty = false;
+    for (const [tabId, tab] of [...this.#tabs]) {
+      if (tab.lent || tab.takeover) continue;
+      if (now - tab.lastUsedAt < IDLE_TAB_MS) continue;
+      const chromeTab = await this.#chrome.tabs.get(tabId).catch(() => undefined);
+      if (!chromeTab) {
+        this.#tabs.delete(tabId);
+        this.#netQuiet.disarm(tabId);
+        dirty = true;
+        continue;
+      }
+      if (chromeTab.pinned === true) continue;
+      const groupId = chromeTab.groupId;
+      if (typeof groupId !== "number" || groupId < 0) continue;
+      if (tab.groupId !== undefined && groupId !== tab.groupId) continue;
+      if (!(await this.#groups.isReiGroup(groupId, chromeTab.windowId))) continue;
+      await this.#release(tabId, "The tab was closed after being idle.", false);
+      reaped.push(tabId);
+      dirty = true;
+    }
+    if (dirty) await this.#saveTabs();
+    return reaped.length;
   }
 
   /** Rei Link's private staging folder for the defensive download-path pin below. */
@@ -195,8 +441,9 @@ export class TabRelay {
         return {};
       case "tab.resize": {
         const tabId = this.#own(params.tabId);
-        // A lent tab is in the owner's own window: Rei does not resize it.
-        if (this.#tabs.get(tabId)?.lent) return {};
+        // A lent tab or a group-placed tab is in the owner's own window: Rei does not resize it.
+        const held = this.#tabs.get(tabId);
+        if (held?.lent || held?.placement === "group") return {};
         const tab = await this.#chrome.tabs.get(tabId);
         await this.#chrome.windows.update(tab.windowId, { ...size(params), state: "normal" });
         return {};
@@ -207,8 +454,14 @@ export class TabRelay {
         return this.#adopt();
       case "tab.takeover": {
         const tabId = this.#own(params.tabId);
-        this.setTakeover(tabId, params.active === true);
-        this.#tabs.get(tabId)!.actedAt = this.#now();
+        const agent = typeof params.agent === "string" && params.agent.trim() !== "" ? params.agent.trim() : undefined;
+        const reason =
+          typeof params.reason === "string" && params.reason.trim() !== "" ? params.reason.trim() : undefined;
+        await this.setTakeover(tabId, params.active === true, {
+          ...(agent ? { agent } : {}),
+          ...(reason ? { reason } : {}),
+        });
+        this.#touch(tabId);
         return {};
       }
       default:
@@ -217,11 +470,62 @@ export class TabRelay {
   }
 
   /** Marks whether the owner is in an active takeover of a held tab (server takeover events). */
-  setTakeover(tabId: number | string, active: boolean): void {
-    const tab = this.#tabs.get(Number(tabId));
+  async setTakeover(
+    tabId: number | string,
+    active: boolean,
+    info: { agent?: string; reason?: string } = {},
+  ): Promise<void> {
+    const id = Number(tabId);
+    const tab = this.#tabs.get(id);
     if (!tab) return;
+    const was = tab.takeover;
     tab.takeover = active;
-    if (!active) tab.actedAt = this.#now();
+    tab.lastUsedAt = this.#now();
+    if (active) {
+      if (info.agent || info.reason) {
+        tab.takeoverInfo = {
+          ...(tab.takeoverInfo ?? {}),
+          ...(info.agent ? { agent: info.agent } : {}),
+          ...(info.reason ? { reason: info.reason } : {}),
+        };
+      }
+    } else {
+      tab.actedAt = this.#now();
+      delete tab.takeoverInfo;
+    }
+    this.#options.onStateChange?.();
+    if (active && !was) {
+      await this.#groups.revealForTakeover(id).catch(() => undefined);
+      const url = (await this.#chrome.tabs.get(id).catch(() => undefined))?.url ?? tab.url;
+      await this.#handoff.show(id, { ...(tab.takeoverInfo ?? {}), url });
+    } else if (!active && was) {
+      await this.#handoff.hide(id);
+    }
+    await this.#saveTabs();
+  }
+
+  /** Re-injects the card on a new document (or after a worker restart) without another OS notification. */
+  #showCard(tabId: number): void {
+    const tab = this.#tabs.get(tabId);
+    if (!tab?.takeover) return;
+    void this.#chrome.tabs
+      .get(tabId)
+      .then(
+        (current) => {
+          const held = this.#tabs.get(tabId);
+          if (!held?.takeover || held !== tab) return;
+          return this.#handoff.showCard(tabId, {
+            ...(held.takeoverInfo ?? {}),
+            url: current.url ?? held.url,
+          });
+        },
+        () => {
+          const held = this.#tabs.get(tabId);
+          if (!held?.takeover || held !== tab) return;
+          return this.#handoff.showCard(tabId, { ...(held.takeoverInfo ?? {}), url: held.url });
+        },
+      )
+      .catch(() => undefined);
   }
 
   /** Rei takes the tab lent most recently that it has not taken yet. */
@@ -235,6 +539,7 @@ export class TabRelay {
     const [tabId, held] = last;
     const tab = await this.#chrome.tabs.get(tabId);
     held.adopted = true;
+    this.#touch(tabId);
     return { tabId: String(tabId), url: tab.url ?? "", title: tab.title ?? "" };
   }
 
@@ -247,8 +552,19 @@ export class TabRelay {
     if (blocked) throw new RelayError(`${blocked} is one of the sites you keep from Rei.`);
     if (!/^https?:/.test(url)) throw new RelayError("Only a web page (http or https) can be lent to Rei.");
     await this.#attach(tabId);
-    this.#tabs.set(tabId, { lent: true, url, actedAt: 0, takeover: false, domains: new Map() });
-    await this.#group(tabId, tab.windowId);
+    const held: Tab = {
+      lent: true,
+      url,
+      actedAt: 0,
+      lastUsedAt: this.#now(),
+      takeover: false,
+      placement: "lent",
+      domains: new Map(),
+    };
+    this.#tabs.set(tabId, held);
+    const groupId = await this.#groups.addTab(tabId, tab.windowId, { expand: true }).catch(() => undefined);
+    if (groupId !== undefined) held.groupId = groupId;
+    await this.#saveTabs();
     this.#emit({ type: "tab.lent", tabId: String(tabId), url, title: tab.title ?? "" });
   }
 
@@ -270,6 +586,7 @@ export class TabRelay {
       tabs.map(async ([tabId, tab]) => {
         this.#leaving.add(tabId);
         try {
+          if (tab.takeover) await this.#handoff.hide(tabId);
           await this.#chrome.debugger.detach({ tabId }).catch(() => undefined);
           if (tab.lent) await this.#chrome.tabs.ungroup(tabId).catch(() => undefined);
           else await this.#chrome.tabs.remove(tabId).catch(() => undefined);
@@ -278,6 +595,8 @@ export class TabRelay {
         }
       }),
     );
+    await this.#chrome.storage.local.remove([TABS_KEY]).catch(() => undefined);
+    this.#options.onStateChange?.();
   }
 
   async #open(rawUrl: string, dims: { width?: number; height?: number }): Promise<unknown> {
@@ -286,17 +605,52 @@ export class TabRelay {
     const url = normalizeNavigateUrl(rawUrl);
     const blocked = this.#blockedBy(url);
     if (blocked) throw new RelayError(`${blocked} is one of the sites the owner keeps from Rei.`);
-    const win = await this.#chrome.windows.create({ url: "about:blank", focused: false, type: "normal", ...dims });
-    const tabId = win.tabs?.[0]?.id;
-    if (tabId === undefined || win.id === undefined) throw new RelayError("Chrome did not open a window.");
+    let placement: TabPlacement = this.#tabPlacement;
+    let tabId: number | undefined;
+    let windowId: number | undefined;
+    if (placement === "group") {
+      const focused = await this.#groups.focusedWindowId();
+      if (focused !== undefined) {
+        const opened = await this.#groups.createTab(focused).catch(() => undefined);
+        if (opened) {
+          tabId = opened.tabId;
+          windowId = opened.windowId;
+        }
+      }
+    }
+    if (tabId === undefined || windowId === undefined) {
+      placement = "window";
+      const win = await this.#chrome.windows.create({ url: "about:blank", focused: false, type: "normal", ...dims });
+      tabId = win.tabs?.[0]?.id;
+      windowId = win.id;
+      if (tabId === undefined || windowId === undefined) throw new RelayError("Chrome did not open a window.");
+    }
     try {
       await this.#attach(tabId);
     } catch (error) {
       await this.#chrome.tabs.remove(tabId).catch(() => undefined);
       throw error;
     }
-    this.#tabs.set(tabId, { lent: false, url, actedAt: this.#now(), takeover: false, domains: new Map() });
-    await this.#group(tabId, win.id);
+    const now = this.#now();
+    const held: Tab = {
+      lent: false,
+      url,
+      actedAt: now,
+      lastUsedAt: now,
+      takeover: false,
+      placement,
+      domains: new Map(),
+    };
+    this.#tabs.set(tabId, held);
+    const groupId = await this.#groups
+      .addTab(tabId, windowId, {
+        collapse: placement === "group",
+        mute: placement === "group",
+        position: placement === "group",
+      })
+      .catch(() => undefined);
+    if (groupId !== undefined) held.groupId = groupId;
+    await this.#saveTabs();
     if (url !== "about:blank") {
       try {
         await this.#trackedSend(tabId, { tabId }, "Page.navigate", { url });
@@ -353,6 +707,7 @@ export class TabRelay {
       tab.actedAt = this.#now();
     const target: DebuggeeTarget =
       typeof params.sessionId === "string" ? { tabId, sessionId: params.sessionId } : { tabId };
+    this.#touch(tabId);
     const result = await this.#trackedSend(tabId, target, method, args);
     const dot = method.indexOf(".");
     const domain = dot > 0 ? method.slice(0, dot) : "";
@@ -504,6 +859,7 @@ export class TabRelay {
       return;
     }
     const ownerEnded = reason === "canceled_by_user" || reason === "target_closed";
+    if (reason === "canceled_by_user") this.#detachNotices.record(hostOf(tab.url) || undefined);
     if (ownerEnded || tab.recoverAttempted) {
       this.#rejectInflight(tabId, message);
       this.#gone(
@@ -641,8 +997,28 @@ export class TabRelay {
     } catch {
       return;
     }
-    this.#tabs.set(tabId, { lent: false, url, actedAt: this.#now(), takeover: false, domains: new Map() });
-    await this.#group(tabId, tab.windowId);
+    const now = this.#now();
+    const placement = this.#tabPlacement;
+    const inTakeover = this.#tabs.get(opener)?.takeover === true;
+    const held: Tab = {
+      lent: false,
+      url,
+      actedAt: now,
+      lastUsedAt: now,
+      takeover: false,
+      placement,
+      domains: new Map(),
+    };
+    this.#tabs.set(tabId, held);
+    const groupId = await this.#groups
+      .addTab(tabId, tab.windowId, {
+        collapse: placement === "group" && !inTakeover,
+        mute: placement === "group" && !inTakeover,
+        position: placement === "group",
+      })
+      .catch(() => undefined);
+    if (groupId !== undefined) held.groupId = groupId;
+    await this.#saveTabs();
     this.#emit({
       type: "tab.opened",
       tabId: String(tabId),
@@ -783,6 +1159,10 @@ export class TabRelay {
     this.#tabs.delete(tabId);
     this.#netQuiet.disarm(tabId);
     this.#rejectInflight(tabId, "The tab was released.");
+    if (tab.takeover) {
+      await this.#handoff.hide(tabId);
+      this.#options.onStateChange?.();
+    }
     this.#leaving.add(tabId);
     try {
       await this.#chrome.debugger.detach({ tabId }).catch(() => undefined);
@@ -791,23 +1171,22 @@ export class TabRelay {
     } finally {
       this.#leaving.delete(tabId);
     }
+    await this.#saveTabs();
     if (reason) this.#emit({ type: "tab.closed", tabId: String(tabId), reason });
   }
 
   /** Chrome or the owner ended the tab or its debugger session. */
   #gone(tabId: number | undefined, reason: string): void {
-    if (tabId === undefined || this.#leaving.has(tabId) || !this.#tabs.delete(tabId)) return;
+    if (tabId === undefined || this.#leaving.has(tabId)) return;
+    const tab = this.#tabs.get(tabId);
+    if (!tab || !this.#tabs.delete(tabId)) return;
     this.#netQuiet.disarm(tabId);
-    this.#emit({ type: "tab.closed", tabId: String(tabId), reason });
-  }
-
-  async #group(tabId: number, windowId: number): Promise<void> {
-    try {
-      const groupId = await this.#chrome.tabs.group({ tabIds: tabId, createProperties: { windowId } });
-      await this.#chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "blue" });
-    } catch {
-      // A popup window cannot hold groups; the tab is still Rei's.
+    if (tab.takeover) {
+      void this.#handoff.hide(tabId);
+      this.#options.onStateChange?.();
     }
+    void this.#saveTabs();
+    this.#emit({ type: "tab.closed", tabId: String(tabId), reason });
   }
 
   /** The blocked entry `url` falls under, or undefined. */

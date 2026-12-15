@@ -53,11 +53,15 @@ describe("DeviceTabSource", () => {
     expect(tab).toEqual({ tabId: "tab-1", url: "http://a.example/", title: "A" });
     expect(await source.send(tab.tabId, "Runtime.evaluate", { expression: "1" }, "child")).toEqual({ ok: true });
     await source.resize(tab.tabId, { width: 800, height: 600 });
+    await source.setTakeover(tab.tabId, true, { agent: "Helper", reason: "Sign in" });
+    await source.setTakeover(tab.tabId, false);
     await source.close(tab.tabId);
     expect(f.calls.map((c) => [c.method, c.params])).toEqual([
       ["tab.open", { url: "http://a.example/", width: 1280, height: 900 }],
       ["tab.send", { tabId: "tab-1", method: "Runtime.evaluate", params: { expression: "1" }, sessionId: "child" }],
       ["tab.resize", { tabId: "tab-1", width: 800, height: 600 }],
+      ["tab.takeover", { tabId: "tab-1", active: true, agent: "Helper", reason: "Sign in" }],
+      ["tab.takeover", { tabId: "tab-1", active: false }],
       ["tab.close", { tabId: "tab-1" }],
     ]);
     expect(f.calls[1]!.timeoutMs).toBeGreaterThan(f.calls[0]!.timeoutMs);
@@ -93,6 +97,7 @@ describe("DeviceTabSource", () => {
       ),
     );
     source.onDownloadStart((s) => seen.push(`start ${s.tabId} ${s.downloadId ?? "-"} ${s.name} ${s.totalBytes}`));
+    source.onTakeoverContinue((tabId) => seen.push(`takeover ${tabId}`));
     const { tabId } = await source.open("http://a.example/", { width: 1, height: 1 });
 
     f.push({ type: "tab.event", tabId: "someone-elses", method: "Page.loadEventFired" });
@@ -112,7 +117,8 @@ describe("DeviceTabSource", () => {
       { fileError: "too large" },
     );
     f.push({ type: "download", tabId: "someone-elses", name: "c.txt" });
-    f.push({ type: "tab.closed", tabId: "popup", reason: "closed" });
+    f.push({ type: "tab.takeoverContinue", tabId });
+    f.push({ type: "tab.takeoverContinue", tabId: "someone-elses" });
     f.push({ type: "tab.closed", tabId: "popup", reason: "closed" });
     f.push("not an object");
 
@@ -124,6 +130,7 @@ describe("DeviceTabSource", () => {
       `start ${tabId} 7 a.txt 3`,
       `download ${tabId} 7 a.txt 3 file`,
       `download ${tabId} 8 b.iso 9000000000 too large`,
+      `takeover ${tabId}`,
       "closed popup closed",
     ]);
 

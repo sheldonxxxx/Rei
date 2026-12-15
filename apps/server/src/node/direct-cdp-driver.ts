@@ -3323,6 +3323,18 @@ export class DirectCdpDriver implements BrowserDriver {
       });
   }
 
+  setTakeover(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void {
+    const win = this.#wins.get(key);
+    if (!win || win.closing) return;
+    if (typeof this.#opts.source.setTakeover !== "function") return;
+    void this.#opts.source
+      .setTakeover(win.tabId, info.active, {
+        ...(info.reason ? { reason: info.reason } : {}),
+        ...(info.agent ? { agent: info.agent } : {}),
+      })
+      .catch((error) => this.#opts.log.warn("browser.takeover_failed", classifyError(error)));
+  }
+
   setDialogMode(key: string, mode: "auto" | "ask"): void {
     const win = this.#wins.get(key);
     if (!win) return;

@@ -27,6 +27,8 @@ final class BrowserRelay {
   private(set) var downloadProblem: String?
   /// Optional extra copy to `~/Downloads` when the owner turns that setting on.
   var saveToDownloads = false
+  /// "group" (collapsed, muted "Rei" group in the active window) or "window".
+  private var tabPlacement = "group"
   /// Staging paths awaiting `download.ack` (downloadId → path).
   private var stagedFiles: [String: String] = [:]
 
@@ -65,8 +67,12 @@ final class BrowserRelay {
   var code: (value: String, expires: Date)? { pairing.shown(now: Date()) }
 
   /// Listens while `on`; stopping drops the extension, which closes the tabs Rei opened.
-  func set(on: Bool, blocked: [String], saveToDownloads: Bool = false) {
+  func set(on: Bool, blocked: [String], saveToDownloads: Bool = false, tabPlacement: String = "group") {
     self.saveToDownloads = saveToDownloads
+    if tabPlacement != self.tabPlacement {
+      self.tabPlacement = tabPlacement
+      send(["type": "settings", "settings": ["tabPlacement": .string(tabPlacement)]])
+    }
     if blocked != self.blocked {
       self.blocked = blocked
       send(["type": "blocked", "blocked": .array(blocked.map(Value.string))])
@@ -242,7 +248,10 @@ final class BrowserRelay {
       connection = incoming
       self.browser = browser
       if let secret { write(["type": "paired", "secret": .string(secret)], to: incoming) }
-      var ready: Value = ["type": "ready", "blocked": .array(blocked.map(Value.string))]
+      var ready: Value = [
+        "type": "ready", "blocked": .array(blocked.map(Value.string)),
+        "settings": ["tabPlacement": .string(tabPlacement)],
+      ]
       if let downloadDir { ready["downloadDir"] = .string(downloadDir.path) }
       write(ready, to: incoming)
       onChange?()

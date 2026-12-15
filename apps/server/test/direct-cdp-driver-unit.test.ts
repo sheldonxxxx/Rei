@@ -55,6 +55,7 @@ interface Tab {
   iframe?: { frameId: string; loaderId: string; url: string; role: string; sessionId?: string };
   extraAx?: { id: number; role: string; name: string }[];
   actions: { method: string; params?: Record<string, unknown>; sessionId?: string }[];
+  takeovers?: { tabId: string; active: boolean; details: { agent?: string; reason?: string | null } }[];
 }
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
@@ -379,6 +380,17 @@ class FakeCdpSource implements TabSource {
     });
     this.emit(tab.tabId, "Page.lifecycleEvent", { frameId: tab.tabId, loaderId: `L${tab.loaderId}`, name: "load" });
     this.emit(tab.tabId, "net.quiet", {});
+  }
+
+  async setTakeover(
+    tabId: string,
+    active: boolean,
+    details: { agent?: string; reason?: string | null } = {},
+  ): Promise<void> {
+    const tab = this.tabs.get(tabId);
+    if (!tab) throw new Error("No tab with given id");
+    tab.takeovers ??= [];
+    tab.takeovers.push({ tabId, active, details });
   }
 
   async send(
@@ -1134,6 +1146,18 @@ describe("DirectCdpDriver over a fake TabSource", () => {
         ),
       )
       .toBe(true);
+    await driver.close();
+  });
+
+  it("forwards takeover start and end to the device tab source", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    driver.setTakeover("w", { active: true, reason: "Sign in", agent: "Helper" });
+    driver.setTakeover("w", { active: false });
+    expect(source.tabs.get("TAB1")?.takeovers).toEqual([
+      { tabId: "TAB1", active: true, details: { reason: "Sign in", agent: "Helper" } },
+      { tabId: "TAB1", active: false, details: {} },
+    ]);
     await driver.close();
   });
 });

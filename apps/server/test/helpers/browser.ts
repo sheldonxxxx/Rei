@@ -77,6 +77,7 @@ export class FakeBrowser implements BrowserDriver {
   previews: HtmlPreviewOptions[] = [];
   previewResponder: ((opts: HtmlPreviewOptions) => Partial<HtmlPreviewResult>) | undefined;
   downloadLimit: (() => number) | undefined;
+  takeovers: { key: string; active: boolean; reason?: string | null; agent?: string }[] = [];
   readonly #listeners = new Set<(e: DriverEvent) => void>();
 
   page(url: string, page: FakePage): this {
@@ -285,6 +286,10 @@ export class FakeBrowser implements BrowserDriver {
     const w = this.wins.get(key);
     if (w) w.dialogMode = mode;
     this.calls.push(`dialogMode ${key} ${mode}`);
+  }
+  setTakeover(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void {
+    this.takeovers.push({ key, ...info });
+    this.calls.push(`setTakeover ${key} ${info.active}`);
   }
   armDownload(key: string): void {
     this.#win(key);

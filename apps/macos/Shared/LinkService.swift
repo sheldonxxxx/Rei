@@ -1,6 +1,19 @@
 import Foundation
 import Security
 
+/// Where agent tabs open in the owner's Chrome: the collapsed, muted "Rei" group in the active window, or a separate window.
+enum BrowserTabPlacement: String, Codable, Equatable, Sendable {
+  case group
+  case window
+
+  var label: String {
+    switch self {
+    case .group: "Collapsed Rei group"
+    case .window: "Separate window"
+    }
+  }
+}
+
 /// Rei Link's settings, in `~/Library/Application Support/Rei/link.json` (0600).
 struct LinkSettings: Codable, Equatable, Sendable {
   /// The server's origin; nil when signed out.
@@ -13,6 +26,8 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var browserSaveToDownloads = false
   /// Human-paced pointer movement and typing for the browser (off by default).
   var browserHumanInput = false
+  /// Tab placement for agent-opened tabs: a collapsed, muted "Rei" group or a separate window.
+  var browserTabPlacement = BrowserTabPlacement.group
   /// Lend added folders so chats can work in them.
   var foldersEnabled = false
   /// Folders a chat can work in.
@@ -38,6 +53,7 @@ struct LinkSettings: Codable, Equatable, Sendable {
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
     browserSaveToDownloads = try c.decodeIfPresent(Bool.self, forKey: .browserSaveToDownloads) ?? false
     browserHumanInput = try c.decodeIfPresent(Bool.self, forKey: .browserHumanInput) ?? false
+    browserTabPlacement = try c.decodeIfPresent(BrowserTabPlacement.self, forKey: .browserTabPlacement) ?? .group
     foldersEnabled = try c.decodeIfPresent(Bool.self, forKey: .foldersEnabled) ?? false
     folders = (try c.decodeIfPresent([Value].self, forKey: .folders) ?? []).compactMap { entry in
       (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(FolderConfig.self, from: $0) }

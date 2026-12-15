@@ -33,6 +33,8 @@ export interface TabSource {
    * Rejects with an Error whose message is the CDP error message, and whose numeric `code` is the CDP code if known.
    */
   send(tabId: string, method: string, params?: object, sessionId?: string): Promise<unknown>;
+  /** Marks whether the owner is in an active takeover of this tab (the device extension shows local UI). */
+  setTakeover?(tabId: string, active: boolean, details?: { reason?: string | null; agent?: string }): Promise<void>;
   /** CDP events of a tab, and of its child sessions with their `sessionId`. */
   onEvent(listener: (tabId: string, method: string, params: unknown, sessionId?: string) => void): () => void;
   /**

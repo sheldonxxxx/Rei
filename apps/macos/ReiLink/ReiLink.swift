@@ -179,7 +179,7 @@ final class LinkController {
     let settings = store.settings
     relay.set(
       on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins,
-      saveToDownloads: settings.browserSaveToDownloads)
+      saveToDownloads: settings.browserSaveToDownloads, tabPlacement: settings.browserTabPlacement.rawValue)
     mcp.set(settings.mcpServers, lending: settings.lend && settings.server != nil)
     envStreams.set(settings, lending: settings.lend && settings.server != nil)
     if DevLink.target != nil, settings.browser, !relay.paired, relay.code == nil {

@@ -20,11 +20,41 @@ export interface ChromeTab {
   title?: string;
   openerTabId?: number;
   groupId?: number;
+  pinned?: boolean;
+  active?: boolean;
+  muted?: boolean;
+  mutedInfo?: { muted: boolean };
+  status?: string;
+}
+
+export interface ChromeGroup {
+  id: number;
+  windowId?: number;
+  title?: string;
+  color?: string;
+  collapsed?: boolean;
 }
 
 export interface ChromeWindow {
   id?: number;
+  focused?: boolean;
   tabs?: ChromeTab[];
+}
+
+export interface ChromeNotificationOptions {
+  type: "basic";
+  iconUrl: string;
+  title: string;
+  message: string;
+  priority?: number;
+  requireInteraction?: boolean;
+}
+
+export interface ExecuteScriptInjection {
+  target: { tabId: number; allFrames?: boolean };
+  world?: "ISOLATED" | "MAIN";
+  func: (...args: never[]) => unknown;
+  args?: unknown[];
 }
 
 export interface DownloadItem {
@@ -84,8 +114,23 @@ export interface ChromeApi {
   };
   tabs: {
     get(tabId: number): Promise<ChromeTab>;
+    create(data: {
+      windowId?: number;
+      url?: string;
+      active?: boolean;
+      index?: number;
+      pinned?: boolean;
+    }): Promise<ChromeTab>;
+    update(tabId: number, props: { muted?: boolean; pinned?: boolean; active?: boolean }): Promise<ChromeTab>;
     remove(tabId: number): Promise<void>;
-    query(info: { active?: boolean; currentWindow?: boolean }): Promise<ChromeTab[]>;
+    query(info: {
+      active?: boolean;
+      currentWindow?: boolean;
+      windowId?: number;
+      pinned?: boolean;
+      groupId?: number;
+      lastFocusedWindow?: boolean;
+    }): Promise<ChromeTab[]>;
     group(options: {
       tabIds: number | number[];
       groupId?: number;
@@ -94,10 +139,19 @@ export interface ChromeApi {
     ungroup(tabIds: number | number[]): Promise<void>;
     onCreated: ChromeEvent<(tab: ChromeTab) => void>;
     onRemoved: ChromeEvent<(tabId: number) => void>;
-    onUpdated: ChromeEvent<(tabId: number, change: { url?: string; groupId?: number }, tab: ChromeTab) => void>;
+    onUpdated: ChromeEvent<
+      (
+        tabId: number,
+        change: { url?: string; status?: string; groupId?: number; pinned?: boolean; muted?: boolean },
+        tab: ChromeTab,
+      ) => void
+    >;
+    onActivated: ChromeEvent<(info: { tabId: number; windowId: number }) => void>;
   };
   tabGroups: {
     update(groupId: number, props: { title?: string; color?: string; collapsed?: boolean }): Promise<unknown>;
+    get(groupId: number): Promise<ChromeGroup>;
+    move(groupId: number, props: { windowId?: number; index: number }): Promise<unknown>;
   };
   windows: {
     create(data: {
@@ -107,7 +161,11 @@ export interface ChromeApi {
       focused?: boolean;
       type?: "normal";
     }): Promise<ChromeWindow>;
-    update(windowId: number, info: { width?: number; height?: number; state?: "normal" }): Promise<unknown>;
+    update(
+      windowId: number,
+      info: { width?: number; height?: number; state?: "normal"; focused?: boolean },
+    ): Promise<unknown>;
+    getLastFocused(filter?: { windowTypes?: string[] }): Promise<ChromeWindow>;
   };
   downloads: {
     search(query: { id: number }): Promise<DownloadItem[]>;
@@ -123,4 +181,23 @@ export interface ChromeApi {
     onCompleted: WebRequestEvent;
     onErrorOccurred: WebRequestEvent;
   };
+  notifications: {
+    create(id: string, options: ChromeNotificationOptions): Promise<unknown>;
+    clear(id: string): Promise<unknown>;
+    onClicked: ChromeEvent<(id: string) => void>;
+  };
+  scripting: {
+    executeScript(injection: ExecuteScriptInjection): Promise<unknown>;
+  };
+  alarms: {
+    create(name: string, info: { delayInMinutes?: number; periodInMinutes?: number }): Promise<unknown>;
+    get(name: string): Promise<{ name: string; scheduledTime?: number; periodInMinutes?: number } | undefined>;
+    clear(name: string): Promise<unknown>;
+    onAlarm: ChromeEvent<(alarm: { name: string }) => void>;
+  };
+  action: {
+    setBadgeText(details: { text: string; tabId?: number }): Promise<unknown>;
+    setBadgeBackgroundColor(details: { color: string; tabId?: number }): Promise<unknown>;
+  };
+  runtime?: { getURL?(path: string): string };
 }
