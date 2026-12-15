@@ -1,4 +1,5 @@
 import type { ViewerMountOptions } from "@file-viewer/core/browser";
+import { render as rawRender } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { NativeDocument } from "./NativeDocument.tsx";
@@ -84,6 +85,14 @@ describe("NativeDocument controls", () => {
     expect(native.load).toHaveBeenCalledOnce();
     view.unmount();
     expect(native.destroy).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("renders its toolbar without the web app's TooltipProvider (the Android viewer entry)", async () => {
+    const onError = vi.fn();
+    rawRender(<NativeDocument bytes={new ArrayBuffer(8)} name="report.pdf" onError={onError} onLocation={() => {}} />);
+    expect(await screen.findByRole("group", { name: "Document controls" })).toBeTruthy();
+    expect(screen.getByLabelText("Document: report.pdf")).toBeTruthy();
     expect(onError).not.toHaveBeenCalled();
   });
 

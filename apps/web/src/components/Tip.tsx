@@ -14,7 +14,8 @@ function quietFocus(e: FocusEvent<HTMLElement>) {
 
 /** A tooltip on one control: hover or keyboard focus shows `label` (and the `shortcut` as keys). The child keeps its own aria-label.
  *  Tooltips use layer 60, above dialogs (40) and popups (50).
- *  A single TooltipProvider is mounted in main.tsx (and in tests via @/test/render.tsx) so skip-delay works across adjacent controls. */
+ *  The app shell mounts a TooltipProvider in main.tsx (and tests via @/test/render.tsx) so skip-delay works across
+ *  adjacent controls; standalone entries such as NativeDocument mount their own. */
 export function Tip({
   label,
   shortcut,
