@@ -3,9 +3,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DriverEvent } from "../src/browser/driver.ts";
 import { fieldRefusal } from "../src/browser/effects.ts";
 import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
-import { CdpBrowserDriver, isAgentDownload, isSubframeRequest, labelsOf } from "../src/node/browser-cdp.ts";
+import {
+  CdpBrowserDriver,
+  fetchInterceptPatterns,
+  isAgentDownload,
+  isFetchResponsePause,
+  isSubframeRequest,
+  labelsOf,
+} from "../src/node/browser-cdp.ts";
+import { DeviceCdpRelay } from "../src/node/device-cdp-relay.ts";
 import { nullLogger } from "../src/util/log.ts";
 import { ACTION_FAILURES, serveBrowserFixtures } from "./fixtures/browser.ts";
+import { ChromiumTabSource } from "./fixtures/chromium-tab-source.ts";
 
 // The CDP adapter against a real Chromium: set REI_BROWSER_CDP to the browser container's DevTools endpoint
 // (for example `docker run -p 127.0.0.1:19223:9223 rei/browser:dev`, then http://127.0.0.1:19223). Skipped otherwise.
@@ -101,6 +110,31 @@ describe("isSubframeRequest", () => {
     expect(isSubframeRequest(undefined, "frame-main")).toBe(false);
     expect(isSubframeRequest("frame-child", undefined)).toBe(false);
     expect(isSubframeRequest("", "frame-main")).toBe(false);
+  });
+});
+
+describe("fetchInterceptPatterns", () => {
+  it("adds the device Response stage only while automated and keeps the Request guard separate", () => {
+    expect(fetchInterceptPatterns({ guard: false, device: true, dialogMode: "auto" })).toEqual([
+      { resourceType: "Document", requestStage: "Response" },
+    ]);
+    expect(fetchInterceptPatterns({ guard: true, device: true, dialogMode: "auto" })).toEqual([
+      { resourceType: "Document", requestStage: "Request" },
+      { resourceType: "Document", requestStage: "Response" },
+    ]);
+    expect(fetchInterceptPatterns({ guard: false, device: true, dialogMode: "ask" })).toEqual([]);
+    expect(fetchInterceptPatterns({ guard: true, device: false, dialogMode: "auto" })).toEqual([
+      { resourceType: "Document", requestStage: "Request" },
+    ]);
+  });
+});
+
+describe("isFetchResponsePause", () => {
+  it("classifies status, headers and response network errors as Response stage", () => {
+    expect(isFetchResponsePause({ responseStatusCode: 200 })).toBe(true);
+    expect(isFetchResponsePause({ responseHeaders: [] })).toBe(true);
+    expect(isFetchResponsePause({ responseErrorReason: "NameNotResolved" })).toBe(true);
+    expect(isFetchResponsePause({})).toBe(false);
   });
 });
 
@@ -721,5 +755,193 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
     expect((await d.pageInfo("r")).title).toBe("second");
     await d.closeWindow("r");
     await d.close();
+  });
+});
+
+describe.skipIf(!ENDPOINT)("CdpBrowserDriver device downloads against a real Chromium", () => {
+  let fixtures: Awaited<ReturnType<typeof serveBrowserFixtures>>;
+  let source: ChromiumTabSource;
+  let relay: DeviceCdpRelay;
+  let driver: CdpBrowserDriver;
+  const events: DriverEvent[] = [];
+  const title = async (key: string) => (await driver.pageInfo(key)).title;
+  const snapshot = async (key: string) => {
+    const raw = await driver.snapshot(key);
+    return mapSnapshotRefs(raw.raw, (ref) => snapshotRef(raw, ref));
+  };
+  const downloadFor = async (key: string, mark: number, ms = 10_000) => {
+    await until(() => events.slice(mark).some((event) => event.type === "download" && event.key === key), ms);
+    const done = events.slice(mark).find((event) => event.type === "download" && event.key === key);
+    if (done?.type !== "download") throw new Error("missing download event");
+    return done;
+  };
+  const bytesOf = (event: Extract<DriverEvent, { type: "download" }>) =>
+    new TextDecoder().decode(event.file ?? new Uint8Array());
+
+  beforeAll(async () => {
+    fixtures = await serveBrowserFixtures();
+    source = new ChromiumTabSource(ENDPOINT!, { rejectDownloadBehavior: true });
+    relay = await DeviceCdpRelay.start({ source, log: nullLogger });
+    driver = new CdpBrowserDriver({ endpoint: relay.endpoint, device: true, log: nullLogger });
+    driver.onEvent((event) => events.push(event));
+  });
+  afterAll(async () => {
+    await driver.close().catch(() => undefined);
+    await relay.close().catch(() => undefined);
+    await source.dispose().catch(() => undefined);
+    await fixtures.close();
+  });
+
+  it("intercepts Content-Disposition attachments, binary MIME, redirects, hidden iframes and large bodies (Path C)", async () => {
+    const key = "dev-path-c";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/attachment`);
+      let mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download attachment"));
+      let done = await downloadFor(key, mark);
+      expect(done).toMatchObject({
+        download: {
+          name: "attachment.txt",
+          mediaType: "text/plain",
+          size: "attachment bytes".length,
+          state: "complete",
+          path: "",
+        },
+      });
+      expect(bytesOf(done)).toBe("attachment bytes");
+
+      await driver.goto(key, `${fixtures.origin}/binary`);
+      mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download binary"));
+      done = await downloadFor(key, mark);
+      expect(done).toMatchObject({ download: { name: "binary.bin", state: "complete", size: "binary bytes".length } });
+      expect(bytesOf(done)).toBe("binary bytes");
+
+      await driver.goto(key, `${fixtures.origin}/iframe-download`);
+      mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "button", "Download in frame"));
+      done = await downloadFor(key, mark);
+      expect(done).toMatchObject({ download: { name: "attachment.txt", state: "complete" } });
+      expect(bytesOf(done)).toBe("attachment bytes");
+
+      await driver.goto(key, `${fixtures.origin}/redirect-download`);
+      mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download redirected"));
+      done = await downloadFor(key, mark);
+      expect(done).toMatchObject({ download: { name: "attachment.txt", state: "complete" } });
+      expect(bytesOf(done)).toBe("attachment bytes");
+
+      mark = events.length;
+      await expect(driver.goto(key, `${fixtures.origin}/redirect-attachment`)).rejects.toThrow(/Library/);
+      done = await downloadFor(key, mark);
+      expect(done).toMatchObject({ download: { name: "attachment.txt", state: "complete" } });
+
+      mark = events.length;
+      await expect(driver.goto(key, `${fixtures.origin}/big-attachment.bin`)).rejects.toThrow(/Library/);
+      done = await downloadFor(key, mark, 15_000);
+      expect(done).toMatchObject({
+        download: { name: "big-attachment.bin", state: "complete", size: 700_000 },
+      });
+      if (done.type === "download") expect(done.file).toHaveLength(700_000);
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
+
+  it("intercepts Path B links, blobs, data URLs, target=_blank, big streams, prevented and restricted clicks", async () => {
+    const key = "dev-path-b";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/path-b`);
+      const clickNamed = async (name: string) => {
+        const mark = events.length;
+        await driver.click(key, ref(await snapshot(key), "link", name));
+        return { mark, done: await downloadFor(key, mark) };
+      };
+      let { done } = await clickNamed("Download report");
+      expect(done).toMatchObject({ download: { name: "report.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("downloaded bytes");
+
+      ({ done } = await clickNamed("Download blob"));
+      expect(done).toMatchObject({ download: { name: "blob.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("blob bytes");
+
+      ({ done } = await clickNamed("Download data"));
+      expect(done).toMatchObject({ download: { name: "data.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("hello data");
+
+      const blankMark = events.length;
+      ({ done } = await clickNamed("Download blank"));
+      expect(done).toMatchObject({ download: { name: "blank.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("downloaded bytes");
+      expect(await title(key)).toBe("Path B");
+      expect(events.slice(blankMark).some((event) => event.type === "popup")).toBe(false);
+
+      const bigMark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download big"));
+      done = await downloadFor(key, bigMark, 15_000);
+      expect(done).toMatchObject({ download: { name: "big.txt", state: "complete", size: 1024 * 1024 + 4096 } });
+
+      const skipMark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Prevented"));
+      await driver.click(key, ref(await snapshot(key), "link", "Restricted"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(events.slice(skipMark).some((event) => event.type === "download")).toBe(false);
+      expect(await title(key)).toBe("Path B");
+
+      await driver.goto(key, `${fixtures.origin}/save-picker`);
+      const pickerMark = events.length;
+      await driver.click(key, ref(await snapshot(key), "button", "Save note"));
+      done = await downloadFor(key, pickerMark);
+      expect(done).toMatchObject({ download: { name: "note.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("saved via picker");
+      expect(await title(key)).toBe("saved");
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
+
+  it("matches a Path B cross-origin CORS fallback hint in Path C", async () => {
+    const key = "dev-cors-hint";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/cors-hint`);
+      const mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download cross-origin"));
+      const done = await downloadFor(key, mark);
+      expect(done).toMatchObject({ download: { name: "cors.txt", state: "complete", path: "" } });
+      expect(bytesOf(done)).toBe("cors hinted text");
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
+
+  it("reports HTTP error responses as interrupted downloads instead of saving error pages", async () => {
+    const key = "dev-download-errors";
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/cors-error-hint`);
+      let mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download cross-origin"));
+      let done = await downloadFor(key, mark);
+      expect(done).toMatchObject({
+        download: { name: "error.txt", state: "interrupted", size: 0, error: "HTTP 404" },
+      });
+      expect(done.type === "download" ? done.file : undefined).toBeUndefined();
+
+      await driver.goto(key, `${fixtures.origin}/missing-attachment-page`);
+      mark = events.length;
+      await driver.click(key, ref(await snapshot(key), "link", "Download missing"));
+      done = await downloadFor(key, mark);
+      expect(done).toMatchObject({
+        download: { name: "missing.txt", state: "interrupted", size: 0, error: "HTTP 404" },
+      });
+      expect(events.slice(mark).some((event) => event.type === "download" && event.download.state === "complete")).toBe(
+        false,
+      );
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
   });
 });

@@ -189,14 +189,14 @@ private struct ThisMacBrowser: View {
         }
         Toggle(isOn: Binding(get: { settings.browserSaveToDownloads }, set: { on in change(model) { $0.browserSaveToDownloads = on } })) {
           GeneralLabel(
-            "Also save downloaded files to ~/Downloads",
-            help: "The chat's Library gets every downloaded file either way. Turning this on also copies it to ~/Downloads (macOS may ask to allow Rei Link access to Downloads).")
+            "Also copy fallback downloads to ~/Downloads",
+            help: "Agent downloads go directly to the chat's Library. Files Chrome handles during takeover or as a fallback can also be copied to ~/Downloads when they are saved elsewhere (macOS may ask to allow Rei Link access to Downloads).")
         }
         .toggleStyle(.switch)
       } header: {
         Text("Downloads")
       } footer: {
-        Text("Agent downloads go to a private staging folder to avoid Save As prompts, then to the chat's Library.")
+        Text("Agent downloads are intercepted before Chrome's download manager and saved directly to the chat's Library without a Save As prompt. Fallback downloads use Chrome's normal flow and are sent to the Library when possible.")
           .foregroundStyle(Ink.support)
       }
       .disabled(!settings.lend)
@@ -241,8 +241,8 @@ private struct ThisMacBrowser: View {
 
   static func downloadsState(_ browser: BrowserStatus, lent: Bool) -> String {
     if !lent { return "Not available (browser not lent)" }
-    if browser.downloadsReady { return "Staging folder ready" }
-    return browser.downloadsError == nil ? "Checking staging folder…" : "Staging folder unavailable"
+    if browser.downloadsReady { return "Fallback folder ready" }
+    return browser.downloadsError == nil ? "Checking fallback folder…" : "Fallback folder unavailable"
   }
 
   private func add() {

@@ -28,16 +28,20 @@ export class ChromiumTabSource implements TabSource {
   #browser: Promise<{ call: (method: string, params?: object) => Promise<unknown>; ws: WebSocket }> | undefined;
   #context: Promise<string> | undefined;
   readonly #proxy: string | undefined;
+  readonly #rejectDownloadBehavior: boolean;
   #next = 0;
   readonly #lent: OpenedTab[] = [];
 
   /**
    * `endpoint`: the DevTools HTTP endpoint, such as http://127.0.0.1:9222. `proxy`: open the tabs in a browser context
    * that loads every page through this HTTP proxy (`127.0.0.1:8080`), so a test can serve any host on port 80.
+   * `rejectDownloadBehavior`: behave like a real Chrome extension's `chrome.debugger`, which rejects
+   * `Browser/Page.setDownloadBehavior` with "Not allowed".
    */
-  constructor(endpoint: string, options: { proxy?: string } = {}) {
+  constructor(endpoint: string, options: { proxy?: string; rejectDownloadBehavior?: boolean } = {}) {
     this.#origin = new URL(endpoint).origin;
     this.#proxy = options.proxy;
+    this.#rejectDownloadBehavior = options.rejectDownloadBehavior === true;
   }
 
   async open(url: string, size: TabSize): Promise<OpenedTab> {
@@ -127,6 +131,11 @@ export class ChromiumTabSource implements TabSource {
   }
 
   send(tabId: string, method: string, params?: object, sessionId?: string): Promise<unknown> {
+    if (
+      this.#rejectDownloadBehavior &&
+      (method === "Browser.setDownloadBehavior" || method === "Page.setDownloadBehavior")
+    )
+      return Promise.reject(new Error("Not allowed"));
     const tab = this.#tabs.get(tabId);
     if (!tab) return Promise.reject(new Error("No tab with given id"));
     const id = ++this.#next;

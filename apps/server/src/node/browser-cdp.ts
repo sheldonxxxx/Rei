@@ -48,6 +48,22 @@ import { InputMapper } from "../browser/input.ts";
 import { ACTIONABLE, nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
 import { LENT_URL } from "../browser/tab-source.ts";
 import { classifyError, type Logger } from "../util/log.ts";
+import {
+  DOWNLOAD_BINDING_PREFIX,
+  DOWNLOAD_HINT_TTL_MS,
+  type DownloadHint,
+  type DownloadInterceptConfig,
+  downloadLimitError,
+  downloadNameFromUrl,
+  filenameFromDisposition,
+  installDownloadIntercept,
+  isAttachmentDisposition,
+  isDownloadableContentType,
+  isDownloadableResponseStatus,
+  PageDownloadReceiver,
+  readPausedResponse,
+  sanitizeDownloadName,
+} from "./browser-download-intercept.ts";
 import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-picker.ts";
 import { BrowserRefs } from "./browser-refs.ts";
 import { installSaveFilePicker } from "./browser-save-picker.ts";
@@ -92,11 +108,24 @@ interface Win {
   dialog: Dialog | undefined;
   /** Called when a dialog starts waiting for the user: a pending input event is blocked behind it, not lost. */
   onDialog: Set<() => void>;
+  /** Actions waiting for a navigation settle wake when Path C intercepts the navigation as a download. */
+  onInterceptedDownload: Set<() => void>;
   onFileChooser?: (chooser: FileChooser) => boolean;
   guard: ((url: URL) => boolean) | null;
-  fetchOn: boolean;
+  /** Fetch.enable patterns key currently applied for this window ("" when disabled). */
+  fetchKey: string;
   /** Top-level frame ID for `key`, so `#onPaused` guards only main-frame navigations and leaves embedded iframes alone. */
   mainFrameId: string | undefined;
+  /** Random per-window page download binding and its nonce. */
+  downloadBinding: string;
+  downloadNonce: string;
+  /** Receives chunked downloads delivered from the page through the binding. */
+  downloadsFromPage: PageDownloadReceiver;
+  /** Recent Path B CORS-fallback hints for Path C response matching. */
+  downloadHints: DownloadHint[];
+  /** When Path C last intercepted a response, for the goto() ERR_ABORTED message. */
+  lastInterceptedDownloadAt?: number;
+  lastInterceptedDownloadName?: string;
   screencast:
     | {
         onFrame: (jpeg: Uint8Array) => void;
@@ -131,6 +160,28 @@ interface CdpDownloadState {
   finish: (state: string) => void;
 }
 
+interface FetchPausedEvent {
+  requestId: string;
+  frameId?: string;
+  request: { url: string; method?: string };
+  responseStatusCode?: number;
+  responseHeaders?: { name: string; value: string }[];
+  responseErrorReason?: string;
+}
+
+/** Whether a Fetch.requestPaused event is for the Response stage (including network errors at that stage). */
+export function isFetchResponsePause(event: {
+  responseStatusCode?: number;
+  responseHeaders?: unknown[];
+  responseErrorReason?: string;
+}): boolean {
+  return (
+    event.responseStatusCode !== undefined ||
+    event.responseHeaders !== undefined ||
+    event.responseErrorReason !== undefined
+  );
+}
+
 const DOWNLOAD_ACTION_MS = 15_000;
 const DOWNLOAD_ARM_MS = 60_000;
 const DEFAULT_DOWNLOAD_LIMIT = 100 * 1024 * 1024;
@@ -138,6 +189,19 @@ const DEFAULT_DOWNLOAD_LIMIT = 100 * 1024 * 1024;
 /** Whether a container download is close enough to an agent action / explicit browser_download to be allowed. */
 export function isAgentDownload(lastActionAt: number, armedAt: number | undefined, now: number): boolean {
   return now - lastActionAt < DOWNLOAD_ACTION_MS || (armedAt !== undefined && now - armedAt < DOWNLOAD_ARM_MS);
+}
+
+/** Fetch.enable patterns for a window: Request stage for the navigation guard, Response stage on device tabs in auto. */
+export function fetchInterceptPatterns(options: {
+  guard: boolean;
+  device: boolean;
+  dialogMode: "auto" | "ask";
+}): { resourceType: "Document"; requestStage: "Request" | "Response" }[] {
+  const patterns: { resourceType: "Document"; requestStage: "Request" | "Response" }[] = [];
+  if (options.guard) patterns.push({ resourceType: "Document", requestStage: "Request" });
+  if (options.device && options.dialogMode === "auto")
+    patterns.push({ resourceType: "Document", requestStage: "Response" });
+  return patterns;
 }
 
 const ACTION_MS = 10_000;
@@ -487,6 +551,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           this.#noteDownloadProgress(event),
         );
         await context.addInitScript(installOpenFilePicker);
+        await context.addInitScript(installDownloadIntercept);
         await context.addInitScript(installSaveFilePicker);
         if (!this.#opts.device) await this.#setupDownloads(bcdp);
         await this.#adopt(context, bcdp);
@@ -581,7 +646,11 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (this.#poll) clearInterval(this.#poll);
     this.#poll = undefined;
     const keys = [...this.#wins.keys()];
-    for (const win of this.#wins.values()) this.#stopScreencast(win);
+    for (const win of this.#wins.values()) {
+      this.#stopScreencast(win);
+      win.downloadsFromPage.clear();
+      win.downloadHints = [];
+    }
     this.#wins.clear();
     this.#finishDownloads("canceled");
     if (this.#releasing) {
@@ -814,7 +883,44 @@ export class CdpBrowserDriver implements BrowserDriver {
     const frameTree = (await cdp.send("Page.getFrameTree").catch(() => undefined)) as
       | { frameTree?: { frame?: { id?: string } } }
       | undefined;
-    const win: Win = {
+    let win!: Win;
+    const downloadsFromPage = new PageDownloadReceiver({
+      canStart: () => this.#pageDownloadCanStart(win),
+      canContinue: () => win.dialogMode === "auto" && this.#wins.get(win.key) === win && !win.closing,
+      limit: () => this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT,
+      started: (name, totalBytes) => this.#emit({ type: "download.started", key: win.key, name, totalBytes }),
+      completed: (download) => {
+        win.lastInterceptedDownloadAt = Date.now();
+        win.lastInterceptedDownloadName = download.name;
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name: download.name,
+            size: download.size,
+            mediaType: download.mediaType,
+            path: "",
+            state: "complete",
+          },
+          file: download.file,
+        });
+      },
+      failed: (name, size, error) =>
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size,
+            mediaType: "application/octet-stream",
+            path: "",
+            state: "interrupted",
+            error,
+          },
+        }),
+      hinted: (hint) => this.#noteDownloadHint(win, hint),
+    });
+    win = {
       key,
       page,
       cdp,
@@ -825,16 +931,47 @@ export class CdpBrowserDriver implements BrowserDriver {
       dialogMode: "auto",
       dialog: undefined,
       onDialog: new Set(),
+      onInterceptedDownload: new Set(),
       guard: null,
-      fetchOn: false,
+      fetchKey: "",
       mainFrameId: frameTree?.frameTree?.frame?.id ?? targetId,
+      downloadBinding: `${DOWNLOAD_BINDING_PREFIX}${randomBytes(8).toString("hex")}`,
+      downloadNonce: randomBytes(16).toString("hex"),
+      downloadsFromPage,
+      downloadHints: [],
       screencast: undefined,
       url: page.url(),
       title: "",
       closing: false,
       lastAgentActionAt: 0,
     };
-    // A lent tab is already on its document (addInitScript only runs on later loads): install the save-picker hook now.
+    await cdp.send("Runtime.enable").catch(() => undefined);
+    await cdp
+      .send("Runtime.addBinding", { name: win.downloadBinding })
+      .catch((error) => this.#opts.log.warn("browser.download_binding_failed", classifyError(error)));
+    cdp.on("Runtime.bindingCalled", (event: { name?: string; payload?: string }) => {
+      if (event.name === win.downloadBinding && typeof event.payload === "string")
+        win.downloadsFromPage.message(event.payload, win.downloadNonce);
+    });
+    const config = this.#pageDownloadConfig(win);
+    await cdp
+      .send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.__reiDownloadConfig = ${JSON.stringify(config)};`,
+      })
+      .catch(() => undefined);
+    // A lent tab is already on its document (addInitScript only runs on later loads): install the hooks now.
+    await within(
+      page
+        .evaluate((next) => {
+          (window as unknown as { __reiDownloadConfig?: unknown }).__reiDownloadConfig = next;
+        }, config)
+        .catch(() => undefined),
+      2_000,
+    );
+    await within(
+      page.evaluate(installDownloadIntercept).catch(() => undefined),
+      2_000,
+    );
     await within(
       page.evaluate(installSaveFilePicker).catch(() => undefined),
       2_000,
@@ -848,6 +985,8 @@ export class CdpBrowserDriver implements BrowserDriver {
         if (win.closing || this.#wins.get(key) !== win) return;
         this.#wins.delete(key);
         this.#stopScreencast(win);
+        win.downloadsFromPage.clear();
+        win.downloadHints = [];
         const detail = this.#opts.closedReason?.(targetId);
         this.#emit({ type: "closed", key, reason: "closed", ...(detail ? { detail } : {}) });
       }, 300);
@@ -857,6 +996,8 @@ export class CdpBrowserDriver implements BrowserDriver {
       this.#wins.delete(key);
       win.closing = true;
       this.#stopScreencast(win);
+      win.downloadsFromPage.clear();
+      win.downloadHints = [];
       void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(() => undefined);
       this.#emit({ type: "closed", key, reason: "crashed" });
     });
@@ -896,8 +1037,10 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
     cdp.on(
       "Fetch.requestPaused",
-      (e: { requestId: string; frameId?: string; request: { url: string } }) => void this.#onPaused(win, e),
+      (e: FetchPausedEvent) =>
+        void this.#onPaused(win, e).catch((error) => this.#opts.log.warn("browser.fetch_failed", classifyError(error))),
     );
+    await this.#updateFetch(win);
     return win;
   }
 
@@ -907,10 +1050,190 @@ export class CdpBrowserDriver implements BrowserDriver {
     win.closing = true;
     this.#wins.delete(key);
     this.#stopScreencast(win);
+    win.downloadsFromPage.clear();
+    win.downloadHints = [];
     if (win.dialog) await win.dialog.dismiss().catch(() => undefined);
     await this.#guard("close window", async () => {
       await this.#bcdp?.send("Target.closeTarget", { targetId: win.targetId }).catch(() => undefined);
     }).catch(() => undefined);
+  }
+
+  #pageDownloadConfig(win: Win): DownloadInterceptConfig {
+    return {
+      binding: win.downloadBinding,
+      nonce: win.downloadNonce,
+      maxBytes: this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT,
+    };
+  }
+
+  /** Page-delivered downloads need the dialog in auto mode, a live window, and a recent agent action / browser_download. */
+  #pageDownloadCanStart(win: Win): boolean {
+    return (
+      win.dialogMode === "auto" &&
+      this.#wins.get(win.key) === win &&
+      !win.closing &&
+      isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())
+    );
+  }
+
+  #noteDownloadHint(win: Win, hint: DownloadHint): void {
+    const now = Date.now();
+    win.downloadHints = win.downloadHints.filter((item) => now - item.at < DOWNLOAD_HINT_TTL_MS);
+    win.downloadHints.push({ ...hint, at: now });
+    if (win.downloadHints.length > 10) win.downloadHints.splice(0, win.downloadHints.length - 10);
+  }
+
+  #findDownloadHint(win: Win, url: string): DownloadHint | undefined {
+    const now = Date.now();
+    win.downloadHints = win.downloadHints.filter((item) => now - item.at < DOWNLOAD_HINT_TTL_MS);
+    const withoutHash = (value: string): string => value.split("#")[0] ?? value;
+    return win.downloadHints.find((hint) => hint.url === url || withoutHash(hint.url) === withoutHash(url));
+  }
+
+  #removeDownloadHint(win: Win, hint: DownloadHint): void {
+    win.downloadHints = win.downloadHints.filter((item) => item !== hint);
+  }
+
+  #wakeInterceptedDownloads(win: Win): void {
+    for (const wake of win.onInterceptedDownload) wake();
+  }
+
+  async #continueResponse(win: Win, requestId: string): Promise<void> {
+    try {
+      await win.cdp.send("Fetch.continueResponse", { requestId });
+    } catch {
+      await win.cdp.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+    }
+  }
+
+  async #onPausedResponse(win: Win, e: FetchPausedEvent): Promise<void> {
+    const headers = new Map<string, string>();
+    for (const header of e.responseHeaders ?? []) headers.set(header.name.toLowerCase(), header.value);
+    if (e.responseErrorReason !== undefined) {
+      const hint = this.#findDownloadHint(win, e.request.url);
+      if (hint) this.#removeDownloadHint(win, hint);
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    const status = e.responseStatusCode;
+    if (typeof status === "number" && status >= 300 && status < 400) {
+      const location = headers.get("location");
+      const hint = this.#findDownloadHint(win, e.request.url);
+      if (location && hint) {
+        try {
+          const next = new URL(location, e.request.url).href;
+          if (/^https?:/i.test(next)) {
+            hint.url = next;
+            hint.at = Date.now();
+          }
+        } catch {
+          // keep the original hint
+        }
+      }
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    const disposition = headers.get("content-disposition") ?? "";
+    const contentType = headers.get("content-type") ?? "";
+    const hint = this.#findDownloadHint(win, e.request.url);
+    const matched =
+      isAttachmentDisposition(disposition) || isDownloadableContentType(contentType) || hint !== undefined;
+    if (!matched || !this.#pageDownloadCanStart(win)) {
+      if (hint) this.#removeDownloadHint(win, hint);
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    if (hint) this.#removeDownloadHint(win, hint);
+    const name = sanitizeDownloadName(
+      filenameFromDisposition(disposition) || hint?.name || downloadNameFromUrl(e.request.url) || "download",
+    );
+    const mediaType = contentType.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+    if (!isDownloadableResponseStatus(status)) {
+      await win.cdp
+        .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+        .catch(() => undefined);
+      this.#wakeInterceptedDownloads(win);
+      this.#emit({ type: "download.started", key: win.key, name, totalBytes: 0 });
+      this.#emit({
+        type: "download",
+        key: win.key,
+        download: {
+          name,
+          size: 0,
+          mediaType,
+          path: "",
+          state: "interrupted",
+          error: `HTTP ${status ?? "error"}`,
+        },
+      });
+      return;
+    }
+    const declared = Number(headers.get("content-length"));
+    const totalBytes = Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : 0;
+    this.#emit({ type: "download.started", key: win.key, name, totalBytes });
+    win.lastInterceptedDownloadAt = Date.now();
+    win.lastInterceptedDownloadName = name;
+    const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+    const cdp = win.cdp as unknown as { send(method: string, params?: Record<string, unknown>): Promise<unknown> };
+    const captured = await readPausedResponse(
+      { send: (method, params) => cdp.send(method, params) },
+      e.requestId,
+      limit,
+    );
+    if (!captured.ok) {
+      if ("limit" in captured) {
+        await win.cdp
+          .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+          .catch(() => undefined);
+        this.#wakeInterceptedDownloads(win);
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size: captured.size,
+            mediaType,
+            path: "",
+            state: "interrupted",
+            error: downloadLimitError(captured.limit),
+          },
+        });
+      } else if ("failure" in captured) {
+        await win.cdp
+          .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+          .catch(() => undefined);
+        this.#wakeInterceptedDownloads(win);
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size: captured.size,
+            mediaType,
+            path: "",
+            state: "interrupted",
+            error: captured.failure,
+          },
+        });
+      } else {
+        await this.#continueResponse(win, e.requestId);
+      }
+      return;
+    }
+    await win.cdp.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" }).catch(() => undefined);
+    this.#wakeInterceptedDownloads(win);
+    this.#emit({
+      type: "download",
+      key: win.key,
+      download: {
+        name,
+        size: captured.bytes.length,
+        mediaType,
+        path: "",
+        state: "complete",
+      },
+      file: captured.bytes,
+    });
   }
 
   /** Matches Playwright's download event to the browser-level CDP download event (url + suggested filename). */
@@ -1042,6 +1365,20 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   setDownloadLimitBytes(limit: () => number): void {
     this.#downloadLimit = limit;
+    const maxBytes = limit();
+    for (const win of this.#wins.values()) {
+      void win.page
+        .evaluate((next) => {
+          const config = (window as unknown as { __reiDownloadConfig?: { maxBytes?: number } }).__reiDownloadConfig;
+          if (config) config.maxBytes = next;
+        }, maxBytes)
+        .catch(() => undefined);
+      void win.cdp
+        .send("Page.addScriptToEvaluateOnNewDocument", {
+          source: `if (window.__reiDownloadConfig) window.__reiDownloadConfig.maxBytes = ${maxBytes};`,
+        })
+        .catch(() => undefined);
+    }
   }
 
   async captureDownload(key: string, url: string): Promise<CapturedDownload> {
@@ -1090,6 +1427,9 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!win) return;
     win.dialogMode = mode;
     this.#setSavePickerActive(win, mode === "auto");
+    if (mode === "ask")
+      win.downloadsFromPage.abortActive("The download stopped because the user took over the browser.");
+    void this.#updateFetch(win);
     // Leaving a takeover with a dialog still open: answer it the way "auto" would.
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
@@ -1119,20 +1459,42 @@ export class CdpBrowserDriver implements BrowserDriver {
     const win = this.#wins.get(key);
     if (!win) return;
     win.guard = allow;
-    const want = allow !== null;
-    if (want === win.fetchOn) return;
-    win.fetchOn = want;
-    // Intercept Document requests and check only main-frame navigations in `#onPaused` so embedded iframes (e.g. reCAPTCHA, SSO) keep loading; subresources are the egress proxy's business.
-    const call = want
-      ? win.cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document" }] })
-      : win.cdp.send("Fetch.disable");
-    call.catch((error) => {
-      win.fetchOn = !want;
-      this.#opts.log.warn("browser.guard_failed", classifyError(error));
+    void this.#updateFetch(win);
+  }
+
+  /**
+   * Fetch interception for Document traffic only: Request stage for the private-session navigation guard, plus on device
+   * tabs (while not in takeover) the Response stage so Path C can capture attachment/binary downloads before Chrome's
+   * DownloadManager sees them, even when the guard is off for a non-private session.
+   */
+  #fetchPatterns(win: Win): { resourceType: "Document"; requestStage: "Request" | "Response" }[] {
+    return fetchInterceptPatterns({
+      guard: win.guard !== null,
+      device: this.#opts.device === true,
+      dialogMode: win.dialogMode,
     });
   }
 
-  async #onPaused(win: Win, e: { requestId: string; frameId?: string; request: { url: string } }): Promise<void> {
+  #updateFetch(win: Win): Promise<void> {
+    const patterns = this.#fetchPatterns(win);
+    const key = patterns.length > 0 ? JSON.stringify(patterns) : "";
+    if (key === win.fetchKey) return Promise.resolve();
+    win.fetchKey = key;
+    const call = patterns.length > 0 ? win.cdp.send("Fetch.enable", { patterns }) : win.cdp.send("Fetch.disable");
+    return call.then(
+      () => undefined,
+      (error: unknown) => {
+        if (win.fetchKey === key) win.fetchKey = "";
+        this.#opts.log.warn("browser.guard_failed", classifyError(error));
+      },
+    );
+  }
+
+  async #onPaused(win: Win, e: FetchPausedEvent): Promise<void> {
+    if (isFetchResponsePause(e)) {
+      await this.#onPausedResponse(win, e);
+      return;
+    }
     if (isSubframeRequest(e.frameId, win.mainFrameId)) {
       await win.cdp.send("Fetch.continueRequest", { requestId: e.requestId }).catch(() => undefined);
       return;
@@ -1176,6 +1538,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const started = Promise.withResolvers<"page" | "same">();
     const content = Promise.withResolvers<void>();
     const load = Promise.withResolvers<void>();
+    const intercepted = Promise.withResolvers<void>();
     let nextLoader: string | undefined;
     const onStart = (event: { frameId: string; loaderId: string; navigationType: string }) => {
       if (event.frameId !== id || /sameDocument/i.test(event.navigationType)) return;
@@ -1197,16 +1560,21 @@ export class CdpBrowserDriver implements BrowserDriver {
       if (event.name === "DOMContentLoaded" || event.name === "load") content.resolve();
       if (event.name === "load") load.resolve();
     };
+    const onIntercept = () => intercepted.resolve();
     win.cdp.on("Page.frameStartedNavigating", onStart);
     win.cdp.on("Page.frameNavigated", onCommit);
     win.cdp.on("Page.navigatedWithinDocument", onSame);
     win.cdp.on("Page.lifecycleEvent", onLifecycle);
+    win.onInterceptedDownload.add(onIntercept);
     try {
       const result = await action();
       const navigation = await within(started.promise, NAV_START_MS);
       if (navigation === "page") {
-        await within(content.promise, NAV_MS);
-        await within(load.promise, SETTLE_LOAD_MS);
+        const stoppedByDownload = await Promise.race([
+          within(content.promise, NAV_MS).then(() => false),
+          intercepted.promise.then(() => true),
+        ]);
+        if (!stoppedByDownload) await within(load.promise, SETTLE_LOAD_MS);
       } else if (navigation === "same") {
         await this.#afterPaint(win);
       }
@@ -1216,6 +1584,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       win.cdp.off("Page.frameNavigated", onCommit);
       win.cdp.off("Page.navigatedWithinDocument", onSame);
       win.cdp.off("Page.lifecycleEvent", onLifecycle);
+      win.onInterceptedDownload.delete(onIntercept);
     }
   }
 
@@ -1238,6 +1607,16 @@ export class CdpBrowserDriver implements BrowserDriver {
       await win.page.waitForLoadState("load", { timeout: 5_000 }).catch(() => undefined);
     } catch (error) {
       const text = first(error);
+      if (
+        /ERR_ABORTED/i.test(text) &&
+        win.lastInterceptedDownloadAt !== undefined &&
+        Date.now() - win.lastInterceptedDownloadAt < 15_000
+      ) {
+        const name = win.lastInterceptedDownloadName;
+        throw new Error(
+          `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
+        );
+      }
       if (/Download is starting/i.test(text))
         throw new Error(
           "That address started a file download. Use browser_wait with download=true to get it from the Library, or browser_download with its url.",

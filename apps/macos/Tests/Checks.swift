@@ -400,20 +400,6 @@ struct Checks {
     let second = try BrowserDownloadFiles.copyToDownloads(path: outside.path, destination: downloads)
     precondition(first.lastPathComponent == "outside.txt" && second.lastPathComponent == "outside-1.txt")
 
-    // A non-Rei download redirected into staging is rescued to ~/Downloads without overwriting; outside paths are refused.
-    let stray = dir.appending(path: "stray.txt")
-    try Data("stray".utf8).write(to: stray)
-    let rescued = try BrowserDownloadFiles.rescueStrayDownload(path: stray.path, staging: dir, destination: downloads)
-    precondition(rescued.lastPathComponent == "stray.txt" && !fm.fileExists(atPath: stray.path))
-    let rescuedText = try String(contentsOf: rescued, encoding: .utf8)
-    precondition(rescuedText == "stray")
-    let stray2 = dir.appending(path: "stray.txt")
-    try Data("stray2".utf8).write(to: stray2)
-    let rescued2 = try BrowserDownloadFiles.rescueStrayDownload(path: stray2.path, staging: dir, destination: downloads)
-    precondition(rescued2.lastPathComponent == "stray-1.txt" && !fm.fileExists(atPath: stray2.path))
-    precondition((try? BrowserDownloadFiles.rescueStrayDownload(path: outside.path, staging: dir, destination: downloads)) == nil)
-    precondition(fm.fileExists(atPath: outside.path))
-
     var settings = LinkSettings()
     settings.browserSaveToDownloads = true
     let decoded = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(settings))

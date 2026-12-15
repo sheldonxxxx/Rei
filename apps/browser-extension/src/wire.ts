@@ -51,6 +51,4 @@ export type BrowserEvent =
       mediaType: string;
       path: string;
       error?: string;
-    }
-  /** A download in a non-Rei tab that Chrome redirected into the staging folder (consumed by Rei Link). */
-  | { type: "download.orphan"; downloadId: number; name: string; path: string };
+    };

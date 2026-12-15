@@ -1,11 +1,13 @@
 // Intercepts window.showSaveFilePicker() on Rei-controlled pages: instead of the native Save As panel, it gives the
 // page a real FileSystemFileHandle backed by an expiring Origin Private Storage Bucket and, when writable.close()
-// finishes, synthesizes an <a download> click so the file flows through Chrome's normal download pipeline into the
-// Library (ticket 03). Inactive during human takeover (`__reiSaveFilePickerActive === false`).
+// finishes, streams the file through the page download binding into the Library (ticket 08). Without that binding
+// (isolated unit tests) it falls back to an <a download> click. Inactive during human takeover
+// (`__reiSaveFilePickerActive === false`).
 
 interface SavePickerWindow extends Window {
   __reiSaveFilePickerInstalled?: boolean;
   __reiSaveFilePickerActive?: boolean;
+  __reiDeliverDownload?: (source: Blob, meta: { name: string; mediaType?: string; url?: string }) => Promise<boolean>;
   showSaveFilePicker?: (options?: {
     suggestedName?: string;
     types?: { description?: string; accept?: Record<string, string[]> }[];
@@ -66,21 +68,28 @@ export function installSaveFilePicker(): void {
           let finishing: Promise<void> | undefined;
           const cleanup = () => buckets.delete(bucketName).catch(() => undefined);
           const finish = async () => {
-            const file = await handle.getFile();
-            const buffer = await file.arrayBuffer();
-            const type = mimeFor(options) || file.type || "application/octet-stream";
-            const blob = new Blob([buffer], { type });
-            const url = URL.createObjectURL(blob);
             try {
-              const anchor = document.createElement("a");
-              anchor.href = url;
-              anchor.download = name;
-              anchor.style.display = "none";
-              (document.body ?? document.documentElement).append(anchor);
-              anchor.click();
-              anchor.remove();
+              const file = await handle.getFile();
+              const type = mimeFor(options) || file.type || "application/octet-stream";
+              if (page.__reiSaveFilePickerActive !== false && typeof page.__reiDeliverDownload === "function") {
+                const delivered = await page.__reiDeliverDownload(file, { name, mediaType: type });
+                if (delivered) return;
+              }
+              const buffer = await file.arrayBuffer();
+              const blob = new Blob([buffer], { type });
+              const url = URL.createObjectURL(blob);
+              try {
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = name;
+                anchor.style.display = "none";
+                (document.body ?? document.documentElement).append(anchor);
+                anchor.click();
+                anchor.remove();
+              } finally {
+                setTimeout(() => URL.revokeObjectURL(url), 60_000);
+              }
             } finally {
-              setTimeout(() => URL.revokeObjectURL(url), 60_000);
               await cleanup();
             }
           };

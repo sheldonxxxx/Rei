@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { installDownloadIntercept } from "../src/node/browser-download-intercept.ts";
 import { installSaveFilePicker } from "../src/node/browser-save-picker.ts";
 
 interface StoredFile {
@@ -10,6 +11,7 @@ interface StoredFile {
 interface TestSavePickerWindow extends Window {
   __reiSaveFilePickerInstalled?: boolean;
   __reiSaveFilePickerActive?: boolean;
+  __reiDownloadConfig?: { binding: string; nonce: string; maxBytes: number };
   showSaveFilePicker?: (options?: {
     suggestedName?: string;
     types?: { accept?: Record<string, string[]> }[];
@@ -36,11 +38,26 @@ describe("installSaveFilePicker", () => {
   let clicked: { download: string; href: string }[];
   let objects: Blob[];
   const native = vi.fn(async () => ({ name: "native" }) as unknown as FileSystemFileHandle);
+  const BINDING = "__reiDownloadBinding_save_picker_test";
+
+  const installDeliverBinding = () => {
+    const messages: Record<string, unknown>[] = [];
+    (page as unknown as Record<string, unknown>)[BINDING] = (payload: string) =>
+      messages.push(JSON.parse(payload) as Record<string, unknown>);
+    page.__reiDownloadConfig = { binding: BINDING, nonce: "save-nonce", maxBytes: 1024 * 1024 };
+    return messages;
+  };
+
+  beforeAll(() => {
+    installDownloadIntercept();
+  });
 
   beforeEach(() => {
     vi.useFakeTimers();
     delete page.__reiSaveFilePickerInstalled;
     delete page.__reiSaveFilePickerActive;
+    delete page.__reiDownloadConfig;
+    delete (page as unknown as Record<string, unknown>)[BINDING];
     stored = new Map();
     deleted = [];
     opened = [];
@@ -161,5 +178,84 @@ describe("installSaveFilePicker", () => {
     await vi.runAllTimersAsync();
     expect(clicked).toEqual([]);
     expect(deleted).toHaveLength(1);
+  });
+
+  it("delivers write/close through the page download binding without synthesizing an anchor", async () => {
+    const messages = installDeliverBinding();
+    const handle = await page.showSaveFilePicker!({
+      suggestedName: "report.pdf",
+      types: [{ accept: { "application/pdf": [".pdf"] } }],
+    });
+    const writable = await handle.createWritable();
+    await writable.write(new TextEncoder().encode("pdf data"));
+    await writable.close();
+    await vi.runAllTimersAsync();
+    expect(clicked).toEqual([]);
+    expect(objects).toEqual([]);
+    expect(deleted).toHaveLength(1);
+    const start = messages.find((message) => message.type === "start")!;
+    expect(start).toMatchObject({
+      nonce: "save-nonce",
+      name: "report.pdf",
+      mediaType: "application/pdf",
+      size: 8,
+    });
+    const chunks = messages
+      .filter((message) => message.type === "chunk")
+      .map((message) => Buffer.from(String(message.data), "base64").toString("utf8"));
+    expect(chunks.join("")).toBe("pdf data");
+    expect(messages.at(-1)).toMatchObject({ type: "end", id: start.id });
+  });
+
+  it("delivers a pipeTo writable through the binding without an anchor", async () => {
+    const messages = installDeliverBinding();
+    const handle = await page.showSaveFilePicker!({ suggestedName: "piped.txt" });
+    const writable = await handle.createWritable();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("piped bytes"));
+        controller.close();
+      },
+    });
+    await stream.pipeTo(writable);
+    await vi.runAllTimersAsync();
+    expect(clicked).toEqual([]);
+    expect(objects).toEqual([]);
+    expect(
+      messages
+        .filter((message) => message.type === "chunk")
+        .map((message) => Buffer.from(String(message.data), "base64").toString("utf8"))
+        .join(""),
+    ).toBe("piped bytes");
+    expect(messages.find((message) => message.type === "start")).toMatchObject({ name: "piped.txt" });
+  });
+
+  it("delivers a getWriter close through the binding without an anchor", async () => {
+    const messages = installDeliverBinding();
+    const handle = await page.showSaveFilePicker!({ suggestedName: "writer.txt" });
+    const writable = await handle.createWritable();
+    const writer = writable.getWriter();
+    await writer.write(new TextEncoder().encode("written via writer"));
+    await writer.close();
+    await vi.runAllTimersAsync();
+    expect(clicked).toEqual([]);
+    expect(objects).toEqual([]);
+    expect(messages.find((message) => message.type === "start")).toMatchObject({ name: "writer.txt" });
+    expect(
+      messages
+        .filter((message) => message.type === "chunk")
+        .map((message) => Buffer.from(String(message.data), "base64").toString("utf8"))
+        .join(""),
+    ).toBe("written via writer");
+  });
+
+  it("falls back to an anchor download when a delivery binding is present but unconfigured", async () => {
+    page.__reiDownloadConfig = { binding: "missing_binding", nonce: "n", maxBytes: 100 };
+    const handle = await page.showSaveFilePicker!({ suggestedName: "fallback.txt" });
+    const writable = await handle.createWritable();
+    await writable.write(new TextEncoder().encode("fallback"));
+    await writable.close();
+    await vi.runAllTimersAsync();
+    expect(clicked).toEqual([{ download: "fallback.txt", href: "blob:rei-test" }]);
   });
 });

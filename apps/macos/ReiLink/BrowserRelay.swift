@@ -6,8 +6,8 @@ import Security
 
 /// The owner's browser, through the Rei extension (docs/device-link.md, "Your browser"). While lending the browser is
 /// on, Rei Link listens on the first free loopback port of 47610–47619; the paired extension connects, and Rei Link
-/// forwards the link's `browser` channel to it both ways. Downloads Rei's tabs finish are read here and sent to the
-/// server as file transfers.
+/// forwards the link's `browser` channel to it both ways. Fallback downloads reported through `chrome.downloads` (such
+/// as during human takeover) are read here and sent to the server as file transfers.
 @MainActor
 final class BrowserRelay {
   static let ports: [UInt16] = Array(47610...47619)
@@ -21,7 +21,7 @@ final class BrowserRelay {
   var onEvent: (@MainActor (_ event: Value, _ file: BrowserDownloadFile?) -> Void)?
   /// The largest file sent with a download event (the server's limit).
   var transferBytes: () -> Int = { 0 }
-  /// App-owned staging folder for downloads (`~/Library/Application Support/Rei/Downloads`, mode 0700).
+  /// App-owned fallback folder for downloads (`~/Library/Application Support/Rei/Downloads`, mode 0700).
   private(set) var downloadDir: URL?
   /// Why staging could not be prepared, shown in This Mac → Browser.
   private(set) var downloadProblem: String?
@@ -255,11 +255,7 @@ final class BrowserRelay {
     case .error(let id, let message):
       pending.removeValue(forKey: id)?.resume(throwing: LinkCallError(code: "failed", message: message))
     case .event(let event):
-      switch event["type"].text {
-      case "download": download(event)
-      case "download.orphan": rescueStrayDownload(event)
-      default: onEvent?(event, nil)
-      }
+      if event["type"].text == "download" { download(event) } else { onEvent?(event, nil) }
     case .ping: send(["type": "pong"])
     default: break
     }
@@ -315,20 +311,6 @@ final class BrowserRelay {
             BrowserDownloadFiles.errorMessage(error, path: path, staging: self.downloadDir))
           self.onEvent?(next, nil)
         }
-      }
-    }
-  }
-
-  /// Chrome's download behavior is profile-wide: a download in a non-Rei tab made during lending lands in staging too.
-  /// Move it out to `~/Downloads` so it is not hidden in Rei Link's private folder.
-  private func rescueStrayDownload(_ event: Value) {
-    let path = event["path"].text
-    guard !path.isEmpty, let staging = downloadDir, BrowserDownloadFiles.isInside(path, staging) else { return }
-    Task.detached {
-      do {
-        _ = try BrowserDownloadFiles.rescueStrayDownload(path: path, staging: staging)
-      } catch {
-        NSLog("Rei Link: could not move a non-Rei download at %@: %@", path, error.localizedDescription)
       }
     }
   }

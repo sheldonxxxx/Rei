@@ -29,12 +29,52 @@ const PAGES: Record<string, string> = {
   "/upload": `<!doctype html><title>Upload</title><input type="file" aria-label="Attachment" onchange="const f=this.files[0];f.text().then((t)=>document.title=f.name+'|'+t)">`,
   "/embed": `<!doctype html><title>App</title><h1>App</h1><iframe src="http://widget.example/frame"></iframe><a href="http://other.example/other">Leave</a>`,
   "/frame": `<!doctype html><title>Widget</title><button>Verify widget</button>`,
+  "/downloads": `<!doctype html><title>Downloads</title>
+<a id="attachment" href="/attachment-file">Download attachment</a>
+<a id="blob" download="blob.txt">Download blob</a>
+<a id="data" href="data:text/plain;base64,aGVsbG8gZGF0YQ==" download="data.txt">Download data</a>
+<a id="remote" href="http://mail.example/download-file" download="remote.txt">Download remote</a>
+<script>
+  const url = URL.createObjectURL(new Blob(['blob bytes'], { type: 'text/plain' }));
+  document.querySelector('#blob').href = url;
+</script>`,
+  "/download-picker": `<!doctype html><title>Picker</title>
+<button id="save" onclick="saveFile()">Save note</button>
+<script>
+  async function saveFile() {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: 'picker-note.txt' });
+      const writable = await handle.createWritable();
+      await writable.write('saved via picker');
+      await writable.close();
+      document.title = 'saved';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
 };
 
 /** An HTTP proxy that answers every request itself: the device's browser loads http://<any host>/ from here. */
 async function pageProxy(): Promise<{ address: string; server: HttpServer }> {
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? "/", "http://x").pathname;
+    if (path === "/attachment-file") {
+      res.writeHead(200, {
+        "content-type": "text/plain",
+        "content-disposition": 'attachment; filename="attachment.txt"',
+      });
+      res.end("attachment bytes");
+      return;
+    }
+    if (path === "/download-file") {
+      res.writeHead(200, {
+        "content-type": "text/plain",
+        "content-disposition": 'attachment; filename="remote.txt"',
+      });
+      res.end("remote bytes");
+      return;
+    }
     const body = PAGES[path];
     res.writeHead(body ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
     res.end(body ?? "not found");
@@ -198,14 +238,17 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
       maxPayload: 64 * 1024 * 1024,
     });
     await new Promise((r) => ws.once("open", r));
-    const device = new FakeDevice(ws, new ChromiumTabSource(ENDPOINT!, { proxy: pages.address }));
+    const device = new FakeDevice(
+      ws,
+      new ChromiumTabSource(ENDPOINT!, { proxy: pages.address, rejectDownloadBehavior: true }),
+    );
     devices.push(device);
     const welcomed = new Promise((r) => ws.once("message", r));
     ws.send(JSON.stringify({ type: "hello", protocol: 1, client: { kind: "macos", version: "1.0" }, offers: OFFERS }));
     await welcomed;
     await until(() => s.host.plane.deviceLinks.online(deviceId), 5_000, "the device online");
     const label = s.host.plane.deviceLinks.list()[0]!.label;
-    return { s, device, deviceId, label };
+    return { s, device, deviceId, label, secureOrigin: "http://localhost" };
   }
 
   const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
@@ -378,6 +421,44 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     expect(after.last!.text).toContain('Downloaded "big.iso" on');
     expect(after.last!.text).toContain("kept on");
     expect(after.last!.text).toContain("larger than 1 MiB");
+  });
+
+  it("delivers attachment, blob, data and save-picker downloads directly to Library when the debugger rejects download behavior", async () => {
+    const { s, label, secureOrigin } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://mail.example/downloads", on: label });
+    const linkRef = async (name: string) => {
+      const snap = (await callTool(s, id, "browser_snapshot", { view: "interactive" })).last!.text;
+      const line = snap.split("\n").find((text) => text.includes(`"${name}"`));
+      return /\[ref=(p\w+)\]/.exec(line ?? "")![1]!;
+    };
+    for (const [labelName, fileName, bytes] of [
+      ["Download attachment", "attachment.txt", "attachment bytes"],
+      ["Download blob", "blob.txt", "blob bytes"],
+      ["Download data", "data.txt", "hello data"],
+      ["Download remote", "remote.txt", "remote bytes"],
+    ] as const) {
+      const result = await callTool(s, id, "browser_download", {
+        ref: await linkRef(labelName),
+        element: labelName,
+      });
+      expect(result.last, labelName).toMatchObject({ isError: false });
+      expect(JSON.parse(result.last!.text)).toMatchObject({ name: fileName, size: bytes.length });
+    }
+
+    // showSaveFilePicker exists only in a secure context; localhost is one even through the test proxy.
+    await callTool(s, id, "browser_open", { url: `${secureOrigin}/download-picker`, on: label });
+    const picker = await callTool(s, id, "browser_download", {
+      ref: await linkRef("Save note"),
+      element: "Save note",
+    });
+    expect(picker.last!.isError).toBe(false);
+    expect(JSON.parse(picker.last!.text)).toMatchObject({ name: "picker-note.txt", size: "saved via picker".length });
+    const names = s.host.plane.store.db
+      .all<{ name: string }>("SELECT name FROM attachments WHERE session_id = ? ORDER BY name", id)
+      .map((row) => row.name);
+    expect(names).toEqual(["attachment.txt", "blob.txt", "data.txt", "picker-note.txt", "remote.txt"]);
   });
 
   it("leaves the offline reason when the link drops, and live frames and input work on a device window", async () => {

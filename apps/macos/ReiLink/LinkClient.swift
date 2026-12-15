@@ -182,29 +182,6 @@ enum BrowserDownloadFiles {
     return target
   }
 
-  /// Moves a non-Rei download that Chrome redirected into Rei Link's staging folder out to `~/Downloads`, without overwriting.
-  static func rescueStrayDownload(
-    path: String,
-    staging: URL?,
-    destination: URL? = nil,
-    fileManager: FileManager = .default
-  ) throws -> URL {
-    guard let staging, isInside(path, staging) else {
-      throw BrowserDownloadError.readFailed("Refused to move a file outside Rei's staging folder.")
-    }
-    let source = URL(fileURLWithPath: path)
-    let folder = destination ?? downloadsDirectory(fileManager)
-    try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-    let target = availableDestination(for: source, in: folder, fileManager: fileManager)
-    do {
-      try fileManager.moveItem(at: source, to: target)
-    } catch {
-      try fileManager.copyItem(at: source, to: target)
-      try? fileManager.removeItem(at: source)
-    }
-    return target
-  }
-
   /// Removes a staging copy only after Library save succeeded; retained files stay for the owner/agent path.
   @discardableResult
   static func cleanupStaged(

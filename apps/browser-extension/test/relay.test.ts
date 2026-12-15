@@ -387,22 +387,20 @@ describe("TabRelay", () => {
     stop();
   });
 
-  it("sets download behavior to Rei Link's staging folder and pins server overrides", async () => {
+  it("does not rely on chrome.debugger download behavior, but still pins server overrides defensively", async () => {
     const t = setup();
     t.relay.setDownloadDir("/tmp/rei-downloads");
     const { tabId } = await t.open();
     const id = Number(tabId);
-    expect(t.chrome.sent[0]).toEqual({
-      target: { tabId: id },
-      method: "Browser.setDownloadBehavior",
-      params: { behavior: "allow", downloadPath: "/tmp/rei-downloads", eventsEnabled: true },
-    });
+    const downloadBehavior = (s: { method: string }) =>
+      s.method === "Browser.setDownloadBehavior" || s.method === "Page.setDownloadBehavior";
+    // chrome.debugger rejects setDownloadBehavior in real Chrome ("Not allowed"); the extension does not send it.
+    expect(t.chrome.sent.some(downloadBehavior)).toBe(false);
     const owner = t.chrome.ownerTab("https://docs.example/");
     await t.relay.lend(owner.id!);
-    expect(t.chrome.sent.some((s) => s.target.tabId === owner.id && s.method === "Browser.setDownloadBehavior")).toBe(
-      true,
-    );
+    expect(t.chrome.sent.some(downloadBehavior)).toBe(false);
 
+    // Defense in depth: if a server call still asks for one, its path is pinned to the vetted staging folder.
     await t.relay.call("tab.send", {
       tabId,
       method: "Browser.setDownloadBehavior",
@@ -423,17 +421,12 @@ describe("TabRelay", () => {
       downloadPath: "/tmp/rei-downloads",
     });
 
-    // Fallback to Page.setDownloadBehavior when Browser.setDownloadBehavior is not available.
-    const f = setup();
-    f.chrome.commandErrors.set("100:Browser.setDownloadBehavior", "Browser.setDownloadBehavior not supported");
-    f.relay.setDownloadDir("/tmp/rei-downloads");
-    await f.open();
-    expect(f.chrome.sent.map((s) => s.method)).toEqual([
-      "Browser.setDownloadBehavior",
-      "Page.setDownloadBehavior",
-      "Page.navigate",
-    ]);
-    expect(f.chrome.sent[1]!.params).toEqual({ behavior: "allow", downloadPath: "/tmp/rei-downloads" });
+    // Recovery restores domains without attempting futile download behavior commands.
+    t.chrome.sent.length = 0;
+    t.chrome.detachDebugger(id, "replaced_with_devtools");
+    await t.flush();
+    expect(t.chrome.attached.has(id)).toBe(true);
+    expect(t.chrome.sent.some(downloadBehavior)).toBe(false);
 
     const u = setup();
     const opened = await u.open();
@@ -444,69 +437,8 @@ describe("TabRelay", () => {
         params: { behavior: "allow", downloadPath: "/x" },
       }),
     ).rejects.toThrow("No staging download directory");
-
-    // Restores the download behavior after a non-user detach, and resets it when the last tab releases.
-    const r = setup();
-    r.relay.setDownloadDir("/tmp/rei-downloads");
-    const recovered = await r.open();
-    const rid = Number(recovered.tabId);
-    r.chrome.sent.length = 0;
-    r.chrome.detachDebugger(rid, "replaced_with_devtools");
-    await r.flush();
-    expect(r.chrome.attached.has(rid)).toBe(true);
-    expect(
-      r.chrome.sent.some(
-        (s) =>
-          s.target.tabId === rid &&
-          s.method === "Browser.setDownloadBehavior" &&
-          (s.params as { behavior?: string }).behavior === "allow",
-      ),
-    ).toBe(true);
-    r.chrome.sent.length = 0;
-    await r.relay.call("tab.close", { tabId: recovered.tabId });
-    expect(r.chrome.sent.at(-1)).toEqual({
-      target: { tabId: rid },
-      method: "Browser.setDownloadBehavior",
-      params: { behavior: "default" },
-    });
-  });
-
-  it("emits download.orphan for a non-Rei download Chrome redirected into the staging folder", async () => {
-    const t = setup();
-    t.relay.setDownloadDir("/tmp/rei-downloads");
-    await t.open();
-    t.advance(60_000);
-    t.chrome.downloadsById.set(20, {
-      id: 20,
-      url: "https://other.example/file.pdf",
-      filename: "/tmp/rei-downloads/file.pdf",
-      mime: "application/pdf",
-      totalBytes: 5,
-    });
-    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(20)!);
-    expect(t.events.some((e) => e.type === "download.started")).toBe(false);
-    t.chrome.onDownloadChanged.fire({ id: 20, state: { current: "complete" } });
-    await t.flush();
-    expect(t.events.at(-1)).toEqual({
-      type: "download.orphan",
-      downloadId: 20,
-      name: "file.pdf",
-      path: "/tmp/rei-downloads/file.pdf",
-    });
-
-    // A user download outside staging is not reported as stray.
-    t.chrome.downloadsById.set(21, {
-      id: 21,
-      url: "https://other.example/elsewhere.pdf",
-      filename: "/Users/me/Downloads/elsewhere.pdf",
-      mime: "application/pdf",
-      totalBytes: 5,
-    });
-    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(21)!);
-    t.chrome.onDownloadChanged.fire({ id: 21, state: { current: "complete" } });
-    await t.flush();
-    expect(t.events.some((e) => e.type === "download.orphan" && e.downloadId === 21)).toBe(false);
     t.stop();
+    u.stop();
   });
 
   it("closes the tabs it opened and lets go of lent ones when the link to Rei goes", async () => {
