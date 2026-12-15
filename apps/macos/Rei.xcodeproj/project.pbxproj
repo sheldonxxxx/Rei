@@ -6,15 +6,54 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A1D0C0DE000000000000000B /* Rei Link.app in Embed Rei Link */ = {isa = PBXBuildFile; fileRef = A1D0C0DE0000000000000001 /* Rei Link.app */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1D0C0DE000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9C1DC19D130BF9A4907FB977 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1D0C0DE0000000000000004;
+			remoteInfo = "Rei Link";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1D0C0DE000000000000000A /* Embed Rei Link */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Library/LoginItems;
+			dstSubfolderSpec = 1;
+			files = (
+				A1D0C0DE000000000000000B /* Rei Link.app in Embed Rei Link */,
+			);
+			name = "Embed Rei Link";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		5C1A9E2B7D4F3A6E8B0C1D2E /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		F01E726EC66D5F77CE6EB6AB /* Rei.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rei.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1D0C0DE0000000000000001 /* Rei Link.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Rei Link.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		1F6E6344F9DE3A44F999FEEB /* Rei */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Rei;
+			sourceTree = "<group>";
+		};
+		A1D0C0DE0000000000000002 /* ReiLink */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = ReiLink;
+			sourceTree = "<group>";
+		};
+		A1D0C0DE0000000000000003 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -24,6 +63,8 @@
 			isa = PBXGroup;
 			children = (
 				1F6E6344F9DE3A44F999FEEB /* Rei */,
+				A1D0C0DE0000000000000002 /* ReiLink */,
+				A1D0C0DE0000000000000003 /* Shared */,
 				5C1A9E2B7D4F3A6E8B0C1D2E /* Signing.xcconfig */,
 				EB88D853B3096FF886D76BED /* Products */,
 			);
@@ -33,6 +74,7 @@
 			isa = PBXGroup;
 			children = (
 				F01E726EC66D5F77CE6EB6AB /* Rei.app */,
+				A1D0C0DE0000000000000001 /* Rei Link.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -46,19 +88,45 @@
 			buildPhases = (
 				1EE88987A754EA5FCD13F156 /* Sources */,
 				BB5A8B65ECDC49F09116B816 /* Resources */,
+				A1D0C0DE000000000000000A /* Embed Rei Link */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1D0C0DE000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				1F6E6344F9DE3A44F999FEEB /* Rei */,
+				A1D0C0DE0000000000000003 /* Shared */,
 			);
 			name = Rei;
 			packageProductDependencies = (
 			);
 			productName = Rei;
 			productReference = F01E726EC66D5F77CE6EB6AB /* Rei.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A1D0C0DE0000000000000004 /* Rei Link */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1D0C0DE0000000000000007 /* Build configuration list for PBXNativeTarget "Rei Link" */;
+			buildPhases = (
+				A1D0C0DE0000000000000005 /* Sources */,
+				A1D0C0DE0000000000000006 /* Resources */,
+				A1D0C0DE000000000000000E /* Bundle pi-env */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1D0C0DE0000000000000002 /* ReiLink */,
+				A1D0C0DE0000000000000003 /* Shared */,
+			);
+			name = "Rei Link";
+			packageProductDependencies = (
+			);
+			productName = "Rei Link";
+			productReference = A1D0C0DE0000000000000001 /* Rei Link.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -85,6 +153,7 @@
 			projectRoot = "";
 			targets = (
 				BF59806AF21A02C9E38589B3 /* Rei */,
+				A1D0C0DE0000000000000004 /* Rei Link */,
 			);
 		};
 /* End PBXProject section */
@@ -97,7 +166,40 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1D0C0DE0000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1D0C0DE000000000000000E /* Bundle pi-env */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Scripts/pi-env.sha256",
+				"$(SRCROOT)/Scripts/bundle-pi-env.sh",
+			);
+			name = "Bundle pi-env";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/pi-env",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/pi-env.version",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/Scripts/bundle-pi-env.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		1EE88987A754EA5FCD13F156 /* Sources */ = {
@@ -107,7 +209,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1D0C0DE0000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1D0C0DE000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1D0C0DE0000000000000004 /* Rei Link */;
+			targetProxy = A1D0C0DE000000000000000C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		237BA6C10A2513EB7CFCCAC6 /* Release */ = {
@@ -274,6 +391,63 @@
 			};
 			name = Release;
 		};
+		A1D0C0DE0000000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5C1A9E2B7D4F3A6E8B0C1D2E /* Signing.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(REI_LINK_ENTITLEMENTS)";
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Rei Link";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Rei Link reads and edits files in folders on your Desktop that you choose to lend.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Rei Link reads and edits files in folders in Documents that you choose to lend.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Rei Link reads and edits files in folders in Downloads that you choose to lend.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Rei Link reads and edits files in folders on removable volumes that you choose to lend.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.rei.link;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		A1D0C0DE0000000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 5C1A9E2B7D4F3A6E8B0C1D2E /* Signing.xcconfig */;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(REI_LINK_ENTITLEMENTS)";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Rei Link";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Rei Link reads and edits files in folders on your Desktop that you choose to lend.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Rei Link reads and edits files in folders in Documents that you choose to lend.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Rei Link reads and edits files in folders in Downloads that you choose to lend.";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Rei Link reads and edits files in folders on removable volumes that you choose to lend.";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.rei.link;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -291,6 +465,15 @@
 			buildConfigurations = (
 				4A5EA971916EE5663EA77E19 /* Debug */,
 				76747049A22BF5F632695388 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A1D0C0DE0000000000000007 /* Build configuration list for PBXNativeTarget "Rei Link" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1D0C0DE0000000000000008 /* Debug */,
+				A1D0C0DE0000000000000009 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

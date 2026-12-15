@@ -3,6 +3,7 @@ import { extname, join, normalize, sep } from "node:path";
 import type { SetupCodeStore } from "../auth/service.ts";
 import type { BrowserDriver } from "../browser/driver.ts";
 import { type ControlPlane, type ControlPlaneDeps, createControlPlane, type WebHostOptions } from "../control-plane.ts";
+import type { DeviceLinks } from "../devices/links.ts";
 import { parseEventsKey } from "../events/sources.ts";
 import type { ExecBackend } from "../exec/backend.ts";
 import type { WebAssets } from "../http/assets.ts";
@@ -17,6 +18,7 @@ import { backupFolder } from "./backup-folder.ts";
 import { FolderBlobStore } from "./blob-store.ts";
 import { CdpBrowserDriver } from "./browser-cdp.ts";
 import { checkExecConfig, embedderKeySource, type NodeConfig } from "./config.ts";
+import { deviceBrowser } from "./device-browser.ts";
 import { EgressSocketListener } from "./egress-socket.ts";
 import { LocalExecBackend } from "./exec-local.ts";
 import { SshExecBackend } from "./exec-ssh.ts";
@@ -180,6 +182,8 @@ export interface NodeHostOptions {
   exec?: ExecBackend;
   /** Tests: the browser driver, instead of the one the config asks for. */
   browserDriver?: BrowserDriver;
+  /** Tests: a linked device's browser, instead of a CDP relay over its tabs. */
+  deviceBrowser?: ControlPlaneDeps["deviceBrowser"];
   /** Tests: the web tools' outside connections instead of the real ones (the /search and /read base URL, a shorter read deadline). */
   web?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use (faux mode has no gateway). */
@@ -205,7 +209,11 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
   const browserDriver =
     options.browserDriver ??
     (config.control.browser.mode === "cdp"
-      ? new CdpBrowserDriver({ endpoint: config.control.browser.cdpUrl!, log })
+      ? new CdpBrowserDriver({
+          endpoint: config.control.browser.cdpUrl!,
+          ...(config.control.browser.downloadDir ? { downloadDir: config.control.browser.downloadDir } : {}),
+          log,
+        })
       : undefined);
   const standin: StandinSource = config.standinToken
     ? new StaticStandin(config.standinToken)
@@ -266,7 +274,13 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
         : {}),
       ...options.memory,
     },
-    ...(browserDriver ? { browserDriver } : {}),
+    ...(browserDriver
+      ? {
+          browserDriver,
+          deviceBrowser:
+            options.deviceBrowser ?? ((links: DeviceLinks, deviceId: string) => deviceBrowser(links, deviceId, log)),
+        }
+      : {}),
     ...(exec ? { exec } : {}),
     ...(exec && config.control.exec.egressSocket
       ? { egressListener: new EgressSocketListener(config.control.exec.egressSocket, log) }

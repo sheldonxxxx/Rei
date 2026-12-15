@@ -31,6 +31,7 @@ import { createCapabilitiesExtension } from "../capabilities/extension.ts";
 import { ToolGroups } from "../capabilities/groups.ts";
 import { COMMANDS_KIND, CommandsDoc, type Ledger } from "../conversation/ledger.ts";
 import { SessionSync } from "../conversation/sync.ts";
+import type { DeviceWorkspaces } from "../devices/exec-backend.ts";
 import type { ExecBackend } from "../exec/backend.ts";
 import type { EgressService } from "../exec/egress.ts";
 import { createExecExtension } from "../exec/tools.ts";
@@ -145,6 +146,10 @@ export interface TreeManagerDeps {
   demoTools: boolean;
   /** The sandbox tools (read, write, edit, bash); absent when execution is off. `proxy` is the egress proxy as the sandbox reaches it. */
   exec?: { backend: ExecBackend; workspaces?: WorkspaceManager; egress: EgressService; proxy?: string };
+  /** Where each tree's files are: Rei's sandbox, or the device folder the owner bound the tree to (ADR 0033). */
+  workspaces?: WorkspaceManager;
+  /** Linked devices' folders, for trees bound to one. */
+  deviceWorkspaces?: DeviceWorkspaces;
   /** The browser tools; not installed when it is off. */
   browser?: BrowserRef;
   /** How long a pending approval lives. */
@@ -565,7 +570,12 @@ export class TreeManager {
 
     const registry = createRegistry();
     const install = (extension: Extension) => registry.install(groups.mark(extension));
-    const execBackend = d.exec?.workspaces?.forTree(treeId) ?? d.exec?.backend;
+    // A tree bound to a device folder works there, with no fallback to the sandbox; the binding is read when the tree
+    // opens, and changing it closes the tree (devices/workspace-binding.ts).
+    const bound = d.deviceWorkspaces ? d.workspaces?.binding(treeId) : undefined;
+    const execBackend = bound
+      ? d.workspaces!.forTree(treeId)
+      : (d.exec?.workspaces?.forTree(treeId) ?? d.exec?.backend);
     install(createClockExtension(d.store));
     install(createSessionRoleExtension(treeId, d.store));
     install(createChatContextExtension(treeId, d.store, d.catalog));
@@ -617,16 +627,17 @@ export class TreeManager {
       );
     }
     if (d.demoTools) install(createDemoExtension(treeId, d.store, d.approvals, d.catalog));
-    if (d.exec && execBackend)
+    if (execBackend && (bound || d.exec))
       install(
         createExecExtension({
           treeId,
           store: d.store,
           backend: execBackend,
-          egress: d.exec.egress,
           catalog: d.catalog,
           images: await this.#imageProcessor(),
-          proxy: d.exec.proxy,
+          ...(bound && d.deviceWorkspaces
+            ? { device: { devices: d.deviceWorkspaces, stored: bound } }
+            : { egress: d.exec?.egress, proxy: d.exec?.proxy }),
         }),
       );
     const browser = d.browser?.current;
@@ -711,7 +722,16 @@ export class TreeManager {
     }
     install(createSurfaceExtension({ treeId, store: d.store, catalog: d.catalog, now: () => d.clock.now() }));
     if (d.plugins) install(createPluginsExtension({ treeId, store: d.store, plugins: d.plugins, catalog: d.catalog }));
-    if (d.skills) install(createSkillsExtension({ treeId, store: d.store, skills: d.skills, catalog: d.catalog }));
+    if (d.skills)
+      install(
+        createSkillsExtension({
+          treeId,
+          store: d.store,
+          skills: d.skills,
+          catalog: d.catalog,
+          ...(execBackend && "scratch" in execBackend ? { scratch: (id: string) => execBackend.scratch(id) } : {}),
+        }),
+      );
     if (d.triggers && d.skills)
       install(
         createTriggersExtension({ treeId, store: d.store, triggers: d.triggers, catalog: d.catalog, skills: d.skills }),
@@ -728,6 +748,7 @@ export class TreeManager {
         ...(d.skills ? { skills: d.skills } : {}),
         ...(d.plugins ? { plugins: d.plugins } : {}),
         ...(d.mcp ? { connectors: d.mcp.directory } : {}),
+        ...(browser ? { deviceBrowsers: () => browser.browser.deviceBrowsers() } : {}),
       }),
     );
     // After the memory and Knowledge notes: where things go, and the check before the final answer.

@@ -6,6 +6,7 @@ import SwiftUI
 enum ChatWords {
   static let actionClass: [String: String] = [
     "read_internal": "Read", "read_external": "Read outside content", "write_internal": "Write",
+    "write_device": "Change files on your device",
     "write_external": "Reversible write", "send": "Send", "irreversible": "Irreversible", "credentials": "Login",
     "memory_write": "Memory write", "configure": "Set up",
   ]

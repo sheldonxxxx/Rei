@@ -4,6 +4,11 @@ import SwiftUI
 // Settings → Capabilities → Connectors: the apps an assistant can use over MCP. List with status, a small catalog,
 // add by address or token, guided sign-in in the system browser, permission profile, tools and removal.
 
+/// The linked device that lends a connector (its MCP server runs on that device).
+struct ConnectorDevice: Decodable, Hashable {
+  let id, label: String
+}
+
 struct ConnectorItem: Decodable, Identifiable, Hashable {
   let id, name, url, auth, status: String
   let tokenHeader: String?
@@ -14,15 +19,28 @@ struct ConnectorItem: Decodable, Identifiable, Hashable {
   let mcpProfileRevision: String?
   let providerIdentity: String?
   let plugin: CapabilityOwner?
+  /// "device" for a connector lent by a linked device; absent for one the gateway runs.
+  let source: String?
+  let device: ConnectorDevice?
+
+  var isDevice: Bool { source == "device" }
+  /// What the server reports while a lending device is not linked.
+  var isOffline: Bool { isDevice && status == "error" && error == "The device is offline" }
+  var deviceLabel: String { device?.label ?? "a linked device" }
+  static let deviceNote = "Its command and settings are changed in Rei for Mac on that device."
+  var offlineNote: String { "\(deviceLabel) is offline. Its tools come back when the device links again." }
 
   var statusWord: String {
     switch status {
+    case _ where isOffline: "Offline"
     case "connected": "Connected"
     case "needs_auth": auth == "token" ? "Token rejected" : "Needs sign-in"
     default: "Error"
     }
   }
-  var tone: Tone { status == "connected" ? .success : status == "error" ? .error : .attention }
+  var tone: Tone {
+    isOffline ? .attention : status == "connected" ? .success : status == "error" ? .error : .attention
+  }
   var toolsLine: String {
     guard let toolCount else { return "Tools not listed yet" }
     return "\(toolCount) \(toolCount == 1 ? "tool" : "tools")"
@@ -154,11 +172,11 @@ private struct ConnectorList: View {
           Section {
             ForEach(items) { c in
               CapabilityRow(systemImage: "cable.connector", tint: c.status == "connected" ? Ink.accent : c.tone.color,
-                            title: c.name, detail: CapabilityText.host(c.url),
-                            meta: [c.toolsLine, c.status == "error" ? (c.error ?? "") : ""],
+                            title: c.name, detail: c.isDevice ? "Lent by \(c.deviceLabel)" : CapabilityText.host(c.url),
+                            meta: [c.toolsLine, c.status == "error" && !c.isOffline ? (c.error ?? "") : ""],
                             open: { open(c.id) }) {
                 Badge(text: c.statusWord, tone: c.tone)
-                Badge(text: c.plugin.map { "Plugin: \($0.name)" } ?? "Standalone")
+                Badge(text: c.isDevice ? "On \(c.deviceLabel)" : c.plugin.map { "Plugin: \($0.name)" } ?? "Standalone")
                 if let plugin = c.plugin, !plugin.enabled { Badge(text: "Plugin disabled", tone: .attention) }
               }
             }
@@ -535,10 +553,11 @@ private struct ConnectorDetail: View {
 
   var body: some View {
     CapabilityDetailPage(back: "Connectors", title: connector?.name ?? "Connector",
-                         subtitle: connector.map { CapabilityText.host($0.url) }, onBack: { open(nil) }) {
-      if connector != nil {
+                         subtitle: connector.map { $0.isDevice ? "Lent by \($0.deviceLabel)" : CapabilityText.host($0.url) },
+                         onBack: { open(nil) }) {
+      if let connector, !connector.isDevice {
         IconButton("Rename", systemImage: "pencil") {
-          name = connector?.name ?? ""
+          name = connector.name
           renaming = true
         }
       }
@@ -549,7 +568,7 @@ private struct ConnectorDetail: View {
       } else if let loadError {
         Section { FailureState(message: loadError) { Task { await load() } } }
       } else if let c = connector {
-        if renaming {
+        if renaming && !c.isDevice {
           Section("Name") {
             TextField("Connector name", text: $name).onSubmit { Task { await rename() } }
             HStack {
@@ -561,14 +580,16 @@ private struct ConnectorDetail: View {
           }
         }
         status(c)
-        if c.auth == "token" { tokenSection(c) }
+        if c.auth == "token" && !c.isDevice { tokenSection(c) }
         permissions(c)
         toolsSection(c)
-        Section {
-          Button("Remove Connector…", role: .destructive) { removing = c.name }
-        } footer: {
-          Text(c.plugin == nil ? "Signs out and forgets it. You can add it again later."
-               : "This connector belongs to a plugin; it comes back if the plugin sets it up again.")
+        if !c.isDevice {
+          Section {
+            Button("Remove Connector…", role: .destructive) { removing = c.name }
+          } footer: {
+            Text(c.plugin == nil ? "Signs out and forgets it. You can add it again later."
+                 : "This connector belongs to a plugin; it comes back if the plugin sets it up again.")
+          }
         }
       } else {
         Section { ProgressView("Loading connector…").frame(maxWidth: .infinity) }
@@ -601,21 +622,28 @@ private struct ConnectorDetail: View {
         Badge(text: c.statusWord, tone: c.tone)
         Text(c.toolsLine).foregroundStyle(Ink.support)
         Spacer()
-        if c.status == "needs_auth" && c.auth != "token" {
+        if !c.isDevice && c.status == "needs_auth" && c.auth != "token" {
           Button(ConnectorCatalogEntry.all.contains { $0.id == "gmail" && $0.matches(c.url) } ? "Sign in with Google…" : "Sign In Again…") {
             signIn = .init(connector: c, preset: nil)
           }.buttonStyle(.borderedProminent)
         }
       }
-      if c.status == "error", let message = c.error { InlineError(message: message) }
-      Text(c.url).font(.callout).foregroundStyle(Ink.support).textSelection(.enabled)
-      if let plugin = c.plugin {
-        HStack {
-          Text("Part of the plugin")
-          Button(plugin.name + (plugin.enabled ? "" : " (disabled)")) { navigate(.plugins, plugin.id) }.buttonStyle(.link)
-        }
+      if c.status == "error", !c.isOffline, let message = c.error { InlineError(message: message) }
+      if c.isDevice {
+        Text("Lent by \(c.deviceLabel)").font(.callout).foregroundStyle(Ink.support)
+        Text(ConnectorItem.deviceNote).font(.caption).foregroundStyle(Ink.support)
       } else {
-        Text("Standalone: no plugin owns it").foregroundStyle(Ink.support)
+        Text(c.url).font(.callout).foregroundStyle(Ink.support).textSelection(.enabled)
+      }
+      if !c.isDevice {
+        if let plugin = c.plugin {
+          HStack {
+            Text("Part of the plugin")
+            Button(plugin.name + (plugin.enabled ? "" : " (disabled)")) { navigate(.plugins, plugin.id) }.buttonStyle(.link)
+          }
+        } else {
+          Text("Standalone: no plugin owns it").foregroundStyle(Ink.support)
+        }
       }
       if let agentsAllowed {
         LabeledContent("Agents that may use it") {
@@ -673,7 +701,9 @@ private struct ConnectorDetail: View {
 
   @ViewBuilder private func toolsSection(_ c: ConnectorItem) -> some View {
     Section {
-      if let toolsError { InlineError(message: toolsError) }
+      if c.isOffline {
+        Text(c.offlineNote).foregroundStyle(Ink.support)
+      } else if let toolsError { InlineError(message: toolsError) }
       if let tools {
         if tools.isEmpty {
           Text("This connector has no tools.").foregroundStyle(Ink.support)

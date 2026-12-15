@@ -8,6 +8,14 @@ struct ChatWindow: View {
   /// The open chat's room, for its browser panel.
   private var room: ChatRoom? { model.panel == nil ? model.selection.map(ChatRoom.open) : nil }
   private var inspectorShown: Bool { inspecting && model.panel == nil && room?.browserOpen != true }
+  private var chatSubtitle: String {
+    let agent = model.agent?.name ?? ""
+    guard let ws = model.conversation?.session.workspace, ws != .null else { return agent }
+    let folder = ws["folderName"].text.isEmpty ? ws["folderKey"].text : ws["folderName"].text
+    let device = ws["deviceLabel"].text.isEmpty ? "a linked device" : ws["deviceLabel"].text
+    let place = "\(folder) on \(device)"
+    return agent.isEmpty ? place : "\(agent) · \(place)"
+  }
   @Environment(\.scenePhase) private var phase
   @Environment(\.openWindow) private var openWindow
 
@@ -38,7 +46,7 @@ struct ChatWindow: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Ink.canvas.ignoresSafeArea())
       .navigationTitle(area?.name ?? model.conversation?.session.name ?? "Rei")
-      .navigationSubtitle(area == nil ? model.agent?.name ?? "" : "")
+      .navigationSubtitle(area == nil ? chatSubtitle : "")
       .toolbar {
         if area == nil {
           Button("Browser", systemImage: "globe") {
@@ -101,6 +109,12 @@ private struct ChatArea: View {
   let id: String
   @State private var room: ChatRoom
 
+  /// The linked device the chat's browser window is on, when it is not Rei's own browser.
+  private var browserDevice: String? {
+    let name = model.chats.first { $0.id == id }?.browser?["device"].text ?? ""
+    return name.isEmpty ? nil : name
+  }
+
   init(model: Workspace, id: String) {
     self.model = model
     self.id = id
@@ -116,7 +130,8 @@ private struct ChatArea: View {
         if room.browserOpen {
           if !room.browserExpanded { Divider() }
           BrowserView(
-            api: model.api, id: id, layout: room.browserExpanded ? .focus : .side, room: room,
+            api: model.api, id: id, layout: room.browserExpanded ? .focus : .side,
+            device: browserDevice, room: room,
             close: { room.browserOpen = false },
             toggleExpand: { room.browserExpanded.toggle() }
           )

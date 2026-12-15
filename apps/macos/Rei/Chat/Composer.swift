@@ -126,6 +126,7 @@ struct Composer: View {
         Label((view.session.profile ?? "standard").displayName, systemImage: "shield")
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Permission profile")
+      ComposerWorkspaceChip(model: model, id: id, session: view.session)
       ComposerModelMenu(model: model, room: room)
       if model.working { ProgressView().controlSize(.small) }
       Spacer()

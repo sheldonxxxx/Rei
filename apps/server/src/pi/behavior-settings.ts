@@ -39,6 +39,7 @@ export const defaultBehavior = (d: BehaviorDefaults): BehaviorSettings => ({
   codeMode: { enabled: false },
   delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
+  devices: { downloadLimitMiB: 100 },
 });
 
 const whole = (v: unknown, min: number, max: number): v is number =>
@@ -85,6 +86,7 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
         "codeMode",
         "delegationRouting",
         "chat",
+        "devices",
       ].includes(name)
     )
       throw new Error(`Unknown setting group: ${name}.`);
@@ -133,6 +135,8 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
       throw new Error("Sending while a reply runs must be steer or queue.");
     next.chat.whenBusy = ch.whenBusy;
   }
+  next.devices.downloadLimitMiB =
+    num(part("devices"), "downloadLimitMiB", "Device download limit (MiB)", 1, 1024) ?? next.devices.downloadLimitMiB;
   return next;
 }
 

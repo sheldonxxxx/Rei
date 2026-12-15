@@ -9,6 +9,7 @@ import {
   type ChatItem,
   type Companion,
   DEFAULT_AGENT_CAPABILITIES,
+  type DeviceWorkspace,
   type EditLogEntry,
   type MessageMemory,
   type MessageMention,
@@ -43,6 +44,7 @@ import {
   userItemId,
 } from "../conversation/runs.ts";
 import type { Db } from "../db/db.ts";
+import type { StoredWorkspace } from "../devices/exec-backend.ts";
 import { type SuggestionRow, suggestionsLine, toSuggestion } from "../memory/rows.ts";
 import { replyPreview } from "../notify/preview.ts";
 import { canonicalProfile } from "../policy/decision.ts";
@@ -130,6 +132,10 @@ export interface SessionRow {
   pending_approvals: number;
   browser_url: string | null;
   browser_title: string | null;
+  /** The label of the linked device whose browser the window is in; null for Rei's own browser. */
+  browser_device: string | null;
+  /** The folder on a linked device the tree works in (ADR 0033), a StoredWorkspace as JSON; null for Rei's sandbox. */
+  workspace: string | null;
   trigger_id: string | null;
   hide_in_list: number;
   last_run_status: string | null;
@@ -239,12 +245,51 @@ const toSession = (r: SessionRow, takeover: Takeover | null = null): Session => 
   taint: JSON.parse(r.taint) as TaintLabel[],
   pendingApprovals: r.pending_approvals,
   unread: r.unread,
-  browser: r.browser_url === null ? null : { url: r.browser_url, title: r.browser_title ?? "", takeover },
+  browser:
+    r.browser_url === null
+      ? null
+      : {
+          url: r.browser_url,
+          title: r.browser_title ?? "",
+          takeover,
+          ...(r.browser_device ? { device: r.browser_device } : {}),
+        },
+  ...workspaceView(r.workspace),
   ...(r.origin === "trigger" ? { triggerId: r.trigger_id } : {}),
   ...(r.origin === "trigger" && r.hide_in_list === 1 ? { hideInList: true } : {}),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
+/** A stored device workspace (ADR 0033); undefined for none or one that does not parse. */
+export function parseWorkspace(raw: string | null | undefined): StoredWorkspace | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as Partial<StoredWorkspace>;
+    return typeof v.deviceId === "string" &&
+      typeof v.folderKey === "string" &&
+      typeof v.folderName === "string" &&
+      typeof v.deviceLabel === "string" &&
+      typeof v.path === "string"
+      ? (v as StoredWorkspace)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+/** What a session or trigger shows of its workspace: present only when it is on a device. */
+export const workspaceView = (raw: string | null | undefined): { workspace?: DeviceWorkspace } => {
+  const w = parseWorkspace(raw);
+  return w
+    ? {
+        workspace: {
+          deviceId: w.deviceId,
+          folderKey: w.folderKey,
+          folderName: w.folderName,
+          deviceLabel: w.deviceLabel,
+        },
+      }
+    : {};
+};
 const parseCapabilities = (raw: string | null): AgentCapabilitiesPatch | null => {
   if (!raw) return null;
   try {
@@ -1047,6 +1092,8 @@ export class AppStore {
     title: string;
     profile: string;
     hideInList?: boolean;
+    /** The trigger's device workspace as stored (JSON); its runs work there. */
+    workspace?: string | null;
   }): {
     session: Session;
     treeId: string;
@@ -1054,11 +1101,12 @@ export class AppStore {
     return this.tx(() => {
       const made = this.createSession(input.agentId, "trigger");
       this.db.run(
-        "UPDATE sessions SET title = ?, profile = ?, trigger_id = ?, hide_in_list = ? WHERE id = ?",
+        "UPDATE sessions SET title = ?, profile = ?, trigger_id = ?, hide_in_list = ?, workspace = ? WHERE id = ?",
         input.title,
         canonicalProfile(input.profile),
         input.triggerId,
         input.hideInList ? 1 : 0,
+        input.workspace ?? null,
         made.session.id,
       );
       this.#emitSession(made.session.id);
@@ -1411,7 +1459,7 @@ export class AppStore {
         now,
       );
       this.db.run(
-        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, workspace, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?, ?)",
         sessionId,
         input.agentId,
         treeId,
@@ -1420,6 +1468,8 @@ export class AppStore {
         depth,
         input.spawnKey,
         canonicalProfile(caller.profile),
+        // A worker starts in its parent's workspace (ADR 0033): the owner chose it, the agent cannot.
+        caller.workspace ?? null,
         now,
         now,
       );
@@ -1443,8 +1493,8 @@ export class AppStore {
       const now = this.clock.now();
       const sessionId = newId("ses", now);
       this.db.run(
-        `INSERT INTO sessions (id, agent_id, tree_id, pi_conversation_id, origin, title, status, preview, forked_from_session_id, forked_from_message_id, forked_from_step_id, forked_from_edited, forked_from_retried, depth, profile, taint, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'fork', ?, 'idle', '', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, agent_id, tree_id, pi_conversation_id, origin, title, status, preview, forked_from_session_id, forked_from_message_id, forked_from_step_id, forked_from_edited, forked_from_retried, depth, profile, taint, workspace, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'fork', ?, 'idle', '', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
         sessionId,
         source.agent_id,
         source.tree_id,
@@ -1460,6 +1510,8 @@ export class AppStore {
         // A fork copies the permissions and the taint of what it was branched from (conservative).
         source.profile,
         source.taint,
+        // Same tree, same files: the workspace is the tree's.
+        source.workspace ?? null,
         now,
         now,
       );
@@ -1795,16 +1847,22 @@ export class AppStore {
   }
 
   /** The session's browser window as last seen (null: it has none). Announced as `session.upserted` when it changed. */
-  setBrowser(sessionId: string, page: { url: string; title: string } | null): void {
+  setBrowser(sessionId: string, page: { url: string; title: string; device?: string } | null): void {
     this.tx(() => {
       const row = this.getSessionRow(sessionId);
       if (!row) return;
-      if ((row.browser_url ?? null) === (page?.url ?? null) && (row.browser_title ?? null) === (page?.title ?? null))
+      const device = page?.device ?? null;
+      if (
+        (row.browser_url ?? null) === (page?.url ?? null) &&
+        (row.browser_title ?? null) === (page?.title ?? null) &&
+        (row.browser_device ?? null) === device
+      )
         return;
       this.db.run(
-        "UPDATE sessions SET browser_url = ?, browser_title = ? WHERE id = ?",
+        "UPDATE sessions SET browser_url = ?, browser_title = ?, browser_device = ? WHERE id = ?",
         page?.url ?? null,
         page ? page.title : null,
+        device,
         sessionId,
       );
       this.#emitSession(sessionId);
@@ -2058,6 +2116,26 @@ export class AppStore {
     this.metaSet(SANDBOX_WHITELIST_KEY, entries === null ? null : JSON.stringify(entries));
   }
   /** The sandbox network mode of the agent that owns a tree (ask when there is no such agent). */
+  /** The folder on a linked device the tree works in (ADR 0033); undefined for Rei's sandbox. */
+  workspaceOfTree(treeId: string): StoredWorkspace | undefined {
+    return parseWorkspace(
+      this.db.get<{ workspace: string | null }>("SELECT workspace FROM sessions WHERE tree_id = ? LIMIT 1", treeId)
+        ?.workspace,
+    );
+  }
+
+  /** Sets the workspace of every chat in the tree (the owner's choice; forks share the tree's files). */
+  setTreeWorkspace(treeId: string, workspace: StoredWorkspace | null): void {
+    this.tx(() => {
+      this.db.run(
+        "UPDATE sessions SET workspace = ? WHERE tree_id = ?",
+        workspace ? JSON.stringify(workspace) : null,
+        treeId,
+      );
+      for (const row of this.treeSessions(treeId)) this.#emitSession(row.id);
+    });
+  }
+
   networkModeOfTree(treeId: string): SandboxNetworkMode {
     const owner = this.db.get<{ agent_id: string }>("SELECT agent_id FROM sessions WHERE tree_id = ? LIMIT 1", treeId);
     return (owner ? this.getAgent(owner.agent_id)?.networkMode : undefined) ?? "block";

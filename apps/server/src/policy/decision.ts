@@ -61,6 +61,12 @@ export function decide(input: DecisionInput): Decision {
     case "read_internal":
     case "write_internal":
       return open("profile");
+    // A folder or a sandboxed command on a linked device (ADR 0033 decision 15): Strict asks; the sandbox bounds the rest.
+    case "write_device":
+      if (profile !== "strict") return open("profile");
+      return grantMatches
+        ? open("grant")
+        : { kind: "ask", lengths: ALL_LENGTHS, reason: "Strict asks before changing files on your device" };
     case "read_external":
       if (profile !== "strict") return open("profile");
       return grantMatches

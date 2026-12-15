@@ -56,6 +56,12 @@ struct Checks {
       }
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
+    try linkChecks()
+    browserPairingChecks()
+    statusMenuHoldChecks()
+    try await browserDownloadChecks()
+    try await mcpServerChecks()
+    try folderAndSandboxChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -225,4 +231,579 @@ struct Checks {
     }
     throw ClientError.server("Timeout: \(model.messages.map { $0.status })")
   }
+
+  /// Rei Link's frames against packages/protocol/fixtures/device-link.json, which the server checks against its schemas.
+  static func linkChecks() throws {
+    let link = try JSONDecoder().decode(
+      Value.self, from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/device-link.json")))
+    let sent = link["deviceToServer"].list
+    func same(_ built: Value, _ fixture: Value, _ name: String) throws {
+      let roundTrip = try JSONDecoder().decode(Value.self, from: Data(LinkWire.text(built).utf8))
+      if roundTrip != fixture { throw ClientError.server("Link frame \(name) differs: \(LinkWire.text(built))") }
+    }
+    let offers = sent[1]["offers"]
+    try same(LinkWire.hello(version: "0.2.0", offers: LinkWire.Offers()), sent[0], "hello")
+    try same(
+      LinkWire.offers(LinkWire.Offers(browser: offers["browser"], workspace: offers["workspace"], mcp: offers["mcp"].list)),
+      sent[1], "offers")
+    try same(LinkWire.result("c1", ["ok": .bool(true)]), sent[2], "result")
+    try same(LinkWire.error("c2", code: "refused", message: "Outside the added folders."), sent[3], "error")
+    try same(LinkWire.event("browser", ["type": "tab.closed", "tab": "t1"]), sent[4], "event")
+    let transfer = sent[5]["transfer"]
+    try same(
+      LinkWire.event(
+        "browser", ["type": "download", "name": "report.pdf"],
+        transfer: (transfer["stream"].text, Int(transfer["size"].numeric), transfer["sha256"].text)),
+      sent[5], "event with a file")
+    let received = link["serverToDevice"].list.compactMap { LinkWire.decode(LinkWire.text($0)) }
+    precondition(
+      received == [
+        .welcome(deviceId: "dev_abc", label: "Rei for Mac", transferBytes: 104_857_600),
+        .call(
+          id: "c1", channel: "env", method: "open", params: ["stream": "00112233445566778899aabbccddeeff"],
+          deadlineMs: 30000),
+        .call(id: "c2", channel: "mcp:files", method: "open", params: [:], deadlineMs: 30000),
+        .cancel(id: "c1"),
+      ], "\(received)")
+    precondition(LinkWire.decode(#"{"type":"call","id":"x"}"#) == nil && LinkWire.decode("not json") == nil)
+    for example in link["streamFrames"].list {
+      let data = Data(base64Encoded: example["data"].text)!
+      let frame = LinkWire.streamFrame(example["stream"].text, data)!
+      precondition(frame.base64EncodedString() == example["frame"].text, example["frame"].text)
+      let decoded = LinkWire.decodeStreamFrame(frame)!
+      precondition(decoded.stream == example["stream"].text && decoded.data == data)
+    }
+    precondition(LinkWire.streamFrame("ABC", Data()) == nil && LinkWire.newStreamId().count == 32)
+    precondition(LinkWire.Closed(code: 0, reason: "revoked") == .revoked && LinkWire.Closed(code: 4401, reason: "") == .denied)
+    precondition(LinkWire.Closed(code: 1006, reason: "").final == false)
+    let settings = try JSONDecoder().decode(LinkSettings.self, from: Data(#"{"lend":true,"later":1}"#.utf8))
+    precondition(settings.lend && !settings.browser && settings.shortcut.label == "⌃⌥⌘.")
+    print("PASS device link frames in \(sent.count + received.count + link["streamFrames"].list.count) protocol fixtures")
+  }
+
+  static func browserPairingChecks() {
+    let fixture = try! JSONDecoder().decode(
+      Value.self,
+      from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/browser-pairing.json")))
+    let codes = fixture["codes"]
+    precondition(codes["alphabet"].text == String(BrowserPairing.codeAlphabet))
+    for generated in codes["generated"].list {
+      let value = UInt64(generated["value"].numeric)
+      let code = BrowserPairing.code(from: value)
+      precondition(code == generated["code"].text, code)
+      precondition(BrowserPairing.format(code) == generated["formatted"].text)
+    }
+    for example in codes["valid"].list {
+      let normalized = BrowserPairing.normalizeCode(example["input"].text)
+      precondition(normalized == example["normalized"].text, example["input"].text)
+      precondition(BrowserPairing.format(example["input"].text) == example["formatted"].text)
+    }
+    for invalid in codes["invalid"].list {
+      precondition(BrowserPairing.normalizeCode(invalid.text) == nil, invalid.text)
+    }
+
+    let start = Date(timeIntervalSince1970: 1_000_000)
+    var pairing = BrowserPairing(paired: nil)
+    let page = "https://evil.example"
+    let ext = "chrome-extension://abcdefghijklmnop"
+    precondition(!pairing.allows(origin: page, now: start) && !pairing.allows(origin: ext, now: start) && !pairing.allows(origin: nil, now: start))
+    precondition(BrowserPairing.codeLifetime == 600)
+    let code = pairing.begin(now: start, random: { 42 })
+    precondition(code == "0000001A" && pairing.shown(now: start)?.value == code)
+    precondition(pairing.shown(now: start.addingTimeInterval(BrowserPairing.codeLifetime - 1)) != nil)
+    precondition(pairing.shown(now: start.addingTimeInterval(BrowserPairing.codeLifetime + 1)) == nil)
+    precondition(pairing.allows(origin: ext, now: start) && !pairing.allows(origin: page, now: start))
+    precondition(!pairing.allows(origin: "chrome-extension://ABC", now: start))
+
+    // Five wrong attempts end pairing; fewer leave the code open. Active challenges count against the budget too.
+    var lockout = BrowserPairing(paired: nil)
+    _ = lockout.begin(now: start, random: { 42 })
+    precondition(lockout.canStartPair(active: 0, now: start) && lockout.canStartPair(active: 4, now: start))
+    precondition(!lockout.canStartPair(active: 5, now: start))
+    for _ in 1..<BrowserPairing.maxWrongCodes {
+      precondition(lockout.failAttempt(now: start) == false && lockout.shown(now: start) != nil)
+    }
+    precondition(lockout.canStartPair(active: 0, now: start) && !lockout.canStartPair(active: 1, now: start))
+    precondition(lockout.failAttempt(now: start) == true && lockout.shown(now: start) == nil)
+    precondition(!lockout.canStartPair(active: 0, now: start))
+    precondition(lockout.complete(code: "0000001A", extensionId: "abcdefghijklmnop", secret: "s", now: start) == nil)
+    precondition(BrowserPairing.validExtensionId("abcdefghijklmnop"))
+    precondition(!BrowserPairing.validExtensionId("") && !BrowserPairing.validExtensionId("ABCDEFGHIJKLMNOP"))
+    precondition(!BrowserPairing.validExtensionId(String(repeating: "a", count: 65)))
+    precondition(BrowserPairing.extensionId(origin: ext) == "abcdefghijklmnop")
+    precondition(BrowserPairing.isNonce("GVmb4qMX1cTjjlbXeOOCT1hFLQA0mWM4s5EHR8CFF44"))
+    precondition(!BrowserPairing.isNonce("") && !BrowserPairing.isNonce("short"))
+    precondition(!BrowserPairing.isNonce("GVmb4qMX1cTjjlbXeOOCT1hFLQA0mWM4s5EHR8CFF44\n"))
+    precondition(!BrowserPairing.isNonce(String(repeating: "A", count: 42) + "!"))
+    precondition(!BrowserPairing.isNonce(String(repeating: "A", count: 42)))
+
+    // A code runs out after ten minutes and is consumed once.
+    var once = BrowserPairing(paired: nil)
+    _ = once.begin(now: start, random: { 42 })
+    precondition(
+      once.complete(
+        code: "0000001A", extensionId: "abcdefghijklmnop", secret: "s",
+        now: start.addingTimeInterval(BrowserPairing.codeLifetime + 1)) == nil)
+    let ready = once.complete(
+      code: "0000001A", extensionId: "abcdefghijklmnop", secret: "secret", now: start)
+    precondition(ready?.secret == "secret" && ready?.extensionId == "abcdefghijklmnop")
+    precondition(once.shown(now: start) == nil && once.allows(origin: ext, now: start))
+    precondition(once.paired(for: "abcdefghijklmnop")?.secret == "secret" && once.paired(for: "zzzz") == nil)
+    precondition(!once.allows(origin: "chrome-extension://zzzz", now: start))
+    once.forget()
+    precondition(once.paired == nil && once.paired(for: "abcdefghijklmnop") == nil)
+
+    // Shared pairing vectors: ECDH, PBKDF2/HKDF, mutual proofs, AES-GCM and auth proofs.
+    let vector = fixture["pairing"]
+    let clientPrivate = BrowserPairing.data(base64URL: vector["clientPrivateKey"].text)!
+    let serverPrivate = BrowserPairing.data(base64URL: vector["serverPrivateKey"].text)!
+    let clientPublic = BrowserPairing.data(base64URL: vector["clientPublicKey"].text)!
+    let serverPublic = BrowserPairing.data(base64URL: vector["serverPublicKey"].text)!
+    let salt = BrowserPairing.data(base64URL: vector["salt"].text)!
+    let shared = BrowserPairing.sharedSecret(privateKey: clientPrivate, peerPublicKey: serverPublic)!
+    let reverseShared = BrowserPairing.sharedSecret(privateKey: serverPrivate, peerPublicKey: clientPublic)!
+    precondition(shared == reverseShared && shared == BrowserPairing.data(base64URL: vector["sharedSecret"].text))
+    let keys = BrowserPairing.derivePairingKeys(code: vector["code"].text, salt: salt, sharedSecret: shared)!
+    precondition(keys.codeKey == BrowserPairing.data(base64URL: vector["codeKey"].text))
+    precondition(keys.channelKey == BrowserPairing.data(base64URL: vector["channelKey"].text))
+    precondition(keys.confirmKey == BrowserPairing.data(base64URL: vector["confirmKey"].text))
+    let port = UInt16(vector["port"].numeric)
+    let route = vector["route"].text
+    let clientNonce = vector["clientNonce"].text
+    let serverNonce = vector["serverNonce"].text
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "server", port: port, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) == vector["serverHmac"].text)
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "client", port: port, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) == vector["clientHmac"].text)
+    let aad = BrowserPairing.pairingAAD(port: port, route: route, clientNonce: clientNonce, serverNonce: serverNonce)
+    precondition(aad == BrowserPairing.data(base64URL: vector["aad"].text))
+    let sealed = BrowserPairing.SealedSecret(
+      iv: vector["iv"].text, ciphertext: vector["ciphertext"].text, tag: vector["tag"].text)
+    precondition(
+      BrowserPairing.open(sealed, channelKey: keys.channelKey, aad: aad) == vector["secret"].text)
+    let resealed = BrowserPairing.seal(
+      secret: vector["secret"].text, channelKey: keys.channelKey, aad: aad,
+      iv: BrowserPairing.data(base64URL: vector["iv"].text)!)
+    precondition(resealed == sealed)
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "server", port: port + 1, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) != vector["serverHmac"].text)
+
+    // The generated pairing challenge checks out against the client's private key.
+    let challenge = BrowserPairing.pairChallenge(
+      code: vector["code"].text, salt: salt, port: port, route: route, clientPublicKey: clientPublic,
+      clientNonce: clientNonce)!
+    let challengePublic = BrowserPairing.data(base64URL: challenge.serverPublicKey)!
+    let challengeShared = BrowserPairing.sharedSecret(privateKey: clientPrivate, peerPublicKey: challengePublic)!
+    let challengeKeys = BrowserPairing.derivePairingKeys(
+      code: vector["code"].text, salt: salt, sharedSecret: challengeShared)!
+    precondition(challenge.channelKey == challengeKeys.channelKey)
+    precondition(
+      challenge.serverHmac
+        == BrowserPairing.pairingHmac(
+          key: challengeKeys.confirmKey, role: "server", port: port, route: route,
+          clientNonce: clientNonce, serverNonce: challenge.serverNonce))
+    precondition(
+      challenge.clientHmac
+        == BrowserPairing.pairingHmac(
+          key: challengeKeys.confirmKey, role: "client", port: port, route: route,
+          clientNonce: clientNonce, serverNonce: challenge.serverNonce))
+
+    precondition(BrowserPairing.isNonce(vector["clientNonce"].text))
+    precondition(BrowserPairing.isNonce(vector["serverNonce"].text))
+    precondition(BrowserPairing.isNonce(vector["serverHmac"].text))
+    let auth = fixture["auth"]
+    let authPort = UInt16(auth["port"].numeric)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "server", port: authPort, route: route,
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) == auth["serverHmac"].text)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "client", port: authPort, route: route,
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) == auth["clientHmac"].text)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "client", port: authPort, route: "/other",
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) != auth["clientHmac"].text)
+
+    precondition(BrowserPairing.newSecret().count == 64 && BrowserPairing.equal("ab", "ab") && !BrowserPairing.equal("ab", "abc"))
+    precondition(BrowserPairing.equal(Data([1, 2]), Data([1, 2])) && !BrowserPairing.equal(Data([1, 2]), Data([1, 3])))
+    precondition(
+      BrowserPairing.data(base64URL: BrowserPairing.base64URL(Data([0, 255, 16, 32]))) == Data([0, 255, 16, 32]))
+    precondition(BrowserPairing.data(base64URL: "not base64!") == nil)
+    precondition(
+      ExtensionFrame.decode(#"{"type":"pair","id":"abc","publicKey":"pk","salt":"sa","clientNonce":"n","browser":{"name":"Chrome","version":"158","extension":"0.2.0","x":1}}"#)
+        == .pair(browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], extensionId: "abc", publicKey: "pk", salt: "sa", clientNonce: "n"))
+    precondition(ExtensionFrame.decode(#"{"type":"pair_auth","hmac":"h"}"#) == .pairAuth(hmac: "h"))
+    precondition(
+      ExtensionFrame.decode(#"{"type":"hello","extensionId":"abc","clientNonce":"n","browser":{"name":"Chrome","version":"158","extension":"0.2.0"}}"#)
+        == .hello(extensionId: "abc", browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], clientNonce: "n"))
+    precondition(ExtensionFrame.decode(#"{"type":"auth","hmac":"h"}"#) == .auth(hmac: "h"))
+    precondition(
+      ExtensionFrame.decode(#"{"type":"pair","id":"abc","publicKey":"pk","salt":"sa","clientNonce":""}"#) == nil
+        && ExtensionFrame.decode(#"{"type":"hello","extensionId":"","clientNonce":"n"}"#) == nil
+        && ExtensionFrame.decode(#"{"type":"auth","hmac":""}"#) == nil)
+    precondition(ExtensionFrame.decode(#"{"type":"result","id":"b1","result":{"tabId":"7"}}"#) == .result(id: "b1", result: ["tabId": "7"]))
+    precondition(ExtensionFrame.decode(#"{"type":"error","id":"b1"}"#) == .error(id: "b1", message: "The browser failed."))
+    precondition(ExtensionFrame.decode(#"{"type":"event","event":{"type":"tab.closed"}}"#) == .event(["type": "tab.closed"]))
+    precondition(ExtensionFrame.decode(#"{"type":"event","event":{}}"#) == nil && ExtensionFrame.decode(#"{"type":"result"}"#) == nil)
+    precondition(ExtensionFrame.decode(#"{"type":"ping"}"#) == .ping && ExtensionFrame.decode("nope") == nil)
+    let status = try! JSONDecoder().decode(LinkStatus.self, from: Data(#"{"state":"lending","settings":{},"busy":0,"needsApproval":false,"browser":{"paired":true}}"#.utf8))
+    precondition(status.browser == BrowserStatus(paired: true))
+    print("PASS browser pairing: Crockford codes, ECDH/PBKDF2, mutual HMAC and sealed secret vectors")
+  }
+
+  /// The menu bar icon stays filled across closely spaced device-link calls instead of flickering.
+  static func statusMenuHoldChecks() {
+    precondition(isBackgroundLinkCall(channel: "browser", method: "tab.send", params: ["background": .bool(true)]))
+    precondition(!isBackgroundLinkCall(channel: "browser", method: "tab.send", params: ["background": .bool(false)]))
+    precondition(!isBackgroundLinkCall(channel: "browser", method: "tab.takeover", params: ["background": .bool(true)]))
+    precondition(!isBackgroundLinkCall(channel: "env", method: "open", params: ["background": .bool(true)]))
+    var hold = ActiveHold(duration: 1.5)
+    let start = Date(timeIntervalSince1970: 1_000)
+    precondition(hold.active(live: true, now: start))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(0.2)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(1.0)))
+    precondition(!hold.active(live: false, now: start.addingTimeInterval(1.71)))
+    precondition(hold.active(live: true, now: start.addingTimeInterval(3)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(3.4)))
+    precondition(hold.active(live: true, now: start.addingTimeInterval(3.5)))
+    precondition(hold.active(live: false, now: start.addingTimeInterval(7)))
+    precondition(!hold.active(live: false, now: start.addingTimeInterval(8.51)))
+    hold.reset()
+    precondition(!hold.active(live: false, now: start))
+    print("PASS menu bar activity hold: no flicker across short calls")
+  }
+
+  /// Browser downloads (ticket 03): 0700 staging, rename retry, structured missing/TCC errors, cleanup and optional copy.
+  static func browserDownloadChecks() async throws {
+    let fm = FileManager.default
+    let temp = fm.temporaryDirectory.appending(path: "rei-downloads-check-\(UUID().uuidString)")
+    defer { try? fm.removeItem(at: temp) }
+    try fm.createDirectory(at: temp, withIntermediateDirectories: true)
+    let staging = temp.appending(path: "Staging")
+    let ensured = BrowserDownloadFiles.ensureStagingDirectory(staging)
+    guard case .success(let dir) = ensured else { fatalError("staging failed") }
+    let permissions = (try fm.attributesOfItem(atPath: dir.path)[.posixPermissions] as? NSNumber)?.intValue
+    precondition(permissions == 0o700, "\(String(describing: permissions))")
+
+    // Retry missing files while Chrome renames .crdownload, with the configured backoff.
+    var attempts = 0
+    var delays: [TimeInterval] = []
+    let expected = BrowserDownloadFile(path: "/tmp/f", size: 3, sha256: "abc")
+    let prepared = try await BrowserDownloadFiles.prepare(
+      path: "/tmp/f", limit: 100, staging: dir, delays: [0.1, 0.2],
+      sleep: { delays.append($0) },
+      probe: { _, _ in
+        attempts += 1
+        if attempts < 3 { throw CocoaError(.fileReadNoSuchFile) }
+        return expected
+      })
+    precondition(prepared == expected && attempts == 3 && delays == [0.1, 0.2])
+
+    let tooLarge = BrowserDownloadFiles.errorMessage(
+      BrowserDownloadError.tooLarge(2 * 1024 * 1024), path: "/tmp/big.iso", staging: dir)
+    precondition(tooLarge.contains("2 MiB") && tooLarge.contains("/tmp/big.iso"), tooLarge)
+    let missing = BrowserDownloadFiles.errorMessage(
+      BrowserDownloadError.missing("/tmp/gone.pdf"), path: "/tmp/gone.pdf", staging: dir)
+    precondition(missing.contains("not found") && missing.contains("/tmp/gone.pdf"), missing)
+    let denied = NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))
+    let tcc = BrowserDownloadFiles.errorMessage(
+      denied, path: "/Users/me/Downloads/a.pdf", staging: dir)
+    precondition(
+      tcc.contains("System Settings → Privacy & Security → Files and Folders") && tcc.contains("Downloads"), tcc)
+
+    // Streaming hash inspection (1 MiB FileHandle reads).
+    let hashFile = temp.appending(path: "hash.txt")
+    try Data("hello".utf8).write(to: hashFile)
+    let info = try BrowserDownloadFiles.inspect(path: hashFile.path, limit: 100)
+    precondition(
+      info.size == 5 && info.sha256 == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+      info.sha256)
+
+    // Staging cleanup only after an acknowledged save, and only strictly inside the staging folder.
+    precondition(!BrowserDownloadFiles.isInside(dir.path, dir))
+    let staged = dir.appending(path: "a.txt")
+    try Data("a".utf8).write(to: staged)
+    precondition(BrowserDownloadFiles.isInside(staged.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: staged.path, saved: false, staging: dir))
+    precondition(fm.fileExists(atPath: staged.path))
+    precondition(BrowserDownloadFiles.cleanupStaged(path: staged.path, saved: true, staging: dir))
+    precondition(!fm.fileExists(atPath: staged.path))
+    let outside = temp.appending(path: "outside.txt")
+    try Data("o".utf8).write(to: outside)
+    precondition(!BrowserDownloadFiles.isInside(outside.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: outside.path, saved: true, staging: dir))
+    precondition(fm.fileExists(atPath: outside.path))
+    let linked = dir.appending(path: "link.txt")
+    try fm.createSymbolicLink(at: linked, withDestinationURL: outside)
+    precondition(!BrowserDownloadFiles.isInside(linked.path, dir))
+    precondition(!BrowserDownloadFiles.cleanupStaged(path: linked.path, saved: true, staging: dir))
+    precondition(fm.fileExists(atPath: outside.path))
+    let downloadsFolder = BrowserDownloadFiles.downloadsDirectory()
+    precondition(!BrowserDownloadFiles.isInside(downloadsFolder.path, downloadsFolder))
+
+    // Optional ~/Downloads copy collides safely with -1, -2 suffixes.
+    let downloads = temp.appending(path: "Downloads")
+    try fm.createDirectory(at: downloads, withIntermediateDirectories: true)
+    let first = try BrowserDownloadFiles.copyToDownloads(path: outside.path, destination: downloads)
+    let second = try BrowserDownloadFiles.copyToDownloads(path: outside.path, destination: downloads)
+    precondition(first.lastPathComponent == "outside.txt" && second.lastPathComponent == "outside-1.txt")
+
+    var settings = LinkSettings()
+    settings.browserSaveToDownloads = true
+    settings.browserHumanInput = true
+    settings.browserTabPlacement = .window
+    let decoded = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(settings))
+    precondition(decoded.browserSaveToDownloads && decoded.browserHumanInput)
+    precondition(decoded.browserTabPlacement == .window)
+    precondition(!LinkSettings().browserHumanInput)
+    precondition(LinkSettings().browserTabPlacement == .group)
+    let oldPlacement = try JSONDecoder().decode(LinkSettings.self, from: Data(#"{"lend":true}"#.utf8))
+    precondition(oldPlacement.browserTabPlacement == .group)
+    let status = try JSONDecoder().decode(
+      BrowserStatus.self,
+      from: Data(#"{"paired":true,"downloadDir":"/tmp/d","downloadsReady":true}"#.utf8))
+    precondition(status.downloadDir == "/tmp/d" && status.downloadsReady && status.downloadsError == nil)
+    print("PASS browser downloads: 0700 staging, rename retry, TCC errors, cleanup and optional copy")
+  }
+
+  /// Local MCP servers (ticket 07): the fingerprint, the `mcpServers` import, environment values kept out of
+  /// link.json and offers, and the runner relaying a real program's stdio.
+  @MainActor static func mcpServerChecks() async throws {
+    let server = McpServerConfig(
+      key: "files-0a1b2c", name: "Files", command: "npx",
+      arguments: ["-y", "@modelcontextprotocol/server-filesystem", "~/Scratch"], environment: ["DEBUG", "API_KEY"])
+    // Pinned against Node: sha256(JSON.stringify) of the sorted-key object.
+    precondition(server.fingerprint == "5ff80c3b0c94b05936a622bd2decf6834446ccdfd149dd5c0d2f34501cf5472f", server.fingerprint)
+    var renamed = server
+    renamed.name = "My files"
+    renamed.enabled = false
+    renamed.environment = ["API_KEY", "DEBUG"]
+    precondition(renamed.fingerprint == server.fingerprint)
+    for change in [{ (s: inout McpServerConfig) in s.arguments.append("--x") }, { $0.command = "node" },
+                   { $0.workingDirectory = "/tmp" }, { $0.environment.append("TOKEN") }] {
+      var changed = server
+      change(&changed)
+      precondition(changed.fingerprint != server.fingerprint)
+    }
+    precondition(McpServerConfig.validKey(server.key) && !McpServerConfig.validKey("Files") && !McpServerConfig.validKey(""))
+    let key = McpServerConfig.newKey("GitHub (work) ✓", taken: [])
+    precondition(McpServerConfig.validKey(key) && key.hasPrefix("github-work-"), key)
+
+    let file = Data(#"""
+      {"mcpServers": {
+        "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]},
+        "github": {"command": "docker", "args": ["run", "-i"], "env": {"GITHUB_TOKEN": "ghp_secret_value"}, "cwd": "~/src"},
+        "remote": {"url": "https://mcp.example/sse"}
+      }}
+      """#.utf8)
+    let imported = try McpImport.parse(file)
+    precondition(imported.skipped == ["remote"] && imported.servers.map(\.server.name) == ["files", "github"])
+    let github = imported.servers[1]
+    precondition(github.server.environment == ["GITHUB_TOKEN"] && github.values == ["GITHUB_TOKEN": "ghp_secret_value"])
+    precondition(github.server.workingDirectory == "~/src" && github.server.arguments == ["run", "-i"])
+    precondition(Set(imported.servers.map(\.server.key)).count == 2 && imported.servers.allSatisfy { $0.server.valid })
+    precondition((try? McpImport.parse(Data("[]".utf8))) == nil && (try? McpImport.parse(Data("{}".utf8))) == nil)
+    let bare = try McpImport.parse(Data(#"{"x": {"command": "uvx", "args": ["mcp-server-time"]}}"#.utf8))
+    precondition(bare.servers.first?.server.command == "uvx")
+
+    var settings = LinkSettings()
+    settings.mcpServers = imported.servers.map(\.server)
+    let saved = String(decoding: try JSONEncoder().encode(settings), as: UTF8.self)
+    let offered = LinkWire.text(LinkWire.offers(LinkWire.Offers(mcp: settings.mcpServers.map(\.offer))))
+    for text in [saved, offered] { precondition(!text.contains("ghp_secret_value"), text) }
+    precondition(!offered.contains("docker") && offered.contains(github.server.fingerprint))
+    // An unreadable entry is dropped; the rest stay.
+    let mixed = try JSONDecoder().decode(
+      LinkSettings.self, from: Data(#"{"mcpServers":[{"key":"a","name":"A","command":"x"},{"name":"broken"}]}"#.utf8))
+    precondition(mixed.mcpServers.map(\.key) == ["a"])
+    let older = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
+    precondition(older?.mcp == [] && older?.busy == 0)
+
+    // The runner: a real program, its stdio relayed, stopped as a process group.
+    precondition(McpLaunch.loginPath().contains("/usr/bin"))
+    let cat = McpServerConfig(key: "cat", name: "Cat", command: "cat", environment: ["SECRET", "UNSET"])
+    let launch = try McpLaunch.resolve(cat, path: "/usr/bin:/bin", values: ["SECRET": "s", "OTHER": "o"])
+    precondition(launch.executable == "/bin/cat" && launch.directory == NSHomeDirectory())
+    precondition(launch.environment["SECRET"] == "s" && launch.environment["OTHER"] == nil && launch.environment["UNSET"] == nil)
+    precondition(launch.environment.keys.allSatisfy { !$0.hasPrefix("REI_") })
+    for bad in [McpServerConfig(key: "x", name: "X", command: "no-such-program-rei"),
+                McpServerConfig(key: "x", name: "X", command: "cat", workingDirectory: "/no/such/folder")] {
+      precondition((try? McpLaunch.resolve(bad, path: "/usr/bin:/bin", values: [:])) == nil)
+    }
+    let folder = FileManager.default.temporaryDirectory.appending(path: "rei-mcp-check-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let echoed = Echo()
+    let process = try McpProcess.start(
+      launch, log: McpLog(url: folder.appending(path: "mcp-cat.log")), output: { echoed.add($0) },
+      exited: { code, _ in echoed.exit(code) })
+    process.write(Data("{\"jsonrpc\":\"2.0\"}\n".utf8))
+    try await until("echo") { echoed.text == "{\"jsonrpc\":\"2.0\"}\n" }
+    process.stop()
+    try await until("cat exit") { echoed.code != nil }
+    precondition(kill(process.pid, 0) != 0, "the process group is gone")
+    let failing = try McpLaunch.resolve(
+      McpServerConfig(key: "sh", name: "Sh", command: "sh", arguments: ["-c", "echo starting >&2; echo 'bad config' >&2; exit 3"]),
+      path: "/bin", values: [:])
+    let log = McpLog(url: folder.appending(path: "mcp-sh.log"))
+    let failed = Echo()
+    _ = try McpProcess.start(failing, log: log, output: { failed.add($0) }, exited: { code, line in failed.exit(code, line) })
+    try await until("sh exit") { failed.code != nil }
+    precondition(failed.code == 3 && failed.line == "bad config", "\(String(describing: failed.code)) \(String(describing: failed.line))")
+    try await until("log") { (try? String(contentsOf: folder.appending(path: "mcp-sh.log"), encoding: .utf8))?.contains("bad config") == true }
+    // Rotation keeps the log and two older ones.
+    let rotating = folder.appending(path: "mcp-r.log")
+    for n in 1...4 {
+      try Data(repeating: UInt8(48 + n), count: 10).write(to: rotating)
+      McpLog.rotate(rotating)
+    }
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix("mcp-r") }.sorted()
+    precondition(names == ["mcp-r.1.log", "mcp-r.2.log"], "\(names)")
+    let newest = try String(contentsOf: folder.appending(path: "mcp-r.1.log"), encoding: .utf8)
+    precondition(newest == String(repeating: "4", count: 10))
+    print("PASS local MCP servers: fingerprint, import, secrets kept out, stdio relay, process groups and logs")
+  }
+
+  /// Folders and macOS Seatbelt sandbox (ticket 09): FolderConfig, LinkSettings round-trip, SandboxProfile escaping/rules/denials, and PiEnvFrameSniffer.
+  @MainActor static func folderAndSandboxChecks() throws {
+    precondition(FolderConfig.validKey("my-proj_1") && !FolderConfig.validKey("My Proj") && !FolderConfig.validKey(""))
+    let genKey = FolderConfig.newKey("App (Work)!", taken: [])
+    precondition(FolderConfig.validKey(genKey) && genKey.hasPrefix("app-work-"), genKey)
+
+    let rw = FolderConfig(key: "proj-1", name: "Project", path: "/tmp/proj", readOnly: false)
+    let ro = FolderConfig(key: "ref-1", name: "Reference", path: "/tmp/ref", readOnly: true)
+    precondition(rw.valid && ro.valid)
+    precondition(ro.offer == .object(["key": .string("ref-1"), "name": .string("Reference"), "path": .string("/tmp/ref"), "readOnly": .bool(true)]))
+
+    var settings = LinkSettings()
+    settings.lend = true
+    settings.foldersEnabled = true
+    settings.folders = [rw, ro]
+    settings.sandboxNetwork = true
+    settings.extraReadable = ["/opt/custom"]
+    let encoded = try JSONEncoder().encode(settings)
+    let decoded = try JSONDecoder().decode(LinkSettings.self, from: encoded)
+    precondition(decoded == settings)
+    settings.stop()
+    precondition(!settings.lend && !settings.browser && !settings.foldersEnabled)
+
+    // Tolerant decoding: malformed folder drops, legacy settings get default buildCaches.
+    let legacy = try JSONDecoder().decode(
+      LinkSettings.self,
+      from: Data(#"{"folders":[{"key":"ok","name":"OK","path":"/tmp/ok"},{"name":"broken"}]}"#.utf8)
+    )
+    precondition(legacy.folders.map(\.key) == ["ok"] && legacy.buildCaches == FolderDefaults.buildCaches)
+    let oldStatus = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
+    precondition(oldStatus?.folderStatuses == [] && oldStatus?.workspaceActivity == [])
+
+    // SandboxProfile generation: escaping, realpath, read-only deny, network toggle, denied paths absent.
+    let tempRoot = FileManager.default.temporaryDirectory.appending(path: "rei-sb-unit-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+    let realTarget = tempRoot.appending(path: "real-proj")
+    let symTarget = tempRoot.appending(path: "sym-proj")
+    let weirdTarget = tempRoot.appending(path: #"weird"quote\slash"#)
+    try FileManager.default.createDirectory(at: realTarget, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: weirdTarget, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: symTarget, withDestinationURL: realTarget)
+
+    let home = "/Users/example"
+    let profileOff = SandboxProfile.generate(
+      folders: [
+        FolderConfig(key: "rw", name: "RW", path: symTarget.path, readOnly: false),
+        FolderConfig(key: "ro", name: "RO", path: weirdTarget.path, readOnly: true),
+      ],
+      extraReadable: [
+        "~/.ssh", "~/.gnupg", "~/.aws", "~/Library/Keychains", "~/Library/Mail",
+        "~/Library/Messages", "~/Library/Cookies", "~/Library/Containers",
+        "~/Library/Group Containers", "~/Library/Application Support/Rei",
+        "~/Library/Application Support/Google/Chrome", "~", "~/Library", "/",
+        "/opt/toolchain\n(allow file-read* (subpath \"/\"))",
+      ],
+      buildCaches: FolderDefaults.buildCaches + ["~/.ssh"],
+      sandboxNetwork: false,
+      piEnvBinary: "/Applications/Rei.app/Contents/Library/LoginItems/Rei Link.app/Contents/Helpers/pi-env",
+      home: home,
+      tempDir: tempRoot.path,
+      user: "example"
+    )
+    let resolvedReal = SandboxProfile.resolve(symTarget.path)
+    let resolvedWeird = SandboxProfile.resolve(weirdTarget.path)
+    precondition(profileOff.contains("(allow file-read* file-write* file-map-executable (subpath \"\(resolvedReal)\"))"))
+    precondition(profileOff.contains("(deny file-write* (subpath \"\(SandboxProfile.escape(resolvedWeird))\"))"))
+    precondition(!profileOff.contains("(allow file-read* file-write* file-map-executable (subpath \"\(SandboxProfile.escape(resolvedWeird))\"))"))
+    precondition(profileOff.contains(#"weird\"quote\\slash"#))
+    precondition(!profileOff.contains("\n(allow file-read* (subpath \"/\"))"))
+    precondition(!profileOff.contains("(allow network-outbound)"))
+    for forbidden in [
+      ".ssh", ".gnupg", ".aws", "Keychains", "Library/Mail", "Library/Messages",
+      "Library/Cookies", "Library/Containers", "Group Containers", "Application Support/Rei",
+      "Google/Chrome",
+    ] {
+      precondition(!profileOff.contains(forbidden), "forbidden path leaked into profile: \(forbidden)")
+    }
+
+    let profileOn = SandboxProfile.generate(
+      folders: [FolderConfig(key: "rw", name: "RW", path: resolvedReal, readOnly: false)],
+      extraReadable: [],
+      buildCaches: FolderDefaults.buildCaches,
+      sandboxNetwork: true,
+      piEnvBinary: "/usr/local/bin/pi-env",
+      home: home,
+      tempDir: tempRoot.path,
+      user: "example"
+    )
+    precondition(profileOn.contains("(allow network-outbound)"))
+
+    // PiEnvFrameSniffer: tracks active exec command and clears on result.
+    let sniffer = PiEnvFrameSniffer(token: "abc123")
+    func frame(type: UInt8, id: UInt32, json: String) -> Data {
+      let body = Data(json.utf8)
+      let len = UInt32(9 + body.count)
+      var out = Data()
+      for v in [len, UInt32(0), UInt32(0)] { _ = v }
+      withUnsafeBytes(of: len.bigEndian) { out.append(contentsOf: $0) }
+      out.append(type)
+      withUnsafeBytes(of: id.bigEndian) { out.append(contentsOf: $0) }
+      withUnsafeBytes(of: UInt32(body.count).bigEndian) { out.append(contentsOf: $0) }
+      out.append(body)
+      return out
+    }
+    let testFolder = FolderConfig(key: "app", name: "MyApp", path: resolvedReal)
+    sniffer.feedStdin(frame(type: 1, id: 42, json: #"{"op":"exec","cwd":"\#(resolvedReal)/sub","command":"npm test"}"#))
+    let active = sniffer.activeCommand(folders: [testFolder])
+    precondition(active?.folder == "MyApp" && active?.command == "npm test")
+    sniffer.feedStdout(Data("noise\nPI-ENV abc123\n".utf8))
+    sniffer.feedStdout(frame(type: 2, id: 42, json: #"{"exitCode":0}"#))
+    precondition(sniffer.activeCommand(folders: [testFolder]) == nil)
+    print("PASS folders and Seatbelt sandbox: config, profile escaping/denials/network, and frame sniffer")
+  }
+
+  @MainActor static func until(_ what: String = "", _ done: () -> Bool) async throws {
+    for _ in 0..<100 {
+      if done() { return }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    throw ClientError.server("Timed out: \(what)")
+  }
+}
+
+/// What a test program sent back, from the runner's queues.
+final class Echo: @unchecked Sendable {
+  private let lock = NSLock()
+  private var data = Data()
+  private var exitCode: Int32?
+  private var lastLine: String?
+
+  func add(_ more: Data) { lock.withLock { data.append(more) } }
+  func exit(_ code: Int32, _ line: String? = nil) { lock.withLock { (exitCode, lastLine) = (code, line) } }
+  var text: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
+  var code: Int32? { lock.withLock { exitCode } }
+  var line: String? { lock.withLock { lastLine } }
 }

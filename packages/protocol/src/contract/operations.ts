@@ -58,6 +58,7 @@ import { OkSchema } from "./auth.ts";
 import { defineRoute, named } from "./define.ts";
 import {
   ActionClassSchema,
+  DeviceWorkspaceSchema,
   ErrorInfoSchema,
   ProfileInputSchema,
   ProfileNameSchema,
@@ -148,6 +149,7 @@ export const TriggerSchema = named(
     nextRunAt: nullable(num()),
     lastEventAt: nullable(num()),
     spaceId: opt(nullable(str())),
+    workspace: opt(nullable(DeviceWorkspaceSchema)),
     lastRun: nullable(TriggerRunSummarySchema),
     createdAt: num(),
     updatedAt: num(),
@@ -205,6 +207,7 @@ export const UpdateTriggerRequestSchema = obj({
   ...triggerSettings,
   allow: opt(arr(obj({ tool: str(), destination: opt(str()) }))),
   paused: opt(bool()),
+  workspace: opt(nullable(DeviceWorkspaceSchema)),
 });
 true satisfies Same<Static<typeof UpdateTriggerRequestSchema>, UpdateTriggerRequest>;
 export const TriggerUpdatedResponseSchema = obj({ trigger: TriggerSchema });

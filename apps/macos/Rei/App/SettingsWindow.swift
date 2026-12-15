@@ -50,6 +50,7 @@ private struct SettingsPane: View {
     switch section {
     case .general: GeneralSettings(model: model)
     case .notifications: NotificationSettings(model: model)
+    case .thisMac: ThisMacSettings(model: model)
     case .providers: ProviderSettings(model: model)
     case .models: ModelSettings(model: model)
     case .runtime: RuntimeSettings(model: model)

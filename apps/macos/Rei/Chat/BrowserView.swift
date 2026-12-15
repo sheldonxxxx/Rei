@@ -98,6 +98,8 @@ final class BrowserSession {
 struct BrowserView: View {
   enum Layout { case side, focus }
   let layout: Layout
+  /// The linked device whose browser the window is in, by name; nil for Rei's own browser.
+  let device: String?
   /// Its `takeoverSignal` asks to take over now (the "Take over" button on a takeover card).
   let room: ChatRoom
   let close: () -> Void
@@ -107,11 +109,12 @@ struct BrowserView: View {
   @State private var refresh = UUID()
 
   init(
-    api: API, id: String, layout: Layout, room: ChatRoom, close: @escaping () -> Void,
+    api: API, id: String, layout: Layout, device: String? = nil, room: ChatRoom, close: @escaping () -> Void,
     toggleExpand: @escaping () -> Void
   ) {
     _session = State(initialValue: BrowserSession(api: api, id: id))
     self.layout = layout
+    self.device = device
     self.room = room
     self.close = close
     self.toggleExpand = toggleExpand
@@ -161,6 +164,9 @@ struct BrowserView: View {
   private var header: some View {
     HStack(spacing: 8) {
       Text("Browser").font(.headline)
+      if let device {
+        Text("On " + device).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
+      }
       Badge(text: status.text, tone: status.tone)
       Spacer(minLength: 4)
       IconButton(

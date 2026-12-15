@@ -6,10 +6,12 @@ import {
   type BrowserUploadFile,
   type BrowserUploadTarget,
   type BrowserWait,
+  type CapturedDownload,
   type DriverEvent,
   type ElementInfo,
   type HtmlPreviewOptions,
   type HtmlPreviewResult,
+  type InspectionKind,
   type PageInfo,
   type PointerInput,
   type ScreenshotLabel,
@@ -30,6 +32,8 @@ export interface FakePage {
   links?: Record<string, string>;
   /** What an annotated screenshot labels. */
   labels?: ScreenshotLabel[];
+  /** Optional extra native frame ref prefixes (e.g. f1 -> p1f1) for this page. */
+  prefixes?: Record<string, string>;
 }
 
 /** A real 16x16 grey JPEG, as a browser's screenshot: images are decoded before a model sees them, so a stub would not pass. */
@@ -55,6 +59,7 @@ interface Win {
   guard: ((url: URL) => boolean) | null;
   frame: ((jpeg: Uint8Array) => void) | undefined;
   stopped: number;
+  inspection: { network: number; console: number };
 }
 
 export class FakeBrowser implements BrowserDriver {
@@ -66,6 +71,7 @@ export class FakeBrowser implements BrowserDriver {
   selected: string[][] = [];
   uploads: BrowserUploadFile[] = [];
   dialogs: { key: string; accept: boolean; text?: string }[] = [];
+  captures = new Map<string, CapturedDownload>();
   viewportSize: Viewport = { width: 1000, height: 700 };
   /** While set, openWindow waits for it. */
   openGate: Promise<void> | undefined;
@@ -74,6 +80,8 @@ export class FakeBrowser implements BrowserDriver {
   focusedFieldValue: { role: string; name: string } | null = { role: "textbox", name: "Card number" };
   previews: HtmlPreviewOptions[] = [];
   previewResponder: ((opts: HtmlPreviewOptions) => Partial<HtmlPreviewResult>) | undefined;
+  downloadLimit: (() => number) | undefined;
+  takeovers: { key: string; active: boolean; reason?: string | null; agent?: string }[] = [];
   readonly #listeners = new Set<(e: DriverEvent) => void>();
 
   page(url: string, page: FakePage): this {
@@ -140,9 +148,28 @@ export class FakeBrowser implements BrowserDriver {
       guard: null,
       frame: undefined,
       stopped: 0,
+      inspection: { network: 0, console: 0 },
     };
     this.wins.set(key, win);
     return url ? this.goto(key, url) : { url: win.url, title: win.title };
+  }
+  async startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
+    const win = this.#win(key);
+    win.inspection[kind]++;
+    this.calls.push(`startInspection ${key} ${kind}`);
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      const current = this.wins.get(key);
+      if (current) current.inspection[kind] = Math.max(0, current.inspection[kind] - 1);
+      this.calls.push(`stopInspection ${key} ${kind}`);
+    };
+  }
+  /** Active inspection ref counts for a window (tests: listeners stay off until used and clean up on close). */
+  inspectionRefs(key: string): { network: number; console: number } | undefined {
+    const win = this.wins.get(key);
+    return win ? { ...win.inspection } : undefined;
   }
   async release(): Promise<void> {
     this.calls.push("release");
@@ -176,10 +203,11 @@ export class FakeBrowser implements BrowserDriver {
   async snapshot(key: string): Promise<BrowserSnapshot> {
     const w = this.#win(key);
     this.calls.push(`snapshot ${key}`);
+    const page = this.pages.get(w.url);
     return {
-      raw: this.pages.get(w.url)?.snapshot ?? `- heading "${w.title}" [ref=e1]`,
+      raw: page?.snapshot ?? `- heading "${w.title}" [ref=e1]`,
       generation: w.generation,
-      prefixes: new Map([["", `p${w.generation}`]]),
+      prefixes: new Map([["", `p${w.generation}`], ...Object.entries(page?.prefixes ?? {})]),
     };
   }
   async wait(key: string, condition: BrowserWait, timeoutMs: number): Promise<boolean> {
@@ -282,6 +310,25 @@ export class FakeBrowser implements BrowserDriver {
     const w = this.wins.get(key);
     if (w) w.dialogMode = mode;
     this.calls.push(`dialogMode ${key} ${mode}`);
+  }
+  setTakeover(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void {
+    this.takeovers.push({ key, ...info });
+    this.calls.push(`setTakeover ${key} ${info.active}`);
+  }
+  armDownload(key: string): void {
+    this.#win(key);
+    this.calls.push(`armDownload ${key}`);
+  }
+  async captureDownload(key: string, url: string): Promise<CapturedDownload> {
+    this.#win(key);
+    this.calls.push(`captureDownload ${key} ${url}`);
+    const found = this.captures.get(url);
+    if (!found) throw new Error(`No captured resource at ${url}.`);
+    return { ...found, bytes: found.bytes.slice() as Uint8Array<ArrayBuffer> };
+  }
+  setDownloadLimitBytes(limit: () => number): void {
+    this.downloadLimit = limit;
+    this.calls.push("setDownloadLimitBytes");
   }
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void {
     const w = this.wins.get(key);

@@ -13,7 +13,7 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "vitest run",
-    "build": "npm run build -w @rei/web",
+    "build": "npm run build -w @rei/web && npm run build -w @rei/browser-extension",
     "package:cli": "node scripts/cli-package.mjs",
     "format": "biome check --write --linter-enabled=false .",
     "format:check": "biome check --linter-enabled=false .",

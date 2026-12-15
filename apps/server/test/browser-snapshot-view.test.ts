@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { changesView, interactiveView, mapSnapshotRefs, snapshotRef, textView } from "../src/browser/snapshot-view.ts";
+import {
+  changesView,
+  collapseTextRuns,
+  findSnapshot,
+  interactiveView,
+  mapSnapshotRefs,
+  scopeSnapshot,
+  snapshotRef,
+  textView,
+} from "../src/browser/snapshot-view.ts";
 
 // A real page from page.ariaSnapshot({ mode: "ai" }), and the same page after the shop added a third item and the cart count changed.
 const BEFORE = `- generic [active] [ref=e1]:
@@ -207,5 +216,153 @@ describe("textView", () => {
 
   it("drops links without text that go nowhere", () => {
     expect(textView('- link [ref=e1] [cursor=pointer]:\n  - /url: "#"')).toBe("");
+  });
+});
+
+describe("findSnapshot", () => {
+  const filler = Array.from({ length: 1200 }, (_, i) => `    - paragraph "filler ${i} ${"x".repeat(24)}"`).join("\n");
+  const LONG = [
+    "- main [ref=e1]:",
+    "  - region [ref=e2]:",
+    filler,
+    '  - iframe "Payment widget" [ref=e3]:',
+    "    - generic [ref=f9e1]:",
+    '      - button "Pay deposit now" [ref=f9e2]',
+    '      - textbox "Card holder" [ref=f9e3]',
+  ].join("\n");
+
+  it("finds a match beyond 20,000 characters and inside a nested iframe on the first call", () => {
+    const rawLength = LONG.length;
+    expect(rawLength).toBeGreaterThan(20_000);
+    expect(LONG.indexOf("Pay deposit now")).toBeGreaterThan(20_000);
+    const found = findSnapshot(LONG, "pay deposit");
+    expect(found.matches).toBe(1);
+    expect(found.raw).toContain('- button "Pay deposit now" [ref=f9e2]');
+    // Ancestors are kept so the agent sees where it lives, including the iframe.
+    expect(found.raw).toContain('- iframe "Payment widget" [ref=e3]:');
+    expect(found.raw).not.toContain("filler 1199");
+  });
+
+  it("matches ARIA roles and role= queries across the whole tree", () => {
+    const role = findSnapshot(LONG, "button");
+    expect(role.matches).toBe(1);
+    expect(role.raw).toContain("Pay deposit now");
+    const roleQuery = findSnapshot(LONG, "role=textbox");
+    expect(roleQuery.matches).toBe(1);
+    expect(roleQuery.raw).toContain('textbox "Card holder" [ref=f9e3]');
+    expect(findSnapshot(LONG, "payment widget").raw).toContain("Payment widget");
+    expect(findSnapshot(LONG, "certainly-not-here")).toEqual({ raw: "", matches: 0 });
+  });
+
+  it("never matches internal ref IDs, and does not dump unrelated children of a matching container", () => {
+    const numbered = '- button "Checkout" [ref=e15]\n- button "Help" [ref=e150]';
+    expect(findSnapshot(numbered, "15")).toEqual({ raw: "", matches: 0 });
+    expect(findSnapshot(numbered, "ref")).toEqual({ raw: "", matches: 0 });
+    expect(findSnapshot('- iframe "Widget" [ref=f1e1]:\n  - button "Inner" [ref=f1e2]', "f1")).toEqual({
+      raw: "",
+      matches: 0,
+    });
+
+    const filler = Array.from({ length: 1200 }, (_, i) => `  - paragraph "filler row ${i} ${"x".repeat(24)}"`).join(
+      "\n",
+    );
+    const container = ['- main "Checkout" [ref=e1]:', filler, '  - button "Checkout now" [ref=e2]'].join("\n");
+    const found = findSnapshot(container, "checkout");
+    expect(found.matches).toBe(2);
+    expect(found.raw).toContain('- main "Checkout" [ref=e1]:');
+    expect(found.raw).toContain('- button "Checkout now" [ref=e2]');
+    expect(found.raw).not.toContain("filler row 600");
+    // Direct ref-less metadata (/url) is kept for a matched link.
+    const link = findSnapshot('- link "Home" [ref=e1]:\n  - /url: /home', "home");
+    expect(link.raw).toContain("- /url: /home");
+  });
+});
+
+describe("scopeSnapshot", () => {
+  const tree = `- main [ref=e1]:
+  - navigation "Primary" [ref=e2]:
+    - link "Home" [ref=e3]:
+      - /url: /
+    - link "Docs" [ref=e4]:
+      - /url: /docs
+  - region "Content" [ref=e5]:
+    - heading "Welcome" [level=1] [ref=e6]
+    - iframe "Embed" [ref=e7]:
+      - button "Inner action" [ref=f2e1]
+  - paragraph [ref=e8]: Footer prose`;
+
+  const prefixes = new Map([
+    ["", "p1"],
+    ["f2", "p3f2"],
+  ]);
+  const exposedRef = (native: string) => snapshotRef({ prefixes }, native);
+
+  it("scopes to a ref subtree, preserving nested iframe content and refs", () => {
+    const result = scopeSnapshot(tree, "p1e7", { exposedRef });
+    expect("error" in result).toBe(false);
+    if ("error" in result) return;
+    expect(result.raw).toContain('- iframe "Embed" [ref=e7]:');
+    expect(result.raw).toContain('- button "Inner action" [ref=f2e1]');
+    expect(result.raw).not.toContain("Footer prose");
+    expect(mapSnapshotRefs(result.raw, exposedRef)).toContain("[ref=p3f2e1]");
+  });
+
+  it("scopes cleanly to an ARIA landmark, with optional name and aliases", () => {
+    const nav = scopeSnapshot(tree, "navigation");
+    expect("error" in nav).toBe(false);
+    if (!("error" in nav)) {
+      expect(nav.raw).toContain('- link "Home" [ref=e3]');
+      expect(nav.raw).not.toContain("Welcome");
+    }
+    const named = scopeSnapshot(tree, "region Content");
+    expect("error" in named).toBe(false);
+    if (!("error" in named)) expect(named.raw).toContain('heading "Welcome"');
+    const alias = scopeSnapshot(tree, "nav");
+    expect("error" in alias).toBe(false);
+  });
+
+  it("does not duplicate a nested matching landmark", () => {
+    const nested = `- main [ref=e1]:
+  - region "Outer" [ref=e2]:
+    - heading "Outer heading" [ref=e3]
+    - region "Inner" [ref=e4]:
+      - heading "Inner heading" [ref=e5]`;
+    const result = scopeSnapshot(nested, "region");
+    expect("error" in result).toBe(false);
+    if ("error" in result) return;
+    expect(result.raw.match(/heading "Inner heading"/g)).toHaveLength(1);
+    expect(result.raw.match(/heading "Outer heading"/g)).toHaveLength(1);
+  });
+
+  it("rejects unknown refs and landmarks clearly", () => {
+    const badRef = scopeSnapshot(tree, "p1e999", { exposedRef });
+    expect(badRef).toEqual({ error: expect.stringContaining('No element with ref "p1e999"') });
+    const missing = scopeSnapshot(tree.replace("- main [ref=e1]:", "- generic [ref=e1]:"), "main");
+    expect(missing).toEqual({ error: expect.stringContaining('No ARIA landmark matching "main"') });
+    const nonsense = scopeSnapshot(tree, "not-a-landmark");
+    expect(nonsense).toEqual({ error: expect.stringContaining("No ARIA landmark matching") });
+  });
+});
+
+describe("collapseTextRuns", () => {
+  it("annotates omitted plain-text blocks and leaves short runs unchanged", () => {
+    const lines = ["- generic [ref=e1]:", ...Array.from({ length: 75 }, (_, i) => `  - text: line ${i}`)];
+    const raw = lines.join("\n");
+    const collapsed = collapseTextRuns(raw, 60);
+    expect(collapsed.omitted).toBe(15);
+    expect(collapsed.raw).toContain("- text: line 59");
+    expect(collapsed.raw).not.toContain("- text: line 74");
+    expect(collapsed.raw).toContain("15 more text blocks omitted");
+    const small = "- generic [ref=e1]:\n  - text: one\n  - text: two";
+    expect(collapseTextRuns(small, 60)).toEqual({ raw: small, omitted: 0 });
+  });
+
+  it("collapses root-level text runs too", () => {
+    const raw = Array.from({ length: 70 }, (_, i) => `- text: root ${i}`).join("\n");
+    const collapsed = collapseTextRuns(raw, 60);
+    expect(collapsed.omitted).toBe(10);
+    expect(collapsed.raw).toContain("- text: root 0");
+    expect(collapsed.raw).not.toContain("- text: root 69");
+    expect(collapsed.raw).toContain("10 more text blocks omitted");
   });
 });

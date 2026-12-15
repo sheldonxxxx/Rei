@@ -9,10 +9,14 @@ import { BackupService, type BackupServiceDeps } from "./backup/service.ts";
 import type { BlobStore } from "./blobs/blob-store.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
 import { LiveHub } from "./browser/live.ts";
+import { type DeviceBrowser, RoutingBrowserDriver } from "./browser/routing-driver.ts";
 import { BrowserService } from "./browser/service.ts";
 import { TakeoverService } from "./browser/takeover-service.ts";
 import type { Db } from "./db/db.ts";
 import { initializeDatabase } from "./db/schema.ts";
+import { DeviceWorkspaces } from "./devices/exec-backend.ts";
+import { DeviceLinks } from "./devices/links.ts";
+import { WorkspaceBinding } from "./devices/workspace-binding.ts";
 import { EventReceiver } from "./events/receive.ts";
 import { EventSources, SecretBox } from "./events/sources.ts";
 import type { ExecBackend } from "./exec/backend.ts";
@@ -73,12 +77,27 @@ import { NetworkDecisions } from "./web/tools.ts";
 
 export type ExecMode = "off" | "ssh" | "local";
 
+async function* chunksOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      if (value) yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** The agent computer's browser. */
 export interface BrowserConfig {
   /** `off` (default): no browser tools. `cdp`: the browser container, over DevTools. */
   mode: "off" | "cdp";
   /** `cdp`: the container's DevTools address, for example `http://browser:9223`. */
   cdpUrl?: string;
+  /** `cdp`: shared container download directory (`REI_BROWSER_DOWNLOAD_DIR`); unset: a temp directory. */
+  downloadDir?: string;
   /** Windows open at once (default 3). */
   maxWindows?: number;
   /** Tests: how long a call waits for a window (default 120 s), and how long a takeover may sit without input (default 15 min). */
@@ -222,6 +241,11 @@ export interface ControlPlaneDeps {
   egressListener?: EgressListener;
   /** The browser's driver, when `config.browser.mode` is not `off` (the Node host builds the DevTools one; tests pass a fake). */
   browserDriver?: BrowserDriver;
+  /**
+   * The owner's browser on a linked device (ADR 0033): the Node host builds it from the device's tabs, a CDP relay and
+   * the CDP driver. Without it, browser_open cannot use a device's browser.
+   */
+  deviceBrowser?: (links: DeviceLinks, deviceId: string) => DeviceBrowser;
   /** The web tools' outside connections (the Node host builds the egress client from `exec.egressProxy`). */
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
@@ -280,6 +304,8 @@ export interface ControlPlane {
   plugins: PluginService;
   /** Web Push settings and the worker that sends the outbox's notify rows. */
   notifications: NotificationService;
+  /** The devices' links: what each linked device lends, and the calls to it (ADR 0033). */
+  deviceLinks: DeviceLinks;
   /** MCP connectors: the gateway's connectors with the app's policy on them. */
   mcp: McpService;
   /** The connectors' tools under their tool names, as trees register them. */
@@ -371,7 +397,17 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   runtime.setNativeSearch(behaviorSettings(store, behaviorDefaults).search.useOpenAiNativeSearch);
   runtime.setModelOverrides(parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined)).overrides);
   const egress = new EgressService({ store, log });
-  const workspaces = deps.exec ? new WorkspaceManager(db, deps.exec, clock, log) : undefined;
+  // Linked devices (ADR 0033): they lend MCP servers to the connectors, their browser to the browser tools and their
+  // folders to the file and command tools of the chats bound to one.
+  const deviceLinks = new DeviceLinks({
+    clock,
+    log,
+    ...(deps.uploadSpool ? { spool: deps.uploadSpool } : {}),
+    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+  });
+  const deviceWorkspaces = new DeviceWorkspaces(deviceLinks);
+  // Where a chat's files are: Rei's sandbox (when exec is on) or the folder on a linked device the chat is bound to.
+  const workspaces = new WorkspaceManager(db, deps.exec, clock, log, deviceWorkspaces);
   // The object store's ledger and its background half: SQLite owns the state, this drains the deletions SQLite has
   // already agreed to. Built here so every caller (faux tests included) gets the same state machine.
   const registry = new ObjectRegistry(db, clock);
@@ -434,6 +470,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     gatewayUrl: deps.mcp?.gatewayUrl ?? config.gatewayUrl,
     token: () => deps.standin.read(),
     fetchImpl: deps.fetchImpl,
+    devices: deviceLinks,
   });
   const plugins = new PluginService(store, skillStore, mcp);
   const connectorTools = new ConnectorToolDirectory({ mcp, store, plugins });
@@ -471,6 +508,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       ? { spacesPreview: (opts) => deps.browserDriver!.previewHtml!(opts) }
       : {}),
     demoTools: config.demoTools ?? config.mode === "faux",
+    workspaces,
+    deviceWorkspaces,
     ...(deps.exec
       ? {
           exec: {
@@ -600,6 +639,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     },
     skills: skillStore,
     spaces,
+    deviceWorkspaces,
     clock,
     log,
   });
@@ -608,8 +648,48 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   // The browser: built once the trees and the adapter exist. Its tools are installed per tree as the trees open.
   let browser: ControlPlane["browser"];
   if (deps.browserDriver && config.browser.mode !== "off") {
+    const makeDevice = deps.deviceBrowser;
+    const driver = makeDevice
+      ? new RoutingBrowserDriver({
+          container: deps.browserDriver,
+          links: deviceLinks,
+          log,
+          device: (deviceId) => makeDevice(deviceLinks, deviceId),
+        })
+      : deps.browserDriver;
+    const downloadLimitBytes = () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024;
+    driver.setDownloadLimitBytes?.(downloadLimitBytes);
     const service = new BrowserService({
-      driver: deps.browserDriver,
+      driver,
+      downloadLimitBytes,
+      saveDownload: async (sessionId, download) => {
+        const session = store.getSessionRow(sessionId);
+        const creator = (session && store.getAgent(session.agent_id)?.name) || "Agent";
+        const source = download.staged
+          ? { name: download.name, type: download.mediaType, chunks: chunksOf(download.staged.stream()) }
+          : new File([download.file as Uint8Array<ArrayBuffer>], download.name, { type: download.mediaType });
+        const file = await attachments.upload(sessionId, source, undefined, creator);
+        const run = store.runningRun(sessionId);
+        if (run) await store.addFileOutputs(sessionId, run.id, [file]);
+        return {
+          id: file.id,
+          ...(file.fileId ? { fileId: file.fileId } : {}),
+          ...(file.versionId ? { versionId: file.versionId } : {}),
+          name: file.name,
+          mediaType: file.mediaType,
+          size: file.size,
+        };
+      },
+      ...(makeDevice
+        ? {
+            devices: () =>
+              deviceLinks
+                .list()
+                .flatMap((d) =>
+                  d.offers.browser ? [{ deviceId: d.deviceId, label: d.label, browser: d.offers.browser.name }] : [],
+                ),
+          }
+        : {}),
       store,
       approvals,
       takeovers: takeoverStore,
@@ -633,7 +713,15 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       log,
       ...(config.browser.takeoverIdleMs !== undefined ? { config: { idleMs: config.browser.takeoverIdleMs } } : {}),
     });
-    const live = new LiveHub({ driver: deps.browserDriver, browser: service, takeovers });
+    const live = new LiveHub({ driver, browser: service, takeovers });
+    if (driver instanceof RoutingBrowserDriver) {
+      driver.onDownload((sessionId, download) => {
+        void service.download(sessionId, download).then((outcome) => {
+          if (download.downloadId !== undefined) driver.ackDownload(sessionId, download.downloadId, outcome.saved);
+        });
+      });
+      driver.onDownloadStart((sessionId, start) => service.downloadStarted(sessionId, start));
+    }
     service.watched = (sessionId) => live.viewerCount(sessionId) > 0;
     browserRef.current = { browser: service, takeovers };
     // The proxy lets the browser out only while someone is using it.
@@ -739,6 +827,14 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     attachments,
     auth,
     notifications,
+    deviceLinks,
+    workspaceBinding: new WorkspaceBinding({
+      store,
+      approvals,
+      trees: () => adapter.trees,
+      devices: deviceWorkspaces,
+      log,
+    }),
     titles,
     memoryExtraction: memoryMaintenance,
     background,
@@ -800,6 +896,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     backup,
     skills: skillStore,
     notifications,
+    deviceLinks,
     mcp,
     connectorTools,
     catalog,
@@ -862,6 +959,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();
       await notifications.stop();
+      deviceWorkspaces.close();
+      deviceLinks.closeAll(1001, "server stopping");
       await memoryMaintenance.stop();
       await background.stop();
       await titles.stop();

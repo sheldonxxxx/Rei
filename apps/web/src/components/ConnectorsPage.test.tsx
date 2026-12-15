@@ -21,6 +21,18 @@ const conn = (over: Partial<Connector> = {}): Connector => ({
   providerIdentity: "fixture-identity",
   ...over,
 });
+const device = (over: Partial<Connector> = {}): Connector =>
+  conn({
+    id: "dev_d1_notes",
+    name: "Notes on Studio Mac",
+    url: "rei-device://d1/notes",
+    auth: "none",
+    source: "device",
+    device: { id: "d1", label: "Studio Mac" },
+    plugin: null,
+    ...over,
+  });
+const offlineDevice = (): Connector => device({ status: "error", error: "The device is offline", toolCount: null });
 const tool = (name: string, over: Partial<ConnectorTool> = {}): ConnectorTool => ({
   name,
   title: null,
@@ -409,6 +421,57 @@ describe("Connectors list", () => {
     fireEvent.change(await screen.findByLabelText("Address"), { target: { value: "http://x" } });
     fireEvent.click(screen.getByRole("button", { name: "Add connector" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/isn't an address/);
+  });
+});
+
+describe("Device connectors", () => {
+  it("badges a connector lent by a device in the list, and says when it is offline", async () => {
+    const api = makeApi({
+      getConnectors: vi.fn().mockResolvedValue({ connectors: [device(), conn({ id: "con_2", name: "Mail" })] }),
+    });
+    renderPage(api);
+    const rows = within(await screen.findByRole("list", { name: "Connectors" })).getAllByRole("link");
+    expect(rows[0]!.textContent).toContain("On Studio Mac");
+    expect(rows[0]!.textContent).toContain("Connected");
+    expect(rows[0]!.textContent).not.toContain("Standalone");
+    expect(rows[1]!.textContent).not.toContain("On Studio Mac");
+    cleanup();
+    renderPage(makeApi({ getConnectors: vi.fn().mockResolvedValue({ connectors: [offlineDevice()] }) }));
+    const row = within(await screen.findByRole("list", { name: "Connectors" })).getByRole("link");
+    expect(row.textContent).toContain("Offline");
+    expect(row.textContent).not.toContain("The device is offline");
+  });
+
+  it("shows where it comes from in the detail and offers no rename, sign-in, token or remove", async () => {
+    const api = makeApi({ getConnectors: vi.fn().mockResolvedValue({ connectors: [device()] }) });
+    renderPage(api, "dev_d1_notes");
+    expect(await screen.findByText(/Lent by Studio Mac/)).toBeTruthy();
+    expect(screen.getByText("Its command and settings are changed in Rei for Mac on that device.")).toBeTruthy();
+    expect(screen.queryByText(/rei-device/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit connector name" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+    expect(screen.queryByLabelText("Token")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remove connector/ })).toBeNull();
+    // Policy stays editable.
+    expect(screen.getByLabelText("MCP permission profile")).toBeTruthy();
+    expect(await screen.findByLabelText("Class of search")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(api.updateConnector).toHaveBeenCalledWith("dev_d1_notes", { holdsPrivate: false }));
+  });
+
+  it("says the device is offline instead of a generic tools error", async () => {
+    const api = makeApi({
+      getConnectors: vi.fn().mockResolvedValue({ connectors: [offlineDevice()] }),
+      getConnectorTools: vi.fn().mockRejectedValue(new ApiError(502, "mcp_error", "Could not reach the server")),
+    });
+    renderPage(api, "dev_d1_notes");
+    expect(
+      await screen.findByText("Studio Mac is offline. Its tools come back when the device links again."),
+    ).toBeTruthy();
+    await waitFor(() => expect(api.getConnectorTools).toHaveBeenCalled());
+    expect(screen.queryByText("Could not reach the server")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Remove connector/ })).toBeNull();
   });
 });
 

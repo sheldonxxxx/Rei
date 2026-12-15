@@ -25,6 +25,7 @@ import { FULL_MODE_KEY, FullModeContext } from "./lib/fullMode.tsx";
 import { startPresence } from "./lib/presence.ts";
 import { useMediaQuery, useRoute } from "./lib/route.ts";
 import { clearSessionFlag, FIRST_TIME_SETUP_SESSION_KEY, useStoredFlag } from "./lib/storage.ts";
+import { useDevices } from "./lib/useDevices.ts";
 import { useSessionPages } from "./lib/useSessionPages.ts";
 import { selectActiveAgentId, selectSessions } from "./state/global.ts";
 import { useGlobalStream } from "./stream/hooks.ts";
@@ -108,6 +109,7 @@ export function Main({
   onLoggedOut: () => void;
 }) {
   const { state: global, memoryRev, pageRev, hydrateSessions } = useGlobalStream(api, onUnauthorized);
+  const { devices } = useDevices(api);
   useEffect(() => startPresence((report) => api.postPresence(report)), [api]);
   // The first open saves this browser's time zone, until the user chooses another in Settings > General.
   useEffect(() => {
@@ -429,6 +431,7 @@ export function Main({
               spacesOpen={spacesRoute}
               backgroundOpen={background}
               spaces={spaces}
+              devices={devices}
               creating={creating}
               onNewChat={() => void newChat()}
               showTriggers={showTriggers}

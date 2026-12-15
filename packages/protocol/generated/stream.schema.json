@@ -683,6 +683,7 @@
             "read_internal",
             "read_external",
             "write_internal",
+            "write_device",
             "write_external",
             "send",
             "irreversible",
@@ -1192,6 +1193,34 @@
       "additionalProperties": false,
       "title": "ConversationView"
     },
+    "DeviceWorkspace": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "folderKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,40}$"
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Read only: the folder's name when it was chosen."
+        },
+        "deviceLabel": {
+          "type": "string",
+          "description": "Read only: the device's label when it was chosen."
+        }
+      },
+      "required": [
+        "deviceId",
+        "folderKey"
+      ],
+      "additionalProperties": false,
+      "title": "DeviceWorkspace"
+    },
     "ErrorInfo": {
       "type": "object",
       "properties": {
@@ -1347,6 +1376,7 @@
             "read_internal",
             "read_external",
             "write_internal",
+            "write_device",
             "write_external",
             "send",
             "irreversible",
@@ -2144,6 +2174,16 @@
             }
           ]
         },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeviceWorkspace"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "triggerId": {
           "anyOf": [
             {
@@ -2204,6 +2244,9 @@
               "type": "null"
             }
           ]
+        },
+        "device": {
+          "type": "string"
         }
       },
       "required": [
@@ -2696,6 +2739,7 @@
                   "read_internal",
                   "read_external",
                   "write_internal",
+                  "write_device",
                   "write_external",
                   "send",
                   "irreversible",
@@ -2855,6 +2899,7 @@
                       "read_internal",
                       "read_external",
                       "write_internal",
+                      "write_device",
                       "write_external",
                       "send",
                       "irreversible",

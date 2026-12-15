@@ -6,6 +6,7 @@ import { useLocation } from "../lib/route.ts";
 import { AgentSettingsDialog } from "./full/AgentSettingsDialog.tsx";
 import { Button } from "./primitives/button.tsx";
 import { Tip } from "./Tip.tsx";
+import { WorkspaceChip } from "./WorkspaceChip.tsx";
 
 export function ComposerSettings({
   api,
@@ -87,6 +88,7 @@ export function ComposerSettings({
           {PROFILE_LABEL[profile]}
         </Button>
       </Tip>
+      <WorkspaceChip api={api} session={session} />
       {modelOpen && agent && (
         <AgentSettingsDialog
           mode="model"

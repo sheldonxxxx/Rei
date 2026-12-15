@@ -5,3 +5,6 @@ CODE_SIGN_IDENTITY = Apple Development
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 // The Keychain access group for the data protection keychain. Needs the team above.
 REI_ENTITLEMENTS = Rei.team.entitlements
+
+// Rei Link: the shared app group and access to the sign-in (see Signing.xcconfig).
+REI_LINK_ENTITLEMENTS = ReiLink.team.entitlements

@@ -38,6 +38,8 @@ export interface TestServerOptions {
   exec?: ExecBackend;
   /** The browser driver (a fake): turns the agent computer's browser on. */
   browserDriver?: BrowserDriver;
+  /** A linked device's browser, instead of a CDP relay over the device's tabs. */
+  deviceBrowser?: NodeHostOptions["deviceBrowser"];
   /** The web tools' outside connections (a fake egress fetcher, a fake /search). */
   web?: NodeHostOptions["web"];
   /** Model-written chat titles are off unless a test asks for them: they would be one more gateway call among the ones tests count. */
@@ -116,6 +118,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
     ...(options.exec ? { exec: options.exec } : {}),
     ...(options.browserDriver ? { browserDriver: options.browserDriver } : {}),
+    ...(options.deviceBrowser ? { deviceBrowser: options.deviceBrowser } : {}),
     ...(options.web ? { web: options.web } : {}),
     ...(options.memory ? { memory: options.memory } : {}),
     ...(options.mcp ? { mcp: options.mcp } : {}),

@@ -9,6 +9,7 @@ import type {
   Agent,
   Approval,
   ApprovalId,
+  DeviceWorkspace,
   ErrorInfo,
   Grant,
   GrantLength,
@@ -202,6 +203,11 @@ export interface BehaviorSettings {
    * current tool round; `queue` waits and starts the next reply once this one finishes.
    */
   chat: { whenBusy: SendWhenBusy };
+  /**
+   * Linked devices: the largest file a device's browser download sends to Rei (MiB, 1 to 1024; default 100). A larger
+   * one stays on the device only.
+   */
+  devices: { downloadLimitMiB: number };
 }
 /** What a message sent while a reply is running does: join it (`steer`) or wait for it to finish (`queue`). */
 export type SendWhenBusy = "steer" | "queue";
@@ -508,6 +514,12 @@ export interface UpdateSessionRequest {
   title?: string;
   /** Whether the session is pinned in the sidebar. */
   pinned?: boolean;
+  /**
+   * Where the chat's files and commands are: null for Rei's sandbox, or a folder a linked device offers now. Changes
+   * every chat of its conversation tree; refused while one of them is working ("workspace_busy") or for a folder the
+   * device does not offer ("bad_workspace").
+   */
+  workspace?: DeviceWorkspace | null;
 }
 export interface UpdateSessionResponse {
   session: Session;
@@ -638,6 +650,13 @@ export interface Connector {
   providerIdentity?: string;
   /** The plugin that owns it; null when it is standalone. Set by GET /api/connectors. */
   plugin?: ComponentOwner | null;
+  /**
+   * Where it runs: the gateway (a remote server Rei signs in to), or a linked device that lends a local MCP server
+   * (ADR 0033). A device connector's definition is changed on its device only. Absent means the gateway.
+   */
+  source?: "gateway" | "device";
+  /** For a device connector: the device that lends it. */
+  device?: { id: string; label: string };
 }
 /** GET /api/connectors. */
 export interface ConnectorsResponse {

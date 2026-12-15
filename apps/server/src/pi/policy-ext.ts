@@ -41,8 +41,25 @@ export interface ToolPolicy {
   webResearch?: (args: JsonObject) => boolean;
   /** Explicit browser opens are automatic in Standard and YOLO. */
   browserOpen?: boolean;
+  /**
+   * The call uses the owner's browser on a linked device (ADR 0033 decision 9): the device it names, or an error when it
+   * names none that is lending its browser now; undefined for Rei's own browser. Refused in trigger runs; otherwise
+   * asks once per chat (connector `browser`, operation `device`, destination the device id), never in YOLO, before
+   * the call's own decision.
+   */
+  deviceBrowser?: (args: JsonObject) => { deviceId: string } | { error: string } | undefined;
   /** Strict can approve private browser typing for a site in this chat. */
   browserInput?: (args: JsonObject) => boolean;
+  /**
+   * The call works in a folder the owner lent from a linked device (ADR 0033 decision 15): the grant and approval are
+   * for connector `device`, this operation and the device as destination. `outside` (bash outside the device's
+   * sandbox, decision 14) asks in Strict and Standard (once or for this chat) and is automatic in YOLO. Decided from
+   * `facts`; undefined for Rei's sandbox.
+   */
+  deviceWorkspace?: (
+    args: JsonObject,
+    facts?: unknown,
+  ) => { deviceId: string; operation: string; outside?: boolean } | undefined;
   /**
    * Signal keys the call parks on, with no deadline, while it must not run yet (the browser's tools while the user controls
    * the window); undefined lets it go on. Asked right after the step is recorded and before any decision or approval, on
@@ -245,11 +262,15 @@ export const ACTIVITY_NOTE =
 export interface ToolEvaluation {
   /** The class the call was decided as (`classFor`, else the declared class). */
   actionClass: ActionClass;
+  /** What a grant for the call covers: the tool's connector, or `device` for a call in a device folder. */
+  connector: string;
   destination: string | null;
   operation: string;
   taint: TaintLabel[];
   grant: Grant | undefined;
   decision: Decision;
+  /** The linked device whose browser the call uses, once its device approval is settled (ADR 0033). */
+  device?: string;
 }
 
 /** A trigger's run: its allow list counts like a grant, and a script's nested call that asks fails fast. */
@@ -278,8 +299,35 @@ export function evaluateTool(
     actionClass = tool.actionClass;
   }
   const browserInput = actionClass === "send" && tool.browserInput?.(args) === true;
-  const operation = browserInput ? "type" : tool.operation;
-  const key = { connector: tool.connector, operation, destination, sessionId: session.id, agentId: session.agent_id };
+  let operation = browserInput ? "type" : tool.operation;
+  let connector = tool.connector;
+  let folder: ReturnType<NonNullable<ToolPolicy["deviceWorkspace"]>>;
+  try {
+    folder = tool.deviceWorkspace?.(args, facts);
+  } catch {
+    folder = undefined;
+  }
+  if (folder) {
+    connector = "device";
+    operation = folder.operation;
+    destination = folder.deviceId;
+  }
+  const key = { connector, operation, destination, sessionId: session.id, agentId: session.agent_id };
+  if (folder?.outside) {
+    const found = approvals.findGrant({ ...key, sessionOnly: true });
+    const grant = found && (grantValid?.(found) ?? true) ? found : undefined;
+    const decision: Decision =
+      canonicalProfile(session.profile) === "yolo"
+        ? { kind: "allow", via: "profile" }
+        : grant
+          ? { kind: "allow", via: "grant" }
+          : {
+              kind: "ask",
+              lengths: ["once", "session"],
+              reason: "this runs a command outside the sandbox on your device",
+            };
+    return { actionClass, connector, destination, operation, taint, grant, decision };
+  }
   if (tool.mcpPolicy) {
     const policy = tool.mcpPolicy(facts);
     const canGrant = destination !== null && actionClass !== "credentials";
@@ -297,12 +345,40 @@ export function evaluateTool(
                 lengths: canGrant ? ["once", "session"] : ["once"],
                 reason: "this connector's MCP profile requires approval of this call",
               };
-    return { actionClass, destination, operation, taint, grant, decision };
+    return { actionClass, connector, destination, operation, taint, grant, decision };
   }
   const profile = canonicalProfile(session.profile);
+  const device = tool.deviceBrowser?.(args);
+  if (device) {
+    const deny = (reason: string) => ({
+      actionClass,
+      connector,
+      destination,
+      operation,
+      taint,
+      grant: undefined,
+      decision: { kind: "deny", reason } as const,
+    });
+    if ("error" in device) return deny(device.error);
+    if (session.origin === "trigger") return deny(DEVICE_BROWSER_IN_TRIGGER);
+    const deviceKey = { ...key, operation: "device", destination: device.deviceId, sessionOnly: true };
+    const deviceGrant = profile === "yolo" ? undefined : approvals.findGrant(deviceKey);
+    if (profile !== "yolo" && !(deviceGrant && (grantValid?.(deviceGrant) ?? true)))
+      return {
+        actionClass,
+        connector,
+        destination: device.deviceId,
+        operation: "device",
+        taint,
+        grant: undefined,
+        decision: { kind: "ask", lengths: ["once", "session"], reason: "this uses your own browser on a device" },
+      };
+  }
+  const onDevice = device && !("error" in device) ? { device: device.deviceId } : {};
   if (tool.approvalOnce) {
     return {
       actionClass,
+      connector,
       destination,
       operation,
       taint,
@@ -323,6 +399,7 @@ export function evaluateTool(
   if (tool.pluginConfiguration) {
     return {
       actionClass,
+      connector,
       destination,
       operation,
       taint,
@@ -354,8 +431,18 @@ export function evaluateTool(
     grantMatches: grant !== undefined,
     taint,
   });
-  return { actionClass, destination, operation, taint, grant, decision: normal };
+  return { actionClass, connector, destination, operation, taint, grant, decision: normal, ...onDevice };
 }
+
+/** The approval is the device-browser card of this call, for the device the call still uses. */
+const deviceApproved = (approved: ApprovalRow, evaluated: ToolEvaluation): boolean =>
+  approved.status === "approved" &&
+  approved.operation === "device" &&
+  evaluated.device !== undefined &&
+  approved.destination === evaluated.device;
+
+export const DEVICE_BROWSER_IN_TRIGGER =
+  "a trigger's run cannot use the owner's browser on a device. Use Rei's own browser (browser_open without on).";
 
 /** What an allow entry of a trigger can never cover. */
 const NEVER_ALLOWED: readonly ActionClass[] = ["irreversible", "credentials", "configure"];
@@ -868,7 +955,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             }
             const authority = await authorizationFor(binding, current, tool, policyArgs, facts);
             const evaluated = evaluateTool(approvals, current, tool, policyArgs, facts, authority.grantValid);
-            const { actionClass, destination, operation, taint, grant } = evaluated;
+            const { actionClass, connector, destination, operation, taint, grant } = evaluated;
             const readTaint = (): readonly TaintLabel[] =>
               typeof tool.taint === "function" ? tool.taint(policyArgs, facts) : (tool.taint ?? ["external"]);
             let hashTaint = tool.mcpPolicy ? taint : undefined;
@@ -902,13 +989,18 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
                   (approved.grant_length !== "session" ||
                     evaluated.decision.kind !== "allow" ||
                     evaluated.decision.via !== "grant")) ||
-                (checkpointed && (approved.action_class !== actionClass || approved.destination !== destination)))
+                (checkpointed &&
+                  (approved.action_class !== actionClass ||
+                    (approved.destination !== destination && !deviceApproved(approved, evaluated)))))
             ) {
               if (checkpointed) approvals.executionFinished(checkpointed.id, "needs_approval");
               return blocked(STALE, "deny", actionClass, oneLine(facts), checkpointed?.id);
             }
 
             let decision = evaluated.decision;
+            // The owner approved this very call on the device's card, which showed its URL: that covers its own ask too.
+            if (resumeId && decision.kind === "ask" && approved && deviceApproved(approved, evaluated))
+              decision = { kind: "allow", via: "grant" };
             // A trigger's run: its allow list counts like a grant (it is what the user approved for this trigger).
             const triggerId = current.origin === "trigger" ? current.trigger_id : null;
             let allowed = false;
@@ -1020,7 +1112,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               tool: call.name,
               args,
               argsHash: hash,
-              connector: tool.connector,
+              connector,
               operation,
               actionClass,
               destination,

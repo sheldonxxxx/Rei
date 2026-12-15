@@ -36,14 +36,13 @@ import type {
   McpConnectorCallResult,
   McpToolInfo,
 } from "@rei/protocol";
-import { GMAIL_MCP_URL } from "@rei/protocol";
+import { flattenResult, GMAIL_MCP_URL, toToolInfo } from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { CallLog } from "../types.ts";
 import { canonical } from "./canonical.ts";
 import { callWithConfirmation, createConfirmationStore, MAX_CONFIRMATION_ROUNDS } from "./confirmations.ts";
-import { flattenResult, toToolInfo } from "./flatten.ts";
 import { checkFetchableUrl, parseRedirectUri, requireFetchableUrl } from "./urls.ts";
 
 const STATE_KEY = "mcp";

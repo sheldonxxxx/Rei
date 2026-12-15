@@ -57,7 +57,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "usage",
 ];
 
+/** The three views of Settings → General, each openable from the address. */
+export const GENERAL_TABS = ["appearance", "assistant", "account"] as const;
+export type GeneralTab = (typeof GENERAL_TABS)[number];
+export const isGeneralTab = (value: string | null): value is GeneralTab =>
+  value === "appearance" || value === "assistant" || value === "account";
+
 export const SETTINGS_PATH = "/settings";
+export const DEVICES_PATH = `${SETTINGS_PATH}/general/account`;
 export const PERMISSIONS_PATH = `${SETTINGS_PATH}/permissions`;
 export const MCP_PATH = `${SETTINGS_PATH}/mcp`;
 export const MEMORY_PATH = `${SETTINGS_PATH}/memory`;
@@ -82,7 +89,7 @@ export const isCapabilityView = (s: SettingsSection | null): s is CapabilityView
 export interface SettingsRoute {
   /** Null for "/settings" alone: General on a wide screen, the list of sections on a phone. */
   section: SettingsSection | null;
-  /** The open trigger, skill, connector or provider tab; null on a section's list. */
+  /** The open trigger, skill, connector, provider or General tab; null on a section's list. */
   id: string | null;
 }
 
@@ -91,7 +98,8 @@ export function parseSettingsRoute(route: string): SettingsRoute | null {
   const m = /^\/(settings)(?:\/([^?]*))?(?:\?.*)?$/.exec(pathOf(route));
   if (!m) return null;
   const rest = (m[2] ?? "").split("/");
-  const [name, raw] = [rest[0] ?? "", rest.length === 2 ? rest[1] : ""];
+  const name = rest[0] ?? "";
+  const raw = rest.length === 2 ? (rest[1] ?? "") : "";
   if (name === "embedding" || name === "search") return { section: "providers", id: name };
   const section =
     name === "skills" || name === "connectors" ? name : (SETTINGS_SECTIONS.find((s) => s === name) ?? null);
@@ -109,6 +117,7 @@ export function parseSettingsRoute(route: string): SettingsRoute | null {
           ? raw
           : null,
     };
+  if (section === "general") return { section, id: isGeneralTab(raw) ? raw : null };
   if (section !== "triggers" && section !== "plugins" && section !== "skills" && section !== "connectors")
     return { section, id: null };
   try {

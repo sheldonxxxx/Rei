@@ -55,6 +55,7 @@ RUN deluser --remove-home node && delgroup node 2>/dev/null; \
 # volume in compose, which takes the owner from this directory).
 RUN apk add --no-cache openssh-client restic \
  && mkdir /run/egress && chown 1000:1000 /run/egress \
+ && mkdir /run/browser-downloads && chown 1000:1000 /run/browser-downloads && chmod 700 /run/browser-downloads \
  && mkdir /backup-staging && chown 1000:1000 /backup-staging && chmod 700 /backup-staging
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules

@@ -265,6 +265,202 @@ function countRefs(n: Node): number {
   return n.children.reduce((sum, c) => sum + (c.ref !== undefined ? 1 : 0) + countRefs(c), 0);
 }
 
+// ---- filtering: find / within / collapse, all on the complete tree before the 20,000-character slice -----------------
+
+function renderTree(nodes: Node[]): string {
+  const lines: string[] = [];
+  const walk = (node: Node, depth: number): void => {
+    lines.push(`${"  ".repeat(depth)}${node.line}`);
+    for (const child of node.children) walk(child, depth + 1);
+  };
+  for (const node of nodes) walk(node, 0);
+  return lines.join("\n");
+}
+
+function renderSubtree(node: Node): string {
+  return renderTree([node]);
+}
+
+function searchable(node: Node): string {
+  const name = node.name === undefined ? "" : unquote(`"${node.name}"`);
+  const inline = node.inline === "" ? "" : unquote(node.inline);
+  // Never match internal [ref=eN] attributes or raw source lines (find="15" or "ref" must not match every ref).
+  const attrs = node.attrs.replace(REF_ATTR, "");
+  return `${node.role} ${name} ${inline} ${attrs}`.toLowerCase();
+}
+
+/** Case-insensitive substring/role/token match over every node (including iframes) before slicing. */
+export function findSnapshot(raw: string, find: string): { raw: string; matches: number } {
+  const query = find.trim().toLowerCase();
+  if (query === "") return { raw: "", matches: 0 };
+  const roleQuery = /^(?:role\s*[:=]\s*)(.+)$/i.exec(query)?.[1]?.replace(/^["']|["']$/g, "");
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const matches = (node: Node): boolean => {
+    const role = node.role.toLowerCase();
+    if (roleQuery !== undefined) return role === roleQuery;
+    if (role === query.replace(/^["']|["']$/g, "")) return true;
+    const haystack = searchable(node);
+    return haystack.includes(query) || tokens.every((token) => haystack.includes(token));
+  };
+  const roots = parse(raw);
+  let count = 0;
+  const countWalk = (node: Node): void => {
+    if (matches(node)) count++;
+    node.children.forEach(countWalk);
+  };
+  roots.forEach(countWalk);
+  if (count === 0) return { raw: "", matches: 0 };
+  const isMetadata = (node: Node): boolean =>
+    node.ref === undefined && (node.role === "text" || node.role === "/url" || node.role === "option");
+  const filter = (node: Node): Node | undefined => {
+    const self = matches(node);
+    const mapped = node.children.map((child) => ({ original: child, kept: filter(child) }));
+    const children = mapped.map((item) => item.kept).filter((child): child is Node => child !== undefined);
+    if (!self && children.length === 0) return undefined;
+    if (self) {
+      const keptOriginals = new Set(mapped.filter((item) => item.kept !== undefined).map((item) => item.original));
+      for (const child of node.children) {
+        if (!keptOriginals.has(child) && isMetadata(child)) children.push({ ...child });
+      }
+    }
+    return { ...node, children };
+  };
+  const kept = roots.map(filter).filter((node): node is Node => node !== undefined);
+  return { raw: renderTree(kept), matches: count };
+}
+
+const LANDMARK_ALIASES: Record<string, string> = {
+  nav: "navigation",
+  header: "banner",
+  footer: "contentinfo",
+  aside: "complementary",
+  section: "region",
+};
+const LANDMARKS = new Set([
+  "banner",
+  "complementary",
+  "contentinfo",
+  "form",
+  "main",
+  "navigation",
+  "region",
+  "search",
+  "dialog",
+  "alertdialog",
+]);
+
+export interface SnapshotScopeOptions {
+  /** Maps a native ref in the raw snapshot to the ref the agent sees (e.g. p1e6). */
+  exposedRef?: (nativeRef: string) => string | undefined;
+}
+
+/** Scopes raw snapshot text to a ref subtree or ARIA landmark; returns a clear error when the target is unknown. */
+export function scopeSnapshot(
+  raw: string,
+  within: string,
+  options: SnapshotScopeOptions = {},
+): { raw: string; scope: string } | { error: string } {
+  const target = within.trim();
+  if (target === "") return { raw, scope: "whole page" };
+  const roots = parse(raw);
+  const isRef = REF.test(target) || /^(?:f\d+)?e\d+$/.test(target);
+  if (isRef) {
+    const found: Node[] = [];
+    const walk = (node: Node): void => {
+      if (node.ref !== undefined) {
+        const exposed = options.exposedRef?.(node.ref);
+        if (node.ref === target || (exposed !== undefined && exposed === target)) found.push(node);
+      }
+      node.children.forEach(walk);
+    };
+    roots.forEach(walk);
+    if (found.length === 0)
+      return {
+        error: `No element with ref "${within}" is in this snapshot. Use a ref from the latest snapshot, or an ARIA landmark such as main or navigation.`,
+      };
+    return { raw: found.map(renderSubtree).join("\n"), scope: `ref ${target}` };
+  }
+  const parsed = /^([a-z][a-z0-9-]*)(?:\s+(.*))?$/i.exec(target);
+  const rawRole = parsed?.[1]?.toLowerCase() ?? "";
+  const role = LANDMARK_ALIASES[rawRole] ?? rawRole;
+  const wantedName = parsed?.[2]
+    ?.trim()
+    .replace(/^["']|["']$/g, "")
+    .toLowerCase();
+  if (!LANDMARKS.has(role))
+    return {
+      error: `No ARIA landmark matching "${within}" was found in this snapshot. Use a landmark such as main, navigation, form, dialog, region, banner, contentinfo, complementary or search, or a ref from the latest snapshot.`,
+    };
+  const found: Node[] = [];
+  const walk = (node: Node): void => {
+    if (node.role.toLowerCase() === role) {
+      const name = node.name === undefined ? "" : unquote(`"${node.name}"`).toLowerCase();
+      if (wantedName === undefined || name.includes(wantedName)) {
+        found.push(node);
+        return; // renderSubtree already includes anything nested inside this landmark
+      }
+    }
+    node.children.forEach(walk);
+  };
+  roots.forEach(walk);
+  if (found.length === 0)
+    return {
+      error: `No ARIA landmark matching "${within}" was found in this snapshot. Use a landmark such as main, navigation, form, dialog, region, banner, contentinfo, complementary or search, or a ref from the latest snapshot.`,
+    };
+  return { raw: found.map(renderSubtree).join("\n"), scope: target };
+}
+
+/** Collapses long runs of sibling plain-text nodes and annotates how many blocks were elided. */
+export function collapseTextRuns(raw: string, maxRun = 60): { raw: string; omitted: number } {
+  const roots = parse(raw);
+  let omitted = 0;
+  let changed = false;
+  const isPlainText = (node: Node): boolean => node.role === "text" && node.ref === undefined;
+  const processSiblings = (source: Node[], parent: Node | undefined): Node[] => {
+    const children: Node[] = [];
+    for (let index = 0; index < source.length; ) {
+      const child = source[index]!;
+      if (!isPlainText(child)) {
+        children.push(child);
+        index++;
+        continue;
+      }
+      let end = index;
+      while (end < source.length && isPlainText(source[end]!)) end++;
+      const count = end - index;
+      if (count > maxRun) {
+        changed = true;
+        const hidden = count - maxRun;
+        omitted += hidden;
+        for (let keep = index; keep < index + maxRun; keep++) children.push(source[keep]!);
+        const note = `[${hidden} more text blocks omitted; use browser_snapshot with find or within to locate them]`;
+        children.push({
+          line: `- text: ${note}`,
+          role: "text",
+          name: undefined,
+          attrs: "",
+          inline: note,
+          ref: undefined,
+          indent: 0,
+          children: [],
+          parent,
+        });
+      } else {
+        for (let keep = index; keep < end; keep++) children.push(source[keep]!);
+      }
+      index = end;
+    }
+    return children;
+  };
+  const processNode = (node: Node): void => {
+    node.children = processSiblings(node.children, node);
+    for (const child of node.children) processNode(child);
+  };
+  const collapsedRoots = processSiblings(roots, undefined);
+  for (const root of collapsedRoots) processNode(root);
+  return changed ? { raw: renderTree(collapsedRoots), omitted } : { raw, omitted: 0 };
+}
+
 // ---- text: the page to read, with refs only on what can be acted on ------------------------------------------------
 
 const URL_CHARS = 120;

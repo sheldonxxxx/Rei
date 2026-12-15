@@ -1,9 +1,24 @@
 // Sign-in and devices (ADR 0011). Every sign-in creates a device; browsers carry its credential as the session cookie,
 // native clients as a bearer token returned in the sign-in answer.
 
-import { arr, bool, int, lit, map, obj, oneOf, opt, type Static, str, union, unknown } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  int,
+  lit,
+  map,
+  nullable,
+  obj,
+  oneOf,
+  opt,
+  type Static,
+  str,
+  union,
+  unknown,
+} from "@earendil-works/pi-schema";
 import type { NotifyEvent } from "../api.ts";
 import { defineRoute, named } from "./define.ts";
+import { DeviceLinkStateSchema } from "./device-link.ts";
 import { CLIENT_KINDS } from "./version.ts";
 
 export const OkSchema = obj({ ok: lit(true) });
@@ -137,6 +152,8 @@ export const DeviceSchema = named(
     /** Visible and used recently (holds push notifications for every device). */
     active: bool(),
     channels: arr(DeliveryChannelSchema),
+    /** The device's link (ADR 0033): what it lends while online; null for a device that cannot lend (a browser). */
+    link: nullable(DeviceLinkStateSchema),
   }),
 );
 export type Device = Static<typeof DeviceSchema>;

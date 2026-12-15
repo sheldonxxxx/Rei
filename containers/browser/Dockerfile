@@ -12,7 +12,8 @@ RUN apt-get update \
       fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/* /usr/share/doc /usr/share/man /var/cache/apt \
  && useradd --create-home --uid 1000 --shell /usr/sbin/nologin browser \
- && mkdir /profile && chown 1000:1000 /profile
+ && mkdir /profile && chown 1000:1000 /profile \
+ && mkdir /run/browser-downloads && chown 1000:1000 /run/browser-downloads && chmod 700 /run/browser-downloads
 COPY entrypoint.sh wake.sh /usr/local/bin/
 RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/wake.sh
 USER 1000:1000

@@ -289,6 +289,7 @@ const BehaviorSettingsSchema = obj({
   codeMode: obj({ enabled: bool() }),
   delegationRouting: obj({ enabled: bool(), model: nullable(str()) }),
   chat: obj({ whenBusy: oneOf(["steer", "queue"]) }),
+  devices: obj({ downloadLimitMiB: int() }),
 });
 true satisfies Same<Static<typeof BehaviorSettingsSchema>, BehaviorSettings>;
 export const BehaviorSettingsResponseSchema = obj({
@@ -308,6 +309,7 @@ export const UpdateBehaviorSettingsRequestSchema = nullable(
     codeMode: opt(obj({ enabled: opt(bool()) })),
     delegationRouting: opt(obj({ enabled: opt(bool()), model: opt(nullable(str())) })),
     chat: opt(obj({ whenBusy: opt(oneOf(["steer", "queue"])) })),
+    devices: opt(obj({ downloadLimitMiB: opt(int()) })),
   }),
 );
 true satisfies Same<Static<typeof UpdateBehaviorSettingsRequestSchema>, UpdateBehaviorSettingsRequest>;

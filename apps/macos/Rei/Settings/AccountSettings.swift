@@ -414,7 +414,26 @@ private struct AccountDevices: View {
       }
     }
     if !channels.isEmpty { text += " · " + channels.joined(separator: ", ") }
+    if let lending = Self.lending(device["link"]) { text += " · " + lending }
     return text
+  }
+
+  /// What a native device lends over its link (ADR 0033); nil for a device that cannot lend.
+  static func lending(_ link: Value) -> String? {
+    func isObject(_ value: Value) -> Bool {
+      if case .object = value { return true }
+      return false
+    }
+    guard isObject(link) else { return nil }
+    guard link["online"].flag, isObject(link["offers"]) else { return "Not linked" }
+    let offers = link["offers"]
+    var parts: [String] = []
+    if isObject(offers["browser"]) { parts.append(offers["browser"]["name"].text) }
+    let folders = offers["workspace"]["folders"].list.count
+    if folders > 0 { parts.append(folders == 1 ? "1 folder" : "\(folders) folders") }
+    let servers = offers["mcp"].list.count
+    if servers > 0 { parts.append(servers == 1 ? "1 MCP server" : "\(servers) MCP servers") }
+    return parts.isEmpty ? "Linked, lending nothing" : "Lending: " + parts.joined(separator: ", ")
   }
 
   private func rename(_ device: Value) {

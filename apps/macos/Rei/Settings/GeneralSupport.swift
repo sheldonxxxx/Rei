@@ -167,6 +167,7 @@ extension Workspace {
 @MainActor
 enum GeneralSession {
   static func signOut(_ model: Workspace, revoke: Bool = true) async {
+    await LinkHelper.shared.signedOut()
     if revoke { try? await model.api.post("auth/logout") }
     let key = model.api.origin.absoluteString
     try? Keychain.remove(key)

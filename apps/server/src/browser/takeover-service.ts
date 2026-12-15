@@ -62,6 +62,8 @@ export class TakeoverService {
   readonly #signal: SignalTask;
   /** The browser calls parked on an active takeover, by takeover ID then task key: who to wake when it ends. */
   readonly #parked = new Map<string, Map<string, { treeId: string; taskId: string }>>();
+  /** Pending agent requests whose device tab already shows the takeover UI and lifts the private-session guard. */
+  readonly #pendingDevice = new Set<string>();
 
   constructor(deps: {
     store: AppStore;
@@ -85,6 +87,22 @@ export class TakeoverService {
     deps.takeovers.onCreated = () => this.#arm();
     deps.browser.onWindowClosed = (sessionId, reason) => this.#windowClosed(sessionId, reason);
     deps.browser.onPage = (sessionId, page) => this.#pageChanged(sessionId, page.url);
+    deps.browser.onTakeoverContinue = (sessionId) => void this.#continueFromChrome(sessionId);
+  }
+
+  /** Continue on the in-Chrome card finishes the takeover (starting a pending request first) like finishing it in Rei. */
+  async #continueFromChrome(sessionId: string): Promise<void> {
+    const open = this.#takeovers.openFor(sessionId);
+    if (!open || (open.status !== "pending" && open.status !== "active")) return;
+    try {
+      if (open.status === "pending") await this.start(sessionId);
+      await this.end(open.id, "done");
+    } catch (error) {
+      this.#log.warn("takeover.continue_failed", {
+        takeoverId: open.id,
+        error: error instanceof Error ? error.message : "error",
+      });
+    }
   }
 
   /** Told when you gain or lose control of a session's window (the live view sends it to its viewers). */
@@ -125,7 +143,8 @@ export class TakeoverService {
   park(sessionId: string, treeId: string, taskId: string): string | undefined {
     const open = this.#takeovers.openFor(sessionId);
     const key = `${treeId}:${taskId}`;
-    if (open?.status !== "active") {
+    const pendingDevice = open?.status === "pending" && this.#pendingDevice.has(open.id);
+    if (!open || (open.status !== "active" && !pendingDevice)) {
       for (const tasks of this.#parked.values()) tasks.delete(key);
       return undefined;
     }
@@ -156,7 +175,7 @@ export class TakeoverService {
     if (!session) throw notFound("That session does not exist.");
     const page = this.#browser.page(sessionId);
     const running = this.#store.runningRun(sessionId);
-    const { takeover } = this.#takeovers.create({
+    const { takeover, created } = this.#takeovers.create({
       session,
       requestedBy: "agent",
       reason,
@@ -166,6 +185,12 @@ export class TakeoverService {
       ttlMs: this.#cfg.requestTtlMs,
     });
     this.#log.info("takeover.requested", { takeoverId: takeover.id, sessionId });
+    // On a linked device, let the user act inside Chrome directly: show the handoff card and lift the private guard
+    // while the DB request stays pending (the 24 h request TTL and remote Take over card still apply).
+    if (created && this.#browser.deviceOf(sessionId) !== undefined) {
+      this.#pendingDevice.add(takeover.id);
+      this.#browser.setControl(sessionId, true);
+    }
     return takeover;
   }
 
@@ -217,6 +242,8 @@ export class TakeoverService {
     const done = this.#takeovers.end(id, action, note);
     const row = this.#takeovers.row(id)!;
     if (wasActive) await this.#releaseControl(row);
+    else if (before?.status === "pending" && this.#pendingDevice.delete(id))
+      await this.#releasePendingDevice(row.id, row.session_id);
     this.#log.info("takeover.ended", { takeoverId: id, sessionId: row.session_id, outcome: done.takeover.status });
     if (done.runId) this.#kick(row.session_id);
     else await this.#notify(row);
@@ -226,6 +253,7 @@ export class TakeoverService {
 
   /** Stops what a takeover held: control, the idle timer, the typed-character count; the agent's waiting calls go on. */
   async #releaseControl(row: TakeoverRow): Promise<void> {
+    this.#pendingDevice.delete(row.id);
     this.#flushTyping(row.session_id, row.id);
     const timer = this.#idle.get(row.id);
     if (timer) clearTimeout(timer);
@@ -236,6 +264,13 @@ export class TakeoverService {
     this.#store.addTaint(row.session_id, ["external"]);
     this.#browser.wake();
     await this.#wakeParked(row.id);
+  }
+
+  /** A pending device request ended before it became active: put the tab back and wake parked calls. */
+  async #releasePendingDevice(takeoverId: string, sessionId: string): Promise<void> {
+    this.#browser.setControl(sessionId, false);
+    this.#browser.wake();
+    await this.#wakeParked(takeoverId);
   }
 
   // ---- input while in control -----------------------------------------------------------------------------------------
@@ -271,6 +306,8 @@ export class TakeoverService {
     if (!t || !before) return;
     const row = this.#takeovers.row(id)!;
     if (before.status === "active") await this.#releaseControl(row);
+    else if (before.status === "pending" && this.#pendingDevice.delete(id))
+      await this.#releasePendingDevice(row.id, row.session_id);
     this.#log.info("takeover.cancelled", {
       takeoverId: id,
       sessionId: row.session_id,
@@ -334,8 +371,10 @@ export class TakeoverService {
   }
 
   async sweep(): Promise<void> {
-    for (const t of this.#takeovers.expireDue())
+    for (const t of this.#takeovers.expireDue()) {
+      if (this.#pendingDevice.delete(t.id)) await this.#releasePendingDevice(t.id, t.sessionId);
       this.#log.info("takeover.expired", { takeoverId: t.id, sessionId: t.sessionId });
+    }
     for (const row of this.#takeovers.unnotified()) await this.#notify(row);
     this.#arm();
   }
@@ -356,6 +395,7 @@ export class TakeoverService {
       this.#typing.delete(t.sessionId);
       // The call ends with its session: nothing is left to wake.
       this.#parked.delete(t.id);
+      if (this.#pendingDevice.delete(t.id)) this.#browser.setControl(t.sessionId, false);
       this.#emitControl(t.sessionId, false);
       this.#log.info("takeover.cancelled", { takeoverId: t.id, sessionId: t.sessionId, reason: "session_deleted" });
     }

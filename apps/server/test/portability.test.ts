@@ -51,8 +51,10 @@ describe("Workers-safety", () => {
       spec === "yaml" ||
       spec === "fflate" ||
       spec === "marked" ||
-      // The SDK root contains the Web Standard server and supplies a workerd shim. Keep Node adapters excluded.
+      // The SDK roots contain the Web Standard server and client and supply a workerd shim. Keep Node adapters
+      // (such as the client's ./stdio) excluded.
       spec === "@modelcontextprotocol/server" ||
+      spec === "@modelcontextprotocol/client" ||
       TIKTOKEN_ENTRIES.includes(spec);
     for (const file of portable) {
       for (const spec of importsOf(readFileSync(file, "utf8"))) {

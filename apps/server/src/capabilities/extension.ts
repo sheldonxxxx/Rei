@@ -32,6 +32,8 @@ export interface ConnectorIndexSource extends ConnectorToolLookup {
 export interface CapabilitiesDeps extends Omit<SearchDeps, "connectors"> {
   catalog: ToolCatalog;
   connectors?: ConnectorIndexSource;
+  /** The owners' browsers linked devices lend right now ("Chrome on Mac mini"); absent without a browser. */
+  deviceBrowsers?: () => { label: string; browser: string }[];
 }
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
@@ -71,6 +73,11 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
         ...connectors.map(
           (c) => `- ${c.name}${c.state ? ` — ${c.state}` : ` (${c.tools} tool${c.tools === 1 ? "" : "s"})`}`,
         ),
+      );
+    const devices = deps.deviceBrowsers?.() ?? [];
+    if (devices.length > 0)
+      parts.push(
+        `Browsers (browser_open's on): your own (the default); ${devices.map((d) => `${d.browser} on ${JSON.stringify(d.label)} (online, the user's own, signed in)`).join("; ")}. With on and no url, browser_open takes the tab the user lent you.`,
       );
     const skills = deps.skills?.list(agentId) ?? [];
     if (skills.length > 0) {

@@ -76,6 +76,16 @@ const STATUS_WORD: Record<Connector["status"], string> = {
 const statusText = (c: Connector): string =>
   c.status === "error" && c.error ? `Error: ${c.error}` : STATUS_WORD[c.status];
 
+/** What the server reports for a device connector whose device is not linked right now. */
+const DEVICE_OFFLINE = "The device is offline";
+/** A connector lent by a linked device: its definition is changed on that device, not here. */
+const isDevice = (c: Connector): boolean => c.source === "device";
+const isOffline = (c: Connector): boolean => isDevice(c) && c.status === "error" && c.error === DEVICE_OFFLINE;
+const deviceLabel = (c: Connector): string => c.device?.label ?? "a linked device";
+const DEVICE_NOTE = "Its command and settings are changed in Rei for Mac on that device.";
+const offlineText = (c: Connector): string =>
+  `${deviceLabel(c)} is offline. Its tools come back when the device links again.`;
+
 const CLASS_LABEL: Record<ConnectorToolClass, string> = {
   read_external: "Read",
   write_external: "Write",
@@ -502,12 +512,14 @@ function ConnectorList({
                     <span className="cfg-item-name inline-flex min-w-0 flex-[1_1_8rem] items-center gap-2 text-sm font-medium [overflow-wrap:anywhere]">
                       {c.name}
                     </span>
-                    <Badge>{STATUS_WORD[c.status]}</Badge>
-                    <Badge variant="secondary">{c.plugin ? `Plugin: ${c.plugin.name}` : "Standalone"}</Badge>
+                    <Badge>{isOffline(c) ? "Offline" : STATUS_WORD[c.status]}</Badge>
+                    <Badge variant="secondary">
+                      {isDevice(c) ? `On ${deviceLabel(c)}` : c.plugin ? `Plugin: ${c.plugin.name}` : "Standalone"}
+                    </Badge>
                     {c.plugin && !c.plugin.enabled && <Badge variant="outline">Plugin disabled</Badge>}
                   </span>
                   <span className="cfg-item-line text-sm text-muted-foreground [overflow-wrap:anywhere] clamp line-clamp-2">
-                    {hostOf(c.url)}
+                    {isDevice(c) ? `Lent by ${deviceLabel(c)}` : hostOf(c.url)}
                   </span>
                   <span className="cfg-item-meta flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere] [&_[data-tone=bad]]:text-destructive">
                     <span>
@@ -515,7 +527,7 @@ function ConnectorList({
                         ? "Tools not listed yet"
                         : `${c.toolCount} ${c.toolCount === 1 ? "tool" : "tools"}`}
                     </span>
-                    {c.status === "error" && c.error && <span>{c.error}</span>}
+                    {c.status === "error" && c.error && !isOffline(c) && <span>{c.error}</span>}
                   </span>
                   <span
                     className="cfg-item-action absolute top-1/2 right-3 inline-grid -translate-y-1/2 text-muted-foreground"
@@ -836,6 +848,8 @@ export function ConnectorDetail({
   };
 
   const back = onBack ?? (() => goRoute(CONNECTORS_PATH));
+  const device = connector ? isDevice(connector) : false;
+  const offline = connector ? isOffline(connector) : false;
   if (missing) {
     return (
       <PageShell title="Connector" backLabel={onBack ? "Back to plugin" : "Back to Connectors"} onBack={back}>
@@ -857,7 +871,7 @@ export function ConnectorDetail({
     <PageShell
       title={
         <span className="inline-flex min-w-0 items-center gap-1.5">
-          {editingName ? (
+          {editingName && !device ? (
             <form
               className="inline-flex min-w-0 items-center gap-1.5"
               onSubmit={(e) => {
@@ -896,7 +910,14 @@ export function ConnectorDetail({
           ) : (
             <>
               <span>{connector.name}</span>
-              <IconButton icon="edit" label="Edit connector name" size="icon-xs" onClick={() => setEditingName(true)} />
+              {!device && (
+                <IconButton
+                  icon="edit"
+                  label="Edit connector name"
+                  size="icon-xs"
+                  onClick={() => setEditingName(true)}
+                />
+              )}
             </>
           )}
         </span>
@@ -914,11 +935,18 @@ export function ConnectorDetail({
         <FieldContent className="setting-text min-w-0">
           <FieldTitle className="setting-label text-sm font-medium">Status</FieldTitle>
           <FieldDescription className="setting-help m-0 max-w-xl text-sm text-muted-foreground">
-            {connector.auth === "token" && connector.status === "needs_auth" ? "Token rejected" : statusText(connector)}{" "}
-            · {hostOf(connector.url)}
+            {device
+              ? `${offline ? "Offline" : statusText(connector)} · Lent by ${deviceLabel(connector)}`
+              : `${
+                  connector.auth === "token" && connector.status === "needs_auth"
+                    ? "Token rejected"
+                    : statusText(connector)
+                } · ${hostOf(connector.url)}`}
           </FieldDescription>
           <FieldDescription className="setting-help m-0 max-w-xl text-sm text-muted-foreground">
-            {connector.plugin ? (
+            {device ? (
+              DEVICE_NOTE
+            ) : connector.plugin ? (
               <>
                 Part of the plugin <a href={pluginHref(connector.plugin.id)}>{connector.plugin.name}</a>
                 {connector.plugin.enabled ? "" : " (disabled)"}
@@ -928,13 +956,13 @@ export function ConnectorDetail({
             )}
           </FieldDescription>
         </FieldContent>
-        {connector.status === "needs_auth" && connector.auth !== "token" && !signIn.needsClient && (
+        {!device && connector.status === "needs_auth" && connector.auth !== "token" && !signIn.needsClient && (
           <Button variant="outline" type="button" disabled={signIn.busy} onClick={() => void signIn.start()}>
             {matchesCatalogUrl(connector.url, GMAIL_CONNECTOR) ? "Sign in with Google" : "Sign in again"}
           </Button>
         )}
       </Field>
-      {signIn.needsClient && (
+      {!device && signIn.needsClient && (
         <Field
           orientation="vertical"
           className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t setting-stack items-stretch"
@@ -946,7 +974,7 @@ export function ConnectorDetail({
           />
         </Field>
       )}
-      {connector.auth === "token" && (
+      {!device && connector.auth === "token" && (
         <Field className="setting-row min-w-0 gap-3 py-5 [&+[data-slot=field]]:border-t">
           <FieldTitle>Token authentication</FieldTitle>
           {connector.status === "needs_auth" && <FieldDescription>{connector.error}</FieldDescription>}
@@ -1041,7 +1069,13 @@ export function ConnectorDetail({
             {refreshing ? "Refreshing…" : "Refresh tools"}
           </Button>
         </div>
-        {toolsError && <InlineAlert>{toolsError}</InlineAlert>}
+        {offline ? (
+          <p role="status" className="setting-help m-0 max-w-xl text-sm text-muted-foreground">
+            {offlineText(connector)}
+          </p>
+        ) : (
+          toolsError && <InlineAlert>{toolsError}</InlineAlert>
+        )}
         {tools && tools.length === 0 && (
           <Empty className="page-empty border px-5 py-8">
             <EmptyDescription>This connector has no tools.</EmptyDescription>
@@ -1102,7 +1136,7 @@ export function ConnectorDetail({
           </ul>
         )}
       </Field>
-      {!onBack && (
+      {!onBack && !device && (
         <Field
           orientation="horizontal"
           className="setting-row min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t"
@@ -1118,7 +1152,7 @@ export function ConnectorDetail({
           </Button>
         </Field>
       )}
-      {confirmRemove && (
+      {confirmRemove && !device && (
         <RemoveDialog api={api} connector={connector} onCancel={() => setConfirmRemove(false)} onRemoved={back} />
       )}
       {confirmYolo && (

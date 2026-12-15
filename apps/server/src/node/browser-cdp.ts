@@ -4,7 +4,10 @@
 // bounded by guards so a hung page cannot hold a tool call forever.
 import { randomBytes } from "node:crypto";
 import dns from "node:dns/promises";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import {
   type Browser,
@@ -12,6 +15,7 @@ import {
   type CDPSession,
   chromium,
   type Dialog,
+  type Download,
   type ElementHandle,
   errors,
   type FileChooser,
@@ -26,11 +30,15 @@ import type {
   BrowserUploadFile,
   BrowserUploadTarget,
   BrowserWait,
+  CapturedDownload,
+  ConsoleEntry,
   DialogKind,
   DriverEvent,
   ElementInfo,
   HtmlPreviewOptions,
   HtmlPreviewResult,
+  InspectionKind,
+  NetworkEntry,
   PageInfo,
   PointerInput,
   ScreenshotLabel,
@@ -39,18 +47,97 @@ import type {
   Viewport,
 } from "../browser/driver.ts";
 import { BrowserActionError, SLOW_TYPE_LIMIT } from "../browser/driver.ts";
+import { type HumanPoint, humanClickDelay, humanPointerPath, humanTypingDelays } from "../browser/human-input.ts";
 import { InputMapper } from "../browser/input.ts";
-import { ACTIONABLE, nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
+import { nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
+import { LENT_URL } from "../browser/tab-source.ts";
 import { classifyError, type Logger } from "../util/log.ts";
+import {
+  DOWNLOAD_BINDING_PREFIX,
+  DOWNLOAD_HINT_TTL_MS,
+  type DownloadHint,
+  type DownloadInterceptConfig,
+  downloadLimitError,
+  downloadNameFromUrl,
+  filenameFromDisposition,
+  installDownloadIntercept,
+  isAttachmentDisposition,
+  isDownloadableContentType,
+  isDownloadableResponseStatus,
+  PageDownloadReceiver,
+  readPausedResponse,
+  sanitizeDownloadName,
+} from "./browser-download-intercept.ts";
+import {
+  CdpNetworkCapture,
+  consoleFromException,
+  consoleFromLog,
+  consoleFromRuntime,
+  NETWORK_ENABLE_PARAMS,
+} from "./browser-inspection.ts";
 import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-picker.ts";
+import {
+  ACTION_MS,
+  BACKOFF_MS,
+  CAPTURE_DOWNLOAD,
+  coveringElement,
+  DEFAULT_DOWNLOAD_LIMIT,
+  DESCRIBE,
+  DOCUMENT_SETTLE_MS,
+  DOM_QUIET,
+  DOM_QUIET_MS,
+  fetchInterceptPatterns,
+  first,
+  isAgentDownload,
+  isFetchResponsePause,
+  isSubframeRequest,
+  labelsOf,
+  NAV_MS,
+  NAV_START_MS,
+  NET_QUIET_EVENT,
+  OVERLAY,
+  SELECT_STATE,
+  SET_SELECT,
+  SETTLE_LOAD_MS,
+  sleep,
+  UNOVERLAY,
+  within,
+} from "./browser-page-scripts.ts";
 import { BrowserRefs } from "./browser-refs.ts";
+import { installSaveFilePicker } from "./browser-save-picker.ts";
+
+export {
+  fetchInterceptPatterns,
+  isAgentDownload,
+  isFetchResponsePause,
+  isSubframeRequest,
+  labelsOf,
+} from "./browser-page-scripts.ts";
 
 export interface CdpDriverOptions {
-  /** `http://browser:9223`: the DevTools HTTP endpoint (the hostname is resolved here; Chromium refuses other Host headers). */
-  endpoint: string;
+  /**
+   * `http://browser:9223`: the DevTools HTTP endpoint (the hostname is resolved here; Chromium refuses other Host
+   * headers). A `ws://` endpoint, such as a device CDP relay's, is used as given; a function gives one per connection
+   * (a relay serves one connection).
+   */
+  endpoint: string | (() => Promise<string>);
+  /**
+   * The owner's browser on a linked device (ADR 0033): no keeper window and no download behavior (the relay's browser
+   * has only the tabs it opened), and downloads are left to the device, which sends them itself.
+   */
+  device?: boolean;
+  /** Device mode: why the device closed a target's tab, told to the agent with the closed window. */
+  closedReason?: (targetId: string) => string | undefined;
+  /** Device browser: whether the owner enabled human-paced pointer and typing (checked per action). */
+  humanInput?: () => boolean;
   log: Logger;
   /** The size every window is given (the container's screen). */
   window?: { width: number; height: number };
+  /**
+   * Shared directory for container downloads (`REI_BROWSER_DOWNLOAD_DIR`, mounted into both the control plane and the
+   * browser container). Absent: a per-driver temp directory, shared by all of its windows.
+   */
+  downloadDir?: string;
   /** No browser call waits longer than this (default 30 s). */
   guardMs?: number;
   /** How often a window's url and title are looked at (default 1.5 s). */
@@ -64,14 +151,39 @@ interface Win {
   refs: BrowserRefs;
   targetId: string;
   windowId: number;
+  /** True for a linked device's browser window. */
+  device: boolean;
+  /** Last pointer position in CSS pixels (for human-paced movement). */
+  pointer: HumanPoint;
+  /** Document settle state (net.quiet + DOM quiet before the first snapshot of a new document). */
+  docGeneration: number;
+  docSettled: boolean;
+  expectNetQuiet: boolean;
+  netQuietSeen: boolean;
+  onNetQuiet: Set<() => void>;
   mapper: InputMapper;
   dialogMode: "auto" | "ask";
   dialog: Dialog | undefined;
   /** Called when a dialog starts waiting for the user: a pending input event is blocked behind it, not lost. */
   onDialog: Set<() => void>;
+  /** Actions waiting for a navigation settle wake when Path C intercepts the navigation as a download. */
+  onInterceptedDownload: Set<() => void>;
   onFileChooser?: (chooser: FileChooser) => boolean;
   guard: ((url: URL) => boolean) | null;
-  fetchOn: boolean;
+  /** Fetch.enable patterns key currently applied for this window ("" when disabled). */
+  fetchKey: string;
+  /** Top-level frame ID for `key`, so `#onPaused` guards only main-frame navigations and leaves embedded iframes alone. */
+  mainFrameId: string | undefined;
+  /** Random per-window page download binding and its nonce. */
+  downloadBinding: string;
+  downloadNonce: string;
+  /** Receives chunked downloads delivered from the page through the binding. */
+  downloadsFromPage: PageDownloadReceiver;
+  /** Recent Path B CORS-fallback hints for Path C response matching. */
+  downloadHints: DownloadHint[];
+  /** When Path C last intercepted a response, for the goto() ERR_ABORTED message. */
+  lastInterceptedDownloadAt?: number;
+  lastInterceptedDownloadName?: string;
   screencast:
     | {
         onFrame: (jpeg: Uint8Array) => void;
@@ -84,60 +196,63 @@ interface Win {
   title: string;
   /** We are closing it: its close event is not news. */
   closing: boolean;
+  /** Last agent action (click, typing, navigation) for allowing a resulting download. */
+  lastAgentActionAt: number;
+  /** Explicit browser_download armed this window for a short window. */
+  downloadArmedAt?: number;
+  /** CDP identifier for the takeover script that disables the save-picker hook on new documents. */
+  savePickerScriptId?: string;
+  /** On-demand network/console inspection state (listeners + refs). Empty until a tool enables it. */
+  inspection: {
+    network?: InspectionState;
+    console?: InspectionState;
+  };
 }
 
-const ACTION_MS = 10_000;
-const NAV_MS = 20_000;
-const NAV_START_MS = 500;
-const SETTLE_LOAD_MS = 3_000;
-const BACKOFF_MS = [300, 1_000, 2_000, 4_000, 8_000];
+interface InspectionState {
+  refs: number;
+  starting?: Promise<void>;
+  detach: (() => void)[];
+  capture?: CdpNetworkCapture;
+}
 
-/** What is known about an element, run in the page (a string: the page's world has no DOM types here). */
-const DESCRIBE = `(el) => {
-  if (!el || el.nodeType !== 1) return null;
-  const tag = el.tagName.toLowerCase();
-  const clip = (s) => String(s || "").replace(/\\s+/g, " ").trim().slice(0, 120);
-  const attr = (n) => el.getAttribute(n);
-  const link = el.closest ? el.closest("a[href]") : null;
-  const inputType = tag === "input" ? (attr("type") || "text").toLowerCase() : null;
-  const buttonLike = ["button", "submit", "reset", "image"];
-  const nonText = ["button", "submit", "reset", "image", "checkbox", "radio", "range", "color", "file", "hidden"];
-  const implicit = () => {
-    if (link && tag !== "input" && tag !== "button") return "link";
-    if (tag === "button") return "button";
-    if (tag === "select") return el.multiple ? "listbox" : "combobox";
-    if (tag === "textarea") return "textbox";
-    if (tag === "input") {
-      if (buttonLike.includes(inputType)) return "button";
-      if (inputType === "checkbox") return "checkbox";
-      if (inputType === "radio") return "radio";
-      if (inputType === "range") return "slider";
-      if (inputType === "search") return "searchbox";
-      return "textbox";
-    }
-    if (/^h[1-6]$/.test(tag)) return "heading";
-    if (tag === "img") return "img";
-    return tag;
-  };
-  const labelled = () => {
-    const ids = attr("aria-labelledby");
-    if (!ids) return "";
-    return ids.split(/\\s+/).map((id) => { const n = el.ownerDocument.getElementById(id); return n ? n.textContent : ""; }).join(" ");
-  };
-  const labels = el.labels && el.labels.length ? Array.from(el.labels).map((l) => l.textContent).join(" ") : "";
-  const own = buttonLike.includes(inputType) ? el.value : "";
-  const name = clip(attr("aria-label") || labelled() || labels || attr("alt") || own || attr("placeholder") || attr("title") || (tag === "input" || tag === "select" || tag === "textarea" ? "" : el.textContent) || (link ? link.textContent : ""));
-  const editable = tag === "textarea" || (tag === "input" && !nonText.includes(inputType)) || !!el.isContentEditable;
-  const ac = attr("autocomplete");
-  return { role: attr("role") || implicit(), name, type: inputType, autocomplete: ac ? ac.toLowerCase() : null, editable };
-}`;
+type CdpEventSource = {
+  on(event: string, listener: (params: unknown) => void): void;
+  off?(event: string, listener: (params: unknown) => void): void;
+  removeListener?(event: string, listener: (params: unknown) => void): void;
+};
 
-/** The focused <select>, if any: its options as the picker shows them. */
-const SELECT_STATE = `(() => {
-  const el = document.activeElement;
-  if (!el || el.tagName !== "SELECT") return null;
-  return { multiple: !!el.multiple, options: Array.from(el.options).map((o) => ({ label: (o.label || o.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 200), value: o.value, selected: o.selected })) };
-})()`;
+function listenCdp(cdp: CDPSession, method: string, listener: (params: unknown) => void): () => void {
+  const source = cdp as unknown as CdpEventSource;
+  source.on(method, listener);
+  return () => {
+    if (source.off) source.off(method, listener);
+    else source.removeListener?.(method, listener);
+  };
+}
+
+const DOWNLOAD_ENTRY_TTL_MS = 5 * 60_000;
+
+interface CdpDownloadState {
+  guid: string;
+  url: string;
+  suggestedFilename: string;
+  totalBytes: number;
+  state: string;
+  claimed: boolean;
+  at: number;
+  done: Promise<string>;
+  finish: (state: string) => void;
+}
+
+interface FetchPausedEvent {
+  requestId: string;
+  frameId?: string;
+  request: { url: string; method?: string };
+  responseStatusCode?: number;
+  responseHeaders?: { name: string; value: string }[];
+  responseErrorReason?: string;
+}
 
 /** The page-side functions as real function objects (Playwright serializes them; a string would be an expression, not a call). */
 const describeFn = new Function(`return ${DESCRIBE}`)() as (el: Node) => ElementInfo | null;
@@ -148,124 +263,6 @@ const describeTypingFn = new Function(`return (node) => {
   const describe = ${DESCRIBE};
   return { target: describe(node), focused: describe(active) };
 }`)() as (el: Node) => { target: ElementInfo | null; focused: ElementInfo | null };
-
-const SET_SELECT = `(values) => {
-  const el = document.activeElement;
-  if (!el || el.tagName !== "SELECT") return false;
-  const want = new Set(values);
-  let any = false;
-  for (const o of Array.from(el.options)) { const on = want.has(o.value); if (!el.multiple && any) { o.selected = false; continue; } o.selected = on; if (on) any = true; }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-  el.dispatchEvent(new Event("change", { bubbles: true }));
-  return true;
-}`;
-
-/** Most labels one annotated screenshot carries: more would hide the page under tags. */
-const MAX_LABELS = 150;
-
-/** One node of `ariaSnapshotJSON({ mode: "ai", boxes: true })`: what the labels need of it. */
-interface AriaNode {
-  role?: string;
-  name?: string;
-  ref?: string;
-  cursor?: string;
-  box?: { x: number; y: number; width: number; height: number };
-  children?: unknown;
-}
-
-/** The elements in the viewport that can be acted on, in page order: a ref, a box that shows, and an actionable role or a pointer cursor. */
-export function labelsOf(
-  tree: unknown,
-  viewport: Viewport,
-  max = MAX_LABELS,
-): { label: ScreenshotLabel; box: NonNullable<AriaNode["box"]> }[] {
-  const out: { label: ScreenshotLabel; box: NonNullable<AriaNode["box"]> }[] = [];
-  const walk = (node: unknown): void => {
-    if (out.length >= max || !node || typeof node !== "object") return;
-    if (Array.isArray(node)) return node.forEach(walk);
-    const n = node as AriaNode;
-    const b = n.box;
-    const shows =
-      b &&
-      b.width > 0 &&
-      b.height > 0 &&
-      b.x < viewport.width &&
-      b.y < viewport.height &&
-      b.x + b.width > 0 &&
-      b.y + b.height > 0;
-    if (n.ref && shows && ((n.role !== undefined && ACTIONABLE.has(n.role)) || n.cursor === "pointer"))
-      out.push({ label: { ref: n.ref, role: n.role ?? "", name: n.name ?? "" }, box: b });
-    walk(n.children);
-  };
-  walk(tree);
-  return out;
-}
-
-/**
- * Draws the labels in the page, run in the page (a string, like DESCRIBE). The host is a fixed, click-through layer over
- * the whole viewport with a closed shadow root: the user's live view may show the labels for a moment, and page scripts
- * cannot easily read or poke them. It is found again by a one-off attribute, so the page has no fixed name to look for.
- */
-const OVERLAY = `(arg) => {
-  const host = document.createElement("div");
-  host.setAttribute(arg.attr, "");
-  host.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;margin:0;padding:0;border:0;background:none";
-  const root = host.attachShadow({ mode: "closed" });
-  const w = window.innerWidth, h = window.innerHeight;
-  for (const item of arg.items) {
-    const box = document.createElement("div");
-    box.style.cssText = "position:absolute;box-sizing:border-box;outline:2px solid #e11d48;outline-offset:-1px;left:" + item.x + "px;top:" + item.y + "px;width:" + item.width + "px;height:" + item.height + "px";
-    const tag = document.createElement("div");
-    tag.textContent = item.ref;
-    tag.style.cssText = "position:absolute;left:0;top:0;padding:0 3px;font:bold 11px/14px monospace;color:#fff;background:#e11d48;white-space:nowrap";
-    box.appendChild(tag);
-    root.appendChild(box);
-  }
-  document.documentElement.appendChild(host);
-  // A tag sits just above its element's corner so it hides none of it; it moves inside where there is no room above.
-  // Keep every tag inside the viewport (an element that starts above or left of it has its corner out of sight).
-  const kids = root.children;
-  for (let i = 0; i < kids.length; i++) {
-    const it = arg.items[i], tag = kids[i].firstChild;
-    const tw = tag.offsetWidth, th = tag.offsetHeight;
-    tag.style.left = Math.max(0, Math.min(w - tw, it.x)) - it.x + "px";
-    tag.style.top = Math.max(0, Math.min(h - th, it.y - th >= 0 ? it.y - th : it.y)) - it.y + "px";
-  }
-}`;
-const UNOVERLAY = `(attr) => { document.querySelectorAll("[" + attr + "]").forEach((n) => n.remove()); }`;
-
-const first = (e: unknown): string =>
-  (e instanceof Error ? e.message : String(e))
-    .split("\n")[0]!
-    .replace(/^[A-Za-z]+\.[A-Za-z]+: /, "")
-    .trim()
-    .slice(0, 240);
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Playwright logs a short node preview, possibly followed by a preview of its containing subtree. */
-function coveringElement(preview: string): string {
-  const node = /^<([\w:-]+)\b((?:"[^"]*"|[^">])*)>([^<]*)/.exec(preview);
-  if (!node) return "<element>";
-  const [, tag, attrs = "", content = ""] = node;
-  const id = /(?:^|\s)id="([^"]*)"/.exec(attrs)?.[1]?.trim().slice(0, 80);
-  const classes = /(?:^|\s)class="([^"]*)"/.exec(attrs)?.[1]?.trim().split(/\s+/).filter(Boolean).slice(0, 2) ?? [];
-  const label = content.replace(/\s+/g, " ").trim().slice(0, 60);
-  return `<${tag}${id ? `#${id}` : ""}${classes.map((c) => `.${c.slice(0, 48)}`).join("")}${label ? ` "${label}"` : ""}>`;
-}
 
 const ACTION_REASONS = [
   [/^element is not visible$/i, "hidden"],
@@ -308,6 +305,13 @@ export class CdpBrowserDriver implements BrowserDriver {
   #context: BrowserContext | undefined;
   #bcdp: CDPSession | undefined;
   #keeper: Page | undefined;
+  #downloadLimit: (() => number) | undefined;
+  /** Shared directory where every container window's downloads are written (allowAndName, by guid). */
+  #downloadDir: string | undefined;
+  /** Whether #downloadDir is a fallback temp directory this driver created and removes on close. */
+  #ownDownloadDir = false;
+  /** Browser-level CDP download events (guid → url, progress), shared across all windows. */
+  readonly #downloads = new Map<string, CdpDownloadState>();
   #connecting: Promise<void> | undefined;
   /** Window creation is one at a time (parallel Target.createTarget calls confuse the page matching). */
   #chain: Promise<unknown> = Promise.resolve();
@@ -337,7 +341,10 @@ export class CdpBrowserDriver implements BrowserDriver {
   // ---- connection ------------------------------------------------------------------------------------------------
 
   async #endpoint(): Promise<string> {
+    if (typeof this.#opts.endpoint === "function") return this.#opts.endpoint();
     const url = new URL(this.#opts.endpoint);
+    // A WebSocket endpoint (a device relay's, whose path is its secret) is used as given.
+    if (url.protocol === "ws:" || url.protocol === "wss:") return url.href;
     if (!net.isIP(url.hostname) && url.hostname !== "localhost") {
       const { address } = await dns.lookup(url.hostname, { family: 4 });
       url.hostname = address;
@@ -363,12 +370,21 @@ export class CdpBrowserDriver implements BrowserDriver {
         const context = browser.contexts()[0];
         if (!context) throw new Error("the browser has no default context");
         const bcdp = await browser.newBrowserCDPSession();
-        await bcdp.send("Browser.setDownloadBehavior", { behavior: "deny" }).catch(() => undefined);
         browser.on("disconnected", () => this.#lost(browser));
         this.#browser = browser;
         this.#context = context;
         this.#bcdp = bcdp;
+        this.#downloads.clear();
+        bcdp.on("Browser.downloadWillBegin", (event: { guid?: string; url?: string; suggestedFilename?: string }) =>
+          this.#noteDownloadStart(event),
+        );
+        bcdp.on("Browser.downloadProgress", (event: { guid?: string; totalBytes?: number; state?: string }) =>
+          this.#noteDownloadProgress(event),
+        );
         await context.addInitScript(installOpenFilePicker);
+        await context.addInitScript(installDownloadIntercept);
+        await context.addInitScript(installSaveFilePicker);
+        if (!this.#opts.device) await this.#setupDownloads(bcdp);
         await this.#adopt(context, bcdp);
         this.#startPolling();
         this.#opts.log.info("browser.connected", {});
@@ -382,8 +398,66 @@ export class CdpBrowserDriver implements BrowserDriver {
     throw new Error(`The browser is not reachable (${first(lastError)}).`);
   }
 
+  /** Creates the shared download directory and configures Chrome once for every window (allowAndName isolates by guid). */
+  async #setupDownloads(bcdp: CDPSession): Promise<void> {
+    if (!this.#downloadDir) {
+      const configured = this.#opts.downloadDir?.trim();
+      this.#ownDownloadDir = !configured;
+      this.#downloadDir =
+        configured || join(tmpdir(), `rei-browser-downloads-${process.pid}-${randomBytes(6).toString("hex")}`);
+    }
+    mkdirSync(this.#downloadDir, { recursive: true, mode: 0o700 });
+    chmodSync(this.#downloadDir, 0o700);
+    await bcdp.send("Browser.setDownloadBehavior", {
+      behavior: "allowAndName",
+      downloadPath: this.#downloadDir,
+      eventsEnabled: true,
+    });
+  }
+
+  #noteDownloadStart(event: { guid?: string; url?: string; suggestedFilename?: string }): void {
+    if (!event.guid || !event.url || this.#downloads.has(event.guid)) return;
+    const now = Date.now();
+    for (const [guid, entry] of [...this.#downloads]) {
+      if (now - entry.at > DOWNLOAD_ENTRY_TTL_MS) {
+        entry.finish("canceled");
+        this.#downloads.delete(guid);
+      }
+    }
+    let finish!: (state: string) => void;
+    const done = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    this.#downloads.set(event.guid, {
+      guid: event.guid,
+      url: event.url,
+      suggestedFilename: event.suggestedFilename ?? "",
+      totalBytes: 0,
+      state: "inProgress",
+      claimed: false,
+      at: now,
+      done,
+      finish,
+    });
+  }
+
+  #noteDownloadProgress(event: { guid?: string; totalBytes?: number; state?: string }): void {
+    if (!event.guid) return;
+    const entry = this.#downloads.get(event.guid);
+    if (!entry) return;
+    if (typeof event.totalBytes === "number") entry.totalBytes = event.totalBytes;
+    if (event.state) entry.state = event.state;
+    if (event.state === "completed" || event.state === "canceled") entry.finish(event.state);
+  }
+
+  #finishDownloads(state: string): void {
+    for (const entry of this.#downloads.values()) entry.finish(state);
+    this.#downloads.clear();
+  }
+
   /** Windows that were open before this connection are not ours: close them all but one, which stays so the browser never quits. */
   async #adopt(context: BrowserContext, bcdp: CDPSession): Promise<void> {
+    if (this.#opts.device) return;
     const pages = await this.#profilePages(context, bcdp);
     this.#keeper = pages[0];
     for (const page of pages.slice(1)) await page.close().catch(() => undefined);
@@ -403,8 +477,14 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (this.#poll) clearInterval(this.#poll);
     this.#poll = undefined;
     const keys = [...this.#wins.keys()];
-    for (const win of this.#wins.values()) this.#stopScreencast(win);
+    for (const win of this.#wins.values()) {
+      this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
+      win.downloadsFromPage.clear();
+      win.downloadHints = [];
+    }
     this.#wins.clear();
+    this.#finishDownloads("canceled");
     if (this.#releasing) {
       this.#opts.log.info("browser.released", {});
       return;
@@ -485,7 +565,7 @@ export class CdpBrowserDriver implements BrowserDriver {
   // ---- guards ------------------------------------------------------------------------------------------------------
 
   /** Runs `fn` for at most the guard time; a call that hangs leaves its promise dangling and the caller gets an error. */
-  async #guard<T>(what: string, fn: () => Promise<T>, ms = this.#opts.guardMs): Promise<T> {
+  async #guard<T>(what: string, fn: () => Promise<T>, ms = this.#opts.guardMs, onTimeout?: () => void): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const p = fn();
     p.catch(() => undefined);
@@ -493,13 +573,12 @@ export class CdpBrowserDriver implements BrowserDriver {
       return await Promise.race([
         p,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(
-                new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
-              ),
-            ms,
-          );
+          timer = setTimeout(() => {
+            onTimeout?.();
+            reject(
+              new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
+            );
+          }, ms);
         }),
       ]);
     } finally {
@@ -528,37 +607,74 @@ export class CdpBrowserDriver implements BrowserDriver {
     return win;
   }
 
-  #action<T>(win: Win, what: string, ref: string, act: (el: ElementHandle<Node>) => Promise<T>): Promise<T> {
+  #acted(win: Win): void {
+    win.lastAgentActionAt = Date.now();
+  }
+
+  /** Device tabs get focus emulation only around actions that depend on focus; containers keep it enabled. */
+  async #withFocus<T>(win: Win, fn: () => Promise<T>): Promise<T> {
+    if (!win.device) return fn();
+    await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+    }
+  }
+
+  #humanInput(win: Win): boolean {
+    return win.device && this.#opts.humanInput?.() === true;
+  }
+
+  #action<T>(
+    win: Win,
+    what: string,
+    ref: string,
+    act: (el: ElementHandle<Node>, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const deadline = Date.now() + this.#opts.guardMs;
-    return this.#guard(what, async () => {
-      const el = await win.refs.target(ref);
-      const url = win.page.url();
-      try {
-        if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
-        return await act(el);
-      } catch (error) {
-        if (error instanceof BrowserActionError) throw error;
-        const failure = actionFailure(error);
-        if (!failure) throw error;
-        if (failure.reason === "options-not-found") {
-          failure.labels = await el
-            .evaluate((node) =>
-              Array.from((node as HTMLSelectElement).options)
-                .slice(0, 20)
-                .map((option) => option.label.replace(/\s+/g, " ").trim().slice(0, 120)),
-            )
-            .catch(() => []);
+    const controller = new AbortController();
+    return this.#guard(
+      what,
+      async () => {
+        const el = await win.refs.target(ref);
+        const url = win.page.url();
+        try {
+          if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
+          this.#acted(win);
+          return await this.#withFocus(win, () => act(el, controller.signal));
+        } catch (error) {
+          if (error instanceof BrowserActionError) throw error;
+          const failure = actionFailure(error);
+          if (!failure) throw error;
+          if (failure.reason === "options-not-found") {
+            failure.labels = await el
+              .evaluate((node) =>
+                Array.from((node as HTMLSelectElement).options)
+                  .slice(0, 20)
+                  .map((option) => option.label.replace(/\s+/g, " ").trim().slice(0, 120)),
+              )
+              .catch(() => []);
+          }
+          throw new BrowserActionError(failure, url);
+        } finally {
+          await el.dispose().catch(() => undefined);
         }
-        throw new BrowserActionError(failure, url);
-      } finally {
-        await el.dispose().catch(() => undefined);
-      }
-    }).catch((error: unknown) => {
+      },
+      this.#opts.guardMs,
+      () => controller.abort(),
+    ).catch((error: unknown) => {
       throw error instanceof BrowserActionError ? error : this.#fail(what, error);
     });
   }
 
   // ---- windows -----------------------------------------------------------------------------------------------------
+
+  /** The window key whose page is this target. */
+  keyOfTarget(targetId: string): string | undefined {
+    for (const win of this.#wins.values()) if (win.targetId === targetId) return win.key;
+    return undefined;
+  }
 
   hasWindow(key: string): boolean {
     const win = this.#wins.get(key);
@@ -576,14 +692,17 @@ export class CdpBrowserDriver implements BrowserDriver {
       context.on("page", onPage);
       let targetId: string | undefined;
       try {
-        ({ targetId } = (await bcdp.send("Target.createTarget", { url: "about:blank", newWindow: true })) as {
-          targetId: string;
-        });
+        // A device's lent tab is taken as it is: no new tab, no navigation.
+        const lent = this.#opts.device === true && url === LENT_URL;
+        ({ targetId } = (await bcdp.send("Target.createTarget", {
+          url: lent ? LENT_URL : "about:blank",
+          newWindow: true,
+        })) as { targetId: string });
         const found = await this.#pageFor(context, targetId, seen);
         if (!found) throw new Error("the window never appeared");
         const win = await this.#setup(key, found.page, found.cdp, targetId);
         this.#wins.set(key, win);
-        if (url) await this.goto(key, url);
+        if (url && !lent) await this.goto(key, url);
         return { url: win.page.url(), title: await win.page.title().catch(() => "") };
       } catch (error) {
         if (targetId) await bcdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
@@ -611,31 +730,119 @@ export class CdpBrowserDriver implements BrowserDriver {
         bounds: { left: 0, top: 0, width: size.width, height: size.height, windowState: "normal" },
       })
       .catch(() => undefined);
-    // Pages believe they are focused and visible even when another window is on top (a covered window must still work).
-    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    const device = this.#opts.device === true;
+    // Container pages believe they are focused and visible even when another window is on top. On the owner's own
+    // Chrome, focus emulation is enabled only around focus-dependent actions instead of held for the whole tab.
+    if (!device) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
     page.setDefaultTimeout(ACTION_MS);
     page.setDefaultNavigationTimeout(NAV_MS);
     const refs = new BrowserRefs(page, cdp);
     await cdp.send("Page.enable");
     await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
-    const win: Win = {
+    const frameTree = (await cdp.send("Page.getFrameTree").catch(() => undefined)) as
+      | { frameTree?: { frame?: { id?: string } } }
+      | undefined;
+    let win!: Win;
+    const downloadsFromPage = new PageDownloadReceiver({
+      canStart: () => this.#pageDownloadCanStart(win),
+      canContinue: () => win.dialogMode === "auto" && this.#wins.get(win.key) === win && !win.closing,
+      limit: () => this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT,
+      started: (name, totalBytes) => this.#emit({ type: "download.started", key: win.key, name, totalBytes }),
+      completed: (download) => {
+        win.lastInterceptedDownloadAt = Date.now();
+        win.lastInterceptedDownloadName = download.name;
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name: download.name,
+            size: download.size,
+            mediaType: download.mediaType,
+            path: "",
+            state: "complete",
+          },
+          file: download.file,
+        });
+      },
+      failed: (name, size, error) =>
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size,
+            mediaType: "application/octet-stream",
+            path: "",
+            state: "interrupted",
+            error,
+          },
+        }),
+      hinted: (hint) => this.#noteDownloadHint(win, hint),
+    });
+    win = {
       key,
       page,
       cdp,
       refs,
       targetId,
       windowId,
+      device,
+      pointer: { x: Math.round(size.width / 2), y: Math.round(size.height / 2) },
+      docGeneration: 1,
+      docSettled: false,
+      expectNetQuiet: false,
+      netQuietSeen: false,
+      onNetQuiet: new Set(),
       mapper: new InputMapper(),
       dialogMode: "auto",
       dialog: undefined,
       onDialog: new Set(),
+      onInterceptedDownload: new Set(),
       guard: null,
-      fetchOn: false,
+      fetchKey: "",
+      mainFrameId: frameTree?.frameTree?.frame?.id ?? targetId,
+      downloadBinding: `${DOWNLOAD_BINDING_PREFIX}${randomBytes(8).toString("hex")}`,
+      downloadNonce: randomBytes(16).toString("hex"),
+      downloadsFromPage,
+      downloadHints: [],
       screencast: undefined,
       url: page.url(),
       title: "",
       closing: false,
+      lastAgentActionAt: 0,
+      inspection: {},
     };
+    await cdp.send("Runtime.enable").catch(() => undefined);
+    await cdp
+      .send("Runtime.addBinding", { name: win.downloadBinding })
+      .catch((error) => this.#opts.log.warn("browser.download_binding_failed", classifyError(error)));
+    cdp.on("Runtime.bindingCalled", (event: { name?: string; payload?: string }) => {
+      if (event.name === win.downloadBinding && typeof event.payload === "string")
+        win.downloadsFromPage.message(event.payload, win.downloadNonce);
+    });
+    const config = this.#pageDownloadConfig(win);
+    await cdp
+      .send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.__reiDownloadConfig = ${JSON.stringify(config)};`,
+      })
+      .catch(() => undefined);
+    // A lent tab is already on its document (addInitScript only runs on later loads): install the hooks now.
+    await within(
+      page
+        .evaluate((next) => {
+          (window as unknown as { __reiDownloadConfig?: unknown }).__reiDownloadConfig = next;
+        }, config)
+        .catch(() => undefined),
+      2_000,
+    );
+    await within(
+      page.evaluate(installDownloadIntercept).catch(() => undefined),
+      2_000,
+    );
+    await within(
+      page.evaluate(installSaveFilePicker).catch(() => undefined),
+      2_000,
+    );
 
     // A browser that dies closes its pages just before the connection drops. Wait a beat so that case is told apart:
     // #lost reports it as "restarted" (a waiting takeover survives that), and a window you closed is "closed".
@@ -644,15 +851,24 @@ export class CdpBrowserDriver implements BrowserDriver {
       setTimeout(() => {
         if (win.closing || this.#wins.get(key) !== win) return;
         this.#wins.delete(key);
+        this.#wakeNetQuiet(win);
         this.#stopScreencast(win);
-        this.#emit({ type: "closed", key, reason: "closed" });
+        void this.#dropInspection(win, false);
+        win.downloadsFromPage.clear();
+        win.downloadHints = [];
+        const detail = this.#opts.closedReason?.(targetId);
+        this.#emit({ type: "closed", key, reason: "closed", ...(detail ? { detail } : {}) });
       }, 300);
     });
     page.on("crash", () => {
       if (this.#wins.get(key) !== win) return;
       this.#wins.delete(key);
       win.closing = true;
+      this.#wakeNetQuiet(win);
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
+      win.downloadsFromPage.clear();
+      win.downloadHints = [];
       void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(() => undefined);
       this.#emit({ type: "closed", key, reason: "crashed" });
     });
@@ -675,14 +891,37 @@ export class CdpBrowserDriver implements BrowserDriver {
         .catch(() => undefined);
     });
     page.on("download", (download) => {
-      void download.cancel().catch(() => undefined);
-      this.#emit({
-        type: "note",
-        key,
-        text: `The page tried to download a file (${download.suggestedFilename().slice(0, 100)}); downloads are not allowed.`,
-      });
+      if (this.#opts.device) return;
+      if (!isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
+        void download.cancel().catch(() => undefined);
+        this.#emit({
+          type: "note",
+          key,
+          text: `The page tried to download a file (${download.suggestedFilename().slice(0, 100)}); downloads are not allowed.`,
+        });
+        return;
+      }
+      void this.#onDownload(win, download);
     });
-    cdp.on("Fetch.requestPaused", (e: { requestId: string; request: { url: string } }) => void this.#onPaused(win, e));
+    cdp.on("Page.frameNavigated", (event: { frame?: { id?: string; parentId?: string } }) => {
+      if (!event.frame?.id || event.frame.parentId) return;
+      win.mainFrameId = event.frame.id;
+      win.docGeneration++;
+      win.docSettled = false;
+      win.expectNetQuiet = win.device;
+      win.netQuietSeen = false;
+      this.#wakeNetQuiet(win);
+    });
+    (cdp as unknown as { on(event: string, listener: (payload?: unknown) => void): void }).on(NET_QUIET_EVENT, () => {
+      win.netQuietSeen = true;
+      this.#wakeNetQuiet(win);
+    });
+    cdp.on(
+      "Fetch.requestPaused",
+      (e: FetchPausedEvent) =>
+        void this.#onPaused(win, e).catch((error) => this.#opts.log.warn("browser.fetch_failed", classifyError(error))),
+    );
+    await this.#updateFetch(win);
     return win;
   }
 
@@ -691,11 +930,276 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!win) return;
     win.closing = true;
     this.#wins.delete(key);
+    this.#wakeNetQuiet(win);
     this.#stopScreencast(win);
+    await this.#dropInspection(win, true);
+    win.downloadsFromPage.clear();
+    win.downloadHints = [];
     if (win.dialog) await win.dialog.dismiss().catch(() => undefined);
     await this.#guard("close window", async () => {
       await this.#bcdp?.send("Target.closeTarget", { targetId: win.targetId }).catch(() => undefined);
     }).catch(() => undefined);
+  }
+
+  #pageDownloadConfig(win: Win): DownloadInterceptConfig {
+    return {
+      binding: win.downloadBinding,
+      nonce: win.downloadNonce,
+      maxBytes: this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT,
+    };
+  }
+
+  /** Page-delivered downloads need the dialog in auto mode, a live window, and a recent agent action / browser_download. */
+  #pageDownloadCanStart(win: Win): boolean {
+    return (
+      win.dialogMode === "auto" &&
+      this.#wins.get(win.key) === win &&
+      !win.closing &&
+      isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())
+    );
+  }
+
+  #noteDownloadHint(win: Win, hint: DownloadHint): void {
+    const now = Date.now();
+    win.downloadHints = win.downloadHints.filter((item) => now - item.at < DOWNLOAD_HINT_TTL_MS);
+    win.downloadHints.push({ ...hint, at: now });
+    if (win.downloadHints.length > 10) win.downloadHints.splice(0, win.downloadHints.length - 10);
+  }
+
+  #findDownloadHint(win: Win, url: string): DownloadHint | undefined {
+    const now = Date.now();
+    win.downloadHints = win.downloadHints.filter((item) => now - item.at < DOWNLOAD_HINT_TTL_MS);
+    const withoutHash = (value: string): string => value.split("#")[0] ?? value;
+    return win.downloadHints.find((hint) => hint.url === url || withoutHash(hint.url) === withoutHash(url));
+  }
+
+  #removeDownloadHint(win: Win, hint: DownloadHint): void {
+    win.downloadHints = win.downloadHints.filter((item) => item !== hint);
+  }
+
+  #wakeInterceptedDownloads(win: Win): void {
+    for (const wake of win.onInterceptedDownload) wake();
+  }
+
+  #wakeNetQuiet(win: Win): void {
+    for (const wake of win.onNetQuiet) wake();
+    win.onNetQuiet.clear();
+  }
+
+  async #continueResponse(win: Win, requestId: string): Promise<void> {
+    try {
+      await win.cdp.send("Fetch.continueResponse", { requestId });
+    } catch {
+      await win.cdp.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+    }
+  }
+
+  async #onPausedResponse(win: Win, e: FetchPausedEvent): Promise<void> {
+    const headers = new Map<string, string>();
+    for (const header of e.responseHeaders ?? []) headers.set(header.name.toLowerCase(), header.value);
+    if (e.responseErrorReason !== undefined) {
+      const hint = this.#findDownloadHint(win, e.request.url);
+      if (hint) this.#removeDownloadHint(win, hint);
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    const status = e.responseStatusCode;
+    if (typeof status === "number" && status >= 300 && status < 400) {
+      const location = headers.get("location");
+      const hint = this.#findDownloadHint(win, e.request.url);
+      if (location && hint) {
+        try {
+          const next = new URL(location, e.request.url).href;
+          if (/^https?:/i.test(next)) {
+            hint.url = next;
+            hint.at = Date.now();
+          }
+        } catch {
+          // keep the original hint
+        }
+      }
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    const disposition = headers.get("content-disposition") ?? "";
+    const contentType = headers.get("content-type") ?? "";
+    const hint = this.#findDownloadHint(win, e.request.url);
+    const matched =
+      isAttachmentDisposition(disposition) || isDownloadableContentType(contentType) || hint !== undefined;
+    if (!matched || !this.#pageDownloadCanStart(win)) {
+      if (hint) this.#removeDownloadHint(win, hint);
+      await this.#continueResponse(win, e.requestId);
+      return;
+    }
+    if (hint) this.#removeDownloadHint(win, hint);
+    const name = sanitizeDownloadName(
+      filenameFromDisposition(disposition) || hint?.name || downloadNameFromUrl(e.request.url) || "download",
+    );
+    const mediaType = contentType.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
+    if (!isDownloadableResponseStatus(status)) {
+      await win.cdp
+        .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+        .catch(() => undefined);
+      this.#wakeInterceptedDownloads(win);
+      this.#emit({ type: "download.started", key: win.key, name, totalBytes: 0 });
+      this.#emit({
+        type: "download",
+        key: win.key,
+        download: {
+          name,
+          size: 0,
+          mediaType,
+          path: "",
+          state: "interrupted",
+          error: `HTTP ${status ?? "error"}`,
+        },
+      });
+      return;
+    }
+    const declared = Number(headers.get("content-length"));
+    const totalBytes = Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : 0;
+    this.#emit({ type: "download.started", key: win.key, name, totalBytes });
+    win.lastInterceptedDownloadAt = Date.now();
+    win.lastInterceptedDownloadName = name;
+    const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+    const cdp = win.cdp as unknown as { send(method: string, params?: Record<string, unknown>): Promise<unknown> };
+    const captured = await readPausedResponse(
+      { send: (method, params) => cdp.send(method, params) },
+      e.requestId,
+      limit,
+    );
+    if (!captured.ok) {
+      if ("limit" in captured) {
+        await win.cdp
+          .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+          .catch(() => undefined);
+        this.#wakeInterceptedDownloads(win);
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size: captured.size,
+            mediaType,
+            path: "",
+            state: "interrupted",
+            error: downloadLimitError(captured.limit),
+          },
+        });
+      } else if ("failure" in captured) {
+        await win.cdp
+          .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
+          .catch(() => undefined);
+        this.#wakeInterceptedDownloads(win);
+        this.#emit({
+          type: "download",
+          key: win.key,
+          download: {
+            name,
+            size: captured.size,
+            mediaType,
+            path: "",
+            state: "interrupted",
+            error: captured.failure,
+          },
+        });
+      } else {
+        await this.#continueResponse(win, e.requestId);
+      }
+      return;
+    }
+    await win.cdp.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" }).catch(() => undefined);
+    this.#wakeInterceptedDownloads(win);
+    this.#emit({
+      type: "download",
+      key: win.key,
+      download: {
+        name,
+        size: captured.bytes.length,
+        mediaType,
+        path: "",
+        state: "complete",
+      },
+      file: captured.bytes,
+    });
+  }
+
+  /** Matches Playwright's download event to the browser-level CDP download event (url + suggested filename). */
+  async #matchCdpDownload(download: Download): Promise<CdpDownloadState | undefined> {
+    const url = download.url();
+    const suggested = download.suggestedFilename();
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const match = [...this.#downloads.values()].find(
+        (entry) =>
+          !entry.claimed &&
+          entry.url === url &&
+          (entry.suggestedFilename === "" || entry.suggestedFilename === suggested),
+      );
+      if (match) {
+        match.claimed = true;
+        return match;
+      }
+      await sleep(10);
+    }
+    return undefined;
+  }
+
+  /** Completed container download: read the temp file (within the limit), emit it, then always delete the temp file. */
+  async #onDownload(win: Win, download: Download): Promise<void> {
+    const name = (download.suggestedFilename() || "download").slice(0, 240);
+    const cdp = await this.#matchCdpDownload(download);
+    this.#emit({
+      type: "download.started",
+      key: win.key,
+      name,
+      totalBytes: cdp?.totalBytes ?? 0,
+    });
+    let file: Uint8Array | undefined;
+    let error: string | undefined;
+    let path = "";
+    let size = 0;
+    let temp: string | undefined;
+    try {
+      if (!cdp || !this.#downloadDir) {
+        error = "The download could not be tracked.";
+      } else {
+        const state = await cdp.done;
+        temp = join(this.#downloadDir, cdp.guid);
+        this.#downloads.delete(cdp.guid);
+        if (state !== "completed") {
+          error = state === "canceled" ? "The download was canceled." : `The download ended ${state}.`;
+        } else if (!existsSync(temp)) {
+          error = "The download did not produce a file.";
+        } else {
+          path = temp;
+          size = statSync(temp).size;
+          const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+          if (size > limit) {
+            error = `The file is larger than the ${Math.max(1, Math.round(limit / (1024 * 1024)))} MiB download limit.`;
+          } else {
+            file = new Uint8Array(readFileSync(temp)) as Uint8Array<ArrayBuffer>;
+          }
+        }
+      }
+    } catch (caught) {
+      error = error ?? first(caught);
+    } finally {
+      if (temp) rmSync(temp, { force: true });
+    }
+    const state = error ? "interrupted" : "complete";
+    this.#emit({
+      type: "download",
+      key: win.key,
+      download: {
+        name,
+        size,
+        mediaType: "application/octet-stream",
+        path,
+        state,
+        ...(error ? { error } : {}),
+      },
+      ...(file ? { file } : {}),
+    });
   }
 
   async pageInfo(key: string): Promise<PageInfo> {
@@ -739,10 +1243,81 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
   }
 
+  armDownload(key: string): void {
+    const win = this.#wins.get(key);
+    if (!win) return;
+    const now = Date.now();
+    win.downloadArmedAt = now;
+    win.lastAgentActionAt = now;
+  }
+
+  setDownloadLimitBytes(limit: () => number): void {
+    this.#downloadLimit = limit;
+    const maxBytes = limit();
+    for (const win of this.#wins.values()) {
+      void win.page
+        .evaluate((next) => {
+          const config = (window as unknown as { __reiDownloadConfig?: { maxBytes?: number } }).__reiDownloadConfig;
+          if (config) config.maxBytes = next;
+        }, maxBytes)
+        .catch(() => undefined);
+      void win.cdp
+        .send("Page.addScriptToEvaluateOnNewDocument", {
+          source: `if (window.__reiDownloadConfig) window.__reiDownloadConfig.maxBytes = ${maxBytes};`,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  async captureDownload(key: string, url: string): Promise<CapturedDownload> {
+    const win = this.#win(key);
+    const maxBytes = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
+    const result = (await this.#guard("capture download", () =>
+      win.page.evaluate(`(${CAPTURE_DOWNLOAD})(${JSON.stringify({ url, maxBytes })})`),
+    )) as { ok: boolean; error?: string; name?: string; mediaType?: string; base64?: string };
+    if (!result.ok) throw new Error(result.error ?? "The page could not fetch that address.");
+    const bytes = new Uint8Array(Buffer.from(result.base64 ?? "", "base64")) as Uint8Array<ArrayBuffer>;
+    return {
+      name: result.name || "download",
+      mediaType: result.mediaType || "",
+      bytes,
+      url,
+    };
+  }
+
+  #setSavePickerActive(win: Win, active: boolean): void {
+    void win.page
+      .evaluate((on) => {
+        (window as { __reiSaveFilePickerActive?: boolean }).__reiSaveFilePickerActive = on;
+      }, active)
+      .catch(() => undefined);
+    if (active) {
+      if (!win.savePickerScriptId) return;
+      const identifier = win.savePickerScriptId;
+      win.savePickerScriptId = undefined;
+      void win.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => undefined);
+      return;
+    }
+    if (win.savePickerScriptId) return;
+    void win.cdp
+      .send("Page.addScriptToEvaluateOnNewDocument", {
+        source: "window.__reiSaveFilePickerActive = false;",
+      })
+      .then((result) => {
+        const identifier = (result as { identifier?: string } | undefined)?.identifier;
+        if (identifier) win.savePickerScriptId = identifier;
+      })
+      .catch(() => undefined);
+  }
+
   setDialogMode(key: string, mode: "auto" | "ask"): void {
     const win = this.#wins.get(key);
     if (!win) return;
     win.dialogMode = mode;
+    this.#setSavePickerActive(win, mode === "auto");
+    if (mode === "ask")
+      win.downloadsFromPage.abortActive("The download stopped because the user took over the browser.");
+    void this.#updateFetch(win);
     // Leaving a takeover with a dialog still open: answer it the way "auto" would.
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
@@ -772,20 +1347,46 @@ export class CdpBrowserDriver implements BrowserDriver {
     const win = this.#wins.get(key);
     if (!win) return;
     win.guard = allow;
-    const want = allow !== null;
-    if (want === win.fetchOn) return;
-    win.fetchOn = want;
-    // Only documents (the page and its frames): subresources are the egress proxy's business.
-    const call = want
-      ? win.cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document" }] })
-      : win.cdp.send("Fetch.disable");
-    call.catch((error) => {
-      win.fetchOn = !want;
-      this.#opts.log.warn("browser.guard_failed", classifyError(error));
+    void this.#updateFetch(win);
+  }
+
+  /**
+   * Fetch interception for Document traffic only: Request stage for the private-session navigation guard, plus on device
+   * tabs (while not in takeover) the Response stage so Path C can capture attachment/binary downloads before Chrome's
+   * DownloadManager sees them, even when the guard is off for a non-private session.
+   */
+  #fetchPatterns(win: Win): { resourceType: "Document"; requestStage: "Request" | "Response" }[] {
+    return fetchInterceptPatterns({
+      guard: win.guard !== null,
+      device: this.#opts.device === true,
+      dialogMode: win.dialogMode,
     });
   }
 
-  async #onPaused(win: Win, e: { requestId: string; request: { url: string } }): Promise<void> {
+  #updateFetch(win: Win): Promise<void> {
+    const patterns = this.#fetchPatterns(win);
+    const key = patterns.length > 0 ? JSON.stringify(patterns) : "";
+    if (key === win.fetchKey) return Promise.resolve();
+    win.fetchKey = key;
+    const call = patterns.length > 0 ? win.cdp.send("Fetch.enable", { patterns }) : win.cdp.send("Fetch.disable");
+    return call.then(
+      () => undefined,
+      (error: unknown) => {
+        if (win.fetchKey === key) win.fetchKey = "";
+        this.#opts.log.warn("browser.guard_failed", classifyError(error));
+      },
+    );
+  }
+
+  async #onPaused(win: Win, e: FetchPausedEvent): Promise<void> {
+    if (isFetchResponsePause(e)) {
+      await this.#onPausedResponse(win, e);
+      return;
+    }
+    if (isSubframeRequest(e.frameId, win.mainFrameId)) {
+      await win.cdp.send("Fetch.continueRequest", { requestId: e.requestId }).catch(() => undefined);
+      return;
+    }
     let allowed = true;
     let host = "";
     try {
@@ -825,6 +1426,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const started = Promise.withResolvers<"page" | "same">();
     const content = Promise.withResolvers<void>();
     const load = Promise.withResolvers<void>();
+    const intercepted = Promise.withResolvers<void>();
     let nextLoader: string | undefined;
     const onStart = (event: { frameId: string; loaderId: string; navigationType: string }) => {
       if (event.frameId !== id || /sameDocument/i.test(event.navigationType)) return;
@@ -846,16 +1448,21 @@ export class CdpBrowserDriver implements BrowserDriver {
       if (event.name === "DOMContentLoaded" || event.name === "load") content.resolve();
       if (event.name === "load") load.resolve();
     };
+    const onIntercept = () => intercepted.resolve();
     win.cdp.on("Page.frameStartedNavigating", onStart);
     win.cdp.on("Page.frameNavigated", onCommit);
     win.cdp.on("Page.navigatedWithinDocument", onSame);
     win.cdp.on("Page.lifecycleEvent", onLifecycle);
+    win.onInterceptedDownload.add(onIntercept);
     try {
       const result = await action();
       const navigation = await within(started.promise, NAV_START_MS);
       if (navigation === "page") {
-        await within(content.promise, NAV_MS);
-        await within(load.promise, SETTLE_LOAD_MS);
+        const stoppedByDownload = await Promise.race([
+          within(content.promise, NAV_MS).then(() => false),
+          intercepted.promise.then(() => true),
+        ]);
+        if (!stoppedByDownload) await within(load.promise, SETTLE_LOAD_MS);
       } else if (navigation === "same") {
         await this.#afterPaint(win);
       }
@@ -865,11 +1472,13 @@ export class CdpBrowserDriver implements BrowserDriver {
       win.cdp.off("Page.frameNavigated", onCommit);
       win.cdp.off("Page.navigatedWithinDocument", onSame);
       win.cdp.off("Page.lifecycleEvent", onLifecycle);
+      win.onInterceptedDownload.delete(onIntercept);
     }
   }
 
   async goto(key: string, url: string): Promise<PageInfo> {
     const win = this.#win(key);
+    this.#acted(win);
     try {
       const go = () =>
         this.#guard(
@@ -886,7 +1495,20 @@ export class CdpBrowserDriver implements BrowserDriver {
       await win.page.waitForLoadState("load", { timeout: 5_000 }).catch(() => undefined);
     } catch (error) {
       const text = first(error);
-      if (/Download is starting/i.test(text)) throw new Error("That address is a file download, which is not allowed.");
+      if (
+        /ERR_ABORTED/i.test(text) &&
+        win.lastInterceptedDownloadAt !== undefined &&
+        Date.now() - win.lastInterceptedDownloadAt < 15_000
+      ) {
+        const name = win.lastInterceptedDownloadName;
+        throw new Error(
+          `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
+        );
+      }
+      if (/Download is starting/i.test(text))
+        throw new Error(
+          "That address started a file download. Use browser_wait with download=true to get it from the Library, or browser_download with its url.",
+        );
       if (/ERR_BLOCKED_BY_CLIENT/.test(text)) throw new Error("That navigation was blocked.");
       if (/Timeout/i.test(text)) {
         // A slow page is still a page: report what is there.
@@ -898,14 +1520,59 @@ export class CdpBrowserDriver implements BrowserDriver {
     return info;
   }
 
+  /**
+   * Before the first snapshot of a new document, pair net.quiet (device extension tabs) with a 120ms DOM-quiet check,
+   * bounded to 1s total and disarmed after the document settles.
+   */
+  async #settleDocument(win: Win): Promise<void> {
+    if (win.docSettled) return;
+    const deadline = Date.now() + DOCUMENT_SETTLE_MS;
+    for (;;) {
+      if (win.docSettled) return;
+      const generation = win.docGeneration;
+      if (win.expectNetQuiet && !win.netQuietSeen) {
+        const remaining = deadline - Date.now();
+        const netWait = Math.max(0, remaining - DOM_QUIET_MS);
+        if (netWait > 0) {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              win.onNetQuiet.delete(finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, netWait);
+            win.onNetQuiet.add(finish);
+            if (win.netQuietSeen) finish();
+          });
+        }
+      }
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        await within(
+          win.page.evaluate(`(${DOM_QUIET})(${JSON.stringify({ quietMs: DOM_QUIET_MS, maxMs: remaining })})`),
+          remaining + 100,
+        ).catch(() => undefined);
+      }
+      if (win.docGeneration === generation) {
+        win.docSettled = true;
+        return;
+      }
+      if (Date.now() >= deadline) return;
+    }
+  }
+
   async snapshot(key: string): Promise<BrowserSnapshot> {
     const win = this.#win(key);
-    return this.#guard("snapshot", () =>
-      win.refs.capture(async (bind) => {
+    return this.#guard("snapshot", async () => {
+      await this.#settleDocument(win);
+      return win.refs.capture(async (bind) => {
         const raw = await win.page.ariaSnapshot({ mode: "ai", timeout: 20_000 });
         return { raw, ...(await bind(nativeSnapshotRefs(raw))) };
-      }),
-    ).catch((e: unknown) => {
+      });
+    }).catch((e: unknown) => {
       throw this.#fail("read the page", e);
     });
   }
@@ -993,9 +1660,120 @@ export class CdpBrowserDriver implements BrowserDriver {
     );
   }
 
+  async #elementCenter(el: ElementHandle<Node>): Promise<HumanPoint> {
+    const box = await el.boundingBox();
+    if (!box || box.width <= 0 || box.height <= 0) throw new Error("The element has no visible box.");
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  }
+
+  #aborted(win: Win, signal: AbortSignal): boolean {
+    return signal.aborted || win.closing || win.page.isClosed() || this.#wins.get(win.key) !== win;
+  }
+
+  #throwIfAborted(win: Win, signal: AbortSignal): void {
+    if (this.#aborted(win, signal)) throw new Error("The action was cancelled.");
+  }
+
+  async #movePointerHuman(win: Win, target: HumanPoint, signal: AbortSignal): Promise<void> {
+    const path = humanPointerPath(win.pointer, target);
+    for (let i = 1; i < path.length; i++) {
+      this.#throwIfAborted(win, signal);
+      const point = path[i]!;
+      await win.cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: point.x,
+        y: point.y,
+        button: "none",
+        buttons: 0,
+        clickCount: 0,
+      });
+      if (i < path.length - 1) await sleep(8);
+    }
+    this.#throwIfAborted(win, signal);
+    win.pointer = target;
+  }
+
+  async #clickHuman(win: Win, el: ElementHandle<Node>, signal: AbortSignal): Promise<void> {
+    // Trial checks actionability (visibility, stability, coverage) without moving the real pointer.
+    await el.click({ trial: true, timeout: ACTION_MS });
+    this.#throwIfAborted(win, signal);
+    const target = await this.#elementCenter(el);
+    await this.#movePointerHuman(win, target, signal);
+    this.#throwIfAborted(win, signal);
+    await win.cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: target.x,
+      y: target.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    let released = false;
+    try {
+      await sleep(humanClickDelay());
+      await win.cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: target.x,
+        y: target.y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+      released = true;
+    } finally {
+      if (!released)
+        await win.cdp
+          .send("Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: target.x,
+            y: target.y,
+            button: "left",
+            buttons: 0,
+            clickCount: 1,
+          })
+          .catch(() => undefined);
+    }
+    this.#throwIfAborted(win, signal);
+  }
+
+  #humanText(text: string): string {
+    return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  }
+
+  #humanDelayBudget(): number {
+    return Math.max(0, Math.min(15_000, this.#opts.guardMs - ACTION_MS - 2_000));
+  }
+
+  #fitHumanDelays(delays: number[]): number[] {
+    const total = delays.reduce((sum, delay) => sum + delay, 0);
+    const budget = this.#humanDelayBudget();
+    if (total <= budget || total === 0) return delays;
+    const scale = budget / total;
+    return delays.map((delay) => Math.floor(delay * scale));
+  }
+
+  async #typeHuman(win: Win, text: string, signal: AbortSignal, delays: number[]): Promise<void> {
+    const normalized = this.#humanText(text);
+    const chars = [...normalized];
+    for (const [i, char] of chars.entries()) {
+      this.#throwIfAborted(win, signal);
+      if (char === "\n" || char === "\t") await win.page.keyboard.insertText(char);
+      else await win.page.keyboard.type(char);
+      if (i < chars.length - 1) {
+        const delay = delays[i] ?? 0;
+        if (delay > 0) await sleep(delay);
+      }
+    }
+    this.#throwIfAborted(win, signal);
+  }
+
   async click(key: string, ref: string): Promise<void> {
     const win = this.#win(key);
-    await this.#settle(win, () => this.#action(win, "click that", ref, (el) => el.click({ timeout: ACTION_MS })));
+    await this.#settle(win, () =>
+      this.#action(win, "click that", ref, (el, signal) =>
+        this.#humanInput(win) ? this.#clickHuman(win, el, signal) : el.click({ timeout: ACTION_MS }),
+      ),
+    );
   }
 
   async #uploadTarget(win: Win, el: ElementHandle<Node>) {
@@ -1119,8 +1897,24 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (slowly && [...text].length > SLOW_TYPE_LIMIT)
       throw new Error(`Slow typing is limited to ${SLOW_TYPE_LIMIT} characters.`);
     const type = () =>
-      this.#action(win, "type there", ref, async (el) => {
-        if (slowly) return this.#typeSlowly(win, el, text, submit, slowly);
+      this.#action(win, "type there", ref, async (el, signal) => {
+        if (slowly) return this.#typeSlowly(win, el, text, submit, slowly, signal);
+        if (this.#humanInput(win)) {
+          const normalized = this.#humanText(text);
+          const chars = [...normalized];
+          const delays = humanTypingDelays(normalized);
+          const total = delays.reduce((sum, delay) => sum + delay, 0);
+          if (chars.length > 200 || total > this.#humanDelayBudget()) {
+            // Long text is pasted by people too; typing it out would exceed the action budget.
+            await el.fill(text, { timeout: ACTION_MS });
+          } else {
+            await el.fill("", { timeout: ACTION_MS });
+            await el.focus();
+            await this.#typeHuman(win, normalized, signal, delays);
+          }
+          if (submit) await el.press("Enter", { timeout: ACTION_MS });
+          return;
+        }
         await el.fill(text, { timeout: ACTION_MS });
         if (submit) await el.press("Enter", { timeout: ACTION_MS });
       });
@@ -1133,6 +1927,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     text: string,
     submit: boolean,
     slowly: SlowTyping,
+    signal: AbortSignal,
   ): Promise<void> {
     const url = win.page.url();
     const cleared = await el
@@ -1157,6 +1952,16 @@ export class CdpBrowserDriver implements BrowserDriver {
     const refusal = (cleared && target ? slowly.refusalForField(target) : undefined) ?? slowly.refusalForField(focused);
     if (refusal) throw new BrowserActionError({ reason: "field-refused", message: refusal }, url);
     const options = { delay: 30 };
+    if (this.#humanInput(win)) {
+      const normalized = this.#humanText(text);
+      const delays = this.#fitHumanDelays(humanTypingDelays(normalized, { baseMs: 72 }));
+      await this.#typeHuman(win, normalized, signal, delays);
+      if (submit) {
+        if (cleared) await el.press("Enter", { timeout: ACTION_MS });
+        else await win.page.keyboard.press("Enter");
+      }
+      return;
+    }
     // Locator.pressSequentially delegates to this same typing path. Keep the original handle pinned.
     if (cleared) {
       await el.type(text, { ...options, timeout: ACTION_MS + 8_000 });
@@ -1190,7 +1995,12 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async hover(key: string, ref: string): Promise<void> {
     const win = this.#win(key);
-    await this.#action(win, "hover over that", ref, (el) => el.hover({ timeout: ACTION_MS }));
+    await this.#action(win, "hover over that", ref, async (el, signal) => {
+      if (!this.#humanInput(win)) return el.hover({ timeout: ACTION_MS });
+      await el.scrollIntoViewIfNeeded({ timeout: ACTION_MS });
+      const target = await this.#elementCenter(el);
+      await this.#movePointerHuman(win, target, signal);
+    });
   }
 
   async check(key: string, ref: string, checked: boolean): Promise<boolean> {
@@ -1210,7 +2020,8 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async press(key: string, name: string): Promise<void> {
     const win = this.#win(key);
-    const press = () => this.#guard("press", () => win.page.keyboard.press(name));
+    this.#acted(win);
+    const press = () => this.#withFocus(win, () => this.#guard("press", () => win.page.keyboard.press(name)));
     await (/^(numpad)?enter$/i.test(name) ? this.#settle(win, press) : press()).catch((e: unknown) => {
       throw new Error(`Could not press ${name.slice(0, 40)}: ${first(e)}`);
     });
@@ -1218,6 +2029,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async back(key: string): Promise<boolean> {
     const win = this.#win(key);
+    this.#acted(win);
     // The response is null for a data: page or a same-document step, so ask the history instead. The blank page the
     // window started on is not a page to go back to.
     const history = (await this.#guard("back", () => win.cdp.send("Page.getNavigationHistory"))) as {
@@ -1369,6 +2181,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     switch (message.type) {
       case "mouse":
         await win.cdp.send("Input.dispatchMouseEvent", win.mapper.mouse(message));
+        win.pointer = { x: Math.round(message.x), y: Math.round(message.y) };
         if (message.action === "up") await this.#offerSelect(win);
         break;
       case "wheel":
@@ -1442,7 +2255,126 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async focusedField(key: string): Promise<{ role: string; name: string } | null> {
     const info = await this.describe(key, null);
-    return info && info.editable ? { role: info.role, name: info.name } : null;
+    return info?.editable ? { role: info.role, name: info.name } : null;
+  }
+
+  async startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
+    const win = this.#win(key);
+    let state = win.inspection[kind];
+    let first = false;
+    if (!state) {
+      first = true;
+      const created: InspectionState = { refs: 1, detach: [] };
+      state = created;
+      win.inspection[kind] = created;
+      created.starting = (
+        kind === "network"
+          ? this.#attachNetworkInspection(win, created)
+          : this.#attachConsoleInspection(win, kind, created)
+      )
+        .catch((error: unknown) => {
+          if (win.inspection[kind] === created) delete win.inspection[kind];
+          for (const detach of created.detach.splice(0)) {
+            try {
+              detach();
+            } catch {}
+          }
+          created.capture?.clear();
+          created.capture = undefined;
+          throw error;
+        })
+        .finally(() => {
+          created.starting = undefined;
+        });
+    } else {
+      state.refs++;
+    }
+    const currentState = state;
+    try {
+      await currentState.starting;
+    } catch (error) {
+      if (!first) currentState.refs = Math.max(0, currentState.refs - 1);
+      throw error;
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      const current = win.inspection[kind];
+      if (!current || current !== currentState) return;
+      current.refs = Math.max(0, current.refs - 1);
+      if (current.refs > 0) return;
+      delete win.inspection[kind];
+      await this.#detachInspection(win, kind, current);
+    };
+  }
+
+  async #attachNetworkInspection(win: Win, state: InspectionState): Promise<void> {
+    let capture!: CdpNetworkCapture;
+    capture = new CdpNetworkCapture({
+      emit: (entry: NetworkEntry) => {
+        if (win.inspection.network !== state || this.#wins.get(win.key) !== win) return;
+        this.#emit({ type: "network", key: win.key, entry });
+      },
+      readBody: async (requestId) =>
+        (await win.cdp.send("Network.getResponseBody", { requestId }).catch(() => undefined)) as
+          | { body?: unknown; base64Encoded?: unknown }
+          | undefined,
+    });
+    state.capture = capture;
+    const methods = [
+      "Network.requestWillBeSent",
+      "Network.requestWillBeSentExtraInfo",
+      "Network.responseReceived",
+      "Network.responseReceivedExtraInfo",
+      "Network.loadingFinished",
+      "Network.loadingFailed",
+    ];
+    for (const method of methods) {
+      state.detach.push(listenCdp(win.cdp, method, (params) => capture.onEvent(method, params)));
+    }
+    await win.cdp.send("Network.enable", NETWORK_ENABLE_PARAMS);
+  }
+
+  async #attachConsoleInspection(win: Win, kind: "console", state: InspectionState): Promise<void> {
+    const emit = (entry: ConsoleEntry | undefined) => {
+      if (!entry || win.inspection[kind] !== state || this.#wins.get(win.key) !== win) return;
+      this.#emit({ type: "console", key: win.key, entry });
+    };
+    state.detach.push(
+      listenCdp(win.cdp, "Log.entryAdded", (params) => emit(consoleFromLog(params))),
+      listenCdp(win.cdp, "Runtime.consoleAPICalled", (params) => emit(consoleFromRuntime(params))),
+      listenCdp(win.cdp, "Runtime.exceptionThrown", (params) => emit(consoleFromException(params))),
+    );
+    await win.cdp.send("Log.enable");
+  }
+
+  async #detachInspection(win: Win, kind: InspectionKind, state: InspectionState): Promise<void> {
+    for (const detach of state.detach.splice(0)) {
+      try {
+        detach();
+      } catch {}
+    }
+    state.capture?.clear();
+    state.capture = undefined;
+    await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+  }
+
+  async #dropInspection(win: Win, disable: boolean): Promise<void> {
+    const inspection = win.inspection;
+    win.inspection = {};
+    for (const kind of ["network", "console"] as const) {
+      const state = inspection[kind];
+      if (!state) continue;
+      for (const detach of state.detach.splice(0)) {
+        try {
+          detach();
+        } catch {}
+      }
+      state.capture?.clear();
+      state.capture = undefined;
+      if (disable) await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+    }
   }
 
   /** With no windows open, drops the connection (Chromium keeps running; the container stops it when no client is left). */
@@ -1595,11 +2527,18 @@ export class CdpBrowserDriver implements BrowserDriver {
     for (const win of this.#wins.values()) {
       win.closing = true;
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
     }
     this.#wins.clear();
+    this.#finishDownloads("canceled");
     const browser = this.#browser;
     this.#browser = undefined;
     // Disconnects without closing Chromium itself: connectOverCDP's close() only drops the connection.
     await browser?.close().catch(() => undefined);
+    if (this.#ownDownloadDir && this.#downloadDir) {
+      rmSync(this.#downloadDir, { recursive: true, force: true });
+      this.#downloadDir = undefined;
+      this.#ownDownloadDir = false;
+    }
   }
 }

@@ -69,10 +69,22 @@ export async function readUploadSource(
   if (parts.some((part) => !part || part === "." || part === ".." || /[\\\0]/.test(part)))
     throw new Error("Use a relative path inside this agent's sandbox workspace.");
   const name = parts.at(-1)!;
-  const backend = deps.workspaces?.forTree(session.tree_id);
-  if (!backend) throw new Error("The execution sandbox is unavailable.");
+  if (!deps.workspaces?.available(session.tree_id)) throw new Error("The execution sandbox is unavailable.");
+  const backend = deps.workspaces.forTree(session.tree_id);
   await backend.ready(session.tree_id);
   const env = backend.env(session.tree_id);
+  // A device folder is the owner's own (ADR 0033): its own sandbox decides what is readable, and it may have no python3.
+  if (backend.kind === "device") {
+    const path = `${env.cwd.replace(/\/+$/, "")}/${source.path}`;
+    const info = await env.fileInfo(path, context);
+    if (!info.ok || info.value.kind !== "file")
+      throw new Error("The file could not be opened. Use a regular file in this chat's folder.");
+    if (info.value.size > BROWSER_UPLOAD_MAX_BYTES) throw new Error(SIZE_ERROR);
+    const read = await env.readBinaryFile(path, context);
+    if (!read.ok) throw new Error("The file could not be opened. Use a regular file in this chat's folder.");
+    if (read.value.length > BROWSER_UPLOAD_MAX_BYTES) throw new Error(SIZE_ERROR);
+    return { name, mediaType: "application/octet-stream", bytes: new Uint8Array(read.value) };
+  }
   const encodedLimit = Math.ceil(BROWSER_UPLOAD_MAX_BYTES / 3) * 4;
   const chunks: string[] = [];
   let length = 0;

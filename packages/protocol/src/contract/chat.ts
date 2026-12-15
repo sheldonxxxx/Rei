@@ -37,6 +37,7 @@ import {
   AgentSchema,
   ApprovalSchema,
   AttachmentSchema,
+  DeviceWorkspaceSchema,
   FileReferenceSchema,
   GrantLengthSchema,
   MessageMentionSchema,
@@ -92,6 +93,7 @@ export const UpdateSessionRequestSchema = obj({
   profile: opt(ProfileInputSchema),
   title: opt(str({ description: "1 to 80 characters once whitespace is collapsed." })),
   pinned: opt(bool()),
+  workspace: opt(nullable(DeviceWorkspaceSchema)),
 });
 true satisfies Same<Static<typeof UpdateSessionRequestSchema>, UpdateSessionRequest>;
 

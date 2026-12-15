@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 
 export const ACTION_FAILURES = `<!doctype html><title>Action failures</title>
 <button id="covered" style="position:fixed;left:20px;top:100px">Submit</button>
@@ -46,6 +46,97 @@ const PAGES = {
       document.title = error.name;
     }
   };
+</script>`,
+  "/download": `<!doctype html><title>Downloads</title>
+<a href="/download-file" download="report.txt">Download report</a>`,
+  "/save-picker": `<!doctype html><title>Save picker</title>
+<button id="save" onclick="saveFile()">Save note</button>
+<script>
+  async function saveFile() {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: 'note.txt',
+        types: [{ description: 'Text', accept: { 'text/plain': ['.txt'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write('saved via picker');
+      await writable.close();
+      document.title = 'saved';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
+  "/save-picker-stream": `<!doctype html><title>Stream picker</title>
+<button id="save" onclick="saveFile()">Save stream</button>
+<script>
+  async function saveFile() {
+    try {
+      const response = await fetch('/save-picker-body');
+      const handle = await window.showSaveFilePicker({ suggestedName: 'stream.txt' });
+      const writable = await handle.createWritable();
+      await response.body.pipeTo(writable);
+      document.title = 'streamed';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
+  "/save-picker-writer": `<!doctype html><title>Writer picker</title>
+<button id="save" onclick="saveFile()">Save writer</button>
+<script>
+  async function saveFile() {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: 'writer.txt' });
+      const writable = await handle.createWritable();
+      const writer = writable.getWriter();
+      await writer.write(new TextEncoder().encode('written via writer'));
+      await writer.close();
+      document.title = 'written';
+    } catch (error) {
+      document.title = error.name + ':' + error.message;
+    }
+  }
+</script>`,
+  "/attachment": `<!doctype html><title>Attachment</title>
+<a id=download href="/attachment-file" style="display:inline-block;padding:20px">Download attachment</a>`,
+  "/binary": `<!doctype html><title>Binary</title>
+<a id=download href="/binary.bin" style="display:inline-block;padding:20px">Download binary</a>`,
+  "/missing-attachment-page": `<!doctype html><title>Missing attachment</title>
+<a id=download href="/missing-attachment" style="display:inline-block;padding:20px">Download missing</a>`,
+  "/redirect-download": `<!doctype html><title>Redirect download</title>
+<a id=download href="/redirect-attachment" style="display:inline-block;padding:20px">Download redirected</a>`,
+  "/iframe-download": `<!doctype html><title>Iframe download</title>
+<iframe id=frame hidden></iframe>
+<button id=download style="display:inline-block;padding:20px" onclick="document.querySelector('#frame').src='/attachment-file?iframe=1'">Download in frame</button>`,
+  "/path-b": `<!doctype html><title>Path B</title>
+<a id=download href="/download-file" download="report.txt" style="display:inline-block;padding:20px">Download report</a>
+<a id=blob download="blob.txt" style="display:inline-block;padding:20px">Download blob</a>
+<a id=data href="data:text/plain;base64,aGVsbG8gZGF0YQ==" download="data.txt" style="display:inline-block;padding:20px">Download data</a>
+<a id=blank href="/download-file" download="blank.txt" target="_blank" style="display:inline-block;padding:20px">Download blank</a>
+<a id=prevented href="/download-file" download="prevented.txt" style="display:inline-block;padding:20px">Prevented</a>
+<a id=big href="/download-big.txt" download="big.txt" style="display:inline-block;padding:20px">Download big</a>
+<a id=restricted href="file:///etc/passwd" download="passwd" style="display:inline-block;padding:20px">Restricted</a>
+<script>
+  const blob = URL.createObjectURL(new Blob(['blob bytes'], { type: 'text/plain' }));
+  document.querySelector('#blob').href = blob;
+  document.querySelector('#prevented').addEventListener('click', (event) => event.preventDefault());
+</script>`,
+  "/inspect": `<!doctype html><title>Inspect fixture</title>
+<button onclick="console.warn('inspect button marker'); fetch('/network-json?token=fixture-secret-token', { headers: { Authorization: 'Bearer fixture-secret-token' } }).then((r) => r.json()).then(() => { document.title = 'Inspected'; })">Inspect request</button>
+<script>
+  console.warn('inspect console marker');
+  setTimeout(() => { throw new Error('inspect uncaught marker'); }, 0);
+  fetch('/network-json?token=fixture-secret-token', { headers: { Authorization: 'Bearer fixture-secret-token' } })
+    .then((r) => r.json())
+    .then(() => { document.title = 'Inspected'; });
+</script>`,
+  "/hydrate": `<!doctype html><title>Before hydrate</title><main id="root">Loading</main>
+<script>
+  setTimeout(() => {
+    document.querySelector('#root').textContent = 'Hydrated result';
+    document.title = 'Hydrated';
+  }, 80);
 </script>`,
   "/refs": `<!doctype html><title>Refs</title>
 <button onclick="document.title='main clicked'">Main action [ref=e99]</button>
@@ -118,10 +209,18 @@ const PAGES = {
 </script>`,
 };
 
-export async function serveBrowserFixtures(): Promise<{ origin: string; close: () => Promise<void> }> {
+export async function serveBrowserFixtures(): Promise<{
+  origin: string;
+  crossOrigin: string;
+  close: () => Promise<void>;
+}> {
   const pages = new Map(Object.entries(PAGES));
-  const server = createServer((req, res) => {
-    if (req.method === "POST" && req.url === "/upload-receipt") {
+  const bigDownload = Buffer.alloc(1024 * 1024 + 4096, 66);
+  const bigAttachment = Buffer.from(Array.from({ length: 700_000 }, (_, i) => (i * 31 + 7) & 0xff));
+  let crossOrigin = "";
+  const handler = (req: IncomingMessage, res: ServerResponse) => {
+    const path = req.url?.split("?")[0] ?? "";
+    if (req.method === "POST" && path === "/upload-receipt") {
       let body = "";
       req.setEncoding("utf8");
       req.on("data", (chunk) => {
@@ -130,25 +229,119 @@ export async function serveBrowserFixtures(): Promise<{ origin: string; close: (
       req.on("end", () => res.end(`${req.headers["x-file-name"]}|${req.headers["content-type"]}|${body}`));
       return;
     }
-    if (req.url === "/settled-resource") {
+    if (path === "/download-file") {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="report.txt"',
+      });
+      res.end("downloaded bytes");
+      return;
+    }
+    if (path === "/attachment-file") {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="attachment.txt"',
+      });
+      res.end("attachment bytes");
+      return;
+    }
+    if (path === "/binary.bin") {
+      res.writeHead(200, { "Content-Type": "application/octet-stream" });
+      res.end("binary bytes");
+      return;
+    }
+    if (path === "/redirect-attachment") {
+      res.writeHead(302, { Location: "/attachment-file?redirected=1" });
+      res.end();
+      return;
+    }
+    if (path === "/big-attachment.bin") {
+      res.writeHead(200, { "Content-Type": "application/octet-stream" });
+      res.end(bigAttachment);
+      return;
+    }
+    if (path === "/download-big.txt") {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "Content-Disposition": 'attachment; filename="big.txt"',
+      });
+      res.end(bigDownload);
+      return;
+    }
+    if (path === "/cors-file") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("cors hinted text");
+      return;
+    }
+    if (path === "/cors-error") {
+      res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<title>missing</title>not found");
+      return;
+    }
+    if (path === "/cors-hint" || path === "/cors-error-hint") {
+      const target = path === "/cors-hint" ? "/cors-file" : "/cors-error";
+      const name = path === "/cors-hint" ? "cors.txt" : "error.txt";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        `<!doctype html><title>CORS hint</title><a id=download href="${crossOrigin}${target}" download="${name}" style="display:inline-block;padding:20px">Download cross-origin</a>`,
+      );
+      return;
+    }
+    if (path === "/missing-attachment") {
+      res.writeHead(404, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="missing.txt"',
+      });
+      res.end("<title>missing</title>not found");
+      return;
+    }
+    if (path === "/save-picker-body") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("streamed via pipe");
+      return;
+    }
+    if (path === "/network-json") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": "session=fixture-cookie-secret; HttpOnly",
+      });
+      res.end('{"ok":true,"memo":"fixture response"}');
+      return;
+    }
+    if (path === "/settled-resource") {
       setTimeout(() => {
         res.writeHead(200, { "Content-Type": "image/svg+xml" });
         res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
       }, 250);
       return;
     }
-    const page = pages.get(req.url?.split("?")[0] ?? "");
+    const page = pages.get(path);
     res.writeHead(page === undefined ? 404 : 200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(page);
-  });
+  };
+  const server = createServer(handler);
+  const crossServer = createServer(handler);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
   });
+  await new Promise<void>((resolve, reject) => {
+    crossServer.once("error", reject);
+    crossServer.listen(0, "127.0.0.1", resolve);
+  });
   const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("Could not start the browser fixture server");
+  const crossAddress = crossServer.address();
+  if (address === null || typeof address === "string" || crossAddress === null || typeof crossAddress === "string")
+    throw new Error("Could not start the browser fixture server");
+  crossOrigin = `http://127.0.0.1:${crossAddress.port}`;
   return {
     origin: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    crossOrigin,
+    close: async () => {
+      await Promise.all([
+        new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+        new Promise<void>((resolve, reject) => crossServer.close((error) => (error ? reject(error) : resolve()))),
+      ]);
+    },
   };
 }

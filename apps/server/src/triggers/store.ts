@@ -14,11 +14,12 @@ import type {
   TriggerStart,
   TriggerStatus,
 } from "@rei/protocol";
+import type { StoredWorkspace } from "../devices/exec-backend.ts";
 import { type SuggestionRow, toSuggestion } from "../memory/rows.ts";
 import type { ToolCatalog } from "../pi/policy-ext.ts";
 import { canonicalProfile } from "../policy/decision.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
-import type { AppStore } from "../store/store.ts";
+import { type AppStore, workspaceView } from "../store/store.ts";
 import { newId } from "../util/ids.ts";
 import { nextRuns, startText } from "./schedule.ts";
 import type { EventSourceLookup, TriggerFields } from "./spec.ts";
@@ -46,6 +47,8 @@ export interface TriggerRow {
   next_fire_at: number | null;
   created_by_session_id: string | null;
   space_id: string | null;
+  /** The folder on a linked device its runs work in (ADR 0033), as JSON; null for Rei's sandbox. Owner only. */
+  workspace: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -207,6 +210,7 @@ export class TriggerStore {
       failures: r.failures,
       nextRunAt: r.status === "active" ? r.next_fire_at : null,
       spaceId: r.space_id ?? null,
+      ...workspaceView(r.workspace),
       lastEventAt:
         this.#db.get<{ at: number | null }>(
           "SELECT MAX(e.received_at) AS at FROM trigger_run_events e JOIN trigger_runs r ON r.id = e.run_id WHERE r.trigger_id = ?",
@@ -597,6 +601,17 @@ export class TriggerStore {
       this.#log(id, "allow", allowText(allow), allowText(next));
       this.changed(id);
     });
+  }
+
+  /** Where the trigger's runs work (the owner's choice, ADR 0033); null for Rei's sandbox. */
+  setWorkspace(id: string, workspace: StoredWorkspace | null): void {
+    this.#db.run(
+      "UPDATE triggers SET workspace = ?, updated_at = ? WHERE id = ?",
+      workspace ? JSON.stringify(workspace) : null,
+      this.app.clock.now(),
+      id,
+    );
+    this.changed(id);
   }
 
   setOngoingSession(id: string, sessionId: string): void {

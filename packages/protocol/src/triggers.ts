@@ -1,6 +1,6 @@
 // Triggers: when an agent does something on its own, on a schedule or when an outside event arrives (ADR 0019). A trigger is made
 // in chat (the agent drafts it and you approve a card), then edited, paused, run or deleted on the Triggers page.
-import type { ActionClass, AgentId, ProfileInput, ProfileName, RunId, SessionId } from "./entities.ts";
+import type { ActionClass, AgentId, DeviceWorkspace, ProfileInput, ProfileName, RunId, SessionId } from "./entities.ts";
 
 export type TriggerId = string;
 export type TriggerRunId = string;
@@ -128,6 +128,8 @@ export interface Trigger {
   lastEventAt: number | null;
   /** Optional Space target: when set, trigger runs update this Space. */
   spaceId?: string | null;
+  /** The folder on a linked device its runs work in (ADR 0033); null or absent for Rei's sandbox. Set by the owner only. */
+  workspace?: DeviceWorkspace | null;
   lastRun: TriggerRunSummary | null;
   createdAt: number;
   updatedAt: number;
@@ -244,6 +246,8 @@ export interface UpdateTriggerRequest {
   paused?: boolean;
   /** Optional Space target; null clears it. */
   spaceId?: string | null;
+  /** The folder on a linked device its runs work in; null for Rei's sandbox. */
+  workspace?: DeviceWorkspace | null;
 }
 export interface TriggerUpdatedResponse {
   trigger: Trigger;

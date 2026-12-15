@@ -64,6 +64,7 @@ export interface Agent {
  * - read_internal: memory, history, sandbox files
  * - read_external: web pages, MCP output, email reads (adds the "external" taint label)
  * - write_internal: sandbox files, drafts, managing your own sessions
+ * - write_device: files and sandboxed commands in a folder the owner lent from a linked device (ADR 0033); asks in Strict
  * - write_external: reversible writes outside, e.g. a calendar event or a to-do
  * - send: send or publish, e.g. email, a message, a post, a form
  * - irreversible: purchases, payments, deletes, account or security settings, accepting terms
@@ -81,6 +82,7 @@ export type ActionClass =
   | "read_internal"
   | "read_external"
   | "write_internal"
+  | "write_device"
   | "write_external"
   | "send"
   | "irreversible"
@@ -251,6 +253,11 @@ export interface Session {
   unread: number;
   /** The session's browser window, when it has one. */
   browser: SessionBrowser | null;
+  /**
+   * Where its files and commands are: null or absent for Rei's sandbox, or a folder a linked device lends (ADR 0033).
+   * Shared by the chats of one conversation tree (forks); a worker starts with its parent's.
+   */
+  workspace?: DeviceWorkspace | null;
   /** For origin "trigger", the trigger (null once it is deleted). */
   triggerId?: TriggerId | null;
   /** True when this trigger session stays out of the main chat list unless open, waiting for you, failed, or the hidden-triggers filter is on. */
@@ -446,4 +453,13 @@ export interface Run {
   error?: ErrorInfo;
   startedAt: number;
   endedAt: number | null;
+}
+
+/** A folder on a linked device that a chat works in (ADR 0033): the device and the folder's key in its offer. */
+export interface DeviceWorkspace {
+  deviceId: string;
+  folderKey: string;
+  /** Read only, in responses: the folder's name and the device's label when it was chosen (shown while it is offline). */
+  folderName?: string;
+  deviceLabel?: string;
 }

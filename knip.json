@@ -10,6 +10,10 @@
         "entry": ["tests/**/*.test.{ts,mjs}"]
       }
     },
+    "apps/browser-extension": {
+      "entry": ["src/background.ts", "src/popup.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/*.mjs"]
+    },
     "apps/cli": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },

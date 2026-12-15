@@ -50,6 +50,7 @@ import {
   MessageSquare,
   Minimize2,
   Minus,
+  MonitorSmartphone,
   MousePointer2,
   PanelLeft,
   Pencil,
@@ -163,6 +164,7 @@ const ICONS = {
   info: Info,
   archive: Archive,
   plug: Plug,
+  device: MonitorSmartphone,
   zap: Zap,
 } satisfies Record<string, LucideIcon>;
 

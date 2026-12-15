@@ -65,6 +65,7 @@ import type { SurfaceContextValue } from "./surface/context.tsx";
 import { SurfaceContext } from "./surface/context.tsx";
 import { Tip } from "./Tip.tsx";
 import { ToolActivity } from "./ToolActivity.tsx";
+import { workspaceSummary } from "./WorkspaceChip.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 interface Props {
@@ -859,6 +860,13 @@ export function ChatView({
               <h2 className="truncate text-base font-semibold tracking-tight">
                 {session?.title ?? (missing ? "Chat not found" : "")}
               </h2>
+              {session?.workspace && (
+                <Tip label={workspaceSummary(session.workspace)}>
+                  <span className="chat-workspace min-w-0 shrink-[3] truncate text-xs text-muted-foreground max-md:hidden">
+                    {workspaceSummary(session.workspace)}
+                  </span>
+                </Tip>
+              )}
               {liveSurfaces.length > 0 && (
                 <Tip label={`Updating from ${liveSurfaces.join(", ")}`}>
                   <span className="srf-state shrink-0" data-state="live" role="status">

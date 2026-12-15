@@ -1,7 +1,7 @@
-// The live view's WebSocket: GET /api/sessions/:id/browser/live. Hono's Node server has no upgrade handling, so this
-// listens for the http server's `upgrade` itself, with `ws` in noServer mode. Web clients authenticate with the session
-// cookie and a same-host Origin. Native clients send the device credential in the Authorization header. A failed check
-// still completes the handshake and closes with LIVE_CLOSE_DENIED, so clients can tell "denied" from a network error.
+// The live view's WebSocket: GET /api/sessions/:id/browser/live, routed here by node/upgrades.ts and served with `ws` in
+// noServer mode. Web clients authenticate with the session cookie and a same-host Origin. Native clients send the device
+// credential in the Authorization header. A failed check still completes the handshake and closes with
+// LIVE_CLOSE_DENIED, so clients can tell "denied" from a network error.
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { LIVE_CLOSE_DENIED, SESSION_COOKIE } from "@rei/protocol";
@@ -10,6 +10,7 @@ import { type AuthService, bearerToken } from "../auth/service.ts";
 import type { LiveConnection, LiveHub, LiveViewer } from "../browser/live.ts";
 import type { AppStore } from "../store/store.ts";
 import type { Logger } from "../util/log.ts";
+import { attachUpgrades, type UpgradeHandler, type UpgradeServer } from "./upgrades.ts";
 
 const PATH = /^\/api\/sessions\/([^/]+)\/browser\/live$/;
 const PING_MS = 25_000;
@@ -66,13 +67,15 @@ export interface BrowserLiveDeps {
 }
 
 /** Handles the live view's upgrades on `server`; every other upgrade is refused. Returns a function that closes the sockets. */
-export function attachBrowserLive(
-  server: { on(event: "upgrade", listener: (req: IncomingMessage, socket: Duplex, head: Buffer) => void): unknown },
-  deps: BrowserLiveDeps,
-): () => void {
+export function attachBrowserLive(server: UpgradeServer, deps: BrowserLiveDeps): () => void {
+  return attachUpgrades(server, [browserLiveUpgrade(deps)]);
+}
+
+/** The live view's upgrade handler, for `attachUpgrades`. */
+export function browserLiveUpgrade(deps: BrowserLiveDeps): UpgradeHandler {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
 
-  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const handle = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const match = PATH.exec(new URL(req.url ?? "/", "http://x").pathname);
     if (!match) {
       socket.destroy();
@@ -129,10 +132,14 @@ export function attachBrowserLive(
         ws.close(1011, "error");
       });
     });
-  });
+  };
 
-  return () => {
-    for (const ws of wss.clients) ws.terminate();
-    wss.close();
+  return {
+    matches: (pathname) => PATH.test(pathname),
+    handle,
+    close: () => {
+      for (const ws of wss.clients) ws.terminate();
+      wss.close();
+    },
   };
 }

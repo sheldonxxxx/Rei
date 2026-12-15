@@ -1,0 +1,74 @@
+{
+  "$comment": "Shared pairing and reconnect authentication vectors for the Rei browser extension and Rei Link (ticket 02). Synthetic values only.",
+  "codes": {
+    "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+    "generated": [
+      {
+        "value": 42,
+        "code": "0000001A",
+        "formatted": "0000-001A"
+      },
+      {
+        "value": 1234567890123,
+        "code": "3XRZP16B",
+        "formatted": "3XRZ-P16B"
+      },
+      {
+        "value": 1099511627775,
+        "code": "ZZZZZZZZ",
+        "formatted": "ZZZZ-ZZZZ"
+      }
+    ],
+    "valid": [
+      {
+        "input": "7k3m-9q2x",
+        "normalized": "7K3M9Q2X",
+        "formatted": "7K3M-9Q2X"
+      },
+      {
+        "input": " 7K3M 9Q2X ",
+        "normalized": "7K3M9Q2X",
+        "formatted": "7K3M-9Q2X"
+      },
+      {
+        "input": "o0i1l-234",
+        "normalized": "00111234",
+        "formatted": "0011-1234"
+      }
+    ],
+    "invalid": ["7K3M9Q2", "7K3M9Q2XY", "7K3M9Q2U", "7K3M9Q2!", "__________"]
+  },
+  "pairing": {
+    "code": "7K3M9Q2X",
+    "iterations": 100000,
+    "salt": "Ds_gxLYUoe0O4EQZmgj2QVC3hAhUbGmlqP_Gn8bipgk",
+    "clientPrivateKey": "5xt9_6Yx9jFdoXzyWBm6MYl7hRKfYAEmFBDA1fkOsyw",
+    "serverPrivateKey": "3tlqeloACFQ23YCL6uF2Y1N-o7rdnnOvTLnO3epjRLc",
+    "clientPublicKey": "BKYZpKQG6FfKLc9WuVN68XxTBFuIATYYLgRAT7LC6etKFzy51ff5d95qA1Z618E2WoH0HDBkl-mIKoqLC6Tv2ok",
+    "serverPublicKey": "BB3vUDrNHfDrSmBju7qWikGTjE1KBPasdXk2uWP2s01mQMB7YJn0mbuNhvJR3yFJqQ8lx0sTqJRp8joFJoQ05HM",
+    "sharedSecret": "xzE37Iu3OTda0C2dZme4FBUxayqkHxBpO7PdJKX0dHc",
+    "codeKey": "eCd6hRs1TgaN6bLC6DOiNXII06u9SsuyYKG2hy4f_tI",
+    "channelKey": "__qx1otpBrtDo0EVnjgt5zFiFjq9qofgR_zaaMsHZ08",
+    "confirmKey": "dvV_1koJIb3PgyCGReh1UZyNMvZ9X0-wEYvxlFZsfDM",
+    "port": 47610,
+    "route": "/extension",
+    "clientNonce": "1N7QW0zIbMxHZJDH7jkI0D6pCOkGhOpPrjDG2ZRTSs8",
+    "serverNonce": "GVmb4qMX1cTjjlbXeOOCT1hFLQA0mWM4s5EHR8CFF44",
+    "serverHmac": "rs0Mdcp32vjZBv4ewHrOa8fg1R1jyZ7oEG8NxqR7Rrw",
+    "clientHmac": "igDKZPHaWhsDosS-Q8EmtU9M5IaicKZm30rzgbt1bzY",
+    "iv": "ABEiM0RVZneImaq7",
+    "secret": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "aad": "cmVpLWJyb3dzZXItcGFpci12MQpzZWFsCjEyNy4wLjAuMTo0NzYxMAovZXh0ZW5zaW9uCjFON1FXMHpJYk14SFpKREg3amtJMEQ2cENPa0doT3BQcmpERzJaUlRTczgKR1ZtYjRxTVgxY1RqamxiWGVPT0NUMWhGTFFBMG1XTTRzNUVIUjhDRkY0NA",
+    "ciphertext": "IpV9XOvV5wTao-dSei9k2pCsAORZTgZYKN1EcSiLSZVH4opaXwMfGB_kx3l9V-s3PxJUq-JCjN6Slx1lvWVUwg",
+    "tag": "1SWQRN6NbLVxfvdXVqsebg"
+  },
+  "auth": {
+    "secret": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "port": 47611,
+    "route": "/extension",
+    "clientNonce": "KVTm7ExJsPWw0XW0EBIfevkw6s3JhAMgIDNcFLlEPrI",
+    "serverNonce": "Tav_uTV-JV3NM0EBir42-ZMxnqmHNhWFU4m9_4SrMR0",
+    "serverHmac": "FP8CTLQ3gzVeMlkP8Hd5uF7j-2Urz9Tq3Bg6HV0NSLk",
+    "clientHmac": "-EzA8G2oHDbNNV9z75XUNpJ0X-sD76cNb9YzfDlLPfA"
+  }
+}

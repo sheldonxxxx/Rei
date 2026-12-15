@@ -85,6 +85,7 @@ struct ContentView: View {
       async let directory = api.directory()
       async let chats = api.chats()
       app.workspace = try await Workspace(api: api, directory: directory, chats: chats)
+      await LinkHelper.shared.signedIn(key)
     } catch ClientError.expired {
       disconnect(ClientError.expired.localizedDescription)
     } catch { self.error = error.localizedDescription }
@@ -92,6 +93,7 @@ struct ContentView: View {
 
   private func disconnect(_ reason: String?) {
     app.workspace = nil
+    Task { await LinkHelper.shared.signedOut() }
     error = reason
     do {
       try Keychain.remove(server)

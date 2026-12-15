@@ -440,6 +440,7 @@
               "read_internal",
               "read_external",
               "write_internal",
+              "write_device",
               "write_external",
               "send",
               "irreversible",
@@ -761,6 +762,28 @@
                 "type": "null"
               }
             ]
+          },
+          "source": {
+            "enum": [
+              "gateway",
+              "device"
+            ]
+          },
+          "device": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -1210,6 +1233,16 @@
             "items": {
               "$ref": "#/components/schemas/DeliveryChannel"
             }
+          },
+          "link": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceLinkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -1220,10 +1253,30 @@
           "lastSeenAt",
           "current",
           "active",
-          "channels"
+          "channels",
+          "link"
         ],
         "additionalProperties": false,
         "title": "Device"
+      },
+      "DeviceLinkState": {
+        "type": "object",
+        "properties": {
+          "online": {
+            "type": "boolean"
+          },
+          "connectedAt": {
+            "type": "integer"
+          },
+          "offers": {
+            "$ref": "#/components/schemas/DeviceOffers"
+          }
+        },
+        "required": [
+          "online"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceLinkState"
       },
       "DeviceNotifications": {
         "type": "object",
@@ -1266,6 +1319,186 @@
         ],
         "additionalProperties": false,
         "title": "DeviceNotifications"
+      },
+      "DeviceOffers": {
+        "type": "object",
+        "properties": {
+          "browser": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "version": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "extension": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "humanInput": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "version",
+                  "extension"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "folders": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_-]{1,40}$",
+                          "description": "Stable id of a lent item on its device."
+                        },
+                        "name": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024
+                        },
+                        "readOnly": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "name",
+                        "path",
+                        "readOnly"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 50
+                  },
+                  "os": {
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  },
+                  "shell": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "home": {
+                    "type": "string",
+                    "maxLength": 1024
+                  },
+                  "sandboxNetwork": {
+                    "type": "boolean"
+                  },
+                  "envVersion": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "folders",
+                  "os",
+                  "shell",
+                  "home",
+                  "sandboxNetwork",
+                  "envVersion"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mcp": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_-]{1,40}$",
+                  "description": "Stable id of a lent item on its device."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "fingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "key",
+                "name",
+                "fingerprint"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "browser",
+          "workspace",
+          "mcp"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceOffers"
+      },
+      "DeviceWorkspace": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "folderKey": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,40}$"
+          },
+          "folderName": {
+            "type": "string",
+            "description": "Read only: the folder's name when it was chosen."
+          },
+          "deviceLabel": {
+            "type": "string",
+            "description": "Read only: the device's label when it was chosen."
+          }
+        },
+        "required": [
+          "deviceId",
+          "folderKey"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceWorkspace"
       },
       "EditLogEntry": {
         "type": "object",
@@ -2699,6 +2932,7 @@
               "read_internal",
               "read_external",
               "write_internal",
+              "write_device",
               "write_external",
               "send",
               "irreversible",
@@ -4191,6 +4425,16 @@
               }
             ]
           },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceWorkspace"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "triggerId": {
             "anyOf": [
               {
@@ -4251,6 +4495,9 @@
                 "type": "null"
               }
             ]
+          },
+          "device": {
+            "type": "string"
           }
         },
         "required": [
@@ -5141,6 +5388,7 @@
               "read_internal",
               "read_external",
               "write_internal",
+              "write_device",
               "write_external",
               "send",
               "irreversible",
@@ -5559,6 +5807,7 @@
                     "read_internal",
                     "read_external",
                     "write_internal",
+                    "write_device",
                     "write_external",
                     "send",
                     "irreversible",
@@ -5627,6 +5876,16 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceWorkspace"
               },
               {
                 "type": "null"
@@ -5873,6 +6132,7 @@
                     "read_internal",
                     "read_external",
                     "write_internal",
+                    "write_device",
                     "write_external",
                     "send",
                     "irreversible",
@@ -6032,6 +6292,7 @@
                         "read_internal",
                         "read_external",
                         "write_internal",
+                        "write_device",
                         "write_external",
                         "send",
                         "irreversible",
@@ -27161,6 +27422,16 @@
                   },
                   "pinned": {
                     "type": "boolean"
+                  },
+                  "workspace": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/DeviceWorkspace"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -33244,6 +33515,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33255,7 +33538,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -33410,6 +33694,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33421,7 +33717,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -33694,6 +33991,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33705,7 +34014,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -33860,6 +34170,18 @@
                             "whenBusy"
                           ],
                           "additionalProperties": false
+                        },
+                        "devices": {
+                          "type": "object",
+                          "properties": {
+                            "downloadLimitMiB": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "downloadLimitMiB"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -33871,7 +34193,8 @@
                         "search",
                         "codeMode",
                         "delegationRouting",
-                        "chat"
+                        "chat",
+                        "devices"
                       ],
                       "additionalProperties": false
                     },
@@ -34099,6 +34422,15 @@
                               "steer",
                               "queue"
                             ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "devices": {
+                        "type": "object",
+                        "properties": {
+                          "downloadLimitMiB": {
+                            "type": "integer"
                           }
                         },
                         "additionalProperties": false
@@ -42436,6 +42768,16 @@
                   },
                   "paused": {
                     "type": "boolean"
+                  },
+                  "workspace": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/DeviceWorkspace"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false

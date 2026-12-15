@@ -4,6 +4,7 @@ import type {
   BehaviorSettingsResponse,
   BrowserStateResponse,
   ContextSettings,
+  DeviceWorkspace,
   ImageModel,
   ImageSettings,
   SkillSummary,
@@ -217,6 +218,8 @@ import type { BackgroundJob, BackgroundTaskService } from "../background/service
 import type { BlobStore } from "../blobs/blob-store.ts";
 import type { BrowserService } from "../browser/service.ts";
 import type { TakeoverService } from "../browser/takeover-service.ts";
+import type { DeviceLinks } from "../devices/links.ts";
+import type { WorkspaceBinding } from "../devices/workspace-binding.ts";
 import { knowledgeMcpRoutes } from "../knowledge/mcp-routes.ts";
 import { mountKnowledgeMcpServer } from "../knowledge/mcp-server.ts";
 import { KNOWLEDGE_MCP_ENDPOINT_PATH, type KnowledgeMcpTokenStore } from "../knowledge/mcp-tokens.ts";
@@ -327,6 +330,10 @@ export interface AppDeps {
   plugins?: PluginService;
   /** Web Push notifications. */
   notifications?: NotificationService;
+  /** The devices' links (ADR 0033). */
+  deviceLinks?: DeviceLinks;
+  /** Where chats and trigger runs work: Rei's sandbox or a device folder (ADR 0033). */
+  workspaceBinding?: WorkspaceBinding;
   /** MCP connectors. */
   mcp?: McpService;
   providers?: ProviderService;
@@ -655,6 +662,7 @@ export function createApp(deps: AppDeps): Hono {
     current: device.id === currentDevice(c).id,
     active: deps.notifications?.active(device.id) ?? false,
     channels: deps.notifications?.channels(device.id) ?? [],
+    link: NATIVE_CLIENT_KINDS.includes(device.kind) ? (deps.deviceLinks?.state(device.id) ?? { online: false }) : null,
   });
   mountRoute(app, listDevicesRoute, contract, (c) => ({ devices: auth.devices().map((d) => deviceView(c, d)) }));
   mountRoute(app, renameDeviceRoute, contract, (c, { body }) =>
@@ -1424,10 +1432,22 @@ export function createApp(deps: AppDeps): Hono {
       },
     });
   });
-  mountRoute(app, updateSessionRoute, contract, (c, { body: b }) => {
+  /** A workspace from a request, checked against what the device lends now (the owner's own choice only). */
+  const checkWorkspace = (workspace: DeviceWorkspace | null, agentId: string) => {
+    if (workspace === null) return null;
+    if (!deps.workspaceBinding) throw badRequest("bad_workspace", "Device folders are not available.");
+    return deps.workspaceBinding.check(workspace, agentId);
+  };
+  mountRoute(app, updateSessionRoute, contract, async (c, { body: b }) => {
     const id = param(c, "id");
     const session = store.getSession(id);
     if (!session) throw notFound("That session does not exist.");
+    // First, so a refused folder or a busy chat changes nothing else.
+    if (b.workspace !== undefined) {
+      const row = store.getSessionRow(id)!;
+      const stored = checkWorkspace(b.workspace, row.agent_id);
+      if (deps.workspaceBinding) await deps.workspaceBinding.setForTree(row.tree_id, stored, id);
+    }
     let title: string | undefined;
     if (b.title !== undefined) {
       title = b.title.replace(/\s+/g, " ").trim();
@@ -1709,8 +1729,17 @@ export function createApp(deps: AppDeps): Hono {
     const page = triggers().store.runsPage(trigger.id, query.before);
     return { trigger, runs: page.runs, next: page.next };
   });
-  mountRoute(app, updateTriggerRoute, contract, (c, { body }) => {
+  mountRoute(app, updateTriggerRoute, contract, async (c, { body }) => {
     const t = triggers();
+    if (body.workspace !== undefined) {
+      const row = t.store.row(param(c, "id"));
+      if (!row) throw notFound("That trigger does not exist.");
+      const stored = checkWorkspace(body.workspace, row.agent_id);
+      // An ongoing trigger's chat moves with it.
+      const ongoing = row.ongoing_session_id ? store.getSessionRow(row.ongoing_session_id) : undefined;
+      if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored, ongoing.id);
+      t.store.setWorkspace(row.id, stored);
+    }
     const trigger = patchTrigger(
       { app: store, triggers: t.store, catalog: t.catalog, skills: skills() },
       param(c, "id"),

@@ -127,6 +127,14 @@ describe("parseSettingsRoute", () => {
     expect(parseSettingsRoute("/settings/providers/nope")).toEqual({ section: "providers", id: null });
   });
 
+  it("opens a General tab and ignores an unknown one", () => {
+    for (const tab of ["appearance", "assistant", "account"]) {
+      expect(parseSettingsRoute(settingsHref("general", tab))).toEqual({ section: "general", id: tab });
+    }
+    expect(parseSettingsRoute("/settings/general/account")).toEqual({ section: "general", id: "account" });
+    expect(parseSettingsRoute("/settings/general/nope")).toEqual({ section: "general", id: null });
+  });
+
   it("reads a trigger or skill id", () => {
     expect(parseSettingsRoute("/settings/triggers/trg%201")).toEqual({ section: "triggers", id: "trg 1" });
     expect(parseSettingsRoute("/settings/skills/skl1")).toEqual({ section: "skills", id: "skl1" });

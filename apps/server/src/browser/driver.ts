@@ -113,11 +113,76 @@ export interface ElementInfo {
   editable: boolean;
 }
 
+/** One request observed while network inspection is enabled for a window. */
+export interface NetworkEntry {
+  /** CDP request id, unique within the window's capture. */
+  id: string;
+  url: string;
+  method: string;
+  /** "fetch", "xhr", "document", "script" and the like. */
+  resourceType?: string;
+  status?: number;
+  statusText?: string;
+  /** Epoch milliseconds when the request started. */
+  startedAt: number;
+  /** Request start to response/load finish, in milliseconds. */
+  durationMs?: number;
+  sizeBytes?: number;
+  mimeType?: string;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  requestBody?: string;
+  responseBody?: string;
+  /** Network-level failure text when no response completed (e.g. net::ERR_FAILED). */
+  failed?: string;
+}
+
+/** One console or browser log entry observed while console inspection is enabled for a window. */
+export interface ConsoleEntry {
+  level: "error" | "warning" | "info" | "log" | "debug" | "other";
+  text: string;
+  /** Epoch milliseconds. */
+  at: number;
+  source?: string;
+  url?: string;
+  line?: number;
+}
+
+export type InspectionKind = "network" | "console";
+
+/** A completed or interrupted browser download (without bytes; the driver event carries them separately). */
+export interface DriverDownload {
+  downloadId?: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  path: string;
+  state: "complete" | "interrupted";
+  error?: string;
+}
+
+/** A resource `browser_download(url)` captured inside the page and ready to save to Library. */
+export interface CapturedDownload {
+  name: string;
+  mediaType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+  url: string;
+}
+
 export type DriverEvent =
   /** The window's page changed (navigation, title, or load finished). */
   | { type: "page"; key: string; url: string; title: string }
-  /** The window is gone: the user or the page closed it, it crashed, or the whole browser restarted. */
-  | { type: "closed"; key: string; reason: "closed" | "crashed" | "restarted" }
+  /**
+   * The window is gone: the user or the page closed it, it crashed, the whole browser restarted, or (a device's
+   * window) the device went offline or stopped lending its browser.
+   */
+  | {
+      type: "closed";
+      key: string;
+      reason: "closed" | "crashed" | "restarted" | "offline" | "withdrawn";
+      /** Why a device closed the tab, in its words ("The owner took the tab back."). */
+      detail?: string;
+    }
   /** A JS dialog. `handled`: the driver already answered it (mode "auto"); else it waits for `handleDialog`. */
   | {
       type: "dialog";
@@ -136,7 +201,17 @@ export type DriverEvent =
   | { type: "blocked"; key: string; host: string }
   | { type: "viewport"; key: string; width: number; height: number }
   /** Something the agent should know on its next call (a file chooser or a download the driver refused). */
-  | { type: "note"; key: string; text: string };
+  | { type: "note"; key: string; text: string }
+  /** The owner pressed Continue on the in-Chrome takeover card for a device window. */
+  | { type: "takeoverContinue"; key: string }
+  /** A download began in one of Rei's own windows (after an agent action or an explicit browser_download). */
+  | { type: "download.started"; key: string; downloadId?: string; name: string; totalBytes: number }
+  /** A download finished or failed; `file` holds the bytes when it fits the limit. */
+  | { type: "download"; key: string; download: DriverDownload; file?: Uint8Array }
+  /** An on-demand network observation; only emitted while network inspection is active for the window. */
+  | { type: "network"; key: string; entry: NetworkEntry }
+  /** An on-demand console/log observation; only emitted while console inspection is active for the window. */
+  | { type: "console"; key: string; entry: ConsoleEntry };
 
 export type PointerInput = Extract<LiveClientMessage, { type: "mouse" | "wheel" | "key" | "text" }>;
 
@@ -157,8 +232,11 @@ export interface BrowserDriver {
   onEvent(listener: (event: DriverEvent) => void): () => void;
 
   // ---- windows --------------------------------------------------------------------------------------------------
-  /** A new window (about:blank, or `url`). Resolves when it is ready. Replaces a window already open for the key. */
-  openWindow(key: string, url?: string): Promise<PageInfo>;
+  /**
+   * A new window (about:blank, or `url`). Resolves when it is ready. Replaces a window already open for the key.
+   * `device`: open it in the owner's browser on that linked device instead of Rei's own (ADR 0033).
+   */
+  openWindow(key: string, url?: string, device?: string): Promise<PageInfo>;
   closeWindow(key: string): Promise<void>;
   hasWindow(key: string): boolean;
   pageInfo(key: string): Promise<PageInfo>;
@@ -197,6 +275,14 @@ export interface BrowserDriver {
   ): Promise<{ data: string; mimeType: "image/jpeg"; labels?: ScreenshotLabel[] }>;
   /** "auto": accept alerts, dismiss the rest, tell the service. "ask": wait for `handleDialog` (a takeover). */
   setDialogMode(key: string, mode: "auto" | "ask"): void;
+  /** Marks a window's tab as in (or out of) a human takeover, for device-side cards and notifications. */
+  setTakeover?(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void;
+  /** Marks this window as expecting a download (an explicit browser_download) for a short window. */
+  armDownload(key: string): void;
+  /** Captures an http(s)/blob:/data: URL inside the page (its cookies/session apply) for direct Library save. */
+  captureDownload(key: string, url: string): Promise<CapturedDownload>;
+  /** Container browsers validate downloads against the current Library download limit. */
+  setDownloadLimitBytes?(limit: () => number): void;
   /** Refuse navigations (documents and frames) for which this returns false; null: no guard. */
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void;
 
@@ -210,6 +296,13 @@ export interface BrowserDriver {
   /** The role and accessible name of what is at a point, and of the focused field, for the takeover record. */
   elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null>;
   focusedField(key: string): Promise<{ role: string; name: string } | null>;
+
+  /**
+   * Enables on-demand inspection for one window. Calls are reference-counted per window and kind: the first enables
+   * CDP listeners/domains (Network/Log) and the returned release function detaches them again when the last ref is
+   * released. The driver emits `network` / `console` DriverEvents while capture is active.
+   */
+  startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>>;
 
   /** With no window open, drops the connection to the browser without closing it; the next `openWindow` connects again. */
   release(): Promise<void>;
