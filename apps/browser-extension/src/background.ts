@@ -113,7 +113,7 @@ export function startExtension(
     const tabId = request.tabId ?? (await c.tabs.query({ active: true, currentWindow: true }))[0]?.id;
     let error: string | undefined;
     try {
-      if (request.type === "pair") connection.pair(request.code);
+      if (request.type === "pair") await connection.pair(request.code);
       else if (request.type === "unpair") await connection.unpair();
       else if (request.type === "lend" && tabId !== undefined) {
         if (connection.state.state !== "connected")

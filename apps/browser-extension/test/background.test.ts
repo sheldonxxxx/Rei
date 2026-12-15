@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { browserInfo, IDLE_ALARM, startExtension } from "../src/background.ts";
 import { SECRET_KEY } from "../src/connection.ts";
+import { authHmac, randomNonce } from "../src/pairing.ts";
 import { popupStatus } from "../src/popup-protocol.ts";
 import { IDLE_TAB_MS, TABS_KEY } from "../src/relay.ts";
+import { RELAY_PATH } from "../src/wire.ts";
 import { FakeChrome } from "./fake-chrome.ts";
 
 class WorkerSocket {
@@ -90,7 +92,8 @@ describe("the service worker", () => {
     expect((await ext.answer({ type: "takeBack" })).error).toBeNull();
     // The popup names its tab; Rei is not connected, so lending it fails the same way.
     expect((await ext.answer({ type: "lend", tabId: 12345 })).error).toContain("Rei is not connected");
-    expect((await ext.answer({ type: "pair", code: "123456" })).state).toBe("connecting");
+    expect((await ext.answer({ type: "pair", code: "123456" })).state).toBe("refused");
+    expect((await ext.answer({ type: "pair", code: "7K3M-9Q2X" })).state).toBe("connecting");
     expect(sockets[0]!.url).toBe("ws://127.0.0.1:47610/extension");
     expect((await ext.answer({ type: "unpair" })).state).toBe("unpaired");
   });
@@ -140,7 +143,18 @@ describe("the service worker", () => {
     await until(() => sockets.length > 0);
     const socket = sockets[0]!;
     socket.open();
-    expect(socket.sent[0]).toMatchObject({ type: "hello", secret: "secret" });
+    expect(socket.sent[0]).toMatchObject({ type: "hello", extensionId: "abcdefghijklmnop" });
+    expect(socket.sent[0]).not.toHaveProperty("secret");
+    const hello = socket.sent[0]!;
+    const serverNonce = randomNonce();
+    socket.answer({
+      type: "challenge",
+      serverNonce,
+      hmac: await authHmac("secret", "server", 47610, RELAY_PATH, hello.clientNonce as string, serverNonce),
+    });
+    await until(() => socket.sent.some((frame) => frame.type === "auth"));
+    expect(socket.sent[1]).toHaveProperty("hmac");
+    expect(socket.sent[1]).not.toHaveProperty("secret");
     socket.answer({ type: "ready", blocked: [], settings: { tabPlacement: "window" } });
     await until(() => chrome.badgeText === "ON");
     expect(ext.relay.tabPlacement).toBe("window");

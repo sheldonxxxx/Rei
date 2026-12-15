@@ -157,10 +157,10 @@ private struct ThisMacBrowser: View {
         LabeledContent("Status", value: Self.state(browser, on: settings.browser))
         if let code = browser.code, let expires = browser.codeExpires {
           LabeledContent("Pairing code") {
-            Text(code.prefix(3) + " " + code.suffix(3))
+            Text(Self.pairingCode(code))
               .font(.system(.title2, design: .monospaced)).textSelection(.enabled)
           }
-          Text("Click the Rei extension in Chrome's toolbar and enter this code. It works once, until \(expires.formatted(date: .omitted, time: .shortened)).")
+          Text("Click the Rei extension in Chrome's toolbar and enter this eight-character code (XXXX-XXXX). It works once, until \(expires.formatted(date: .omitted, time: .shortened)), and closes after five wrong attempts.")
             .foregroundStyle(Ink.support).fixedSize(horizontal: false, vertical: true)
         }
         HStack {
@@ -278,6 +278,14 @@ private struct ThisMacBrowser: View {
     if !lent { return "Not available (browser not lent)" }
     if browser.downloadsReady { return "Fallback folder ready" }
     return browser.downloadsError == nil ? "Checking fallback folder…" : "Fallback folder unavailable"
+  }
+
+  /// `XXXXXXXX` → `XXXX-XXXX`; an already formatted or older code is shown as it is.
+  static func pairingCode(_ code: String) -> String {
+    let pressed = code.uppercased().filter { !$0.isWhitespace && $0 != "-" }
+    guard pressed.count == 8 else { return code }
+    let split = pressed.index(pressed.startIndex, offsetBy: 4)
+    return "\(pressed[..<split])-\(pressed[split...])"
   }
 
   private func add() {

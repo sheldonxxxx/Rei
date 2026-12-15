@@ -174,7 +174,7 @@ struct BrowserStatus: Codable, Equatable, Sendable {
   var paired = false
   /// "Chrome 158", while the paired extension is connected.
   var connected: String?
-  /// The code to type into the extension, while pairing is open.
+  /// The canonical 8-character Crockford Base32 code to type into the extension, while pairing is open.
   var code: String?
   var codeExpires: Date?
   /// App-owned staging folder for downloads, when Rei Link created it.

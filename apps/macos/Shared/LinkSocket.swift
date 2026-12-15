@@ -107,7 +107,7 @@ struct LinkRequest: Codable, Sendable {
     case signedOut
     /// Close the link and turn every switch off.
     case stopLending
-    /// Open browser pairing: the status carries the six-digit code for the extension.
+    /// Open browser pairing: the status carries the eight-character Crockford Base32 code for the extension.
     case pairBrowser
     /// Forget the paired browser extension.
     case unpairBrowser

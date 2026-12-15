@@ -6,13 +6,15 @@ import Security
 
 /// The owner's browser, through the Rei extension (docs/device-link.md, "Your browser"). While lending the browser is
 /// on, Rei Link listens on the first free loopback port of 47610–47619; the paired extension connects, and Rei Link
-/// forwards the link's `browser` channel to it both ways. Fallback downloads reported through `chrome.downloads` (such
-/// as during human takeover) are read here and sent to the server as file transfers.
+/// forwards the link's `browser` channel to it both ways. Pairing uses an ephemeral P-256 ECDH exchange and a
+/// code-derived key, and every connect proves both sides with HMAC-SHA256 before calls flow. Fallback downloads
+/// reported through `chrome.downloads` (such as during human takeover) are read here and sent to the server as file
+/// transfers.
 @MainActor
 final class BrowserRelay {
   static let ports: [UInt16] = Array(47610...47619)
 
-  /// The browser while its extension is connected and said hello: the offer's `{name, version, extension}`.
+  /// The browser while its extension is connected and authenticated: the offer's `{name, version, extension}`.
   private(set) var browser: Value?
   private(set) var port: UInt16?
   /// Fired when the browser connects or goes, pairing changes, or the listener stops.
@@ -31,6 +33,31 @@ final class BrowserRelay {
   private var tabPlacement = "group"
   /// Staging paths awaiting `download.ack` (downloadId → path).
   private var stagedFiles: [String: String] = [:]
+
+  private struct PendingPair {
+    let code: String
+    let extensionId: String
+    let browser: Value
+    let channelKey: Data
+    let aad: Data
+    let expectedClientHmac: String
+  }
+
+  private struct PendingAuth {
+    let extensionId: String
+    let browser: Value
+    let secret: String
+    let expectedClientHmac: String
+  }
+
+  private enum HandshakeState {
+    case opening
+    case pair(PendingPair)
+    case awaitHello
+    case auth(PendingAuth)
+  }
+
+  private var handshakes: [ObjectIdentifier: (connection: NWConnection, state: HandshakeState)] = [:]
 
   private var pairing: BrowserPairing {
     // The handshake runs off the main actor: it reads a copy.
@@ -83,21 +110,23 @@ final class BrowserRelay {
       listener = nil
       port = nil
       pairing.cancel()
+      cancelHandshakes()
       drop()
     }
   }
 
-  /// Opens pairing and returns the code Rei.app shows.
+  /// Opens pairing and returns the formatted `XXXX-XXXX` code Rei.app shows.
   func beginPairing() -> String {
     let code = pairing.begin(now: Date())
     onChange?()
-    return code
+    return BrowserPairing.format(code)
   }
 
   /// Forgets the paired extension and drops it.
   func unpair() {
     pairing.forget()
     store.write(nil)
+    cancelHandshakes()
     drop()
   }
 
@@ -136,7 +165,7 @@ final class BrowserRelay {
     let socket = NWProtocolWebSocket.Options()
     socket.autoReplyPing = true
     socket.maximumMessageSize = LinkWire.maxMessageBytes
-    // Only the paired extension's origin gets past the handshake; web pages never do.
+    // Only an extension origin gets past the handshake (the paired one, or any while a code is open); web pages never do.
     let gate = gate
     socket.setClientRequestHandler(queue) { _, headers in
       let origin = headers.first { $0.name.lowercased() == "origin" }?.value
@@ -173,14 +202,18 @@ final class BrowserRelay {
   }
 
   private func accept(_ incoming: NWConnection) {
-    // The origin was checked in the handshake; the extension id it carried is read again from the first frame.
-    var answered = false
+    let key = ObjectIdentifier(incoming)
+    handshakes[key] = (incoming, .opening)
     incoming.stateUpdateHandler = { [weak self] state in
       Task { @MainActor in
         guard let self else { return }
         switch state {
         case .failed, .cancelled:
-          if self.connection === incoming { self.drop() }
+          if self.connection === incoming {
+            self.drop()
+          } else {
+            self.abandonHandshake(incoming)
+          }
         default: break
         }
       }
@@ -188,17 +221,13 @@ final class BrowserRelay {
     incoming.start(queue: queue)
     receive(incoming) { [weak self] text in
       guard let self else { return }
-      if !answered {
-        answered = true
-        self.opening(incoming, text)
-      } else if self.connection === incoming {
-        self.frame(text)
-      }
+      self.handle(incoming, text)
     }
-    // Five seconds to say pair or hello.
+    // Five seconds to finish pairing or prove the stored secret.
     Task { [weak self] in
       try? await Task.sleep(for: .seconds(5))
-      guard let self, !answered, self.connection !== incoming else { return }
+      guard let self, self.handshakes[key] != nil else { return }
+      self.abandonHandshake(incoming)
       incoming.cancel()
     }
   }
@@ -222,40 +251,209 @@ final class BrowserRelay {
     }
   }
 
-  /// The first frame: pair or hello.
-  private func opening(_ incoming: NWConnection, _ text: String) {
-    let outcome: BrowserPairing.Outcome
-    let browser: Value
-    switch ExtensionFrame.decode(text) {
-    case .pair(let code, let info, let extensionId):
-      outcome = pairing.pair(code: code, extensionId: extensionId, now: Date(), secret: BrowserPairing.newSecret)
-      browser = info
-      if case .ready = outcome { store.write(pairing.paired) }
-    case .hello(let secret, let info):
-      outcome = pairing.hello(secret: secret, extensionId: pairing.paired?.extensionId ?? "")
-      browser = info
-    default:
+  private func cancelHandshakes() {
+    let waiting = handshakes
+    handshakes.removeAll()
+    for entry in waiting.values { entry.connection.cancel() }
+  }
+
+  /// A pending pairing challenge that fails or closes without its proof counts as a wrong try.
+  private func countPairFailure(_ state: HandshakeState) {
+    guard case .pair(let pending) = state else { return }
+    let now = Date()
+    guard pairing.shown(now: now)?.value == pending.code else { return }
+    pairing.failAttempt(now: now)
+    onChange?()
+  }
+
+  /// Drops an unfinished connection.
+  private func abandonHandshake(_ incoming: NWConnection) {
+    guard let entry = handshakes.removeValue(forKey: ObjectIdentifier(incoming)) else { return }
+    countPairFailure(entry.state)
+  }
+
+  private func activePairCount() -> Int {
+    handshakes.values.filter {
+      if case .pair = $0.state { return true }
+      return false
+    }.count
+  }
+
+  private func refuse(_ incoming: NWConnection, _ reason: String) {
+    if let entry = handshakes.removeValue(forKey: ObjectIdentifier(incoming)) {
+      countPairFailure(entry.state)
+    }
+    write(["type": "refused", "reason": .string(reason)], to: incoming) { incoming.cancel() }
+  }
+
+  // MARK: Handshake
+
+  private func handle(_ incoming: NWConnection, _ text: String) {
+    if connection === incoming {
+      frame(text)
+      return
+    }
+    let key = ObjectIdentifier(incoming)
+    guard let entry = handshakes[key] else {
       incoming.cancel()
       return
     }
-    switch outcome {
-    case .refused(let reason):
-      write(["type": "refused", "reason": .string(reason)], to: incoming) { incoming.cancel() }
-      onChange?()
-    case .ready(let secret):
-      // A newer connection of the extension (a restarted service worker) takes over.
-      drop()
-      connection = incoming
-      self.browser = browser
-      if let secret { write(["type": "paired", "secret": .string(secret)], to: incoming) }
-      var ready: Value = [
-        "type": "ready", "blocked": .array(blocked.map(Value.string)),
-        "settings": ["tabPlacement": .string(tabPlacement)],
-      ]
-      if let downloadDir { ready["downloadDir"] = .string(downloadDir.path) }
-      write(ready, to: incoming)
-      onChange?()
+    guard let decoded = ExtensionFrame.decode(text) else {
+      refuse(incoming, "The browser sent a frame Rei Link could not read.")
+      return
     }
+    switch entry.state {
+    case .opening:
+      switch decoded {
+      case .pair(let browser, let extensionId, let publicKey, let salt, let clientNonce):
+        startPair(incoming, extensionId: extensionId, browser: browser, publicKey: publicKey, salt: salt,
+                  clientNonce: clientNonce)
+      case .hello(let extensionId, let browser, let clientNonce):
+        startChallenge(incoming, extensionId: extensionId, browser: browser, clientNonce: clientNonce)
+      default:
+        refuse(incoming, "The browser sent an unexpected frame.")
+      }
+    case .pair(let pending):
+      guard case .pairAuth(let hmac) = decoded else {
+        refuse(incoming, "The browser sent an unexpected frame.")
+        return
+      }
+      finishPair(incoming, pending: pending, hmac: hmac)
+    case .awaitHello:
+      guard case .hello(let extensionId, let browser, let clientNonce) = decoded else {
+        refuse(incoming, "The browser sent an unexpected frame.")
+        return
+      }
+      startChallenge(incoming, extensionId: extensionId, browser: browser, clientNonce: clientNonce)
+    case .auth(let pending):
+      guard case .auth(let hmac) = decoded else {
+        refuse(incoming, "The browser sent an unexpected frame.")
+        return
+      }
+      finishAuth(incoming, pending: pending, hmac: hmac)
+    }
+  }
+
+  private func startPair(
+    _ incoming: NWConnection, extensionId: String, browser: Value, publicKey: String, salt: String,
+    clientNonce: String
+  ) {
+    let now = Date()
+    guard let open = pairing.shown(now: now) else {
+      refuse(
+        incoming,
+        "Rei is not pairing now. In Rei, open Settings → This Mac → Browser and choose Pair a Browser.")
+      return
+    }
+    guard pairing.canStartPair(active: activePairCount(), now: now) else {
+      refuse(incoming, "Too many pairing attempts. In Rei, choose Pair a Browser again.")
+      return
+    }
+    guard BrowserPairing.validExtensionId(extensionId), BrowserPairing.isNonce(clientNonce) else {
+      refuse(incoming, "The browser's pairing request was not valid.")
+      return
+    }
+    guard let port = self.port,
+      let clientPublicKey = BrowserPairing.data(base64URL: publicKey), clientPublicKey.count == 65,
+      let saltBytes = BrowserPairing.data(base64URL: salt), saltBytes.count == 32,
+      let challenge = BrowserPairing.pairChallenge(
+        code: open.value, salt: saltBytes, port: port, route: BrowserPairing.route,
+        clientPublicKey: clientPublicKey, clientNonce: clientNonce)
+    else {
+      refuse(incoming, "The browser's pairing request was not valid.")
+      return
+    }
+    let pending = PendingPair(
+      code: open.value, extensionId: extensionId, browser: browser, channelKey: challenge.channelKey,
+      aad: challenge.aad, expectedClientHmac: challenge.clientHmac)
+    handshakes[ObjectIdentifier(incoming)] = (incoming, .pair(pending))
+    write(
+      [
+        "type": "pair_challenge", "publicKey": .string(challenge.serverPublicKey),
+        "serverNonce": .string(challenge.serverNonce), "hmac": .string(challenge.serverHmac),
+      ], to: incoming)
+  }
+
+  private func finishPair(_ incoming: NWConnection, pending: PendingPair, hmac: String) {
+    let now = Date()
+    guard let open = pairing.shown(now: now), open.value == pending.code else {
+      let reason =
+        pairing.shown(now: now) == nil
+        ? "Rei is not pairing now. In Rei, open Settings → This Mac → Browser and choose Pair a Browser."
+        : "That code is not the one Rei shows."
+      refuse(incoming, reason)
+      return
+    }
+    guard BrowserPairing.isNonce(hmac), BrowserPairing.equal(pending.expectedClientHmac, hmac) else {
+      refuse(incoming, "That code is not the one Rei shows.")
+      return
+    }
+    let secret = BrowserPairing.newSecret()
+    guard let sealed = BrowserPairing.seal(secret: secret, channelKey: pending.channelKey, aad: pending.aad),
+      let paired = pairing.complete(
+        code: pending.code, extensionId: pending.extensionId, secret: secret, now: now)
+    else {
+      refuse(incoming, "Rei could not finish pairing.")
+      return
+    }
+    store.write(paired)
+    handshakes[ObjectIdentifier(incoming)] = (incoming, .awaitHello)
+    write(
+      [
+        "type": "paired", "iv": .string(sealed.iv), "ciphertext": .string(sealed.ciphertext),
+        "tag": .string(sealed.tag),
+      ], to: incoming)
+    onChange?()
+  }
+
+  private func startChallenge(
+    _ incoming: NWConnection, extensionId: String, browser: Value, clientNonce: String
+  ) {
+    guard BrowserPairing.validExtensionId(extensionId), BrowserPairing.isNonce(clientNonce),
+      let paired = pairing.paired(for: extensionId), let port = self.port
+    else {
+      refuse(
+        incoming,
+        "This browser is no longer paired with Rei. Pair it again under Settings → This Mac → Browser.")
+      return
+    }
+    let serverNonce = BrowserPairing.newNonce()
+    let serverHmac = BrowserPairing.authHmac(
+      secret: paired.secret, role: "server", port: port, route: BrowserPairing.route,
+      clientNonce: clientNonce, serverNonce: serverNonce)
+    let clientHmac = BrowserPairing.authHmac(
+      secret: paired.secret, role: "client", port: port, route: BrowserPairing.route,
+      clientNonce: clientNonce, serverNonce: serverNonce)
+    let pending = PendingAuth(
+      extensionId: extensionId, browser: browser, secret: paired.secret, expectedClientHmac: clientHmac)
+    handshakes[ObjectIdentifier(incoming)] = (incoming, .auth(pending))
+    write(
+      ["type": "challenge", "serverNonce": .string(serverNonce), "hmac": .string(serverHmac)],
+      to: incoming)
+  }
+
+  private func finishAuth(_ incoming: NWConnection, pending: PendingAuth, hmac: String) {
+    guard BrowserPairing.isNonce(hmac), let paired = pairing.paired(for: pending.extensionId),
+      BrowserPairing.equal(paired.secret, pending.secret),
+      BrowserPairing.equal(pending.expectedClientHmac, hmac)
+    else {
+      refuse(
+        incoming,
+        "This browser is no longer paired with Rei. Pair it again under Settings → This Mac → Browser.")
+      return
+    }
+    handshakes.removeValue(forKey: ObjectIdentifier(incoming))
+    // A newer connection of the extension (a restarted service worker) takes over.
+    drop()
+    connection = incoming
+    self.browser = pending.browser
+    var ready: Value = [
+      "type": "ready", "blocked": .array(blocked.map(Value.string)),
+      "settings": ["tabPlacement": .string(tabPlacement)],
+    ]
+    if let downloadDir { ready["downloadDir"] = .string(downloadDir.path) }
+    write(ready, to: incoming)
+    onChange?()
   }
 
   private func frame(_ text: String) {

@@ -281,40 +281,173 @@ struct Checks {
   }
 
   static func browserPairingChecks() {
+    let fixture = try! JSONDecoder().decode(
+      Value.self,
+      from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/browser-pairing.json")))
+    let codes = fixture["codes"]
+    precondition(codes["alphabet"].text == String(BrowserPairing.codeAlphabet))
+    for generated in codes["generated"].list {
+      let value = UInt64(generated["value"].numeric)
+      let code = BrowserPairing.code(from: value)
+      precondition(code == generated["code"].text, code)
+      precondition(BrowserPairing.format(code) == generated["formatted"].text)
+    }
+    for example in codes["valid"].list {
+      let normalized = BrowserPairing.normalizeCode(example["input"].text)
+      precondition(normalized == example["normalized"].text, example["input"].text)
+      precondition(BrowserPairing.format(example["input"].text) == example["formatted"].text)
+    }
+    for invalid in codes["invalid"].list {
+      precondition(BrowserPairing.normalizeCode(invalid.text) == nil, invalid.text)
+    }
+
     let start = Date(timeIntervalSince1970: 1_000_000)
     var pairing = BrowserPairing(paired: nil)
     let page = "https://evil.example"
     let ext = "chrome-extension://abcdefghijklmnop"
     precondition(!pairing.allows(origin: page, now: start) && !pairing.allows(origin: ext, now: start) && !pairing.allows(origin: nil, now: start))
-    precondition(pairing.pair(code: "000000", extensionId: "abc", now: start, secret: { "s" }) != .ready(secret: "s"))
+    precondition(BrowserPairing.codeLifetime == 600)
     let code = pairing.begin(now: start, random: { 42 })
-    precondition(code == "000042" && pairing.allows(origin: ext, now: start) && !pairing.allows(origin: page, now: start))
-    precondition(!pairing.allows(origin: "chrome-extension://ABC", now: start))
-    // Five wrong codes end pairing.
-    for _ in 0..<BrowserPairing.maxWrongCodes {
-      precondition(pairing.pair(code: "111111", extensionId: "abcdefghijklmnop", now: start, secret: { "s" }) == .refused("That code is not the one Rei shows."))
-    }
-    precondition(pairing.shown(now: start) == nil)
-    // A code runs out after five minutes.
-    _ = pairing.begin(now: start, random: { 7 })
+    precondition(code == "0000001A" && pairing.shown(now: start)?.value == code)
+    precondition(pairing.shown(now: start.addingTimeInterval(BrowserPairing.codeLifetime - 1)) != nil)
     precondition(pairing.shown(now: start.addingTimeInterval(BrowserPairing.codeLifetime + 1)) == nil)
-    let late = pairing.pair(code: "000007", extensionId: "abcdefghijklmnop", now: start.addingTimeInterval(400), secret: { "s" })
-    precondition(late != .ready(secret: "s"))
-    _ = pairing.begin(now: start, random: { 1_234_567 })
-    precondition(pairing.pair(code: "234567", extensionId: "abcdefghijklmnop", now: start, secret: { "secret" }) == .ready(secret: "secret"))
-    // One use; afterwards only the paired extension's origin, with its secret.
-    precondition(pairing.shown(now: start) == nil && pairing.allows(origin: ext, now: start))
-    precondition(!pairing.allows(origin: "chrome-extension://zzzz", now: start))
-    precondition(pairing.hello(secret: "secret", extensionId: "abcdefghijklmnop") == .ready(secret: nil))
-    precondition(pairing.hello(secret: "secreT", extensionId: "abcdefghijklmnop") != .ready(secret: nil))
-    precondition(pairing.hello(secret: "secret", extensionId: "zzzz") != .ready(secret: nil))
-    pairing.forget()
-    precondition(pairing.hello(secret: "secret", extensionId: "abcdefghijklmnop") != .ready(secret: nil))
-    precondition(BrowserPairing.newSecret().count == 64 && BrowserPairing.equal("ab", "ab") && !BrowserPairing.equal("ab", "abc"))
+    precondition(pairing.allows(origin: ext, now: start) && !pairing.allows(origin: page, now: start))
+    precondition(!pairing.allows(origin: "chrome-extension://ABC", now: start))
+
+    // Five wrong attempts end pairing; fewer leave the code open. Active challenges count against the budget too.
+    var lockout = BrowserPairing(paired: nil)
+    _ = lockout.begin(now: start, random: { 42 })
+    precondition(lockout.canStartPair(active: 0, now: start) && lockout.canStartPair(active: 4, now: start))
+    precondition(!lockout.canStartPair(active: 5, now: start))
+    for _ in 1..<BrowserPairing.maxWrongCodes {
+      precondition(lockout.failAttempt(now: start) == false && lockout.shown(now: start) != nil)
+    }
+    precondition(lockout.canStartPair(active: 0, now: start) && !lockout.canStartPair(active: 1, now: start))
+    precondition(lockout.failAttempt(now: start) == true && lockout.shown(now: start) == nil)
+    precondition(!lockout.canStartPair(active: 0, now: start))
+    precondition(lockout.complete(code: "0000001A", extensionId: "abcdefghijklmnop", secret: "s", now: start) == nil)
+    precondition(BrowserPairing.validExtensionId("abcdefghijklmnop"))
+    precondition(!BrowserPairing.validExtensionId("") && !BrowserPairing.validExtensionId("ABCDEFGHIJKLMNOP"))
+    precondition(!BrowserPairing.validExtensionId(String(repeating: "a", count: 65)))
+    precondition(BrowserPairing.extensionId(origin: ext) == "abcdefghijklmnop")
+    precondition(BrowserPairing.isNonce("GVmb4qMX1cTjjlbXeOOCT1hFLQA0mWM4s5EHR8CFF44"))
+    precondition(!BrowserPairing.isNonce("") && !BrowserPairing.isNonce("short"))
+    precondition(!BrowserPairing.isNonce("GVmb4qMX1cTjjlbXeOOCT1hFLQA0mWM4s5EHR8CFF44\n"))
+    precondition(!BrowserPairing.isNonce(String(repeating: "A", count: 42) + "!"))
+    precondition(!BrowserPairing.isNonce(String(repeating: "A", count: 42)))
+
+    // A code runs out after ten minutes and is consumed once.
+    var once = BrowserPairing(paired: nil)
+    _ = once.begin(now: start, random: { 42 })
     precondition(
-      ExtensionFrame.decode(#"{"type":"pair","code":"123456","id":"abc","browser":{"name":"Chrome","version":"158","extension":"0.2.0","x":1}}"#)
-        == .pair(code: "123456", browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], extensionId: "abc"))
-    precondition(ExtensionFrame.decode(#"{"type":"hello","secret":"s"}"#) == .hello(secret: "s", browser: ["name": "Chrome", "version": "", "extension": ""]))
+      once.complete(
+        code: "0000001A", extensionId: "abcdefghijklmnop", secret: "s",
+        now: start.addingTimeInterval(BrowserPairing.codeLifetime + 1)) == nil)
+    let ready = once.complete(
+      code: "0000001A", extensionId: "abcdefghijklmnop", secret: "secret", now: start)
+    precondition(ready?.secret == "secret" && ready?.extensionId == "abcdefghijklmnop")
+    precondition(once.shown(now: start) == nil && once.allows(origin: ext, now: start))
+    precondition(once.paired(for: "abcdefghijklmnop")?.secret == "secret" && once.paired(for: "zzzz") == nil)
+    precondition(!once.allows(origin: "chrome-extension://zzzz", now: start))
+    once.forget()
+    precondition(once.paired == nil && once.paired(for: "abcdefghijklmnop") == nil)
+
+    // Shared pairing vectors: ECDH, PBKDF2/HKDF, mutual proofs, AES-GCM and auth proofs.
+    let vector = fixture["pairing"]
+    let clientPrivate = BrowserPairing.data(base64URL: vector["clientPrivateKey"].text)!
+    let serverPrivate = BrowserPairing.data(base64URL: vector["serverPrivateKey"].text)!
+    let clientPublic = BrowserPairing.data(base64URL: vector["clientPublicKey"].text)!
+    let serverPublic = BrowserPairing.data(base64URL: vector["serverPublicKey"].text)!
+    let salt = BrowserPairing.data(base64URL: vector["salt"].text)!
+    let shared = BrowserPairing.sharedSecret(privateKey: clientPrivate, peerPublicKey: serverPublic)!
+    let reverseShared = BrowserPairing.sharedSecret(privateKey: serverPrivate, peerPublicKey: clientPublic)!
+    precondition(shared == reverseShared && shared == BrowserPairing.data(base64URL: vector["sharedSecret"].text))
+    let keys = BrowserPairing.derivePairingKeys(code: vector["code"].text, salt: salt, sharedSecret: shared)!
+    precondition(keys.codeKey == BrowserPairing.data(base64URL: vector["codeKey"].text))
+    precondition(keys.channelKey == BrowserPairing.data(base64URL: vector["channelKey"].text))
+    precondition(keys.confirmKey == BrowserPairing.data(base64URL: vector["confirmKey"].text))
+    let port = UInt16(vector["port"].numeric)
+    let route = vector["route"].text
+    let clientNonce = vector["clientNonce"].text
+    let serverNonce = vector["serverNonce"].text
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "server", port: port, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) == vector["serverHmac"].text)
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "client", port: port, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) == vector["clientHmac"].text)
+    let aad = BrowserPairing.pairingAAD(port: port, route: route, clientNonce: clientNonce, serverNonce: serverNonce)
+    precondition(aad == BrowserPairing.data(base64URL: vector["aad"].text))
+    let sealed = BrowserPairing.SealedSecret(
+      iv: vector["iv"].text, ciphertext: vector["ciphertext"].text, tag: vector["tag"].text)
+    precondition(
+      BrowserPairing.open(sealed, channelKey: keys.channelKey, aad: aad) == vector["secret"].text)
+    let resealed = BrowserPairing.seal(
+      secret: vector["secret"].text, channelKey: keys.channelKey, aad: aad,
+      iv: BrowserPairing.data(base64URL: vector["iv"].text)!)
+    precondition(resealed == sealed)
+    precondition(
+      BrowserPairing.pairingHmac(
+        key: keys.confirmKey, role: "server", port: port + 1, route: route, clientNonce: clientNonce,
+        serverNonce: serverNonce) != vector["serverHmac"].text)
+
+    // The generated pairing challenge checks out against the client's private key.
+    let challenge = BrowserPairing.pairChallenge(
+      code: vector["code"].text, salt: salt, port: port, route: route, clientPublicKey: clientPublic,
+      clientNonce: clientNonce)!
+    let challengePublic = BrowserPairing.data(base64URL: challenge.serverPublicKey)!
+    let challengeShared = BrowserPairing.sharedSecret(privateKey: clientPrivate, peerPublicKey: challengePublic)!
+    let challengeKeys = BrowserPairing.derivePairingKeys(
+      code: vector["code"].text, salt: salt, sharedSecret: challengeShared)!
+    precondition(challenge.channelKey == challengeKeys.channelKey)
+    precondition(
+      challenge.serverHmac
+        == BrowserPairing.pairingHmac(
+          key: challengeKeys.confirmKey, role: "server", port: port, route: route,
+          clientNonce: clientNonce, serverNonce: challenge.serverNonce))
+    precondition(
+      challenge.clientHmac
+        == BrowserPairing.pairingHmac(
+          key: challengeKeys.confirmKey, role: "client", port: port, route: route,
+          clientNonce: clientNonce, serverNonce: challenge.serverNonce))
+
+    precondition(BrowserPairing.isNonce(vector["clientNonce"].text))
+    precondition(BrowserPairing.isNonce(vector["serverNonce"].text))
+    precondition(BrowserPairing.isNonce(vector["serverHmac"].text))
+    let auth = fixture["auth"]
+    let authPort = UInt16(auth["port"].numeric)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "server", port: authPort, route: route,
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) == auth["serverHmac"].text)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "client", port: authPort, route: route,
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) == auth["clientHmac"].text)
+    precondition(
+      BrowserPairing.authHmac(
+        secret: auth["secret"].text, role: "client", port: authPort, route: "/other",
+        clientNonce: auth["clientNonce"].text, serverNonce: auth["serverNonce"].text) != auth["clientHmac"].text)
+
+    precondition(BrowserPairing.newSecret().count == 64 && BrowserPairing.equal("ab", "ab") && !BrowserPairing.equal("ab", "abc"))
+    precondition(BrowserPairing.equal(Data([1, 2]), Data([1, 2])) && !BrowserPairing.equal(Data([1, 2]), Data([1, 3])))
+    precondition(
+      BrowserPairing.data(base64URL: BrowserPairing.base64URL(Data([0, 255, 16, 32]))) == Data([0, 255, 16, 32]))
+    precondition(BrowserPairing.data(base64URL: "not base64!") == nil)
+    precondition(
+      ExtensionFrame.decode(#"{"type":"pair","id":"abc","publicKey":"pk","salt":"sa","clientNonce":"n","browser":{"name":"Chrome","version":"158","extension":"0.2.0","x":1}}"#)
+        == .pair(browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], extensionId: "abc", publicKey: "pk", salt: "sa", clientNonce: "n"))
+    precondition(ExtensionFrame.decode(#"{"type":"pair_auth","hmac":"h"}"#) == .pairAuth(hmac: "h"))
+    precondition(
+      ExtensionFrame.decode(#"{"type":"hello","extensionId":"abc","clientNonce":"n","browser":{"name":"Chrome","version":"158","extension":"0.2.0"}}"#)
+        == .hello(extensionId: "abc", browser: ["name": "Chrome", "version": "158", "extension": "0.2.0"], clientNonce: "n"))
+    precondition(ExtensionFrame.decode(#"{"type":"auth","hmac":"h"}"#) == .auth(hmac: "h"))
+    precondition(
+      ExtensionFrame.decode(#"{"type":"pair","id":"abc","publicKey":"pk","salt":"sa","clientNonce":""}"#) == nil
+        && ExtensionFrame.decode(#"{"type":"hello","extensionId":"","clientNonce":"n"}"#) == nil
+        && ExtensionFrame.decode(#"{"type":"auth","hmac":""}"#) == nil)
     precondition(ExtensionFrame.decode(#"{"type":"result","id":"b1","result":{"tabId":"7"}}"#) == .result(id: "b1", result: ["tabId": "7"]))
     precondition(ExtensionFrame.decode(#"{"type":"error","id":"b1"}"#) == .error(id: "b1", message: "The browser failed."))
     precondition(ExtensionFrame.decode(#"{"type":"event","event":{"type":"tab.closed"}}"#) == .event(["type": "tab.closed"]))
@@ -322,7 +455,7 @@ struct Checks {
     precondition(ExtensionFrame.decode(#"{"type":"ping"}"#) == .ping && ExtensionFrame.decode("nope") == nil)
     let status = try! JSONDecoder().decode(LinkStatus.self, from: Data(#"{"state":"lending","settings":{},"busy":0,"needsApproval":false,"browser":{"paired":true}}"#.utf8))
     precondition(status.browser == BrowserStatus(paired: true))
-    print("PASS browser pairing: origins, codes, secrets and extension frames")
+    print("PASS browser pairing: Crockford codes, ECDH/PBKDF2, mutual HMAC and sealed secret vectors")
   }
 
   /// Browser downloads (ticket 03): 0700 staging, rename retry, structured missing/TCC errors, cleanup and optional copy.

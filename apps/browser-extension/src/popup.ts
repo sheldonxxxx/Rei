@@ -1,4 +1,5 @@
 // The toolbar popup: pairing, the connection's state, and lending the current tab to Rei or taking it back.
+import { formatPairingInput } from "./pairing.ts";
 import type { PopupRequest, PopupStatus } from "./popup-protocol.ts";
 
 declare const chrome: {
@@ -30,11 +31,23 @@ const ask = async (request: PopupRequest) => {
   render(await chrome.runtime.sendMessage(tabId === undefined ? request : { ...request, tabId }));
 };
 
+const codeInput = $<HTMLInputElement>("code");
+codeInput.addEventListener("input", () => {
+  const formatted = formatPairingInput(codeInput.value);
+  if (formatted !== codeInput.value) codeInput.value = formatted;
+});
+codeInput.addEventListener("paste", (event) => {
+  const pasted = event.clipboardData?.getData("text");
+  if (pasted === undefined) return;
+  event.preventDefault();
+  codeInput.value = formatPairingInput(pasted);
+});
+
 $("pair-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  void ask({ type: "pair", code: $<HTMLInputElement>("code").value });
-  // Pairing answers over the socket; look again once it has had a moment.
-  setTimeout(() => void ask({ type: "status" }), 800);
+  void ask({ type: "pair", code: codeInput.value });
+  // Pairing proves the code over an ECDH channel; look again once it has had a moment.
+  setTimeout(() => void ask({ type: "status" }), 1200);
 });
 $("lend").addEventListener("click", () => void ask({ type: "lend" }));
 $("take-back").addEventListener("click", () => void ask({ type: "takeBack" }));

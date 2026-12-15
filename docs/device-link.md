@@ -123,10 +123,10 @@ The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei
 ### Pair it
 
 1. In Rei, open **Settings → This Mac**. Turn on **Lend from this Mac**, then on the **Browser** tab turn on **Lend your browser**.
-2. Choose **Pair a Browser**. Rei shows a six-digit code; it works once, for five minutes.
-3. Click the Rei extension in Chrome and enter the code.
+2. Choose **Pair a Browser**. Rei shows an eight-character code formatted `XXXX-XXXX` (Crockford Base32); it works once, for ten minutes, and closes after five wrong attempts.
+3. Click the Rei extension in Chrome and enter the code (hyphens, spaces and visually similar `O`/`I`/`L` are handled automatically).
 
-The status then reads **Connected: Chrome** with its version. Rei Link keeps the pairing secret in your Keychain and accepts only the extension that paired, and only from this Mac (it listens on `127.0.0.1`, ports 47610–47619). **Unpair** forgets the extension; it must be paired again before Rei can use your browser.
+The status then reads **Connected: Chrome** with its version. Rei Link keeps the pairing secret in your Keychain and accepts only the extension that paired, and only from this Mac (it listens on `127.0.0.1`, ports 47610–47619). Pairing uses an ephemeral P-256 ECDH exchange and a PBKDF2 code-derived key, and seals the long-lived secret with AES-GCM, so neither the code nor the secret crosses the loopback socket in plaintext. Every connection proves both sides with HMAC-SHA256 bound to the host, port, route and nonces before the extension sends any credential proof; an unauthenticated local process is dropped and the extension tries the next port. **Unpair** forgets the extension; it must be paired again before Rei can use your browser.
 
 ### What you see
 

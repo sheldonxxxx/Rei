@@ -1,6 +1,25 @@
-// The extension's socket to Rei Link on this Mac (spec §4.5): it finds Rei Link on the first of ports 47610–47619
-// that answers, pairs once with the six-digit code Rei.app shows, then says hello with the stored secret every time.
-// It reconnects with backoff while Rei Link is away, and pings while connected so Chrome keeps the service worker.
+// The extension's socket to Rei Link on this Mac (spec §4.2): it finds Rei Link on the first of ports 47610–47619
+// that answers and proves it is paired, pairs once with the eight-character Crockford Base32 code Rei.app shows
+// (ephemeral P-256 ECDH + PBKDF2/HKDF/AES-GCM; the code and secret never cross the socket in plaintext), then proves
+// the stored secret both ways with HMAC-SHA256 on every connect. It reconnects with backoff while Rei Link is away,
+// and pings while connected so Chrome keeps the service worker.
+import {
+  authHmac,
+  base64Url,
+  constantTimeEqual,
+  derivePairingKeys,
+  deriveSharedSecret,
+  type EphemeralKeyPair,
+  fromBase64Url,
+  generateEphemeralKeyPair,
+  isBase64Url32,
+  normalizePairingCode,
+  openSecret,
+  pairingAad,
+  pairingHmac,
+  randomBytes,
+  randomNonce,
+} from "./pairing.ts";
 import {
   type BrowserEvent,
   type BrowserInfo,
@@ -63,6 +82,44 @@ export interface SocketLike {
 
 const OPEN = 1;
 
+interface PairAttempt {
+  code: string;
+  privateKey: CryptoKey;
+  publicKey: Uint8Array;
+  salt: Uint8Array;
+  clientNonce: string;
+}
+
+type Mode = { kind: "hello"; secret: string } | { kind: "pair"; code: string };
+
+interface ScanFailures {
+  refusal?: string;
+  pairProofFailed?: boolean;
+  authProofFailed?: boolean;
+}
+
+type PortPhase =
+  | "await_pair_challenge"
+  | "verifying_pair_challenge"
+  | "await_paired"
+  | "verifying_paired"
+  | "await_challenge"
+  | "verifying_challenge"
+  | "await_ready"
+  | "connected";
+
+interface PortContext {
+  port: number;
+  clientNonce: string;
+  phase: PortPhase;
+  channelKey?: Uint8Array;
+  pairingServerNonce?: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
 export class RelayConnection {
   readonly #deps: ConnectionDeps;
   #state: ConnectionState = { state: "connecting" };
@@ -70,6 +127,7 @@ export class RelayConnection {
   #timer: unknown;
   #ping: unknown;
   #attempt = 0;
+  #mode: Mode | undefined;
   /** Bumped by every new start, so a late answer from an older attempt is ignored. */
   #generation = 0;
 
@@ -85,26 +143,35 @@ export class RelayConnection {
   async start(): Promise<void> {
     const secret = await this.#secret();
     if (!secret) {
+      this.#stop();
       this.#set({ state: "unpaired" });
       return;
     }
-    this.#connect({ type: "hello", secret, browser: this.#deps.browser });
+    this.#stop();
+    const generation = this.#generation;
+    this.#activate(generation, { kind: "hello", secret });
   }
 
-  /** Pairs with the code Rei.app shows (six digits). */
-  pair(code: string): void {
-    const trimmed = code.replace(/\s+/g, "");
-    if (!/^\d{6}$/.test(trimmed)) {
-      this.#set({ state: "refused", reason: "The code is the six digits Rei shows under This Mac → Browser." });
+  /** Pairs with the eight-character Crockford Base32 code Rei.app shows (`XXXX-XXXX`, or without the hyphen). */
+  async pair(code: string): Promise<void> {
+    const normalized = normalizePairingCode(code);
+    if (!normalized) {
+      this.#stop();
+      this.#set({
+        state: "refused",
+        reason: "The code is eight characters (XXXX-XXXX) from Rei under This Mac → Browser.",
+      });
       return;
     }
-    this.#connect({ type: "pair", code: trimmed, browser: this.#deps.browser, id: this.#deps.extensionId });
+    this.#stop();
+    this.#activate(this.#generation, { kind: "pair", code: normalized });
   }
 
   /** Forgets the pairing and closes the socket. */
   async unpair(): Promise<void> {
     await this.#deps.storage.remove([SECRET_KEY]);
     this.#stop();
+    this.#mode = undefined;
     this.#set({ state: "unpaired" });
   }
 
@@ -117,78 +184,343 @@ export class RelayConnection {
     this.send({ type: "event", event });
   }
 
-  /** Tries each port in turn with `first` as the opening frame. */
-  #connect(first: ToRelay): void {
-    this.#stop();
-    const generation = ++this.#generation;
+  #activate(generation: number, mode: Mode): void {
+    if (generation !== this.#generation) return;
+    this.#mode = mode;
+    this.#attempt = 0;
     this.#set({ state: "connecting" });
-    const tryPort = (index: number) => {
+    this.#scan(mode, generation, 0, {});
+  }
+
+  /** Scans candidate ports from `index`, authenticating the chosen server before sending any credential proof. */
+  #scan(mode: Mode, generation: number, index: number, failures: ScanFailures): void {
+    if (generation !== this.#generation) return;
+    const port = RELAY_PORTS[index];
+    if (port === undefined) {
+      this.#scanEnded(mode, generation, failures);
+      return;
+    }
+
+    let currentMode: Mode = mode;
+    const socket = this.#deps.socket(`ws://127.0.0.1:${port}${RELAY_PATH}`);
+    this.#socket = socket;
+    const context: PortContext =
+      currentMode.kind === "pair"
+        ? { port, clientNonce: "", phase: "await_pair_challenge" }
+        : { port, clientNonce: randomNonce(), phase: "await_challenge" };
+    let pairAttempt: PairAttempt | undefined;
+    let finished = false;
+    let ready = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      this.#clearTimer();
+      socket.onopen = socket.onerror = socket.onmessage = socket.onclose = null;
+      socket.close();
+      if (this.#socket === socket) this.#socket = undefined;
+    };
+    const current = () => !finished && generation === this.#generation && this.#socket === socket;
+    const failPort = () => {
+      if (finished) return;
+      finish();
       if (generation !== this.#generation) return;
-      const port = RELAY_PORTS[index];
-      if (port === undefined) {
-        this.#set({ state: "offline" });
-        this.#retry(first, generation);
+      this.#scan(currentMode, generation, index + 1, failures);
+    };
+    const arm = () => {
+      this.#clearTimer();
+      this.#timer = this.#deps.setTimeout(() => {
+        if (current()) failPort();
+      }, ANSWER_MS);
+    };
+    const send = (frame: ToRelay): boolean => {
+      if (!current() || socket.readyState !== OPEN) {
+        failPort();
+        return false;
+      }
+      try {
+        socket.send(JSON.stringify(frame));
+      } catch {
+        failPort();
+        return false;
+      }
+      arm();
+      return true;
+    };
+    const sendHello = (secret: string) => {
+      currentMode = { kind: "hello", secret };
+      this.#mode = currentMode;
+      context.clientNonce = randomNonce();
+      context.phase = "await_challenge";
+      return send({
+        type: "hello",
+        extensionId: this.#deps.extensionId,
+        browser: this.#deps.browser,
+        clientNonce: context.clientNonce,
+      });
+    };
+
+    socket.onerror = () => {
+      if (!finished && !ready) failPort();
+    };
+    socket.onclose = () => {
+      if (!ready) {
+        if (!finished) failPort();
         return;
       }
-      let answered = false;
-      let ready = false;
-      const socket = this.#deps.socket(`ws://127.0.0.1:${port}${RELAY_PATH}`);
-      this.#socket = socket;
-      const next = () => {
-        if (answered) return;
-        answered = true;
-        this.#clearTimer();
-        socket.onclose = socket.onerror = socket.onmessage = null;
-        socket.close();
-        tryPort(index + 1);
-      };
-      socket.onerror = next;
-      socket.onclose = () => {
-        if (!ready) return next();
-        this.#lost(first, generation);
-      };
-      socket.onopen = () => {
-        socket.send(JSON.stringify(first));
-        this.#timer = this.#deps.setTimeout(next, ANSWER_MS);
-      };
-      socket.onmessage = (message) => {
-        let frame: FromRelay;
+      finished = true;
+      this.#lost(currentMode, generation, socket);
+    };
+    socket.onopen = () => {
+      if (!current()) return;
+      if (currentMode.kind === "pair") {
+        const code = currentMode.code;
+        void (async () => {
+          try {
+            const ephemeral: EphemeralKeyPair = await generateEphemeralKeyPair();
+            if (!current() || context.phase !== "await_pair_challenge" || currentMode.kind !== "pair") return;
+            const attempt: PairAttempt = {
+              code,
+              privateKey: ephemeral.privateKey,
+              publicKey: ephemeral.publicKey,
+              salt: randomBytes(32),
+              clientNonce: randomNonce(),
+            };
+            pairAttempt = attempt;
+            context.clientNonce = attempt.clientNonce;
+            send({
+              type: "pair",
+              id: this.#deps.extensionId,
+              browser: this.#deps.browser,
+              publicKey: base64Url(attempt.publicKey),
+              salt: base64Url(attempt.salt),
+              clientNonce: attempt.clientNonce,
+            });
+          } catch {
+            if (current()) failPort();
+          }
+        })();
+      } else {
+        send({
+          type: "hello",
+          extensionId: this.#deps.extensionId,
+          browser: this.#deps.browser,
+          clientNonce: context.clientNonce,
+        });
+      }
+    };
+    socket.onmessage = (message) => {
+      if (generation !== this.#generation || this.#socket !== socket || (finished && !ready)) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(String(message.data));
+      } catch {
+        failPort();
+        return;
+      }
+      if (!isRecord(parsed) || typeof parsed.type !== "string") {
+        failPort();
+        return;
+      }
+      const frame = parsed as FromRelay;
+      if (ready) {
+        this.#handle(frame, socket);
+        return;
+      }
+      void (async () => {
         try {
-          frame = JSON.parse(String(message.data)) as FromRelay;
-        } catch {
-          return next();
-        }
-        if (!ready) {
+          if (frame.type === "pair_challenge") {
+            if (
+              currentMode.kind !== "pair" ||
+              context.phase !== "await_pair_challenge" ||
+              !pairAttempt ||
+              pairAttempt.code !== currentMode.code ||
+              typeof frame.publicKey !== "string" ||
+              !isBase64Url32(frame.serverNonce) ||
+              !isBase64Url32(frame.hmac)
+            ) {
+              failPort();
+              return;
+            }
+            context.phase = "verifying_pair_challenge";
+            const attempt = pairAttempt;
+            const peerPublicKey = fromBase64Url(frame.publicKey);
+            const shared = await deriveSharedSecret(attempt.privateKey, peerPublicKey);
+            const keys = await derivePairingKeys(attempt.code, attempt.salt, shared);
+            const serverProof = await pairingHmac(
+              keys.confirmKey,
+              "server",
+              port,
+              RELAY_PATH,
+              attempt.clientNonce,
+              frame.serverNonce,
+            );
+            if (!current()) return;
+            if (!constantTimeEqual(frame.hmac, serverProof)) {
+              // A wrong code and a local impostor look the same here. Drop before sending any proof and try the
+              // next candidate port.
+              failures.pairProofFailed = true;
+              failPort();
+              return;
+            }
+            const clientProof = await pairingHmac(
+              keys.confirmKey,
+              "client",
+              port,
+              RELAY_PATH,
+              attempt.clientNonce,
+              frame.serverNonce,
+            );
+            if (!current()) return;
+            context.channelKey = keys.channelKey;
+            context.pairingServerNonce = frame.serverNonce;
+            context.phase = "await_paired";
+            send({ type: "pair_auth", hmac: clientProof });
+            return;
+          }
           if (frame.type === "paired") {
-            void this.#deps.storage.set({ [SECRET_KEY]: frame.secret });
-            // Reconnecting after this says hello with the new secret.
-            first = { type: "hello", secret: frame.secret, browser: this.#deps.browser };
+            if (
+              currentMode.kind !== "pair" ||
+              context.phase !== "await_paired" ||
+              !pairAttempt ||
+              !context.channelKey ||
+              !context.pairingServerNonce ||
+              typeof frame.iv !== "string" ||
+              typeof frame.ciphertext !== "string" ||
+              typeof frame.tag !== "string"
+            ) {
+              failPort();
+              return;
+            }
+            context.phase = "verifying_paired";
+            const attempt = pairAttempt;
+            const channelKey = context.channelKey;
+            const aad = pairingAad(port, RELAY_PATH, attempt.clientNonce, context.pairingServerNonce);
+            const secret = await openSecret(
+              { iv: frame.iv, ciphertext: frame.ciphertext, tag: frame.tag },
+              channelKey,
+              aad,
+            );
+            if (!current()) return;
+            if (secret.length === 0) {
+              failPort();
+              return;
+            }
+            await this.#deps.storage.set({ [SECRET_KEY]: secret });
+            if (!current()) return;
+            // From here on this is an ordinary paired connection that still has to pass the mutual HMAC challenge.
+            if (!sendHello(secret)) return;
+            return;
+          }
+          if (frame.type === "challenge") {
+            if (
+              context.phase !== "await_challenge" ||
+              !isBase64Url32(frame.serverNonce) ||
+              !isBase64Url32(frame.hmac)
+            ) {
+              failPort();
+              return;
+            }
+            context.phase = "verifying_challenge";
+            const secret = currentMode.kind === "hello" ? currentMode.secret : undefined;
+            if (!secret) {
+              failPort();
+              return;
+            }
+            const serverProof = await authHmac(
+              secret,
+              "server",
+              port,
+              RELAY_PATH,
+              context.clientNonce,
+              frame.serverNonce,
+            );
+            if (!current()) return;
+            if (!constantTimeEqual(frame.hmac, serverProof)) {
+              // Never send clientHmac to a server that could not prove it knows the paired secret.
+              failures.authProofFailed = true;
+              failPort();
+              return;
+            }
+            const clientProof = await authHmac(
+              secret,
+              "client",
+              port,
+              RELAY_PATH,
+              context.clientNonce,
+              frame.serverNonce,
+            );
+            if (!current()) return;
+            context.phase = "await_ready";
+            send({ type: "auth", hmac: clientProof });
+            return;
+          }
+          if (frame.type === "ready") {
+            if (context.phase !== "await_ready" || currentMode.kind !== "hello") {
+              failPort();
+              return;
+            }
+            finished = true;
+            ready = true;
+            context.phase = "connected";
+            this.#clearTimer();
+            this.#attempt = 0;
+            this.#socket = socket;
+            this.#mode = currentMode;
+            this.#set({ state: "connected", port });
+            this.#deps.onBlocked(Array.isArray(frame.blocked) ? frame.blocked : []);
+            this.#deps.onDownloadDir?.(typeof frame.downloadDir === "string" ? frame.downloadDir : undefined);
+            if (isRecord(frame.settings)) this.#deps.onSettings?.(frame.settings as BrowserSettings);
+            this.#keepAlive(socket);
             return;
           }
           if (frame.type === "refused") {
-            answered = true;
-            this.#clearTimer();
-            socket.onclose = null;
-            socket.close();
-            if (first.type === "hello") void this.#deps.storage.remove([SECRET_KEY]);
-            this.#set({ state: "refused", reason: frame.reason });
+            failures.refusal = typeof frame.reason === "string" ? frame.reason : "Rei refused the browser.";
+            failPort();
             return;
           }
-          if (frame.type !== "ready") return next();
-          answered = ready = true;
-          this.#clearTimer();
-          this.#attempt = 0;
-          this.#set({ state: "connected", port });
-          this.#deps.onBlocked(frame.blocked);
-          this.#deps.onDownloadDir?.(frame.downloadDir);
-          if (frame.settings) this.#deps.onSettings?.(frame.settings);
-          this.#keepAlive(socket);
-          return;
+          failPort();
+        } catch {
+          if (current()) {
+            failPort();
+          }
         }
-        this.#handle(frame, socket);
-      };
+      })();
     };
-    tryPort(0);
+  }
+
+  #scanEnded(mode: Mode, generation: number, failures: ScanFailures): void {
+    if (generation !== this.#generation) return;
+    if (mode.kind === "pair") {
+      if (failures.pairProofFailed) {
+        this.#set({
+          state: "refused",
+          reason:
+            "That code is not the one Rei shows, or Rei Link is not the one answering. Check the code and try again.",
+        });
+        return;
+      }
+      if (failures.refusal !== undefined) {
+        this.#set({ state: "refused", reason: failures.refusal });
+        return;
+      }
+    } else {
+      if (failures.refusal !== undefined) {
+        // A refusal before the server proved its HMAC is unauthenticated: keep the stored secret so an impostor
+        // cannot wipe the pairing. Explicit unpair (or re-pairing) is what forgets it.
+        this.#set({ state: "refused", reason: failures.refusal });
+        return;
+      }
+      if (failures.authProofFailed) {
+        this.#set({
+          state: "refused",
+          reason: "Rei Link could not prove it is paired with this browser. Pair it again under This Mac → Browser.",
+        });
+        return;
+      }
+    }
+    this.#set({ state: "offline" });
+    this.#retry(this.#mode ?? mode, generation);
   }
 
   #handle(frame: FromRelay, socket: SocketLike): void {
@@ -211,20 +543,23 @@ export class RelayConnection {
       );
   }
 
-  #lost(first: ToRelay, generation: number): void {
-    if (generation !== this.#generation) return;
+  #lost(mode: Mode, generation: number, socket: SocketLike): void {
+    if (generation !== this.#generation || this.#socket !== socket) return;
     this.#socket = undefined;
     this.#stopPing();
+    this.#clearTimer();
     this.#deps.onDisconnect();
     this.#set({ state: "offline" });
-    this.#retry(first, generation);
+    this.#retry(this.#mode ?? mode, generation);
   }
 
-  #retry(first: ToRelay, generation: number): void {
+  #retry(mode: Mode, generation: number): void {
     const delay = BACKOFF_MS[Math.min(this.#attempt, BACKOFF_MS.length - 1)]!;
     this.#attempt++;
     this.#timer = this.#deps.setTimeout(() => {
-      if (generation === this.#generation) this.#connect(first);
+      if (generation !== this.#generation) return;
+      this.#set({ state: "connecting" });
+      this.#scan(this.#mode ?? mode, generation, 0, {});
     }, delay);
   }
 
@@ -240,6 +575,7 @@ export class RelayConnection {
 
   #stop(): void {
     this.#generation++;
+    this.#mode = undefined;
     this.#clearTimer();
     this.#stopPing();
     const socket = this.#socket;
