@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
+import { TooltipProvider } from "@/components/primitives/tooltip.tsx";
 import { installNativeViewerChrome } from "../lib/nativeViewerChrome.ts";
 import type { OfficePreflight, SheetInfo } from "../lib/officePreflight.ts";
 import { Icon } from "./Icon.tsx";
@@ -170,7 +171,8 @@ export function NativeDocument({
     };
   }, [bytes, name]);
   const inspected = sheets[sheetIndex]?.cells[cell.toUpperCase()];
-  return (
+  // Standalone entries (the Android viewer) do not mount the web shell's provider, and the toolbar uses tooltips.
+  const content = (
     <div className="native-document-wrap">
       {!loading && (
         <div className="native-toolbar" role="group" aria-label="Document controls">
@@ -350,6 +352,7 @@ export function NativeDocument({
       </div>
     </div>
   );
+  return <TooltipProvider delayDuration={400}>{content}</TooltipProvider>;
 }
 function locationOf(state: FileViewerViewState | null, name: string): FileReference["location"] {
   if (!state) return undefined;
