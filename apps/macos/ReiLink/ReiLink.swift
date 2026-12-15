@@ -36,6 +36,7 @@ final class LinkController {
     secrets: DevLink.target == nil
       ? LinkIdentity.team.map { KeychainMcpSecretStore(team: $0) as McpSecretStore } ?? FileMcpSecretStore.unavailable
       : FileMcpSecretStore(url: FileManager.default.temporaryDirectory.appending(path: "rei-link-dev-mcp.json")))
+  private lazy var envStreams = EnvStreams(client: client)
   private var idleQuit: Task<Void, Never>?
 
   var settings: LinkSettings { store.settings }
@@ -48,6 +49,8 @@ final class LinkController {
         paired: relay.paired,
         connected: relay.browser.map { "\($0["name"].text) \($0["version"].text)".trimmingCharacters(in: .whitespaces) },
         code: relay.code?.value, codeExpires: relay.code?.expires),
+      folderStatuses: envStreams.folderStatuses,
+      workspaceActivity: envStreams.activity,
       mcp: mcp.status)
   }
 
@@ -62,8 +65,16 @@ final class LinkController {
     }
     relay.transferBytes = { [weak self] in self?.client.transferBytes ?? 0 }
     mcp.onChange = { [weak self] in self?.refresh() }
+    envStreams.onChange = { [weak self] in
+      self?.link()
+      self?.refresh()
+    }
     NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) {
-      [weak self] _ in MainActor.assumeIsolated { self?.mcp.terminateAll() }
+      [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.mcp.terminateAll()
+        self?.envStreams.terminateAll()
+      }
     }
     client.handle("mcp") { [weak self] channel, method, params in
       guard let self else { throw CancellationError() }
@@ -73,11 +84,20 @@ final class LinkController {
       guard let self else { throw CancellationError() }
       return try await self.relay.call(method, params)
     }
+    client.handle("env") { [weak self] channel, method, params in
+      guard let self else { throw CancellationError() }
+      return try await self.envStreams.call(channel, method, params)
+    }
+    client.handle("env-outside") { [weak self] channel, method, params in
+      guard let self else { throw CancellationError() }
+      return try await self.envStreams.call(channel, method, params)
+    }
     if let dev = DevLink.target {
       var settings = store.settings
       settings.server = dev.server
       settings.lend = true
       settings.browser = settings.browser || DevLink.browser
+      settings.foldersEnabled = settings.foldersEnabled || DevLink.folders
       store.save(settings)
     }
     menu.onStop = { [weak self] in self?.stopLending() }
@@ -110,7 +130,7 @@ final class LinkController {
   private func handle(_ data: Data) -> Data {
     if let request = try? JSONDecoder().decode(LinkRequest.self, from: data) {
       switch request.op {
-      case .status: break
+      case .status: envStreams.recheckFoldersIfNeeded()
       case .update: if let settings = request.settings { update(settings) }
       case .signedIn: if let server = request.server { signedIn(server) }
       case .signedOut: signedOut()
@@ -157,6 +177,7 @@ final class LinkController {
     let settings = store.settings
     relay.set(on: settings.lend && settings.browser && settings.server != nil, blocked: settings.blockedOrigins)
     mcp.set(settings.mcpServers, lending: settings.lend && settings.server != nil)
+    envStreams.set(settings, lending: settings.lend && settings.server != nil)
     if DevLink.target != nil, settings.browser, !relay.paired, relay.code == nil {
       // No Rei.app to show the code in development: print it.
       NSLog("Rei Link: browser pairing code %@", relay.beginPairing())
@@ -205,11 +226,12 @@ final class LinkController {
     }
   }
 
-  /// What this Mac lends: the browser while its switch is on and the extension is connected, and the enabled MCP
-  /// servers. Folders fill in the rest as they arrive.
+  /// What this Mac lends: the browser while its switch is on and the extension is connected, added folders while their
+  /// switch is on, and the enabled MCP servers.
   private func offers(_ settings: LinkSettings) -> LinkWire.Offers {
     var offers = LinkWire.Offers()
     if settings.browser, let browser = relay.browser { offers.browser = browser }
+    offers.workspace = envStreams.offer
     offers.mcp = mcp.offers
     return offers
   }
@@ -310,6 +332,15 @@ enum DevLink {
   static let browser: Bool = {
     #if DEBUG
       return target != nil && ProcessInfo.processInfo.environment["REI_LINK_DEV_BROWSER"] == "1"
+    #else
+      return false
+    #endif
+  }()
+
+  /// `REI_LINK_DEV_FOLDERS=1` also lends the folders configured in `rei-link-dev.json`.
+  static let folders: Bool = {
+    #if DEBUG
+      return target != nil && ProcessInfo.processInfo.environment["REI_LINK_DEV_FOLDERS"] == "1"
     #else
       return false
     #endif

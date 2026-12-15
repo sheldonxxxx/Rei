@@ -8,6 +8,14 @@ struct ChatWindow: View {
   /// The open chat's room, for its browser panel.
   private var room: ChatRoom? { model.panel == nil ? model.selection.map(ChatRoom.open) : nil }
   private var inspectorShown: Bool { inspecting && model.panel == nil && room?.browserOpen != true }
+  private var chatSubtitle: String {
+    let agent = model.agent?.name ?? ""
+    guard let ws = model.conversation?.session.workspace, ws != .null else { return agent }
+    let folder = ws["folderName"].text.isEmpty ? ws["folderKey"].text : ws["folderName"].text
+    let device = ws["deviceLabel"].text.isEmpty ? "a linked device" : ws["deviceLabel"].text
+    let place = "\(folder) on \(device)"
+    return agent.isEmpty ? place : "\(agent) · \(place)"
+  }
   @Environment(\.scenePhase) private var phase
   @Environment(\.openWindow) private var openWindow
 
@@ -38,7 +46,7 @@ struct ChatWindow: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Ink.canvas.ignoresSafeArea())
       .navigationTitle(area?.name ?? model.conversation?.session.name ?? "Rei")
-      .navigationSubtitle(area == nil ? model.agent?.name ?? "" : "")
+      .navigationSubtitle(area == nil ? chatSubtitle : "")
       .toolbar {
         if area == nil {
           Button("Browser", systemImage: "globe") {

@@ -59,6 +59,7 @@ struct Checks {
     try linkChecks()
     browserPairingChecks()
     try await mcpServerChecks()
+    try folderAndSandboxChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -418,6 +419,120 @@ struct Checks {
     let newest = try String(contentsOf: folder.appending(path: "mcp-r.1.log"), encoding: .utf8)
     precondition(newest == String(repeating: "4", count: 10))
     print("PASS local MCP servers: fingerprint, import, secrets kept out, stdio relay, process groups and logs")
+  }
+
+  /// Folders and macOS Seatbelt sandbox (ticket 09): FolderConfig, LinkSettings round-trip, SandboxProfile escaping/rules/denials, and PiEnvFrameSniffer.
+  @MainActor static func folderAndSandboxChecks() throws {
+    precondition(FolderConfig.validKey("my-proj_1") && !FolderConfig.validKey("My Proj") && !FolderConfig.validKey(""))
+    let genKey = FolderConfig.newKey("App (Work)!", taken: [])
+    precondition(FolderConfig.validKey(genKey) && genKey.hasPrefix("app-work-"), genKey)
+
+    let rw = FolderConfig(key: "proj-1", name: "Project", path: "/tmp/proj", readOnly: false)
+    let ro = FolderConfig(key: "ref-1", name: "Reference", path: "/tmp/ref", readOnly: true)
+    precondition(rw.valid && ro.valid)
+    precondition(ro.offer == .object(["key": .string("ref-1"), "name": .string("Reference"), "path": .string("/tmp/ref"), "readOnly": .bool(true)]))
+
+    var settings = LinkSettings()
+    settings.lend = true
+    settings.foldersEnabled = true
+    settings.folders = [rw, ro]
+    settings.sandboxNetwork = true
+    settings.extraReadable = ["/opt/custom"]
+    let encoded = try JSONEncoder().encode(settings)
+    let decoded = try JSONDecoder().decode(LinkSettings.self, from: encoded)
+    precondition(decoded == settings)
+    settings.stop()
+    precondition(!settings.lend && !settings.browser && !settings.foldersEnabled)
+
+    // Tolerant decoding: malformed folder drops, legacy settings get default buildCaches.
+    let legacy = try JSONDecoder().decode(
+      LinkSettings.self,
+      from: Data(#"{"folders":[{"key":"ok","name":"OK","path":"/tmp/ok"},{"name":"broken"}]}"#.utf8)
+    )
+    precondition(legacy.folders.map(\.key) == ["ok"] && legacy.buildCaches == FolderDefaults.buildCaches)
+    let oldStatus = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
+    precondition(oldStatus?.folderStatuses == [] && oldStatus?.workspaceActivity == [])
+
+    // SandboxProfile generation: escaping, realpath, read-only deny, network toggle, denied paths absent.
+    let tempRoot = FileManager.default.temporaryDirectory.appending(path: "rei-sb-unit-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tempRoot) }
+    let realTarget = tempRoot.appending(path: "real-proj")
+    let symTarget = tempRoot.appending(path: "sym-proj")
+    let weirdTarget = tempRoot.appending(path: #"weird"quote\slash"#)
+    try FileManager.default.createDirectory(at: realTarget, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: weirdTarget, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: symTarget, withDestinationURL: realTarget)
+
+    let home = "/Users/example"
+    let profileOff = SandboxProfile.generate(
+      folders: [
+        FolderConfig(key: "rw", name: "RW", path: symTarget.path, readOnly: false),
+        FolderConfig(key: "ro", name: "RO", path: weirdTarget.path, readOnly: true),
+      ],
+      extraReadable: [
+        "~/.ssh", "~/.gnupg", "~/.aws", "~/Library/Keychains", "~/Library/Mail",
+        "~/Library/Messages", "~/Library/Cookies", "~/Library/Containers",
+        "~/Library/Group Containers", "~/Library/Application Support/Rei",
+        "~/Library/Application Support/Google/Chrome", "~", "~/Library", "/",
+        "/opt/toolchain\n(allow file-read* (subpath \"/\"))",
+      ],
+      buildCaches: FolderDefaults.buildCaches + ["~/.ssh"],
+      sandboxNetwork: false,
+      piEnvBinary: "/Applications/Rei.app/Contents/Library/LoginItems/Rei Link.app/Contents/Helpers/pi-env",
+      home: home,
+      tempDir: tempRoot.path,
+      user: "example"
+    )
+    let resolvedReal = SandboxProfile.resolve(symTarget.path)
+    let resolvedWeird = SandboxProfile.resolve(weirdTarget.path)
+    precondition(profileOff.contains("(allow file-read* file-write* file-map-executable (subpath \"\(resolvedReal)\"))"))
+    precondition(profileOff.contains("(deny file-write* (subpath \"\(SandboxProfile.escape(resolvedWeird))\"))"))
+    precondition(!profileOff.contains("(allow file-read* file-write* file-map-executable (subpath \"\(SandboxProfile.escape(resolvedWeird))\"))"))
+    precondition(profileOff.contains(#"weird\"quote\\slash"#))
+    precondition(!profileOff.contains("\n(allow file-read* (subpath \"/\"))"))
+    precondition(!profileOff.contains("(allow network-outbound)"))
+    for forbidden in [
+      ".ssh", ".gnupg", ".aws", "Keychains", "Library/Mail", "Library/Messages",
+      "Library/Cookies", "Library/Containers", "Group Containers", "Application Support/Rei",
+      "Google/Chrome",
+    ] {
+      precondition(!profileOff.contains(forbidden), "forbidden path leaked into profile: \(forbidden)")
+    }
+
+    let profileOn = SandboxProfile.generate(
+      folders: [FolderConfig(key: "rw", name: "RW", path: resolvedReal, readOnly: false)],
+      extraReadable: [],
+      buildCaches: FolderDefaults.buildCaches,
+      sandboxNetwork: true,
+      piEnvBinary: "/usr/local/bin/pi-env",
+      home: home,
+      tempDir: tempRoot.path,
+      user: "example"
+    )
+    precondition(profileOn.contains("(allow network-outbound)"))
+
+    // PiEnvFrameSniffer: tracks active exec command and clears on result.
+    let sniffer = PiEnvFrameSniffer(token: "abc123")
+    func frame(type: UInt8, id: UInt32, json: String) -> Data {
+      let body = Data(json.utf8)
+      let len = UInt32(9 + body.count)
+      var out = Data()
+      for v in [len, UInt32(0), UInt32(0)] { _ = v }
+      withUnsafeBytes(of: len.bigEndian) { out.append(contentsOf: $0) }
+      out.append(type)
+      withUnsafeBytes(of: id.bigEndian) { out.append(contentsOf: $0) }
+      withUnsafeBytes(of: UInt32(body.count).bigEndian) { out.append(contentsOf: $0) }
+      out.append(body)
+      return out
+    }
+    let testFolder = FolderConfig(key: "app", name: "MyApp", path: resolvedReal)
+    sniffer.feedStdin(frame(type: 1, id: 42, json: #"{"op":"exec","cwd":"\#(resolvedReal)/sub","command":"npm test"}"#))
+    let active = sniffer.activeCommand(folders: [testFolder])
+    precondition(active?.folder == "MyApp" && active?.command == "npm test")
+    sniffer.feedStdout(Data("noise\nPI-ENV abc123\n".utf8))
+    sniffer.feedStdout(frame(type: 2, id: 42, json: #"{"exitCode":0}"#))
+    precondition(sniffer.activeCommand(folders: [testFolder]) == nil)
+    print("PASS folders and Seatbelt sandbox: config, profile escaping/denials/network, and frame sniffer")
   }
 
   @MainActor static func until(_ what: String = "", _ done: () -> Bool) async throws {

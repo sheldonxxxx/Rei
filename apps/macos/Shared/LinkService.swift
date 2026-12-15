@@ -9,8 +9,16 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var lend = false
   /// Lend the owner's browser (needs the Rei extension).
   var browser = false
-  /// Folders a chat can work in (filled by the folders ticket).
-  var folders: [Value] = []
+  /// Lend added folders so chats can work in them.
+  var foldersEnabled = false
+  /// Folders a chat can work in.
+  var folders: [FolderConfig] = []
+  /// Allow outbound network inside the device's Seatbelt sandbox.
+  var sandboxNetwork = false
+  /// Extra paths readable (read-only) inside the device's Seatbelt sandbox.
+  var extraReadable: [String] = []
+  /// Build caches writable inside the device's Seatbelt sandbox.
+  var buildCaches: [String] = FolderDefaults.buildCaches
   /// Local MCP servers the owner lends; environment values are in the Keychain, not here.
   var mcpServers: [McpServerConfig] = []
   /// Sites the agent may never open in the owner's browser (origins).
@@ -24,7 +32,13 @@ struct LinkSettings: Codable, Equatable, Sendable {
     server = try c.decodeIfPresent(String.self, forKey: .server)
     lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? false
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
-    folders = try c.decodeIfPresent([Value].self, forKey: .folders) ?? []
+    foldersEnabled = try c.decodeIfPresent(Bool.self, forKey: .foldersEnabled) ?? false
+    folders = (try c.decodeIfPresent([Value].self, forKey: .folders) ?? []).compactMap { entry in
+      (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(FolderConfig.self, from: $0) }
+    }
+    sandboxNetwork = try c.decodeIfPresent(Bool.self, forKey: .sandboxNetwork) ?? false
+    extraReadable = try c.decodeIfPresent([String].self, forKey: .extraReadable) ?? []
+    buildCaches = try c.decodeIfPresent([String].self, forKey: .buildCaches) ?? FolderDefaults.buildCaches
     // One unreadable entry does not cost the others.
     mcpServers = (try c.decodeIfPresent([Value].self, forKey: .mcpServers) ?? []).compactMap { entry in
       (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(McpServerConfig.self, from: $0) }
@@ -37,6 +51,7 @@ struct LinkSettings: Codable, Equatable, Sendable {
   mutating func stop() {
     lend = false
     browser = false
+    foldersEnabled = false
   }
 }
 
@@ -89,12 +104,17 @@ struct LinkStatus: Codable, Equatable, Sendable {
   var needsApproval = false
   /// The owner's browser and its extension.
   var browser: BrowserStatus?
+  /// Readability status of each added folder (TCC privacy checks).
+  var folderStatuses: [FolderStatus] = []
+  /// Commands running right now in device workspaces.
+  var workspaceActivity: [WorkspaceActivity] = []
   /// The local MCP servers: running or not, their last error, missing environment values.
   var mcp: [McpServerStatus] = []
 
   init(
     state: State, settings: LinkSettings, deviceLabel: String? = nil, busy: Int = 0, problem: String? = nil,
-    needsApproval: Bool = false, browser: BrowserStatus? = nil, mcp: [McpServerStatus] = []
+    needsApproval: Bool = false, browser: BrowserStatus? = nil, folderStatuses: [FolderStatus] = [],
+    workspaceActivity: [WorkspaceActivity] = [], mcp: [McpServerStatus] = []
   ) {
     self.state = state
     self.settings = settings
@@ -103,6 +123,8 @@ struct LinkStatus: Codable, Equatable, Sendable {
     self.problem = problem
     self.needsApproval = needsApproval
     self.browser = browser
+    self.folderStatuses = folderStatuses
+    self.workspaceActivity = workspaceActivity
     self.mcp = mcp
   }
 
@@ -115,6 +137,8 @@ struct LinkStatus: Codable, Equatable, Sendable {
     problem = try c.decodeIfPresent(String.self, forKey: .problem)
     needsApproval = try c.decodeIfPresent(Bool.self, forKey: .needsApproval) ?? false
     browser = try c.decodeIfPresent(BrowserStatus.self, forKey: .browser)
+    folderStatuses = try c.decodeIfPresent([FolderStatus].self, forKey: .folderStatuses) ?? []
+    workspaceActivity = try c.decodeIfPresent([WorkspaceActivity].self, forKey: .workspaceActivity) ?? []
     mcp = try c.decodeIfPresent([McpServerStatus].self, forKey: .mcp) ?? []
   }
 

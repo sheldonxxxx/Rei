@@ -31,6 +31,7 @@ struct Chat: Decodable, Identifiable {
   let pendingApprovals, unread: Int?
   let profile: String?
   let browser: Value?
+  let workspace: Value?
   let parentSessionId, triggerId: String?
   let forkedFrom: Value?
   let createdAt: Double?

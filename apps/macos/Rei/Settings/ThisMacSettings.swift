@@ -15,7 +15,7 @@ struct ThisMacSettings: View {
       switch tab {
       case .lending: ThisMacLending(model: model)
       case .browser: ThisMacBrowser(model: model)
-      case .folders: ThisMacPlaceholder(text: "Folders you add here can be chosen as a chat's workspace.")
+      case .folders: ThisMacFolders(model: model)
       case .mcp: ThisMacMcpServers(model: model)
       }
     }
@@ -36,13 +36,18 @@ enum ThisMacTab: String, Hashable {
 
 /// The settings Rei Link holds, or the defaults while it is not running.
 @MainActor
-private func linkSettings() -> LinkSettings { LinkHelper.shared.status?.settings ?? LinkSettings() }
+func linkSettings() -> LinkSettings { LinkHelper.shared.status?.settings ?? LinkSettings() }
 
 @MainActor
-private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
+func changeLinkSettings(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
   var settings = linkSettings()
   edit(&settings)
   Task { await LinkHelper.shared.update(settings, server: model.api.origin.absoluteString) }
+}
+
+@MainActor
+private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
+  changeLinkSettings(model, edit)
 }
 
 /// Saves a settings change, waits for Rei Link to take it, then sends environment values for the servers it names.
@@ -231,17 +236,6 @@ private struct ThisMacBrowser: View {
       ["http", "https"].contains(scheme), let host = parts.host?.lowercased(), !host.isEmpty
     else { return nil }
     return "\(scheme)://\(host)" + (parts.port.map { ":\($0)" } ?? "")
-  }
-}
-
-private struct ThisMacPlaceholder: View {
-  let text: String
-
-  var body: some View {
-    Form {
-      Section { Text(text).foregroundStyle(Ink.support) }
-    }
-    .generalForm()
   }
 }
 

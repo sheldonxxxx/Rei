@@ -112,6 +112,7 @@
 			buildPhases = (
 				A1D0C0DE0000000000000005 /* Sources */,
 				A1D0C0DE0000000000000006 /* Resources */,
+				A1D0C0DE000000000000000E /* Bundle pi-env */,
 			);
 			buildRules = (
 			);
@@ -173,6 +174,32 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1D0C0DE000000000000000E /* Bundle pi-env */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Scripts/pi-env.sha256",
+				"$(SRCROOT)/Scripts/bundle-pi-env.sh",
+			);
+			name = "Bundle pi-env";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/pi-env",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/pi-env.version",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${SRCROOT}/Scripts/bundle-pi-env.sh\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		1EE88987A754EA5FCD13F156 /* Sources */ = {
@@ -375,7 +402,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Rei Link";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Rei Link reads and edits files in folders on your Desktop that you choose to lend.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Rei Link reads and edits files in folders in Documents that you choose to lend.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Rei Link reads and edits files in folders in Downloads that you choose to lend.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Rei Link reads and edits files in folders on removable volumes that you choose to lend.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -400,7 +431,11 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Rei Link";
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSDesktopFolderUsageDescription = "Rei Link reads and edits files in folders on your Desktop that you choose to lend.";
+				INFOPLIST_KEY_NSDocumentsFolderUsageDescription = "Rei Link reads and edits files in folders in Documents that you choose to lend.";
+				INFOPLIST_KEY_NSDownloadsFolderUsageDescription = "Rei Link reads and edits files in folders in Downloads that you choose to lend.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSRemovableVolumesUsageDescription = "Rei Link reads and edits files in folders on removable volumes that you choose to lend.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

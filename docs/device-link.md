@@ -142,6 +142,30 @@ The **Blocked sites** list on the Browser tab names sites the agent can never op
 
 **Stop Lending** (or its shortcut, ⌃⌥⌘. by default) closes the link: Chrome closes the windows Rei opened, lets go of the tabs you lent, and the server reports the Mac offline. Turning off **Lend your browser** does the same for the browser alone.
 
+## Your folders (Rei for Mac)
+
+Rei's agents can work directly inside folders on your Mac: reading, writing and editing files and running shell commands there instead of in Rei's Linux sandbox (see [Chat permissions](chat-permissions.md#a-folder-on-a-linked-device)).
+
+### Add a folder
+
+1. In Rei, open **Settings → This Mac**, turn on **Lend from this Mac**, then open the **Folders** tab and turn on **Lend folders**.
+2. Choose **Add Folder…** and pick one or more folders. Each added folder starts read and write; turn on **Read only** for reference folders an agent should read without changing.
+3. In any chat's composer, click the folder chip (**Sandbox** by default) and choose an added folder. Only you can choose or change where a chat works; an agent cannot move itself onto your Mac.
+
+If a folder lives in a protected location (Desktop, Documents, Downloads, iCloud Drive, or a removable volume), macOS asks once to allow **Rei Link** to access that location. If access is denied, the pane shows **Rei Link can't read this folder** with an **Open System Settings** button.
+
+### The device sandbox
+
+When a chat works in a Mac folder, file tools and `bash` run inside a macOS Seatbelt sandbox (`sandbox-exec`) built from your **Folders** settings:
+
+- **Writes**: only added folders not marked **Read only**, your temporary folder, and the configured **Build caches** (`~/.npm`, `~/.cache`, `~/Library/Caches`, `~/.cargo/registry`, `~/.rustup`, `~/.local/share/uv`, `~/go/pkg`, plus Xcode's per-user clang module cache).
+- **Reads**: system and toolchain paths, git configuration (`~/.gitconfig`, `~/.config/git`), build caches, **Extra readable paths**, and every added folder.
+- **Credentials and private app data**: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/Library/Keychains`, `~/Library/Mail`, `~/Library/Messages`, `~/Library/Cookies`, `~/Library/Containers`, `~/Library/Group Containers`, browser profiles, and Rei Link's own settings are never readable inside the sandbox.
+- **Network**: off by default (only local loopback and Unix sockets for build tools are allowed). Turn on **Sandboxed commands can use the network** if you want sandboxed commands such as `npm install` or `uv sync` to reach the internet.
+- **Commands that need more**: `swift build` needs `--disable-sandbox` inside Seatbelt; commands that need network while sandbox network is off, or access outside the added folders (`git push`, global installs), can ask to run outside the sandbox (`outside_sandbox: true`), which asks once or for the chat in Strict and Standard.
+
+While a command runs on your Mac, Rei Link's menu bar icon fills in and lists the folder and command; a command running outside the sandbox highlights in orange. **Stop Lending** (or ⌃⌥⌘.) closes the link and stops any running workspace daemon at once.
+
 ## Your MCP servers (Rei for Mac)
 
 Rei's agents can use MCP servers that run on your Mac: the kind a desktop app starts as a program and talks to over its standard input and output (a "stdio" server). Rei Link starts the program when an agent first uses it and stops it after 10 minutes without use. The program runs with your permissions, outside any sandbox, so add only programs you trust.

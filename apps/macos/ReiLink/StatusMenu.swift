@@ -18,13 +18,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
     let item = self.item ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     self.item = item
+    let active = status.busy > 0 || !status.workspaceActivity.isEmpty
+    let outside = status.workspaceActivity.contains(where: \.outsideSandbox)
     let symbol =
       switch status.state {
-      case .lending: status.busy > 0 ? "link.circle.fill" : "link"
+      case .lending: active ? "link.circle.fill" : "link"
       case .connecting: "link.badge.plus"
       case .off, .signInAgain: "exclamationmark.triangle"
       }
-    item.button?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Rei Link")
+    let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Rei Link")
+    image?.isTemplate = !outside
+    item.button?.image = image
+    item.button?.contentTintColor = outside ? .systemOrange : nil
     item.button?.toolTip = headline(status)
     item.menu = menu(status, inUse: inUse)
   }
@@ -48,6 +53,18 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     for line in Self.lent(status.settings) {
       menu.addItem(withTitle: line, action: nil, keyEquivalent: "").isEnabled = false
     }
+    for activity in status.workspaceActivity {
+      let summary = [activity.folder, activity.command].compactMap { $0 }.joined(separator: ": ")
+      let title = activity.outsideSandbox ? "\(summary) (outside sandbox)" : summary
+      let entry = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      entry.isEnabled = false
+      if activity.outsideSandbox {
+        entry.attributedTitle = NSAttributedString(
+          string: title,
+          attributes: [.foregroundColor: NSColor.systemOrange]
+        )
+      }
+    }
     if !inUse.isEmpty {
       menu.addItem(withTitle: "In use: \(inUse.joined(separator: ", "))", action: nil, keyEquivalent: "").isEnabled = false
     }
@@ -67,7 +84,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   static func lent(_ settings: LinkSettings) -> [String] {
     var lines: [String] = []
     if settings.browser { lines.append("Browser") }
-    if !settings.folders.isEmpty { lines.append(settings.folders.count == 1 ? "1 folder" : "\(settings.folders.count) folders") }
+    if settings.foldersEnabled, !settings.folders.isEmpty {
+      lines.append(settings.folders.count == 1 ? "1 folder" : "\(settings.folders.count) folders")
+    }
     let servers = settings.mcpServers.filter(\.enabled).count
     if servers > 0 { lines.append(servers == 1 ? "1 MCP server" : "\(servers) MCP servers") }
     return lines.isEmpty ? ["Nothing lent yet"] : lines

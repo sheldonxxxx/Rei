@@ -178,11 +178,18 @@ jobs:
               - 'packages/protocol/generated/**'
               - 'packages/protocol/fixtures/**'
               - 'package.json'
+              - 'package-lock.json'
               - '.github/workflows/ci.yml'
       - name: Skipped
         if: steps.filter.outputs.macos != 'true'
         run: echo "No macOS-related changes; nothing to build."
-      # The check needs only Xcode, Python and the repository: no npm install.
+      - if: steps.filter.outputs.macos == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.filter.outputs.macos == 'true'
+        run: npm ci
       - if: steps.filter.outputs.macos == 'true'
         run: npm run check:macos
 

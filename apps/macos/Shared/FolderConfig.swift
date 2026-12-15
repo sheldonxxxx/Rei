@@ -1,0 +1,103 @@
+import Foundation
+
+/// Defaults for the macOS device sandbox (ADR 0033 §4.4, ticket 09).
+enum FolderDefaults {
+  static let buildCaches = [
+    "~/.npm",
+    "~/.cache",
+    "~/Library/Caches",
+    "~/.cargo/registry",
+    "~/.rustup",
+    "~/.local/share/uv",
+    "~/go/pkg",
+  ]
+}
+
+/// A folder on this Mac that a chat can work in (ADR 0033, ticket 09).
+struct FolderConfig: Codable, Equatable, Hashable, Sendable, Identifiable {
+  /// Stable id on this Mac (`^[a-z0-9_-]{1,40}$`), generated once so bound chats keep finding it.
+  var key: String
+  var name: String
+  var path: String
+  var readOnly = false
+
+  var id: String { key }
+
+  init(key: String, name: String, path: String, readOnly: Bool = false) {
+    self.key = key
+    self.name = name
+    self.path = path
+    self.readOnly = readOnly
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    key = try c.decode(String.self, forKey: .key)
+    name = try c.decode(String.self, forKey: .name)
+    path = try c.decode(String.self, forKey: .path)
+    readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+  }
+
+  var valid: Bool {
+    Self.validKey(key)
+      && !name.trimmingCharacters(in: .whitespaces).isEmpty
+      && !path.trimmingCharacters(in: .whitespaces).isEmpty
+      && path.count <= 1024
+  }
+
+  /// What the link offers for this folder (matches `DeviceOffersSchema.workspace.folders`).
+  var offer: Value {
+    [
+      "key": .string(key),
+      "name": .string(String(name.prefix(120))),
+      "path": .string(path),
+      "readOnly": .bool(readOnly),
+    ]
+  }
+
+  static func validKey(_ key: String) -> Bool {
+    (1...40).contains(key.count)
+      && key.unicodeScalars.allSatisfy { "abcdefghijklmnopqrstuvwxyz0123456789_-".unicodeScalars.contains($0) }
+  }
+
+  /// A new key from the folder name: ASCII letters and digits, then six random hex digits, unique among `taken`.
+  static func newKey(_ name: String, taken: Set<String>) -> String {
+    let slug = String(
+      name.lowercased().unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII ? Character($0) : "-" }
+    )
+    .split(separator: "-").joined(separator: "-").prefix(24)
+    let base = slug.isEmpty ? "folder" : String(slug)
+    while true {
+      let key = "\(base)-\(String(format: "%06x", UInt32.random(in: 0..<0x100_0000)))"
+      if !taken.contains(key) { return key }
+    }
+  }
+}
+
+/// Whether Rei Link can read a lent folder right now (macOS TCC privacy prompt result).
+struct FolderStatus: Codable, Equatable, Sendable {
+  var key: String
+  var readable: Bool
+  var error: String?
+
+  init(key: String, readable: Bool, error: String? = nil) {
+    self.key = key
+    self.readable = readable
+    self.error = error
+  }
+}
+
+/// A command running right now in a device workspace, for the menu bar status item.
+struct WorkspaceActivity: Codable, Equatable, Sendable {
+  var channel: String
+  var folder: String?
+  var command: String?
+  var outsideSandbox: Bool
+
+  init(channel: String, folder: String? = nil, command: String? = nil, outsideSandbox: Bool = false) {
+    self.channel = channel
+    self.folder = folder
+    self.command = command
+    self.outsideSandbox = outsideSandbox
+  }
+}
