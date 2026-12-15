@@ -546,4 +546,88 @@ describe.skipIf(!ENDPOINT)("DirectCdpDriver against real Chromium tabs", () => {
     expect(driver.hasWindow(key)).toBe(false);
     expect(events.some((e) => e.type === "closed")).toBe(false);
   });
+
+  it("captures Network and JS console on demand and detaches on release without Runtime.enable", async () => {
+    const key = "inspect-network";
+    await driver.openWindow(key);
+    try {
+      const before = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect`);
+      await until(async () => (await title(key)) === "Inspected");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(
+        events
+          .slice(before)
+          .some((event) => event.key === key && (event.type === "network" || event.type === "console")),
+      ).toBe(false);
+
+      const releaseNetwork = await driver.startInspection(key, "network");
+      const releaseConsole = await driver.startInspection(key, "console");
+      const mark = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect?run=2`);
+      await until(async () => (await title(key)) === "Inspected");
+      await until(() =>
+        events
+          .slice(mark)
+          .some((event) => event.type === "network" && event.key === key && event.entry.url.includes("/network-json")),
+      );
+      await until(() =>
+        events
+          .slice(mark)
+          .some(
+            (event) =>
+              event.type === "console" && event.key === key && event.entry.text.includes("inspect console marker"),
+          ),
+      );
+      await until(() =>
+        events
+          .slice(mark)
+          .some(
+            (event) =>
+              event.type === "console" && event.key === key && event.entry.text.includes("inspect uncaught marker"),
+          ),
+      );
+      const network = events
+        .slice(mark)
+        .find((event) => event.type === "network" && event.key === key && event.entry.url.includes("/network-json"));
+      expect(network).toMatchObject({ entry: { method: "GET", status: 200, mimeType: "application/json" } });
+      if (network?.type === "network") expect(network.entry.responseBody).toContain("fixture response");
+      const warning = events
+        .slice(mark)
+        .find(
+          (event) =>
+            event.type === "console" && event.key === key && event.entry.text.includes("inspect console marker"),
+        );
+      expect(warning).toMatchObject({ entry: { level: "warning" } });
+      const exceptions = events.filter(
+        (event) =>
+          event.type === "console" && event.key === key && event.entry.text.includes("inspect uncaught marker"),
+      );
+      expect(exceptions[0]).toMatchObject({ entry: { level: "error" } });
+
+      await releaseNetwork();
+      await releaseConsole();
+      // The current page's hook is restored: its own console and fetch no longer emit events.
+      const afterRelease = events.length;
+      await driver.click(key, ref(await snapshot(key), "button", "Inspect request"));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(
+        events
+          .slice(afterRelease)
+          .some((event) => event.key === key && (event.type === "network" || event.type === "console")),
+      ).toBe(false);
+      // New documents no longer install the hook either.
+      const afterNavigate = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect?run=3`);
+      await until(async () => (await title(key)) === "Inspected");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(
+        events
+          .slice(afterNavigate)
+          .some((event) => event.key === key && (event.type === "network" || event.type === "console")),
+      ).toBe(false);
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
 });

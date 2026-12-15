@@ -28,16 +28,21 @@ import {
   type BrowserUploadFile,
   type BrowserUploadTarget,
   type BrowserWait,
+  type ConsoleEntry,
+  type NetworkEntry,
   SLOW_TYPE_LIMIT,
 } from "./driver.ts";
 import { fieldRefusal } from "./effects.ts";
 import { BrowserError, type BrowserService } from "./service.ts";
 import {
   changesView,
+  collapseTextRuns,
+  findSnapshot,
   interactiveView,
   mapSnapshotRefs,
   REF,
   type SnapshotView,
+  scopeSnapshot,
   snapshotRef,
   textView,
 } from "./snapshot-view.ts";
@@ -57,6 +62,7 @@ export const BROWSER_NOTE = [
   "Never type passwords, one-time codes or card numbers, and never try to get past a sign-in page or CAPTCHA yourself. Call browser_takeover, tell the user why, and end your turn so they can take over in the window.",
   "Don't buy, pay, delete or send anything the user didn't ask for.",
   "After an action that loads or updates a page, use browser_wait for the expected text, address or element. Refs like p3e12 belong to the document they came from.",
+  "When debugging a web app, browser_network shows recent requests with redacted headers/bodies and filters, and browser_console shows redacted console/log entries. Their capture starts on first use for a window, so reproduce the request or error and call again if nothing is listed yet.",
   "For downloads, use browser_download (with a ref to click, or a url to capture) or browser_wait with download=true to wait for a download to reach the Library.",
   "Use browser_check to set a checkbox, browser_scroll for content that loads as you scroll, and browser_hover for menus. Use slowly with browser_type when a field ignores ordinary typing.",
 ].join("\n");
@@ -168,6 +174,7 @@ export function renderSnapshot(
   offset: number,
   view: SnapshotView = "full",
   notes: string[] = [],
+  filter: { find?: string; within?: string } = {},
 ): { text: string } | { error: string } {
   const total = text.length;
   if (offset > 0 && offset >= total)
@@ -180,13 +187,86 @@ export function renderSnapshot(
     if (code >= 0xd800 && code <= 0xdbff) end -= 1;
   }
   const body = text.slice(offset, end);
-  const more = view === "full" ? `offset=${end}` : `view="${view}" and offset=${end}`;
+  const moreParts: string[] = [];
+  if (view !== "full") moreParts.push(`view="${view}"`);
+  if (filter.within) moreParts.push(`within=${JSON.stringify(filter.within)}`);
+  if (filter.find) moreParts.push(`find=${JSON.stringify(filter.find)}`);
+  moreParts.push(`offset=${end}`);
+  const more = moreParts.join(" and ");
+  const omitted =
+    end < total
+      ? text
+          .slice(end)
+          .split("\n")
+          .filter((line) => line.trim() !== "").length
+      : 0;
+  const omittedNote = omitted > 0 ? ` (${omitted} more block${omitted === 1 ? "" : "s"})` : "";
   const footer =
     end < total
-      ? `\n\n[Showing characters ${offset}–${end} of ${total}. Call browser_snapshot with ${more} for more.]`
+      ? `\n\n[Showing characters ${offset}–${end} of ${total}${omittedNote}. Call browser_snapshot with ${more} for more.]`
       : "";
   const inside = [...notes.map((n) => `[${n}]`), `# ${page.title}\n${page.url}\n\n${body.trimEnd()}`].join("\n\n");
   return { text: `${fence(inside, originOf(page.url))}${footer}` };
+}
+
+const NETWORK_BODY_CHARS = 2_000;
+const NETWORK_HEADER_CHARS = 200;
+const CONSOLE_TEXT_CHARS = 1_200;
+
+function matchesNetworkStatus(entry: NetworkEntry, status: unknown): boolean {
+  if (status === undefined) return true;
+  if (typeof status === "number") return entry.status === status;
+  switch (status) {
+    case "failed":
+      return entry.failed !== undefined;
+    case "2xx":
+      return entry.status !== undefined && entry.status >= 200 && entry.status < 300;
+    case "3xx":
+      return entry.status !== undefined && entry.status >= 300 && entry.status < 400;
+    case "4xx":
+      return entry.status !== undefined && entry.status >= 400 && entry.status < 500;
+    case "5xx":
+      return entry.status !== undefined && entry.status >= 500 && entry.status < 600;
+    default:
+      return true;
+  }
+}
+
+function formatHeaders(label: string, headers: Record<string, string> | undefined): string[] {
+  const entries = Object.entries(headers ?? {});
+  if (entries.length === 0) return [];
+  return [`  ${label}:`, ...entries.map(([name, value]) => `    ${name}: ${clip(value, NETWORK_HEADER_CHARS)}`)];
+}
+
+function formatNetworkEntry(entry: NetworkEntry, index: number): string {
+  const status = entry.failed
+    ? `failed (${clip(entry.failed, 160)})`
+    : entry.status !== undefined
+      ? `${entry.status}${entry.statusText ? ` ${entry.statusText}` : ""}`
+      : "no response";
+  const meta = [
+    entry.resourceType,
+    entry.durationMs !== undefined ? `${entry.durationMs} ms` : undefined,
+    entry.sizeBytes !== undefined ? `${entry.sizeBytes} bytes` : undefined,
+  ]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join(", ");
+  const lines = [
+    `${index}. ${entry.method} ${clip(entry.url, 500)} -> ${status}${meta ? ` (${meta})` : ""}`,
+    ...formatHeaders("request headers", entry.requestHeaders),
+    ...formatHeaders("response headers", entry.responseHeaders),
+  ];
+  if (entry.requestBody !== undefined)
+    lines.push(`  request body: ${clip(entry.requestBody.replace(/\s+/g, " "), NETWORK_BODY_CHARS)}`);
+  if (entry.responseBody !== undefined)
+    lines.push(`  response body: ${clip(entry.responseBody.replace(/\s+/g, " "), NETWORK_BODY_CHARS)}`);
+  return lines.join("\n");
+}
+
+function formatConsoleEntry(entry: ConsoleEntry, index: number): string {
+  const where =
+    entry.url === undefined ? "" : ` (${clip(entry.url, 200)}${entry.line !== undefined ? `:${entry.line}` : ""})`;
+  return `${index}. [${entry.level}] ${clip(entry.text.replace(/\s+/g, " "), CONSOLE_TEXT_CHARS)}${where}`;
 }
 
 const KEY = /^[A-Za-z0-9+_ -]{1,40}$/;
@@ -384,12 +464,19 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     signal: AbortSignal | undefined,
     lead?: string,
     view: SnapshotView = "full",
+    filter: { find?: string; within?: string } = {},
   ): Promise<ToolOut> => {
+    const findQuery = filter.find?.trim() ?? "";
+    const withinQuery = filter.within?.trim() ?? "";
+    if (view === "changes" && (findQuery !== "" || withinQuery !== "")) {
+      throw new BrowserError('find and within work with view="full", "text" or "interactive", not "changes".');
+    }
     // A page in the owner's own browser can show their accounts: reading it marks the chat as holding private data.
     browser.pageRead(sessionId);
     let page = (await browser.syncPage(sessionId)) ?? browser.page(sessionId) ?? { url: "", title: "" };
+    const filterKey = `${findQuery}\u0000${withinQuery}`;
     const cached = offset > 0 ? browser.cachedSnapshot(sessionId) : undefined;
-    if (offset > 0 && cached && cached.view !== view)
+    if (offset > 0 && cached && (cached.view !== view || cached.filterKey !== filterKey))
       return fail("Take a fresh snapshot (offset 0) before paging through this view.");
     let text = cached?.text;
     const extraNotes: string[] = [];
@@ -408,36 +495,65 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       const { raw } = snapshot;
       const scoped = (ref: string) => snapshotRef(snapshot, ref);
       const base = browser.baseline(sessionId);
-      if (view === "text") {
-        text =
-          textView(mapSnapshotRefs(raw, scoped)) ||
-          "(This page has no readable text. Call browser_snapshot for the full structure.)";
-      } else if (view === "interactive") {
-        text =
-          interactiveView(mapSnapshotRefs(raw, scoped)) ||
-          "(Nothing on this page to click or fill in. Call browser_snapshot without view to read it.)";
-      } else if (view === "changes" && base?.generation === snapshot.generation) {
-        const diff = changesView(base.raw, raw, (ref) => snapshotRef(base, ref), scoped);
-        text =
-          diff.text === ""
-            ? "(No changes since your last snapshot.)"
-            : `Changes since your last snapshot: ${diff.added} added, ${diff.changed} changed, ${diff.removed} removed.\n${mapSnapshotRefs(diff.text, scoped)}`;
+      let filteredRaw = raw;
+      if (withinQuery !== "") {
+        const scope = scopeSnapshot(raw, withinQuery, { exposedRef: scoped });
+        if ("error" in scope) throw new BrowserError(scope.error);
+        filteredRaw = scope.raw;
+        extraNotes.push(`Scoped to ${scope.scope}.`);
+      }
+      if (findQuery !== "") {
+        const found = findSnapshot(filteredRaw, findQuery);
+        if (found.matches === 0) {
+          extraNotes.push(`No nodes matched find ${JSON.stringify(clip(findQuery, 120))}.`);
+          filteredRaw = "";
+        } else {
+          filteredRaw = found.raw;
+          extraNotes.push(
+            `Found ${found.matches} matching node${found.matches === 1 ? "" : "s"} for find ${JSON.stringify(clip(findQuery, 120))}.`,
+          );
+        }
+      }
+      if (filteredRaw === "" && findQuery !== "") {
+        text = `(Nothing in this page matched find ${JSON.stringify(clip(findQuery, 120))}.)`;
       } else {
-        text = mapSnapshotRefs(raw, scoped);
-        if (view === "changes")
-          lead = [lead, "[No earlier snapshot of this page to compare with, so this is the whole page.]"]
-            .filter(Boolean)
-            .join("\n\n");
+        const collapsed = view === "changes" ? { raw: filteredRaw, omitted: 0 } : collapseTextRuns(filteredRaw);
+        if (collapsed.omitted > 0)
+          extraNotes.push(
+            `${collapsed.omitted} plain-text block${collapsed.omitted === 1 ? "" : "s"} omitted; use find or within to locate them.`,
+          );
+        const renderedRaw = collapsed.raw;
+        if (view === "text") {
+          text =
+            textView(mapSnapshotRefs(renderedRaw, scoped)) ||
+            "(This page has no readable text. Call browser_snapshot for the full structure.)";
+        } else if (view === "interactive") {
+          text =
+            interactiveView(mapSnapshotRefs(renderedRaw, scoped)) ||
+            "(Nothing on this page to click or fill in. Call browser_snapshot without view to read it.)";
+        } else if (view === "changes" && base?.generation === snapshot.generation) {
+          const diff = changesView(base.raw, raw, (ref) => snapshotRef(base, ref), scoped);
+          text =
+            diff.text === ""
+              ? "(No changes since your last snapshot.)"
+              : `Changes since your last snapshot: ${diff.added} added, ${diff.changed} changed, ${diff.removed} removed.\n${mapSnapshotRefs(diff.text, scoped)}`;
+        } else {
+          text = mapSnapshotRefs(renderedRaw, scoped);
+          if (view === "changes")
+            lead = [lead, "[No earlier snapshot of this page to compare with, so this is the whole page.]"]
+              .filter(Boolean)
+              .join("\n\n");
+        }
       }
       // Whatever the view, the agent has now seen the page as it is: the next "changes" starts here.
       browser.setBaseline(sessionId, snapshot);
-      browser.setSnapshot(sessionId, view, text);
+      browser.setSnapshot(sessionId, view, text, filterKey);
     } else {
       const note = challengeNote(classifyChallenge({ title: page.title, url: page.url, text }));
       if (note) extraNotes.push(note);
     }
     const notes = [...browser.takeNotes(sessionId), ...extraNotes];
-    const slice = renderSnapshot(page, text, offset, view, notes);
+    const slice = renderSnapshot(page, text, offset, view, notes, { find: findQuery, within: withinQuery });
     if ("error" in slice) return fail(withNotes(sessionId, notes, slice.error));
     return ok([lead, slice.text].filter((p): p is string => !!p && p.trim() !== "").join("\n\n"));
   };
@@ -524,7 +640,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       name: "browser_snapshot",
       callers: MODEL_AND_SCRIPTS,
       description:
-        'The current page of your browser window as text, with [ref=p3e12] marks. A snapshot is cut at 20,000 characters; pass the offset from its footer to read on. view="text" is the page as readable text (cheapest for reading); view="interactive" lists only what you can click or fill in (cheap orientation on a big page); view="changes" shows only what changed since your last snapshot of this page (use it after waiting for something to load or update).',
+        'The current page of your browser window as text, with [ref=p3e12] marks. A snapshot is cut at 20,000 characters; pass the offset from its footer to read on. On large pages, use find to match text or an ARIA role across the whole tree (including iframes) before slicing, and within to scope to a ref subtree or ARIA landmark like main or navigation. view="text" is the page as readable text (cheapest for reading); view="interactive" lists only what you can click or fill in (cheap orientation on a big page); view="changes" shows only what changed since your last snapshot of this page (use it after waiting for something to load or update).',
       parameters: obj({
         view: opt(
           union([lit("full"), lit("text"), lit("interactive"), lit("changes")], {
@@ -538,6 +654,20 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             description: "Character offset to continue from (from the footer of the previous slice).",
           }),
         ),
+        find: opt(
+          str({
+            maxLength: 200,
+            description:
+              "Only show nodes matching this case-insensitive substring, tokens, or ARIA role (role=button also works), searched over the complete snapshot including iframes before slicing.",
+          }),
+        ),
+        within: opt(
+          str({
+            maxLength: 200,
+            description:
+              "Scope the snapshot to this ref from the latest snapshot or an ARIA landmark such as main, navigation, form, dialog, region, banner or contentinfo.",
+          }),
+        ),
       }),
       replay: "safe",
       outputLimits: { maxBytes: 120_000, maxLines: 30_000 },
@@ -546,7 +676,128 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
         return guarded(session?.id, async (sessionId) => {
           if (!browser.hasWindow(sessionId)) throw new BrowserError(browser.noWindowMessage(sessionId));
           // A fresh look, unless the agent is paging through the one it has.
-          return look(sessionId, args.offset ?? 0, abort.abortSignal, undefined, args.view ?? "full");
+          return look(sessionId, args.offset ?? 0, abort.abortSignal, undefined, args.view ?? "full", {
+            find: args.find,
+            within: args.within,
+          });
+        });
+      },
+    },
+  );
+
+  const network = policyTool(
+    catalog,
+    policy("read_internal", "network", { summary: () => "Inspect browser network requests" }),
+    {
+      name: "browser_network",
+      callers: MODEL_AND_SCRIPTS,
+      description:
+        'Show recent network requests in your browser window with status, timing, size, and redacted headers and body snippets. Use it to debug failed or slow API/XHR calls. Sensitive headers, tokens, query parameters and fields (plus values already seen there) are replaced with [REDACTED]. Capture is off until you first use this tool for a window; reproduce the request and call it again to see new activity. Filter by url substring and/or status (an exact code, 2xx–5xx, or "failed").',
+      parameters: obj({
+        url: opt(
+          str({
+            maxLength: 500,
+            description: "Only show requests whose URL contains this text (case-insensitive).",
+          }),
+        ),
+        status: opt(
+          union([int({ minimum: 100, maximum: 599 }), lit("2xx"), lit("3xx"), lit("4xx"), lit("5xx"), lit("failed")], {
+            description: 'Only show requests with this HTTP status, status class (e.g. "4xx"), or "failed".',
+          }),
+        ),
+        limit: opt(
+          int({ minimum: 1, maximum: 100, description: "Maximum number of recent requests to show (default 30)." }),
+        ),
+      }),
+      replay: "safe",
+      outputLimits: { maxBytes: 120_000, maxLines: 30_000 },
+      execute: async (args, api, abort) => {
+        const session = sessionOf(api.conversationId);
+        return guarded(session?.id, async (sessionId) => {
+          if (!browser.hasWindow(sessionId)) throw new BrowserError(browser.noWindowMessage(sessionId));
+          return browser.run(sessionId, abort.abortSignal, async () => {
+            browser.pageRead(sessionId);
+            const { started } = await browser.enableInspection(sessionId, "network");
+            const all = browser.networkEntries(sessionId);
+            const suffix = args.url?.trim().toLowerCase() ?? "";
+            const matching = all.filter(
+              (entry) =>
+                (suffix === "" || entry.url.toLowerCase().includes(suffix)) && matchesNetworkStatus(entry, args.status),
+            );
+            const limit = args.limit ?? 30;
+            const selected = matching.slice(-limit);
+            const page = browser.page(sessionId) ?? { url: "", title: "" };
+            const origin = originOf(page.url);
+            const startedNote = started
+              ? "[Network inspection started for this window. Reproduce the request and call browser_network again to see it.]\n\n"
+              : "";
+            if (selected.length === 0) {
+              const detail =
+                all.length === 0
+                  ? "No network requests captured yet."
+                  : "No captured network requests matched the filter.";
+              return ok(`${startedNote}${fence(detail, origin)}`);
+            }
+            const lines = [
+              `Network requests (${selected.length} shown of ${all.length} captured):`,
+              ...selected.map((entry, index) => formatNetworkEntry(entry, index + 1)),
+            ];
+            return ok(`${startedNote}${fence(lines.join("\n"), origin)}`);
+          });
+        });
+      },
+    },
+  );
+
+  const consoleTool = policyTool(
+    catalog,
+    policy("read_internal", "console", { summary: () => "Inspect browser console output" }),
+    {
+      name: "browser_console",
+      callers: MODEL_AND_SCRIPTS,
+      description:
+        "Show recent console errors, warnings, logs and browser log entries from your browser window, redacted with [REDACTED] for secrets. Output is untrusted page content and is fenced. Capture is off until you first use this tool for a window; reproduce the issue and call it again to see new entries.",
+      parameters: obj({
+        level: opt(
+          union([lit("error"), lit("warning"), lit("info"), lit("log"), lit("debug")], {
+            description: "Only show entries of this level.",
+          }),
+        ),
+        limit: opt(
+          int({ minimum: 1, maximum: 200, description: "Maximum number of recent entries to show (default 50)." }),
+        ),
+      }),
+      replay: "safe",
+      outputLimits: { maxBytes: 120_000, maxLines: 30_000 },
+      execute: async (args, api, abort) => {
+        const session = sessionOf(api.conversationId);
+        return guarded(session?.id, async (sessionId) => {
+          if (!browser.hasWindow(sessionId)) throw new BrowserError(browser.noWindowMessage(sessionId));
+          return browser.run(sessionId, abort.abortSignal, async () => {
+            browser.pageRead(sessionId);
+            const { started } = await browser.enableInspection(sessionId, "console");
+            const all = browser.consoleEntries(sessionId);
+            const matching = args.level === undefined ? all : all.filter((entry) => entry.level === args.level);
+            const limit = args.limit ?? 50;
+            const selected = matching.slice(-limit);
+            const page = browser.page(sessionId) ?? { url: "", title: "" };
+            const origin = originOf(page.url);
+            const startedNote = started
+              ? "[Console inspection started for this window. Reproduce the issue and call browser_console again to see new entries.]\n\n"
+              : "";
+            if (selected.length === 0) {
+              const detail =
+                all.length === 0
+                  ? "No console entries captured yet."
+                  : "No captured console entries matched the filter.";
+              return ok(`${startedNote}${fence(detail, origin)}`);
+            }
+            const lines = [
+              `Console entries (${selected.length} shown of ${all.length} captured):`,
+              ...selected.map((entry, index) => formatConsoleEntry(entry, index + 1)),
+            ];
+            return ok(`${startedNote}${fence(lines.join("\n"), origin)}`);
+          });
         });
       },
     },
@@ -1415,6 +1666,8 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     tools: [
       open,
       snapshot,
+      network,
+      consoleTool,
       click,
       download,
       upload,

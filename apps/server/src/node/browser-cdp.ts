@@ -31,11 +31,14 @@ import type {
   BrowserUploadTarget,
   BrowserWait,
   CapturedDownload,
+  ConsoleEntry,
   DialogKind,
   DriverEvent,
   ElementInfo,
   HtmlPreviewOptions,
   HtmlPreviewResult,
+  InspectionKind,
+  NetworkEntry,
   PageInfo,
   PointerInput,
   ScreenshotLabel,
@@ -65,6 +68,13 @@ import {
   readPausedResponse,
   sanitizeDownloadName,
 } from "./browser-download-intercept.ts";
+import {
+  CdpNetworkCapture,
+  consoleFromException,
+  consoleFromLog,
+  consoleFromRuntime,
+  NETWORK_ENABLE_PARAMS,
+} from "./browser-inspection.ts";
 import { installOpenFilePicker, type OpenPickerWindow } from "./browser-open-picker.ts";
 import {
   ACTION_MS,
@@ -192,6 +202,33 @@ interface Win {
   downloadArmedAt?: number;
   /** CDP identifier for the takeover script that disables the save-picker hook on new documents. */
   savePickerScriptId?: string;
+  /** On-demand network/console inspection state (listeners + refs). Empty until a tool enables it. */
+  inspection: {
+    network?: InspectionState;
+    console?: InspectionState;
+  };
+}
+
+interface InspectionState {
+  refs: number;
+  starting?: Promise<void>;
+  detach: (() => void)[];
+  capture?: CdpNetworkCapture;
+}
+
+type CdpEventSource = {
+  on(event: string, listener: (params: unknown) => void): void;
+  off?(event: string, listener: (params: unknown) => void): void;
+  removeListener?(event: string, listener: (params: unknown) => void): void;
+};
+
+function listenCdp(cdp: CDPSession, method: string, listener: (params: unknown) => void): () => void {
+  const source = cdp as unknown as CdpEventSource;
+  source.on(method, listener);
+  return () => {
+    if (source.off) source.off(method, listener);
+    else source.removeListener?.(method, listener);
+  };
 }
 
 const DOWNLOAD_ENTRY_TTL_MS = 5 * 60_000;
@@ -442,6 +479,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const keys = [...this.#wins.keys()];
     for (const win of this.#wins.values()) {
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
     }
@@ -772,6 +810,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       title: "",
       closing: false,
       lastAgentActionAt: 0,
+      inspection: {},
     };
     await cdp.send("Runtime.enable").catch(() => undefined);
     await cdp
@@ -814,6 +853,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         this.#wins.delete(key);
         this.#wakeNetQuiet(win);
         this.#stopScreencast(win);
+        void this.#dropInspection(win, false);
         win.downloadsFromPage.clear();
         win.downloadHints = [];
         const detail = this.#opts.closedReason?.(targetId);
@@ -826,6 +866,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       win.closing = true;
       this.#wakeNetQuiet(win);
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
       void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(() => undefined);
@@ -891,6 +932,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     this.#wins.delete(key);
     this.#wakeNetQuiet(win);
     this.#stopScreencast(win);
+    await this.#dropInspection(win, true);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
     if (win.dialog) await win.dialog.dismiss().catch(() => undefined);
@@ -2216,6 +2258,125 @@ export class CdpBrowserDriver implements BrowserDriver {
     return info?.editable ? { role: info.role, name: info.name } : null;
   }
 
+  async startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
+    const win = this.#win(key);
+    let state = win.inspection[kind];
+    let first = false;
+    if (!state) {
+      first = true;
+      const created: InspectionState = { refs: 1, detach: [] };
+      state = created;
+      win.inspection[kind] = created;
+      created.starting = (
+        kind === "network"
+          ? this.#attachNetworkInspection(win, created)
+          : this.#attachConsoleInspection(win, kind, created)
+      )
+        .catch((error: unknown) => {
+          if (win.inspection[kind] === created) delete win.inspection[kind];
+          for (const detach of created.detach.splice(0)) {
+            try {
+              detach();
+            } catch {}
+          }
+          created.capture?.clear();
+          created.capture = undefined;
+          throw error;
+        })
+        .finally(() => {
+          created.starting = undefined;
+        });
+    } else {
+      state.refs++;
+    }
+    const currentState = state;
+    try {
+      await currentState.starting;
+    } catch (error) {
+      if (!first) currentState.refs = Math.max(0, currentState.refs - 1);
+      throw error;
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      const current = win.inspection[kind];
+      if (!current || current !== currentState) return;
+      current.refs = Math.max(0, current.refs - 1);
+      if (current.refs > 0) return;
+      delete win.inspection[kind];
+      await this.#detachInspection(win, kind, current);
+    };
+  }
+
+  async #attachNetworkInspection(win: Win, state: InspectionState): Promise<void> {
+    let capture!: CdpNetworkCapture;
+    capture = new CdpNetworkCapture({
+      emit: (entry: NetworkEntry) => {
+        if (win.inspection.network !== state || this.#wins.get(win.key) !== win) return;
+        this.#emit({ type: "network", key: win.key, entry });
+      },
+      readBody: async (requestId) =>
+        (await win.cdp.send("Network.getResponseBody", { requestId }).catch(() => undefined)) as
+          | { body?: unknown; base64Encoded?: unknown }
+          | undefined,
+    });
+    state.capture = capture;
+    const methods = [
+      "Network.requestWillBeSent",
+      "Network.requestWillBeSentExtraInfo",
+      "Network.responseReceived",
+      "Network.responseReceivedExtraInfo",
+      "Network.loadingFinished",
+      "Network.loadingFailed",
+    ];
+    for (const method of methods) {
+      state.detach.push(listenCdp(win.cdp, method, (params) => capture.onEvent(method, params)));
+    }
+    await win.cdp.send("Network.enable", NETWORK_ENABLE_PARAMS);
+  }
+
+  async #attachConsoleInspection(win: Win, kind: "console", state: InspectionState): Promise<void> {
+    const emit = (entry: ConsoleEntry | undefined) => {
+      if (!entry || win.inspection[kind] !== state || this.#wins.get(win.key) !== win) return;
+      this.#emit({ type: "console", key: win.key, entry });
+    };
+    state.detach.push(
+      listenCdp(win.cdp, "Log.entryAdded", (params) => emit(consoleFromLog(params))),
+      listenCdp(win.cdp, "Runtime.consoleAPICalled", (params) => emit(consoleFromRuntime(params))),
+      listenCdp(win.cdp, "Runtime.exceptionThrown", (params) => emit(consoleFromException(params))),
+    );
+    await win.cdp.send("Log.enable");
+  }
+
+  async #detachInspection(win: Win, kind: InspectionKind, state: InspectionState): Promise<void> {
+    for (const detach of state.detach.splice(0)) {
+      try {
+        detach();
+      } catch {}
+    }
+    state.capture?.clear();
+    state.capture = undefined;
+    await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+  }
+
+  async #dropInspection(win: Win, disable: boolean): Promise<void> {
+    const inspection = win.inspection;
+    win.inspection = {};
+    for (const kind of ["network", "console"] as const) {
+      const state = inspection[kind];
+      if (!state) continue;
+      for (const detach of state.detach.splice(0)) {
+        try {
+          detach();
+        } catch {}
+      }
+      state.capture?.clear();
+      state.capture = undefined;
+      if (disable) await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+    }
+  }
+
   /** With no windows open, drops the connection (Chromium keeps running; the container stops it when no client is left). */
   release(): Promise<void> {
     const run = async (): Promise<void> => {
@@ -2366,6 +2527,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     for (const win of this.#wins.values()) {
       win.closing = true;
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
     }
     this.#wins.clear();
     this.#finishDownloads("canceled");

@@ -14,9 +14,12 @@ import type {
   BrowserUploadTarget,
   BrowserWait,
   CapturedDownload,
+  ConsoleEntry,
   DialogKind,
   DriverEvent,
   ElementInfo,
+  InspectionKind,
+  NetworkEntry,
   PageInfo,
   PointerInput,
   ScreenshotLabel,
@@ -46,6 +49,14 @@ import {
   readPausedResponse,
   sanitizeDownloadName,
 } from "./browser-download-intercept.ts";
+import {
+  CdpNetworkCapture,
+  consoleFromBinding,
+  consoleFromLog,
+  consoleInspectionCleanupScript,
+  consoleInspectionScript,
+  NETWORK_ENABLE_PARAMS,
+} from "./browser-inspection.ts";
 import { installOpenFilePicker } from "./browser-open-picker.ts";
 import {
   ACTION_MS,
@@ -199,6 +210,20 @@ interface WindowState {
   savePickerScriptId?: string;
   savePickerInstalling?: boolean;
   listeners: Map<string, Set<(params: unknown, sessionId?: string) => void>>;
+  /** On-demand network/console inspection state (listeners + refs). Empty until a tool enables it. */
+  inspection: {
+    network?: DirectInspectionState;
+    console?: DirectInspectionState;
+  };
+}
+
+interface DirectInspectionState {
+  refs: number;
+  starting?: Promise<void>;
+  detach: (() => void)[];
+  capture?: CdpNetworkCapture;
+  consoleBinding?: string;
+  consoleScriptId?: string;
 }
 
 interface FrameDesc {
@@ -569,6 +594,8 @@ export class DirectCdpDriver implements BrowserDriver {
             parentFrameId: typeof info.parentFrameId === "string" ? info.parentFrameId : undefined,
           });
           void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }, childId).catch(() => undefined);
+          if (win.inspection.network) void this.#send(win, "Network.enable", {}, childId).catch(() => undefined);
+          if (win.inspection.console) void this.#send(win, "Log.enable", {}, childId).catch(() => undefined);
           if (win.fetchKey || win.fetchKeys.size > 0) void this.#updateFetchSession(win, childId);
         }
         break;
@@ -608,6 +635,11 @@ export class DirectCdpDriver implements BrowserDriver {
           this.#wakeNetQuiet(win);
           // Runtime.addBinding lives per execution context: re-arm the download binding in the new document.
           void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }).catch(() => undefined);
+          if (win.inspection.console?.consoleBinding) {
+            void this.#send(win, "Runtime.addBinding", { name: win.inspection.console.consoleBinding }).catch(
+              () => undefined,
+            );
+          }
           void this.#look(win);
         } else {
           this.#retireFrame(win, frame.id);
@@ -666,6 +698,7 @@ export class DirectCdpDriver implements BrowserDriver {
     this.#wakeInterceptedDownloads(win);
     win.onInterceptedDownload.clear();
     this.#stopScreencast(win);
+    void this.#dropInspection(win, false);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
     for (const wake of win.onDialog) wake();
@@ -902,6 +935,7 @@ export class DirectCdpDriver implements BrowserDriver {
           closing: false,
           lastAgentActionAt: 0,
           listeners: new Map(),
+          inspection: {},
         };
         this.#wins.set(key, win);
         this.#byTab.set(tab.tabId, win);
@@ -943,6 +977,7 @@ export class DirectCdpDriver implements BrowserDriver {
     this.#wakeInterceptedDownloads(win);
     win.onInterceptedDownload.clear();
     this.#stopScreencast(win);
+    await this.#dropInspection(win, true);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
     for (const wake of win.onDialog) wake();
@@ -3587,6 +3622,176 @@ export class DirectCdpDriver implements BrowserDriver {
     return info?.editable ? { role: info.role, name: info.name } : null;
   }
 
+  async startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
+    const win = this.#win(key);
+    let state = win.inspection[kind];
+    let first = false;
+    if (!state) {
+      first = true;
+      const created: DirectInspectionState = { refs: 1, detach: [] };
+      state = created;
+      win.inspection[kind] = created;
+      created.starting = (
+        kind === "network"
+          ? this.#attachNetworkInspection(win, created)
+          : this.#attachConsoleInspection(win, kind, created)
+      )
+        .catch((error: unknown) => {
+          if (win.inspection[kind] === created) delete win.inspection[kind];
+          for (const detach of created.detach.splice(0)) {
+            try {
+              detach();
+            } catch {}
+          }
+          created.capture?.clear();
+          created.capture = undefined;
+          throw error;
+        })
+        .finally(() => {
+          created.starting = undefined;
+        });
+    } else {
+      state.refs++;
+    }
+    const currentState = state;
+    try {
+      await currentState.starting;
+    } catch (error) {
+      if (!first) currentState.refs = Math.max(0, currentState.refs - 1);
+      throw error;
+    }
+    let released = false;
+    return async () => {
+      if (released) return;
+      released = true;
+      const current = win.inspection[kind];
+      if (!current || current !== currentState) return;
+      current.refs = Math.max(0, current.refs - 1);
+      if (current.refs > 0) return;
+      delete win.inspection[kind];
+      await this.#detachInspection(win, kind, current, true);
+    };
+  }
+
+  async #attachNetworkInspection(win: WindowState, state: DirectInspectionState): Promise<void> {
+    let capture!: CdpNetworkCapture;
+    capture = new CdpNetworkCapture({
+      emit: (entry: NetworkEntry) => {
+        if (win.inspection.network !== state || win.closing || this.#wins.get(win.key) !== win) return;
+        this.#emit({ type: "network", key: win.key, entry });
+      },
+      readBody: async (requestId, sessionId) =>
+        (await this.#send(win, "Network.getResponseBody", { requestId }, sessionId).catch(() => undefined)) as
+          | { body?: unknown; base64Encoded?: unknown }
+          | undefined,
+    });
+    state.capture = capture;
+    const methods = [
+      "Network.requestWillBeSent",
+      "Network.requestWillBeSentExtraInfo",
+      "Network.responseReceived",
+      "Network.responseReceivedExtraInfo",
+      "Network.loadingFinished",
+      "Network.loadingFailed",
+    ];
+    for (const method of methods) {
+      state.detach.push(this.#listen(win, method, (params, sessionId) => capture.onEvent(method, params, sessionId)));
+    }
+    await this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS);
+    await Promise.all(
+      [...win.childSessions.keys()].map((sessionId) =>
+        this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, sessionId).catch(() => undefined),
+      ),
+    );
+  }
+
+  async #attachConsoleInspection(win: WindowState, kind: "console", state: DirectInspectionState): Promise<void> {
+    const emit = (entry: ConsoleEntry | undefined) => {
+      if (!entry || win.inspection[kind] !== state || win.closing || this.#wins.get(win.key) !== win) return;
+      this.#emit({ type: "console", key: win.key, entry });
+    };
+    const binding = `__reiConsole${randomBytes(8).toString("hex")}`;
+    state.consoleBinding = binding;
+    state.detach.push(
+      this.#listen(win, "Log.entryAdded", (params) => emit(consoleFromLog(params))),
+      this.#listen(win, "Runtime.bindingCalled", (params) => {
+        const record = params && typeof params === "object" ? (params as Record<string, unknown>) : {};
+        if (record.name !== binding || typeof record.payload !== "string") return;
+        emit(consoleFromBinding(record.payload));
+      }),
+    );
+    await this.#send(win, "Runtime.addBinding", { name: binding });
+    const script = consoleInspectionScript(binding);
+    const identifier = await this.#send(win, "Page.addScriptToEvaluateOnNewDocument", { source: script })
+      .then((result) => {
+        const value =
+          result && typeof result === "object" ? (result as { identifier?: unknown }).identifier : undefined;
+        return typeof value === "string" ? value : undefined;
+      })
+      .catch(() => undefined);
+    if (identifier !== undefined) state.consoleScriptId = identifier;
+    await this.#evalMain(win, script).catch(() => undefined);
+    await this.#send(win, "Log.enable");
+    const childIds = [...win.childSessions.keys()];
+    await Promise.all([
+      ...childIds.map((sessionId) =>
+        this.#send(win, "Runtime.addBinding", { name: binding }, sessionId).catch(() => undefined),
+      ),
+      ...childIds.map((sessionId) => this.#send(win, "Log.enable", {}, sessionId).catch(() => undefined)),
+    ]);
+  }
+
+  async #detachInspection(
+    win: WindowState,
+    kind: InspectionKind,
+    state: DirectInspectionState,
+    disable: boolean,
+  ): Promise<void> {
+    for (const detach of state.detach.splice(0)) {
+      try {
+        detach();
+      } catch {}
+    }
+    state.capture?.clear();
+    state.capture = undefined;
+    if (kind === "console" && state.consoleBinding) {
+      const binding = state.consoleBinding;
+      if (state.consoleScriptId) {
+        const scriptId = state.consoleScriptId;
+        await this.#send(win, "Page.removeScriptToEvaluateOnNewDocument", { identifier: scriptId }).catch(
+          () => undefined,
+        );
+      }
+      const cleanup = consoleInspectionCleanupScript(binding);
+      await Promise.all([
+        this.#evalMain(win, cleanup).catch(() => undefined),
+        ...[...win.childSessions.keys()].map((sessionId) =>
+          this.#send(win, "Runtime.evaluate", { expression: cleanup, returnByValue: true }, sessionId).catch(
+            () => undefined,
+          ),
+        ),
+      ]);
+      await this.#send(win, "Runtime.removeBinding", { name: binding }).catch(() => undefined);
+      state.consoleBinding = undefined;
+      state.consoleScriptId = undefined;
+    }
+    if (!disable) return;
+    const method = kind === "network" ? "Network.disable" : "Log.disable";
+    await this.#send(win, method).catch(() => undefined);
+    await Promise.all(
+      [...win.childSessions.keys()].map((sessionId) => this.#send(win, method, {}, sessionId).catch(() => undefined)),
+    );
+  }
+
+  async #dropInspection(win: WindowState, disable: boolean): Promise<void> {
+    const inspection = win.inspection;
+    win.inspection = {};
+    for (const kind of ["network", "console"] as const) {
+      const state = inspection[kind];
+      if (state) await this.#detachInspection(win, kind, state, disable);
+    }
+  }
+
   async release(): Promise<void> {
     // The direct driver holds no browser connection of its own; each window is one tab.
   }
@@ -3607,6 +3812,7 @@ export class DirectCdpDriver implements BrowserDriver {
       for (const wake of win.onDialog) wake();
       win.onDialog.clear();
       this.#stopScreencast(win);
+      void this.#dropInspection(win, false);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
     }

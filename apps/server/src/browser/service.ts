@@ -15,9 +15,13 @@ import {
   type BrowserDriver,
   type BrowserSnapshot,
   type CapturedDownload,
+  type ConsoleEntry,
   type DriverEvent,
+  type InspectionKind,
+  type NetworkEntry,
   type PageInfo,
 } from "./driver.ts";
+import { redactConsoleEntry, redactNetworkEntry, SecretRedactor } from "./redaction.ts";
 import { replacementRef, type SnapshotTarget, type SnapshotView, uniqueSnapshotTarget } from "./snapshot-view.ts";
 import { LENT_URL } from "./tab-source.ts";
 
@@ -111,6 +115,18 @@ interface ActiveDownload {
   startedAt: number;
 }
 
+const MAX_NETWORK_ENTRIES = 100;
+const MAX_CONSOLE_ENTRIES = 200;
+
+interface SessionInspection {
+  redactor: SecretRedactor;
+  network: NetworkEntry[];
+  console: ConsoleEntry[];
+  active: Set<InspectionKind>;
+  starting: Map<InspectionKind, Promise<void>>;
+  release: Map<InspectionKind, () => Promise<void>>;
+}
+
 /** A linked device lending its browser. */
 export interface DeviceBrowserEntry {
   deviceId: string;
@@ -179,12 +195,14 @@ export class BrowserService {
   readonly #waiters = new Set<() => void>();
   readonly #listeners = new Set<(event: DriverEvent) => void>();
   readonly #lost = new Map<string, string>();
-  readonly #snapshots = new Map<string, { view: SnapshotView; text: string }>();
+  readonly #snapshots = new Map<string, { view: SnapshotView; text: string; filterKey: string }>();
   /** What the agent last saw of the page (kept through a takeover, so the next diff shows what the user did). */
   readonly #baselines = new Map<string, BrowserSnapshot>();
   readonly #downloadWaiters = new Map<string, Set<DownloadWaiter>>();
   readonly #recentDownloads = new Map<string, { at: number; result: DownloadOutcome; consumed: boolean }>();
   readonly #activeDownloads = new Map<string, ActiveDownload>();
+  /** Per-window redacted network/console buffers and on-demand capture handles. */
+  readonly #inspection = new Map<string, SessionInspection>();
   #lock: Promise<unknown> = Promise.resolve();
   #lastActivity = Number.NEGATIVE_INFINITY;
   #off: (() => void) | undefined;
@@ -236,6 +254,7 @@ export class BrowserService {
     this.#off?.();
     this.#stopSweeper();
     for (const win of this.#wins.values()) if (win.timer) clearTimeout(win.timer);
+    for (const sessionId of [...this.#inspection.keys()]) this.#disposeInspection(sessionId);
     this.#wins.clear();
     this.#control.clear();
     await this.driver.close().catch(() => undefined);
@@ -273,6 +292,7 @@ export class BrowserService {
           this.#control.delete(event.key);
           this.#snapshots.delete(event.key);
           this.#baselines.delete(event.key);
+          this.#disposeInspection(event.key);
           this.#lost.set(event.key, lost);
           // "restarted": the driver already let go of the connection. Otherwise this may have been the last window.
           if (event.reason !== "restarted") this.#releaseIfEmpty(win.device);
@@ -323,6 +343,22 @@ export class BrowserService {
             ...(event.file ? { file: event.file } : {}),
           });
         break;
+      case "network": {
+        const state = this.#inspection.get(event.key);
+        if (!win || this.#control.has(event.key) || !state?.active.has("network")) break;
+        state.network.push(redactNetworkEntry(state.redactor, event.entry));
+        if (state.network.length > MAX_NETWORK_ENTRIES)
+          state.network.splice(0, state.network.length - MAX_NETWORK_ENTRIES);
+        break;
+      }
+      case "console": {
+        const state = this.#inspection.get(event.key);
+        if (!win || this.#control.has(event.key) || !state?.active.has("console")) break;
+        state.console.push(redactConsoleEntry(state.redactor, event.entry));
+        if (state.console.length > MAX_CONSOLE_ENTRIES)
+          state.console.splice(0, state.console.length - MAX_CONSOLE_ENTRIES);
+        break;
+      }
       default:
         break;
     }
@@ -652,6 +688,78 @@ export class BrowserService {
     return true;
   }
 
+  // ---- on-demand inspection (network / console) ----------------------------------------------------------------------
+
+  /**
+   * Makes sure network or console capture is on for this window. Capture is off by default; the first call enables
+   * the driver's ref-counted listeners and they stay on until the window closes. Returns whether this call started it.
+   */
+  async enableInspection(sessionId: string, kind: InspectionKind): Promise<{ started: boolean }> {
+    if (!this.#wins.has(sessionId)) throw new BrowserError(this.noWindowMessage(sessionId));
+    let state = this.#inspection.get(sessionId);
+    if (!state) {
+      state = {
+        redactor: new SecretRedactor(),
+        network: [],
+        console: [],
+        active: new Set(),
+        starting: new Map(),
+        release: new Map(),
+      };
+      this.#inspection.set(sessionId, state);
+    }
+    if (state.active.has(kind)) return { started: false };
+    const existing = state.starting.get(kind);
+    if (existing) {
+      await existing;
+      return { started: false };
+    }
+    const started = !state.release.has(kind);
+    const owned = state;
+    const pending = (async () => {
+      const release = await this.driver.startInspection(sessionId, kind);
+      if (this.#inspection.get(sessionId) !== owned || !this.#wins.has(sessionId)) {
+        await release().catch(() => undefined);
+        return;
+      }
+      owned.active.add(kind);
+      owned.release.set(kind, release);
+    })().finally(() => {
+      owned.starting.delete(kind);
+    });
+    owned.starting.set(kind, pending);
+    try {
+      await pending;
+    } catch (error) {
+      if (this.#inspection.get(sessionId) === owned && owned.active.size === 0 && owned.starting.size === 0) {
+        this.#inspection.delete(sessionId);
+      }
+      throw error;
+    }
+    return { started };
+  }
+
+  /** Redacted network entries captured for this window, in arrival order. Re-scrubbed with the latest secrets. */
+  networkEntries(sessionId: string): NetworkEntry[] {
+    const state = this.#inspection.get(sessionId);
+    if (!state) return [];
+    return state.network.map((entry) => redactNetworkEntry(state.redactor, entry));
+  }
+
+  /** Redacted console/log entries captured for this window, in arrival order. Re-scrubbed with the latest secrets. */
+  consoleEntries(sessionId: string): ConsoleEntry[] {
+    const state = this.#inspection.get(sessionId);
+    if (!state) return [];
+    return state.console.map((entry) => redactConsoleEntry(state.redactor, entry));
+  }
+
+  #disposeInspection(sessionId: string): void {
+    const state = this.#inspection.get(sessionId);
+    if (!state) return;
+    this.#inspection.delete(sessionId);
+    for (const release of state.release.values()) void release().catch(() => undefined);
+  }
+
   // ---- activity and "in use" ------------------------------------------------------------------------------------------
 
   /** A browser call or input happened: the browser is in use, and (with a session) that window was used. */
@@ -699,6 +807,7 @@ export class BrowserService {
     this.#baselines.delete(sessionId);
     this.#store.setBrowser(sessionId, this.#takeovers.openFor(sessionId) ? this.#shown(win) : null);
     this.#failDownloadWaiters(sessionId, LOST.closed);
+    this.#disposeInspection(sessionId);
     await this.driver
       .closeWindow(sessionId)
       .catch((error) =>
@@ -1006,12 +1115,12 @@ export class BrowserService {
     );
   }
 
-  /** The rendered text of the latest look, and which view it is, for paging. */
-  setSnapshot(sessionId: string, view: SnapshotView, text: string): void {
-    this.#snapshots.set(sessionId, { view, text });
+  /** The rendered text of the latest look, its view and filters, for paging. */
+  setSnapshot(sessionId: string, view: SnapshotView, text: string, filterKey = ""): void {
+    this.#snapshots.set(sessionId, { view, text, filterKey });
     if (this.#snapshots.size > 20) this.#snapshots.delete(this.#snapshots.keys().next().value!);
   }
-  cachedSnapshot(sessionId: string): { view: SnapshotView; text: string } | undefined {
+  cachedSnapshot(sessionId: string): { view: SnapshotView; text: string; filterKey: string } | undefined {
     return this.#snapshots.get(sessionId);
   }
   setBaseline(sessionId: string, baseline: BrowserSnapshot): void {
@@ -1027,8 +1136,14 @@ export class BrowserService {
   /** You are in control (true) or not (false): dialogs go to you and the private-session guard stands down. */
   setControl(sessionId: string, control: boolean): void {
     if (!this.#wins.has(sessionId)) return;
-    if (control) this.#control.add(sessionId);
-    else this.#control.delete(sessionId);
+    if (control) {
+      this.#control.add(sessionId);
+      // Never record user traffic while they are in control (sign-in, OTP, checkout); the next inspection call
+      // after the takeover re-enables it.
+      this.#disposeInspection(sessionId);
+    } else {
+      this.#control.delete(sessionId);
+    }
     this.driver.setDialogMode(sessionId, control ? "ask" : "auto");
     this.driver.setNavigationGuard(sessionId, control ? null : (url) => this.#allowNavigation(sessionId, url));
     if (control) {

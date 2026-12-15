@@ -4,6 +4,7 @@ import type { ToolRegistration } from "@earendil-works/pi-durable";
 import type { LibraryFile } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BrowserActionError } from "../src/browser/driver.ts";
+import { REDACTED } from "../src/browser/redaction.ts";
 import { createBrowserExtension } from "../src/browser/tools.ts";
 import { BROWSER_UPLOAD_MAX_BYTES } from "../src/browser/upload-source.ts";
 import { ToolCatalog } from "../src/pi/policy-ext.ts";
@@ -1441,6 +1442,382 @@ describe("the browser tools", () => {
         isError: true,
         text: "Take a fresh snapshot (offset 0) before paging through this view.",
       });
+    });
+
+    it("find finds a match beyond the 20,000-character slice and inside an iframe on the first call", async () => {
+      const s = await start();
+      const filler = Array.from({ length: 1200 }, (_, i) => `  - paragraph "filler ${i} ${"x".repeat(24)}"`).join("\n");
+      const snapshot = [
+        "- main [ref=e1]:",
+        "  - region [ref=e2]:",
+        filler,
+        '  - iframe "Payment widget" [ref=e3]:',
+        '    - button "Pay deposit now" [ref=f1e2]',
+      ].join("\n");
+      expect(snapshot.length).toBeGreaterThan(20_000);
+      s.fake.page("https://long.example/", {
+        title: "Long page",
+        snapshot,
+        prefixes: { f1: "p1f1" },
+      });
+      const id = await chat(s);
+      const opened = (await callTool(s, id, "browser_open", { url: "https://long.example/" })).last!;
+      expect(opened.isError).toBe(false);
+      expect(opened.text).toContain("more block");
+      const found = (await callTool(s, id, "browser_snapshot", { find: "pay deposit" })).last!;
+      expect(found.isError).toBe(false);
+      const body = unfence(found.text).body;
+      expect(body).toContain("Found 1 matching node");
+      expect(body).toContain('- button "Pay deposit now" [ref=p1f1e2]');
+      expect(body).toContain('- iframe "Payment widget" [ref=p1e3]');
+      expect(found.text).not.toContain("Showing characters");
+      // A role query works the same way.
+      const roles = (await callTool(s, id, "browser_snapshot", { find: "role=paragraph" })).last!;
+      expect(roles.isError).toBe(false);
+      expect(unfence(roles.text).body).toContain("Found 1200 matching nodes");
+      expect(unfence(roles.text).body).toContain("filler 0");
+      expect(roles.text).toContain("more blocks");
+      // The footer repeats the filter so paging continues the filtered view from cache.
+      const footer = /Call browser_snapshot with find="role=paragraph" and offset=(\d+) for more/.exec(roles.text);
+      expect(footer).not.toBeNull();
+      const snapshotCalls = s.fake.count("snapshot");
+      const nextPage = (
+        await callTool(s, id, "browser_snapshot", {
+          find: "role=paragraph",
+          offset: Number(footer![1]),
+        })
+      ).last!;
+      expect(nextPage.isError).toBe(false);
+      expect(unfence(nextPage.text).body).toContain("filler");
+      expect(s.fake.count("snapshot")).toBe(snapshotCalls);
+      // Unsupported view/filter combinations fail before taking a snapshot.
+      const badView = (await callTool(s, id, "browser_snapshot", { view: "changes", find: "role=paragraph" })).last!;
+      expect(badView.isError).toBe(true);
+      expect(badView.text).toContain('not "changes"');
+      expect(s.fake.count("snapshot")).toBe(snapshotCalls);
+    });
+
+    it("within scopes to a ref subtree or landmark and rejects unknown references clearly", async () => {
+      const s = await start();
+      const url = "https://scoped.example/";
+      s.fake.page(url, {
+        title: "Scoped",
+        snapshot: [
+          "- main [ref=e1]:",
+          '  - navigation "Primary" [ref=e2]:',
+          '    - link "Home" [ref=e3]:',
+          "      - /url: /",
+          '  - region "Body" [ref=e4]:',
+          '    - heading "Welcome" [level=1] [ref=e5]',
+          '    - button "Buy now" [ref=e6]',
+          "  - paragraph [ref=e7]: footer prose",
+        ].join("\n"),
+      });
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url });
+      const byRef = (await callTool(s, id, "browser_snapshot", { within: "p1e4" })).last!;
+      expect(byRef.isError).toBe(false);
+      const refBody = unfence(byRef.text).body;
+      expect(refBody).toContain("Scoped to ref p1e4.");
+      expect(refBody).toContain('heading "Welcome"');
+      expect(refBody).toContain("Buy now");
+      expect(refBody).not.toContain("footer prose");
+      expect(refBody).not.toContain("Home");
+      const byLandmark = (await callTool(s, id, "browser_snapshot", { within: "navigation" })).last!;
+      expect(unfence(byLandmark.text).body).toContain('link "Home" [ref=p1e3]');
+      expect(unfence(byLandmark.text).body).not.toContain("Buy now");
+      const unknownRef = (await callTool(s, id, "browser_snapshot", { within: "p1e99" })).last!;
+      expect(unknownRef.isError).toBe(true);
+      expect(unknownRef.text).toContain('No element with ref "p1e99"');
+      const unknownLandmark = (await callTool(s, id, "browser_snapshot", { within: "bogus" })).last!;
+      expect(unknownLandmark.isError).toBe(true);
+      expect(unknownLandmark.text).toContain('No ARIA landmark matching "bogus"');
+    });
+
+    it("collapses long plain-text runs with an omitted count while find still reaches the omitted blocks", async () => {
+      const s = await start();
+      const url = "https://text-run.example/";
+      const snapshot = [
+        "- generic [ref=e1]:",
+        ...Array.from({ length: 70 }, (_, i) => `  - text: text block ${i}`),
+      ].join("\n");
+      s.fake.page(url, { title: "Text run", snapshot });
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url });
+      const full = (await callTool(s, id, "browser_snapshot", {})).last!;
+      expect(full.isError).toBe(false);
+      const fullBody = unfence(full.text).body;
+      expect(fullBody).toContain("10 more text blocks omitted");
+      expect(fullBody).toContain("text block 0");
+      expect(fullBody).not.toContain("text block 65");
+      const found = (await callTool(s, id, "browser_snapshot", { find: "text block 65" })).last!;
+      expect(found.isError).toBe(false);
+      expect(unfence(found.text).body).toContain("text block 65");
+    });
+  });
+
+  describe("network and console inspection", () => {
+    it("keeps Network and console capture detached until first use and cleans up when the window closes", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      expect(s.fake.calls.some((call) => call.startsWith("startInspection"))).toBe(false);
+      expect(s.fake.inspectionRefs(id)).toEqual({ network: 0, console: 0 });
+
+      const firstNetwork = (await callTool(s, id, "browser_network", {})).last!;
+      expect(firstNetwork.isError).toBe(false);
+      expect(firstNetwork.text).toContain("Network inspection started for this window");
+      expect(s.fake.calls.filter((call) => call === `startInspection ${id} network`)).toHaveLength(1);
+      expect(s.fake.inspectionRefs(id)).toEqual({ network: 1, console: 0 });
+      await callTool(s, id, "browser_network", {});
+      expect(s.fake.calls.filter((call) => call === `startInspection ${id} network`)).toHaveLength(1);
+
+      const firstConsole = (await callTool(s, id, "browser_console", {})).last!;
+      expect(firstConsole.isError).toBe(false);
+      expect(firstConsole.text).toContain("Console inspection started for this window");
+      expect(s.fake.inspectionRefs(id)).toEqual({ network: 1, console: 1 });
+
+      // Closing the window releases the capture handles and forgets the buffers.
+      s.fake.drop(id);
+      await until(
+        () =>
+          s.fake.calls.includes(`stopInspection ${id} network`) &&
+          s.fake.calls.includes(`stopInspection ${id} console`),
+        5_000,
+        "inspection cleanup on window close",
+      );
+      expect(s.fake.inspectionRefs(id)).toBeUndefined();
+    });
+
+    it("returns redacted, filterable network requests and cross-redacts secrets in later bodies and console output", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      await callTool(s, id, "browser_network", {});
+
+      // r0 has the value under an ordinary field before r1 reveals it under a sensitive key.
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "r0",
+          url: "https://api.shop.example/early",
+          method: "GET",
+          status: 200,
+          startedAt: 500,
+          mimeType: "application/json",
+          responseBody: JSON.stringify({ memo: "late-discovered-secret-999" }),
+        },
+      });
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "r1",
+          url: "https://api.shop.example/login?debug=remembered-secret-42",
+          method: "POST",
+          resourceType: "xhr",
+          status: 401,
+          statusText: "Unauthorized",
+          startedAt: 1_000,
+          durationMs: 120,
+          sizeBytes: 512,
+          mimeType: "application/json",
+          requestHeaders: {
+            Authorization: "Bearer network-secret-token",
+            "Content-Type": "application/json",
+          },
+          responseHeaders: {
+            "Set-Cookie": "session=cookie-secret-777; HttpOnly",
+            "Content-Type": "application/json",
+          },
+          requestBody: JSON.stringify({ email: "ada@example.com", password: "body-password-secret" }),
+          responseBody: JSON.stringify({
+            error: "bad request",
+            token: "remembered-secret-42",
+            secret: "late-discovered-secret-999",
+            memo: "cookie-secret-777",
+            late: "late-discovered-secret-999",
+          }),
+        },
+      });
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "r2",
+          url: "https://api.shop.example/ok",
+          method: "GET",
+          status: 200,
+          startedAt: 2_000,
+          durationMs: 30,
+          sizeBytes: 100,
+          mimeType: "application/json",
+          responseBody: JSON.stringify({ memo: "remembered-secret-42" }),
+        },
+      });
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "r3",
+          url: "https://api.shop.example/fail",
+          method: "GET",
+          failed: "net::ERR_FAILED",
+          startedAt: 3_000,
+        },
+      });
+
+      const all = (await callTool(s, id, "browser_network", { limit: 10 })).last!;
+      expect(all.isError).toBe(false);
+      const allBody = unfence(all.text).body;
+      expect(allBody).toContain("POST https://api.shop.example/login");
+      expect(allBody).toContain("401 Unauthorized");
+      expect(allBody).toContain("120 ms");
+      expect(allBody).toContain("Authorization: [REDACTED]");
+      expect(allBody).toContain("request body:");
+      expect(allBody).toContain("response body:");
+      for (const secret of [
+        "network-secret-token",
+        "cookie-secret-777",
+        "remembered-secret-42",
+        "body-password-secret",
+        "late-discovered-secret-999",
+      ]) {
+        expect(all.text, secret).not.toContain(secret);
+      }
+      expect(allBody).toContain(REDACTED);
+
+      const unauthorized = unfence((await callTool(s, id, "browser_network", { status: 401 })).last!.text).body;
+      expect(unauthorized).toContain("api.shop.example/login");
+      expect(unauthorized).not.toContain("api.shop.example/ok");
+      const failed = unfence((await callTool(s, id, "browser_network", { status: "failed" })).last!.text).body;
+      expect(failed).toContain("api.shop.example/fail");
+      expect(failed).toContain("net::ERR_FAILED");
+      expect(failed).not.toContain("api.shop.example/login");
+      const byUrl = unfence((await callTool(s, id, "browser_network", { url: "/ok" })).last!.text).body;
+      expect(byUrl).toContain("api.shop.example/ok");
+      expect(byUrl).not.toContain("login");
+      expect(unfence((await callTool(s, id, "browser_network", { status: "5xx" })).last!.text).body).toContain(
+        "matched the filter",
+      );
+
+      // Console capture shares the window's redactor with network capture.
+      await callTool(s, id, "browser_console", {});
+      s.fake.emit({
+        type: "console",
+        key: id,
+        entry: {
+          level: "error",
+          text: "login failed for network-secret-token",
+          at: 4_000,
+          url: "https://app.shop.example/?token=created-in-console-888",
+          line: 12,
+        },
+      });
+      s.fake.emit({
+        type: "console",
+        key: id,
+        entry: { level: "warning", text: "deprecated widget", at: 4_100 },
+      });
+      const consoleResult = (await callTool(s, id, "browser_console", {})).last!;
+      expect(consoleResult.isError).toBe(false);
+      const consoleBody = unfence(consoleResult.text).body;
+      expect(consoleBody).toContain("Console entries (2 shown of 2 captured):");
+      expect(consoleBody).toContain("[error]");
+      expect(consoleBody).toContain("[warning]");
+      expect(consoleResult.text).not.toContain("network-secret-token");
+      expect(consoleResult.text).not.toContain("created-in-console-888");
+      const onlyWarnings = unfence((await callTool(s, id, "browser_console", { level: "warning" })).last!.text).body;
+      expect(onlyWarnings).toContain("deprecated widget");
+      expect(onlyWarnings).not.toContain("login failed");
+
+      // A secret first seen in the console URL is redacted in a later ordinary network field.
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "r4",
+          url: "https://api.shop.example/q?x=created-in-console-888",
+          method: "GET",
+          status: 200,
+          startedAt: 5_000,
+          mimeType: "application/json",
+          responseBody: JSON.stringify({ memo: "created-in-console-888" }),
+        },
+      });
+      const later = (await callTool(s, id, "browser_network", { url: "/q?" })).last!;
+      expect(later.isError).toBe(false);
+      expect(later.text).not.toContain("created-in-console-888");
+      expect(unfence(later.text).body).toContain(REDACTED);
+    });
+
+    it("stops recording during human takeover and re-enables inspection afterwards", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      await callTool(s, id, "browser_network", {});
+      await callTool(s, id, "browser_console", {});
+      expect(s.fake.inspectionRefs(id)).toEqual({ network: 1, console: 1 });
+
+      const asked = await callTool(s, id, "browser_takeover", { reason: "Sign in to shop" });
+      expect(asked.last!.isError).toBe(false);
+      const started = await s.client.post(`/api/sessions/${id}/browser/takeover`, {});
+      expect(started.status).toBe(200);
+      const takeoverId = started.body.takeover.id as string;
+      await until(
+        () =>
+          s.fake.calls.includes(`stopInspection ${id} network`) &&
+          s.fake.calls.includes(`stopInspection ${id} console`),
+        5_000,
+        "inspection to stop at takeover start",
+      );
+      expect(s.fake.inspectionRefs(id)).toEqual({ network: 0, console: 0 });
+
+      // Traffic emitted while the owner is in control is dropped even if a straggler event arrives.
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: {
+          id: "login-attempt",
+          url: "https://shop.example/login",
+          method: "POST",
+          startedAt: 10,
+          requestBody: JSON.stringify({ pin: "user-private-pin" }),
+          responseBody: JSON.stringify({ ok: true }),
+        },
+      });
+      s.fake.emit({
+        type: "console",
+        key: id,
+        entry: { level: "error", text: "owner-private-console-line", at: 10 },
+      });
+      const ended = await s.client.post(`/api/takeovers/${takeoverId}/end`, { action: "done", note: "Signed in" });
+      expect(ended.status).toBe(200);
+
+      // Capture restarts on the next inspection call after the takeover and does not include takeover traffic.
+      const after = (await callTool(s, id, "browser_network", {})).last!;
+      expect(after.isError).toBe(false);
+      expect(after.text).toContain("Network inspection started for this window");
+      expect(after.text).not.toContain("user-private-pin");
+      expect(s.fake.calls.filter((call) => call === `startInspection ${id} network`)).toHaveLength(2);
+      const consoleAfter = (await callTool(s, id, "browser_console", {})).last!;
+      expect(consoleAfter.isError).toBe(false);
+      expect(consoleAfter.text).toContain("Console inspection started for this window");
+      expect(consoleAfter.text).not.toContain("owner-private-console-line");
+      expect(s.fake.calls.filter((call) => call === `startInspection ${id} console`)).toHaveLength(2);
+
+      // New traffic after the takeover is captured again.
+      s.fake.emit({
+        type: "network",
+        key: id,
+        entry: { id: "after-1", url: "https://shop.example/cart", method: "GET", status: 200, startedAt: 20 },
+      });
+      const captured = (await callTool(s, id, "browser_network", { url: "/cart" })).last!;
+      expect(unfence(captured.text).body).toContain("https://shop.example/cart");
     });
   });
 });

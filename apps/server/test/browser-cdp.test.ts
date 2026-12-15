@@ -763,6 +763,66 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
     await d.closeWindow("r");
     await d.close();
   });
+  it("captures Network and console only while inspection is enabled and detaches on release", async () => {
+    const key = "inspect-test";
+    await driver.openWindow(key);
+    try {
+      const before = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect`);
+      await until(async () => (await title(key)) === "Inspected");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(
+        events
+          .slice(before)
+          .some((event) => event.key === key && (event.type === "network" || event.type === "console")),
+      ).toBe(false);
+
+      const releaseNetwork = await driver.startInspection(key, "network");
+      const releaseConsole = await driver.startInspection(key, "console");
+      const mark = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect?run=2`);
+      await until(async () => (await title(key)) === "Inspected");
+      await until(() =>
+        events
+          .slice(mark)
+          .some((event) => event.type === "network" && event.key === key && event.entry.url.includes("/network-json")),
+      );
+      await until(() =>
+        events
+          .slice(mark)
+          .some(
+            (event) =>
+              event.type === "console" && event.key === key && event.entry.text.includes("inspect console marker"),
+          ),
+      );
+      const network = events
+        .slice(mark)
+        .find((event) => event.type === "network" && event.key === key && event.entry.url.includes("/network-json"));
+      expect(network).toMatchObject({ entry: { method: "GET", status: 200, mimeType: "application/json" } });
+      if (network?.type === "network") expect(network.entry.responseBody).toContain("fixture response");
+      const consoleEvent = events
+        .slice(mark)
+        .find(
+          (event) =>
+            event.type === "console" && event.key === key && event.entry.text.includes("inspect console marker"),
+        );
+      expect(consoleEvent).toMatchObject({ entry: { level: "warning" } });
+
+      await releaseNetwork();
+      await releaseConsole();
+      const after = events.length;
+      await driver.goto(key, `${fixtures.origin}/inspect?run=3`);
+      await until(async () => (await title(key)) === "Inspected");
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(
+        events
+          .slice(after)
+          .some((event) => event.key === key && (event.type === "network" || event.type === "console")),
+      ).toBe(false);
+    } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
 });
 
 describe.skipIf(!ENDPOINT)("CdpBrowserDriver device downloads against a real Chromium", () => {

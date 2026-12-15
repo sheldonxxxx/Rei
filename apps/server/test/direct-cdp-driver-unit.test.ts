@@ -494,8 +494,11 @@ class FakeCdpSource implements TabSource {
           await this.savePickerGate;
         tab.scripts.push({ id: `s${tab.scripts.length + 1}`, source: String(params.source ?? "") });
         return { identifier: `s${tab.scripts.length}` };
-      case "Page.removeScriptToEvaluateOnNewDocument":
+      case "Page.removeScriptToEvaluateOnNewDocument": {
+        const identifier = String(params.identifier ?? "");
+        tab.scripts = tab.scripts.filter((script) => script.id !== identifier);
         return {};
+      }
       case "Page.setLifecycleEventsEnabled":
       case "Page.setInterceptFileChooserDialog":
       case "Target.setAutoAttach":
@@ -525,6 +528,8 @@ class FakeCdpSource implements TabSource {
       }
       case "IO.close":
         return {};
+      case "Network.getResponseBody":
+        return { body: '{"ok":true}', base64Encoded: false };
       case "Page.captureScreenshot":
         return { data: JPEG };
       case "Page.startScreencast":
@@ -1158,6 +1163,142 @@ describe("DirectCdpDriver over a fake TabSource", () => {
       { tabId: "TAB1", active: true, details: { reason: "Sign in", agent: "Helper" } },
       { tabId: "TAB1", active: false, details: {} },
     ]);
+    await driver.close();
+  });
+
+  it("keeps Network/Log inspection detached until requested, ref-counts it and cleans up on release and close", async () => {
+    const { source, driver, events } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    const sent = () => source.sent.map((call) => call.method);
+    expect(sent()).not.toContain("Network.enable");
+    expect(sent()).not.toContain("Log.enable");
+
+    const releaseNetworkOne = await driver.startInspection("w", "network");
+    const releaseNetworkTwo = await driver.startInspection("w", "network");
+    expect(sent().filter((method) => method === "Network.enable")).toHaveLength(1);
+    expect(sent()).not.toContain("Runtime.enable");
+    expect(events.some((event) => event.type === "network")).toBe(false);
+
+    source.emit("TAB1", "Network.requestWillBeSent", {
+      requestId: "req-1",
+      type: "XHR",
+      timestamp: 10,
+      request: { url: "https://api.example/data?token=raw", method: "POST", headers: {}, postData: "{}" },
+    });
+    source.emit("TAB1", "Network.responseReceived", {
+      requestId: "req-1",
+      timestamp: 10.1,
+      response: { status: 401, statusText: "Unauthorized", mimeType: "application/json", headers: {} },
+    });
+    source.emit("TAB1", "Network.loadingFinished", { requestId: "req-1", timestamp: 10.2, encodedDataLength: 120 });
+    await expect.poll(() => events.some((event) => event.type === "network")).toBe(true);
+    const first = events.find((event) => event.type === "network")!;
+    expect(first).toMatchObject({
+      type: "network",
+      key: "w",
+      entry: {
+        id: "req-1",
+        url: "https://api.example/data?token=raw",
+        method: "POST",
+        status: 401,
+        resourceType: "XHR",
+        durationMs: 200,
+        sizeBytes: 120,
+        responseBody: '{"ok":true}',
+      },
+    });
+
+    await releaseNetworkOne();
+    expect(sent()).not.toContain("Network.disable");
+    source.emit("TAB1", "Network.requestWillBeSent", {
+      requestId: "req-2",
+      timestamp: 20,
+      request: { url: "https://api.example/second", method: "GET" },
+    });
+    source.emit("TAB1", "Network.loadingFinished", { requestId: "req-2", timestamp: 20.1, encodedDataLength: 5 });
+    await expect.poll(() => events.filter((event) => event.type === "network").length).toBe(2);
+
+    await releaseNetworkTwo();
+    expect(sent()).toContain("Network.disable");
+    const networkCount = events.filter((event) => event.type === "network").length;
+    source.emit("TAB1", "Network.requestWillBeSent", {
+      requestId: "req-3",
+      timestamp: 30,
+      request: { url: "https://api.example/after-release", method: "GET" },
+    });
+    source.emit("TAB1", "Network.loadingFinished", { requestId: "req-3", timestamp: 30.1, encodedDataLength: 1 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.filter((event) => event.type === "network").length).toBe(networkCount);
+
+    const releaseConsole = await driver.startInspection("w", "console");
+    expect(sent()).toContain("Log.enable");
+    expect(sent()).not.toContain("Runtime.enable");
+    const consoleBinding = String(
+      source.sent.filter((call) => call.method === "Runtime.addBinding").at(-1)?.params?.name ?? "",
+    );
+    expect(consoleBinding).toContain("__reiConsole");
+    expect(source.tabs.get("TAB1")!.scripts.some((script) => script.source.includes(consoleBinding))).toBe(true);
+    source.emit("TAB1", "Runtime.bindingCalled", {
+      name: consoleBinding,
+      payload: JSON.stringify({
+        source: "console",
+        level: "error",
+        text: "boom token=raw",
+        url: "http://example.test/app.js",
+        line: 5,
+        at: 1234,
+      }),
+    });
+    source.emit("TAB1", "Log.entryAdded", {
+      entry: {
+        source: "network",
+        level: "warning",
+        text: "failed request",
+        timestamp: Date.now(),
+        url: "http://example.test/",
+      },
+    });
+    source.emit("TAB1", "Runtime.bindingCalled", {
+      name: consoleBinding,
+      payload: JSON.stringify({
+        source: "exception",
+        level: "error",
+        text: "Error: exploded",
+        url: "http://example.test/app.js",
+      }),
+    });
+    await expect.poll(() => events.filter((event) => event.type === "console").length).toBe(3);
+    const consoleEvents = events.filter((event) => event.type === "console");
+    expect(consoleEvents[0]).toMatchObject({
+      key: "w",
+      entry: { level: "error", text: "boom token=raw", line: 5, url: "http://example.test/app.js" },
+    });
+    expect(consoleEvents[1]).toMatchObject({ entry: { level: "warning", text: "failed request" } });
+    expect(consoleEvents[2]).toMatchObject({ entry: { level: "error", text: "Error: exploded" } });
+
+    await releaseConsole();
+    expect(sent()).toContain("Log.disable");
+    expect(sent()).toContain("Page.removeScriptToEvaluateOnNewDocument");
+    expect(sent()).toContain("Runtime.removeBinding");
+    expect(source.tabs.get("TAB1")!.scripts.some((script) => script.source.includes(consoleBinding))).toBe(false);
+    const consoleCount = events.filter((event) => event.type === "console").length;
+    source.emit("TAB1", "Log.entryAdded", {
+      entry: { source: "other", level: "error", text: "after release", timestamp: Date.now() },
+    });
+    source.emit("TAB1", "Runtime.bindingCalled", {
+      name: consoleBinding,
+      payload: JSON.stringify({ source: "console", level: "error", text: "after release" }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.filter((event) => event.type === "console").length).toBe(consoleCount);
+
+    const releaseNetwork = await driver.startInspection("w", "network");
+    const releaseConsoleAgain = await driver.startInspection("w", "console");
+    await driver.closeWindow("w");
+    expect(sent().filter((method) => method === "Network.disable").length).toBeGreaterThanOrEqual(2);
+    expect(sent().filter((method) => method === "Log.disable").length).toBeGreaterThanOrEqual(2);
+    await releaseNetwork();
+    await releaseConsoleAgain();
     await driver.close();
   });
 });

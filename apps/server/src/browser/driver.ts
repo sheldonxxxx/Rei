@@ -113,6 +113,43 @@ export interface ElementInfo {
   editable: boolean;
 }
 
+/** One request observed while network inspection is enabled for a window. */
+export interface NetworkEntry {
+  /** CDP request id, unique within the window's capture. */
+  id: string;
+  url: string;
+  method: string;
+  /** "fetch", "xhr", "document", "script" and the like. */
+  resourceType?: string;
+  status?: number;
+  statusText?: string;
+  /** Epoch milliseconds when the request started. */
+  startedAt: number;
+  /** Request start to response/load finish, in milliseconds. */
+  durationMs?: number;
+  sizeBytes?: number;
+  mimeType?: string;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  requestBody?: string;
+  responseBody?: string;
+  /** Network-level failure text when no response completed (e.g. net::ERR_FAILED). */
+  failed?: string;
+}
+
+/** One console or browser log entry observed while console inspection is enabled for a window. */
+export interface ConsoleEntry {
+  level: "error" | "warning" | "info" | "log" | "debug" | "other";
+  text: string;
+  /** Epoch milliseconds. */
+  at: number;
+  source?: string;
+  url?: string;
+  line?: number;
+}
+
+export type InspectionKind = "network" | "console";
+
 /** A completed or interrupted browser download (without bytes; the driver event carries them separately). */
 export interface DriverDownload {
   downloadId?: string;
@@ -170,7 +207,11 @@ export type DriverEvent =
   /** A download began in one of Rei's own windows (after an agent action or an explicit browser_download). */
   | { type: "download.started"; key: string; downloadId?: string; name: string; totalBytes: number }
   /** A download finished or failed; `file` holds the bytes when it fits the limit. */
-  | { type: "download"; key: string; download: DriverDownload; file?: Uint8Array };
+  | { type: "download"; key: string; download: DriverDownload; file?: Uint8Array }
+  /** An on-demand network observation; only emitted while network inspection is active for the window. */
+  | { type: "network"; key: string; entry: NetworkEntry }
+  /** An on-demand console/log observation; only emitted while console inspection is active for the window. */
+  | { type: "console"; key: string; entry: ConsoleEntry };
 
 export type PointerInput = Extract<LiveClientMessage, { type: "mouse" | "wheel" | "key" | "text" }>;
 
@@ -255,6 +296,13 @@ export interface BrowserDriver {
   /** The role and accessible name of what is at a point, and of the focused field, for the takeover record. */
   elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null>;
   focusedField(key: string): Promise<{ role: string; name: string } | null>;
+
+  /**
+   * Enables on-demand inspection for one window. Calls are reference-counted per window and kind: the first enables
+   * CDP listeners/domains (Network/Log) and the returned release function detaches them again when the last ref is
+   * released. The driver emits `network` / `console` DriverEvents while capture is active.
+   */
+  startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>>;
 
   /** With no window open, drops the connection to the browser without closing it; the next `openWindow` connects again. */
   release(): Promise<void>;

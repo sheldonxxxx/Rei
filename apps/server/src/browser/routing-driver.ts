@@ -15,6 +15,7 @@ import type {
   ElementInfo,
   HtmlPreviewOptions,
   HtmlPreviewResult,
+  InspectionKind,
   PageInfo,
   PointerInput,
   SlowTyping,
@@ -235,6 +236,10 @@ export class RoutingBrowserDriver implements BrowserDriver {
   }
   focusedField(key: string): Promise<{ role: string; name: string } | null> {
     return this.#for(key).focusedField(key);
+  }
+
+  startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
+    return this.#for(key).startInspection(key, kind);
   }
 
   /** Lets go of every browser with no window open (each driver decides for itself). */

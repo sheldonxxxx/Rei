@@ -122,6 +122,15 @@ const PAGES = {
   document.querySelector('#blob').href = blob;
   document.querySelector('#prevented').addEventListener('click', (event) => event.preventDefault());
 </script>`,
+  "/inspect": `<!doctype html><title>Inspect fixture</title>
+<button onclick="console.warn('inspect button marker'); fetch('/network-json?token=fixture-secret-token', { headers: { Authorization: 'Bearer fixture-secret-token' } }).then((r) => r.json()).then(() => { document.title = 'Inspected'; })">Inspect request</button>
+<script>
+  console.warn('inspect console marker');
+  setTimeout(() => { throw new Error('inspect uncaught marker'); }, 0);
+  fetch('/network-json?token=fixture-secret-token', { headers: { Authorization: 'Bearer fixture-secret-token' } })
+    .then((r) => r.json())
+    .then(() => { document.title = 'Inspected'; });
+</script>`,
   "/hydrate": `<!doctype html><title>Before hydrate</title><main id="root">Loading</main>
 <script>
   setTimeout(() => {
@@ -289,6 +298,14 @@ export async function serveBrowserFixtures(): Promise<{
     if (path === "/save-picker-body") {
       res.writeHead(200, { "Content-Type": "text/plain" });
       res.end("streamed via pipe");
+      return;
+    }
+    if (path === "/network-json") {
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Set-Cookie": "session=fixture-cookie-secret; HttpOnly",
+      });
+      res.end('{"ok":true,"memo":"fixture response"}');
       return;
     }
     if (path === "/settled-resource") {
