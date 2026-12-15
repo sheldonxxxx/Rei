@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { DriverEvent } from "../src/browser/driver.ts";
 import { fieldRefusal } from "../src/browser/effects.ts";
 import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
-import { CdpBrowserDriver, labelsOf } from "../src/node/browser-cdp.ts";
+import { CdpBrowserDriver, isSubframeRequest, labelsOf } from "../src/node/browser-cdp.ts";
 import { nullLogger } from "../src/util/log.ts";
 import { ACTION_FAILURES, serveBrowserFixtures } from "./fixtures/browser.ts";
 
@@ -80,6 +80,16 @@ describe("labelsOf", () => {
     const tree = Array.from({ length: 300 }, (_, i) => ({ role: "button", ref: `e${i}`, box: box(0, 0) }));
     expect(labelsOf(tree, view)).toHaveLength(150);
     expect(labelsOf(tree, view, 5)).toHaveLength(5);
+  });
+});
+
+describe("isSubframeRequest", () => {
+  it("identifies embedded iframes cleanly and fails closed when frame ids are missing", () => {
+    expect(isSubframeRequest("frame-child", "frame-main")).toBe(true);
+    expect(isSubframeRequest("frame-main", "frame-main")).toBe(false);
+    expect(isSubframeRequest(undefined, "frame-main")).toBe(false);
+    expect(isSubframeRequest("frame-child", undefined)).toBe(false);
+    expect(isSubframeRequest("", "frame-main")).toBe(false);
   });
 });
 
@@ -331,9 +341,12 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
   it("refuses navigations the guard refuses, and lets them through when it is lifted", async () => {
     events.length = 0;
     driver.setNavigationGuard("a", (url) => url.hostname !== "blocked.test");
-    await expect(driver.goto("a", "http://blocked.test/")).rejects.toThrow(/blocked/);
-    expect(events).toContainEqual({ type: "blocked", key: "a", host: "blocked.test" });
-    driver.setNavigationGuard("a", null);
+    try {
+      await expect(driver.goto("a", "http://blocked.test/")).rejects.toThrow(/blocked/);
+      expect(events).toContainEqual({ type: "blocked", key: "a", host: "blocked.test" });
+    } finally {
+      driver.setNavigationGuard("a", null);
+    }
     await driver.goto("a", URL_B);
   });
 

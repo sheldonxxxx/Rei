@@ -84,6 +84,8 @@ interface Win {
   onFileChooser?: (chooser: FileChooser) => boolean;
   guard: ((url: URL) => boolean) | null;
   fetchOn: boolean;
+  /** Top-level frame ID for `key`, so `#onPaused` guards only main-frame navigations and leaves embedded iframes alone. */
+  mainFrameId: string | undefined;
   screencast:
     | {
         onFrame: (jpeg: Uint8Array) => void;
@@ -103,6 +105,10 @@ const NAV_MS = 20_000;
 const NAV_START_MS = 500;
 const SETTLE_LOAD_MS = 3_000;
 const BACKOFF_MS = [300, 1_000, 2_000, 4_000, 8_000];
+
+/** True when a paused Document request belongs to an embedded iframe rather than the tab's main frame (fail-closed if unknown). */
+export const isSubframeRequest = (frameId: string | undefined, mainFrameId: string | undefined): boolean =>
+  Boolean(frameId && mainFrameId && frameId !== mainFrameId);
 
 /** What is known about an element, run in the page (a string: the page's world has no DOM types here). */
 const DESCRIBE = `(el) => {
@@ -644,6 +650,9 @@ export class CdpBrowserDriver implements BrowserDriver {
     const refs = new BrowserRefs(page, cdp);
     await cdp.send("Page.enable");
     await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
+    const frameTree = (await cdp.send("Page.getFrameTree").catch(() => undefined)) as
+      | { frameTree?: { frame?: { id?: string } } }
+      | undefined;
     const win: Win = {
       key,
       page,
@@ -657,6 +666,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       onDialog: new Set(),
       guard: null,
       fetchOn: false,
+      mainFrameId: frameTree?.frameTree?.frame?.id ?? targetId,
       screencast: undefined,
       url: page.url(),
       title: "",
@@ -710,7 +720,13 @@ export class CdpBrowserDriver implements BrowserDriver {
         text: `The page tried to download a file (${download.suggestedFilename().slice(0, 100)}); downloads are not allowed.`,
       });
     });
-    cdp.on("Fetch.requestPaused", (e: { requestId: string; request: { url: string } }) => void this.#onPaused(win, e));
+    cdp.on("Page.frameNavigated", (event: { frame?: { id?: string; parentId?: string } }) => {
+      if (event.frame?.id && !event.frame.parentId) win.mainFrameId = event.frame.id;
+    });
+    cdp.on(
+      "Fetch.requestPaused",
+      (e: { requestId: string; frameId?: string; request: { url: string } }) => void this.#onPaused(win, e),
+    );
     return win;
   }
 
@@ -803,7 +819,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const want = allow !== null;
     if (want === win.fetchOn) return;
     win.fetchOn = want;
-    // Only documents (the page and its frames): subresources are the egress proxy's business.
+    // Intercept Document requests and check only main-frame navigations in `#onPaused` so embedded iframes (e.g. reCAPTCHA, SSO) keep loading; subresources are the egress proxy's business.
     const call = want
       ? win.cdp.send("Fetch.enable", { patterns: [{ resourceType: "Document" }] })
       : win.cdp.send("Fetch.disable");
@@ -813,7 +829,11 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
   }
 
-  async #onPaused(win: Win, e: { requestId: string; request: { url: string } }): Promise<void> {
+  async #onPaused(win: Win, e: { requestId: string; frameId?: string; request: { url: string } }): Promise<void> {
+    if (isSubframeRequest(e.frameId, win.mainFrameId)) {
+      await win.cdp.send("Fetch.continueRequest", { requestId: e.requestId }).catch(() => undefined);
+      return;
+    }
     let allowed = true;
     let host = "";
     try {

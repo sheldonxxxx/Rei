@@ -27,6 +27,8 @@ const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Inbox</title><h1>Your inbox</h1><p>3 unread messages</p><button style="position:fixed;left:0;top:0;width:200px;height:100px" onclick="document.title='clicked'">Archive</button>`,
   "/other": `<!doctype html><title>Other</title><p>another page</p>`,
   "/upload": `<!doctype html><title>Upload</title><input type="file" aria-label="Attachment" onchange="const f=this.files[0];f.text().then((t)=>document.title=f.name+'|'+t)">`,
+  "/embed": `<!doctype html><title>App</title><h1>App</h1><iframe src="http://widget.example/frame"></iframe><a href="http://other.example/other">Leave</a>`,
+  "/frame": `<!doctype html><title>Widget</title><button>Verify widget</button>`,
 };
 
 /** An HTTP proxy that answers every request itself: the device's browser loads http://<any host>/ from here. */
@@ -386,5 +388,28 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     const after = await callTool(s, id, "browser_snapshot", {});
     expect(after.last!.isError).toBe(true);
     expect(after.last!.text).toContain("The device went offline");
+  });
+
+  it("lets cross-origin embedded iframes load on a private page while still blocking top-level navigation to another site", async () => {
+    const { s, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: "http://app.example/embed", on: label });
+    await until(
+      async () => (await callTool(s, id, "browser_snapshot", {})).last?.text.includes("Verify widget") || false,
+      10_000,
+      "cross-origin iframe content",
+    );
+    const snap = await callTool(s, id, "browser_snapshot", {});
+    expect(snap.last!.isError).toBe(false);
+    expect(snap.last!.text).toContain("Verify widget");
+    expect(snap.last!.text).not.toContain("Navigation to widget.example was blocked");
+
+    // Clicking a link to an unapproved site stays blocked at top-level navigation.
+    const leaveRef = /link "Leave"[^\n]*\[ref=(p\w+)\]/.exec(snap.last!.text)?.[1];
+    expect(leaveRef).toBeDefined();
+    const clicked = await callTool(s, id, "browser_click", { ref: leaveRef!, element: "Leave" });
+    expect(clicked.last!.text).toContain("Navigation to other.example was blocked");
+    expect((await s.host.plane.browser!.service.driver.pageInfo(id)).url).not.toContain("other.example");
   });
 });
