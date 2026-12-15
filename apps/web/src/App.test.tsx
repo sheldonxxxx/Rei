@@ -1119,7 +1119,7 @@ describe("Knowledge view", () => {
     expect(currentRoute()).toBe("/knowledge");
   });
 
-  it("opens Knowledge quick view from a reply, hides the sidebar without changing folded preference, and restores on close or Open in Knowledge", async () => {
+  it("opens Knowledge quick view from a reply, collapses the sidebar to its rail without changing folded preference, and restores on close or Open in Knowledge", async () => {
     media(true);
     localStorage.setItem("rei:sidebar-folded", "0");
     const getKnowledgePage = vi.fn().mockResolvedValue({
@@ -1188,24 +1188,27 @@ describe("Knowledge view", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
     expect(currentRoute()).toBe("/s/s2");
-    expect(app().dataset.sidebar).toBe("hidden");
-    expect(nav().getAttribute("aria-hidden")).toBe("true");
-    expect(nav().hasAttribute("inert")).toBe(true);
+    expect(app().dataset.sidebar).toBe("collapsed");
+    expect(document.querySelector(".sidebar-rail")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+    expect(nav().getAttribute("aria-hidden")).toBeNull();
+    expect(nav().hasAttribute("inert")).toBe(false);
     expect(localStorage.getItem("rei:sidebar-folded")).toBe("0");
 
     const panel = screen.getByRole("complementary", { name: "Knowledge" });
     expect(await within(panel).findByText("Pack light.")).toBeTruthy();
 
-    // Closing restores the open sidebar.
+    // Closing leaves the sidebar open, as it was before the preview opened.
     fireEvent.click(within(panel).getByRole("button", { name: "Close quick view" }));
     expect(app().dataset.sidebar).toBe("open");
-    expect(nav().hasAttribute("inert")).toBe(false);
+    expect(document.querySelector(".sidebar-rail")).toBeNull();
 
-    // If the sidebar was collapsed, opening quick view hides it and closing restores "collapsed".
+    // If the sidebar was collapsed, it stays collapsed while the preview is open and after closing.
     fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
     expect(app().dataset.sidebar).toBe("collapsed");
     fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
-    expect(app().dataset.sidebar).toBe("hidden");
+    expect(app().dataset.sidebar).toBe("collapsed");
+    expect(document.querySelector(".sidebar-rail")).not.toBeNull();
     fireEvent.click(
       within(screen.getByRole("complementary", { name: "Knowledge" })).getByRole("button", {
         name: "Close quick view",
@@ -1213,9 +1216,9 @@ describe("Knowledge view", () => {
     );
     expect(app().dataset.sidebar).toBe("collapsed");
 
-    // Reopen and test Ctrl+\ while hidden brings the full sidebar back, and Open in Knowledge navigates.
+    // Reopen and test Ctrl+\ while the preview is open brings the full sidebar back, and Open in Knowledge navigates.
     fireEvent.click(screen.getByRole("link", { name: "Trip Plan" }));
-    expect(app().dataset.sidebar).toBe("hidden");
+    expect(app().dataset.sidebar).toBe("collapsed");
     fireEvent.keyDown(window, { key: "\\", ctrlKey: true });
     expect(app().dataset.sidebar).toBe("open");
 

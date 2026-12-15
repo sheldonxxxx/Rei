@@ -58,8 +58,6 @@ interface Props {
   onNewAgent?: () => void;
   /** Wide screens: the sidebar is folded away (the main area takes its width). Ignored on a phone, where the sidebar is its own screen. */
   collapsed?: boolean;
-  /** Wide screens: temporarily slid out to 0px while an auxiliary side panel (e.g., Knowledge quick view) is open. */
-  hidden?: boolean;
   onCollapse?: () => void;
   /** A warning shown above the chat list. */
   notice?: ReactNode;
@@ -93,7 +91,6 @@ export function Sidebar({
   onSearch,
   onNewAgent,
   collapsed = false,
-  hidden = false,
   onCollapse,
   notice,
 }: Props) {
@@ -263,7 +260,6 @@ export function Sidebar({
     return (
       <SidebarRail
         onExpand={onCollapse}
-        hidden={hidden}
         libraryOpen={libraryOpen}
         knowledgeOpen={knowledgeOpen}
         spacesOpen={spacesOpen}
@@ -277,13 +273,8 @@ export function Sidebar({
 
   return (
     <nav
-      className={cn(
-        "sidebar flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar pt-[var(--safe-t)] text-sidebar-foreground max-md:border-r-0 md:min-w-0 md:overflow-hidden md:[&>*:not(a)]:min-w-[calc(var(--navigation-width)-1px)]",
-        hidden && "md:border-r-0",
-      )}
+      className="sidebar flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar pt-[var(--safe-t)] text-sidebar-foreground max-md:border-r-0 md:min-w-0 md:overflow-hidden md:[&>*:not(a)]:min-w-[calc(var(--navigation-width)-1px)]"
       aria-label="Chats"
-      aria-hidden={hidden || undefined}
-      inert={hidden}
     >
       <div className="sidebar-head flex min-h-16 items-center gap-1 px-3.5 py-3">
         <div className="mr-auto">
@@ -648,7 +639,6 @@ export function Sidebar({
 /** Wide screens, minimized: a narrow strip down the left edge with the expand button and the four icons that matter most. */
 function SidebarRail({
   onExpand,
-  hidden,
   libraryOpen,
   knowledgeOpen,
   spacesOpen,
@@ -658,7 +648,6 @@ function SidebarRail({
   selectedId,
 }: {
   onExpand: () => void;
-  hidden: boolean;
   libraryOpen: boolean;
   knowledgeOpen: boolean;
   spacesOpen: boolean;
@@ -669,13 +658,8 @@ function SidebarRail({
 }) {
   return (
     <nav
-      className={cn(
-        "sidebar sidebar-rail flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:min-w-0 md:overflow-hidden",
-        hidden && "md:border-r-0",
-      )}
+      className="sidebar sidebar-rail flex min-h-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:min-w-0 md:overflow-hidden"
       aria-label="Chats"
-      aria-hidden={hidden || undefined}
-      inert={hidden}
     >
       <div className="flex min-h-0 min-w-14 flex-1 flex-col items-center gap-1 px-2 pb-[calc(0.75rem+var(--safe-b))] pt-[calc(0.75rem+var(--safe-t))]">
         <Tip side="right" label="Expand sidebar" shortcut={SIDEBAR_SHORTCUT}>
