@@ -1,8 +1,8 @@
 # Device link
 
-A signed-in native client can lend tools from its own machine to Rei's agents over one WebSocket it opens: folders a chat can work in, the owner's browser and local MCP servers. The decision and its reasons are in [ADR 0033](adr/0033-devices-lend-tools-over-a-link-they-open.md). This page is for client authors. What the agent can do with each lent tool, and how the owner turns it on, comes with the tools.
+A signed-in native client can lend tools from its own machine to Rei's agents over one WebSocket it opens: folders a chat can work in, the owner's browser and local MCP servers. The decision and its reasons are in [ADR 0033](adr/0033-devices-lend-tools-over-a-link-they-open.md).
 
-The owner's browser is the first lent tool in use: Rei for Mac lends it through Rei Link and the Rei extension ([Your browser](#your-browser-rei-for-mac) below). Folders and MCP servers come next.
+This page starts with the link protocol for client authors, then documents how the owner turns on and configures each lent capability in Rei for Mac: [Your browser](#your-browser-rei-for-mac), [Your folders](#your-folders-rei-for-mac) and [Your MCP servers](#your-mcp-servers-rei-for-mac).
 
 ## Connecting
 

@@ -1,6 +1,6 @@
 # Devices lend tools over a link they open
 
-Status: proposed (2026-12-14). Nothing is built yet; the order of work is at the end.
+Status: accepted (2026-12-15).
 
 The owner wants a Rei agent to work on their own computer the way a coding agent does: in folders they choose, reading and editing files and running commands, and using the browser they are signed in to and MCP servers that only run locally (stdio). Today the agent works in Rei's Linux sandbox, its browser is a Chromium of Rei's own (ADR 0022), and connectors are MCP servers the gateway reaches over streamable HTTP by URL. None of them reaches the owner's machine, and a laptop away from home has no address Rei can call.
 
