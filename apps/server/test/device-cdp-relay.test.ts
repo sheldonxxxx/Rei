@@ -214,6 +214,7 @@ describe("DeviceCdpRelay with a recording tab source", () => {
     source.emit("tab-1", "Fetch.requestPaused", { requestId: "r1" });
     source.emit("tab-1", "Page.screencastFrame", { sessionId: 1, data: "" });
     source.emit("tab-1", "Runtime.consoleAPICalled", { type: "log" });
+    source.emit("tab-1", "net.quiet", {});
     await c.settle();
     const routed = c.frames
       .slice(before)
@@ -225,6 +226,8 @@ describe("DeviceCdpRelay with a recording tab source", () => {
       "Page.screencastFrame@alias",
       // No session enabled Runtime here, so the primary has it.
       "Runtime.consoleAPICalled@primary",
+      "net.quiet@primary",
+      "net.quiet@alias",
     ]);
 
     // The primary still has Page: the alias's disable does not reach the tab.

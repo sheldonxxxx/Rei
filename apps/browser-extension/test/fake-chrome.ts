@@ -7,6 +7,9 @@ import type {
   DebuggeeTarget,
   DownloadDelta,
   DownloadItem,
+  WebRequestDetails,
+  WebRequestEvent,
+  WebRequestFilter,
 } from "../src/chrome-api.ts";
 
 export class FakeEvent<L extends (...args: never[]) => unknown> implements ChromeEvent<L> {
@@ -19,6 +22,21 @@ export class FakeEvent<L extends (...args: never[]) => unknown> implements Chrom
   }
   fire(...args: Parameters<L>): void {
     for (const l of this.listeners) l(...args);
+  }
+}
+
+export class FakeWebRequestEvent implements WebRequestEvent {
+  readonly listeners = new Set<(details: WebRequestDetails) => void>();
+  readonly filters: WebRequestFilter[] = [];
+  addListener(listener: (details: WebRequestDetails) => void, filter: WebRequestFilter): void {
+    this.filters.push(filter);
+    this.listeners.add(listener);
+  }
+  removeListener(listener: (details: WebRequestDetails) => void): void {
+    this.listeners.delete(listener);
+  }
+  fire(details: WebRequestDetails): void {
+    for (const listener of this.listeners) listener(details);
   }
 }
 
@@ -64,6 +82,9 @@ export class FakeChrome {
   >();
   readonly onDownloadCreated = new FakeEvent<(item: DownloadItem) => void>();
   readonly onDownloadChanged = new FakeEvent<(delta: DownloadDelta) => void>();
+  readonly onBeforeRequest = new FakeWebRequestEvent();
+  readonly onCompleted = new FakeWebRequestEvent();
+  readonly onErrorOccurred = new FakeWebRequestEvent();
 
   /** A tab the owner has open. */
   ownerTab(url: string, title = ""): ChromeTab {
@@ -187,6 +208,11 @@ export class FakeChrome {
           for (const k of keys) this.sessionStore.delete(k);
         },
       },
+    },
+    webRequest: {
+      onBeforeRequest: this.onBeforeRequest,
+      onCompleted: this.onCompleted,
+      onErrorOccurred: this.onErrorOccurred,
     },
   };
 }

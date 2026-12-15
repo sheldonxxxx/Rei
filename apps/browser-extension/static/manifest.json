@@ -4,7 +4,8 @@
   "description": "Lets Rei on this Mac use tabs you allow, through Rei Link. Rei opens its own tabs in a \"Rei\" tab group; you can lend it one of yours.",
   "version": "0.2.0",
   "minimum_chrome_version": "125",
-  "permissions": ["debugger", "tabs", "tabGroups", "downloads", "storage"],
+  "permissions": ["debugger", "tabs", "tabGroups", "downloads", "storage", "webRequest"],
+  "host_permissions": ["http://*/*", "https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": { "default_title": "Rei", "default_popup": "popup.html" }
 }

@@ -7,6 +7,7 @@
 // under chrome.debugger ("Not allowed"), so agent downloads are intercepted by the server before DownloadManager and
 // chrome.downloads below reports only takeover/fallback downloads.
 import type { ChromeApi, ChromeTab, DebuggeeTarget, DownloadItem } from "./chrome-api.ts";
+import { NET_QUIET_EVENT, NetQuietTracker } from "./net-quiet.ts";
 import type { BrowserEvent } from "./wire.ts";
 
 const DEBUGGER_VERSION = "1.3";
@@ -109,11 +110,19 @@ export class TabRelay {
   #downloadDir: string | undefined;
   /** Pending `chrome.debugger.sendCommand` calls, keyed by `${tabId}:${sessionId ?? ""}`. */
   readonly #inflight = new Map<string, Set<Inflight>>();
+  /** Scoped observe-only network quiet tracker for agent-held tabs (ticket 04). */
+  readonly #netQuiet: NetQuietTracker;
 
   constructor(chrome: ChromeApi, emit: (event: BrowserEvent) => void, now: () => number = Date.now) {
     this.#chrome = chrome;
     this.#emit = emit;
     this.#now = now;
+    this.#netQuiet = new NetQuietTracker({
+      webRequest: chrome.webRequest,
+      isHeld: (tabId) => this.#tabs.has(tabId),
+      onQuiet: (tabId) => this.#emit({ type: "tab.event", tabId: String(tabId), method: NET_QUIET_EVENT, params: {} }),
+      now,
+    });
   }
 
   /** Starts listening to Chrome; returns the function that stops it. */
@@ -141,7 +150,9 @@ export class TabRelay {
     c.tabs.onUpdated.addListener(onUpdated);
     c.downloads.onCreated.addListener(onDownload);
     c.downloads.onChanged.addListener(onChanged);
+    const stopNetQuiet = this.#netQuiet.start();
     return () => {
+      stopNetQuiet();
       c.debugger.onEvent.removeListener(onEvent);
       c.debugger.onDetach.removeListener(onDetach);
       c.tabs.onRemoved.removeListener(onRemoved);
@@ -250,6 +261,7 @@ export class TabRelay {
   async releaseAll(): Promise<void> {
     const tabs = [...this.#tabs];
     this.#tabs.clear();
+    this.#netQuiet.clear();
     this.#cdpDownloads = [];
     this.#downloads.clear();
     this.#downloadMeta.clear();
@@ -594,6 +606,7 @@ export class TabRelay {
       if (tab && p.frame.url) tab.url = p.frame.url;
       // The main frame reached a blocked site (a redirect, a link): the tab goes.
       this.#closeIfBlocked(tabId, p.frame.url ?? "");
+      if (this.#tabs.has(tabId)) this.#netQuiet.arm(tabId);
     }
   }
 
@@ -768,6 +781,7 @@ export class TabRelay {
     const tab = this.#tabs.get(tabId);
     if (!tab) return;
     this.#tabs.delete(tabId);
+    this.#netQuiet.disarm(tabId);
     this.#rejectInflight(tabId, "The tab was released.");
     this.#leaving.add(tabId);
     try {
@@ -783,6 +797,7 @@ export class TabRelay {
   /** Chrome or the owner ended the tab or its debugger session. */
   #gone(tabId: number | undefined, reason: string): void {
     if (tabId === undefined || this.#leaving.has(tabId) || !this.#tabs.delete(tabId)) return;
+    this.#netQuiet.disarm(tabId);
     this.#emit({ type: "tab.closed", tabId: String(tabId), reason });
   }
 

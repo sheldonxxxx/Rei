@@ -234,7 +234,10 @@ final class LinkController {
   /// switch is on, and the enabled MCP servers.
   private func offers(_ settings: LinkSettings) -> LinkWire.Offers {
     var offers = LinkWire.Offers()
-    if settings.browser, let browser = relay.browser { offers.browser = browser }
+    if settings.browser, var browser = relay.browser {
+      browser["humanInput"] = .bool(settings.browserHumanInput)
+      offers.browser = browser
+    }
     offers.workspace = envStreams.offer
     offers.mcp = mcp.offers
     return offers

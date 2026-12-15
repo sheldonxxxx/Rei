@@ -605,6 +605,13 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
     expect(ref(after, "button", "Stable frame action")).toBe(sibling);
   });
 
+  it("waits for DOM quiet before the first snapshot of a newly loaded document", async () => {
+    await driver.goto("a", `${fixtures.origin}/hydrate`);
+    const result = await snapshot("a");
+    expect(result).toContain("Hydrated result");
+    expect(await title("a")).toBe("Hydrated");
+  });
+
   it.each(["click", "Enter", "type and submit"])(
     "settles the main page after %s starts a delayed navigation",
     async (action) => {
@@ -763,6 +770,7 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver device downloads against a real Chr
   let source: ChromiumTabSource;
   let relay: DeviceCdpRelay;
   let driver: CdpBrowserDriver;
+  let humanInput = false;
   const events: DriverEvent[] = [];
   const title = async (key: string) => (await driver.pageInfo(key)).title;
   const snapshot = async (key: string) => {
@@ -782,7 +790,12 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver device downloads against a real Chr
     fixtures = await serveBrowserFixtures();
     source = new ChromiumTabSource(ENDPOINT!, { rejectDownloadBehavior: true });
     relay = await DeviceCdpRelay.start({ source, log: nullLogger });
-    driver = new CdpBrowserDriver({ endpoint: relay.endpoint, device: true, log: nullLogger });
+    driver = new CdpBrowserDriver({
+      endpoint: relay.endpoint,
+      device: true,
+      humanInput: () => humanInput,
+      log: nullLogger,
+    });
     driver.onEvent((event) => events.push(event));
   });
   afterAll(async () => {
@@ -913,6 +926,49 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver device downloads against a real Chr
       expect(done).toMatchObject({ download: { name: "cors.txt", state: "complete", path: "" } });
       expect(bytesOf(done)).toBe("cors hinted text");
     } finally {
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
+
+  it("wakes device document settle on net.quiet before the 1s cap and still runs DOM quiet", async () => {
+    const key = "dev-net-quiet";
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const off = source.onEvent((tabId, method, params) => {
+      const frame = (params as { frame?: { parentId?: string; url?: string } } | undefined)?.frame;
+      if (method !== "Page.frameNavigated" || !frame || frame.parentId || !frame.url?.includes("/hydrate")) return;
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        source.emit(tabId, "net.quiet", {});
+      }, 50);
+      timers.add(timer);
+    });
+    await driver.openWindow(key);
+    try {
+      const start = Date.now();
+      await driver.goto(key, `${fixtures.origin}/hydrate`);
+      const result = await snapshot(key);
+      expect(result).toContain("Hydrated result");
+      expect(Date.now() - start).toBeLessThan(900);
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
+      off();
+      await driver.closeWindow(key).catch(() => undefined);
+    }
+  });
+
+  it("uses human-paced pointer movement and typing when enabled on a device browser", async () => {
+    const key = "dev-human-input";
+    humanInput = true;
+    await driver.openWindow(key);
+    try {
+      await driver.goto(key, `${fixtures.origin}/typing`);
+      const snap = await snapshot(key);
+      const field = ref(snap, "textbox", "Autocomplete");
+      await driver.click(key, field);
+      await driver.type(key, field, "hello, world!", false);
+      expect(await title(key)).toContain('"hello, world!"');
+    } finally {
+      humanInput = false;
       await driver.closeWindow(key).catch(() => undefined);
     }
   });

@@ -134,6 +134,8 @@ interface Win {
   timer: ReturnType<typeof setTimeout> | undefined;
   /** What the page did since the agent's last call (a dialog, a blocked navigation), told with the next result. */
   notes: string[];
+  /** Document generation where a transient interstitial already had its one bounded settle wait. */
+  transientSettledGeneration: number | undefined;
 }
 
 const LOST: Record<Extract<DriverEvent, { type: "closed" }>["reason"], string> = {
@@ -633,6 +635,14 @@ export class BrowserService {
     return win.notes.splice(0);
   }
 
+  /** Claims the one bounded transient-interstitial settle wait for a document generation of this window. */
+  claimTransientSettle(sessionId: string, generation: number): boolean {
+    const win = this.#wins.get(sessionId);
+    if (!win || win.transientSettledGeneration === generation) return false;
+    win.transientSettledGeneration = generation;
+    return true;
+  }
+
   // ---- activity and "in use" ------------------------------------------------------------------------------------------
 
   /** A browser call or input happened: the browser is in use, and (with a session) that window was used. */
@@ -817,6 +827,7 @@ export class BrowserService {
           lastEmit: Number.NEGATIVE_INFINITY,
           timer: undefined,
           notes: [],
+          transientSettledGeneration: undefined,
         };
         this.#wins.set(sessionId, win);
         this.#lost.delete(sessionId);

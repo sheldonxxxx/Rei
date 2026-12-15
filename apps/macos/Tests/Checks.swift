@@ -402,8 +402,10 @@ struct Checks {
 
     var settings = LinkSettings()
     settings.browserSaveToDownloads = true
+    settings.browserHumanInput = true
     let decoded = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(settings))
-    precondition(decoded.browserSaveToDownloads)
+    precondition(decoded.browserSaveToDownloads && decoded.browserHumanInput)
+    precondition(!LinkSettings().browserHumanInput)
     let status = try JSONDecoder().decode(
       BrowserStatus.self,
       from: Data(#"{"paired":true,"downloadDir":"/tmp/d","downloadsReady":true}"#.utf8))

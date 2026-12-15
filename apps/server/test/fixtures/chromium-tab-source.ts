@@ -160,6 +160,11 @@ export class ChromiumTabSource implements TabSource {
     return () => this.#closes.delete(listener);
   }
 
+  /** Test hook: emits a synthetic tab event as the extension does (for example net.quiet). */
+  emit(tabId: string, method: string, params: unknown = {}, sessionId?: string): void {
+    for (const listener of this.#events) listener(tabId, method, params, sessionId);
+  }
+
   /** Closes every tab it opened and its browser connection. */
   async dispose(): Promise<void> {
     for (const tabId of [...this.#tabs.keys()]) await this.close(tabId).catch(() => undefined);

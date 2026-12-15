@@ -44,6 +44,7 @@ import type {
   Viewport,
 } from "../browser/driver.ts";
 import { BrowserActionError, SLOW_TYPE_LIMIT } from "../browser/driver.ts";
+import { type HumanPoint, humanClickDelay, humanPointerPath, humanTypingDelays } from "../browser/human-input.ts";
 import { InputMapper } from "../browser/input.ts";
 import { ACTIONABLE, nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
 import { LENT_URL } from "../browser/tab-source.ts";
@@ -82,6 +83,8 @@ export interface CdpDriverOptions {
   device?: boolean;
   /** Device mode: why the device closed a target's tab, told to the agent with the closed window. */
   closedReason?: (targetId: string) => string | undefined;
+  /** Device browser: whether the owner enabled human-paced pointer and typing (checked per action). */
+  humanInput?: () => boolean;
   log: Logger;
   /** The size every window is given (the container's screen). */
   window?: { width: number; height: number };
@@ -103,6 +106,16 @@ interface Win {
   refs: BrowserRefs;
   targetId: string;
   windowId: number;
+  /** True for a linked device's browser window. */
+  device: boolean;
+  /** Last pointer position in CSS pixels (for human-paced movement). */
+  pointer: HumanPoint;
+  /** Document settle state (net.quiet + DOM quiet before the first snapshot of a new document). */
+  docGeneration: number;
+  docSettled: boolean;
+  expectNetQuiet: boolean;
+  netQuietSeen: boolean;
+  onNetQuiet: Set<() => void>;
   mapper: InputMapper;
   dialogMode: "auto" | "ask";
   dialog: Dialog | undefined;
@@ -209,6 +222,38 @@ const NAV_MS = 20_000;
 const NAV_START_MS = 500;
 const SETTLE_LOAD_MS = 3_000;
 const BACKOFF_MS = [300, 1_000, 2_000, 4_000, 8_000];
+const DOCUMENT_SETTLE_MS = 1_000;
+const DOM_QUIET_MS = 120;
+const NET_QUIET_EVENT = "net.quiet";
+
+/** Resolves after `quietMs` without DOM mutations, or at `maxMs`; runs in the page. */
+const DOM_QUIET = `({ quietMs, maxMs }) => new Promise((resolve) => {
+  let finished = false;
+  let quietTimer;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (quietTimer !== undefined) clearTimeout(quietTimer);
+    clearTimeout(hardTimer);
+    observer.disconnect();
+    resolve();
+  };
+  const arm = () => {
+    if (finished) return;
+    if (quietTimer !== undefined) clearTimeout(quietTimer);
+    quietTimer = setTimeout(finish, quietMs);
+  };
+  const observer = new MutationObserver(arm);
+  const hardTimer = setTimeout(finish, maxMs);
+  try {
+    const root = document.documentElement || document;
+    observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  } catch {
+    finish();
+    return;
+  }
+  arm();
+})`;
 
 /** True when a paused Document request belongs to an embedded iframe rather than the tab's main frame (fail-closed if unknown). */
 export const isSubframeRequest = (frameId: string | undefined, mainFrameId: string | undefined): boolean =>
@@ -733,7 +778,7 @@ export class CdpBrowserDriver implements BrowserDriver {
   // ---- guards ------------------------------------------------------------------------------------------------------
 
   /** Runs `fn` for at most the guard time; a call that hangs leaves its promise dangling and the caller gets an error. */
-  async #guard<T>(what: string, fn: () => Promise<T>, ms = this.#opts.guardMs): Promise<T> {
+  async #guard<T>(what: string, fn: () => Promise<T>, ms = this.#opts.guardMs, onTimeout?: () => void): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     const p = fn();
     p.catch(() => undefined);
@@ -741,13 +786,12 @@ export class CdpBrowserDriver implements BrowserDriver {
       return await Promise.race([
         p,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () =>
-              reject(
-                new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
-              ),
-            ms,
-          );
+          timer = setTimeout(() => {
+            onTimeout?.();
+            reject(
+              new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
+            );
+          }, ms);
         }),
       ]);
     } finally {
@@ -780,33 +824,59 @@ export class CdpBrowserDriver implements BrowserDriver {
     win.lastAgentActionAt = Date.now();
   }
 
-  #action<T>(win: Win, what: string, ref: string, act: (el: ElementHandle<Node>) => Promise<T>): Promise<T> {
+  /** Device tabs get focus emulation only around actions that depend on focus; containers keep it enabled. */
+  async #withFocus<T>(win: Win, fn: () => Promise<T>): Promise<T> {
+    if (!win.device) return fn();
+    await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+    }
+  }
+
+  #humanInput(win: Win): boolean {
+    return win.device && this.#opts.humanInput?.() === true;
+  }
+
+  #action<T>(
+    win: Win,
+    what: string,
+    ref: string,
+    act: (el: ElementHandle<Node>, signal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
     const deadline = Date.now() + this.#opts.guardMs;
-    return this.#guard(what, async () => {
-      const el = await win.refs.target(ref);
-      const url = win.page.url();
-      try {
-        if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
-        this.#acted(win);
-        return await act(el);
-      } catch (error) {
-        if (error instanceof BrowserActionError) throw error;
-        const failure = actionFailure(error);
-        if (!failure) throw error;
-        if (failure.reason === "options-not-found") {
-          failure.labels = await el
-            .evaluate((node) =>
-              Array.from((node as HTMLSelectElement).options)
-                .slice(0, 20)
-                .map((option) => option.label.replace(/\s+/g, " ").trim().slice(0, 120)),
-            )
-            .catch(() => []);
+    const controller = new AbortController();
+    return this.#guard(
+      what,
+      async () => {
+        const el = await win.refs.target(ref);
+        const url = win.page.url();
+        try {
+          if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
+          this.#acted(win);
+          return await this.#withFocus(win, () => act(el, controller.signal));
+        } catch (error) {
+          if (error instanceof BrowserActionError) throw error;
+          const failure = actionFailure(error);
+          if (!failure) throw error;
+          if (failure.reason === "options-not-found") {
+            failure.labels = await el
+              .evaluate((node) =>
+                Array.from((node as HTMLSelectElement).options)
+                  .slice(0, 20)
+                  .map((option) => option.label.replace(/\s+/g, " ").trim().slice(0, 120)),
+              )
+              .catch(() => []);
+          }
+          throw new BrowserActionError(failure, url);
+        } finally {
+          await el.dispose().catch(() => undefined);
         }
-        throw new BrowserActionError(failure, url);
-      } finally {
-        await el.dispose().catch(() => undefined);
-      }
-    }).catch((error: unknown) => {
+      },
+      this.#opts.guardMs,
+      () => controller.abort(),
+    ).catch((error: unknown) => {
       throw error instanceof BrowserActionError ? error : this.#fail(what, error);
     });
   }
@@ -873,8 +943,10 @@ export class CdpBrowserDriver implements BrowserDriver {
         bounds: { left: 0, top: 0, width: size.width, height: size.height, windowState: "normal" },
       })
       .catch(() => undefined);
-    // Pages believe they are focused and visible even when another window is on top (a covered window must still work).
-    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    const device = this.#opts.device === true;
+    // Container pages believe they are focused and visible even when another window is on top. On the owner's own
+    // Chrome, focus emulation is enabled only around focus-dependent actions instead of held for the whole tab.
+    if (!device) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
     page.setDefaultTimeout(ACTION_MS);
     page.setDefaultNavigationTimeout(NAV_MS);
     const refs = new BrowserRefs(page, cdp);
@@ -927,6 +999,13 @@ export class CdpBrowserDriver implements BrowserDriver {
       refs,
       targetId,
       windowId,
+      device,
+      pointer: { x: Math.round(size.width / 2), y: Math.round(size.height / 2) },
+      docGeneration: 1,
+      docSettled: false,
+      expectNetQuiet: false,
+      netQuietSeen: false,
+      onNetQuiet: new Set(),
       mapper: new InputMapper(),
       dialogMode: "auto",
       dialog: undefined,
@@ -984,6 +1063,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       setTimeout(() => {
         if (win.closing || this.#wins.get(key) !== win) return;
         this.#wins.delete(key);
+        this.#wakeNetQuiet(win);
         this.#stopScreencast(win);
         win.downloadsFromPage.clear();
         win.downloadHints = [];
@@ -995,6 +1075,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       if (this.#wins.get(key) !== win) return;
       this.#wins.delete(key);
       win.closing = true;
+      this.#wakeNetQuiet(win);
       this.#stopScreencast(win);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
@@ -1033,7 +1114,17 @@ export class CdpBrowserDriver implements BrowserDriver {
       void this.#onDownload(win, download);
     });
     cdp.on("Page.frameNavigated", (event: { frame?: { id?: string; parentId?: string } }) => {
-      if (event.frame?.id && !event.frame.parentId) win.mainFrameId = event.frame.id;
+      if (!event.frame?.id || event.frame.parentId) return;
+      win.mainFrameId = event.frame.id;
+      win.docGeneration++;
+      win.docSettled = false;
+      win.expectNetQuiet = win.device;
+      win.netQuietSeen = false;
+      this.#wakeNetQuiet(win);
+    });
+    (cdp as unknown as { on(event: string, listener: (payload?: unknown) => void): void }).on(NET_QUIET_EVENT, () => {
+      win.netQuietSeen = true;
+      this.#wakeNetQuiet(win);
     });
     cdp.on(
       "Fetch.requestPaused",
@@ -1049,6 +1140,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!win) return;
     win.closing = true;
     this.#wins.delete(key);
+    this.#wakeNetQuiet(win);
     this.#stopScreencast(win);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
@@ -1096,6 +1188,11 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   #wakeInterceptedDownloads(win: Win): void {
     for (const wake of win.onInterceptedDownload) wake();
+  }
+
+  #wakeNetQuiet(win: Win): void {
+    for (const wake of win.onNetQuiet) wake();
+    win.onNetQuiet.clear();
   }
 
   async #continueResponse(win: Win, requestId: string): Promise<void> {
@@ -1632,14 +1729,59 @@ export class CdpBrowserDriver implements BrowserDriver {
     return info;
   }
 
+  /**
+   * Before the first snapshot of a new document, pair net.quiet (device extension tabs) with a 120ms DOM-quiet check,
+   * bounded to 1s total and disarmed after the document settles.
+   */
+  async #settleDocument(win: Win): Promise<void> {
+    if (win.docSettled) return;
+    const deadline = Date.now() + DOCUMENT_SETTLE_MS;
+    for (;;) {
+      if (win.docSettled) return;
+      const generation = win.docGeneration;
+      if (win.expectNetQuiet && !win.netQuietSeen) {
+        const remaining = deadline - Date.now();
+        const netWait = Math.max(0, remaining - DOM_QUIET_MS);
+        if (netWait > 0) {
+          await new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              win.onNetQuiet.delete(finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, netWait);
+            win.onNetQuiet.add(finish);
+            if (win.netQuietSeen) finish();
+          });
+        }
+      }
+      const remaining = deadline - Date.now();
+      if (remaining > 0) {
+        await within(
+          win.page.evaluate(`(${DOM_QUIET})(${JSON.stringify({ quietMs: DOM_QUIET_MS, maxMs: remaining })})`),
+          remaining + 100,
+        ).catch(() => undefined);
+      }
+      if (win.docGeneration === generation) {
+        win.docSettled = true;
+        return;
+      }
+      if (Date.now() >= deadline) return;
+    }
+  }
+
   async snapshot(key: string): Promise<BrowserSnapshot> {
     const win = this.#win(key);
-    return this.#guard("snapshot", () =>
-      win.refs.capture(async (bind) => {
+    return this.#guard("snapshot", async () => {
+      await this.#settleDocument(win);
+      return win.refs.capture(async (bind) => {
         const raw = await win.page.ariaSnapshot({ mode: "ai", timeout: 20_000 });
         return { raw, ...(await bind(nativeSnapshotRefs(raw))) };
-      }),
-    ).catch((e: unknown) => {
+      });
+    }).catch((e: unknown) => {
       throw this.#fail("read the page", e);
     });
   }
@@ -1727,9 +1869,120 @@ export class CdpBrowserDriver implements BrowserDriver {
     );
   }
 
+  async #elementCenter(el: ElementHandle<Node>): Promise<HumanPoint> {
+    const box = await el.boundingBox();
+    if (!box || box.width <= 0 || box.height <= 0) throw new Error("The element has no visible box.");
+    return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+  }
+
+  #aborted(win: Win, signal: AbortSignal): boolean {
+    return signal.aborted || win.closing || win.page.isClosed() || this.#wins.get(win.key) !== win;
+  }
+
+  #throwIfAborted(win: Win, signal: AbortSignal): void {
+    if (this.#aborted(win, signal)) throw new Error("The action was cancelled.");
+  }
+
+  async #movePointerHuman(win: Win, target: HumanPoint, signal: AbortSignal): Promise<void> {
+    const path = humanPointerPath(win.pointer, target);
+    for (let i = 1; i < path.length; i++) {
+      this.#throwIfAborted(win, signal);
+      const point = path[i]!;
+      await win.cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: point.x,
+        y: point.y,
+        button: "none",
+        buttons: 0,
+        clickCount: 0,
+      });
+      if (i < path.length - 1) await sleep(8);
+    }
+    this.#throwIfAborted(win, signal);
+    win.pointer = target;
+  }
+
+  async #clickHuman(win: Win, el: ElementHandle<Node>, signal: AbortSignal): Promise<void> {
+    // Trial checks actionability (visibility, stability, coverage) without moving the real pointer.
+    await el.click({ trial: true, timeout: ACTION_MS });
+    this.#throwIfAborted(win, signal);
+    const target = await this.#elementCenter(el);
+    await this.#movePointerHuman(win, target, signal);
+    this.#throwIfAborted(win, signal);
+    await win.cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: target.x,
+      y: target.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    let released = false;
+    try {
+      await sleep(humanClickDelay());
+      await win.cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: target.x,
+        y: target.y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+      released = true;
+    } finally {
+      if (!released)
+        await win.cdp
+          .send("Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: target.x,
+            y: target.y,
+            button: "left",
+            buttons: 0,
+            clickCount: 1,
+          })
+          .catch(() => undefined);
+    }
+    this.#throwIfAborted(win, signal);
+  }
+
+  #humanText(text: string): string {
+    return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  }
+
+  #humanDelayBudget(): number {
+    return Math.max(0, Math.min(15_000, this.#opts.guardMs - ACTION_MS - 2_000));
+  }
+
+  #fitHumanDelays(delays: number[]): number[] {
+    const total = delays.reduce((sum, delay) => sum + delay, 0);
+    const budget = this.#humanDelayBudget();
+    if (total <= budget || total === 0) return delays;
+    const scale = budget / total;
+    return delays.map((delay) => Math.floor(delay * scale));
+  }
+
+  async #typeHuman(win: Win, text: string, signal: AbortSignal, delays: number[]): Promise<void> {
+    const normalized = this.#humanText(text);
+    const chars = [...normalized];
+    for (const [i, char] of chars.entries()) {
+      this.#throwIfAborted(win, signal);
+      if (char === "\n" || char === "\t") await win.page.keyboard.insertText(char);
+      else await win.page.keyboard.type(char);
+      if (i < chars.length - 1) {
+        const delay = delays[i] ?? 0;
+        if (delay > 0) await sleep(delay);
+      }
+    }
+    this.#throwIfAborted(win, signal);
+  }
+
   async click(key: string, ref: string): Promise<void> {
     const win = this.#win(key);
-    await this.#settle(win, () => this.#action(win, "click that", ref, (el) => el.click({ timeout: ACTION_MS })));
+    await this.#settle(win, () =>
+      this.#action(win, "click that", ref, (el, signal) =>
+        this.#humanInput(win) ? this.#clickHuman(win, el, signal) : el.click({ timeout: ACTION_MS }),
+      ),
+    );
   }
 
   async #uploadTarget(win: Win, el: ElementHandle<Node>) {
@@ -1853,8 +2106,24 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (slowly && [...text].length > SLOW_TYPE_LIMIT)
       throw new Error(`Slow typing is limited to ${SLOW_TYPE_LIMIT} characters.`);
     const type = () =>
-      this.#action(win, "type there", ref, async (el) => {
-        if (slowly) return this.#typeSlowly(win, el, text, submit, slowly);
+      this.#action(win, "type there", ref, async (el, signal) => {
+        if (slowly) return this.#typeSlowly(win, el, text, submit, slowly, signal);
+        if (this.#humanInput(win)) {
+          const normalized = this.#humanText(text);
+          const chars = [...normalized];
+          const delays = humanTypingDelays(normalized);
+          const total = delays.reduce((sum, delay) => sum + delay, 0);
+          if (chars.length > 200 || total > this.#humanDelayBudget()) {
+            // Long text is pasted by people too; typing it out would exceed the action budget.
+            await el.fill(text, { timeout: ACTION_MS });
+          } else {
+            await el.fill("", { timeout: ACTION_MS });
+            await el.focus();
+            await this.#typeHuman(win, normalized, signal, delays);
+          }
+          if (submit) await el.press("Enter", { timeout: ACTION_MS });
+          return;
+        }
         await el.fill(text, { timeout: ACTION_MS });
         if (submit) await el.press("Enter", { timeout: ACTION_MS });
       });
@@ -1867,6 +2136,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     text: string,
     submit: boolean,
     slowly: SlowTyping,
+    signal: AbortSignal,
   ): Promise<void> {
     const url = win.page.url();
     const cleared = await el
@@ -1891,6 +2161,16 @@ export class CdpBrowserDriver implements BrowserDriver {
     const refusal = (cleared && target ? slowly.refusalForField(target) : undefined) ?? slowly.refusalForField(focused);
     if (refusal) throw new BrowserActionError({ reason: "field-refused", message: refusal }, url);
     const options = { delay: 30 };
+    if (this.#humanInput(win)) {
+      const normalized = this.#humanText(text);
+      const delays = this.#fitHumanDelays(humanTypingDelays(normalized, { baseMs: 72 }));
+      await this.#typeHuman(win, normalized, signal, delays);
+      if (submit) {
+        if (cleared) await el.press("Enter", { timeout: ACTION_MS });
+        else await win.page.keyboard.press("Enter");
+      }
+      return;
+    }
     // Locator.pressSequentially delegates to this same typing path. Keep the original handle pinned.
     if (cleared) {
       await el.type(text, { ...options, timeout: ACTION_MS + 8_000 });
@@ -1924,7 +2204,12 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async hover(key: string, ref: string): Promise<void> {
     const win = this.#win(key);
-    await this.#action(win, "hover over that", ref, (el) => el.hover({ timeout: ACTION_MS }));
+    await this.#action(win, "hover over that", ref, async (el, signal) => {
+      if (!this.#humanInput(win)) return el.hover({ timeout: ACTION_MS });
+      await el.scrollIntoViewIfNeeded({ timeout: ACTION_MS });
+      const target = await this.#elementCenter(el);
+      await this.#movePointerHuman(win, target, signal);
+    });
   }
 
   async check(key: string, ref: string, checked: boolean): Promise<boolean> {
@@ -1945,7 +2230,7 @@ export class CdpBrowserDriver implements BrowserDriver {
   async press(key: string, name: string): Promise<void> {
     const win = this.#win(key);
     this.#acted(win);
-    const press = () => this.#guard("press", () => win.page.keyboard.press(name));
+    const press = () => this.#withFocus(win, () => this.#guard("press", () => win.page.keyboard.press(name)));
     await (/^(numpad)?enter$/i.test(name) ? this.#settle(win, press) : press()).catch((e: unknown) => {
       throw new Error(`Could not press ${name.slice(0, 40)}: ${first(e)}`);
     });
@@ -2105,6 +2390,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     switch (message.type) {
       case "mouse":
         await win.cdp.send("Input.dispatchMouseEvent", win.mapper.mouse(message));
+        win.pointer = { x: Math.round(message.x), y: Math.round(message.y) };
         if (message.action === "up") await this.#offerSelect(win);
         break;
       case "wheel":

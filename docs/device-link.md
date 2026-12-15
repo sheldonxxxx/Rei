@@ -117,7 +117,7 @@ Rei's agents can use your own Chrome, signed in as you: they open their own tabs
 
 ### Install the extension
 
-The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei/browser-extension`). In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `apps/browser-extension/dist`. Pin it so its toolbar button stays in view. It asks for no site access: it reaches only the tabs Rei opens and the ones you lend.
+The Rei extension is built from `apps/browser-extension` (`npm run build -w @rei/browser-extension`). In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `apps/browser-extension/dist`. Pin it so its toolbar button stays in view. It requests host access for an observe-only `webRequest` listener used to detect when a page's network has settled; it does not inject content scripts or block requests, and otherwise reaches only the tabs Rei opens and the ones you lend.
 
 ### Pair it
 
@@ -132,6 +132,7 @@ The status then reads **Connected: Chrome** with its version. Rei Link keeps the
 - Rei opens its pages in a new window, in a blue tab group named **Rei**. A page in one of them that opens another tab adds that tab to the group.
 - Chrome shows a bar saying that Rei is debugging the browser while Rei holds a tab. **Cancel** on that bar ends Rei's hold on the tabs, and the agent is told.
 - Agent downloads are intercepted before Chrome's download manager (from `showSaveFilePicker`, `<a download>`/`blob:`/`data:` links and document responses) and saved directly to the chat's Library files without a Save As prompt, up to **Settings → Runtime → Device downloads** (100 MiB by default). Real Chrome rejects `Browser.setDownloadBehavior` and `Page.setDownloadBehavior` under `chrome.debugger`, so the extension does not rely on them; `chrome.downloads` and Rei Link's private fallback folder (`~/Library/Application Support/Rei/Downloads`, mode `0700`) remain the reporting path for human-takeover and unintercepted fallback downloads. **This Mac → Browser** can optionally copy fallback downloads to `~/Downloads` when Chrome saves them elsewhere.
+- **This Mac → Browser** also has an optional **Human-paced pointer & typing** switch (off by default). When on, the device browser moves the agent's pointer along minimum-jerk curved paths and types with bounded per-character cadence variation. Pages with loading interstitials are settled before snapshotting, while visible verification challenges are reported so the agent asks you to take over rather than trying to solve them.
 
 ### Lend a tab
 

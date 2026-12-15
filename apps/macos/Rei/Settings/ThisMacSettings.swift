@@ -179,6 +179,20 @@ private struct ThisMacBrowser: View {
       }
       .disabled(!settings.lend || !settings.browser)
       Section {
+        Toggle(isOn: Binding(get: { settings.browserHumanInput }, set: { on in change(model) { $0.browserHumanInput = on } })) {
+          GeneralLabel(
+            "Human-paced pointer & typing",
+            help: "Move the agent's pointer along curved, minimum-jerk paths and type with varied per-character timing in your browser. Off by default.")
+        }
+        .toggleStyle(.switch)
+      } header: {
+        Text("Input")
+      } footer: {
+        Text("Off keeps fast, precise browser input. Turn this on for sites that work better with human-like pointer movement and typing cadence.")
+          .foregroundStyle(Ink.support)
+      }
+      .disabled(!settings.lend || !settings.browser)
+      Section {
         LabeledContent("Downloads", value: Self.downloadsState(browser, lent: settings.browser && settings.lend))
         if let dir = browser.downloadDir {
           Text(dir).font(.system(.caption, design: .monospaced)).foregroundStyle(Ink.support)

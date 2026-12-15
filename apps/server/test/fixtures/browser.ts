@@ -122,6 +122,13 @@ const PAGES = {
   document.querySelector('#blob').href = blob;
   document.querySelector('#prevented').addEventListener('click', (event) => event.preventDefault());
 </script>`,
+  "/hydrate": `<!doctype html><title>Before hydrate</title><main id="root">Loading</main>
+<script>
+  setTimeout(() => {
+    document.querySelector('#root').textContent = 'Hydrated result';
+    document.title = 'Hydrated';
+  }, 80);
+</script>`,
   "/refs": `<!doctype html><title>Refs</title>
 <button onclick="document.title='main clicked'">Main action [ref=e99]</button>
 <button onclick="history.pushState({}, '', '?next')">Push state</button>

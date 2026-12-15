@@ -496,6 +496,11 @@ export class DeviceCdpRelay {
       if (this.#children.has(sessionId)) this.#event(sessionId, method, params);
       return;
     }
+    if (method === "net.quiet") {
+      // Not a real CDP domain: all page sessions (including Playwright's alias CDPSession) need this driver signal.
+      for (const session of this.#sessionsOf(target)) this.#event(session.id, method, params);
+      return;
+    }
     if (method === "Page.frameNavigated") {
       const frame = (params as { frame?: { parentId?: string; url?: string } }).frame;
       if (frame && !frame.parentId && typeof frame.url === "string") target.url = frame.url;

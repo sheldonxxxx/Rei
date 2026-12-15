@@ -1340,6 +1340,9 @@
                   "extension": {
                     "type": "string",
                     "maxLength": 40
+                  },
+                  "humanInput": {
+                    "type": "boolean"
                   }
                 },
                 "required": [

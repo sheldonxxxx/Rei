@@ -201,6 +201,74 @@ describe("the browser tools", () => {
     expect((await callTool(s, id, "browser_open", { url: "javascript:alert(1)" })).last!.isError).toBe(true);
   });
 
+  it("settles a transient interstitial once and emits structured notes for challenges and blocks", async () => {
+    const s = await start();
+    const challengeUrl = "https://challenge.example/";
+    s.fake.page(challengeUrl, {
+      title: "Just a moment...",
+      snapshot: '- heading "Checking your browser before accessing challenge.example"',
+    });
+    const id = await chat(s);
+    const first = await callTool(s, id, "browser_open", { url: challengeUrl });
+    expect(first.last!.isError).toBe(false);
+    expect(first.last!.text).toContain("Loading interstitial (transient)");
+    expect(
+      s.fake.calls.some(
+        (call) => call.startsWith("wait ") && call.includes("text Checking your browser") && call.endsWith("12000"),
+      ),
+    ).toBe(true);
+    expect(s.fake.count("snapshot")).toBe(2);
+    // The same document is not waited on again.
+    await callTool(s, id, "browser_snapshot", {});
+    expect(s.fake.calls.filter((call) => call.startsWith("wait ")).length).toBe(1);
+
+    const verifyUrl = "https://verify.example/";
+    s.fake.page(verifyUrl, {
+      title: "Verify",
+      snapshot: '- heading "Security check"\n- checkbox "I\'m not a robot"',
+    });
+    const interactive = await callTool(s, id, "browser_open", { url: verifyUrl });
+    expect(interactive.last!.text).toContain("interactive_challenge: recaptcha");
+    expect(interactive.last!.text).toContain("browser_takeover");
+
+    const blockedUrl = "https://blocked.example/";
+    s.fake.page(blockedUrl, { title: "403 Forbidden", snapshot: '- heading "403 Forbidden"' });
+    const blocked = await callTool(s, id, "browser_open", { url: blockedUrl });
+    expect(blocked.last!.text).toContain("Access blocked (blocked");
+    expect(blocked.last!.text).toContain("Stop retrying");
+  });
+
+  it("waits for a title-only transient interstitial to advance and re-reads the final page title", async () => {
+    const s = await start();
+    const url = "https://spinner.example/";
+    s.fake.page(url, { title: "Just a moment...", snapshot: '- paragraph "Loading resources"' });
+    const id = await chat(s);
+    const pendingOpen = callTool(s, id, "browser_open", { url });
+    setTimeout(() => {
+      const win = s.fake.wins.get(id);
+      if (win) win.title = "Ready";
+      s.fake.page(url, { title: "Ready", snapshot: '- heading "Ready page"' });
+    }, 150);
+    const result = await pendingOpen;
+    expect(result.last!.text).toContain("# Ready");
+    expect(result.last!.text).toContain("Ready page");
+  });
+
+  it("clears the transient settle claim when a window is replaced", async () => {
+    const s = await start();
+    const url = "https://interstitial.example/";
+    s.fake.page(url, {
+      title: "Just a moment...",
+      snapshot: '- heading "Checking your browser before accessing interstitial.example"',
+    });
+    const id = await chat(s);
+    await callTool(s, id, "browser_open", { url });
+    expect(s.fake.calls.filter((call) => call.startsWith("wait ")).length).toBe(1);
+    s.fake.drop(id, "closed");
+    await callTool(s, id, "browser_open", { url });
+    expect(s.fake.calls.filter((call) => call.startsWith("wait ")).length).toBe(2);
+  });
+
   it("reads on from the footer offset when a snapshot is long", async () => {
     const s = await start();
     s.fake.page("https://long.example/", {

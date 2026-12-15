@@ -11,6 +11,8 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var browser = false
   /// Also copy finished browser downloads to ~/Downloads (off by default; Library gets them regardless).
   var browserSaveToDownloads = false
+  /// Human-paced pointer movement and typing for the browser (off by default).
+  var browserHumanInput = false
   /// Lend added folders so chats can work in them.
   var foldersEnabled = false
   /// Folders a chat can work in.
@@ -35,6 +37,7 @@ struct LinkSettings: Codable, Equatable, Sendable {
     lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? false
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
     browserSaveToDownloads = try c.decodeIfPresent(Bool.self, forKey: .browserSaveToDownloads) ?? false
+    browserHumanInput = try c.decodeIfPresent(Bool.self, forKey: .browserHumanInput) ?? false
     foldersEnabled = try c.decodeIfPresent(Bool.self, forKey: .foldersEnabled) ?? false
     folders = (try c.decodeIfPresent([Value].self, forKey: .folders) ?? []).compactMap { entry in
       (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(FolderConfig.self, from: $0) }

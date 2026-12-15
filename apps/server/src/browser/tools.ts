@@ -21,6 +21,7 @@ import { SLICE_CHARS } from "../web/cache.ts";
 import { fence, originOf } from "../web/fence.ts";
 import { hostOf, parseFetchUrl } from "../web/fetch.ts";
 import { WebError } from "../web/types.ts";
+import { challengeNote, classifyChallenge, TRANSIENT_SETTLE_TIMEOUT_MS } from "./challenge.ts";
 import {
   BrowserActionError,
   type BrowserScroll,
@@ -331,6 +332,51 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       ? text
       : `${fence(notes.map((n) => `[${n}]`).join("\n"), originOf(browser.page(sessionId)?.url))}\n${text}`;
 
+  /** Waits out one transient interstitial, bounded to 10–15s: body text goes away, or a title-only page advances. */
+  const settleTransient = async (
+    sessionId: string,
+    signal: AbortSignal | undefined,
+    classification: ReturnType<typeof classifyChallenge>,
+    page: { url: string; title: string },
+  ): Promise<void> => {
+    if (classification.source === "title") {
+      const deadline = Date.now() + TRANSIENT_SETTLE_TIMEOUT_MS;
+      const startTitle = page.title;
+      const startUrl = page.url;
+      while (Date.now() < deadline) {
+        if (signal?.aborted) throw new BrowserError("The call was cancelled.");
+        const left = deadline - Date.now();
+        await new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", finish);
+            resolve();
+          };
+          const timer = setTimeout(finish, Math.min(200, Math.max(1, left)));
+          signal?.addEventListener("abort", finish, { once: true });
+        });
+        if (signal?.aborted) throw new BrowserError("The call was cancelled.");
+        let current: { url: string; title: string };
+        try {
+          current = await browser.run(sessionId, signal, () => browser.driver.pageInfo(sessionId));
+        } catch {
+          return;
+        }
+        if (current.title !== startTitle || current.url !== startUrl) return;
+      }
+      return;
+    }
+    const marker = classification.marker ?? "Checking your browser";
+    await browser
+      .run(sessionId, signal, () =>
+        browser.driver.wait(sessionId, { target: "text", value: marker, gone: true }, TRANSIENT_SETTLE_TIMEOUT_MS),
+      )
+      .catch(() => false);
+  };
+
   /** The snapshot of the window's current page, kept for paging, with what the page did since the last call. */
   const look = async (
     sessionId: string,
@@ -341,13 +387,24 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
   ): Promise<ToolOut> => {
     // A page in the owner's own browser can show their accounts: reading it marks the chat as holding private data.
     browser.pageRead(sessionId);
-    const page = (await browser.syncPage(sessionId)) ?? browser.page(sessionId) ?? { url: "", title: "" };
+    let page = (await browser.syncPage(sessionId)) ?? browser.page(sessionId) ?? { url: "", title: "" };
     const cached = offset > 0 ? browser.cachedSnapshot(sessionId) : undefined;
     if (offset > 0 && cached && cached.view !== view)
       return fail("Take a fresh snapshot (offset 0) before paging through this view.");
     let text = cached?.text;
+    const extraNotes: string[] = [];
     if (text === undefined) {
-      const snapshot = await browser.run(sessionId, signal, () => browser.driver.snapshot(sessionId));
+      let snapshot = await browser.run(sessionId, signal, () => browser.driver.snapshot(sessionId));
+      page = (await browser.syncPage(sessionId)) ?? page;
+      let classification = classifyChallenge({ title: page.title, url: page.url, text: snapshot.raw });
+      if (classification.kind === "transient" && browser.claimTransientSettle(sessionId, snapshot.generation)) {
+        await settleTransient(sessionId, signal, classification, page);
+        snapshot = await browser.run(sessionId, signal, () => browser.driver.snapshot(sessionId));
+        page = (await browser.syncPage(sessionId)) ?? page;
+        classification = classifyChallenge({ title: page.title, url: page.url, text: snapshot.raw });
+      }
+      const note = challengeNote(classification);
+      if (note) extraNotes.push(note);
       const { raw } = snapshot;
       const scoped = (ref: string) => snapshotRef(snapshot, ref);
       const base = browser.baseline(sessionId);
@@ -375,8 +432,11 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       // Whatever the view, the agent has now seen the page as it is: the next "changes" starts here.
       browser.setBaseline(sessionId, snapshot);
       browser.setSnapshot(sessionId, view, text);
+    } else {
+      const note = challengeNote(classifyChallenge({ title: page.title, url: page.url, text }));
+      if (note) extraNotes.push(note);
     }
-    const notes = browser.takeNotes(sessionId);
+    const notes = [...browser.takeNotes(sessionId), ...extraNotes];
     const slice = renderSnapshot(page, text, offset, view, notes);
     if ("error" in slice) return fail(withNotes(sessionId, notes, slice.error));
     return ok([lead, slice.text].filter((p): p is string => !!p && p.trim() !== "").join("\n\n"));

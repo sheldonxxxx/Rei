@@ -54,7 +54,15 @@ export const DeviceOffersSchema = named(
   "DeviceOffers",
   obj({
     /** The owner's browser, while its switch is on and the extension is connected. */
-    browser: nullable(obj({ name, version: str({ maxLength: 40 }), extension: str({ maxLength: 40 }) })),
+    browser: nullable(
+      obj({
+        name,
+        version: str({ maxLength: 40 }),
+        extension: str({ maxLength: 40 }),
+        /** Optional: the owner enabled human-paced pointer movement and typing for this device browser. */
+        humanInput: opt(bool()),
+      }),
+    ),
     /** Folders a chat can work in, while the switch is on and at least one folder is added. */
     workspace: nullable(
       obj({

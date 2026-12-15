@@ -58,6 +58,22 @@ export interface StorageArea {
   remove(keys: string[]): Promise<void>;
 }
 
+export interface WebRequestDetails {
+  requestId: string;
+  tabId: number;
+  type?: string;
+  url?: string;
+}
+
+export interface WebRequestFilter {
+  urls: string[];
+}
+
+export interface WebRequestEvent {
+  addListener(listener: (details: WebRequestDetails) => void, filter: WebRequestFilter): void;
+  removeListener(listener: (details: WebRequestDetails) => void): void;
+}
+
 export interface ChromeApi {
   debugger: {
     attach(target: DebuggeeTarget, version: string): Promise<void>;
@@ -101,5 +117,10 @@ export interface ChromeApi {
   storage: {
     local: StorageArea;
     session: StorageArea;
+  };
+  webRequest: {
+    onBeforeRequest: WebRequestEvent;
+    onCompleted: WebRequestEvent;
+    onErrorOccurred: WebRequestEvent;
   };
 }
