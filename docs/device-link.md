@@ -86,6 +86,12 @@ The browser opens only `http` and `https` pages: an extension's debugger cannot 
 
 After that, both sides send binary frames: the 16 stream-id bytes, then up to 1 MiB of data. A frame with no data closes the stream; when the link closes, every stream ends.
 
+### Folders
+
+An `env` or `env-outside` stream is the stdin and stdout of `pi-env serve --token <token>`, the daemon from `@earendil-works/pi-env`; `open` carries `token` (hex). `env` runs the daemon inside the device's sandbox, `env-outside` without it. Closing the stream ends the daemon and everything it started. The server keeps one connection per device and channel while the device lends folders, and opens a new stream when one is lost.
+
+A chat the owner binds to a folder in the offer's `workspace` works there: its file tools and `bash` use the folder's `path` as working directory (see [Chat permissions](chat-permissions.md#a-folder-on-a-linked-device)). A folder's `key` must stay the same for as long as it is added, so a chat bound to it finds it again.
+
 ### MCP servers
 
 An `mcp:<key>` stream is the stdio of the MCP server the offer names: newline-delimited JSON-RPC, as a stdio MCP server reads and writes it. Start the server on `open`, pipe the stream to its stdin and its stdout to the stream; stderr is not part of it. The server keeps one stream per MCP server while the device stays linked and the offer's `fingerprint` does not change.

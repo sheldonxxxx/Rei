@@ -10,6 +10,9 @@ The same three levels and the same table apply to every kind of session: a chat,
 | Search the web or fetch public pages, including after reading private data | Ask | Automatic | Automatic |
 | Open a URL in the browser, including after reading private data | Ask | Automatic | Automatic |
 | Use your own browser on a linked device | Ask once per chat | Ask once per chat | Automatic |
+| Read files in a folder a linked device lends | Automatic | Automatic | Automatic |
+| Write or edit files there, or run a command in the device's sandbox | Ask | Automatic | Automatic |
+| Run a command outside the device's sandbox | Ask | Ask | Automatic |
 | Make reversible external edits through a built-in tool | Ask | Automatic | Automatic |
 | Type into a website from a chat that has read private data | Ask | Automatic | Automatic |
 | Send or publish through a built-in tool that declares a send | Ask | Ask | Automatic |
@@ -38,6 +41,14 @@ Sandbox commands use the agent's [network setting](sandbox-network.md).
 A Mac that lends its browser (Settings → This Mac) lets the agent open pages in that browser, signed in as you, with `browser_open`'s `on`. The first open on a device in a chat asks, naming the device and its browser: **Just this once** or **For this chat**. YOLO does not ask. Strict still asks for the page as it does in Rei's own browser, unless the device card already approved that very call. A trigger's run cannot use a device's browser. A tab you lend with the Rei extension's **Lend this tab to Rei** is taken with `browser_open`'s `on` and no address, under the same card; it can stay on its own site, as a page the agent opened can ([Your browser](device-link.md#your-browser-rei-for-mac)).
 
 Reading a page there (a snapshot, its text, a screenshot) sets the chat's private-data flag, as reading a Library file does. Typing, uploads and the other browser actions then follow the rows above. A file the browser downloads is saved as a Library file in the chat (up to the limit in **Settings → Runtime**, 100 MiB by default) and stays in your Downloads folder too; a larger one stays on the Mac only.
+
+## A folder on a linked device
+
+A chat works in Rei's sandbox until you choose a folder a linked device lends (the folder chip in the composer). Only you choose it; an agent cannot. The folder applies to the whole chat and its branches; a worker starts in its parent's folder, and a trigger's runs work in the folder saved with the trigger. You can change it while the chat is idle.
+
+The file tools and `bash` then run on the device, in its sandbox, and the rows above decide each call. Approvals and **For this chat** grants name the device. Reading a file there, or running a command that can return its contents, sets the chat's private-data flag. A command the device's sandbox blocks (such as `git push` or a global install) can run outside it with `outside_sandbox`: the card reads **Run outside the sandbox on <device>: <command>** and offers **Just this once** or **For this chat**. YOLO does not ask.
+
+While the device is offline those tools fail with "<device> is offline; this chat works in <folder> on <device>". Nothing runs in Rei's sandbox instead, and a trigger's run that needs the folder fails for that reason.
 
 ## Workers and triggers
 

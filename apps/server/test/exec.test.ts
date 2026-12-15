@@ -168,7 +168,8 @@ describe("sandbox tools", () => {
     await s.destroy();
     const off = await startSignedIn();
     server = off;
-    expect(off.host.plane.workspaces).toBeUndefined();
+    // The manager is always there (a chat can work in a device folder); Rei's own sandbox is off.
+    expect(off.host.plane.workspaces?.sandbox).toBe(false);
     const offId = await chat(off);
     await run(off, offId, "hello");
     expect(stepPayloads(off, offId).join("\n")).not.toContain("Your working directory is");

@@ -14,7 +14,9 @@ import { BrowserService } from "./browser/service.ts";
 import { TakeoverService } from "./browser/takeover-service.ts";
 import type { Db } from "./db/db.ts";
 import { initializeDatabase } from "./db/schema.ts";
+import { DeviceWorkspaces } from "./devices/exec-backend.ts";
 import { DeviceLinks } from "./devices/links.ts";
+import { WorkspaceBinding } from "./devices/workspace-binding.ts";
 import { EventReceiver } from "./events/receive.ts";
 import { EventSources, SecretBox } from "./events/sources.ts";
 import type { ExecBackend } from "./exec/backend.ts";
@@ -380,7 +382,16 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   runtime.setNativeSearch(behaviorSettings(store, behaviorDefaults).search.useOpenAiNativeSearch);
   runtime.setModelOverrides(parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined)).overrides);
   const egress = new EgressService({ store, log });
-  const workspaces = deps.exec ? new WorkspaceManager(db, deps.exec, clock, log) : undefined;
+  // Linked devices (ADR 0033): they lend MCP servers to the connectors, their browser to the browser tools and their
+  // folders to the file and command tools of the chats bound to one.
+  const deviceLinks = new DeviceLinks({
+    clock,
+    log,
+    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
+  });
+  const deviceWorkspaces = new DeviceWorkspaces(deviceLinks);
+  // Where a chat's files are: Rei's sandbox (when exec is on) or the folder on a linked device the chat is bound to.
+  const workspaces = new WorkspaceManager(db, deps.exec, clock, log, deviceWorkspaces);
   // The object store's ledger and its background half: SQLite owns the state, this drains the deletions SQLite has
   // already agreed to. Built here so every caller (faux tests included) gets the same state machine.
   const registry = new ObjectRegistry(db, clock);
@@ -435,12 +446,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const triggerStore = new TriggerStore(store, catalog, eventSources);
   approvals.onTriggerAllow = (id, entry) => triggerStore.addAllow(id, entry);
   const skillStore = new SkillStore(store, { browser: !!deps.browserDriver && config.browser.mode !== "off" });
-  // Linked devices (ADR 0033): they lend MCP servers to the connectors and their browser to the browser tools.
-  const deviceLinks = new DeviceLinks({
-    clock,
-    log,
-    transferLimitBytes: () => behaviorSettings(store, behaviorDefaults).devices.downloadLimitMiB * 1024 * 1024,
-  });
   const mcp = new McpService({
     store,
     approvals,
@@ -487,6 +492,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       ? { spacesPreview: (opts) => deps.browserDriver!.previewHtml!(opts) }
       : {}),
     demoTools: config.demoTools ?? config.mode === "faux",
+    workspaces,
+    deviceWorkspaces,
     ...(deps.exec
       ? {
           exec: {
@@ -616,6 +623,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     },
     skills: skillStore,
     spaces,
+    deviceWorkspaces,
     clock,
     log,
   });
@@ -791,6 +799,13 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     auth,
     notifications,
     deviceLinks,
+    workspaceBinding: new WorkspaceBinding({
+      store,
+      approvals,
+      trees: () => adapter.trees,
+      devices: deviceWorkspaces,
+      log,
+    }),
     titles,
     memoryExtraction: memoryMaintenance,
     background,
@@ -915,6 +930,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();
       await notifications.stop();
+      deviceWorkspaces.close();
       deviceLinks.closeAll(1001, "server stopping");
       await memoryMaintenance.stop();
       await background.stop();

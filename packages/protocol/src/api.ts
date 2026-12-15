@@ -9,6 +9,7 @@ import type {
   Agent,
   Approval,
   ApprovalId,
+  DeviceWorkspace,
   ErrorInfo,
   Grant,
   GrantLength,
@@ -513,6 +514,12 @@ export interface UpdateSessionRequest {
   title?: string;
   /** Whether the session is pinned in the sidebar. */
   pinned?: boolean;
+  /**
+   * Where the chat's files and commands are: null for Rei's sandbox, or a folder a linked device offers now. Changes
+   * every chat of its conversation tree; refused while one of them is working ("workspace_busy") or for a folder the
+   * device does not offer ("bad_workspace").
+   */
+  workspace?: DeviceWorkspace | null;
 }
 export interface UpdateSessionResponse {
   session: Session;

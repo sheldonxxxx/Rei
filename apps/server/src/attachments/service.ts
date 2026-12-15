@@ -400,13 +400,14 @@ export class AttachmentService {
     if (this.#previews.size >= 2)
       throw new HttpError(429, "preview_busy", "Other files are being previewed. Try again shortly.");
     const session = this.store.getSessionRow(sessionId);
-    if (!session || !this.workspaces)
+    // Office previews convert with the sandbox's tools: Rei's sandbox, even for a chat on a device folder.
+    if (!session || !this.workspaces?.sandbox)
       throw new HttpError(
         503,
         "preview_unavailable",
         "Office previews need the execution sandbox. You can still download the original.",
       );
-    const backend = this.workspaces.forTree(session.tree_id);
+    const backend = this.workspaces.forTree(session.tree_id, { sandbox: true });
     const work = (async () => {
       try {
         await backend.ready(session.tree_id);
@@ -613,7 +614,7 @@ export class AttachmentService {
           }
         }
       } else {
-        if (!this.workspaces)
+        if (!this.workspaces?.available(session.tree_id))
           throw new HttpError(
             503,
             "attachment_staging_failed",
@@ -623,7 +624,7 @@ export class AttachmentService {
           const backend = this.workspaces.forTree(session.tree_id);
           await backend.ready(session.tree_id);
           const env = backend.env(session.tree_id);
-          const dir = `${env.cwd}/.attachments/${message.id}`;
+          const dir = `${await backend.scratch(session.tree_id)}/.attachments/${message.id}`;
           const made = await env.createDir(dir, { recursive: true }, BACKGROUND_CONTEXT);
           if (!made.ok) throw new Error("directory");
           for (const file of message.attachments) {

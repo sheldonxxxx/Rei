@@ -673,6 +673,15 @@ describe("ChatView: permissions and approvals", () => {
     expect(chip.textContent).toBe("YOLO");
   });
 
+  it("says in the header which folder on which device the chat works in", () => {
+    const es = setup();
+    open(es, session({ workspace: { deviceId: "d1", folderKey: "app", folderName: "App", deviceLabel: "MacBook" } }));
+    expect(screen.getByText("App on MacBook")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Works in: App · MacBook/ })).toBeTruthy();
+    act(() => es.emit({ type: "session.upserted", session: session({ workspace: null }) }, "2"));
+    expect(screen.queryByText("App on MacBook")).toBeNull();
+  });
+
   it("opens Permissions from the composer with the current profile selected, warns on YOLO, and saves with PATCH", async () => {
     const updateSession = vi.fn().mockResolvedValue({ session: session({ profile: "yolo" }) });
     const es = setup({ updateSession }, { sessions: [] });

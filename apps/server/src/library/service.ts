@@ -468,7 +468,8 @@ export class LibraryService {
   async compatibility(ref: FileReference, sessionId: string): Promise<Uint8Array<ArrayBuffer>> {
     const a = this.resolve(ref, false),
       session = this.store.getSessionRow(sessionId);
-    if (!session || !this.attachments.workspaces)
+    // A preview converts with the sandbox's office tools, so it uses Rei's sandbox even for a chat on a device folder.
+    if (!session || !this.attachments.workspaces?.sandbox)
       throw new HttpError(
         503,
         "preview_unavailable",
@@ -480,7 +481,7 @@ export class LibraryService {
       throw new HttpError(429, "preview_busy", "Other previews are being prepared. Try again shortly.");
     this.#conversions++;
     try {
-      const backend = this.attachments.workspaces.forTree(session.tree_id);
+      const backend = this.attachments.workspaces.forTree(session.tree_id, { sandbox: true });
       await backend.ready(session.tree_id);
       const env = backend.env(session.tree_id);
       const row = this.attachments.row(a.id)!;

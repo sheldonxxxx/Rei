@@ -51,6 +51,16 @@ export interface ToolPolicy {
   /** Strict can approve private browser typing for a site in this chat. */
   browserInput?: (args: JsonObject) => boolean;
   /**
+   * The call works in a folder the owner lent from a linked device (ADR 0033 decision 15): the grant and approval are
+   * for connector `device`, this operation and the device as destination. `outside` (bash outside the device's
+   * sandbox, decision 14) asks in Strict and Standard (once or for this chat) and is automatic in YOLO. Decided from
+   * `facts`; undefined for Rei's sandbox.
+   */
+  deviceWorkspace?: (
+    args: JsonObject,
+    facts?: unknown,
+  ) => { deviceId: string; operation: string; outside?: boolean } | undefined;
+  /**
    * Signal keys the call parks on, with no deadline, while it must not run yet (the browser's tools while the user controls
    * the window); undefined lets it go on. Asked right after the step is recorded and before any decision or approval, on
    * every pass of the gates, so it reads stored state only and answers the same each time.
@@ -252,6 +262,8 @@ export const ACTIVITY_NOTE =
 export interface ToolEvaluation {
   /** The class the call was decided as (`classFor`, else the declared class). */
   actionClass: ActionClass;
+  /** What a grant for the call covers: the tool's connector, or `device` for a call in a device folder. */
+  connector: string;
   destination: string | null;
   operation: string;
   taint: TaintLabel[];
@@ -287,8 +299,35 @@ export function evaluateTool(
     actionClass = tool.actionClass;
   }
   const browserInput = actionClass === "send" && tool.browserInput?.(args) === true;
-  const operation = browserInput ? "type" : tool.operation;
-  const key = { connector: tool.connector, operation, destination, sessionId: session.id, agentId: session.agent_id };
+  let operation = browserInput ? "type" : tool.operation;
+  let connector = tool.connector;
+  let folder: ReturnType<NonNullable<ToolPolicy["deviceWorkspace"]>>;
+  try {
+    folder = tool.deviceWorkspace?.(args, facts);
+  } catch {
+    folder = undefined;
+  }
+  if (folder) {
+    connector = "device";
+    operation = folder.operation;
+    destination = folder.deviceId;
+  }
+  const key = { connector, operation, destination, sessionId: session.id, agentId: session.agent_id };
+  if (folder?.outside) {
+    const found = approvals.findGrant({ ...key, sessionOnly: true });
+    const grant = found && (grantValid?.(found) ?? true) ? found : undefined;
+    const decision: Decision =
+      canonicalProfile(session.profile) === "yolo"
+        ? { kind: "allow", via: "profile" }
+        : grant
+          ? { kind: "allow", via: "grant" }
+          : {
+              kind: "ask",
+              lengths: ["once", "session"],
+              reason: "this runs a command outside the sandbox on your device",
+            };
+    return { actionClass, connector, destination, operation, taint, grant, decision };
+  }
   if (tool.mcpPolicy) {
     const policy = tool.mcpPolicy(facts);
     const canGrant = destination !== null && actionClass !== "credentials";
@@ -306,13 +345,14 @@ export function evaluateTool(
                 lengths: canGrant ? ["once", "session"] : ["once"],
                 reason: "this connector's MCP profile requires approval of this call",
               };
-    return { actionClass, destination, operation, taint, grant, decision };
+    return { actionClass, connector, destination, operation, taint, grant, decision };
   }
   const profile = canonicalProfile(session.profile);
   const device = tool.deviceBrowser?.(args);
   if (device) {
     const deny = (reason: string) => ({
       actionClass,
+      connector,
       destination,
       operation,
       taint,
@@ -326,6 +366,7 @@ export function evaluateTool(
     if (profile !== "yolo" && !(deviceGrant && (grantValid?.(deviceGrant) ?? true)))
       return {
         actionClass,
+        connector,
         destination: device.deviceId,
         operation: "device",
         taint,
@@ -337,6 +378,7 @@ export function evaluateTool(
   if (tool.approvalOnce) {
     return {
       actionClass,
+      connector,
       destination,
       operation,
       taint,
@@ -357,6 +399,7 @@ export function evaluateTool(
   if (tool.pluginConfiguration) {
     return {
       actionClass,
+      connector,
       destination,
       operation,
       taint,
@@ -388,7 +431,7 @@ export function evaluateTool(
     grantMatches: grant !== undefined,
     taint,
   });
-  return { actionClass, destination, operation, taint, grant, decision: normal, ...onDevice };
+  return { actionClass, connector, destination, operation, taint, grant, decision: normal, ...onDevice };
 }
 
 /** The approval is the device-browser card of this call, for the device the call still uses. */
@@ -912,7 +955,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             }
             const authority = await authorizationFor(binding, current, tool, policyArgs, facts);
             const evaluated = evaluateTool(approvals, current, tool, policyArgs, facts, authority.grantValid);
-            const { actionClass, destination, operation, taint, grant } = evaluated;
+            const { actionClass, connector, destination, operation, taint, grant } = evaluated;
             const readTaint = (): readonly TaintLabel[] =>
               typeof tool.taint === "function" ? tool.taint(policyArgs, facts) : (tool.taint ?? ["external"]);
             let hashTaint = tool.mcpPolicy ? taint : undefined;
@@ -1069,7 +1112,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               tool: call.name,
               args,
               argsHash: hash,
-              connector: tool.connector,
+              connector,
               operation,
               actionClass,
               destination,

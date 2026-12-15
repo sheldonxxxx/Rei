@@ -2,10 +2,10 @@
 // The scheduler decides WHEN; this decides WHAT. Everything here is rows in the app store plus two calls out: the host
 // (kick a session, tell the home conversation) and the skill lookup.
 import { TRIGGER_LIMITS, type TriggerAction, type TriggerMessage, type TriggerRunEvent } from "@rei/protocol";
+import { type DeviceWorkspaces, offlineText } from "../devices/exec-backend.ts";
 import { suggestionsLine } from "../memory/rows.ts";
 import type { SpaceService } from "../spaces/service.ts";
-import type { AppStore, OutboxRow } from "../store/store.ts";
-import { REPORT_SUMMARY_MAX, SEEN_SUFFIX } from "../store/store.ts";
+import { type AppStore, type OutboxRow, parseWorkspace, REPORT_SUMMARY_MAX, SEEN_SUFFIX } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import type { Logger } from "../util/log.ts";
 import type { SkillLookup } from "./spec.ts";
@@ -27,6 +27,7 @@ export interface RunnerDeps {
   host: TriggerHost;
   skills: SkillLookup;
   spaces?: SpaceService;
+  deviceWorkspaces?: DeviceWorkspaces;
   clock: Clock;
   log: Logger;
 }
@@ -175,6 +176,14 @@ export class TriggerRunner {
       }
       brief += `\n\nTarget Space: "${detail.space.title}" (${detail.space.id}, current revision ${detail.space.revision}). Read with space_read if needed and update it via space_update with baseRevision: ${detail.space.revision}.`;
     }
+    const workspace = parseWorkspace(trigger.workspace);
+    if (workspace) {
+      const resolved = this.#d.deviceWorkspaces?.resolve(workspace, workspace);
+      if (!resolved?.ok) {
+        this.#fail(run, trigger, resolved?.reason ?? offlineText(workspace), false);
+        return;
+      }
+    }
     let treeId: string | undefined;
     let sessionId = "";
     let runId = "";
@@ -194,6 +203,7 @@ export class TriggerRunner {
           title: trigger.name,
           profile: trigger.profile,
           hideInList: trigger.hide_in_list === 1,
+          workspace: trigger.workspace ?? null,
         });
         session = app.getSessionRow(made.session.id)!;
         treeId = made.treeId;

@@ -14,6 +14,7 @@ export const CLASS_LABEL: Record<ActionClass, string> = {
   read_internal: "Read",
   read_external: "Read outside content",
   write_internal: "Write",
+  write_device: "Change files on your device",
   write_external: "Reversible write",
   send: "Send",
   irreversible: "Irreversible",

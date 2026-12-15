@@ -1233,6 +1233,17 @@ function ensureSessionBrowserDevice(db: Db): void {
     db.exec("ALTER TABLE sessions ADD COLUMN browser_device TEXT");
 }
 
+/**
+ * The folder on a linked device a chat or a trigger's runs work in (ADR 0033 ticket 08), as JSON; null for Rei's
+ * sandbox: additive.
+ */
+function ensureDeviceWorkspaceColumns(db: Db): void {
+  if (!db.all<{ name: string }>("PRAGMA table_info(sessions)").some((c) => c.name === "workspace"))
+    db.exec("ALTER TABLE sessions ADD COLUMN workspace TEXT");
+  if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "workspace"))
+    db.exec("ALTER TABLE triggers ADD COLUMN workspace TEXT");
+}
+
 /** Prompt-reuse columns on steps (additive, like PASSKEY_SCHEMA: an existing database gains them on its next start). */
 function ensureStepPrefixColumns(db: Db): void {
   const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(steps)").map((c) => c.name));
@@ -1464,6 +1475,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       ensureWebDocumentColumns(db);
       ensureStepPrefixColumns(db);
       ensureSessionBrowserDevice(db);
+      ensureDeviceWorkspaceColumns(db);
       ensureEventsSchema(db);
       ensureUsageCachePairColumns(db);
       ensureUsageThroughputColumns(db);
@@ -1516,6 +1528,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
     db.exec(WEB_READING_SCHEMA);
     ensureStepPrefixColumns(db);
     ensureSessionBrowserDevice(db);
+    ensureDeviceWorkspaceColumns(db);
     ensureEventsSchema(db);
     db.exec(SESSION_BRANCHES_SCHEMA);
     ensureHistoryBranchColumns(db);

@@ -35,6 +35,8 @@ export interface SkillToolsDeps {
   store: AppStore;
   skills: SkillStore;
   catalog: ToolCatalog;
+  /** Where Rei copies files in for the model (the tree's workspace, or its temp folder on a device); default `env.cwd`. */
+  scratch?: (treeId: string) => Promise<string>;
 }
 
 export function createSkillsExtension(deps: SkillToolsDeps): Extension {
@@ -158,7 +160,13 @@ export function createSkillsExtension(deps: SkillToolsDeps): Extension {
     if (!env || !store.agentCapabilities(session.agent_id).sandbox)
       return "There is no sandbox, so its scripts can't be run; read its other files with read_skill_file.";
     // Workers share the workspace, but loading/updating a skill must not remove another worker's running scripts.
-    const dir = `${env.cwd}/.skills/${skill.name}/${session.id}`;
+    let root = env.cwd;
+    try {
+      if (deps.scratch) root = await deps.scratch(treeId);
+    } catch {
+      return "Its files could not be copied into the sandbox, so its scripts can't be run this time; read its other files with read_skill_file.";
+    }
+    const dir = `${root}/.skills/${skill.name}/${session.id}`;
     try {
       await writeSkillFiles(env, dir, skill.files, context);
     } catch {

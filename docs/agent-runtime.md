@@ -14,6 +14,14 @@ Deleting a chat or worker, or clearing a home chat, preserves the shared workspa
 
 Sandbox reads and commands inherit the agent's other sessions' private/external labels conservatively, since those sessions may have written files. Skill files are mirrored under `.skills/<skill-name>/<session-id>/` so one worker's skill update cannot remove another worker's scripts.
 
+## A folder on a linked device
+
+The owner can bind a chat to a folder a linked device lends (`PATCH /api/sessions/:id` with `workspace`, or a trigger's `PATCH` for its runs; ADR 0033). The binding belongs to the conversation tree, so forks share it; `createSpawned` copies the parent's to a worker, and a trigger's new run sessions take the trigger's. No tool can set it. It is checked against the device's current offer when set, and refused while any chat of the tree has a run or a pending approval, because the tree's file and command tools are built for its binding when it opens: a change closes the tree, which reopens on its next message.
+
+In a bound tree, `WorkspaceManager.forTree` returns the device folder instead of the agent's sandbox workspace. `read`, `write`, `edit` and `bash` reach a `pi-env` daemon the device runs on its link (`env` in its sandbox, `env-outside` without it), with one connection per device and channel. The working directory is the folder's path on the device. The system prompt's sandbox note is replaced by one rendered from the device's offer: the device, its shell, the folder, the other added folders and which are read only, whether sandboxed commands have network, and when to use `outside_sandbox`.
+
+Nothing falls back to Rei's sandbox: while the device is offline or no longer lends the folder, the tools fail with that reason. The agent-wide label sharing of the sandbox does not apply; reads, edits and commands set the chat's private-data flag instead. Files Rei copies in for the model (staged attachments and Library files, a skill's files) go under the device's temp folder (`<tmpdir>/rei/<tree-id>/`), never into the owner's folder. Office previews still convert in Rei's sandbox. Purges never touch a device folder.
+
 ## Browser skill and prompt inspection
 
 When browser support is enabled, `rei-browser` is available through the ordinary skill listing, `use_skill`, `read_skill_file` and export APIs. It is shipped with the app and read-only: import, edit, restore, agent restrictions and deletion cannot change it. The browser section of the system prompt keeps browser availability, the instruction to load the skill first, takeover rules and task boundaries. Detailed browser operating guidance is loaded from the skill on demand.

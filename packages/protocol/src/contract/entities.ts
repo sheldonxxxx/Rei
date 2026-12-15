@@ -21,6 +21,7 @@ import type {
   Agent,
   Approval,
   Attachment,
+  DeviceWorkspace,
   ErrorInfo,
   ForkPoint,
   McpProviderPreview,
@@ -60,6 +61,7 @@ export const ActionClassSchema = oneOf([
   "read_internal",
   "read_external",
   "write_internal",
+  "write_device",
   "write_external",
   "send",
   "irreversible",
@@ -153,6 +155,17 @@ export const SessionBrowserSchema = named(
 );
 true satisfies Same<Static<typeof SessionBrowserSchema>, SessionBrowser>;
 
+export const DeviceWorkspaceSchema = named(
+  "DeviceWorkspace",
+  obj({
+    deviceId: str({ minLength: 1, maxLength: 64 }),
+    folderKey: str({ pattern: "^[a-z0-9_-]{1,40}$" }),
+    folderName: opt(str({ description: "Read only: the folder's name when it was chosen." })),
+    deviceLabel: opt(str({ description: "Read only: the device's label when it was chosen." })),
+  }),
+);
+true satisfies Same<Static<typeof DeviceWorkspaceSchema>, DeviceWorkspace>;
+
 // ---- sessions -------------------------------------------------------------------------------------------------------
 
 export const ForkPointSchema = named(
@@ -186,6 +199,7 @@ export const SessionSchema = named(
     pendingApprovals: int({ minimum: 0 }),
     unread: int({ minimum: 0, description: "Agent entries after the read marker every device shares." }),
     browser: nullable(SessionBrowserSchema),
+    workspace: opt(nullable(DeviceWorkspaceSchema)),
     triggerId: opt(nullable(id())),
     hideInList: opt(bool()),
     createdAt: at(),

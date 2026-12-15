@@ -180,12 +180,12 @@ export function createLibraryExtension(treeId: string, library: LibraryService, 
             });
           if (!store.agentCapabilities(session.agent_id).sandbox)
             throw new Error("This binary file needs the sandbox enabled for inspection.");
-          if (!library.attachments.workspaces)
+          if (!library.attachments.workspaces?.available(session.tree_id))
             throw new Error("This binary file needs the execution sandbox for inspection.");
           const backend = library.attachments.workspaces.forTree(session.tree_id);
           await backend.ready(session.tree_id);
           const env = backend.env(session.tree_id),
-            dir = `${env.cwd}/.library`;
+            dir = `${await backend.scratch(session.tree_id)}/.library`;
           if (!(await env.createDir(dir, { recursive: true }, context)).ok)
             throw new Error("The file could not be staged.");
           const path = `${dir}/${a.id}-${a.name.replace(/[^A-Za-z0-9._-]/g, "_")}`;
@@ -304,7 +304,7 @@ export function createLibraryWriteExtension(treeId: string, library: LibraryServ
             } else {
               if (!store.agentCapabilities(session.agent_id).sandbox)
                 throw new Error("Publishing workspace files requires the sandbox to be enabled for this agent.");
-              if (!library.attachments.workspaces)
+              if (!library.attachments.workspaces?.available(session.tree_id))
                 throw new Error("Publishing workspace files requires the execution sandbox.");
               const backend = library.attachments.workspaces.forTree(session.tree_id);
               await backend.ready(session.tree_id);

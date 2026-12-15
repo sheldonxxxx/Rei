@@ -190,24 +190,33 @@ export class SkillPreparer {
     where: { treeId: string; runId: string; sandbox?: boolean },
   ): Promise<string[]> {
     let env: ExecutionEnv | undefined;
+    let root = "";
     const needsEnv = where.sandbox !== false && resolved.some((s) => s.files.length > 1);
-    if (needsEnv && this.#d.workspaces) {
+    if (needsEnv && this.#d.workspaces?.available(where.treeId)) {
       try {
         const backend = this.#d.workspaces.forTree(where.treeId);
         await backend.ready(where.treeId);
         env = backend.env(where.treeId);
+        // On a device the copies go to its temp folder, never into the owner's folder (ADR 0033).
+        root = await backend.scratch(where.treeId);
       } catch {
         env = undefined;
       }
     }
     const blocks: string[] = [];
     for (const skill of resolved) {
-      blocks.push(await this.#block(skill, env, where.runId, needsEnv));
+      blocks.push(await this.#block(skill, env, root, where.runId, needsEnv));
     }
     return blocks;
   }
 
-  async #block(skill: ResolvedSkill, env: ExecutionEnv | undefined, runId: string, needsEnv: boolean): Promise<string> {
+  async #block(
+    skill: ResolvedSkill,
+    env: ExecutionEnv | undefined,
+    root: string,
+    runId: string,
+    needsEnv: boolean,
+  ): Promise<string> {
     const others = skill.files.filter((f) => f.path !== SKILL_MD);
     const lines = [
       `<selected-skill name="${attr(skill.name)}" version="${skill.version}" id="${attr(skill.id)}">`,
@@ -219,7 +228,7 @@ export class SkillPreparer {
       lines.push("", `Files: ${others.map((f) => f.path).join(", ")}`);
       const read = `read_skill_file with id "${skill.id}" and version ${skill.version}`;
       if (needsEnv && env) {
-        const dir = `${env.cwd}/.skills/${safe(skill.id)}/v${skill.version}/${safe(runId)}`;
+        const dir = `${root}/.skills/${safe(skill.id)}/v${skill.version}/${safe(runId)}`;
         try {
           await writeSkillFiles(env, dir, skill.files, BACKGROUND_CONTEXT);
           lines.push(
