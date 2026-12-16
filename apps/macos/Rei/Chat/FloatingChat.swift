@@ -18,6 +18,8 @@ struct FloatingChat: View {
   @State private var feed = FloatingChatFeed()
   @AppStorage("assistantMinimized") private var minimized = false
   @AppStorage("assistantExpanded") private var expanded = false
+  @State private var following = true
+  @State private var scrollAnchor = TopScrollAnchor()
   @State private var peek: String?
   @State private var seenReply: String?
   @State private var seenNeeds = Set<String>()
@@ -226,14 +228,26 @@ struct FloatingChat: View {
         }
         .padding(.leading, 14).padding(.trailing, 10).padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .followsBottom($following)
+        .loadsOlderAtTop(
+          anchor: scrollAnchor,
+          enabled: expanded && feed.cursor != nil && !feed.loadingEarlier && feed.earlierError == nil,
+          threshold: 160
+        ) {
+          Task { await feed.loadEarlier(api: model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+        }
       }
+      .defaultScrollAnchor(.bottom)
       .frame(height: expanded ? max(240, limit) : nil)
       .frame(maxHeight: max(120, limit))
       .fixedSize(horizontal: false, vertical: !expanded)
       .onAppear { proxy.scrollTo("end", anchor: .bottom) }
-      .onChange(of: messages.last?.id) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+      .onChange(of: messages.last?.id) { if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
       .onChange(of: latest?.text) { if !expanded { proxy.scrollTo("end", anchor: .bottom) } }
-      .onChange(of: expanded) { proxy.scrollTo("end", anchor: .bottom) }
+      .onChange(of: expanded) {
+        following = true
+        proxy.scrollTo("end", anchor: .bottom)
+      }
     }
   }
 
@@ -252,15 +266,23 @@ struct FloatingChat: View {
 
   @ViewBuilder private var history: some View {
     let rows = messages.filter { $0.approval != nil || $0.takeover != nil || Self.isTurn($0) }
-    if feed.cursor != nil {
-      HStack {
+    if feed.loadingEarlier {
+      HStack(spacing: 8) {
         Spacer()
-        Button(feed.loadingEarlier ? "Loading…" : "Load Earlier Messages") {
-          Task { await feed.loadEarlier(api: model.api) }
-        }.buttonStyle(.borderless).disabled(feed.loadingEarlier)
+        ProgressView().controlSize(.small)
+        Text("Loading earlier messages…").font(.caption).foregroundStyle(Ink.support)
         Spacer()
       }
-      if let error = feed.earlierError { Text(error).font(.callout).foregroundStyle(Ink.error) }
+    }
+    if let error = feed.earlierError, feed.cursor != nil, !feed.loadingEarlier {
+      HStack(spacing: 8) {
+        Spacer()
+        Text(error).font(.caption).foregroundStyle(Ink.error)
+        Button("Retry") {
+          Task { await feed.loadEarlier(api: model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+        }.buttonStyle(.link)
+        Spacer()
+      }
     }
     if rows.isEmpty && latest?.status != "streaming" {
       Text("Nothing here yet.").font(.callout).foregroundStyle(Ink.support)
@@ -443,6 +465,7 @@ final class FloatingChatFeed {
     conversation = nil
     older = []
     cursor = nil
+    earlierError = nil
     guard let id else { return }
     var delay = 1
     while !Task.isCancelled && following == id {
@@ -466,7 +489,7 @@ final class FloatingChatFeed {
     conversation = view
   }
 
-  func loadEarlier(api: API) async {
+  func loadEarlier(api: API, beforeInsert: (() -> Void)? = nil) async {
     guard let id = following, let before = cursor, !loadingEarlier else { return }
     loadingEarlier = true
     earlierError = nil
@@ -474,6 +497,7 @@ final class FloatingChatFeed {
     do {
       let page = try await api.older(id, before: before)
       guard following == id, cursor == before else { return }
+      beforeInsert?()
       let known = Set(older.map(\.id))
       older.insert(contentsOf: page.items.filter { !known.contains($0.id) }, at: 0)
       cursor = page.before == before ? nil : page.before

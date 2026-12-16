@@ -1168,9 +1168,13 @@ describe("ChatView: expanded browser and the floating assistant", () => {
       if (index > 0) expect(text.indexOf(item)).toBeGreaterThan(text.indexOf(order[index - 1]!));
     }
     expect(getTranscript).not.toHaveBeenCalled();
-    fireEvent.click(within(history).getByRole("button", { name: "Load earlier messages" }));
+    Object.defineProperty(history, "clientHeight", { configurable: true, value: 400 });
+    Object.defineProperty(history, "scrollHeight", { configurable: true, value: 1000 });
+    history.scrollTop = 40;
+    fireEvent.scroll(history);
     await waitFor(() => expect(within(history).getByText("Earlier question")).toBeTruthy());
     expect(getTranscript).toHaveBeenCalledWith("s1", "older");
+    expect(within(history).queryByRole("button", { name: "Load earlier messages" })).toBeNull();
     fireEvent.click(within(panel()).getByRole("button", { name: "Show chat" }));
     expect(within(screen.getByRole("log")).getByText("Earlier question")).toBeTruthy();
   });
@@ -1474,12 +1478,19 @@ describe("ChatView: the Conversation View", () => {
     expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
   });
 
-  it("loads earlier messages above the window", async () => {
+  it("loads earlier messages automatically when scrolling near the top and preserves scroll position", async () => {
     const getTranscript = vi.fn().mockResolvedValue({
       items: [message({ id: "e:1", role: "notice", status: "complete", text: "the very start" })],
       before: null,
     });
     const es = setup({ getTranscript });
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(log, "scrollHeight", {
+      configurable: true,
+      get: () => (log.textContent?.includes("the very start") ? 1350 : 1000),
+    });
+
     act(() =>
       es.emit({
         type: "snapshot",
@@ -1491,12 +1502,154 @@ describe("ChatView: the Conversation View", () => {
         }),
       }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+    expect(getTranscript).not.toHaveBeenCalled();
+
+    // Scroll near the top: triggers loading automatically and preserves distance from bottom once prepended.
+    log.scrollTop = 120;
+    fireEvent.scroll(log);
     await waitFor(() => expect(screen.getByText("the very start")).toBeTruthy());
     expect(getTranscript).toHaveBeenCalledWith("s1", "e:2");
-    const log = screen.getByRole("log").textContent ?? "";
-    expect(log.indexOf("the very start")).toBeLessThan(log.indexOf("latest"));
-    expect(screen.queryByRole("button", { name: "Load earlier messages" })).toBeNull();
+    expect(log.scrollTop).toBe(470);
+    const content = log.textContent ?? "";
+    expect(content.indexOf("the very start")).toBeLessThan(content.indexOf("latest"));
+    expect(screen.queryByRole("button", { name: /load earlier/i })).toBeNull();
+  });
+
+  it("loads earlier activity alongside earlier messages and on top scroll without manual buttons", async () => {
+    const getTranscript = vi.fn().mockResolvedValue({
+      items: [message({ id: "e:1", role: "user", runId: "r0", status: "complete", text: "earlier prompt" })],
+      before: null,
+    });
+    const getTrace = vi
+      .fn()
+      .mockResolvedValueOnce({
+        session: session(),
+        runs: [
+          {
+            run: run({ id: "r9", status: "completed" }),
+            triggerMessageId: "u:r9",
+            steps: [],
+            totals: { modelCalls: 1, toolCalls: 0, tokens: 10, durationMs: 1000 },
+          },
+        ],
+        next: "r0",
+      })
+      .mockResolvedValueOnce({
+        session: session(),
+        runs: [
+          {
+            run: run({ id: "r0", status: "completed" }),
+            triggerMessageId: "e:1",
+            steps: [
+              {
+                id: "s0",
+                runId: "r0",
+                sessionId: "s1",
+                type: "tool.call",
+                status: "completed",
+                startedAt: 100,
+                latencyMs: 50,
+                piEntryId: null,
+                sideEffect: false,
+                toolName: "web_search",
+                actionClass: "read",
+                summary: "Searched earlier run",
+              },
+            ],
+            totals: { modelCalls: 1, toolCalls: 1, tokens: 20, durationMs: 2500 },
+          },
+        ],
+        next: null,
+      });
+
+    const es = setup({ getTranscript, getTrace });
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 1000 });
+
+    act(() =>
+      es.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          items: [message({ id: "u:r9", role: "user", runId: "r9", status: "complete", text: "latest" })],
+          before: "e:2",
+        }),
+      }),
+    );
+
+    await waitFor(() => expect(getTrace).toHaveBeenCalledWith("s1"));
+    expect(screen.queryByRole("button", { name: /load earlier activity/i })).toBeNull();
+
+    log.scrollTop = 80;
+    fireEvent.scroll(log);
+    await waitFor(() => expect(screen.getByText("earlier prompt")).toBeTruthy());
+    await waitFor(() => expect(getTrace).toHaveBeenCalledWith("s1", "r0"));
+    expect(await screen.findByRole("button", { name: "Worked for 2.5 s" })).toBeTruthy();
+  });
+
+  it("triggers top loading via IntersectionObserver, deduplicates concurrent scrolls, and retries on failure", async () => {
+    let intersect!: IntersectionObserverCallback;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: IntersectionObserverCallback, options: IntersectionObserverInit) {
+          intersect = callback;
+          expect(options.root).toBe(screen.getByRole("log"));
+          expect(options.rootMargin).toBe("320px 0px 0px 0px");
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const getTranscript = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(500, "boom", "Server error"))
+      .mockResolvedValueOnce({
+        items: [message({ id: "e:1", role: "user", status: "complete", text: "recovered history" })],
+        before: null,
+      });
+    const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [], next: null });
+
+    const es = setup({ getTranscript, getTrace });
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "clientHeight", { configurable: true, value: 500 });
+    Object.defineProperty(log, "scrollHeight", { configurable: true, value: 1200 });
+
+    act(() =>
+      es.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          items: [message({ id: "u:r9", role: "user", runId: "r9", status: "complete", text: "latest" })],
+          before: "e:2",
+        }),
+      }),
+    );
+
+    await waitFor(() => expect(getTrace).toHaveBeenCalled());
+    await waitFor(() => expect(intersect).toBeTypeOf("function"));
+
+    // Multiple intersection/scroll triggers while one page is in flight send only one request.
+    act(() => {
+      intersect([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      log.scrollTop = 20;
+      fireEvent.scroll(log);
+    });
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry loading earlier messages" })).toBeTruthy());
+    expect(getTranscript).toHaveBeenCalledTimes(1);
+
+    // Further scroll events do not retry automatically while in error state.
+    fireEvent.scroll(log);
+    expect(getTranscript).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry loading earlier messages" }));
+    await waitFor(() => expect(screen.getByText("recovered history")).toBeTruthy());
+    expect(getTranscript).toHaveBeenCalledTimes(2);
   });
 
   it("shows compaction and reset as dividers, and a summary in progress", () => {

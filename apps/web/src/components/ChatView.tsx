@@ -30,6 +30,7 @@ import { approvalOutcomes, isSimpleNoise, quietRunIds } from "../lib/quiet.ts";
 import { useReadMarker } from "../lib/readMarker.ts";
 import { sessionHref, triggerHref, useLocation } from "../lib/route.ts";
 import { nestedLiveCalls, scriptCards } from "../lib/script.ts";
+import { captureScrollAnchor, restoreScrollAnchor, type ScrollAnchor } from "../lib/scrollAnchor.ts";
 import { type KnowledgeQuickViewTarget, useChatPanels } from "../lib/sidePanels.ts";
 import { useNow } from "../lib/useNow.ts";
 import { useTrace } from "../lib/useTrace.ts";
@@ -99,6 +100,7 @@ interface Props {
 }
 
 const BOTTOM_SLACK = 80;
+const TOP_LOAD_THRESHOLD = 320;
 /** How long a smooth scroll to a new row is left alone (the browser's own glide is about this long). */
 const EASE_MS = 400;
 /** The longest a chat that is still loading stays hidden before it shows whatever it has. */
@@ -155,8 +157,9 @@ export function ChatView({
 }: Props) {
   const { state, dispatch, status, loadEarlier, loadingEarlier } = useSessionStream(api, sessionId, onUnauthorized);
   const [continuing, setContinuing] = useState(false);
-  // Keeps the reader's place when older messages are put above what they are reading.
-  const keepFromBottom = useRef<number | null>(null);
+  // Keeps the reader's place when older messages or activity are put above what they are reading.
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const topSentinel = useRef<HTMLLIElement>(null);
   const [stopping, setStopping] = useState(false);
   const composer = useRef<ComposerHandle>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -165,8 +168,9 @@ export function ChatView({
   const resumeOnCollapse = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const forceScroll = useRef(false);
-  // How many rows the transcript had at the last follow, to tell a new row from a change inside one.
+  // How many rows and which tail item the transcript had at the last follow, so prepending history never glides.
   const rowCount = useRef(0);
+  const lastTailKey = useRef<string | null>(null);
   // While a new row glides into view, content growth must not cut the glide short with a snap.
   const easingUntil = useRef(0);
   // Set while the chat is opening (and the first page of its history is still landing): follow instantly, no glide.
@@ -266,17 +270,6 @@ export function ChatView({
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const manualHistoryCursor = compacted && !historyLoadFailed ? null : state.before;
   const requestedHistory = useRef<{ sessionId: string; cursor: string } | null>(null);
-  useEffect(() => {
-    const cursor = state.before;
-    if ((!emptyTranscript && !compacted) || !cursor || loadingEarlier || historyLoadFailed) return;
-    const previous = requestedHistory.current;
-    if (previous?.sessionId === sessionId && previous.cursor === cursor) return;
-    requestedHistory.current = { sessionId, cursor };
-    void loadEarlier().catch((error: unknown) => {
-      setHistoryLoadFailed(true);
-      setActionError(describeError(error));
-    });
-  }, [emptyTranscript, compacted, state.before, loadingEarlier, historyLoadFailed, sessionId, loadEarlier]);
 
   // What a message sent while a reply runs does by default (Settings > Behavior); read again after any route change, so
   // coming back from Settings applies a change.
@@ -347,32 +340,6 @@ export function ChatView({
       setContinuing(false);
     }
   }
-
-  async function retryEarlier() {
-    await loadEarlier();
-    if (historyLoadFailed) {
-      setHistoryLoadFailed(false);
-      setActionError(null);
-    }
-  }
-
-  async function earlier() {
-    const el = scroller.current;
-    keepFromBottom.current = el ? el.scrollHeight - el.scrollTop : null;
-    try {
-      await retryEarlier();
-    } catch (e) {
-      keepFromBottom.current = null;
-      setActionError(describeError(e));
-    }
-  }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after the list changed (older items put above), to restore the place.
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (keepFromBottom.current === null || !el) return;
-    el.scrollTop = el.scrollHeight - keepFromBottom.current;
-    keepFromBottom.current = null;
-  }, [state.messages]);
 
   async function stop() {
     setStopping(true);
@@ -609,6 +576,74 @@ export function ChatView({
   const [floatOpen, setFloatOpen] = useState(false);
   useReadMarker(api, session, state.messages, focusView ? floatOpen : !showJump);
 
+  const captureAnchor = useCallback(() => {
+    if (!atBottom.current) scrollAnchorRef.current = captureScrollAnchor(scroller.current, ".msg-list");
+  }, []);
+
+  const loadEarlierMessages = useCallback(async () => {
+    try {
+      await loadEarlier({ beforeCommit: captureAnchor });
+      setHistoryLoadFailed(false);
+      setActionError(null);
+    } catch (error) {
+      setHistoryLoadFailed(true);
+      setActionError(describeError(error));
+    }
+  }, [loadEarlier, captureAnchor]);
+
+  const retryEarlier = useCallback(
+    async (options?: { beforeCommit?: () => void }) => {
+      await loadEarlier(options);
+      if (historyLoadFailed) {
+        setHistoryLoadFailed(false);
+        setActionError(null);
+      }
+    },
+    [loadEarlier, historyLoadFailed],
+  );
+
+  const loadOlderTrace = useCallback(() => {
+    if (!trace.hasOlder || !trace.loaded || trace.loadingOlder || trace.olderError) return;
+    trace.loadOlder({ beforeCommit: captureAnchor });
+  }, [trace, captureAnchor]);
+
+  const maybeLoadEarlier = useCallback(() => {
+    if (state.before && !loadingEarlier && !historyLoadFailed) {
+      void loadEarlierMessages();
+      loadOlderTrace();
+      return;
+    }
+    loadOlderTrace();
+  }, [state.before, loadingEarlier, historyLoadFailed, loadEarlierMessages, loadOlderTrace]);
+
+  const prevEarlierCount = useRef(state.earlier.length);
+  useEffect(() => {
+    const count = state.earlier.length;
+    const grew = count > prevEarlierCount.current;
+    prevEarlierCount.current = count;
+    if (grew) loadOlderTrace();
+  }, [state.earlier.length, loadOlderTrace]);
+
+  const canObserveEarlier =
+    state.ready &&
+    !settling &&
+    ((Boolean(state.before) && !loadingEarlier && !historyLoadFailed) ||
+      (trace.hasOlder && trace.loaded && !trace.loadingOlder && !trace.olderError));
+
+  useEffect(() => {
+    const root = scroller.current;
+    const sentinel = topSentinel.current;
+    if (!canObserveEarlier || !root || !sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting) maybeLoadEarlier();
+      },
+      { root, rootMargin: "320px 0px 0px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canObserveEarlier, maybeLoadEarlier]);
+
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
@@ -616,6 +651,14 @@ export function ChatView({
     atBottom.current = near;
     if (!near) resumeOnCollapse.current = false;
     setShowJump(!near);
+    if (
+      state.ready &&
+      !opening.current &&
+      el.scrollTop <= TOP_LOAD_THRESHOLD &&
+      (el.scrollHeight > el.clientHeight || !near)
+    ) {
+      maybeLoadEarlier();
+    }
   };
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -642,14 +685,27 @@ export function ChatView({
     }
   }, []);
 
+  // Restore the reader's position when older messages or trace activity prepend above the viewport.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after prepended items commit to the DOM.
+  useLayoutEffect(() => {
+    const anchor = scrollAnchorRef.current;
+    const el = scroller.current;
+    if (!anchor || !el) return;
+    scrollAnchorRef.current = null;
+    if (atBottom.current || forceScroll.current) return;
+    restoreScrollAnchor(el, anchor, ".msg-list");
+  }, [state.messages, state.before, trace.runs]);
+
   // Follow new content only if the user was already at the bottom (or just sent something). Settled content eases into
   // place; text still streaming snaps, because a smooth scroll fighting a stream reads as lag. Opening a chat never
   // eases: a transcript that is still arriving page by page must be at its newest message, not gliding down to it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs after the list changed, which is what it follows.
   useLayoutEffect(() => {
     const rows = state.messages.length + state.pending.length;
-    const arrived = rows > rowCount.current;
+    const tailKey = state.pending.at(-1)?.requestId ?? state.messages.at(-1)?.id ?? null;
+    const arrived = rows > rowCount.current && tailKey !== null && tailKey !== lastTailKey.current;
     rowCount.current = rows;
+    lastTailKey.current = tailKey;
     if (!(atBottom.current || forceScroll.current)) return;
     const el = scroller.current;
     if (el) {
@@ -670,9 +726,15 @@ export function ChatView({
   }, [state.messages, state.pending, trace.runs, running]);
 
   useEffect(() => {
+    void sessionId;
     atBottom.current = true;
     resumeOnCollapse.current = false;
     opening.current = true;
+    scrollAnchorRef.current = null;
+    lastTailKey.current = null;
+    requestedHistory.current = null;
+    prevEarlierCount.current = 0;
+    setHistoryLoadFailed(false);
   }, [sessionId]);
 
   // Content that grows between renders (a code block coloured on load, a diagram drawn, an image arriving) must not leave
@@ -761,6 +823,24 @@ export function ChatView({
       ),
     [full, rows, quietRuns, underScripts],
   );
+  const emptyShown = state.ready && shownRows.length === 0 && state.pending.length === 0;
+  useEffect(() => {
+    const cursor = state.before;
+    if ((!emptyTranscript && !compacted && !emptyShown) || !cursor || loadingEarlier || historyLoadFailed) return;
+    const previous = requestedHistory.current;
+    if (previous?.sessionId === sessionId && previous.cursor === cursor) return;
+    requestedHistory.current = { sessionId, cursor };
+    void loadEarlierMessages();
+  }, [
+    emptyTranscript,
+    compacted,
+    emptyShown,
+    state.before,
+    loadingEarlier,
+    historyLoadFailed,
+    sessionId,
+    loadEarlierMessages,
+  ]);
   const workerReports = useMemo(() => {
     const byRun = new Map<string, NonNullable<Message["report"]>>();
     for (const m of state.messages) if (m.role === "report" && m.runId && m.report) byRun.set(m.runId, m.report);
@@ -1063,31 +1143,37 @@ export function ChatView({
                       data-opening={settling ? "true" : undefined}
                       className="msg-list mx-auto flex max-w-(--col) list-none flex-col gap-6 p-0 max-md:gap-[22px] [&>.msg-user:not(:first-child)]:mt-3"
                     >
-                      {manualHistoryCursor && (
+                      {(state.before || (trace.hasOlder && trace.loaded)) && (
+                        <li ref={topSentinel} className="messages-earlier-sentinel h-px" aria-hidden="true" />
+                      )}
+                      {(loadingEarlier || trace.loadingOlder) && (
+                        <li className="msg messages-earlier text-center text-xs text-muted-foreground" role="status">
+                          {loadingEarlier ? "Loading earlier messages…" : "Loading earlier activity…"}
+                        </li>
+                      )}
+                      {historyLoadFailed && state.before && !loadingEarlier && (
                         <li className="msg messages-earlier text-center">
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             className="text-muted-foreground"
-                            disabled={loadingEarlier}
-                            onClick={earlier}
+                            onClick={() => void loadEarlierMessages()}
                           >
-                            {loadingEarlier ? "Loading…" : "Load earlier messages"}
+                            Retry loading earlier messages
                           </Button>
                         </li>
                       )}
-                      {trace.hasOlder && trace.loaded && (
+                      {trace.olderError && trace.hasOlder && trace.loaded && !trace.loadingOlder && (
                         <li className="msg activity-older text-center">
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             className="text-muted-foreground"
-                            disabled={trace.loadingOlder}
-                            onClick={trace.loadOlder}
+                            onClick={loadOlderTrace}
                           >
-                            {trace.loadingOlder ? "Loading activity…" : "Load earlier activity"}
+                            Retry loading earlier activity
                           </Button>
                         </li>
                       )}

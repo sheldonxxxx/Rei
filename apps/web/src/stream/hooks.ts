@@ -213,17 +213,41 @@ export function useSessionStream(api: Api, sessionId: string, onUnauthorized: ()
   }, [state.resync, state.removed]);
 
   const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const loadingEarlierRef = useRef(false);
+  const historyGen = useRef(0);
+  useEffect(() => {
+    void api;
+    void sessionId;
+    historyGen.current += 1;
+    loadingEarlierRef.current = false;
+    setLoadingEarlier(false);
+  }, [api, sessionId]);
   const before = state.before;
-  const loadEarlier = useCallback(async () => {
-    if (!before) return;
-    setLoadingEarlier(true);
-    try {
-      const page = await api.getTranscript(sessionId, before);
-      dispatch({ type: "earlier.loaded", from: before, items: page.items, before: page.before });
-    } finally {
-      setLoadingEarlier(false);
-    }
-  }, [api, sessionId, before]);
+  const loadEarlier = useCallback(
+    async (options?: { beforeCommit?: () => void }) => {
+      if (!before || loadingEarlierRef.current) return;
+      const mine = historyGen.current;
+      loadingEarlierRef.current = true;
+      setLoadingEarlier(true);
+      try {
+        const page = await api.getTranscript(sessionId, before);
+        if (mine !== historyGen.current) return;
+        options?.beforeCommit?.();
+        dispatch({
+          type: "earlier.loaded",
+          from: before,
+          items: page.items,
+          before: page.before === before ? null : page.before,
+        });
+      } finally {
+        if (mine === historyGen.current) {
+          loadingEarlierRef.current = false;
+          setLoadingEarlier(false);
+        }
+      }
+    },
+    [api, sessionId, before],
+  );
 
   return { state, dispatch, status, loadEarlier, loadingEarlier };
 }

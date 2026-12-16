@@ -1,6 +1,7 @@
 import type { Agent, Message } from "@rei/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@/test/render.tsx";
+import { ApiError } from "../api/client.ts";
 import { approval, message, session, sessionBrowser, takeover } from "../test/fixtures.ts";
 import { FloatingAssistant } from "./FloatingAssistant.tsx";
 
@@ -279,5 +280,38 @@ describe("FloatingAssistant: minimized", () => {
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(onChangeLook).toHaveBeenCalled();
+  });
+
+  it("loads earlier messages automatically on scroll near top in expanded mode and offers Retry on failure", async () => {
+    const onLoadEarlier = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(500, "offline", "Offline"))
+      .mockResolvedValueOnce(undefined);
+    setup({
+      earlierCursor: "e:2",
+      onLoadEarlier,
+      messages: [
+        message({ id: "u1", role: "user", text: "first question" }),
+        message({ id: "a1", role: "assistant", text: "first answer" }),
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Expand conversation" }));
+    const history = screen.getByRole("region", { name: "Conversation" });
+    expect(within(history).queryByRole("button", { name: /load earlier/i })).toBeNull();
+
+    Object.defineProperty(history, "clientHeight", { configurable: true, value: 300 });
+    Object.defineProperty(history, "scrollHeight", { configurable: true, value: 900 });
+    history.scrollTop = 40;
+    await act(async () => {
+      fireEvent.scroll(history);
+    });
+
+    expect(within(history).getByRole("alert").textContent).toContain("Offline");
+    expect(onLoadEarlier).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      fireEvent.click(within(history).getByRole("button", { name: "Retry" }));
+    });
+    expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 @main
 struct Checks {
@@ -62,6 +63,7 @@ struct Checks {
     try await browserDownloadChecks()
     try await mcpServerChecks()
     try folderAndSandboxChecks()
+    try await workspacePaginationChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -786,6 +788,92 @@ struct Checks {
     sniffer.feedStdout(frame(type: 2, id: 42, json: #"{"exitCode":0}"#))
     precondition(sniffer.activeCommand(folders: [testFolder]) == nil)
     print("PASS folders and Seatbelt sandbox: config, profile escaping/denials/network, and frame sniffer")
+  }
+
+  @MainActor static func workspacePaginationChecks() async throws {
+    let queue = DispatchQueue(label: "rei.checks.pagination")
+    let listener = try NWListener(using: .tcp, on: .any)
+    listener.newConnectionHandler = { connection in
+      connection.start(queue: queue)
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+        let request = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let firstLine = request.split(separator: "\r\n").first.map(String.init) ?? ""
+        let (status, body): (String, String) =
+          if firstLine.contains("before=c2") {
+            ("200 OK", #"{"items":[{"id":"m1","role":"user","status":"complete","text":"Earlier"}],"before":"c1"}"#)
+          } else if firstLine.contains("before=c1") {
+            ("200 OK", #"{"items":[{"id":"m0","role":"user","status":"complete","text":"Stuck"}],"before":"c1"}"#)
+          } else {
+            ("500 Internal Server Error", #"{"error":{"message":"Transcript failed"}}"#)
+          }
+        let header =
+          "HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
+        connection.send(
+          content: Data((header + body).utf8),
+          completion: .contentProcessed { _ in connection.cancel() }
+        )
+      }
+    }
+    let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+      final class Once: @unchecked Sendable {
+        var resumed = false
+      }
+      let once = Once()
+      listener.stateUpdateHandler = { state in
+        guard !once.resumed else { return }
+        switch state {
+        case .ready:
+          once.resumed = true
+          continuation.resume(returning: listener.port?.rawValue ?? 0)
+        case .failed(let error):
+          once.resumed = true
+          continuation.resume(throwing: error)
+        default: break
+        }
+      }
+      listener.start(queue: queue)
+    }
+    defer { listener.cancel() }
+
+    let api = try API("http://127.0.0.1:\(port)")
+    let directory = try JSONDecoder().decode(
+      Directory.self,
+      from: Data(#"{"agents":[{"id":"a1","name":"Dot","homeSessionId":"s1"}],"companion":{"agentId":"a1"}}"#.utf8)
+    )
+    let chat = try JSONDecoder().decode(
+      Chat.self,
+      from: Data(#"{"id":"s1","agentId":"a1","title":"Chat","preview":"","origin":"chat","status":"idle"}"#.utf8)
+    )
+    let workspace = Workspace(api: api, directory: directory, chats: [chat])
+    workspace.selection = "s1"
+    workspace.cursor = "c2"
+
+    var sawOldCountInsideCallback = false
+    await workspace.older {
+      sawOldCountInsideCallback = workspace.history.isEmpty
+    }
+    precondition(sawOldCountInsideCallback, "beforeInsert should run before history mutation")
+    precondition(workspace.history.map(\.id) == ["m1"] && workspace.cursor == "c1" && workspace.historyError == nil)
+
+    // Stuck cursor (page.before == before) clears cursor instead of looping.
+    await workspace.older()
+    precondition(workspace.history.map(\.id) == ["m0", "m1"] && workspace.cursor == nil)
+
+    // Failure records historyError, and retrying clears it on success; switching chats resets historyError.
+    workspace.cursor = "err"
+    await workspace.older()
+    precondition(workspace.historyError == "Transcript failed" && !workspace.loadingHistory)
+
+    workspace.cursor = "c2"
+    await workspace.older()
+    precondition(workspace.historyError == nil && workspace.cursor == "c1")
+
+    workspace.cursor = "err"
+    await workspace.older()
+    precondition(workspace.historyError != nil)
+    workspace.selection = "s2"
+    precondition(workspace.historyError == nil && workspace.history.isEmpty && workspace.cursor == nil)
+    print("PASS workspace pagination: beforeInsert ordering, stuck-cursor guard, and error recovery")
   }
 
   @MainActor static func until(_ what: String = "", _ done: () -> Bool) async throws {

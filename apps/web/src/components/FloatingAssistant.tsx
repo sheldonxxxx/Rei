@@ -1,12 +1,13 @@
 import type { Agent, Approval, Message, Session, Takeover } from "@rei/protocol";
 import type { FormEvent, KeyboardEvent } from "react";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { cn } from "@/lib/utils.ts";
 import { describeError } from "../api/client.ts";
 import { approvalGroups } from "../lib/approvals.ts";
 import { assistantStatus, firstLine, latestAssistant, waitingFor } from "../lib/assistant.ts";
+import { captureScrollAnchor, restoreScrollAnchor, type ScrollAnchor } from "../lib/scrollAnchor.ts";
 import { useStoredFlag } from "../lib/storage.ts";
 import type { PendingMessage } from "../state/session.ts";
 import type { DecideFn } from "./ApprovalCard.tsx";
@@ -24,6 +25,7 @@ const MINIMIZED_KEY = "rei:assistant-minimized";
 const EXPANDED_KEY = "rei:assistant-expanded";
 const PEEK_MS = 4000;
 const STICK_SLACK = 40;
+const TOP_LOAD_THRESHOLD = 160;
 
 interface Props {
   agent: Agent | undefined;
@@ -31,7 +33,7 @@ interface Props {
   messages: Message[];
   earlierCursor?: string | null | undefined;
   loadingEarlier?: boolean | undefined;
-  onLoadEarlier?: (() => Promise<void>) | undefined;
+  onLoadEarlier?: ((options?: { beforeCommit?: () => void }) => Promise<void>) | undefined;
   running: boolean;
   stopping: boolean;
   onSend: (text: string) => void;
@@ -338,7 +340,7 @@ function Body({
   history: Message[] | null;
   earlierCursor: string | null | undefined;
   loadingEarlier: boolean | undefined;
-  onLoadEarlier: (() => Promise<void>) | undefined;
+  onLoadEarlier: ((options?: { beforeCommit?: () => void }) => Promise<void>) | undefined;
   approvals: ReturnType<typeof waitingFor>["approvals"];
   takeover: ReturnType<typeof waitingFor>["takeover"];
   sessionId: string;
@@ -353,8 +355,10 @@ function Body({
     [history, approvals],
   );
   const scroller = useRef<HTMLDivElement>(null);
+  const topSentinel = useRef<HTMLLIElement>(null);
   const stick = useRef(true);
-  const earlierAnchor = useRef<{ cursor: string; offset: number } | null>(null);
+  const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
+  const loadingRef = useRef(false);
   const [earlierError, setEarlierError] = useState<string | null>(null);
   const bodyId = useId();
   const streaming = latest?.status === "streaming";
@@ -363,28 +367,66 @@ function Body({
   // The pending takeover can reach the browser stream before its transcript entry.
   const extraTakeover = takeover && !rows.some((m) => m.takeover?.id === takeover.id) ? takeover : null;
   const compactWaiting = history === null && Boolean(waitingKey);
-  const loadEarlier = async () => {
+
+  useEffect(() => {
+    void sessionId;
+    stick.current = true;
+    scrollAnchorRef.current = null;
+    setEarlierError(null);
+  }, [sessionId]);
+
+  const compact = history === null;
+  useEffect(() => {
+    if (compact) {
+      stick.current = true;
+      scrollAnchorRef.current = null;
+    }
+  }, [compact]);
+
+  const captureAnchor = useCallback(() => {
+    if (!stick.current) scrollAnchorRef.current = captureScrollAnchor(scroller.current, ".float-history");
+  }, []);
+
+  const loadEarlier = useCallback(async () => {
     const el = scroller.current;
-    if (!el || !earlierCursor || !onLoadEarlier || loadingEarlier) return;
-    earlierAnchor.current = { cursor: earlierCursor, offset: el.scrollHeight - el.scrollTop };
+    if (!el || !earlierCursor || !onLoadEarlier || loadingEarlier || loadingRef.current) return;
+    loadingRef.current = true;
     setEarlierError(null);
     try {
-      await onLoadEarlier();
+      await onLoadEarlier({ beforeCommit: captureAnchor });
     } catch (error) {
-      earlierAnchor.current = null;
+      scrollAnchorRef.current = null;
       setEarlierError(describeError(error));
+    } finally {
+      loadingRef.current = false;
     }
-  };
+  }, [earlierCursor, onLoadEarlier, loadingEarlier, captureAnchor]);
+
+  const canObserveEarlier =
+    history !== null && Boolean(earlierCursor && onLoadEarlier && !loadingEarlier && !earlierError);
+  useEffect(() => {
+    const root = scroller.current;
+    const sentinel = topSentinel.current;
+    if (!canObserveEarlier || !root || !sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry?.isIntersecting && root.clientHeight > 0) void loadEarlier();
+      },
+      { root, rootMargin: `${TOP_LOAD_THRESHOLD}px 0px 0px 0px` },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [canObserveEarlier, loadEarlier]);
 
   // Follow the newest exchange while at the bottom, and preserve the reader's position when prepending older messages.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const anchor = earlierAnchor.current;
-    if (anchor && earlierCursor !== anchor.cursor) {
-      earlierAnchor.current = null;
-      if (history) {
-        el.scrollTop = el.scrollHeight - anchor.offset;
+    const anchor = scrollAnchorRef.current;
+    if (anchor) {
+      scrollAnchorRef.current = null;
+      if (!stick.current && history) {
+        restoreScrollAnchor(el, anchor, ".float-history");
         return;
       }
     }
@@ -445,7 +487,16 @@ function Body({
       aria-label={history ? "Conversation" : "Latest reply"}
       onScroll={(e) => {
         const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_SLACK;
+        const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_SLACK;
+        stick.current = atEnd;
+        if (
+          history !== null &&
+          !earlierError &&
+          el.scrollTop <= TOP_LOAD_THRESHOLD &&
+          (el.scrollHeight > el.clientHeight || !atEnd)
+        ) {
+          void loadEarlier();
+        }
       }}
     >
       {compactWaiting && (
@@ -457,16 +508,20 @@ function Body({
       {history ? (
         rows.length > 0 || extraTakeover || earlierCursor || streaming ? (
           <ol className="float-history m-0 flex list-none flex-col gap-3 p-0">
-            {earlierCursor && onLoadEarlier && (
+            {earlierCursor && onLoadEarlier && <li ref={topSentinel} className="h-px" aria-hidden="true" />}
+            {loadingEarlier && (
+              <li className="text-center text-xs text-muted-foreground" role="status">
+                Loading earlier messages…
+              </li>
+            )}
+            {earlierError && earlierCursor && onLoadEarlier && !loadingEarlier && (
               <li className="text-center">
-                <Button type="button" variant="ghost" size="sm" disabled={loadingEarlier} onClick={loadEarlier}>
-                  {loadingEarlier ? "Loading…" : "Load earlier messages"}
+                <p role="alert" className="m-0 text-sm text-destructive">
+                  {earlierError}
+                </p>
+                <Button type="button" variant="ghost" size="sm" onClick={() => void loadEarlier()}>
+                  Retry
                 </Button>
-                {earlierError && (
-                  <p role="alert" className="m-0 text-sm text-destructive">
-                    {earlierError}
-                  </p>
-                )}
               </li>
             )}
             {rows.map((m) => {
@@ -475,6 +530,7 @@ function Body({
               return (
                 <li
                   key={m.id}
+                  data-msg-id={m.id}
                   data-role={m.role}
                   className={cn(
                     "float-turn [overflow-wrap:anywhere] [&_.md]:text-[15px] [&_.md_p]:mb-[0.7em]",

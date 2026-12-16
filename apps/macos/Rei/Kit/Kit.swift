@@ -494,6 +494,200 @@ extension View {
   /// Reports whether the reader is at the end of an enclosing vertical scroll view as they scroll it. Growing content
   /// does not count as leaving the end, so a transcript keeps following new rows unless the reader scrolls up.
   func followsBottom(_ following: Binding<Bool>) -> some View { background(ScrollFollow(following: following)) }
+
+  /// Triggers `load` when an enclosing vertical scroll view scrolls within `threshold` points of its top (or fits
+  /// without scrolling after initial layout settles), and asks `anchor` to keep the reader's place when content
+  /// prepends above the viewport.
+  func loadsOlderAtTop(
+    anchor: TopScrollAnchor,
+    enabled: Bool,
+    threshold: CGFloat = 320,
+    load: @escaping @MainActor () -> Void
+  ) -> some View {
+    background(ScrollTopLoader(anchor: anchor, enabled: enabled, threshold: threshold, load: load))
+  }
+}
+
+/// Preserves the reader's viewport position across a brief settle window when older rows prepend above the visible area.
+@MainActor
+final class TopScrollAnchor {
+  private weak var scrollView: NSScrollView?
+  private var anchorFromBottom: CGFloat = 0
+  private var lastHeight: CGFloat = 0
+  private var anchorDeadline: Date?
+  private var adjusting = false
+  private var lastSize = CGSize.zero
+
+  fileprivate var isAdjusting: Bool { adjusting }
+
+  fileprivate func attach(to scrollView: NSScrollView) {
+    self.scrollView = scrollView
+    lastSize = scrollView.contentView.bounds.size
+  }
+
+  /// Captures the current scroll offset from the bottom when the list overflows and the reader has scrolled up.
+  func preparePrepend() {
+    guard let scroll = scrollView, let document = scroll.documentView else { return }
+    let clip = scroll.contentView
+    let visible = clip.bounds
+    let height = document.frame.height
+    guard height > visible.height + 1 else { return }
+    let atEnd = document.isFlipped ? visible.maxY >= height - 12 : visible.minY <= 12
+    guard !atEnd else { return }
+    anchorFromBottom = document.isFlipped ? height - visible.origin.y : visible.origin.y
+    lastHeight = height
+    anchorDeadline = Date().addingTimeInterval(0.35)
+  }
+
+  fileprivate func documentFrameDidChange() {
+    guard let deadline = anchorDeadline else { return }
+    if Date() > deadline {
+      anchorDeadline = nil
+      return
+    }
+    guard let scroll = scrollView, let document = scroll.documentView else { return }
+    let clip = scroll.contentView
+    let visible = clip.bounds
+    let newHeight = document.frame.height
+    guard abs(newHeight - lastHeight) > 0.5 else { return }
+    lastHeight = newHeight
+    let maxY = max(0, newHeight - visible.height)
+    let rawY = document.isFlipped ? newHeight - anchorFromBottom : anchorFromBottom
+    let targetY = min(max(0, rawY), maxY)
+    guard abs(visible.origin.y - targetY) > 0.5 else { return }
+    adjusting = true
+    clip.scroll(to: NSPoint(x: visible.origin.x, y: targetY))
+    scroll.reflectScrolledClipView(clip)
+    adjusting = false
+  }
+
+  @discardableResult
+  fileprivate func clipBoundsDidChange() -> Bool {
+    guard !adjusting, let scroll = scrollView, let document = scroll.documentView else { return false }
+    let visible = scroll.contentView.bounds
+    if abs(visible.width - lastSize.width) > 0.5 || abs(visible.height - lastSize.height) > 0.5 {
+      lastSize = visible.size
+      return false
+    }
+    guard let deadline = anchorDeadline else { return true }
+    if Date() > deadline {
+      anchorDeadline = nil
+      return true
+    }
+    let height = document.frame.height
+    if abs(height - lastHeight) > 0.5 {
+      documentFrameDidChange()
+      return false
+    }
+    anchorFromBottom = document.isFlipped ? height - visible.origin.y : visible.origin.y
+    return true
+  }
+}
+
+private struct ScrollTopLoader: NSViewRepresentable {
+  let anchor: TopScrollAnchor
+  let enabled: Bool
+  let threshold: CGFloat
+  let load: @MainActor () -> Void
+
+  func makeNSView(context: Context) -> Probe { Probe() }
+
+  func updateNSView(_ view: Probe, context: Context) {
+    let reenabled = !view.enabled && enabled
+    view.anchor = anchor
+    view.enabled = enabled
+    view.threshold = threshold
+    view.load = load
+    view.attach()
+    if reenabled { view.scheduleChainCheck() }
+  }
+
+  final class Probe: NSView {
+    var anchor: TopScrollAnchor?
+    var enabled = false
+    var threshold: CGFloat = 320
+    var load: (@MainActor () -> Void)?
+    private weak var watched: NSScrollView?
+    private var observers: [NSObjectProtocol] = []
+    private var readyForBackfill = false
+    private var armTask: Task<Void, Never>?
+    private var chainTask: Task<Void, Never>?
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      attach()
+    }
+
+    func attach() {
+      guard let scroll = enclosingScrollView else { return }
+      anchor?.attach(to: scroll)
+      guard scroll !== watched else { return }
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = []
+      watched = scroll
+      readyForBackfill = false
+      armTask?.cancel()
+      let clip = scroll.contentView
+      clip.postsBoundsChangedNotifications = true
+      scroll.documentView?.postsFrameChangedNotifications = true
+      let center = NotificationCenter.default
+      observers.append(
+        center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated {
+            guard let self else { return }
+            if let anchor = self.anchor {
+              guard anchor.clipBoundsDidChange() else { return }
+            }
+            self.maybeLoadMore()
+          }
+        })
+      if let document = scroll.documentView {
+        observers.append(
+          center.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) {
+            [weak self] _ in
+            MainActor.assumeIsolated { self?.anchor?.documentFrameDidChange() }
+          })
+      }
+      armTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled, let self else { return }
+        self.readyForBackfill = true
+        self.maybeLoadMore()
+      }
+    }
+
+    func scheduleChainCheck() {
+      chainTask?.cancel()
+      chainTask = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !Task.isCancelled, let self else { return }
+        self.maybeLoadMore()
+      }
+    }
+
+    func maybeLoadMore() {
+      guard enabled, let scroll = watched, let document = scroll.documentView else { return }
+      let visible = scroll.contentView.bounds
+      let height = document.frame.height
+      guard height > 0, visible.height > 0 else { return }
+      let overflows = height > visible.height + 1
+      let atEnd = document.isFlipped ? visible.maxY >= height - 12 : visible.minY <= 12
+      let distanceFromTop = document.isFlipped ? visible.minY : height - visible.maxY
+      if (overflows && !atEnd && distanceFromTop <= threshold) || (!overflows && readyForBackfill) {
+        load?()
+      }
+    }
+
+    override func viewWillMove(toWindow window: NSWindow?) {
+      super.viewWillMove(toWindow: window)
+      guard window == nil else { return }
+      armTask?.cancel()
+      chainTask?.cancel()
+      observers.forEach(NotificationCenter.default.removeObserver)
+      observers = []
+      watched = nil
+    }
+  }
 }
 
 private struct ScrollFollow: NSViewRepresentable {
