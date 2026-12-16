@@ -511,6 +511,15 @@ object ReiIcons {
             "M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z",
         )
     }
+    /** lucide `music`. */
+    val Music: ImageVector by lazy {
+        icon(
+            "Music",
+            "M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19",
+            "M15 16a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z",
+            "M3 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z",
+        )
+    }
     /** lucide `file-text`. */
     val Page: ImageVector by lazy {
         icon(
@@ -522,12 +531,27 @@ object ReiIcons {
             "M16 17H8",
         )
     }
+    /** lucide `pause`. */
+    val Pause: ImageVector by lazy {
+        icon(
+            "Pause",
+            "M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z",
+            "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-16a1 1 0 0 1 1 -1Z",
+        )
+    }
     /** lucide `pin`. */
     val Pin: ImageVector by lazy {
         icon(
             "Pin",
             "M12 17v5",
             "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z",
+        )
+    }
+    /** lucide `play`. */
+    val Play: ImageVector by lazy {
+        icon(
+            "Play",
+            "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
         )
     }
     /** lucide `plug`. */

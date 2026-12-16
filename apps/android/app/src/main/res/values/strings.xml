@@ -999,6 +999,12 @@
     <string name="viewer_history_version_current">Version %1$d · Current</string>
     <string name="viewer_history_preview_version">Preview version %1$d</string>
     <string name="viewer_history_download_version">Download version %1$d</string>
+    <string name="viewer_audio_meta">%1$s · %2$s</string>
+    <string name="viewer_audio_play">Play audio</string>
+    <string name="viewer_audio_pause">Pause audio</string>
+    <string name="viewer_audio_position">Playback position</string>
+    <string name="viewer_audio_duration_unknown">--:--</string>
+    <string name="viewer_audio_err_play">This audio file can’t be played on this device. Download it to open it in another app.</string>
     <string name="viewer_err_open">Could not open this file.</string>
     <string name="viewer_err_no_preview">This file has no preview here. Download it to open it in another app.</string>
     <string name="viewer_err_image_decode">This image can’t be previewed. Download it to open it in another app.</string>

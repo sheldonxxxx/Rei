@@ -21,6 +21,7 @@ class FileIconTest {
         assertSame(ReiIcons.Spreadsheet, fileIcon("a.xlsx", ""))
         assertSame(ReiIcons.Presentation, fileIcon("a.pptx", ""))
         assertSame(ReiIcons.Image, fileIcon("a.png", "image/png"))
+        assertSame(ReiIcons.Music, fileIcon("voice.mp3", "audio/mpeg"))
         assertSame(ReiIcons.File, fileIcon("a.pdf", "application/pdf"))
     }
 }

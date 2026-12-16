@@ -20,6 +20,9 @@ const EXTRAS = {
   book: "book",
   moreVertical: "ellipsis-vertical",
   eyeOff: "eye-off",
+  music: "music",
+  pause: "pause",
+  play: "play",
   star: "star",
 };
 // Icons drawn solid, with their own geometry (the web draws Stop as a smaller filled square).

@@ -205,6 +205,7 @@ private fun ViewerBody(content: ViewerContent, api: ReiApi?, name: String, onRet
             CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
         }
         is ViewerContent.Picture -> ZoomableImage(content.bitmap, name.ifBlank { stringResource(R.string.viewer_image_fallback) })
+        is ViewerContent.Audio -> AudioPreview(content.bytes, content.name, onDownload)
         is ViewerContent.Document -> DocumentWebView(content.bytes, content.name)
         is ViewerContent.Unavailable -> EmptyState(ReiIcons.File, stringResource(R.string.viewer_no_preview), body = content.message.asString()) {
             if (content.retry) OutlinedButton(onRetry) { Text(stringResource(R.string.common_try_again)) }
