@@ -46,6 +46,11 @@ enum ChatWords {
       ? date.formatted(date: .omitted, time: .shortened) : date.formatted(date: .abbreviated, time: .shortened)
   }
 
+  /// "111.6 tok/s", matching web's one-decimal throughput.
+  static func throughput(_ tokensPerSecond: Double) -> String {
+    tokensPerSecond.formatted(.number.precision(.fractionLength(1))) + " tok/s"
+  }
+
   /// "3 h 20 min", "12 min", "under a minute".
   static func timeLeft(_ expiresAt: Double?) -> String {
     guard let expiresAt else { return "" }
@@ -266,6 +271,10 @@ struct ChatRun: Identifiable {
   var trigger: String { value["triggerMessageId"].text }
   var steps: [ChatStep] { value["steps"].list.map(ChatStep.init) }
   var totals: Value { value["totals"] }
+  var outputTokensPerSecond: Double? {
+    guard case .number(let value) = totals["outputTokensPerSecond"], value.isFinite else { return nil }
+    return value
+  }
   var startedAt: Double { value["run"]["startedAt"].numeric }
   var statusLabel: String {
     ["queued": "Queued", "running": "Running", "completed": "Finished", "failed": "Failed", "cancelled": "Cancelled"][
@@ -391,7 +400,7 @@ struct ChatCopyButton: View {
         try? await Task.sleep(for: .seconds(1.4))
         copied = false
       }
-    }.labelStyle(.iconOnly).buttonStyle(.borderless).help(label).foregroundStyle(Ink.support)
+    }.labelStyle(.iconOnly).buttonStyle(.borderless).help(copied ? "Copied" : label).foregroundStyle(Ink.support)
   }
 }
 

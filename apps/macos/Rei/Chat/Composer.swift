@@ -713,53 +713,8 @@ private struct ComposerLibraryPicker: View {
   }
 }
 
-struct MessageActions: View {
-  let message: Message
-  let model: Workspace
-  @State private var editing = false
-  @State private var forking = false
-  @State private var text = ""
-  var body: some View {
-    if let id = model.selection, message.editable == true || message.forkable == true || message.versions != nil {
-      Menu("Message actions", systemImage: "ellipsis") {
-        if message.editable == true {
-          Button("Edit and resend…") {
-            text = message.text
-            editing = true
-          }
-        }
-        if message.forkable == true {
-          Button("Fork from Here…") { forking = true }
-        }
-        if let version = message.versions {
-          ForEach(["prev", "next"], id: \.self) { direction in
-            Button(direction == "prev" ? "Previous version" : "Next version") {
-              Task { await model.action("sessions/\(id)/version", ["messageId": message.id, "to": direction]) }
-            }.disabled(
-              direction == "prev" ? version["index"].numeric <= 1 : version["index"].numeric >= version["count"].numeric
-            )
-          }
-        }
-      }.labelStyle(.iconOnly).menuStyle(.borderlessButton).fixedSize().help("Message actions")
-        .sheet(isPresented: $editing) {
-          VStack {
-            TextEditor(text: $text).font(.system(size: 16))
-            HStack {
-              Button("Cancel") { editing = false }
-              Button("Resend") {
-                editing = false
-                Task { await model.action("sessions/\(id)/edit", ["messageId": message.id, "text": text]) }
-              }.disabled(text.isEmpty)
-            }
-          }.padding().frame(width: 500, height: 300)
-        }
-        .sheet(isPresented: $forking) { ForkSheet(model: model, chatID: id, messageID: message.id) }
-    }
-  }
-}
-
 /// "Fork from here": a plain confirm, then a new chat that starts with this conversation up to the message.
-private struct ForkSheet: View {
+struct ForkSheet: View {
   let model: Workspace
   let chatID: String
   let messageID: String
