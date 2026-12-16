@@ -1473,6 +1473,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             (st) => st.action === "type" || st.action === "wait" || st.action === "scroll" || st.action === "hover",
           ),
       ),
+      browserBatchTyping: (a) => stepsOf(a).some((st) => st.action === "type"),
       // The strictest step decides. Typing is a send in a session that holds private data, as browser_type. Otherwise a batch
       // with a click is decided as browser_click (read_external: strict asks). Wait, scroll and hover are reads.
       classFor: (a: { steps?: unknown }, taint: readonly TaintLabel[]) => {

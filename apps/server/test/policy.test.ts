@@ -123,6 +123,17 @@ describe("decision table", () => {
     expect(d({ ...strict, grantMatches: true })).toEqual(allow("grant"));
   });
 
+  it("browser batches with typing after private reads are automatic in Standard and YOLO and keep Strict's send rules", () => {
+    for (const profile of ["standard", "yolo"] as const)
+      expect(d({ actionClass: "send", scope: "browser_batch", taint: BOTH, profile })).toEqual(allow());
+    const strict = { actionClass: "send", scope: "browser_batch", taint: BOTH, profile: "strict" } as const;
+    expect(d(strict)).toEqual(ask(ONCE_ONLY));
+    expect(d({ ...strict, grantMatches: true })).toEqual(ask(ONCE_ONLY));
+    expect(
+      d({ actionClass: "send", scope: "browser_batch", taint: ["private"], profile: "strict", grantMatches: true }),
+    ).toEqual(allow("grant"));
+  });
+
   it("credentials: denied in every profile, with a takeover message", () => {
     for (const profile of PROFILES)
       for (const grantMatches of [true, false]) {
@@ -162,7 +173,7 @@ describe("levels", () => {
       "configure",
     ];
     for (const actionClass of classes)
-      for (const scope of [undefined, "web", "browser_site"] as const)
+      for (const scope of [undefined, "web", "browser_site", "browser_batch"] as const)
         for (const taint of [[], ["external"], BOTH] as TaintLabel[][])
           for (const grantMatches of [true, false]) {
             const input = { actionClass, taint, grantMatches, ...(scope ? { scope } : {}) };

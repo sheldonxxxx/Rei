@@ -21,7 +21,7 @@ export interface DecisionInput {
   actionClass: ActionClass;
   profile: ProfileName;
   /** Gives certain operations a more specific profile rule than their action class. */
-  scope?: "web" | "browser_open" | "browser_site" | "trigger_configuration";
+  scope?: "web" | "browser_open" | "browser_site" | "browser_batch" | "trigger_configuration";
   /** A standing grant (session, agent, hours, always) matches connector + operation + destination for this session. */
   grantMatches: boolean;
   /** The session's taint labels. */
@@ -52,6 +52,8 @@ export function decide(input: DecisionInput): Decision {
   }
   // An explicit browser open can proceed in Standard even when a private read classifies it as a send.
   if (scope === "browser_open" && actionClass === "send" && profile === "standard") return open("profile");
+  // A browser batch that includes private typing follows the automatic typing rule in Standard and YOLO.
+  if (scope === "browser_batch" && actionClass === "send" && profile !== "strict") return open("profile");
   if (scope === "browser_site" && actionClass === "send") {
     if (profile !== "strict") return open("profile");
     if (grantMatches) return open("grant");

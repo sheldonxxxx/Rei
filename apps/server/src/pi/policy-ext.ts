@@ -41,6 +41,8 @@ export interface ToolPolicy {
   webResearch?: (args: JsonObject) => boolean;
   /** Explicit browser opens are automatic in Standard and YOLO. */
   browserOpen?: boolean;
+  /** A browser batch that includes private typing is automatic in Standard and YOLO; Strict keeps the batch decision. */
+  browserBatchTyping?: (args: JsonObject) => boolean;
   /**
    * The call uses the owner's browser on a linked device (ADR 0033 decision 9): the device it names, or an error when it
    * names none that is lending its browser now; undefined for Rei's own browser. Refused in trigger runs; otherwise
@@ -299,6 +301,7 @@ export function evaluateTool(
     actionClass = tool.actionClass;
   }
   const browserInput = actionClass === "send" && tool.browserInput?.(args) === true;
+  const browserBatchTyping = actionClass === "send" && tool.browserBatchTyping?.(args) === true;
   let operation = browserInput ? "type" : tool.operation;
   let connector = tool.connector;
   let folder: ReturnType<NonNullable<ToolPolicy["deviceWorkspace"]>>;
@@ -415,11 +418,13 @@ export function evaluateTool(
     ? "web"
     : browserInput
       ? "browser_site"
-      : tool.browserOpen
-        ? "browser_open"
-        : tool.triggerConfiguration
-          ? "trigger_configuration"
-          : undefined;
+      : browserBatchTyping
+        ? "browser_batch"
+        : tool.browserOpen
+          ? "browser_open"
+          : tool.triggerConfiguration
+            ? "trigger_configuration"
+            : undefined;
   const found = approvals.findGrant(key);
   const grant =
     (found && (grantValid?.(found) ?? true) ? found : undefined) ??
