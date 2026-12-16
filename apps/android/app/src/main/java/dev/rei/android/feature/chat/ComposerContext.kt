@@ -22,10 +22,12 @@ import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.KnowledgeNode
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.SpaceSummary
 import dev.rei.android.data.knowledgeTree
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.session
+import dev.rei.android.data.spaces
 import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.feature.agents.AgentAccess
 import dev.rei.android.feature.agents.AgentCapability
@@ -44,6 +46,7 @@ enum class ContextKind(val wire: String, @StringRes val label: Int) {
     Knowledge("page", R.string.composer_context_knowledge),
     Chat("chat", R.string.composer_context_chats),
     Connector("connector", R.string.composer_context_connectors),
+    Space("space", R.string.composer_context_spaces),
 }
 
 data class ContextChoice(val kind: ContextKind, val id: String, val title: String, val detail: String = "", val available: Boolean = true)
@@ -61,6 +64,14 @@ internal class ContextKnowledgeScope(nodes: List<KnowledgeNode>) {
     fun canRead(access: AgentAccess, id: String): Boolean =
         access[AgentCapability.Knowledge] != "off" && tree.byId[id] != null &&
             (access.knowledgeFolders?.let { roots -> id in roots || tree.inheritedFrom(id, roots) != null } != false)
+}
+
+/** Active Spaces the agent may use as context; null scope means every Space, empty scope means none. */
+internal fun contextSpaceChoices(spaces: List<SpaceSummary>, access: AgentAccess): List<ContextChoice> {
+    if (access[AgentCapability.Spaces] == "off") return emptyList()
+    val allowed = access.spaceIds
+    return spaces.filter { allowed == null || it.id in allowed }
+        .map { ContextChoice(ContextKind.Space, it.id, it.title, it.description) }
 }
 
 internal suspend fun ReiApi.composerContext(agentId: String, chatId: String): ComposerContext = coroutineScope {
@@ -89,7 +100,14 @@ internal suspend fun ReiApi.composerContext(agentId: String, chatId: String): Co
                 .map { ContextChoice(ContextKind.Connector, it.id, it.name, available = it.status == "connected" && it.pluginEnabled) }
         }
     }
-    val sources = mapOf(ContextKind.Knowledge to pages.await(), ContextKind.Chat to chats.await(), ContextKind.Connector to connectors.await())
+    val spaceChoices = async {
+        if (access[AgentCapability.Spaces] == "off") Result.success(emptyList())
+        else suspendRunCatching { contextSpaceChoices(spaces("active").spaces, access) }
+    }
+    val sources = mapOf(
+        ContextKind.Knowledge to pages.await(), ContextKind.Chat to chats.await(),
+        ContextKind.Connector to connectors.await(), ContextKind.Space to spaceChoices.await(),
+    )
     ComposerContext(sources.values.flatMap { it.getOrDefault(emptyList()) }, sources.filterValues { it.isFailure }.keys)
 }
 

@@ -239,7 +239,7 @@ internal fun SettingsIndexContent(
                     )
                 }
                 SettingsGroup(title = stringResource(R.string.settings_group_security)) {
-                    SettingsRow(stringResource(R.string.settings_page_devices), icon = ReiIcons.Devices, summary = stringResource(R.string.settings_devices_summary), onClick = { onOpen(SettingsPage.Devices) }, dividerBelow = true, trailing = { SettingsChevron() })
+                    SettingsRow(stringResource(R.string.settings_page_devices), icon = ReiIcons.Device, summary = stringResource(R.string.settings_devices_summary), onClick = { onOpen(SettingsPage.Devices) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_passkeys), icon = ReiIcons.Key, summary = stringResource(R.string.settings_passkeys_summary), onClick = { onOpen(SettingsPage.Passkeys) }, dividerBelow = true, trailing = { SettingsChevron() })
                     SettingsRow(stringResource(R.string.settings_page_two_factor), icon = ReiIcons.Lock, summary = stringResource(R.string.settings_two_factor_summary), onClick = { onOpen(SettingsPage.TwoFactor) }, trailing = { SettingsChevron() })
                 }

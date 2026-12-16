@@ -3,10 +3,12 @@ package dev.rei.android.data
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -70,6 +72,8 @@ data class Message(
     val report: WorkerReport? = null,
     val surfaceAction: Pair<String, String>? = null,
     val finishedAt: Long? = null,
+    /** References to Spaces, Knowledge pages, chats and connectors inside [text], in UTF-16 offsets. */
+    val mentions: List<MessageMention> = emptyList(),
 )
 
 /** A scheduled or event-driven reminder, result, or problem posted in Home chat. */
@@ -220,6 +224,9 @@ sealed interface GlobalEvent {
     data class Removed(val id: String) : GlobalEvent
     data class AgentUpdated(val agent: ChatAgent) : GlobalEvent
     data class AgentRemoved(val id: String) : GlobalEvent
+
+    /** A Space changed (created, updated, mutated, archived, trashed, or restored); null means any Space. */
+    data class SpacesChanged(val spaceId: String?) : GlobalEvent
 }
 
 internal fun JsonObject.obj(key: String) = getValue(key).jsonObject
@@ -288,7 +295,19 @@ internal fun JsonObject.message() = Message(
         val component = action.optionalString("componentId")
         if (surface != null && component != null) surface to component else null
     },
+    mentions = array("mentions").orEmpty().mapNotNull { (it as? JsonObject)?.messageMention() },
 )
+
+/** One mention on a message; malformed entries are skipped so an odd payload never hides the message. */
+private fun JsonObject.messageMention(): MessageMention? {
+    val kind = (get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    val id = (get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    val label = (get("label") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    val start = (get("start") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return null
+    val end = (get("end") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return null
+    if (kind.isBlank() || id.isBlank() || label.isEmpty() || start < 0 || end < start) return null
+    return MessageMention(kind, id, label, start, end)
+}
 
 private fun JsonObject.workerReport(): WorkerReport? {
     val outcome = when (optionalString("outcome")) {

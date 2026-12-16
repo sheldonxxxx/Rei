@@ -5,6 +5,7 @@ import dev.rei.android.ui.HasUiText
 import dev.rei.android.ui.ReiInputException
 import dev.rei.android.ui.UiText
 import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -30,6 +31,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -44,6 +46,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import okio.BufferedSink
+import okio.Buffer
 
 class ReiApiException(
     val status: Int,
@@ -295,6 +298,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                         }
                         "agent.upserted" -> emit(GlobalEvent.AgentUpdated(frame.payload().obj("agent").chatAgent()))
                         "agent.removed" -> emit(GlobalEvent.AgentRemoved(frame.payload().string("agentId")))
+                        "spaces.changed" -> emit(GlobalEvent.SpacesChanged(frame.payload().optionalString("spaceId")))
                         "background.changed", "triggers.changed", "memory.changed", "knowledge.changed" -> emit(GlobalEvent.Changed(frame.type))
                     }
                     if (frame.id != null) {
@@ -347,6 +351,36 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             .method(method, requestBody)
             .build()
         return execute(request)
+    }
+
+    /**
+     * Executes a request and returns its raw bytes and headers, raising [ReiApiException] for HTTP errors.
+     * When [maxBytes] is set the body is streamed into a capped buffer and rejected with [ReiFileTooLargeException]
+     * before more than [maxBytes] are held in memory.
+     */
+    internal suspend fun rawResponse(request: Request, maxBytes: Long? = null): RawResponse = with(Companion) {
+        http.executeStreaming(request) { response ->
+            if (!response.isSuccessful) {
+                throw response.apiError(runCatching { response.body?.string() }.getOrNull())
+            }
+            val bytes = if (maxBytes == null) {
+                response.body?.bytes() ?: ByteArray(0)
+            } else {
+                val out = ByteArrayOutputStream()
+                val source = response.body?.source()
+                val buffer = Buffer()
+                if (source != null) {
+                    while (true) {
+                        val read = source.read(buffer, 8192L)
+                        if (read == -1L) break
+                        if (out.size().toLong() + read > maxBytes) throw ReiFileTooLargeException(maxBytes)
+                        out.write(buffer.readByteArray())
+                    }
+                }
+                out.toByteArray()
+            }
+            RawResponse(bytes, response.headers)
+        }
     }
 
     private suspend fun execute(request: Request): JsonObject =
@@ -491,4 +525,8 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             )
         }
     }
+}
+
+internal class RawResponse(val bytes: ByteArray, private val headers: Headers) {
+    fun header(name: String): String? = headers[name]
 }

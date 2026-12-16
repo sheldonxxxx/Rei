@@ -12,6 +12,7 @@ import dev.rei.android.data.ChatCatalogRepository
 import dev.rei.android.data.CredentialStore
 import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.SessionRepository
+import dev.rei.android.data.SpacesRepository
 import dev.rei.android.data.WorkspaceRepository
 import dev.rei.android.data.offline.OfflineCatalog
 import dev.rei.android.data.offline.OfflineCleanup
@@ -112,6 +113,14 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
         )
     }
 
+    val spacesRepository: SpacesRepository by lazy {
+        SpacesRepository(
+            scope = appScope,
+            session = sessionRepository,
+            dispatchers = dispatchers,
+        )
+    }
+
     val syncStatusRepository: SyncStatusRepository by lazy {
         SyncStatusRepository(scope = appScope, store = offlineStore, dispatchers = dispatchers)
     }
@@ -154,6 +163,8 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
 
     fun start() {
         UploadNotifications.ensureChannel(appContext)
+        // Start observing Spaces with the other application-scoped repositories, even if the drawer is not opened yet.
+        spacesRepository
         // Opening or creating the SQLite store and deleting old staging files stays off the main thread.
         appScope.launch(dispatchers.io) {
             offlineStore.resetInterrupted()

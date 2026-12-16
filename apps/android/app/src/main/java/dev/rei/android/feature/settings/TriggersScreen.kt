@@ -20,10 +20,12 @@ import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.objects
 import dev.rei.android.data.obj
 import dev.rei.android.data.optionalString
+import dev.rei.android.data.spaces
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
+import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.SettingsChevron
 import dev.rei.android.ui.components.SettingsGroup
@@ -48,6 +50,7 @@ internal data class TriggerItem(
     val reminder: Boolean = false,
     val report: String? = null,
     val hideInList: Boolean = false,
+    val spaceId: String? = null,
 ) {
     val canPause get() = status == "active"
     val canResume get() = status == "paused"
@@ -100,6 +103,7 @@ internal fun JsonObject.triggerItem() = TriggerItem(
     reminder = (get("action") as? JsonObject)?.optionalString("kind") == "notify",
     report = optionalString("report"),
     hideInList = optionalString("hideInList") == "true",
+    spaceId = optionalString("spaceId")?.takeIf(String::isNotBlank),
 )
 
 internal fun JsonObject.triggerRunItem() = RunItem(
@@ -216,6 +220,12 @@ fun TriggerDetail(
     var action by rememberSaveable { mutableStateOf<TriggerAction?>(null) }
     var deleteAttempted by rememberSaveable { mutableStateOf(false) }
     val trigger = detail.value?.trigger
+    val opener = LocalWorkspaceOpener.current
+    val targetSpaceId = trigger?.spaceId
+    val targetSpaces = if (targetSpaceId != null) {
+        rememberResource("triggers.detail.spaces", api) { api.spaces("active").spaces }
+    } else null
+    val spaceTitle = targetSpaceId?.let { id -> targetSpaces?.value?.firstOrNull { it.id == id }?.title?.takeIf(String::isNotBlank) }
     SubScreen(
         title = trigger?.name ?: stringResource(R.string.settings_triggers_single),
         onBack = onBack,
@@ -239,7 +249,9 @@ fun TriggerDetail(
         },
     ) {
         if (trigger != null) {
-            TriggerOverview(trigger, trigger.agentId?.let(agentName))
+            TriggerOverview(trigger, trigger.agentId?.let(agentName), spaceTitle) {
+                trigger.spaceId?.let { id -> opener?.openSpace(id) }
+            }
             SettingsGroup {
                 SettingsRow(
                     stringResource(R.string.trigger_edit_title), icon = ReiIcons.Edit,
@@ -314,7 +326,7 @@ fun TriggerDetail(
 }
 
 @Composable
-private fun TriggerOverview(trigger: TriggerItem, agentName: String?) {
+private fun TriggerOverview(trigger: TriggerItem, agentName: String?, spaceTitle: String?, onOpenSpace: () -> Unit) {
     SettingsGroup {
         val status = trigger.statusSummary.asString()
         val overviewStatus = if (trigger.canPause && (trigger.eventDriven || trigger.nextRunAt != null)) {
@@ -336,7 +348,17 @@ private fun TriggerOverview(trigger: TriggerItem, agentName: String?) {
         SettingsRow(
             stringResource(R.string.settings_triggers_results),
             summary = if (trigger.reminder) destination else "$destination\n${stringResource(visibility)}",
+            dividerBelow = trigger.spaceId != null,
         )
+        if (trigger.spaceId != null) {
+            SettingsRow(
+                stringResource(R.string.trigger_detail_target_space),
+                icon = ReiIcons.Spaces,
+                summary = spaceTitle ?: trigger.spaceId,
+                onClick = onOpenSpace,
+                trailing = { SettingsChevron() },
+            )
+        }
     }
 }
 

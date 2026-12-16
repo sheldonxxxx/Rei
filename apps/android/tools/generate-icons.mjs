@@ -26,6 +26,8 @@ const EXTRAS = {
 const FILLED = {
   stop: ["M8.5 6h7A2.5 2.5 0 0 1 18 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 15.5v-7A2.5 2.5 0 0 1 8.5 6z"],
 };
+// Directional icons that mirror their geometry in RTL layouts.
+const AUTO_MIRROR = new Set(["back", "external", "forward", "list", "logout", "sidebar", "spawned", "undo"]);
 
 const kebab = (component) =>
   component
@@ -83,11 +85,12 @@ for (const [name, file] of entries.sort(([a], [b]) => a.localeCompare(b))) {
   if (seen.has(name)) throw new Error(`Duplicate icon name ${name}`);
   seen.add(name);
   const filled = FILLED[name];
+  const mirrored = AUTO_MIRROR.has(name);
   const paths = filled ?? (await load(file));
   const quoted = paths.map((d) => JSON.stringify(d).replaceAll("$", "\\$")).join(",\n            ");
   lines.push(
     `    /** lucide \`${filled ? "square" : file}\`${filled ? ", solid" : ""}. */\n` +
-      `    val ${pascal(name)}: ImageVector by lazy {\n        icon(\n            "${pascal(name)}",\n            ${quoted},${filled ? "\n            filled = true," : ""}\n        )\n    }`,
+      `    val ${pascal(name)}: ImageVector by lazy {\n        icon(\n            "${pascal(name)}",\n            ${quoted},${filled ? "\n            filled = true," : ""}${mirrored ? "\n            autoMirror = true," : ""}\n        )\n    }`,
   );
 }
 
@@ -109,8 +112,8 @@ object ReiIcons {
 ${lines.join("\n")}
 }
 
-private fun icon(name: String, vararg paths: String, filled: Boolean = false): ImageVector =
-    ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+private fun icon(name: String, vararg paths: String, filled: Boolean = false, autoMirror: Boolean = false): ImageVector =
+    ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f, autoMirror = autoMirror)
         .apply {
             paths.forEach { d ->
                 addPath(

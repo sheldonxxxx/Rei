@@ -47,6 +47,18 @@ class TriggersScreenTest {
         assertNull(reminder.sessionId)
     }
 
+    @Test
+    fun triggerItemReadsTheOptionalTargetSpace() {
+        val item = Json.parseToJsonElement(
+            """{"id":"t","name":"Daily","status":"active","start":{"kind":"event"},"action":{"kind":"prompt"},"spaceId":"spc_1"}""",
+        ).jsonObject.triggerItem()
+        assertEquals("spc_1", item.spaceId)
+        val none = Json.parseToJsonElement(
+            """{"id":"t","name":"Daily","status":"active","start":{"kind":"event"},"action":{"kind":"prompt"},"spaceId":null}""",
+        ).jsonObject.triggerItem()
+        assertNull(none.spaceId)
+    }
+
     private fun trigger(status: String, kind: String = "prompt") = Json.parseToJsonElement(
         """{"id":"t","name":"Daily digest","status":"$status","start":{"kind":"event"},"report":"on_change",
             "hideInList":true,"failures":3,"action":{"kind":"$kind"}}""",

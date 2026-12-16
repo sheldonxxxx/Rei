@@ -88,7 +88,7 @@ class ChatCatalogRepository(
 
     private fun applyGlobalEvent(api: ReiApi, event: GlobalEvent) {
         when (event) {
-            is GlobalEvent.Changed -> Unit
+            is GlobalEvent.Changed, is GlobalEvent.SpacesChanged -> Unit
             is GlobalEvent.Snapshot -> {
                 val selected = (current.selectedAgentId ?: preferences.getString(agentKey(api), null))
                     ?.takeIf { id -> event.agents.any { it.id == id } } ?: event.defaultAgentId

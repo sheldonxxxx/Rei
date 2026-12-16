@@ -52,7 +52,7 @@ fun DevicesScreen(api: ReiApi, onCurrentRevoked: () -> Unit, onBack: () -> Unit)
                 list.forEachIndexed { index, device ->
                     SettingsRow(
                         title = device.label,
-                        icon = ReiIcons.Devices,
+                        icon = ReiIcons.Device,
                         summary = listOfNotNull(device.kind, dateTime(device.lastSeenAt)).joinToString(" · "),
                         onClick = { sheet = device },
                         dividerBelow = index < list.lastIndex,

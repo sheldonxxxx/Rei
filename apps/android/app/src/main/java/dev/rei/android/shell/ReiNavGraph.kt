@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -32,6 +33,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
 import androidx.window.core.layout.WindowSizeClass
 import dev.rei.android.BrowserScreen
+import dev.rei.android.R
 import dev.rei.android.ReiUiState
 import dev.rei.android.data.ReiApi
 import dev.rei.android.di.AppContainer
@@ -44,6 +46,8 @@ import dev.rei.android.feature.knowledge.KnowledgePageScreen
 import dev.rei.android.feature.knowledge.KnowledgeScreen
 import dev.rei.android.feature.knowledge.NewPageTarget
 import dev.rei.android.feature.library.LibraryScreen
+import dev.rei.android.feature.spaces.SpaceDetailScreen
+import dev.rei.android.feature.spaces.SpacesScreen
 import dev.rei.android.feature.settings.AppearanceScreen
 import dev.rei.android.feature.settings.ChatProvidersScreen
 import dev.rei.android.feature.settings.ConnectorDetail
@@ -292,6 +296,85 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 agents = env.state.agents,
                 activeAgentId = env.state.selectedAgentId,
                 onOpenAskedChat = { env.shell.openChat(it); shell.showChat() },
+            )
+        }
+        composable<SpacesRoute> {
+            val opener = LocalWorkspaceOpener.current
+            if (expanded) {
+                val navigator = rememberListDetailPaneScaffoldNavigator<String>()
+                val scope = rememberCoroutineScope()
+                BackHandler(enabled = navigator.canNavigateBack()) { scope.launch { navigator.navigateBack() } }
+                val bothExpanded = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Expanded
+                ListDetailPaneScaffold(
+                    directive = navigator.scaffoldDirective,
+                    value = navigator.scaffoldValue,
+                    listPane = {
+                        AnimatedPane {
+                            SpacesScreen(
+                                container = env.container,
+                                onOpenSpace = { id ->
+                                    scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) }
+                                },
+                            )
+                        }
+                    },
+                    detailPane = {
+                        AnimatedPane {
+                            val spaceId = navigator.currentDestination?.contentKey
+                            LaunchedEffect(spaceId) { env.shell.setOpenSpaceId(spaceId) }
+                            if (spaceId != null) {
+                                key(spaceId) {
+                                    SpaceDetailScreen(
+                                        container = env.container,
+                                        api = env.api,
+                                        spaceId = spaceId,
+                                        onClose = { scope.launch { navigator.navigateBack() } },
+                                        onOpenChat = ::openLinkedChat,
+                                        onOpenSpace = { next ->
+                                            scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, next) }
+                                        },
+                                        showBack = !bothExpanded,
+                                        viewModelKey = spaceId,
+                                        agents = env.state.agents,
+                                    )
+                                }
+                            } else {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    EmptyState(
+                                        ReiIcons.Spaces,
+                                        stringResource(R.string.space_detail_select_title),
+                                        body = stringResource(R.string.space_detail_select_body),
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            } else {
+                LaunchedEffect(Unit) { env.shell.setOpenSpaceId(null) }
+                SpacesScreen(
+                    container = env.container,
+                    onOpenSpace = { id -> opener?.openSpace(id) ?: nav.navigate(SpaceDetailRoute(id)) { launchSingleTop = true } },
+                )
+            }
+        }
+        composable<SpaceDetailRoute> { entry ->
+            val route = entry.toRoute<SpaceDetailRoute>()
+            val opener = LocalWorkspaceOpener.current
+            SpaceDetailScreen(
+                container = env.container,
+                api = env.api,
+                spaceId = route.spaceId,
+                onClose = { nav.popBackStack() },
+                onOpenChat = ::openLinkedChat,
+                onOpenSpace = { next ->
+                    val top = nav.currentBackStackEntry
+                    if (top?.destination?.hasRoute<SpaceDetailRoute>() != true || top.toRoute<SpaceDetailRoute>().spaceId != next) {
+                        opener?.openSpace(next) ?: nav.navigate(SpaceDetailRoute(next)) { launchSingleTop = true }
+                    }
+                },
+                agents = env.state.agents,
+                viewModelKey = route.spaceId,
             )
         }
         composable<FileViewerRoute> { entry ->

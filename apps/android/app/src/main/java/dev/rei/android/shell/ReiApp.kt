@@ -104,6 +104,14 @@ internal fun ReiApp(
     }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val drawer by shell.drawer.collectAsStateWithLifecycle()
+    LaunchedEffect(entry) {
+        val top = entry
+        when {
+            top?.destination?.hasRoute<SpaceDetailRoute>() == true -> shell.setOpenSpaceId(top.toRoute<SpaceDetailRoute>().spaceId)
+            top?.destination?.hasRoute<SpacesRoute>() == true -> Unit
+            else -> shell.setOpenSpaceId(null)
+        }
+    }
     var chatSheet by remember { mutableStateOf<dev.rei.android.data.Session?>(null) }
     var newAgent by rememberSaveable { mutableStateOf(false) }
     var knowledgeDirty by remember { mutableStateOf(false) }
@@ -129,6 +137,12 @@ internal fun ReiApp(
                 val route = KnowledgePageRoute(pageId, anchor)
                 if (top?.destination?.hasRoute<KnowledgePageRoute>() == true && top.toRoute<KnowledgePageRoute>() == route) return
                 nav.navigate(route)
+            }
+
+            override fun openSpace(spaceId: String) {
+                val top = nav.currentBackStackEntry
+                if (top?.destination?.hasRoute<SpaceDetailRoute>() == true && top.toRoute<SpaceDetailRoute>().spaceId == spaceId) return
+                nav.navigate(SpaceDetailRoute(spaceId)) { launchSingleTop = true }
             }
 
             override fun newPage(parentId: String?) {
@@ -207,7 +221,7 @@ internal fun ReiApp(
         onOpenNotification(target)
     }
 
-    val actions = remember(shell, controller, mode) {
+    val actions = remember(shell, controller, mode, opener) {
         DrawerActions(
             onSearch = { controller.navigateTo(Destination.Search) },
             onNewChat = { guardNavigation { shell.newChat(); controller.showChat() } },
@@ -218,6 +232,12 @@ internal fun ReiApp(
             onChatActions = { chatSheet = it },
             onShowTriggers = shell::setShowTriggers,
             onLoadMore = shell::loadMoreChats,
+            onOpenSpace = { spaceId ->
+                guardNavigation {
+                    closeDrawer()
+                    opener.openSpace(spaceId)
+                }
+            },
         )
     }
 
@@ -277,6 +297,7 @@ internal fun ReiApp(
         it.hasRoute<ChatRoute>() ||
             it.hasRoute<LibraryRoute>() ||
             it.hasRoute<KnowledgeRoute>() ||
+            it.hasRoute<SpacesRoute>() ||
             it.hasRoute<ActivityRoute>() ||
             it.hasRoute<SettingsRoute>()
     } ?: true

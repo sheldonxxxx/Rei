@@ -1,0 +1,600 @@
+package dev.rei.android.feature.spaces
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import dev.rei.android.R
+import dev.rei.android.data.DownloadedFile
+import dev.rei.android.data.ReiApi
+import dev.rei.android.data.ReiFileTooLargeException
+import dev.rei.android.data.Reference
+import dev.rei.android.data.SpaceDataOp
+import dev.rei.android.data.SpaceDataOpKind
+import dev.rei.android.data.SpaceDetail
+import dev.rei.android.data.SpaceStatus
+import dev.rei.android.data.fetchFileBytes
+import dev.rei.android.data.parseReference
+import dev.rei.android.data.spaceCanvasFrame
+import dev.rei.android.ui.UiText
+import dev.rei.android.ui.asUiText
+import dev.rei.android.ui.theme.ReiShapes
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+private const val CanvasFileLimitBytes = 15L * 1024 * 1024
+private const val CanvasDocumentMimeType = "text/html"
+
+/**
+ * Runs a Tier 2 Canvas Space inside a hardened, isolated WebView (ADR 0027).
+ *
+ * The frame document is fetched with the signed-in [ReiApi] and served from memory at
+ * `https://rei-canvas-<nonce>.invalid/index.html`; the WebView never receives a server URL, token, or cookie access.
+ * Only the main document and, when [SpaceDetail.space]'s `canvasAllowCdn` is on, GET requests to the exact curated CDN
+ * hosts reach the network. Canvas code talks to the app through the nonce-checked `window.rei` bridge: data and theme
+ * are pushed live without reloading the WebView, and `mutate`, `action`, `file` and `openLink` calls are handed to
+ * the callbacks below. A Canvas script error shows a dismissible banner; a missing WebView, a failed fetch, or a
+ * crashed renderer falls back to the plain-text [SpaceDetail.fallback] with a Try again button.
+ *
+ * [onMutate] returns the JSON result sent back as `rei:reply.result` (null answers `{"ok":true}`; a bare revision
+ * number is wrapped as `{"revision": n}` like web and macOS); [onAction] receives `{"name": String, "context": JsonObject}`
+ * and returns the same way. Both throw to reject the Canvas call.
+ */
+@Composable
+fun SpaceCanvasView(
+    api: ReiApi,
+    detail: SpaceDetail,
+    darkTheme: Boolean,
+    onMutate: suspend (SpaceDataOp) -> JsonElement?,
+    onAction: suspend (JsonObject) -> JsonElement?,
+    onOpenFile: (fileId: String, versionId: String?) -> Unit,
+    onOpenPage: (pageId: String, section: String?) -> Unit,
+    onOpenSpace: (spaceId: String) -> Unit,
+    onOpenExternal: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val space = detail.space
+    // A retry changes frameKey, which also mints a new nonce, reloads the frame and resets the per-load UI state.
+    var attempt by remember(space.id) { mutableIntStateOf(0) }
+    val frameKey = remember(detail.canvasHtml, space.canvasAllowCdn, space.status, attempt) {
+        canvasFrameKey(detail.canvasHtml, space.canvasAllowCdn, space.status, attempt)
+    }
+    val nonce = remember(space.id, frameKey) { newCanvasNonce() }
+    val expectedHost = remember(nonce) { canvasHost(nonce) }
+    var frame by remember(space.id, frameKey) { mutableStateOf<CanvasFrame?>(null) }
+    var loadFailure by remember(space.id, frameKey) { mutableStateOf<UiText?>(null) }
+    var runtimeError by remember(space.id, frameKey) { mutableStateOf<String?>(null) }
+    var showTextVersion by remember(space.id, frameKey) { mutableStateOf(false) }
+    var canvasHeight by remember(space.id, frameKey) { mutableIntStateOf(CanvasInitialHeightDp) }
+    var crashed by remember(space.id, frameKey) { mutableStateOf(false) }
+    val webViewAvailable = remember(space.id, frameKey) {
+        runCatching { WebViewCompat.getCurrentWebViewPackage(context) != null }.getOrDefault(false)
+    }
+
+    // Fetch the wrapped frame document and its CSP once per frameKey. Data, revision and theme changes are pushed over
+    // the bridge by the effects below instead of refetching.
+    LaunchedEffect(api, space.id, frameKey, nonce) {
+        val scheme = if (darkTheme) "dark" else "light"
+        try {
+            val reply = api.spaceCanvasFrame(space.id, nonce, frameKey, scheme)
+            frame = CanvasFrame(reply.html, reply.csp)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            loadFailure = failure.asUiText(UiText.Resource(R.string.spaces_canvas_load_failed))
+        }
+    }
+    val retry = { attempt += 1 }
+    val bindings = CanvasBindings(
+        context = context,
+        api = api,
+        detail = detail,
+        darkTheme = darkTheme,
+        strings = CanvasStrings(
+            archivedReadOnly = stringResource(R.string.space_detail_archived_read_only),
+            invalidFile = stringResource(R.string.spaces_canvas_error_invalid_file),
+            fileTooLarge = stringResource(R.string.spaces_canvas_error_file_too_large),
+            fileFailed = stringResource(R.string.spaces_canvas_error_file_failed),
+            fileDecode = stringResource(R.string.spaces_canvas_error_file_decode),
+            invalidMutate = stringResource(R.string.spaces_canvas_error_invalid_mutate),
+            mutateFailed = stringResource(R.string.spaces_canvas_error_mutate_failed),
+            actionName = stringResource(R.string.spaces_canvas_error_action_name),
+            actionFailed = stringResource(R.string.spaces_canvas_error_action_failed),
+        ),
+        onMutate = onMutate,
+        onAction = onAction,
+        onOpenFile = onOpenFile,
+        onOpenPage = onOpenPage,
+        onOpenSpace = onOpenSpace,
+        onOpenExternal = onOpenExternal,
+        onResize = { height -> canvasHeight = height },
+        onRuntimeError = { message -> runtimeError = message },
+        onRenderGone = { crashed = true },
+    )
+    val latest = rememberUpdatedState(bindings)
+
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val currentError = runtimeError
+        if (currentError != null) {
+            CanvasRuntimeErrorBanner(
+                message = currentError,
+                showTextVersion = showTextVersion,
+                onToggleTextVersion = { showTextVersion = !showTextVersion },
+                onDismiss = { runtimeError = null },
+            )
+        }
+        val loaded = frame
+        val loadMessage = loadFailure?.asString()
+        if (showTextVersion && webViewAvailable && loaded != null && loadMessage == null && !crashed) {
+            CanvasTextVersion(detail.fallback)
+        }
+        when {
+            !webViewAvailable -> CanvasFallbackState(
+                message = stringResource(R.string.spaces_canvas_no_webview),
+                fallback = detail.fallback,
+                onRetry = retry,
+            )
+            loadMessage != null -> CanvasFallbackState(
+                message = loadMessage,
+                fallback = detail.fallback,
+                onRetry = retry,
+            )
+            loaded == null -> CanvasLoadingState()
+            crashed -> CanvasFallbackState(
+                message = stringResource(R.string.spaces_canvas_crashed),
+                fallback = detail.fallback,
+                onRetry = retry,
+            )
+            else -> {
+                var host by remember(nonce, loaded) { mutableStateOf<CanvasHost?>(null) }
+                var startFailed by remember(nonce, loaded) { mutableStateOf(false) }
+                if (startFailed) {
+                    CanvasFallbackState(
+                        message = stringResource(R.string.spaces_canvas_start_failed),
+                        fallback = detail.fallback,
+                        onRetry = retry,
+                    )
+                } else {
+                    val currentHost = host
+                    if (currentHost != null) {
+                        DisposableEffect(currentHost) { onDispose { currentHost.destroy() } }
+                        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { currentHost.pause() }
+                        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { currentHost.resume() }
+                        LaunchedEffect(currentHost, detail.dataModel, space.revision) { currentHost.pushData() }
+                        LaunchedEffect(currentHost, darkTheme) { currentHost.pushTheme() }
+                    }
+                    val shape = ReiShapes.Card
+                    AndroidView(
+                        factory = { viewContext ->
+                            val created = runCatching {
+                                CanvasHost(viewContext, nonce, expectedHost, space.canvasAllowCdn, loaded, latest)
+                            }.getOrNull()
+                            if (created == null) {
+                                startFailed = true
+                                View(viewContext)
+                            } else {
+                                host = created
+                                created.webView
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(canvasHeight.dp)
+                            .clip(shape)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+                        onRelease = { view ->
+                            val released = host
+                            if (released != null && released.webView === view) {
+                                released.destroy()
+                                host = null
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** One fetched Canvas frame document plus the server's Content-Security-Policy header, when it sent one. */
+private data class CanvasFrame(val html: String, val csp: String?)
+
+/** The current props and callbacks for a mounted host; read through [State] so the WebView always calls the latest. */
+private data class CanvasBindings(
+    val context: Context,
+    val api: ReiApi,
+    val detail: SpaceDetail,
+    val darkTheme: Boolean,
+    val strings: CanvasStrings,
+    val onMutate: suspend (SpaceDataOp) -> JsonElement?,
+    val onAction: suspend (JsonObject) -> JsonElement?,
+    val onOpenFile: (fileId: String, versionId: String?) -> Unit,
+    val onOpenPage: (pageId: String, section: String?) -> Unit,
+    val onOpenSpace: (spaceId: String) -> Unit,
+    val onOpenExternal: (String) -> Unit,
+    val onResize: (Int) -> Unit,
+    val onRuntimeError: (String) -> Unit,
+    val onRenderGone: () -> Unit,
+)
+
+private data class CanvasStrings(
+    val archivedReadOnly: String,
+    val invalidFile: String,
+    val fileTooLarge: String,
+    val fileFailed: String,
+    val fileDecode: String,
+    val invalidMutate: String,
+    val mutateFailed: String,
+    val actionName: String,
+    val actionFailed: String,
+)
+
+/** The JavaScript object (`window.ReiCanvasHost`) exposed to the Canvas in the pre-WebMessageListener fallback. */
+internal class CanvasJsBridge(private val onMessage: (String?) -> Unit) {
+    @JavascriptInterface
+    fun postMessage(raw: String?) {
+        onMessage(raw)
+    }
+}
+
+private fun unavailableResponse(): WebResourceResponse =
+    WebResourceResponse("text/plain", "utf-8", 404, "Unavailable", emptyMap(), null)
+
+private fun Throwable.canvasErrorText(context: Context, fallback: String): String =
+    asUiText(UiText.Literal(fallback)).asString(context).ifBlank { fallback }
+
+private fun jsLiteral(value: JsonElement): String =
+    value.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+/**
+ * Owns one Canvas WebView for a single loaded frame. Bridge callbacks arrive on the UI thread (WebMessageListener) or
+ * on a binder thread (the `@JavascriptInterface` fallback), so every inbound message and outbound script is funneled
+ * through the main thread here.
+ */
+private class CanvasHost(
+    context: Context,
+    val nonce: String,
+    private val expectedHost: String,
+    private val allowCdn: Boolean,
+    frame: CanvasFrame,
+    private val bindings: State<CanvasBindings>,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val html = injectCanvasStartupScript(frame.html, canvasStartupScript(bindings.value.strings.fileDecode))
+    private val headers = buildCanvasResponseHeaders(frame.csp, allowCdn)
+    @Volatile private var destroyed = false
+
+    val webView: WebView = createWebView(context)
+
+    fun pushTheme() {
+        send(canvasThemeMessage(nonce, bindings.value.darkTheme))
+    }
+
+    fun pushData() {
+        val current = bindings.value
+        send(canvasDataMessage(nonce, current.detail.dataModel, current.detail.space.revision))
+    }
+
+    fun pause() {
+        runCatching { webView.onPause() }
+    }
+
+    fun resume() {
+        runCatching { webView.onResume() }
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        scope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        runCatching { webView.onPause() }
+        runCatching { webView.stopLoading() }
+        runCatching { webView.destroy() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createWebView(context: Context): WebView {
+        val view = WebView(context)
+        view.settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            domStorageEnabled = false
+            databaseEnabled = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            blockNetworkLoads = !allowCdn
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, false)
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val uri = request.url
+                return when (canvasRoute(uri.scheme, uri.host, request.method, uri.path.orEmpty(), expectedHost, allowCdn)) {
+                    CanvasRequestDecision.MainDocument -> mainDocumentResponse()
+                    CanvasRequestDecision.AllowedCdn -> null
+                    CanvasRequestDecision.Blocked -> unavailableResponse()
+                }
+            }
+
+            // No navigation ever loads inside the WebView: links go through window.rei.openLink.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            // Without returning true the whole app is killed when the renderer dies. Returning true keeps it alive.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (!destroyed) mainHandler.post { if (!destroyed) bindings.value.onRenderGone() }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (!destroyed) {
+                    pushTheme()
+                    pushData()
+                }
+            }
+        }
+        attachBridge(view)
+        view.loadUrl("https://$expectedHost/index.html")
+        return view
+    }
+
+    private fun mainDocumentResponse(): WebResourceResponse =
+        WebResourceResponse(
+            CanvasDocumentMimeType,
+            "utf-8",
+            200,
+            "OK",
+            headers,
+            ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)),
+        )
+
+    /**
+     * Prefers an origin-scoped WebMessageListener; only WebView builds without it get the verified
+     * `@JavascriptInterface` fallback, whose messages still have to pass the per-frame nonce check.
+     */
+    private fun attachBridge(target: WebView) {
+        val listener = object : WebViewCompat.WebMessageListener {
+            override fun onPostMessage(
+                view: WebView,
+                message: WebMessageCompat,
+                sourceOrigin: Uri,
+                isMainFrame: Boolean,
+                replyProxy: JavaScriptReplyProxy,
+            ) {
+                if (!isMainFrame || !isCanvasOrigin(sourceOrigin)) return
+                // getData() throws unless the message was posted as a string; a page that posts an ArrayBuffer is ignored.
+                if (message.type != WebMessageCompat.TYPE_STRING) return
+                handleRawMessage(message.data)
+            }
+        }
+        val attached = runCatching {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return@runCatching false
+            WebViewCompat.addWebMessageListener(target, CanvasBridgeObject, setOf("https://$expectedHost"), listener)
+            true
+        }.getOrDefault(false)
+        if (!attached) {
+            target.addJavascriptInterface(CanvasJsBridge { raw -> handleRawMessage(raw) }, CanvasBridgeObject)
+        }
+    }
+
+    private fun isCanvasOrigin(origin: Uri): Boolean =
+        origin.scheme?.lowercase(Locale.ROOT) == "https" &&
+            origin.host?.lowercase(Locale.ROOT) == expectedHost.lowercase(Locale.ROOT) &&
+            (origin.port == -1 || origin.port == 443)
+
+    private fun handleRawMessage(raw: String?) {
+        if (destroyed) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            processMessage(raw)
+        } else {
+            mainHandler.post { processMessage(raw) }
+        }
+    }
+
+    private fun processMessage(raw: String?) {
+        if (destroyed) return
+        val current = bindings.value
+        when (val message = parseCanvasBridgeMessage(raw, nonce)) {
+            null -> Unit
+            CanvasBridgeMessage.Ready -> {
+                pushTheme()
+                pushData()
+            }
+            is CanvasBridgeMessage.Resize -> current.onResize(canvasFrameHeight(message.height))
+            is CanvasBridgeMessage.Error -> current.onRuntimeError(message.message)
+            is CanvasBridgeMessage.OpenLink -> openLink(message.url, current)
+            is CanvasBridgeMessage.File -> handleFile(message, current)
+            is CanvasBridgeMessage.Mutate -> handleMutate(message, current)
+            is CanvasBridgeMessage.Action -> handleAction(message, current)
+        }
+    }
+
+    private fun openLink(raw: String, current: CanvasBindings) {
+        val url = raw.trim()
+        if (url.isEmpty()) return
+        when (val reference = parseReference(url)) {
+            is Reference.File -> current.onOpenFile(reference.id, reference.version.ifEmpty { null })
+            is Reference.Space -> current.onOpenSpace(reference.id)
+            is Reference.Page -> current.onOpenPage(reference.id, reference.fragment.ifEmpty { null })
+            null -> if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+                val uri = runCatching { url.toUri() }.getOrNull() ?: return
+                val scheme = uri.scheme?.lowercase()
+                if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) current.onOpenExternal(url)
+            }
+        }
+    }
+
+    private fun handleFile(message: CanvasBridgeMessage.File, current: CanvasBindings) {
+        val ref = parseCanvasFileRef(message.ref)
+        if (ref == null) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.invalidFile))
+            return
+        }
+        scope.launch {
+            try {
+                val file = fetchCanvasFile(current.api, ref)
+                val script = withContext(Dispatchers.Default) {
+                    val encoded = Base64.encodeToString(file.bytes, Base64.NO_WRAP)
+                    "window.__reiDeliverFile && window.__reiDeliverFile(${jsString(nonce)}, ${jsString(message.callId)}, " +
+                        "${jsString(encoded)}, ${jsString(file.mediaType)})"
+                }
+                evaluate(script)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: ReiFileTooLargeException) {
+                send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.fileTooLarge))
+            } catch (failure: Exception) {
+                send(
+                    canvasReplyMessage(
+                        nonce,
+                        message.callId,
+                        ok = false,
+                        error = failure.canvasErrorText(current.context, current.strings.fileFailed),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun handleMutate(message: CanvasBridgeMessage.Mutate, current: CanvasBindings) {
+        val kind = SpaceDataOpKind.entries.firstOrNull { it.wire == message.op }
+        if (kind == null || !message.path.startsWith("/")) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.invalidMutate))
+            return
+        }
+        if (current.detail.space.status == SpaceStatus.Archived) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.archivedReadOnly))
+            return
+        }
+        val op = SpaceDataOp(kind, message.path, message.value, message.clearPath)
+        scope.launch {
+            try {
+                val result = current.onMutate(op)
+                send(canvasReplyMessage(nonce, message.callId, ok = true, result = canvasMutationReplyResult(result)))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                send(
+                    canvasReplyMessage(
+                        nonce,
+                        message.callId,
+                        ok = false,
+                        error = failure.canvasErrorText(current.context, current.strings.mutateFailed),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun handleAction(message: CanvasBridgeMessage.Action, current: CanvasBindings) {
+        val name = message.name.trim()
+        if (name.isEmpty()) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.actionName))
+            return
+        }
+        if (current.detail.space.status == SpaceStatus.Archived) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.archivedReadOnly))
+            return
+        }
+        val action = canvasActionPayload(name, message.context)
+        scope.launch {
+            try {
+                val result = current.onAction(action)
+                send(canvasReplyMessage(nonce, message.callId, ok = true, result = result))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                send(
+                    canvasReplyMessage(
+                        nonce,
+                        message.callId,
+                        ok = false,
+                        error = failure.canvasErrorText(current.context, current.strings.actionFailed),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun send(message: JsonObject) {
+        evaluate("window.__reiDeliver && window.__reiDeliver(${jsLiteral(message)})")
+    }
+
+    private fun evaluate(script: String) {
+        if (destroyed) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { if (!destroyed) evaluate(script) }
+            return
+        }
+        runCatching { webView.evaluateJavascript(script, null) }
+    }
+}
+
+private suspend fun fetchCanvasFile(api: ReiApi, ref: CanvasFileRef): DownloadedFile {
+    val versionId = ref.versionId ?: currentLibraryVersion(api, ref.fileId)
+    return api.fetchFileBytes(ref.fileId, versionId, thumbnail = true, maxBytes = CanvasFileLimitBytes)
+}
+
+/** Resolves the current version of a Library file, since the content endpoint takes a version id. */
+private suspend fun currentLibraryVersion(api: ReiApi, fileId: String): String {
+    val body = api.request("GET", listOf("api", "files", fileId))
+    val current = (body["file"] as? JsonObject)?.get("current") as? JsonObject
+    val version = (current?.get("versionId") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return version?.takeIf { it.isNotBlank() } ?: throw IOException("Library file has no current version.")
+}

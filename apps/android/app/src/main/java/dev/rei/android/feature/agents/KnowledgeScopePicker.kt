@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.knowledgeTree
+import dev.rei.android.data.spaces
 import dev.rei.android.feature.settings.FormButton
 import dev.rei.android.feature.settings.rememberResource
 import dev.rei.android.ui.components.ReiIconButton
@@ -126,6 +127,60 @@ internal fun KnowledgeScopePicker(api: ReiApi, selected: Set<String>, update: (S
                             ScopeCheckboxRow(
                                 stringResource(R.string.agents_missing_folder), true, true, id,
                                 change = { limitReached = false; update(selected - id) },
+                            )
+                        }
+                    }
+                }
+            }
+            FormButton(stringResource(R.string.common_done), onDone, modifier = Modifier.padding(bottom = 4.dp))
+        }
+    }
+}
+
+/** Picks the live Spaces an agent may use; reloaded whenever the sheet reopens so unavailable Spaces can be removed. */
+@Composable
+internal fun SpaceScopePicker(api: ReiApi, selected: Set<String>, update: (Set<String>) -> Unit, onDone: () -> Unit) {
+    val resource = rememberResource("agent.access.spaces", api) { api.spaces("all").spaces }
+    LaunchedEffect(resource) { if (resource.value != null && !resource.loading) resource.reload() }
+    val spaces = resource.value
+    val failure = resource.error
+
+    ReiSheet(onDismiss = onDone, title = stringResource(R.string.agents_choose_spaces)) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 500.dp).weight(1f, fill = false)) {
+                item {
+                    Text(
+                        if (selected.isEmpty()) stringResource(R.string.agents_empty_space_selection)
+                        else pluralStringResource(R.plurals.agents_spaces_selected, selected.size, selected.size),
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge,
+                    )
+                    if (failure != null) StatusBanner(
+                        failure.asString(), kind = StatusKind.Error, actionLabel = stringResource(R.string.common_try_again),
+                        onAction = resource::reload,
+                    )
+                    if (spaces == null && resource.loading) Text(
+                        stringResource(R.string.agents_loading_spaces), Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    )
+                }
+                if (spaces != null) {
+                    if (spaces.isEmpty()) item {
+                        Text(stringResource(R.string.agents_no_spaces), Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+                    }
+                    items(spaces, key = { it.id }) { space ->
+                        ScopeCheckboxRow(
+                            space.title.ifBlank { space.id }, space.id in selected, true,
+                            summary = space.description.takeIf(String::isNotBlank),
+                            change = { checked -> update(if (checked) selected + space.id else selected - space.id) },
+                        )
+                    }
+                    if (!resource.loading && failure == null) {
+                        items((selected - spaces.map { it.id }.toSet()).sorted(), key = { "missing:$it" }) { id ->
+                            ScopeCheckboxRow(
+                                stringResource(R.string.agents_missing_space), true, true, id,
+                                change = { update(selected - id) },
                             )
                         }
                     }

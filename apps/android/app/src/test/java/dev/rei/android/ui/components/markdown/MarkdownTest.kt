@@ -1,5 +1,7 @@
 package dev.rei.android.ui.components.markdown
 
+import dev.rei.android.data.Reference
+import dev.rei.android.data.parseReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -42,6 +44,9 @@ class MarkdownTest {
         assertEquals(Reference.File("file-id", "version-id"), parseReference("file:file-id@version-id"))
         assertEquals(Reference.Page("history", "section"), parseReference("page:history#section"))
         assertEquals(Reference.Page("history", ""), parseReference("page:history"))
+        assertEquals(Reference.Space("spc_1"), parseReference("space:spc_1"))
+        assertEquals(null, parseReference("space:"))
+        assertEquals(null, parseReference("space:spc_1/child"))
         assertEquals(null, parseReference("https://example.com/"))
     }
 }
