@@ -2558,6 +2558,10 @@
     <string name="space_detail_sent_to">Sent to %1$s</string>
     <string name="space_detail_outside_content_state">Outside content. %1$s</string>
     <string name="space_detail_revision">r%1$d</string>
+    <string name="space_zoom_in">Zoom in</string>
+    <string name="space_zoom_out">Zoom out</string>
+    <string name="space_zoom_reset">Reset zoom, currently %1$d%%</string>
+    <string name="space_zoom_percent">%1$d%%</string>
     <string name="spaces_canvas_error_invalid_file">Invalid Library file reference.</string>
     <string name="spaces_canvas_error_file_too_large">Library file exceeds 15 MiB Canvas bridge limit.</string>
     <string name="spaces_canvas_error_invalid_mutate">Invalid mutate operation.</string>

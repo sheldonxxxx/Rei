@@ -580,4 +580,27 @@ class SpaceCanvasPolicyTest {
         assertTrue(combined.indexOf("__reiDeliver") < combined.indexOf("window.rei = {}"))
         assertTrue(combined.startsWith("<head>\n<script>(function () {"))
     }
+
+    @Test
+    fun ensureCanvasZoomableViewportInjectsAndNormalizesViewportMeta() {
+        val noViewport = "<html><head><title>Diagram</title><style>svg{}</style></head><body><svg/></body></html>"
+        val injected = ensureCanvasZoomableViewport(noViewport)
+        assertTrue(injected.contains("""<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">"""))
+        assertTrue(injected.contains("<style>svg{}</style>"))
+
+        val locked = """<html><head><meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"></head><body></body></html>"""
+        val unlocked = ensureCanvasZoomableViewport(locked)
+        assertFalse(unlocked.contains("user-scalable=no"))
+        assertFalse(unlocked.contains("maximum-scale=1.0"))
+        assertTrue(unlocked.contains("width=device-width"))
+        assertTrue(unlocked.contains("initial-scale=1.0"))
+        assertTrue(unlocked.contains("maximum-scale=5.0"))
+        assertTrue(unlocked.contains("user-scalable=yes"))
+
+        val higherMax = """<html><head><meta name='viewport' content='width=device-width; maximum-scale=8; user-scalable=0'></head></html>"""
+        val keptHigher = ensureCanvasZoomableViewport(higherMax)
+        assertFalse(keptHigher.contains("user-scalable=0"))
+        assertTrue(keptHigher.contains("maximum-scale=8"))
+        assertTrue(keptHigher.contains("user-scalable=yes"))
+    }
 }

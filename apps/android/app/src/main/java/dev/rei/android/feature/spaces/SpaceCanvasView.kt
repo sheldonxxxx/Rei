@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -24,8 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +65,7 @@ import dev.rei.android.ui.theme.ReiShapes
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +79,37 @@ import kotlinx.serialization.json.JsonPrimitive
 
 private const val CanvasFileLimitBytes = 15L * 1024 * 1024
 private const val CanvasDocumentMimeType = "text/html"
+
+/**
+ * Imperative zoom handle shared between [SpaceCanvasView] and [SpaceZoomControls] in [SpaceDetailScreen].
+ * WebView pinch gestures update [scale] live; button taps delegate back to the mounted [CanvasHost].
+ */
+@Stable
+class CanvasZoomController {
+    var scale by mutableFloatStateOf(SpaceMinZoom)
+        internal set
+
+    internal var onZoomIn: () -> Unit = {}
+    internal var onZoomOut: () -> Unit = {}
+    internal var onReset: () -> Unit = {}
+
+    fun zoomIn() = onZoomIn()
+    fun zoomOut() = onZoomOut()
+    fun resetZoom() = onReset()
+
+    internal fun attach(zoomIn: () -> Unit, zoomOut: () -> Unit, reset: () -> Unit) {
+        onZoomIn = zoomIn
+        onZoomOut = zoomOut
+        onReset = reset
+    }
+
+    internal fun detach() {
+        onZoomIn = {}
+        onZoomOut = {}
+        onReset = {}
+        scale = SpaceMinZoom
+    }
+}
 
 /**
  * Runs a Tier 2 Canvas Space inside a hardened, isolated WebView (ADR 0027).
@@ -103,6 +138,7 @@ fun SpaceCanvasView(
     onOpenSpace: (spaceId: String) -> Unit,
     onOpenExternal: (String) -> Unit,
     modifier: Modifier = Modifier,
+    zoomController: CanvasZoomController? = null,
 ) {
     val context = LocalContext.current
     val space = detail.space
@@ -119,6 +155,7 @@ fun SpaceCanvasView(
     var showTextVersion by remember(space.id, frameKey) { mutableStateOf(false) }
     var canvasHeight by remember(space.id, frameKey) { mutableIntStateOf(CanvasInitialHeightDp) }
     var crashed by remember(space.id, frameKey) { mutableStateOf(false) }
+    LaunchedEffect(zoomController, space.id, frameKey) { zoomController?.scale = SpaceMinZoom }
     val webViewAvailable = remember(space.id, frameKey) {
         runCatching { WebViewCompat.getCurrentWebViewPackage(context) != null }.getOrDefault(false)
     }
@@ -209,6 +246,10 @@ fun SpaceCanvasView(
                 } else {
                     val currentHost = host
                     if (currentHost != null) {
+                        DisposableEffect(currentHost, zoomController) {
+                            zoomController?.attach(currentHost::zoomIn, currentHost::zoomOut, currentHost::resetZoom)
+                            onDispose { zoomController?.detach() }
+                        }
                         DisposableEffect(currentHost) { onDispose { currentHost.destroy() } }
                         LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { currentHost.pause() }
                         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { currentHost.resume() }
@@ -219,7 +260,7 @@ fun SpaceCanvasView(
                     AndroidView(
                         factory = { viewContext ->
                             val created = runCatching {
-                                CanvasHost(viewContext, nonce, expectedHost, space.canvasAllowCdn, loaded, latest)
+                                CanvasHost(viewContext, nonce, expectedHost, space.canvasAllowCdn, loaded, latest, zoomController)
                             }.getOrNull()
                             if (created == null) {
                                 startFailed = true
@@ -299,6 +340,51 @@ private fun jsLiteral(value: JsonElement): String =
     value.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 /**
+ * WebView subclass that claims parent scroll interception during multi-touch pinch, while zoomed in, or during
+ * horizontal diagram pans, while letting ordinary 100% vertical scrolls reach the outer Space scroll container.
+ */
+private class ZoomableCanvasWebView(
+    context: Context,
+    private val isZoomed: () -> Boolean,
+) : WebView(context) {
+    private var downX = 0f
+    private var downY = 0f
+    private var horizontalClaim = false
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                horizontalClaim = false
+                if (isZoomed()) parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2 || isZoomed()) {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                } else if (!horizontalClaim) {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (abs(dx) > abs(dy) && abs(dx) > 8f && canScrollHorizontally(if (dx < 0) 1 else -1)) {
+                        horizontalClaim = true
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                horizontalClaim = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+}
+
+/**
  * Owns one Canvas WebView for a single loaded frame. Bridge callbacks arrive on the UI thread (WebMessageListener) or
  * on a binder thread (the `@JavascriptInterface` fallback), so every inbound message and outbound script is funneled
  * through the main thread here.
@@ -310,11 +396,19 @@ private class CanvasHost(
     private val allowCdn: Boolean,
     frame: CanvasFrame,
     private val bindings: State<CanvasBindings>,
+    private val zoomController: CanvasZoomController? = null,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val html = injectCanvasStartupScript(frame.html, canvasStartupScript(bindings.value.strings.fileDecode))
+    private val html = injectCanvasStartupScript(
+        ensureCanvasZoomableViewport(frame.html),
+        canvasStartupScript(bindings.value.strings.fileDecode),
+    )
     private val headers = buildCanvasResponseHeaders(frame.csp, allowCdn)
+    private var baseScale = context.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+    private var currentScale = baseScale
+    private var zoomRatio = SpaceMinZoom
+    private var scaledOnce = false
     @Volatile private var destroyed = false
 
     val webView: WebView = createWebView(context)
@@ -328,6 +422,47 @@ private class CanvasHost(
         send(canvasDataMessage(nonce, current.detail.dataModel, current.detail.space.revision))
     }
 
+    fun zoomIn() {
+        if (destroyed) return
+        val target = (zoomRatio * SpaceZoomStep).coerceAtMost(SpaceCanvasMaxZoom)
+        val factor = (target / zoomRatio).coerceIn(SpaceMinZoom, SpaceCanvasMaxZoom)
+        if (factor > 1.001f) {
+            runCatching { webView.zoomBy(factor) }
+            currentScale = (baseScale * target)
+            zoomRatio = target
+            zoomController?.scale = target
+        }
+    }
+
+    fun zoomOut() {
+        if (destroyed) return
+        val raw = zoomRatio / SpaceZoomStep
+        if (raw <= 1.04f) {
+            resetZoom()
+            return
+        }
+        val factor = (raw / zoomRatio).coerceIn(0.01f, 1f)
+        runCatching { webView.zoomBy(factor) }
+        currentScale = (baseScale * raw)
+        zoomRatio = raw
+        zoomController?.scale = raw
+    }
+
+    fun resetZoom() {
+        if (destroyed) return
+        if (zoomRatio > 1.01f) {
+            val factor = (baseScale / currentScale).coerceIn(0.01f, 1f)
+            runCatching { webView.zoomBy(factor) }
+            var guard = 0
+            while (guard++ < 16 && runCatching { webView.zoomOut() }.getOrDefault(false)) {
+                // Step back to minimum scale if zoomBy alone leaves fractional residual zoom.
+            }
+        }
+        currentScale = baseScale
+        zoomRatio = SpaceMinZoom
+        zoomController?.scale = SpaceMinZoom
+    }
+
     fun pause() {
         runCatching { webView.onPause() }
     }
@@ -339,6 +474,7 @@ private class CanvasHost(
     fun destroy() {
         if (destroyed) return
         destroyed = true
+        zoomController?.detach()
         scope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { webView.onPause() }
@@ -348,7 +484,7 @@ private class CanvasHost(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(context: Context): WebView {
-        val view = WebView(context)
+        val view = ZoomableCanvasWebView(context) { zoomRatio > 1.02f }
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
@@ -358,6 +494,9 @@ private class CanvasHost(
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
             setGeolocationEnabled(false)
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_NO_CACHE
             blockNetworkLoads = !allowCdn
@@ -375,6 +514,16 @@ private class CanvasHost(
 
             // No navigation ever loads inside the WebView: links go through window.rei.openLink.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+
+            override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+                if (destroyed) return
+                if (!scaledOnce && oldScale > 0f && oldScale < baseScale) baseScale = oldScale
+                scaledOnce = true
+                if (newScale > 0f && newScale < baseScale) baseScale = newScale
+                currentScale = newScale
+                zoomRatio = canvasZoomRatio(newScale, baseScale)
+                zoomController?.scale = zoomRatio
+            }
 
             // Without returning true the whole app is killed when the renderer dies. Returning true keeps it alive.
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

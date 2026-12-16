@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -20,7 +21,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -38,11 +38,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -222,23 +224,18 @@ fun SpaceDetailScreen(
     }
     val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val contextForExternal = context
+    var a2uiZoom by remember(space.id) { mutableStateOf(SpaceZoomTransform()) }
+    var a2uiViewportSize by remember(space.id) { mutableStateOf(IntSize.Zero) }
+    val canvasZoom = remember(space.id) { CanvasZoomController() }
+    val scrollState = rememberScrollState()
 
     Column(modifier.fillMaxSize()) {
         ReiTopBar(
             title = space.title,
             subtitle = stringResource(R.string.space_detail_revision, space.revision),
+            scrolled = scrollState.value > 0,
             onBack = if (showBack) onClose else null,
             actions = {
-                val chatLabel = stringResource(
-                    if (pairedAgentName.isNotBlank()) R.string.space_detail_ask else R.string.space_detail_chat,
-                    pairedAgentName,
-                )
-                ReiIconButton(
-                    ReiIcons.Chat,
-                    chatLabel,
-                    { act { vm.openPairedChat()?.let(onOpenChat) } },
-                    enabled = !state.chatOpening,
-                )
                 ReiIconButton(
                     ReiIcons.Pin,
                     stringResource(if (space.pinned) R.string.space_detail_unpin else R.string.space_detail_pin),
@@ -318,106 +315,160 @@ fun SpaceDetailScreen(
                 kind = StatusKind.Attention,
             )
         }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(
-                Modifier
-                    .widthIn(max = 900.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                SpaceDetailMetaRow(
-                    detail = detail,
-                    outside = outside,
-                    archived = archived,
-                    pairedAgentName = pairedAgentName,
-                    chatOpening = state.chatOpening,
-                    onChat = {
-                        act {
-                            vm.openPairedChat()?.let(onOpenChat)
-                        }
-                    },
-                )
-                if (space.hasUnreadChanges) {
-                    SpaceCatchUpBanner(
-                        space = space,
-                        unread = unreadRevisions,
-                        busy = state.busy,
-                        onHistory = { sheet = SpaceSheet.History },
-                        onMarkCaughtUp = { write { markCaughtUp() } },
-                    )
-                }
-                if (space.viewKind == SpaceViewKind.Canvas && !archived && !space.canvasAllowCdn && space.canvasCdnHosts.isNotEmpty()) {
-                    CanvasCdnOptInBanner(
-                        hosts = space.canvasCdnHosts,
-                        onAllow = {
-                            write { update(UpdateSpaceRequest(canvasAllowCdn = true)) }
+        val spaceBody: @Composable () -> Unit = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier
+                        .widthIn(max = 900.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 76.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SpaceDetailMetaRow(
+                        detail = detail,
+                        outside = outside,
+                        archived = archived,
+                        pairedAgentName = pairedAgentName,
+                        chatOpening = state.chatOpening,
+                        onChat = {
+                            act {
+                                vm.openPairedChat()?.let(onOpenChat)
+                            }
                         },
                     )
-                }
-                if (space.description.isNotBlank() || space.tags.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (space.description.isNotBlank()) {
-                            Text(
-                                space.description,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (space.tags.isNotEmpty()) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                space.tags.forEach { tag -> SpaceTagChip(tag) }
+                    if (space.hasUnreadChanges) {
+                        SpaceCatchUpBanner(
+                            space = space,
+                            unread = unreadRevisions,
+                            busy = state.busy,
+                            onHistory = { sheet = SpaceSheet.History },
+                            onMarkCaughtUp = { write { markCaughtUp() } },
+                        )
+                    }
+                    if (space.viewKind == SpaceViewKind.Canvas && !archived && !space.canvasAllowCdn && space.canvasCdnHosts.isNotEmpty()) {
+                        CanvasCdnOptInBanner(
+                            hosts = space.canvasCdnHosts,
+                            onAllow = {
+                                write { update(UpdateSpaceRequest(canvasAllowCdn = true)) }
+                            },
+                        )
+                    }
+                    if (space.description.isNotBlank() || space.tags.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (space.description.isNotBlank()) {
+                                Text(
+                                    space.description,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (space.tags.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    space.tags.forEach { tag -> SpaceTagChip(tag) }
+                                }
                             }
                         }
                     }
-                }
-                when (space.viewKind) {
-                    SpaceViewKind.A2ui -> SpaceSurfaceView(
-                        api = api,
-                        surfaceId = space.id,
-                        title = space.title,
-                        revision = space.revision,
-                        components = detail.components,
-                        dataModel = detail.dataModel,
-                        fallback = detail.fallback,
-                        host = host,
-                        state = if (archived) "frozen" else "live",
-                    )
-                    SpaceViewKind.Canvas -> SpaceCanvasView(
-                        api = api,
-                        detail = detail,
-                        darkTheme = darkTheme,
-                        onMutate = { op -> vm.mutate(op) },
-                        onAction = { payload ->
-                            if (archived) throw SpaceArchivedException()
-                            val actionName = (payload["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
-                            val contextObj = payload["context"] as? JsonObject ?: JsonObject(emptyMap())
-                            val envelope = buildJsonObject {
-                                put("version", "1.0")
-                                put("action", buildJsonObject {
-                                    put("name", actionName)
-                                    put("surfaceId", space.id)
-                                    put("sourceComponentId", "canvas")
-                                    put("timestamp", Instant.now().toString())
-                                    put("context", contextObj)
-                                })
-                            }
-                            vm.dispatchAction(envelope)?.let { response ->
-                                buildJsonObject {
-                                    put("sessionId", response.sessionId)
-                                    put("messageId", response.messageId)
-                                    put("runId", response.runId)
+                    when (space.viewKind) {
+                        SpaceViewKind.A2ui -> SpaceSurfaceView(
+                            api = api,
+                            surfaceId = space.id,
+                            title = space.title,
+                            revision = space.revision,
+                            components = detail.components,
+                            dataModel = detail.dataModel,
+                            fallback = detail.fallback,
+                            host = host,
+                            state = if (archived) "frozen" else "live",
+                        )
+                        SpaceViewKind.Canvas -> SpaceCanvasView(
+                            api = api,
+                            detail = detail,
+                            darkTheme = darkTheme,
+                            onMutate = { op -> vm.mutate(op) },
+                            onAction = { payload ->
+                                if (archived) throw SpaceArchivedException()
+                                val actionName = (payload["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                                val contextObj = payload["context"] as? JsonObject ?: JsonObject(emptyMap())
+                                val envelope = buildJsonObject {
+                                    put("version", "1.0")
+                                    put("action", buildJsonObject {
+                                        put("name", actionName)
+                                        put("surfaceId", space.id)
+                                        put("sourceComponentId", "canvas")
+                                        put("timestamp", Instant.now().toString())
+                                        put("context", contextObj)
+                                    })
                                 }
-                            }
-                        },
-                        onOpenFile = { fileId, versionId -> opener?.openFile(fileId, versionId) },
-                        onOpenPage = { pageId, section -> opener?.openPage(pageId, section) },
-                        onOpenSpace = onOpenSpace,
-                        onOpenExternal = { url -> openExternalLink(contextForExternal, url) },
-                    )
+                                vm.dispatchAction(envelope)?.let { response ->
+                                    buildJsonObject {
+                                        put("sessionId", response.sessionId)
+                                        put("messageId", response.messageId)
+                                        put("runId", response.runId)
+                                    }
+                                }
+                            },
+                            onOpenFile = { fileId, versionId -> opener?.openFile(fileId, versionId) },
+                            onOpenPage = { pageId, section -> opener?.openPage(pageId, section) },
+                            onOpenSpace = onOpenSpace,
+                            onOpenExternal = { url -> openExternalLink(contextForExternal, url) },
+                            zoomController = canvasZoom,
+                        )
+                    }
                 }
             }
+        }
+        Box(Modifier.fillMaxSize()) {
+            if (space.viewKind == SpaceViewKind.A2ui) {
+                ZoomableSpaceViewport(
+                    transform = a2uiZoom,
+                    onTransformChange = { a2uiZoom = it },
+                    onViewportSizeChange = { a2uiViewportSize = it },
+                    resetKey = space.id,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    spaceBody()
+                }
+            } else {
+                spaceBody()
+            }
+            SpaceZoomControls(
+                scale = if (space.viewKind == SpaceViewKind.Canvas) canvasZoom.scale else a2uiZoom.scale,
+                maxScale = if (space.viewKind == SpaceViewKind.Canvas) SpaceCanvasMaxZoom else SpaceMaxZoom,
+                onZoomIn = {
+                    if (space.viewKind == SpaceViewKind.Canvas) {
+                        canvasZoom.zoomIn()
+                    } else {
+                        a2uiZoom = stepZoom(
+                            a2uiZoom,
+                            zoomIn = true,
+                            viewportWidth = a2uiViewportSize.width.toFloat(),
+                            viewportHeight = a2uiViewportSize.height.toFloat(),
+                        )
+                    }
+                },
+                onZoomOut = {
+                    if (space.viewKind == SpaceViewKind.Canvas) {
+                        canvasZoom.zoomOut()
+                    } else {
+                        a2uiZoom = stepZoom(
+                            a2uiZoom,
+                            zoomIn = false,
+                            viewportWidth = a2uiViewportSize.width.toFloat(),
+                            viewportHeight = a2uiViewportSize.height.toFloat(),
+                        )
+                    }
+                },
+                onReset = {
+                    if (space.viewKind == SpaceViewKind.Canvas) {
+                        canvasZoom.resetZoom()
+                    } else {
+                        a2uiZoom = SpaceZoomTransform()
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+            )
         }
     }
 
@@ -490,51 +541,88 @@ internal fun SpaceDetailMetaRow(
     onChat: () -> Unit,
 ) {
     val space = detail.space
-    FlowRow(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SpaceDetailBadge(stringResource(R.string.space_detail_revision, space.revision))
-        if (space.viewKind == SpaceViewKind.Canvas) {
-            SpaceDetailBadge(stringResource(R.string.space_detail_badge_canvas), icon = ReiIcons.Grid)
+    val hasBadges = space.viewKind == SpaceViewKind.Canvas ||
+        (space.pinned && space.pinScheduleJson != null) ||
+        archived ||
+        outside
+    val badges: @Composable () -> Unit = {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (space.viewKind == SpaceViewKind.Canvas) {
+                SpaceDetailBadge(stringResource(R.string.space_detail_badge_canvas), icon = ReiIcons.Grid)
+            }
+            if (space.viewKind == SpaceViewKind.Canvas && space.canvasAllowCdn) {
+                SpaceDetailBadge(stringResource(R.string.space_detail_badge_cdn))
+            }
+            if (space.pinned && space.pinScheduleJson != null) {
+                SpaceDetailBadge(stringResource(R.string.space_detail_badge_scheduled), icon = ReiIcons.Clock)
+            }
+            if (archived) {
+                SpaceDetailBadge(stringResource(R.string.space_detail_badge_archived))
+            }
+            if (outside) {
+                val outsideDescription = stringResource(R.string.space_detail_outside_explainer)
+                val outsideState = stringResource(R.string.space_detail_outside_content_state, outsideDescription)
+                Surface(
+                    shape = ReiShapes.Pill,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.semantics { contentDescription = outsideState },
+                ) {
+                    Text(
+                        stringResource(R.string.space_detail_badge_outside),
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
         }
-        if (space.viewKind == SpaceViewKind.Canvas && space.canvasAllowCdn) {
-            SpaceDetailBadge(stringResource(R.string.space_detail_badge_cdn))
-        }
-        if (space.pinned && space.pinScheduleJson != null) {
-            SpaceDetailBadge(stringResource(R.string.space_detail_badge_scheduled), icon = ReiIcons.Clock)
-        }
-        if (archived) {
-            SpaceDetailBadge(stringResource(R.string.space_detail_badge_archived))
-        }
-        if (outside) {
-            val outsideDescription = stringResource(R.string.space_detail_outside_explainer)
-            val outsideState = stringResource(R.string.space_detail_outside_content_state, outsideDescription)
-            Surface(
-                shape = ReiShapes.Pill,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier.semantics { contentDescription = outsideState },
+    }
+    val askButton: @Composable () -> Unit = {
+        Surface(
+            onClick = onChat,
+            enabled = !chatOpening,
+            shape = ReiShapes.Pill,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Row(
+                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Icon(ReiIcons.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                 Text(
-                    stringResource(R.string.space_detail_badge_outside),
-                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium,
+                    text = if (pairedAgentName.isNotBlank()) stringResource(R.string.space_detail_ask, pairedAgentName) else stringResource(R.string.space_detail_chat),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        FilledTonalButton(
-            onClick = onChat,
-            enabled = !chatOpening,
-            modifier = Modifier.heightIn(min = 48.dp),
-            shape = ReiShapes.Pill,
-        ) {
-            Icon(ReiIcons.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(
-                text = if (pairedAgentName.isNotBlank()) stringResource(R.string.space_detail_ask, pairedAgentName) else stringResource(R.string.space_detail_chat),
-                modifier = Modifier.padding(start = 8.dp),
-            )
+    }
+    val largeFont = LocalDensity.current.fontScale >= 1.5f
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        when {
+            !hasBadges -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) { askButton() }
+            maxWidth < 340.dp || largeFont -> Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                badges()
+                askButton()
+            }
+            else -> Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) { badges() }
+                askButton()
+            }
         }
     }
 }
@@ -547,7 +635,7 @@ private fun SpaceDetailBadge(text: String, icon: androidx.compose.ui.graphics.ve
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {

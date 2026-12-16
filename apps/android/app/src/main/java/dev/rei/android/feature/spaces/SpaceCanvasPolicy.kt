@@ -367,10 +367,15 @@ fun canvasStartupScript(fileDecodeError: String): String = """
 
 private val CanvasHeadTag = Regex("<head\\b[^>]*>", RegexOption.IGNORE_CASE)
 private val CanvasHtmlTag = Regex("<html\\b[^>]*>", RegexOption.IGNORE_CASE)
+private val CanvasViewportMetaTag =
+    Regex("""<meta\b[^>]*\bname\s*=\s*(?:"viewport"|'viewport'|viewport)(?=[\s/>])[^>]*>""", RegexOption.IGNORE_CASE)
+private val CanvasMetaContentAttr =
+    Regex("""\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", RegexOption.IGNORE_CASE)
+private const val DefaultZoomableViewportMeta =
+    """<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">"""
 
-/** Puts [script] immediately after the opening `<head>` tag (or wraps the document when it has no head). */
-fun injectCanvasStartupScript(html: String, script: String): String {
-    val tag = "<script>$script</script>"
+/** Inserts [tag] immediately after the opening `<head>` tag (or wraps the document when it has no head). */
+private fun insertIntoCanvasHead(html: String, tag: String): String {
     val head = CanvasHeadTag.find(html)
     if (head != null) {
         val at = head.range.last + 1
@@ -382,4 +387,57 @@ fun injectCanvasStartupScript(html: String, script: String): String {
         return html.substring(0, at) + "<head>" + tag + "</head>" + html.substring(at)
     }
     return "<!doctype html><html><head>" + tag + "</head><body>" + html + "</body></html>"
+}
+
+/** Puts [script] immediately after the opening `<head>` tag (or wraps the document when it has no head). */
+fun injectCanvasStartupScript(html: String, script: String): String =
+    insertIntoCanvasHead(html, "<script>$script</script>")
+
+/**
+ * Ensures the Canvas document allows pinch-to-zoom up to [SpaceCanvasMaxZoom]: injects a zoomable viewport meta tag
+ * when missing, or strips restrictive `user-scalable` / low `maximum-scale` directives from an existing one.
+ */
+fun ensureCanvasZoomableViewport(html: String): String {
+    val existing = CanvasViewportMetaTag.find(html)
+    if (existing == null) return insertIntoCanvasHead(html, DefaultZoomableViewportMeta)
+    val tag = existing.value
+    val contentMatch = CanvasMetaContentAttr.find(tag)
+    val updatedTag = if (contentMatch == null) {
+        tag.dropLast(1) + """ content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">"""
+    } else {
+        val rawContent = contentMatch.groupValues.drop(1).firstOrNull { it.isNotEmpty() }.orEmpty()
+        var hasHighMaxScale = false
+        val kept = rawContent.split(',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .filter { directive ->
+                val parts = directive.split('=', limit = 2)
+                val key = parts[0].trim().lowercase(Locale.ROOT)
+                val value = parts.getOrNull(1)?.trim()
+                when (key) {
+                    "user-scalable" -> false
+                    "maximum-scale" -> {
+                        val numeric = value?.toFloatOrNull()
+                        val keep = numeric != null && numeric.isFinite() && numeric >= SpaceCanvasMaxZoom
+                        if (keep) hasHighMaxScale = true
+                        keep
+                    }
+                    else -> true
+                }
+            }
+            .toMutableList()
+        if (!hasHighMaxScale) kept.add("maximum-scale=5.0")
+        kept.add("user-scalable=yes")
+        val nextContent = """content="${kept.joinToString(", ")}""""
+        tag.replaceRange(contentMatch.range, nextContent)
+    }
+    return html.replaceRange(existing.range, updatedTag)
+}
+
+/** Converts WebView scale values into a clamped `1f..SpaceCanvasMaxZoom` zoom ratio relative to [baseScale]. */
+fun canvasZoomRatio(currentScale: Float, baseScale: Float): Float {
+    if (!currentScale.isFinite() || !baseScale.isFinite() || currentScale <= 0f || baseScale <= 0f) {
+        return SpaceMinZoom
+    }
+    return (currentScale / baseScale).coerceIn(SpaceMinZoom, SpaceCanvasMaxZoom)
 }

@@ -240,6 +240,7 @@ class SpacesUiTest {
         }
         compose.onNodeWithText("Ask Rei").assertIsDisplayed().performClick()
         assertEquals(1, chats)
+        compose.onNodeWithText("r3").assertDoesNotExist()
         compose.onNodeWithText("Canvas").assertIsDisplayed()
         compose.onNodeWithText("CDN").assertIsDisplayed()
         compose.onNodeWithText("Scheduled").assertIsDisplayed()
