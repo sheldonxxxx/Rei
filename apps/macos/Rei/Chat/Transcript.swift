@@ -485,7 +485,7 @@ private struct ChatMessageRow: View {
 
   @ViewBuilder private var userFooter: some View {
     if isVersioned || canEdit || !message.text.isEmpty {
-      HStack(spacing: 2) {
+      HStack(spacing: 8) {
         versionControls
         if canEdit {
           footerButton("Edit", systemImage: "pencil") {
@@ -532,7 +532,7 @@ private struct ChatMessageRow: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if hasActions {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
           if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy reply") }
           if canFork {
             footerButton("Fork from here", systemImage: "arrow.triangle.branch") { forking = true }
