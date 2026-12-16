@@ -107,6 +107,9 @@ struct LinkRequest: Codable, Sendable {
     case signedOut
     /// Close the link and turn every switch off.
     case stopLending
+    /// Rei.app is quitting with "Quit Rei Link with Rei" on: close the link and device work, keep saved switches,
+    /// and quit.
+    case quit
     /// Open browser pairing: the status carries the eight-character Crockford Base32 code for the extension.
     case pairBrowser
     /// Forget the paired browser extension.

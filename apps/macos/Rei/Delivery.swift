@@ -14,6 +14,16 @@ final class Delivery: NSObject, NSApplicationDelegate {
     OutsideClick.install()
   }
 
+  /// When "Quit Rei Link with Rei" is on, close the helper before Rei exits so both quit together.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard LinkHelper.shared.quitsWithRei else { return .terminateNow }
+    Task { @MainActor in
+      await LinkHelper.shared.quitForApp()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func enroll(_ model: Workspace) {
     enrollment = model.id
     model.delivery = "Registering this device…"

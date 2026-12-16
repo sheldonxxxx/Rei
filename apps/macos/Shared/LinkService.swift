@@ -20,6 +20,8 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var server: String?
   /// "Lend from this Mac": the link is open while this is on.
   var lend = false
+  /// "Quit Rei Link with Rei": close Rei Link when Rei.app quits instead of lending in the background.
+  var quitWithApp = false
   /// Lend the owner's browser (needs the Rei extension).
   var browser = false
   /// Also copy finished browser downloads to ~/Downloads (off by default; Library gets them regardless).
@@ -50,6 +52,7 @@ struct LinkSettings: Codable, Equatable, Sendable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     server = try c.decodeIfPresent(String.self, forKey: .server)
     lend = try c.decodeIfPresent(Bool.self, forKey: .lend) ?? false
+    quitWithApp = try c.decodeIfPresent(Bool.self, forKey: .quitWithApp) ?? false
     browser = try c.decodeIfPresent(Bool.self, forKey: .browser) ?? false
     browserSaveToDownloads = try c.decodeIfPresent(Bool.self, forKey: .browserSaveToDownloads) ?? false
     browserHumanInput = try c.decodeIfPresent(Bool.self, forKey: .browserHumanInput) ?? false

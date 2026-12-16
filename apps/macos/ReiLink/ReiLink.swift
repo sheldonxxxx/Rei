@@ -4,9 +4,10 @@ import Security
 import ServiceManagement
 
 /// Rei Link: the helper that lends this Mac to Rei (ADR 0033). It runs outside the App Sandbox, keeps running after
-/// Rei.app quits, and holds the device link while lending is on. Rei.app opens it and changes its settings over a
-/// Unix socket (Shared/LinkSocket.swift). While lending is on it opens itself at login; when lending stops it
-/// unregisters and quits. (A sandboxed app may register only sandboxed login items, so Rei.app cannot do it.)
+/// Rei.app quits unless "Quit Rei Link with Rei" is on, and holds the device link while lending is on. Rei.app opens
+/// it and changes its settings over a Unix socket (Shared/LinkSocket.swift). While lending is on (and not tied to
+/// Rei.app) it opens itself at login; when lending stops it unregisters and quits. (A sandboxed app may register only
+/// sandboxed login items, so Rei.app cannot do it.)
 @main
 @MainActor
 enum ReiLinkMain {
@@ -38,6 +39,7 @@ final class LinkController {
       : FileMcpSecretStore(url: FileManager.default.temporaryDirectory.appending(path: "rei-link-dev-mcp.json")))
   private lazy var envStreams = EnvStreams(client: client)
   private var idleQuit: Task<Void, Never>?
+  private var quitting = false
 
   var settings: LinkSettings { store.settings }
 
@@ -137,6 +139,7 @@ final class LinkController {
       case .signedIn: if let server = request.server { signedIn(server) }
       case .signedOut: signedOut()
       case .stopLending: stopLending()
+      case .quit: quitForReiSoon()
       case .pairBrowser: if settings.lend && settings.browser { _ = relay.beginPairing() }
       case .unpairBrowser: relay.unpair()
       case .setMcpSecrets: if let update = request.mcpSecrets { mcp.setSecrets(update) }
@@ -174,6 +177,37 @@ final class LinkController {
     apply()
   }
 
+  /// Gives the socket reply a moment to go out, then quits tied to Rei.app.
+  private func quitForReiSoon() {
+    Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(100))
+      self?.quitForRei()
+    }
+  }
+
+  /// Rei.app is quitting with "Quit Rei Link with Rei" on: close the link and device work, leave the saved switches
+  /// as they are, and quit. Rei opens Rei Link again next time it starts with lending on.
+  private func quitForRei() {
+    quitting = true
+    idleQuit?.cancel()
+    idleQuit = nil
+    let settings = store.settings
+    relay.set(
+      on: false, blocked: settings.blockedOrigins, saveToDownloads: settings.browserSaveToDownloads,
+      tabPlacement: settings.browserTabPlacement.rawValue)
+    mcp.set(settings.mcpServers, lending: false)
+    envStreams.set(settings, lending: false)
+    client.set(target: nil, offers: LinkWire.Offers())
+    hotKey.unregister()
+    if DevLink.target == nil,
+      SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval
+    {
+      try? SMAppService.mainApp.unregister()
+    }
+    server?.stop()
+    NSApp.terminate(nil)
+  }
+
   /// Brings the link, the status item and the shortcut in line with the settings.
   private func apply() {
     let settings = store.settings
@@ -193,12 +227,16 @@ final class LinkController {
       hotKey.unregister()
     }
     refresh()
-    if DevLink.target == nil { openAtLogin(settings.lend) }
+    if DevLink.target == nil { manageLoginItem(settings) }
   }
 
   /// Opens, updates or closes the device link to match the settings and what is connected.
   private func link() {
     let settings = store.settings
+    guard !quitting else {
+      client.set(target: nil, offers: LinkWire.Offers())
+      return
+    }
     if settings.lend, let server = settings.server {
       if let token = DevLink.target?.token ?? Credential.read(server) {
         client.set(target: (server, token), offers: offers(settings))
@@ -210,17 +248,19 @@ final class LinkController {
     }
   }
 
-  /// Opens at login while lending; otherwise unregisters and quits once Rei.app has had its answer.
-  private func openAtLogin(_ lending: Bool) {
+  /// Opens at login while lending and not tied to Rei.app; unregisters otherwise, and once nothing is lent quits after
+  /// Rei.app has had its answer.
+  private func manageLoginItem(_ settings: LinkSettings) {
     idleQuit?.cancel()
     idleQuit = nil
-    if lending {
+    if settings.lend, !settings.quitWithApp {
       if SMAppService.mainApp.status != .enabled { try? SMAppService.mainApp.register() }
       return
     }
     if SMAppService.mainApp.status == .enabled || SMAppService.mainApp.status == .requiresApproval {
       try? SMAppService.mainApp.unregister()
     }
+    guard !settings.lend else { return }
     idleQuit = Task { [weak self] in
       // Long enough for Rei.app to read the reply and send what it opened Rei Link for.
       try? await Task.sleep(for: .seconds(15))

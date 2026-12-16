@@ -148,7 +148,7 @@ The **Blocked sites** list on the Browser tab names sites the agent can never op
 
 ### Stop
 
-**Stop Lending** (or its shortcut, ⌃⌥⌘. by default) closes the link: Chrome closes the windows Rei opened, lets go of the tabs you lent, and the server reports the Mac offline. Turning off **Lend your browser** does the same for the browser alone.
+**Stop Lending** (or its shortcut, ⌃⌥⌘. by default) closes the link: Chrome closes the windows Rei opened, lets go of the tabs you lent, and the server reports the Mac offline. Turning off **Lend your browser** does the same for the browser alone. **Quit Rei Link with Rei** in **Settings → This Mac** closes Rei Link and stops lending when you quit Rei, without turning the saved lending switches off; it starts again the next time you open Rei while lending is on.
 
 ## Your folders (Rei for Mac)
 

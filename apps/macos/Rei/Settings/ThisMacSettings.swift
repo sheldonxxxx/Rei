@@ -36,7 +36,12 @@ enum ThisMacTab: String, Hashable {
 
 /// The settings Rei Link holds, or the defaults while it is not running.
 @MainActor
-func linkSettings() -> LinkSettings { LinkHelper.shared.status?.settings ?? LinkSettings() }
+func linkSettings() -> LinkSettings {
+  if let settings = LinkHelper.shared.status?.settings { return settings }
+  var settings = LinkSettings()
+  settings.quitWithApp = UserDefaults.standard.bool(forKey: LinkHelper.quitWithReiKey)
+  return settings
+}
 
 @MainActor
 func changeLinkSettings(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
@@ -74,10 +79,23 @@ private struct ThisMacLending: View {
         Toggle(isOn: Binding(get: { settings.lend }, set: { on in change(model) { $0.lend = on } })) {
           GeneralLabel(
             "Lend from this Mac",
-            help: "Rei Link keeps this Mac linked to Rei, even after Rei quits. Only what you turn on is lent.")
+            help: "Rei Link keeps this Mac linked to Rei while lending. Only what you turn on is lent.")
         }
         .toggleStyle(.switch)
         .disabled(!link.available)
+        Toggle(isOn: Binding(
+          get: { settings.quitWithApp },
+          set: { on in
+            UserDefaults.standard.set(on, forKey: LinkHelper.quitWithReiKey)
+            change(model) { $0.quitWithApp = on }
+          }
+        )) {
+          GeneralLabel(
+            "Quit Rei Link with Rei",
+            help: "Close Rei Link and stop lending when you quit Rei. It opens again next time you open Rei with lending on. Off keeps Rei Link lending in the background after Rei quits.")
+        }
+        .toggleStyle(.switch)
+        .disabled(!link.available || !settings.lend)
         if !link.available {
           Text("Lending needs a team-signed build of Rei.").foregroundStyle(Ink.support)
         }
