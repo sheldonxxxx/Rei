@@ -2,14 +2,20 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.R
 import dev.rei.android.data.ChatProfile
+import dev.rei.android.data.ReiApi
+import dev.rei.android.data.SpaceSummary
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
+import dev.rei.android.feature.agents.AgentAccess
+import dev.rei.android.feature.agents.AgentCapability
+import dev.rei.android.feature.agents.agentAccess
 import dev.rei.android.ui.UiText
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -53,6 +59,7 @@ internal data class TriggerDraft(
     val catchUp: String = "once",
     val overlap: String = "skip",
     val allow: List<TriggerAllowance> = emptyList(),
+    val spaceId: String = "",
 ) {
     fun withReport(next: String) = copy(report = next, hideInList = if (visibilityExplicit) hideInList else next != "never")
 
@@ -81,6 +88,7 @@ internal data class TriggerDraft(
                 lateness = value.optionalString("latenessMinutes").orEmpty(),
                 catchUp = value.optionalString("catchUp") ?: "once",
                 overlap = value.optionalString("overlap") ?: "skip",
+                spaceId = value.optionalString("spaceId").orEmpty(),
                 allow = value.objects("allow").mapNotNull { entry ->
                     val tool = entry.optionalString("tool") ?: return@mapNotNull null
                     TriggerAllowance(tool, entry.optionalString("destination"), entry.optionalString("label") ?: tool)
@@ -89,6 +97,34 @@ internal data class TriggerDraft(
         }
     }
 }
+
+/** The agents' Spaces access, for filtering a trigger's target Space picker. */
+internal suspend fun ReiApi.triggerAgentAccess(): Map<String, AgentAccess> =
+    request("GET", listOf("api", "agents")).objects("agents").mapNotNull { agent ->
+        agent.optionalString("id")?.let { it to agent.agentAccess() }
+    }.toMap()
+
+/** Active Spaces the trigger's agent may write to: the server requires Spaces read & write within the allowed scope. */
+internal fun triggerTargetSpaces(spaces: List<SpaceSummary>, access: AgentAccess?): List<SpaceSummary> {
+    if (access == null || access[AgentCapability.Spaces] != "read_write") return emptyList()
+    val allowed = access.spaceIds
+    return spaces.filter { allowed == null || it.id in allowed }
+}
+
+internal fun triggerSpaceAccessible(access: AgentAccess?, spaceId: String): Boolean {
+    if (access == null || spaceId.isBlank()) return false
+    if (access[AgentCapability.Spaces] != "read_write") return false
+    val allowed = access.spaceIds
+    return allowed == null || spaceId in allowed
+}
+
+/** Switches the agent for a new trigger and drops a target Space the new agent cannot write to. */
+internal fun TriggerDraft.withAgent(agentId: String, defaultProfile: String, access: AgentAccess?): TriggerDraft = copy(
+    agentId = agentId,
+    profile = defaultProfile,
+    skill = "",
+    spaceId = spaceId.takeIf { triggerSpaceAccessible(access, it) }.orEmpty(),
+)
 
 internal fun JsonObject.arrayStrings(key: String): List<String>? =
     (get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
@@ -145,6 +181,15 @@ internal fun buildTriggerSubmission(draft: TriggerDraft, baseline: TriggerDraft?
         }
         putChange("start", start, baseline?.let(::buildStart))
         putChange("action", action, baseline?.let(::buildAction))
+        val spaceId = draft.spaceId.ifBlank { null }
+        if (baseline == null) {
+            if (spaceId != null) put("spaceId", spaceId)
+        } else {
+            val previousSpaceId = baseline.spaceId.ifBlank { null }
+            if (spaceId != previousSpaceId) {
+                if (spaceId == null) put("spaceId", JsonNull) else put("spaceId", spaceId)
+            }
+        }
         if (draft.landing != baseline?.landing) put("landing", draft.landing)
         val reportingChanged = draft.report != baseline?.report
         if (reportingChanged) put("report", draft.report)

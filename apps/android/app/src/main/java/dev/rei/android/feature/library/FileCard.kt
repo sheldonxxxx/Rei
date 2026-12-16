@@ -73,6 +73,7 @@ fun fileIcon(name: String, mediaType: String): ImageVector {
         else -> when (previewKind(name, mediaType)) {
             PreviewKind.Image -> ReiIcons.Image
             PreviewKind.Html -> ReiIcons.Code
+            PreviewKind.Audio -> ReiIcons.Music
             PreviewKind.Text -> if (lower.substringAfterLast('.', "") in sourceExtensions) ReiIcons.Code else ReiIcons.Page
             PreviewKind.Markdown -> ReiIcons.Page
             else -> ReiIcons.File

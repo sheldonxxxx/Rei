@@ -27,6 +27,7 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
     Chat(R.string.drawer_dest_chat),
     Library(R.string.drawer_dest_library, ReiIcons.Library),
     Knowledge(R.string.drawer_dest_knowledge, ReiIcons.Knowledge),
+    Spaces(R.string.drawer_dest_spaces, ReiIcons.Spaces),
     Activity(R.string.drawer_dest_activity, ReiIcons.Activity),
     Settings(R.string.drawer_dest_settings, ReiIcons.Settings),
 
@@ -38,6 +39,7 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
         Chat -> ChatRoute
         Library -> LibraryRoute
         Knowledge -> KnowledgeRoute
+        Spaces -> SpacesRoute
         Activity -> ActivityRoute
         Settings -> SettingsRoute
         Search -> SearchRoute
@@ -50,6 +52,7 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
             return when {
                 chain.any { it.hasRoute<LibraryRoute>() || it.hasRoute<FileViewerRoute>() } -> Library
                 chain.any { it.hasRoute<KnowledgeRoute>() || it.hasRoute<KnowledgePageRoute>() } -> Knowledge
+                chain.any { it.hasRoute<SpacesRoute>() || it.hasRoute<SpaceDetailRoute>() } -> Spaces
                 chain.any { it.hasRoute<ActivityRoute>() } -> Activity
                 chain.any { it.hasRoute<SearchRoute>() } -> Search
                 chain.any {
@@ -81,6 +84,8 @@ enum class Destination(@StringRes val labelRes: Int, val icon: ImageVector? = nu
 @Serializable data object LibraryRoute
 @Serializable data object KnowledgeRoute
 @Serializable data class KnowledgePageRoute(val target: String, val anchor: String? = null, val parentId: String? = null)
+@Serializable data object SpacesRoute
+@Serializable data class SpaceDetailRoute(val spaceId: String)
 @Serializable data class FileViewerRoute(val fileId: String, val versionId: String? = null)
 @Serializable data class BrowserRoute(val sessionId: String)
 @Serializable data object ActivityRoute

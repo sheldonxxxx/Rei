@@ -51,6 +51,9 @@ import dev.rei.android.BuildConfig
 import dev.rei.android.R
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.Session
+import dev.rei.android.data.SpaceStatus
+import dev.rei.android.data.SpaceSummary
+import dev.rei.android.data.SpaceViewKind
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.AgentAvatar
 import dev.rei.android.ui.components.ReiIconButton
@@ -74,6 +77,7 @@ class DrawerActions(
     val onChatActions: (Session) -> Unit,
     val onShowTriggers: (Boolean) -> Unit,
     val onLoadMore: () -> Unit,
+    val onOpenSpace: (String) -> Unit = {},
 )
 
 /**
@@ -113,9 +117,22 @@ fun ReiDrawerContent(
                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     NavRow(stringResource(R.string.drawer_dest_library), ReiIcons.Library, current == Destination.Library) { actions.onNavigate(Destination.Library) }
                     NavRow(stringResource(R.string.drawer_dest_knowledge), ReiIcons.Knowledge, current == Destination.Knowledge) { actions.onNavigate(Destination.Knowledge) }
+                    NavRow(stringResource(R.string.drawer_dest_spaces), ReiIcons.Spaces, current == Destination.Spaces) { actions.onNavigate(Destination.Spaces) }
                     NavRow(stringResource(R.string.drawer_dest_activity), ReiIcons.Activity, current == Destination.Activity, badge = state.attentionCount) {
                         actions.onNavigate(Destination.Activity)
                     }
+                }
+            }
+            if (state.pinnedSpaces.isNotEmpty()) {
+                item(key = "pinned-spaces-head", contentType = "pinned-spaces-head") {
+                    SectionHeader(stringResource(R.string.drawer_pinned_spaces), Modifier.padding(top = 4.dp))
+                }
+                items(state.pinnedSpaces, key = { "pinned-space-${it.id}" }, contentType = { "pinned-space" }) { space ->
+                    PinnedSpaceRow(
+                        space = space,
+                        selected = state.openSpaceId == space.id,
+                        onClick = { actions.onOpenSpace(space.id) },
+                    )
                 }
             }
             if (state.agents.isNotEmpty()) {
@@ -191,6 +208,32 @@ fun ReiDrawerContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/** One pinned Space in the drawer: view-kind icon, title, and an unread dot paired with a state description. */
+@Composable
+private fun PinnedSpaceRow(space: SpaceSummary, selected: Boolean, onClick: () -> Unit) {
+    val canvas = space.viewKind == SpaceViewKind.Canvas
+    val state = listOfNotNull(
+        if (canvas) stringResource(R.string.drawer_space_canvas) else null,
+        if (space.hasUnreadChanges) stringResource(R.string.drawer_space_updated) else null,
+    ).joinToString(", ").ifEmpty { null }
+    SelectableRow(selected = selected, onClick = onClick, modifier = Modifier.heightIn(min = 48.dp), stateDescriptionText = state) {
+        Icon(
+            if (canvas) ReiIcons.Code else ReiIcons.Spaces,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            space.title,
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (space.hasUnreadChanges) Dot(MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -314,6 +357,50 @@ private fun ReiDrawerPreview() = ReiScreenPreviewSurface {
         Session(id = "s1", agentId = "a1", title = "Weekly briefing", preview = "", origin = "chat", status = "idle", unread = 0, pinned = true),
         Session(id = "s3", agentId = "a1", title = "Q3 release checklist", preview = "", origin = "chat", status = "working", unread = 1),
     )
+    val pinnedSpaces = listOf(
+        SpaceSummary(
+            id = "sp1",
+            title = "Kyoto trip plan",
+            description = "",
+            tags = emptyList(),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.A2ui,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 3,
+            lastViewedRevision = 2,
+            hasUnreadChanges = true,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 1_700_000_000_000L,
+            updatedAt = 1_700_000_100_000L,
+            trashedAt = null,
+        ),
+        SpaceSummary(
+            id = "sp2",
+            title = "Reading dashboard",
+            description = "",
+            tags = emptyList(),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.Canvas,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 1,
+            lastViewedRevision = 1,
+            hasUnreadChanges = false,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 1_700_000_000_000L,
+            updatedAt = 1_700_000_100_000L,
+            trashedAt = null,
+        ),
+    )
     ReiDrawerContent(
         state = DrawerUiState(
             agents = agents,
@@ -323,6 +410,7 @@ private fun ReiDrawerPreview() = ReiScreenPreviewSurface {
             attentionCount = 2,
             attentionSessionIds = setOf("s3"),
             loaded = true,
+            pinnedSpaces = pinnedSpaces,
         ),
         current = Destination.Chat,
         actions = DrawerActions(
@@ -335,6 +423,7 @@ private fun ReiDrawerPreview() = ReiScreenPreviewSurface {
             onChatActions = {},
             onShowTriggers = {},
             onLoadMore = {},
+            onOpenSpace = {},
         ),
     )
 }

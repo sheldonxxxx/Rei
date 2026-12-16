@@ -46,6 +46,7 @@ sealed interface ViewerContent {
     data object Loading : ViewerContent
     class Words(val text: String, val truncated: Boolean, val markdown: Boolean) : ViewerContent
     class Picture(val bitmap: ImageBitmap) : ViewerContent
+    class Audio(val bytes: ByteArray, val name: String) : ViewerContent
     class Document(val bytes: ByteArray, val name: String, val mediaType: String) : ViewerContent
 
     /** No preview for this kind (or it failed): [message] says why; Download is still offered. */
@@ -169,7 +170,11 @@ class FileViewerViewModel(
         val compat = mutable.value.compatibility && kind == PreviewKind.Office
         val content = try {
             when (kind) {
-                PreviewKind.Audio, PreviewKind.Video, PreviewKind.Unsupported ->
+                PreviewKind.Audio -> {
+                    val (bytes, _) = fetch(api, version, MaxBytes, truncate = false, compat = false)
+                    ViewerContent.Audio(bytes, version.name)
+                }
+                PreviewKind.Video, PreviewKind.Unsupported ->
                     ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
                 PreviewKind.Text, PreviewKind.Markdown, PreviewKind.Html, PreviewKind.Csv -> {
                     val (bytes, cut) = fetch(api, version, MaxTextBytes, truncate = true, compat = false)
@@ -189,7 +194,7 @@ class FileViewerViewModel(
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
-            ViewerContent.Unavailable(failure.asUiText(UiText.Resource(R.string.viewer_err_preview_generic)), retry = true)
+            previewUnavailable(failure)
         }
         // A newer choice may have replaced this version while the bytes were arriving.
         mutable.update { if (it.shown?.versionId == version.versionId && it.compatibility == compat) it.copy(content = content) else it }
@@ -328,4 +333,11 @@ class FileViewerViewModel(
             }
         }
     }
+}
+
+/** Maps a preview failure to the empty state; an oversized file can only be downloaded, not retried. */
+internal fun previewUnavailable(failure: Exception): ViewerContent.Unavailable {
+    val message = failure.asUiText(UiText.Resource(R.string.viewer_err_preview_generic))
+    val tooLarge = failure is ReiStateException && failure.uiText == UiText.Resource(R.string.viewer_err_too_large)
+    return ViewerContent.Unavailable(message, retry = !tooLarge)
 }

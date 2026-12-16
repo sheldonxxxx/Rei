@@ -15,6 +15,9 @@ import dev.rei.android.data.ChatCatalogState
 import dev.rei.android.data.HistoryHit
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.SessionState
+import dev.rei.android.data.SpaceSummary
+import dev.rei.android.data.SpacesRepository
+import dev.rei.android.data.pinnedSpacesAt
 import dev.rei.android.data.searchHistory
 import dev.rei.android.di.AppContainer
 import dev.rei.android.feature.activity.ActivityStore
@@ -22,12 +25,19 @@ import dev.rei.android.ui.UiText
 import dev.rei.android.ui.theme.ThemePreference
 import dev.rei.android.ui.theme.ThemePreferenceStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -48,6 +58,10 @@ data class DrawerUiState(
     val loading: Boolean = false,
     val showTriggers: Boolean = false,
     val serverUrl: String = "",
+    /** Active pinned Spaces whose pin schedule (if any) is active now, in server order. */
+    val pinnedSpaces: List<SpaceSummary> = emptyList(),
+    /** The Space open in the detail view, highlighted in Pinned Spaces when it is pinned. */
+    val openSpaceId: String? = null,
 )
 
 @Immutable
@@ -69,8 +83,10 @@ class ShellViewModel(
     private val catalog: ChatCatalogRepository,
     private val themeStore: ThemePreferenceStore,
     private val savedStateHandle: SavedStateHandle,
+    spaces: SpacesRepository? = null,
 ) : ViewModel() {
     private val showTriggers = MutableStateFlow(false)
+    private val openSpace = MutableStateFlow<String?>(null)
     private val initialQuery = savedStateHandle.get<String>(SearchQueryKey).orEmpty()
     private val searchState = MutableStateFlow(SearchUiState(query = initialQuery))
     private var searchJob: Job? = null
@@ -83,13 +99,43 @@ class ShellViewModel(
     /** Background Activity's data: here so the drawer badge counts everything in "Needs you" before the page is opened. */
     val activity = ActivityStore(viewModelScope, session, catalog)
 
+    /**
+     * Minute ticks while any pinned Space has a pin schedule, so scheduled pins enter and leave the drawer at their
+     * window boundaries without waiting for a server event. Without schedules the clock only emits once.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val pinClock: Flow<Long> = spaces?.state
+        ?.map { state -> state.spaces.any { it.pinned && !it.pinScheduleJson.isNullOrBlank() } }
+        ?.distinctUntilChanged()
+        ?.flatMapLatest { scheduled ->
+            if (scheduled) {
+                flow {
+                    while (true) {
+                        emit(System.currentTimeMillis())
+                        delay(60_000L)
+                    }
+                }
+            } else {
+                flowOf(System.currentTimeMillis())
+            }
+        }
+        ?: flowOf(System.currentTimeMillis())
+
+    private val pinnedSpaces: Flow<List<SpaceSummary>> = spaces?.let { repository ->
+        combine(repository.state, pinClock) { state, nowMs -> pinnedSpacesAt(state.spaces, nowMs) }
+    } ?: flowOf(emptyList())
+
+    private val pinnedSpacesAndOpen: Flow<Pair<List<SpaceSummary>, String?>> =
+        combine(pinnedSpaces, openSpace) { pinned, openId -> pinned to openId }
+
     val drawer: StateFlow<DrawerUiState> = combine(
         session.state,
         catalog.state,
         showTriggers,
         activity.state,
-    ) { sessionState, catalogState, triggers, work ->
-        toDrawer(sessionState, catalogState, triggers, work.feed.needsCount)
+        pinnedSpacesAndOpen,
+    ) { sessionState, catalogState, triggers, work, pinnedAndOpen ->
+        toDrawer(sessionState, catalogState, triggers, work.feed.needsCount, pinnedAndOpen.first, pinnedAndOpen.second)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DrawerUiState())
 
     init {
@@ -101,6 +147,9 @@ class ShellViewModel(
     fun setThemePreference(value: ThemePreference) = themeStore.set(value)
 
     fun setShowTriggers(show: Boolean) { showTriggers.value = show }
+
+    /** Tracks the Space currently open in the detail view so the drawer can highlight its Pinned Spaces row. */
+    fun setOpenSpaceId(spaceId: String?) { openSpace.value = spaceId }
 
     // Chats: the drawer acts on the signed-in catalog through the catalog repository.
     fun newChat() = catalog.newChat()
@@ -158,6 +207,8 @@ class ShellViewModel(
         catalogState: ChatCatalogState,
         triggers: Boolean,
         needsCount: Int,
+        pinnedSpaces: List<SpaceSummary>,
+        openSpaceId: String?,
     ): DrawerUiState {
         val attention = catalogState.waitingApprovals.map { it.sessionId }.toSet() + catalogState.takeoverSessionIds
         return DrawerUiState(
@@ -178,6 +229,8 @@ class ShellViewModel(
             loading = sessionState.working || catalogState.loading,
             showTriggers = triggers,
             serverUrl = sessionState.serverUrl,
+            pinnedSpaces = pinnedSpaces,
+            openSpaceId = openSpaceId,
         )
     }
 
@@ -190,6 +243,7 @@ class ShellViewModel(
                     catalog = container.chatCatalogRepository,
                     themeStore = container.themePreferenceStore,
                     savedStateHandle = createSavedStateHandle(),
+                    spaces = container.spacesRepository,
                 )
             }
         }

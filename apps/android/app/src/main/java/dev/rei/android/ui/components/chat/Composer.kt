@@ -358,6 +358,7 @@ fun Composer(
                 state.mentions.forEach { mention ->
                     val icon = when (mention.kind) {
                         "page" -> ReiIcons.Page
+                        "space" -> ReiIcons.Spaces
                         "connector" -> ReiIcons.Globe
                         else -> ReiIcons.Chat
                     }

@@ -23,6 +23,13 @@ class LinkTargetTest {
         assertEquals(LinkTarget.File("f1", "v2"), linkTarget("file:f1@v2"))
     }
 
+    @Test fun `a space reference opens the space`() {
+        assertEquals(LinkTarget.Space("spc_1"), linkTarget("space:spc_1"))
+        assertEquals(LinkTarget.Ignored, linkTarget("space:"))
+        assertEquals(LinkTarget.Ignored, linkTarget("space:spc/1"))
+        assertEquals(LinkTarget.Ignored, linkTarget("space:spc_1?x=1"))
+    }
+
     @Test fun `outside addresses go to the browser and the rest goes nowhere`() {
         assertEquals(LinkTarget.External("https://example.com/a"), linkTarget("https://example.com/a"))
         assertEquals(LinkTarget.External("mailto:a@example.com"), linkTarget("mailto:a@example.com"))

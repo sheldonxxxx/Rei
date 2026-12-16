@@ -59,6 +59,19 @@ internal fun AgentSectionLinks(access: AgentAccess, enabled: Boolean, open: (Age
             }),
         )
     }
+    val spaces = when {
+        access[AgentCapability.Spaces] == "off" -> stringResource(R.string.agents_summary_spaces_off)
+        else -> stringResource(
+            R.string.agents_summary_spaces_scope,
+            stringResource(if (access[AgentCapability.Spaces] == "read") R.string.agents_access_read else R.string.agents_access_write),
+            stringResource(when {
+                access.spaceIds == null -> R.string.agents_all_spaces
+                access.spaceIds.isEmpty() -> R.string.agents_summary_no_spaces
+                else -> R.string.agents_selected_spaces
+            }),
+        )
+    }
+    val context = knowledge + "\n" + spaces
     val automation = triggerOptions.firstOrNull { it.value == access[AgentCapability.Triggers] }?.label?.asString().orEmpty()
     val connectors = connectorScopeSummary(access.connectors)
     SettingsGroup(title = stringResource(R.string.agents_access_group)) {
@@ -69,7 +82,7 @@ internal fun AgentSectionLinks(access: AgentAccess, enabled: Boolean, open: (Age
             dividerBelow = true, trailing = { SettingsChevron() },
         )
         SettingsRow(
-            stringResource(R.string.agents_context_data), icon = ReiIcons.Memory, summary = knowledge,
+            stringResource(R.string.agents_context_data), icon = ReiIcons.Memory, summary = context,
             onClick = if (enabled) ({ open(AgentSettingsSection.Context) }) else null,
             dividerBelow = true, trailing = { SettingsChevron() },
         )
@@ -118,7 +131,13 @@ internal fun AgentTools(access: AgentAccess, enabled: Boolean, update: (AgentAcc
 }
 
 @Composable
-internal fun AgentContextData(access: AgentAccess, enabled: Boolean, update: (AgentAccess) -> Unit, openFolders: () -> Unit) {
+internal fun AgentContextData(
+    access: AgentAccess,
+    enabled: Boolean,
+    update: (AgentAccess) -> Unit,
+    openFolders: () -> Unit,
+    openSpaces: () -> Unit,
+) {
     val knowledgeEnabled = access[AgentCapability.Knowledge] != "off"
     SettingsGroup {
         CapabilityChoice(AgentCapability.Knowledge, R.string.agents_knowledge_access, dataOptions,
@@ -142,6 +161,33 @@ internal fun AgentContextData(access: AgentAccess, enabled: Boolean, update: (Ag
                     summary = if (folders.isEmpty()) stringResource(R.string.agents_empty_knowledge_selection)
                     else pluralStringResource(R.plurals.agents_folders_selected, folders.size, folders.size),
                     onClick = openFolders.takeIf { enabled }, trailing = { SettingsChevron() },
+                )
+            }
+        }
+    }
+    val spacesEnabled = access[AgentCapability.Spaces] != "off"
+    SettingsGroup {
+        CapabilityChoice(AgentCapability.Spaces, R.string.agents_spaces_access, dataOptions,
+            when (access[AgentCapability.Spaces]) {
+                "off" -> R.string.agents_spaces_off_help
+                "read" -> R.string.agents_spaces_read_help
+                else -> R.string.agents_spaces_write_help
+            }, access, enabled, update, dividerBelow = spacesEnabled)
+        if (spacesEnabled) {
+            val spaces = access.spaceIds
+            ChoiceRow(
+                stringResource(R.string.agents_spaces_scope), if (spaces == null) "all" else "selected",
+                choices("all" to R.string.agents_all_spaces, "selected" to R.string.agents_selected_spaces),
+                { update(access.copy(spaceIds = if (it == "all") null else emptySet())) },
+                summary = stringResource(if (spaces == null) R.string.agents_all_spaces_help else R.string.agents_selected_spaces_help),
+                enabled = enabled, dividerBelow = spaces != null,
+            )
+            if (spaces != null) {
+                SettingsRow(
+                    stringResource(R.string.agents_choose_spaces), icon = ReiIcons.Spaces,
+                    summary = if (spaces.isEmpty()) stringResource(R.string.agents_empty_space_selection)
+                    else pluralStringResource(R.plurals.agents_spaces_selected, spaces.size, spaces.size),
+                    onClick = openSpaces.takeIf { enabled }, trailing = { SettingsChevron() },
                 )
             }
         }

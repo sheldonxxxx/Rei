@@ -119,6 +119,21 @@ class ComposerTest {
     }
 
     @Test
+    fun tabCompletesASpaceReferenceAndSendsItAsASpaceMention() {
+        val trip = ContextChoice(ContextKind.Space, "spc_1", "Trip")
+        var selected: ContextChoice? = null
+        show(references = listOf(trip), onContextSelect = { choice, _, _, _ -> selected = choice })
+        val input = compose.onNodeWithContentDescription(str(R.string.composer_placeholder_generic))
+        input.performTextInput("Update @Tri")
+        compose.onNodeWithText("Trip").assertExists()
+        input.performKeyInput { pressKey(Key.Tab) }
+        compose.runOnIdle {
+            assertEquals(trip, selected)
+            assertEquals("space", selected?.kind?.wire)
+        }
+    }
+
+    @Test
     fun theContextMeterIncludesItsThreshold() {
         show(ComposerState(contextPercent = 70))
         compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 70)).assertExists()
@@ -166,6 +181,13 @@ class ComposerTest {
         for (label in listOf(file.name, "/${skill.name}", page.label)) {
             compose.onNodeWithContentDescription(str(R.string.composer_remove_target, label)).assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun aSpaceMentionShowsAsARemovableChipWithItsLabel() {
+        val space = MessageMention("space", "spc_1", "Trip", 0, 5)
+        show(ComposerState(agentName = "Rei", draft = "@Trip", mentions = listOf(space)))
+        compose.onNodeWithContentDescription(str(R.string.composer_remove_target, "Trip")).assertIsDisplayed()
     }
 
     @Test

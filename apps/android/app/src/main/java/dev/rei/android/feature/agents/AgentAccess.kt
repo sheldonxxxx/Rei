@@ -27,6 +27,7 @@ internal enum class AgentCapability(val wire: String, val default: String, val t
     Library("library", "read_write"),
     Images("images", "true", true),
     Knowledge("knowledge", "read_write"),
+    Spaces("spaces", "read_write"),
     Memory("memory", "read_write"),
     ChatHistory("chatHistory", "all"),
     Triggers("triggers", "own"),
@@ -38,6 +39,8 @@ internal data class AgentAccess(
     val networkMode: String,
     val knowledgeFolders: Set<String>?,
     val connectors: Set<String>?,
+    /** Null allows every Space; an empty set allows none. */
+    val spaceIds: Set<String>? = null,
 ) {
     operator fun get(capability: AgentCapability): String = capabilities.getValue(capability)
     fun update(capability: AgentCapability, value: String) = copy(capabilities = capabilities + (capability to value))
@@ -56,6 +59,7 @@ internal data class AgentAccess(
         if (networkMode != saved.networkMode) put("networkMode", networkMode)
         if (knowledgeFolders != saved.knowledgeFolders) put("allowedKnowledgePageIds", knowledgeFolders.toScopeJson())
         if (connectors != saved.connectors) put("allowedConnectorIds", connectors.toScopeJson())
+        if (spaceIds != saved.spaceIds) put("allowedSpaceIds", spaceIds.toScopeJson())
     }
 }
 
@@ -76,6 +80,7 @@ internal fun JsonObject.agentAccess(): AgentAccess {
         networkMode = optionalString("networkMode") ?: "block",
         knowledgeFolders = scopeIds("allowedKnowledgePageIds"),
         connectors = scopeIds("allowedConnectorIds"),
+        spaceIds = scopeIds("allowedSpaceIds"),
     )
 }
 
@@ -86,6 +91,7 @@ internal fun ReiApiException.agentSettingsSection(): AgentSettingsSection? {
     val message = message.orEmpty().lowercase()
     return when {
         listOf("allowedknowledgepageids", "allowed folder", "live knowledge page", "capabilities.knowledge",
+            "capabilities.spaces", "allowedspaceids", "allowed space", "live space",
             "capabilities.memory", "capabilities.chathistory").any { it in message } -> AgentSettingsSection.Context
         "allowedconnectorids" in message || message.startsWith("connectors must") -> AgentSettingsSection.Connectors
         listOf("networkmode", "capabilities.sandbox", "capabilities.web", "capabilities.browser",
@@ -99,6 +105,9 @@ internal fun ReiApiException.agentSettingsSection(): AgentSettingsSection? {
 
 internal fun ReiApiException.isUnavailableKnowledgeFolder(): Boolean =
     code == "bad_request" && message.orEmpty().contains("is not a live Knowledge page", ignoreCase = true)
+
+internal fun ReiApiException.isUnavailableSpace(): Boolean =
+    code == "bad_request" && message.orEmpty().contains("is not a live Space", ignoreCase = true)
 
 internal const val AgentFolderLimit = 100
 

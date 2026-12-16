@@ -143,6 +143,28 @@ class ReiApiTest {
     }
 
     @Test
+    fun spacesChangedFramesEmitGlobalEventsWithAndWithoutSpaceId() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(
+                sse(
+                    event("spaces.changed", """{"type":"spaces.changed","spaceId":"s1"}""") +
+                        event("spaces.changed", """{"spaceId":null}"""),
+                ),
+            )
+            val events = withTimeout(6_000) {
+                ReiApi(server.url("/").toString(), "token").globalStream().take(2).toList()
+            }
+            assertEquals(
+                listOf<GlobalEvent>(GlobalEvent.SpacesChanged("s1"), GlobalEvent.SpacesChanged(null)),
+                events,
+            )
+            val request = server.takeRequest()
+            assertEquals("/api/stream", request.requestUrl?.encodedPath)
+            assertEquals("Bearer token", request.getHeader("Authorization"))
+        }
+    }
+
+    @Test
     fun healthRejectsUnsupportedProtocolBeforeSendingCredentials() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":2}"""))
@@ -170,6 +192,25 @@ class ReiApiTest {
         assertNull(detail("patch", """{"epoch":"e","rev":1,"runs":[{"status":"running"}]}""").failure)
         assertNull(detail("patch", """{"epoch":"e","rev":2,"runs":[],"live":${failure(false)}}""").failure)
         assertNull(detail("patch", """{"epoch":"e","rev":3,"live":{"runId":null}}""").failure)
+    }
+
+    @Test
+    fun boundedFileFetchAllowsTheLimitAndRejectsOversizedBodies() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "application/octet-stream").setBody("hello"),
+            )
+            server.enqueue(
+                MockResponse().setHeader("Content-Type", "application/octet-stream").setBody("x".repeat(1024)),
+            )
+            val api = ReiApi(server.url("/").toString(), "token")
+            val file = api.fetchFileBytes("f1", "v1", maxBytes = 5)
+            assertEquals("hello", file.bytes.decodeToString())
+
+            val failure = runCatching { api.fetchFileBytes("f1", "v1", maxBytes = 64) }.exceptionOrNull()
+            assertTrue(failure is ReiFileTooLargeException)
+            assertEquals(64L, (failure as ReiFileTooLargeException).maxBytes)
+        }
     }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)

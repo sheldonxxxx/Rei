@@ -29,3 +29,8 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Canvas Spaces reaches its @JavascriptInterface bridge method by name from WebView; R8 full mode must not strip or rename it.
+-keepclassmembers class dev.rei.android.feature.spaces.CanvasJsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -101,4 +101,95 @@ class SurfaceResolveTest {
         assertEquals(listOf("Enter an email."), surfaceErrors(field, data("""{"email":"wrong"}"""), ""))
         assertEquals(emptyList<String>(), surfaceErrors(field, data("""{"email":"a@b.co"}"""), ""))
     }
+
+
+    @Test
+    fun resolvesSpaceCatalogComponentsAndBoundItems() {
+        val spec = resolveSurface(
+            components(
+                """[
+                  {"id":"root","component":"Column","children":["md","metric","board","embed"]},
+                  {"id":"md","component":"Markdown","text":{"@call":"formatString","args":{"value":"# ${'$'}{/title}"}}},
+                  {"id":"metric","component":"Metric","label":"Open","value":{"@path":"/count"},"delta":"+2","tone":{"@path":"/tone"}},
+                  {"id":"board","component":"Board","title":"Pipeline",
+                    "columns":[{"id":"todo","title":"Todo"},{"id":"done","title":"Done"}],
+                    "items":{"@path":"/items"}},
+                  {"id":"embed","component":"PageEmbed","pageId":"page-1","section":"Intro","maxLines":4}
+                ]""",
+            ),
+            data(
+                """{"title":"Board","count":"7","tone":"attention",
+                    "items":[
+                      {"id":"a","title":"Task","subtitle":"Now","badge":"Hot","columnId":"todo"},
+                      {"id":"b","title":"Shipped","columnId":"done"}
+                    ]}""",
+            ),
+        ) as SurfaceSpec.Stack
+        assertEquals(SurfaceSpec.Markdown("# Board"), spec.children[0])
+        assertEquals(SurfaceSpec.Metric("Open", "7", "+2", "attention"), spec.children[1])
+        val board = spec.children[2] as SurfaceSpec.Board
+        assertEquals("Pipeline", board.title)
+        assertEquals(listOf(SurfaceBoardColumn("todo", "Todo"), SurfaceBoardColumn("done", "Done")), board.columns)
+        assertEquals("/items", board.itemsPath)
+        assertEquals(SurfaceBoardItem("a", "Task", "Now", "Hot", "todo"), board.items[0])
+        assertEquals(SurfaceBoardItem("b", "Shipped", "", "", "done"), board.items[1])
+        val embed = spec.children[3] as SurfaceSpec.PageEmbed
+        assertEquals("page-1", embed.pageId)
+        assertEquals("Intro", embed.section)
+        assertEquals(4, embed.maxLines)
+    }
+
+    @Test
+    fun spaceComponentsUseDefaultsAndNeutralToneForUnknownValues() {
+        val spec = resolveSurface(
+            components(
+                """[
+                  {"id":"root","component":"Column","children":["metric","embed","board"]},
+                  {"id":"metric","component":"Metric","label":"Score","value":42,"tone":"loud"},
+                  {"id":"embed","component":"PageEmbed","pageId":{"@path":"/page"}},
+                  {"id":"board","component":"Board","title":"Static",
+                    "columns":[{"id":"a","title":"A"}],
+                    "items":[{"id":"1","title":"One","columnId":"a"}]}
+                ]""",
+            ),
+            data("""{"page":"p-9"}"""),
+        ) as SurfaceSpec.Stack
+        assertEquals(SurfaceSpec.Metric("Score", "42", "", "neutral"), spec.children[0])
+        assertEquals(SurfaceSpec.PageEmbed("p-9", null, 14), spec.children[1])
+        val board = spec.children[2] as SurfaceSpec.Board
+        assertEquals(null, board.itemsPath)
+        assertEquals(listOf(SurfaceBoardItem("1", "One", "", "", "a")), board.items)
+    }
+
+    @Test
+    fun metricResolvesLiteralToneAndRejectsUnknownTokens() {
+        val spec = resolveSurface(
+            components("""[{"id":"root","component":"Metric","label":"Delta","value":"+5","tone":"positive"}]"""),
+            data("{}"),
+        ) as SurfaceSpec.Metric
+        assertEquals("positive", spec.tone)
+        assertEquals("", spec.delta)
+    }
+
+    @Test
+    fun boardColumnsAndItemsCountAgainstTheDrawBudget() {
+        val columns = """[{"id":"a","title":"A"},{"id":"b","title":"B"}]"""
+        // Each repeated Board counts itself, its columns and its items, so 700 boards exceed the 2,000-part budget.
+        val boards = (1..700).joinToString(",") { "{}" }
+        val repeated = components(
+            """[
+              {"id":"root","component":"Column","children":{"componentId":"board","path":"/boards"}},
+              {"id":"board","component":"Board","columns":$columns,"items":[{"id":"x","title":"x","columnId":"a"}]}
+            ]""",
+        )
+        assertThrows(SurfaceTooLarge::class.java) { resolveSurface(repeated, data("""{"boards":[$boards]}""")) }
+        // A single Board with more than the budget in items is refused as a whole.
+        val items = (1..2100).joinToString(",") { """{"id":"$it","title":"t","columnId":"a"}""" }
+        val manyItems = components("""[{"id":"root","component":"Board","columns":$columns,"items":[$items]}]""")
+        assertThrows(SurfaceTooLarge::class.java) { resolveSurface(manyItems, data("{}")) }
+        // A board under the budget still resolves with all of its items and columns.
+        val smallItems = (1..5).joinToString(",") { """{"id":"$it","title":"t","columnId":"a"}""" }
+        val small = components("""[{"id":"root","component":"Board","columns":$columns,"items":[$smallItems]}]""")
+        assertTrue(resolveSurface(small, data("{}")) is SurfaceSpec.Board)
+    }
 }

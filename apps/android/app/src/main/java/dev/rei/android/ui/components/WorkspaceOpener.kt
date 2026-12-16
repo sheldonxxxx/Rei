@@ -13,6 +13,9 @@ interface WorkspaceOpener {
 
     fun openPage(pageId: String, anchor: String? = null)
 
+    /** Opens a Space by id (from a Space link, mention, or pinned drawer row). */
+    fun openSpace(spaceId: String) {}
+
     /** Opens an empty page editor (the Knowledge list's "New page"). */
     fun newPage(parentId: String? = null) {}
 }

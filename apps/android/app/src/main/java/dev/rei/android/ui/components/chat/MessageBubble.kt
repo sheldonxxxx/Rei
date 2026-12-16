@@ -8,12 +8,15 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -37,16 +40,28 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.Message
+import dev.rei.android.data.MessageMention
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.MessagePart
 import dev.rei.android.data.ReiApi
+import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviewSurface
 import dev.rei.android.ui.components.ReiPreviews
@@ -75,7 +90,52 @@ fun UserBubble(
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
     val colors = MaterialTheme.colorScheme
+    val opener = LocalWorkspaceOpener.current
     val optionsLabel = stringResource(R.string.chat_msg_options)
+    val inlineMentions = remember(message.text, message.mentions) { messageMentionSpans(message.text, message.mentions) }
+    val extraMentions = remember(message.text, message.mentions, inlineMentions) {
+        val inlineKeys = inlineMentions.map { it.kind to it.id }.toSet()
+        message.mentions.filter { mention ->
+            (mention.kind == "space" || mention.kind == "page") &&
+                (mention.kind to mention.id) !in inlineKeys
+        }.distinctBy { it.kind to it.id }
+    }
+    fun openMention(mention: MessageMention) {
+        when (mention.kind) {
+            "space" -> opener?.openSpace(mention.id)
+            "page" -> opener?.openPage(mention.id)
+            "file" -> opener?.openFile(mention.id)
+        }
+    }
+    val mentionStyle = TextLinkStyles(
+        style = SpanStyle(
+            color = colors.primary, background = colors.secondaryContainer,
+            fontWeight = FontWeight.Medium, textDecoration = TextDecoration.None,
+        ),
+    )
+    val mentionText = remember(message.text, inlineMentions, colors, opener) {
+        buildAnnotatedString {
+            var cursor = 0
+            for (mention in inlineMentions) {
+                append(message.text.substring(cursor, mention.start))
+                withLink(LinkAnnotation.Clickable(
+                    "mention-${mention.kind}-${mention.id}-${mention.start}", mentionStyle,
+                ) { openMention(mention) }) {
+                    append(message.text.substring(mention.start, mention.end))
+                }
+                cursor = mention.end
+            }
+            append(message.text.substring(cursor))
+        }
+    }
+    val mentionActions = mutableListOf<CustomAccessibilityAction>()
+    for (mention in inlineMentions + extraMentions) {
+        val label = stringResource(
+            if (mention.kind == "space") R.string.chat_mention_open_space else R.string.chat_mention_open_page,
+            mention.label,
+        )
+        mentionActions += CustomAccessibilityAction(label) { openMention(mention); true }
+    }
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BubbleBox(Alignment.End, 0.85f) {
             Surface(
@@ -84,7 +144,7 @@ fun UserBubble(
                 contentColor = colors.onSurface,
                 modifier = Modifier
                     .semantics {
-                        customActions = listOf(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
+                        customActions = listOf(CustomAccessibilityAction(optionsLabel) { onLongPress(); true }) + mentionActions
                     }
                     .pointerInput(onLongPress) {
                         detectTapGestures(onLongPress = {
@@ -94,7 +154,15 @@ fun UserBubble(
                     },
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (message.text.isNotBlank()) Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                    if (message.text.isNotBlank()) {
+                        if (inlineMentions.isEmpty()) Text(message.text, style = MaterialTheme.typography.bodyLarge)
+                        else Text(mentionText, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (extraMentions.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            extraMentions.forEach { mention -> MentionPill(mention) { openMention(mention) } }
+                        }
+                    }
                     message.attachments.forEach { label ->
                         val file = message.fileReferences.firstOrNull { it.name == label }
                         AttachmentLabel(label, if (file != null) ({ onOpenAttachment(file) }) else null)
@@ -112,6 +180,53 @@ fun UserBubble(
         } else if (message.status == "pending" || steering) {
             Text(stringResource(if (steering) R.string.chat_msg_steering else R.string.chat_msg_queued),
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
+        }
+    }
+}
+
+/** Mentions whose encoded span is exactly `@label` in [text]; malformed, overlapping, or unsupported entries are skipped. */
+internal fun messageMentionSpans(text: String, mentions: List<MessageMention>): List<MessageMention> {
+    val valid = mutableListOf<MessageMention>()
+    var cursor = 0
+    for (mention in mentions.sortedBy { it.start }) {
+        if (mention.kind != "space" && mention.kind != "page") continue
+        if (mention.start < cursor || mention.start >= mention.end || mention.end > text.length) continue
+        if (text.substring(mention.start, mention.end) != "@${mention.label}") continue
+        valid += mention
+        cursor = mention.end
+    }
+    return valid
+}
+
+/** A mention the body did not already show inline; a 48dp pill so the reference stays tappable and readable. */
+@Composable
+private fun MentionPill(mention: MessageMention, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button },
+        shape = ReiShapes.Pill,
+        color = colors.secondaryContainer,
+        contentColor = colors.onSecondaryContainer,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                if (mention.kind == "space") ReiIcons.Spaces else ReiIcons.Page,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                "@${mention.label}",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp),
+            )
         }
     }
 }

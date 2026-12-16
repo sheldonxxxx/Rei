@@ -86,7 +86,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.Reference
 import dev.rei.android.data.optionalString
+import dev.rei.android.data.parseReference
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.ReiSheet
@@ -140,8 +142,6 @@ import androidx.compose.ui.geometry.Rect
 private val citationDefinition = Regex("^ {0,3}\\[\\^([^]\\s]+)]\\s*:\\s*(.*)$")
 private val citationUse = Regex("\\[\\^([^]\\s]+)]")
 private val fence = Regex("^ {0,3}(`{3,}|~{3,}).*$")
-private val fileLink = Regex("^file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?$")
-private val pageLink = Regex("^page:([A-Za-z0-9_-]+)(?:#(.*))?$")
 private val imageHttp = OkHttpClient.Builder().followRedirects(false).build()
 
 /** A picture the reader can open full screen. */
@@ -204,18 +204,6 @@ internal fun isExternalMarkdownLink(url: String): Boolean {
     return url.startsWith("mailto:", ignoreCase = true) && '\r' !in url && '\n' !in url
 }
 
-/** `file:<id>[@<version>]` and `page:<id>[#fragment]`, the two references an agent can make into the Library and Knowledge. */
-internal sealed interface Reference {
-    data class File(val id: String, val version: String) : Reference
-    data class Page(val id: String, val fragment: String) : Reference
-}
-
-internal fun parseReference(url: String): Reference? {
-    fileLink.matchEntire(url)?.let { return Reference.File(it.groupValues[1], it.groupValues[2]) }
-    pageLink.matchEntire(url)?.let { return Reference.Page(it.groupValues[1], it.groupValues[2]) }
-    return null
-}
-
 /**
  * Renders an agent's Markdown: headings, lists, quotes, tables and code blocks that scroll on their own, inline code,
  * links, file and page references as chips and citations. [caret] adds the streaming caret after the last text block.
@@ -233,6 +221,8 @@ fun ReiMarkdown(text: String, api: ReiApi?, modifier: Modifier = Modifier, caret
         when (val target = linkTarget(url)) {
             is LinkTarget.Page -> opener?.openPage(target.id, target.anchor)
             is LinkTarget.File -> opener?.openFile(target.id, target.versionId)
+            is LinkTarget.Space -> if (opener != null) opener.openSpace(target.id)
+                else api?.let { openExternalLink(context, "${it.serverUrl}/spaces/${target.id}") }
             is LinkTarget.External -> openExternalLink(context, target.url)
             LinkTarget.Ignored -> Unit
         }
@@ -303,10 +293,11 @@ private data class MarkdownEnv(
     val sectionModifier: Modifier = Modifier,
 )
 
-/** Where a tapped link goes: a Knowledge page or Library file in the app, an outside address in a Custom Tab, or nowhere. */
+/** Where a tapped link goes: a Knowledge page, Library file, or Space in the app, an outside address in a Custom Tab, or nowhere. */
 internal sealed interface LinkTarget {
     data class Page(val id: String, val anchor: String? = null) : LinkTarget
     data class File(val id: String, val versionId: String?) : LinkTarget
+    data class Space(val id: String) : LinkTarget
     data class External(val url: String) : LinkTarget
     data object Ignored : LinkTarget
 }
@@ -314,6 +305,7 @@ internal sealed interface LinkTarget {
 internal fun linkTarget(url: String): LinkTarget = when (val reference = parseReference(url)) {
     is Reference.Page -> LinkTarget.Page(reference.id, reference.fragment.ifEmpty { null })
     is Reference.File -> LinkTarget.File(reference.id, reference.version.ifEmpty { null })
+    is Reference.Space -> LinkTarget.Space(reference.id)
     null -> if (isExternalMarkdownLink(url)) LinkTarget.External(url) else LinkTarget.Ignored
 }
 
@@ -336,13 +328,18 @@ private fun MarkdownBlocks(parent: Node, env: MarkdownEnv, skip: Node? = null) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         references.forEach { (label, url) ->
                             val kind = parseReference(url)
-                            ReferenceChip(if (kind is Reference.Page) ReiIcons.Page else ReiIcons.File, label, onClick = { env.open(url) })
+                            val icon = when (kind) {
+                                is Reference.Page -> ReiIcons.Page
+                                is Reference.Space -> ReiIcons.Spaces
+                                else -> ReiIcons.File
+                            }
+                            ReferenceChip(icon, label, onClick = { env.open(url) })
                         }
                     }
                 } else {
                     InlineMarkdown(node, env)
                 }
-                children(node).filterIsInstance<MarkdownImage>().filter { fileLink.matches(it.destination) }.forEach { image ->
+                children(node).filterIsInstance<MarkdownImage>().filter { parseReference(it.destination) is Reference.File }.forEach { image ->
                     env.api?.let { MarkdownPicture(it, image.destination, inlinePlain(image)) }
                 }
             }
@@ -769,10 +766,10 @@ fun MarkdownPicture(api: ReiApi, destination: String, caption: String) {
 suspend fun loadPicture(api: ReiApi, destination: String, maxDimension: Int): ImageBitmap? {
     try {
         return withContext(Dispatchers.IO) {
-            val file = fileLink.matchEntire(destination)
+            val file = parseReference(destination) as? Reference.File
             val (client, request) = if (file != null) {
-                val id = file.groupValues[1]
-                val version = file.groupValues[2].ifEmpty {
+                val id = file.id
+                val version = file.version.ifEmpty {
                     api.request("GET", listOf("api", "files", id)).currentVersion() ?: return@withContext null
                 }
                 api.client to api.fileRequest(id, version, thumbnail = maxDimension <= 1200)

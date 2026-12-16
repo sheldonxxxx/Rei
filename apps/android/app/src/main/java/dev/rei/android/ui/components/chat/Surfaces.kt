@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -29,13 +31,16 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,11 +57,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
+import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.ReiApiException
+import dev.rei.android.data.SpaceDataOp
+import dev.rei.android.data.SpaceStaleRevisionException
+import dev.rei.android.data.SpaceDataOpKind
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.ui.UiText
-import dev.rei.android.ui.components.markdown.ReiMarkdown
+import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.markdown.isExternalMarkdownLink
 import dev.rei.android.ui.components.markdown.openExternalLink
 import dev.rei.android.ui.icons.ReiIcons
@@ -79,14 +89,30 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
+/** Configuration and callbacks that let one A2UI renderer serve both chat surfaces and Spaces. */
+@Immutable
+data class SurfaceHost(
+    val hideHeader: Boolean = false,
+    val interactive: Boolean = true,
+    val onMutate: (suspend (SpaceDataOp) -> Unit)? = null,
+    /** Receives the A2UI action envelope and the surface's live local data model (including unsaved input edits). */
+    val onAction: (suspend (JsonObject, JsonObject) -> Unit)? = null,
+    val loadKnowledgePage: (suspend (String) -> KnowledgePageData?)? = null,
+    val openFile: ((fileId: String, versionId: String?) -> Unit)? = null,
+    val openPage: ((pageId: String, anchor: String?) -> Unit)? = null,
+    val openSpace: ((spaceId: String) -> Unit)? = null,
+)
+
 private class SurfaceEngine(
     val api: ReiApi,
     val id: String,
     val revision: Int,
-    val sessionId: String,
+    val sessionId: String?,
     val interactive: Boolean,
     initial: JsonObject,
+    private val hostState: State<SurfaceHost>,
 ) {
+    val host: SurfaceHost get() = hostState.value
     var data by mutableStateOf(initial)
     var failure by mutableStateOf<String?>(null)
     var sending by mutableStateOf(false)
@@ -102,40 +128,59 @@ private class SurfaceEngine(
         validationAttempt++
     }
 
+    private fun resolvedContext(event: JsonObject, scope: String): JsonObject {
+        val resolved = (event["context"] as? JsonObject)?.mapValues { (_, value) ->
+            surfaceValue(value, data, scope)
+        }.orEmpty()
+        return JsonObject(resolved.filterValues { it != null }.mapValues { it.value!! })
+    }
+
+    private fun actionEnvelope(
+        name: String,
+        sourceId: String,
+        context: JsonObject,
+        userMessage: String?,
+        timestamp: String?,
+    ): JsonObject = buildJsonObject {
+        put("version", "1.0")
+        put("action", buildJsonObject {
+            put("name", name)
+            put("surfaceId", id)
+            put("sourceComponentId", sourceId)
+            put("context", context)
+            if (timestamp != null) put("timestamp", timestamp)
+            if (!userMessage.isNullOrBlank()) put("userMessage", userMessage)
+        })
+    }
+
     suspend fun send(source: JsonObject, scope: String) {
         val event = (source["action"] as? JsonObject)?.get("event") as? JsonObject ?: return
         val name = event.optionalString("name") ?: return
         val sourceId = source.optionalString("id") ?: return
-        val resolved = (event["context"] as? JsonObject)?.mapValues { (_, value) ->
-            surfaceValue(value, data, scope)
-        }.orEmpty()
-        val context = JsonObject(resolved.filterValues { it != null }.mapValues { it.value!! })
+        val context = resolvedContext(event, scope)
+        val userMessage = surfaceValue(event["userMessage"], data, scope).text().takeIf { it.isNotBlank() }
+        val actionHost = host.onAction
+        if (actionHost != null) {
+            actionHost(actionEnvelope(name, sourceId, context, userMessage, Instant.now().toString()), data)
+            sent = sent + sourceId
+            return
+        }
+        val sid = sessionId ?: return
         val envelope = buildJsonObject {
             put("revision", revision)
             put("dataModel", data)
-            put("action", buildJsonObject {
-                put("version", "1.0")
-                put("action", buildJsonObject {
-                    put("name", name)
-                    put("surfaceId", id)
-                    put("sourceComponentId", sourceId)
-
-                    put("context", context)
-                    surfaceValue(event["userMessage"], data, scope).text().takeIf { it.isNotBlank() }
-                        ?.let { put("userMessage", it) }
-                })
-            })
+            put("action", actionEnvelope(name, sourceId, context, userMessage, null))
         }
         val payload = request?.takeIf { it.first == envelope }?.second ?: buildJsonObject {
             envelope.forEach { (key, value) -> put(key, value) }
             put("requestId", UUID.randomUUID().toString())
-            val actionEnvelope = envelope["action"] as JsonObject
-            val action = actionEnvelope["action"] as JsonObject
+            val actionEnvelopeObject = envelope["action"] as JsonObject
+            val action = actionEnvelopeObject["action"] as JsonObject
             val timestamped = JsonObject(action + ("timestamp" to JsonPrimitive(Instant.now().toString())))
-            put("action", JsonObject(actionEnvelope + ("action" to timestamped)))
+            put("action", JsonObject(actionEnvelopeObject + ("action" to timestamped)))
         }
         request = envelope to payload
-        api.request("POST", listOf("api", "sessions", sessionId, "surfaces", id, "actions"), payload, oneShot = true)
+        api.request("POST", listOf("api", "sessions", sid, "surfaces", id, "actions"), payload, oneShot = true)
         request = null
         sent = sent + sourceId
     }
@@ -155,12 +200,14 @@ fun InlineSurface(api: ReiApi, currentSessionId: String, value: JsonObject, deta
     val create = (value["message"] as? JsonObject)?.get("createSurface") as? JsonObject
     val supported = create?.get("catalogId").contentOrNull() == "rei/catalog/1" && value["protocolVersion"].contentOrNull() == "1.0"
     var inspect by remember(id) { mutableStateOf(false) }
+    val hostState = rememberUpdatedState(SurfaceHost())
     val interactive = !readOnly && id != null && owner == currentSessionId && state in setOf("live", "idle")
     val initial = create?.get("dataModel")
     val engine = remember(api, id, revision, owner, interactive, initial) {
         SurfaceEngine(
             api, id.orEmpty(), revision, owner, interactive,
             (initial as? JsonObject) ?: JsonObject(emptyMap()),
+            hostState,
         )
     }
     val drawable = supported && state != "removed"
@@ -180,20 +227,91 @@ fun InlineSurface(api: ReiApi, currentSessionId: String, value: JsonObject, deta
         }
     }
     val fallback = value["fallback"].contentOrNull().orEmpty().take(SURFACE_TEXT_LIMIT)
+    SurfaceFrame(engine, title, state, drawable, spec, fallback) {
+        if (detail && id != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                ReiIconButton(ReiIcons.Info, stringResource(R.string.surface_inspect), { inspect = true })
+            }
+        }
+    }
+    if (inspect && id != null) SurfaceInspector(api, owner, id, title) { inspect = false }
+}
+
+/**
+ * Draws one A2UI Space surface tree (current revision or a history snapshot) through the shared resolver, renderers,
+ * draw-budget guards and fallback. [host] supplies direct mutations, agent actions, Knowledge pages and
+ * Library/Knowledge/Space navigation; [SurfaceHost.hideHeader] lets a screen draw its own title.
+ */
+@Composable
+fun SpaceSurfaceView(
+    api: ReiApi,
+    surfaceId: String,
+    title: String,
+    revision: Int,
+    components: List<JsonObject>,
+    dataModel: JsonObject,
+    modifier: Modifier = Modifier,
+    fallback: String = "",
+    host: SurfaceHost = SurfaceHost(),
+    state: String = "live",
+) {
+    val hostState = rememberUpdatedState(host)
+    val interactive = host.interactive && state in setOf("live", "idle")
+    val engine = remember(api, surfaceId, revision, components, dataModel, interactive) {
+        SurfaceEngine(api, surfaceId, revision, null, interactive, dataModel, hostState)
+    }
+    val drawable = state != "removed"
+    val spec = remember(drawable, components, engine.data) {
+        if (!drawable) null else try {
+            if (components.size > SURFACE_PART_LIMIT) throw SurfaceTooLarge()
+            val byId = components.associateBy { it.stringComponentId() }
+            check("root" in byId && byId.size == components.size) { "Invalid surface component IDs." }
+            val hasUnknownTypes = byId.values.any { it.optionalString("component") !in surfaceTypes }
+            resolveSurface(byId, engine.data) to hasUnknownTypes
+        } catch (failure: Exception) {
+            Log.w("Surfaces", "Surface revision $revision could not be drawn (${failure.javaClass.simpleName})")
+            null
+        }
+    }
+    SurfaceFrame(
+        engine = engine,
+        title = title.take(SURFACE_TEXT_LIMIT),
+        state = state,
+        drawable = drawable,
+        spec = spec,
+        fallback = fallback.take(SURFACE_TEXT_LIMIT),
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun SurfaceFrame(
+    engine: SurfaceEngine,
+    title: String,
+    state: String,
+    drawable: Boolean,
+    spec: Pair<SurfaceSpec, Boolean>?,
+    fallback: String,
+    modifier: Modifier = Modifier,
+    footer: @Composable () -> Unit = {},
+) {
+    val host = engine.host
     Surface(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         shape = ReiShapes.Card,
         color = ReiTheme.colors.card,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
-                    when (state) {
-                        "live" -> Text(stringResource(R.string.surface_state_live), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        "removed" -> Text(stringResource(R.string.surface_state_removed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        "frozen" -> Text(stringResource(R.string.surface_state_frozen), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!host.hideHeader) {
+                Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
+                        when (state) {
+                            "live" -> Text(stringResource(R.string.surface_state_live), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            "removed" -> Text(stringResource(R.string.surface_state_removed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            "frozen" -> Text(stringResource(R.string.surface_state_frozen), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -214,16 +332,13 @@ fun InlineSurface(api: ReiApi, currentSessionId: String, value: JsonObject, deta
                     }
                     fallback.isNotBlank() -> Text(fallback)
                 }
-                engine.failure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-            if (detail && id != null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    ReiIconButton(ReiIcons.Info, stringResource(R.string.surface_inspect), { inspect = true })
+                engine.failure?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { error(it) })
                 }
             }
+            footer()
         }
     }
-    if (inspect && id != null) SurfaceInspector(api, owner, id, title) { inspect = false }
 }
 
 private fun JsonObject.stringComponentId() =
@@ -232,6 +347,7 @@ private fun JsonObject.stringComponentId() =
 private val surfaceTypes = setOf(
     "Column", "Row", "List", "Card", "Text", "Divider", "Image", "Icon", "Button", "TextField", "CheckBox",
     "ChoicePicker", "Slider", "DateTimeInput", "Tabs", "Table", "Chart", "Map", "Timeline", "Links", "Gallery", "Progress", "Steps",
+    "Markdown", "Metric", "Board", "PageEmbed",
 )
 
 /** What a surface draws, resolved from its components and data model. It holds only checked, ready-to-draw values. */
@@ -278,6 +394,11 @@ internal sealed interface SurfaceSpec {
         val filterable: Boolean, val pageSize: Int?, val caption: String?,
     ) : SurfaceSpec
     data class Chart(val labels: List<String>, val series: List<Pair<String, List<Double?>>>, val unit: String, val variant: String) : SurfaceSpec
+    data class Metric(val label: String, val value: String, val delta: String, val tone: String) : SurfaceSpec
+    data class Board(
+        val title: String, val columns: List<SurfaceBoardColumn>, val items: List<SurfaceBoardItem>, val itemsPath: String?,
+    ) : SurfaceSpec
+    data class PageEmbed(val pageId: String, val section: String?, val maxLines: Int) : SurfaceSpec
 }
 
 /** Thrown when a surface would draw more parts than a phone should lay out at once. */
@@ -354,7 +475,7 @@ private class SurfaceResolver(val components: Map<String, JsonObject>, val data:
             } ?: SurfaceSpec.Empty
             "Icon" -> SurfaceSpec.Glyph(text("name"))
             "Divider" -> SurfaceSpec.Rule(text("axis") == "vertical")
-            "Image" -> text("url").takeIf { it.startsWith("https://", ignoreCase = true) }
+            "Image" -> text("url").takeIf(::isSurfaceDisplayUrl)
                 ?.let { SurfaceSpec.Picture(it, text("description"), text("variant"), text("fit")) } ?: SurfaceSpec.Empty
             "Button" -> {
                 val labelNode = components[text("child")]
@@ -453,7 +574,7 @@ private class SurfaceResolver(val components: Map<String, JsonObject>, val data:
                 )
             }
             "Gallery" -> SurfaceSpec.Gallery(resolved("images").drawRecords(3).mapNotNull { image ->
-                val url = image.drawString("url")?.takeIf { it.startsWith("https://", ignoreCase = true) } ?: return@mapNotNull null
+                val url = image.drawString("url")?.takeIf(::isSurfaceDisplayUrl) ?: return@mapNotNull null
                 SurfaceGalleryImage(url, image.drawString("caption").orEmpty(), image.drawString("link"))
             })
             "Links" -> SurfaceSpec.Links(resolved("links").drawRecords(2).map { link ->
@@ -474,6 +595,43 @@ private class SurfaceResolver(val components: Map<String, JsonObject>, val data:
                 val lon = place.drawString("lon")?.toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return@mapNotNull null
                 SurfacePlace(place.drawString("name").orEmpty(), lat, lon, place.drawString("note").orEmpty())
             })
+            "Markdown" -> text("text").takeIf { it.isNotBlank() }?.let { SurfaceSpec.Markdown(it) } ?: SurfaceSpec.Empty
+            "Metric" -> SurfaceSpec.Metric(
+                label = text("label"),
+                value = text("value"),
+                delta = text("delta"),
+                tone = normalizeSurfaceTone(text("tone")),
+            )
+            "Board" -> {
+                val columns = resolved("columns").drawRecords().map { column ->
+                    SurfaceBoardColumn(column.drawString("id").orEmpty(), column.drawString("title").orEmpty())
+                }
+                val items = resolved("items").drawRecords().map { item ->
+                    SurfaceBoardItem(
+                        id = item.drawString("id").orEmpty(),
+                        title = item.drawString("title").orEmpty(),
+                        subtitle = item.drawString("subtitle").orEmpty(),
+                        badge = item.drawString("badge").orEmpty(),
+                        columnId = item.drawString("columnId").orEmpty(),
+                    )
+                }
+                SurfaceSpec.Board(
+                    title = text("title"),
+                    columns = columns,
+                    items = items,
+                    itemsPath = bindingPath(component["items"], scope),
+                )
+            }
+            "PageEmbed" -> {
+                val rawMax = (resolved("maxLines") as? JsonPrimitive)
+                    ?.takeUnless { it.isString || it === JsonNull }?.content?.toIntOrNull()
+                val maxLines = rawMax?.takeIf { it > 0 }?.coerceAtMost(MAX_SURFACE_PAGE_LINES) ?: DEFAULT_SURFACE_PAGE_LINES
+                SurfaceSpec.PageEmbed(
+                    pageId = text("pageId"),
+                    section = text("section").takeIf { it.isNotBlank() },
+                    maxLines = maxLines,
+                )
+            }
             else -> SurfaceSpec.Empty
         }
         val title = text("title")
@@ -502,7 +660,7 @@ private class SurfaceResolver(val components: Map<String, JsonObject>, val data:
 
 @Composable
 private fun SurfaceView(
-    engine: SurfaceEngine, spec: SurfaceSpec, inputModifier: Modifier = Modifier, error: String? = null,
+    engine: SurfaceEngine, spec: SurfaceSpec, modifier: Modifier = Modifier, error: String? = null,
 ) {
     when (spec) {
         SurfaceSpec.Empty -> Unit
@@ -519,17 +677,20 @@ private fun SurfaceView(
         }
         is SurfaceSpec.Boxed -> Card { Column(Modifier.padding(8.dp)) { SurfaceView(engine, spec.child) } }
         is SurfaceSpec.Tabs -> SurfaceTabs(engine, spec)
-        is SurfaceSpec.Markdown -> ReiMarkdown(spec.text, engine.api)
+        is SurfaceSpec.Markdown -> SurfaceMarkdown(engine.api, engine.host, spec.text)
         is SurfaceSpec.Plain -> if (spec.small) Text(spec.text, style = MaterialTheme.typography.bodySmall) else Text(spec.text)
         is SurfaceSpec.Rule -> SurfaceDivider(spec.vertical)
         is SurfaceSpec.Glyph -> SurfaceGlyph(spec.name)
-        is SurfaceSpec.Picture -> SurfacePicture(engine.api, spec)
+        is SurfaceSpec.Picture -> SurfacePicture(engine.api, spec, engine.host)
         is SurfaceSpec.Checklist -> SurfaceChecklist(spec.items)
-        is SurfaceSpec.Gallery -> SurfaceGallery(engine.api, spec.images)
-        is SurfaceSpec.Links -> SurfaceLinks(engine.api, spec.links)
+        is SurfaceSpec.Gallery -> SurfaceGallery(engine.api, spec.images, engine.host)
+        is SurfaceSpec.Links -> SurfaceLinks(engine.api, spec.links, engine.host)
+        is SurfaceSpec.Metric -> SurfaceMetric(spec)
+        is SurfaceSpec.Board -> SurfaceBoard(spec, engine.host, engine.interactive)
+        is SurfaceSpec.PageEmbed -> SurfacePageEmbed(engine.api, engine.host, spec)
         is SurfaceSpec.Timeline -> SurfaceTimeline(spec.items)
         is SurfaceSpec.Places -> SurfaceMap(spec.places)
-        is SurfaceSpec.Link -> SurfaceLink(spec.url, spec.label.asString())
+        is SurfaceSpec.Link -> SurfaceLink(spec.url, spec.label.asString(), engine.host)
         is SurfaceSpec.Action -> SurfaceButton(engine, spec)
         is SurfaceSpec.Field -> SurfaceCheckedField(engine, spec)
         is SurfaceSpec.DateTime -> SurfaceDateTime(
@@ -540,7 +701,7 @@ private fun SurfaceView(
             value = spec.value,
             onValueChange = { if (spec.pointer != null) engine.input(spec.pointer, JsonPrimitive(it)) },
             label = spec.label,
-            modifier = inputModifier,
+            modifier = modifier,
             error = error,
             placeholder = spec.placeholder.ifBlank { null },
             enabled = engine.interactive && spec.pointer != null && !engine.sending,
@@ -552,27 +713,7 @@ private fun SurfaceView(
                 else -> KeyboardOptions.Default
             },
         )
-        is SurfaceSpec.Toggle -> {
-            val toggleEnabled = engine.interactive && spec.pointer != null && !engine.sending
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(value = spec.checked, enabled = toggleEnabled, role = Role.Checkbox) {
-                        if (spec.pointer != null) engine.input(spec.pointer, JsonPrimitive(it))
-                    }
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = spec.checked,
-                    onCheckedChange = null,
-                    enabled = toggleEnabled,
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
-                Text(spec.label, Modifier.padding(start = 8.dp))
-            }
-        }
+        is SurfaceSpec.Toggle -> SurfaceToggle(engine, spec)
         is SurfaceSpec.Choices -> {
             Text(spec.label)
             val enabled = engine.interactive && spec.pointer != null && !engine.sending
@@ -751,14 +892,124 @@ private fun SurfaceForm(engine: SurfaceEngine, spec: SurfaceSpec.Form) {
 internal val LocalSubmittedSurfaceActions = staticCompositionLocalOf<Set<Pair<String, String>>> { emptySet() }
 
 @Composable
+private fun SurfaceToggle(engine: SurfaceEngine, spec: SurfaceSpec.Toggle) {
+    val scope = rememberCoroutineScope()
+    val stale = stringResource(R.string.surface_stale_revision)
+    val actionFailed = stringResource(R.string.surface_action_failed)
+    val mutate = engine.host.onMutate
+    val direct = mutate != null && engine.interactive && spec.pointer != null
+    var pending by remember { mutableStateOf(false) }
+    var mutateError by remember { mutableStateOf<String?>(null) }
+    val toggleEnabled = engine.interactive && spec.pointer != null && !pending && (direct || !engine.sending)
+    Column {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(value = spec.checked, enabled = toggleEnabled, role = Role.Checkbox) { next ->
+                    val pointer = spec.pointer
+                    if (pointer != null) {
+                        if (mutate != null && engine.interactive) {
+                            val doMutate = mutate
+                            if (!pending) {
+                                val previous = spec.checked
+                                pending = true
+                                mutateError = null
+                                engine.input(pointer, JsonPrimitive(next))
+                                scope.launch {
+                                    try {
+                                        doMutate(SpaceDataOp(SpaceDataOpKind.Toggle, pointer))
+                                    } catch (failure: CancellationException) {
+                                        throw failure
+                                    } catch (failure: Exception) {
+                                        engine.input(pointer, JsonPrimitive(previous))
+                                        mutateError = surfaceFailureMessage(failure, stale, actionFailed)
+                                    } finally {
+                                        pending = false
+                                    }
+                                }
+                            }
+                        } else {
+                            engine.input(pointer, JsonPrimitive(next))
+                        }
+                    }
+                }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = spec.checked,
+                onCheckedChange = null,
+                enabled = toggleEnabled,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Text(spec.label, Modifier.padding(start = 8.dp))
+            if (pending) CircularProgressIndicator(
+                Modifier.padding(start = 8.dp).size(16.dp),
+                strokeWidth = 2.dp,
+            )
+        }
+        mutateError?.let { message ->
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { error(message) },
+            )
+        }
+    }
+}
+
+@Composable
 private fun SurfaceButton(engine: SurfaceEngine, spec: SurfaceSpec.Action, beforeSend: () -> Boolean = { true }) {
     val scope = rememberCoroutineScope()
-    val resources = LocalResources.current
     val source = spec.source
+    val event = (source["action"] as? JsonObject)?.get("event") as? JsonObject
+    val actionName = event?.optionalString("name")
+    val mutate = engine.host.onMutate
+    val stale = stringResource(R.string.surface_stale_revision)
+    val actionFailed = stringResource(R.string.surface_action_failed)
+    if (actionName == "rei:mutate" && mutate != null) {
+        val doMutate = mutate
+        var busy by remember { mutableStateOf(false) }
+        var mutateError by remember { mutableStateOf<String?>(null) }
+        Column {
+            Button(
+                onClick = {
+                    val mutationEvent = event
+                    if (!busy && engine.interactive && beforeSend()) {
+                        busy = true
+                        mutateError = null
+                        scope.launch {
+                            try {
+                                doMutate(resolveReiMutate(mutationEvent, engine.data, spec.scope))
+                            } catch (failure: CancellationException) {
+                                throw failure
+                            } catch (failure: Exception) {
+                                mutateError = surfaceFailureMessage(failure, stale, actionFailed)
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    }
+                },
+                enabled = engine.interactive && !busy && source["action"] != null,
+            ) { Text(spec.label.asString()) }
+            mutateError?.let { message ->
+                Text(
+                    message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { error(message) },
+                )
+            }
+        }
+        return
+    }
     val submitted = source.optionalString("id") in engine.sent
     Button(
         onClick = {
-            if (!engine.sending && beforeSend()) {
+            if (!engine.sending && engine.interactive && beforeSend()) {
                 engine.sending = true
                 engine.failure = null
                 scope.launch {
@@ -767,7 +1018,7 @@ private fun SurfaceButton(engine: SurfaceEngine, spec: SurfaceSpec.Action, befor
                     } catch (failure: CancellationException) {
                         throw failure
                     } catch (failure: Exception) {
-                        engine.failure = failure.message ?: resources.getString(R.string.surface_action_failed)
+                        engine.failure = surfaceFailureMessage(failure, stale, actionFailed)
                     } finally {
                         engine.sending = false
                     }
@@ -779,9 +1030,20 @@ private fun SurfaceButton(engine: SurfaceEngine, spec: SurfaceSpec.Action, befor
 }
 
 @Composable
-internal fun SurfaceLink(url: String, label: String) {
+internal fun SurfaceLink(url: String, label: String, host: SurfaceHost? = null) {
     val context = LocalContext.current
-    if (isExternalMarkdownLink(url)) TextButton(onClick = { openExternalLink(context, url) }) { Text(label) }
+    val opener = LocalWorkspaceOpener.current
+    val file = parseSurfaceFileUri(url)
+    when {
+        isExternalMarkdownLink(url) -> TextButton(onClick = { openExternalLink(context, url) }) { Text(label) }
+        file != null -> {
+            val fileRef = file
+            TextButton(onClick = {
+                val target = host?.openFile
+                if (target != null) target(fileRef.fileId, fileRef.versionId) else opener?.openFile(fileRef.fileId, fileRef.versionId)
+            }) { Text(label) }
+        }
+    }
 }
 
 private fun JsonElement?.text(): String = when (this) {
@@ -845,6 +1107,51 @@ private fun surfaceValue(value: JsonElement?, data: JsonObject, scope: String, d
         "@index" -> JsonPrimitive((scope.substringAfterLast('/').toIntOrNull() ?: 0) + (args?.optionalString("offset")?.toIntOrNull() ?: 0))
         else -> if (call == null) value else surfaceCheckCall(call, args) { surfaceValue(it, data, scope, depth + 1) }
     }
+}
+
+/** Maps a mutation or action failure to readable text; stale revision conflicts use the shared refresh message. */
+internal fun surfaceFailureMessage(failure: Throwable, stale: String, fallback: String): String {
+    if (failure is SpaceStaleRevisionException) return stale
+    if (failure is ReiApiException && (failure.status == 409 || failure.code == "stale_revision" || failure.code == "stale_surface")) {
+        return stale
+    }
+    val message = failure.message?.trim().orEmpty()
+    return when {
+        message == stale -> stale
+        message.isNotBlank() -> message
+        else -> fallback
+    }
+}
+
+private const val SURFACE_DEEP_LIMIT = 8
+
+/** Resolves dynamic `@path` / `@call` leaves recursively inside nested objects and arrays, up to depth 8 like Web. */
+internal fun resolveDeep(value: JsonElement?, data: JsonObject, scope: String, depth: Int = 0): JsonElement? {
+    if (depth > SURFACE_DEEP_LIMIT || value == null || value === JsonNull || value is JsonPrimitive) return value
+    if (value is JsonArray) return JsonArray(value.map { resolveDeep(it, data, scope, depth + 1) ?: JsonNull })
+    if (value is JsonObject) {
+        val path = (value["@path"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val call = (value["@call"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (path != null || call != null) return surfaceValue(value, data, scope)
+        return JsonObject(value.mapValues { (_, child) ->
+            resolveDeep(child, data, scope, depth + 1) ?: JsonNull
+        })
+    }
+    return value
+}
+
+/** Resolves a `rei:mutate` Button event's `event.context` into a direct [SpaceDataOp] against [data] and [scope]. */
+internal fun resolveReiMutate(event: JsonObject, data: JsonObject, scope: String): SpaceDataOp {
+    val raw = event["context"] as? JsonObject ?: JsonObject(emptyMap())
+    val op = SpaceDataOpKind.fromWire(resolveDeep(raw["op"], data, scope).text())
+    val path = pointerPath(resolveDeep(raw["path"], data, scope).text(), scope)
+    val value = if (raw.containsKey("value")) resolveDeep(raw["value"], data, scope) else null
+    val rawClear = resolveDeep(raw["clearPath"], data, scope)
+    val clearPath = (rawClear as? JsonPrimitive)
+        ?.takeIf { it.isString && it.content.isNotEmpty() }
+        ?.content
+        ?.let { pointerPath(it, scope) }
+    return SpaceDataOp(op, path, value, clearPath)
 }
 
 private fun formatSurfaceString(template: String, data: JsonObject, scope: String): String = buildString {

@@ -3,8 +3,11 @@ package dev.rei.android.feature.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,10 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
@@ -25,7 +30,10 @@ import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
+import dev.rei.android.data.spaces
 import dev.rei.android.data.string
+import dev.rei.android.feature.agents.AgentAccess
+import dev.rei.android.feature.agents.AgentCapability
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.ReiTextField
@@ -36,7 +44,6 @@ import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.icons.ReiIcons
 import kotlinx.coroutines.CancellationException
-import kotlinx.serialization.json.JsonObject
 
 internal fun triggerChoices(vararg values: Pair<String, Int>) = values.map { (key, label) -> Choice(key, UiText.Resource(label)) }
 
@@ -72,6 +79,7 @@ internal fun TriggerEditorScreen(
     var pending by rememberSettingsState<PendingTriggerCreate?>("trigger.editor.pending") { null }
     var savedId by rememberSettingsState<String?>("trigger.editor.saved") { null }
     var notice by rememberSettingsState<UiText?>("trigger.editor.notice") { null }
+    val agentAccess = rememberResource("trigger.editor.agentAccess", api) { api.triggerAgentAccess() }
     val chosenAgent = agents.firstOrNull { it.id == preferredAgentId } ?: agents.firstOrNull()
     LaunchedEffect(editing, original.value, chosenAgent?.id) {
         if (form == null) {
@@ -176,7 +184,7 @@ internal fun TriggerEditorScreen(
                         stringResource(R.string.settings_triggers_agent), draft.agentId, agents.map { Choice(it.id, it.name) },
                         onSelect = {
                             val next = agents.first { agent -> agent.id == it }
-                            update(draft.copy(agentId = it, profile = next.defaultProfile.wire, skill = ""))
+                            update(draft.withAgent(it, next.defaultProfile.wire, agentAccess.value?.get(it)))
                         },
                         modifier = fields.at(TriggerEditorField.Agent), enabled = enabled,
                     )
@@ -250,7 +258,7 @@ internal fun TriggerEditorScreen(
                         icon = ReiIcons.Sliders, onClick = { advanced = !advanced },
                     )
                 }
-                if (advanced) TriggerAdvancedFields(draft, ::update, fields, invalid, enabled)
+                if (advanced) TriggerAdvancedFields(api, agentAccess, draft, ::update, fields, invalid, enabled)
             }
 
             if (notice != null) StatusBanner(notice!!.asString(), kind = StatusKind.Attention)
@@ -367,6 +375,8 @@ private fun TriggerSkillFields(
 
 @Composable
 private fun TriggerAdvancedFields(
+    api: ReiApi,
+    agentAccess: Resource<Map<String, AgentAccess>>,
     draft: TriggerDraft,
     update: (TriggerDraft) -> Unit,
     fields: TriggerFieldTargets,
@@ -380,6 +390,7 @@ private fun TriggerAdvancedFields(
                 triggerChoices("new" to R.string.trigger_run_new, "ongoing" to R.string.trigger_run_ongoing),
                 { update(draft.copy(landing = it)) }, enabled = enabled,
             )
+            if (draft.actionKind != "notify") TriggerTargetSpaceField(api, draft, update, enabled, agentAccess)
             val profile = ChatProfile.fromWire(draft.profile)
             ChoiceRow(
                 stringResource(R.string.trigger_run_permissions), draft.profile,
@@ -425,6 +436,97 @@ private fun TriggerAdvancedFields(
                     { update(draft.copy(overlap = it)) }, enabled = enabled,
                 )
             }
+        }
+    }
+}
+
+/** Optional Target Space, filtered to active Spaces the trigger's agent may write to. */
+@Composable
+internal fun TriggerTargetSpaceField(
+    api: ReiApi,
+    draft: TriggerDraft,
+    update: (TriggerDraft) -> Unit,
+    enabled: Boolean,
+    agentAccess: Resource<Map<String, AgentAccess>>,
+) {
+    val spacesResource = rememberResource("trigger.editor.spaces", api) { api.spaces("active").spaces }
+    val access = agentAccess.value?.get(draft.agentId)
+    val accessError = agentAccess.error
+    val spacesError = spacesResource.error
+    val selectedSpaceLabel = spacesResource.value?.firstOrNull { it.id == draft.spaceId }
+        ?.title?.takeIf { it.isNotBlank() } ?: draft.spaceId
+    val clearTarget: @Composable () -> Unit = {
+        TriggerTargetSpaceClear(
+            spaceId = draft.spaceId,
+            spaceLabel = selectedSpaceLabel,
+            enabled = enabled,
+            onClear = { update(draft.copy(spaceId = "")) },
+        )
+    }
+    if (accessError != null || spacesError != null) {
+        StatusBanner(
+            stringResource(if (accessError != null) R.string.trigger_space_access_failed else R.string.trigger_spaces_failed),
+            kind = StatusKind.Error,
+            actionLabel = stringResource(R.string.common_try_again),
+            onAction = { if (accessError != null) agentAccess.reload() else spacesResource.reload() },
+        )
+        clearTarget()
+        return
+    }
+    if (agentAccess.value == null) {
+        Text(stringResource(R.string.trigger_spaces_loading))
+        clearTarget()
+        return
+    }
+    val capability = access?.get(AgentCapability.Spaces) ?: "off"
+    if (capability != "read_write") {
+        Text(
+            stringResource(if (capability == "read") R.string.trigger_target_space_read_only else R.string.trigger_target_space_off),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        clearTarget()
+        return
+    }
+    if (spacesResource.value == null) {
+        Text(stringResource(R.string.trigger_spaces_loading))
+        clearTarget()
+        return
+    }
+    val spaces = triggerTargetSpaces(spacesResource.value.orEmpty(), access)
+    val ids = spaces.map { it.id }
+    val choices = listOf(Choice("", stringResource(R.string.trigger_target_space_none))) +
+        spaces.map { Choice(it.id, it.title.ifBlank { it.id }) } +
+        unavailableChoice(draft.spaceId, ids)
+    ChoiceRow(
+        stringResource(R.string.trigger_target_space), draft.spaceId, choices,
+        { update(draft.copy(spaceId = it)) },
+        enabled = enabled,
+        summary = if (spaces.isEmpty()) stringResource(R.string.trigger_spaces_empty) else null,
+        placeholder = stringResource(R.string.trigger_target_space_none),
+    )
+}
+
+/** Shows the currently selected Target Space with a clear action even while the agent cannot pick a new one. */
+@Composable
+private fun TriggerTargetSpaceClear(
+    spaceId: String,
+    spaceLabel: String,
+    enabled: Boolean,
+    onClear: () -> Unit,
+) {
+    if (spaceId.isBlank()) return
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.trigger_target_space_selected, spaceLabel),
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        TextButton(onClick = onClear, enabled = enabled) {
+            Text(stringResource(R.string.trigger_target_space_clear))
         }
     }
 }

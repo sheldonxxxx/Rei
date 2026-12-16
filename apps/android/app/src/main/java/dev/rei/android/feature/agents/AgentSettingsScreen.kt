@@ -80,6 +80,7 @@ internal fun AgentSettingsScreen(
     var fieldError by rememberSettingsState<Pair<AgentSettingsSection, UiText>?>("agent.access.error") { null }
     var section by rememberSaveable { mutableStateOf(AgentSettingsSection.Identity) }
     var foldersOpen by rememberSaveable { mutableStateOf(false) }
+    var spacesOpen by rememberSaveable { mutableStateOf(false) }
     val sections = rememberSaveableStateHolder()
     var savedSuccessfully by rememberSettingsState("agent.identity.saved") { false }
     var photoUri by rememberSettingsState<String?>("agent.identity.photo") { null }
@@ -208,7 +209,10 @@ internal fun AgentSettingsScreen(
                         AgentSectionLinks(access, enabled = !busy) { section = it }
                     }
                     AgentSettingsSection.Tools -> AgentTools(access, !busy, ::updateAccess)
-                    AgentSettingsSection.Context -> AgentContextData(access, !busy, ::updateAccess) { foldersOpen = true }
+                    AgentSettingsSection.Context -> AgentContextData(
+                        access, !busy, ::updateAccess,
+                        openFolders = { foldersOpen = true }, openSpaces = { spacesOpen = true },
+                    )
                     AgentSettingsSection.Automation -> AgentAutomation(access, !busy, ::updateAccess) { onOpenTriggers(saved.name) }
                     AgentSettingsSection.Connectors -> AgentConnectors(api, access, !busy, ::updateAccess)
                 }
@@ -234,9 +238,11 @@ internal fun AgentSettingsScreen(
                                 } catch (failure: ReiApiException) {
                                     val rejected = failure.agentSettingsSection() ?: throw failure
                                     section = rejected
-                                    val message = if (failure.isUnavailableKnowledgeFolder()) {
-                                        UiText.Resource(R.string.agents_folder_save_conflict)
-                                    } else failure.uiText
+                                    val message = when {
+                                        failure.isUnavailableKnowledgeFolder() -> UiText.Resource(R.string.agents_folder_save_conflict)
+                                        failure.isUnavailableSpace() -> UiText.Resource(R.string.agents_space_save_conflict)
+                                        else -> failure.uiText
+                                    }
                                     fieldError = rejected to message
                                 }
                             }
@@ -251,6 +257,11 @@ internal fun AgentSettingsScreen(
     if (foldersOpen && selectedFolders != null) {
         KnowledgeScopePicker(api, selectedFolders, update = { updateAccess(access.copy(knowledgeFolders = it)) },
             onDone = { foldersOpen = false })
+    }
+    val selectedSpaces = access?.spaceIds
+    if (spacesOpen && selectedSpaces != null) {
+        SpaceScopePicker(api, selectedSpaces, update = { updateAccess(access.copy(spaceIds = it)) },
+            onDone = { spacesOpen = false })
     }
     if (editAvatar && identity != null) {
         EditAgentAvatar(identity, busy, avatarError, onDismiss = { if (!busy) editAvatar = false },

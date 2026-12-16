@@ -1,5 +1,6 @@
 package dev.rei.android.ui.components
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import dev.rei.android.data.ReiApi
 import dev.rei.android.ui.components.markdown.ReiMarkdown
 import dev.rei.android.ui.theme.ReiTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -56,5 +58,24 @@ class MarkdownRenderTest {
     fun boldBesidePunctuationRendersWithoutAsterisks() {
         show("**Note:**text and 这是**（重点）**内容")
         compose.onNodeWithText("Note:text and 这是（重点）内容").assertExists()
+    }
+
+    @Test
+    fun aSpaceReferenceRendersAsAChipThatOpensTheSpace() {
+        var opened: String? = null
+        val opener = object : WorkspaceOpener {
+            override fun openFile(fileId: String, versionId: String?) {}
+            override fun openPage(pageId: String, anchor: String?) {}
+            override fun openSpace(spaceId: String) { opened = spaceId }
+        }
+        compose.setContent {
+            ReiTheme {
+                CompositionLocalProvider(LocalWorkspaceOpener provides opener) {
+                    ReiMarkdown("[Trip](space:spc_1)", api)
+                }
+            }
+        }
+        compose.onNodeWithText("Trip").performClick()
+        compose.runOnIdle { assertEquals("spc_1", opened) }
     }
 }

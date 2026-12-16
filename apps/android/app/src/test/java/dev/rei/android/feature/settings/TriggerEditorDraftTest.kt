@@ -1,5 +1,9 @@
 package dev.rei.android.feature.settings
 
+import dev.rei.android.data.SpaceStatus
+import dev.rei.android.data.SpaceSummary
+import dev.rei.android.data.SpaceViewKind
+import dev.rei.android.feature.agents.agentAccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -72,6 +76,59 @@ class TriggerEditorDraftTest {
         assertEquals(listOf("new"), attempt.matches(listOf(known, created, unrelated)))
         assertTrue(attempt.matches(listOf(known, unrelated)).isEmpty())
     }
+
+    @Test
+    fun spaceIdDecodesEncodesOnCreateAndClearsOnPatch() {
+        val server = obj("""{"id":"t1","agentId":"a1","name":"Weather","start":{"kind":"event","source":"weather","types":["*"]},"action":{"kind":"prompt","prompt":"Update"},"spaceId":"spc_1"}""")
+        val baseline = TriggerDraft.from(server)
+        assertEquals("spc_1", baseline.spaceId)
+        assertEquals(obj("""{"name":"Weather 2"}"""), ready(baseline.copy(name = "Weather 2"), baseline))
+        assertEquals(obj("""{"spaceId":null}"""), ready(baseline.copy(spaceId = ""), baseline))
+        assertEquals(JsonPrimitive("spc_2"), ready(baseline.copy(spaceId = "spc_2"), baseline)["spaceId"])
+
+        val created = TriggerDraft(agentId = "a1", name = "Weather", text = "Update", spaceId = "spc_1")
+        assertEquals(JsonPrimitive("spc_1"), ready(created)["spaceId"])
+        assertFalse("spaceId" in ready(created.copy(spaceId = "  ")))
+        assertFalse("spaceId" in ready(created.copy(spaceId = "")))
+        val nullSpace = TriggerDraft.from(obj("""{"agentId":"a1","name":"Weather","spaceId":null}"""))
+        assertEquals("", nullSpace.spaceId)
+    }
+
+    @Test
+    fun switchingAgentsDropsASpaceTheNewAgentCannotWriteTo() {
+        fun access(raw: String) = Json.parseToJsonElement(raw).jsonObject.agentAccess()
+        val allWrite = access("""{"capabilities":{"spaces":"read_write"}}""")
+        val scopedWrite = access("""{"capabilities":{"spaces":"read_write"},"allowedSpaceIds":["spc_1"]}""")
+        val readOnly = access("""{"capabilities":{"spaces":"read"}}""")
+        val off = access("""{"capabilities":{"spaces":"off"}}""")
+        val draft = TriggerDraft(agentId = "a1", name = "Weather", text = "Update", skill = "kept", spaceId = "spc_2")
+        val spaces = listOf(space("spc_1"), space("spc_2"))
+
+        assertEquals("spc_2", draft.withAgent("a2", "standard", allWrite).spaceId)
+        assertEquals("", draft.withAgent("a2", "standard", scopedWrite).spaceId)
+        assertEquals("", draft.withAgent("a2", "standard", readOnly).spaceId)
+        assertEquals("", draft.withAgent("a2", "standard", off).spaceId)
+        assertEquals("", draft.withAgent("a2", "standard", null).spaceId)
+        val switched = draft.withAgent("a2", "strict", allWrite)
+        assertEquals("a2", switched.agentId)
+        assertEquals("strict", switched.profile)
+        assertEquals("", switched.skill)
+        assertEquals("spc_1", draft.copy(spaceId = "spc_1").withAgent("a2", "standard", scopedWrite).spaceId)
+
+        assertEquals(listOf("spc_1"), triggerTargetSpaces(spaces, scopedWrite).map { it.id })
+        assertEquals(listOf("spc_1", "spc_2"), triggerTargetSpaces(spaces, allWrite).map { it.id })
+        assertTrue(triggerTargetSpaces(spaces, readOnly).isEmpty())
+        assertTrue(triggerTargetSpaces(spaces, off).isEmpty())
+        assertTrue(triggerTargetSpaces(spaces, null).isEmpty())
+    }
+
+    private fun space(id: String) = SpaceSummary(
+        id = id, title = id, description = "", tags = emptyList(), status = SpaceStatus.Active,
+        pinned = false, pinScheduleJson = null, viewKind = SpaceViewKind.A2ui, canvasAllowCdn = false,
+        canvasCdnHosts = emptyList(), revision = 1, lastViewedRevision = 0, hasUnreadChanges = false,
+        taint = emptyList(), pairedAgentId = null, pairedSessionId = null, createdAt = 0, updatedAt = 0,
+        trashedAt = null,
+    )
 
     private fun obj(value: String) = Json.parseToJsonElement(value).jsonObject
     private fun ready(draft: TriggerDraft, baseline: TriggerDraft? = null) = (buildTriggerSubmission(draft, baseline) as TriggerSubmission.Ready).body

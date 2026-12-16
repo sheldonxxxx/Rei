@@ -1,5 +1,6 @@
 package dev.rei.android.ui.components.chat
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -64,12 +66,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.fetchFileBytes
+import dev.rei.android.data.libraryDetail
 import dev.rei.android.ui.components.markdown.loadPicture
 import dev.rei.android.ui.components.markdown.loadMapTile
 import dev.rei.android.ui.components.markdown.mapTileClient
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiShapes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.ln
@@ -80,6 +87,59 @@ internal data class SurfaceGalleryImage(val url: String, val caption: String, va
 internal data class SurfacePreviewLink(val url: String, val title: String, val description: String, val site: String, val image: String?)
 internal data class SurfaceTimelineItem(val date: String, val time: String, val title: String, val detail: String, val location: String)
 internal data class SurfacePlace(val name: String, val lat: Double, val lon: Double, val note: String)
+
+/** A Library reference in a surface, from `file:<fileId>` or `file:<fileId>@<versionId>`. */
+internal data class SurfaceFileRef(val fileId: String, val versionId: String?)
+
+private val surfaceFileUri = Regex("^file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?$")
+
+/** Parses a Library `file:` URI; only safe id characters are accepted, matching Web `parseFileUri`. */
+internal fun parseSurfaceFileUri(url: String): SurfaceFileRef? {
+    val match = surfaceFileUri.matchEntire(url.trim()) ?: return null
+    return SurfaceFileRef(match.groupValues[1], match.groupValues[2].ifEmpty { null })
+}
+
+/** Whether a surface image/link address can be shown: public `https://` or a Library `file:` URI. */
+internal fun isSurfaceDisplayUrl(url: String?): Boolean =
+    url != null && (url.startsWith("https://", ignoreCase = true) || parseSurfaceFileUri(url) != null)
+
+/** Cap for authenticated Library thumbnails decoded into a surface image. */
+internal const val SURFACE_FILE_BYTE_LIMIT = 8 * 1024 * 1024
+
+/** Loads a surface image: Library files through authenticated thumbnails, `https://` through the public image policy. */
+internal suspend fun loadSurfaceImage(api: ReiApi, url: String, maxDimension: Int): ImageBitmap? {
+    val file = parseSurfaceFileUri(url)
+    if (file != null) return loadSurfaceFileImage(api, file, maxDimension)
+    if (!url.startsWith("https://", ignoreCase = true)) return null
+    return loadPicture(api, url, maxDimension)
+}
+
+private suspend fun loadSurfaceFileImage(api: ReiApi, ref: SurfaceFileRef, maxDimension: Int): ImageBitmap? =
+    try {
+        withContext(Dispatchers.IO) {
+            val versionId = ref.versionId ?: api.libraryDetail(ref.fileId).file.current.versionId
+            val file = api.fetchFileBytes(ref.fileId, versionId, thumbnail = true)
+            if (file.bytes.size > SURFACE_FILE_BYTE_LIMIT) return@withContext null
+            decodeSurfaceBitmap(file.bytes, maxDimension)
+        }
+    } catch (failure: CancellationException) {
+        throw failure
+    } catch (_: Exception) {
+        null
+    }
+
+private fun decodeSurfaceBitmap(bytes: ByteArray, maxDimension: Int): ImageBitmap? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) return null
+    options.inJustDecodeBounds = false
+    options.inSampleSize = 1
+    val limit = maxDimension.coerceAtLeast(1)
+    while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > limit) {
+        options.inSampleSize *= 2
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -254,7 +314,7 @@ private fun <T> SurfaceWindow(items: List<T>, limit: Int = 16, render: @Composab
 }
 
 @Composable
-internal fun SurfacePicture(api: ReiApi, spec: SurfaceSpec.Picture) {
+internal fun SurfacePicture(api: ReiApi, spec: SurfaceSpec.Picture, host: SurfaceHost = SurfaceHost()) {
     var open by remember(spec.url) { mutableIntStateOf(-1) }
     val modifier = when (spec.variant) {
         "icon" -> Modifier.size(44.dp)
@@ -265,7 +325,10 @@ internal fun SurfacePicture(api: ReiApi, spec: SurfaceSpec.Picture) {
     }
     SurfaceImage(api, spec.url, spec.description, modifier, if (spec.fit == "contain") ContentScale.Fit else ContentScale.Crop,
         open = { open = 0 })
-    if (open == 0) SurfaceGalleryViewer(api, listOf(SurfaceGalleryImage(spec.url, spec.description, null)), 0) { open = -1 }
+    if (open == 0) {
+        val link = spec.url.takeIf { parseSurfaceFileUri(it) != null }
+        SurfaceGalleryViewer(api, listOf(SurfaceGalleryImage(spec.url, spec.description, link)), 0, host) { open = -1 }
+    }
 }
 
 @Composable
@@ -275,7 +338,7 @@ private fun SurfaceImage(
 ) {
     val result by produceState<Pair<Boolean, ImageBitmap?>>(false to null, api, url, maxDimension) {
         value = false to null
-        value = true to loadPicture(api, url, maxDimension)
+        value = true to loadSurfaceImage(api, url, maxDimension)
     }
     Box(
         modifier.clip(ReiShapes.Inset).background(MaterialTheme.colorScheme.surfaceContainerLow)
@@ -293,7 +356,7 @@ private fun SurfaceImage(
 }
 
 @Composable
-internal fun SurfaceGallery(api: ReiApi, images: List<SurfaceGalleryImage>) {
+internal fun SurfaceGallery(api: ReiApi, images: List<SurfaceGalleryImage>, host: SurfaceHost = SurfaceHost()) {
     var open by remember { mutableIntStateOf(-1) }
     val chunks = remember(images) { images.withIndex().toList().chunked(2) }
     SurfaceWindow(chunks, limit = 6) { row ->
@@ -306,11 +369,11 @@ internal fun SurfaceGallery(api: ReiApi, images: List<SurfaceGalleryImage>) {
             }
         }
     }
-    if (open in images.indices) SurfaceGalleryViewer(api, images, open) { open = -1 }
+    if (open in images.indices) SurfaceGalleryViewer(api, images, open, host) { open = -1 }
 }
 
 @Composable
-private fun SurfaceGalleryViewer(api: ReiApi, images: List<SurfaceGalleryImage>, start: Int, dismiss: () -> Unit) {
+private fun SurfaceGalleryViewer(api: ReiApi, images: List<SurfaceGalleryImage>, start: Int, host: SurfaceHost, dismiss: () -> Unit) {
     val pager = rememberPagerState(initialPage = start) { images.size }
     val scope = rememberCoroutineScope()
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -325,7 +388,10 @@ private fun SurfaceGalleryViewer(api: ReiApi, images: List<SurfaceGalleryImage>,
                     Column(Modifier.fillMaxSize()) {
                         SurfaceImage(api, item.url, item.caption, Modifier.fillMaxWidth().weight(1f), ContentScale.Fit, maxDimension = 1800)
                         if (item.caption.isNotBlank()) Text(item.caption, Modifier.padding(8.dp))
-                        item.link?.let { SurfaceLink(it, stringResource(R.string.surface_open_image_link)) }
+                        item.link?.let { link ->
+                            val label = if (parseSurfaceFileUri(link) != null) stringResource(R.string.surface_open_file) else stringResource(R.string.surface_open_image_link)
+                            SurfaceLink(link, label, host)
+                        }
                     }
                 }
                 if (images.size > 1) SurfacePages(pager.currentPage, images.lastIndex) { index ->
@@ -337,14 +403,15 @@ private fun SurfaceGalleryViewer(api: ReiApi, images: List<SurfaceGalleryImage>,
 }
 
 @Composable
-internal fun SurfaceLinks(api: ReiApi, links: List<SurfacePreviewLink>) {
+internal fun SurfaceLinks(api: ReiApi, links: List<SurfacePreviewLink>, host: SurfaceHost = SurfaceHost()) {
     SurfaceWindow(links) { link ->
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (link.image?.startsWith("https://", ignoreCase = true) == true) {
-                SurfaceImage(api, link.image, "", Modifier.size(52.dp), maxDimension = 200)
+            val preview = link.image
+            if (isSurfaceDisplayUrl(preview)) {
+                SurfaceImage(api, preview.orEmpty(), "", Modifier.size(52.dp), maxDimension = 200)
             }
             Column(Modifier.weight(1f)) {
-                SurfaceLink(link.url, link.title)
+                SurfaceLink(link.url, link.title, host)
                 if (link.site.isNotBlank()) Text(link.site, style = MaterialTheme.typography.labelMedium)
                 if (link.description.isNotBlank()) Text(link.description, style = MaterialTheme.typography.bodySmall)
             }
