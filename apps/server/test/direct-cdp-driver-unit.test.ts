@@ -54,6 +54,7 @@ interface Tab {
   screencast?: { data: string; sessionId: number };
   iframe?: { frameId: string; loaderId: string; url: string; role: string; sessionId?: string };
   extraAx?: { id: number; role: string; name: string }[];
+  ariaLabels?: string[];
   actions: { method: string; params?: Record<string, unknown>; sessionId?: string }[];
   takeovers?: { tabId: string; active: boolean; details: { agent?: string; reason?: string | null } }[];
 }
@@ -618,6 +619,11 @@ class FakeCdpSource implements TabSource {
   }
 
   #evaluate(tab: Tab, expression: string): unknown {
+    if (expression.includes("__reiNeedle")) {
+      const match = /const __reiNeedle = ("(?:[^"\\]|\\.)*");/.exec(expression);
+      const needle = match ? (JSON.parse(match[1]!) as string) : "";
+      return tab.text.includes(needle) || (tab.ariaLabels ?? []).some((label) => label.includes(needle));
+    }
     if (expression.includes("text.includes(")) {
       const match = /text\.includes\(("(?:[^"\\]|\\.)*")\)/.exec(expression);
       const needle = match ? (JSON.parse(match[1]!) as string) : "";
@@ -814,6 +820,11 @@ describe("DirectCdpDriver over a fake TabSource", () => {
     expect(await driver.wait("w", { target: "url", value: "**/submitted", gone: false }, 100)).toBe(true);
     expect(await driver.wait("w", { target: "text", value: "Page text", gone: false }, 100)).toBe(false);
     expect(await driver.wait("w", { target: "text", value: "missing", gone: true }, 100)).toBe(true);
+    source.tabs.get("TAB1")!.ariaLabels = ["Thinking"];
+    expect(await driver.wait("w", { target: "text", value: "Thinking", gone: false }, 100)).toBe(true);
+    expect(await driver.wait("w", { target: "text", value: "Thinking", gone: true }, 100)).toBe(false);
+    delete source.tabs.get("TAB1")!.ariaLabels;
+    expect(await driver.wait("w", { target: "text", value: "Thinking", gone: true }, 100)).toBe(true);
     expect(await driver.back("w")).toBe(true);
     await driver.navigate("w", "reload");
     expect(driver.hasWindow("w")).toBe(true);
@@ -824,6 +835,37 @@ describe("DirectCdpDriver over a fake TabSource", () => {
     await driver.closeWindow("w");
     expect(driver.hasWindow("w")).toBe(false);
     await driver.close();
+  });
+
+  it("keeps human-paced typing alive across pauses longer than the action guard", async () => {
+    const source = new FakeCdpSource();
+    const driver = new DirectCdpDriver({
+      source,
+      log: nullLogger,
+      pollMs: 600_000,
+      guardMs: 500,
+      humanInput: () => true,
+    });
+    try {
+      await driver.openWindow("w");
+      await driver.goto("w", "http://example.test/form");
+      const snap = await snapshotOf(driver, "w");
+      await driver.type("w", refOf(snap, "textbox", "Name"), "abcdefghij", false);
+      expect((await driver.pageInfo("w")).title).toBe("typed:abcdefghij");
+      const typed = source.tabs
+        .get("TAB1")!
+        .actions.filter(
+          (action) =>
+            action.method === "Input.dispatchKeyEvent" &&
+            action.params?.type === "keyDown" &&
+            typeof action.params?.text === "string",
+        )
+        .map((action) => String(action.params?.text))
+        .join("");
+      expect(typed).toBe("abcdefghij");
+    } finally {
+      await driver.close().catch(() => undefined);
+    }
   });
 
   it("keeps ADR 0023 ref generations across navigations and rejects stale and earlier-page refs", async () => {

@@ -371,6 +371,55 @@ const normalizeText = (value: unknown): string =>
   String(value ?? "")
     .replace(/\s+/g, " ")
     .trim();
+
+/** Page text plus accessible names and shadow content: what a snapshot can show, not only body.innerText. */
+function textPresentExpression(text: string): string {
+  return `(() => {
+    const __reiNeedle = ${JSON.stringify(text)};
+    const has = (value) => typeof value === "string" && value.includes(__reiNeedle);
+    const visible = (el) => {
+      if (!(el instanceof Element)) return false;
+      if (el.closest("[hidden], [aria-hidden='true']")) return false;
+      const style = getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const visit = (root) => {
+      const scan = root.nodeType === 9 ? root.body : root;
+      if (!scan) return false;
+      if (has(root.nodeType === 9 ? scan.innerText : root.textContent || "")) return true;
+      const walker = document.createTreeWalker(scan, NodeFilter.SHOW_ELEMENT);
+      for (let el = walker.nextNode(); el; el = walker.nextNode()) {
+        if (el.shadowRoot && visible(el) && visit(el.shadowRoot)) return true;
+        const labelledBy = el.getAttribute("aria-labelledby");
+        if (
+          !labelledBy &&
+          !el.hasAttribute("aria-label") &&
+          !el.hasAttribute("title") &&
+          !el.hasAttribute("alt") &&
+          !el.hasAttribute("placeholder")
+        )
+          continue;
+        if (!visible(el)) continue;
+        if (
+          has(el.getAttribute("aria-label")) ||
+          has(el.getAttribute("title")) ||
+          has(el.getAttribute("alt")) ||
+          has(el.getAttribute("placeholder"))
+        )
+          return true;
+        if (labelledBy)
+          for (const id of labelledBy.split(/\\s+/)) {
+            const ref = typeof root.getElementById === "function" ? root.getElementById(id) : null;
+            if (ref && (has(ref.innerText) || has(ref.textContent))) return true;
+          }
+      }
+      return false;
+    };
+    return visit(document);
+  })()`;
+}
 const escapeName = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 const quote = (value: string): string => `"${escapeName(value)}"`;
 const addPoint = (a: HumanPoint, b: HumanPoint): HumanPoint => ({ x: a.x + b.x, y: a.y + b.y });
@@ -1144,24 +1193,38 @@ export class DirectCdpDriver implements BrowserDriver {
 
   // ---- guards and helpers ------------------------------------------------------------------------------------------------
 
-  async #guard<T>(what: string, fn: () => Promise<T>, ms = this.#opts.guardMs, onTimeout?: () => void): Promise<T> {
+  async #guard<T>(
+    what: string,
+    fn: (beat: () => void) => Promise<T>,
+    ms = this.#opts.guardMs,
+    onTimeout?: () => void,
+  ): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
-    const p = fn();
-    p.catch(() => undefined);
+    let settled = false;
+    let rejectTimeout!: (error: Error) => void;
+    const timedOut = new Promise<never>((_, reject) => {
+      rejectTimeout = reject;
+    });
+    const fire = () => {
+      if (settled) return;
+      onTimeout?.();
+      rejectTimeout(
+        new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
+      );
+    };
+    const beat = () => {
+      if (settled) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(fire, ms);
+    };
+    beat();
     try {
-      return await Promise.race([
-        p,
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            onTimeout?.();
-            reject(
-              new Error(`The browser did not answer (${what}). Try again, or open the page again with browser_open.`),
-            );
-          }, ms);
-        }),
-      ]);
+      const p = fn(beat);
+      p.catch(() => undefined);
+      return await Promise.race([p, timedOut]);
     } finally {
-      clearTimeout(timer);
+      settled = true;
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -2310,21 +2373,21 @@ export class DirectCdpDriver implements BrowserDriver {
     win: WindowState,
     what: string,
     ref: string,
-    act: (target: Target, world: IsolatedWorld, signal: AbortSignal) => Promise<T>,
+    act: (target: Target, world: IsolatedWorld, signal: AbortSignal, beat: () => void) => Promise<T>,
     options: { focus?: boolean } = {},
   ): Promise<T> {
     const deadline = Date.now() + this.#opts.guardMs;
     const controller = new AbortController();
     return this.#guard(
       what,
-      async () => {
+      async (beat) => {
         const target = await this.#target(win, ref);
         try {
           if (Date.now() >= deadline) throw new Error("The browser took too long to find the element.");
           this.#acted(win);
           const run = async () => {
             const world = await this.#openWorld(win, target.doc);
-            return act(target, world, controller.signal);
+            return act(target, world, controller.signal, beat);
           };
           return await (options.focus === false ? run() : this.#withFocus(win, run));
         } catch (error) {
@@ -2609,8 +2672,9 @@ export class DirectCdpDriver implements BrowserDriver {
     return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   }
 
+  /** Total key cadence pause budget for human typing; round trips are covered by the action watchdog. */
   #humanDelayBudget(): number {
-    return Math.max(0, Math.min(15_000, this.#opts.guardMs - ACTION_MS - 2_000));
+    return 15_000;
   }
 
   #fitHumanDelays(delays: number[]): number[] {
@@ -2621,13 +2685,21 @@ export class DirectCdpDriver implements BrowserDriver {
     return delays.map((delay) => Math.floor(delay * scale));
   }
 
-  async #typeHuman(win: WindowState, text: string, signal: AbortSignal, delays: number[]): Promise<void> {
+  async #typeHuman(
+    win: WindowState,
+    text: string,
+    signal: AbortSignal,
+    delays: number[],
+    beat: () => void,
+  ): Promise<void> {
     const normalized = this.#humanText(text);
     const chars = [...normalized];
     for (const [i, char] of chars.entries()) {
       this.#throwIfAborted(win, signal);
+      beat();
       if (char === "\n" || char === "\t") await this.#send(win, "Input.insertText", { text: char });
       else await this.#sendChar(win, char);
+      beat();
       if (i < chars.length - 1) {
         const delay = delays[i] ?? 0;
         if (delay > 0) await sleep(delay);
@@ -2645,14 +2717,14 @@ export class DirectCdpDriver implements BrowserDriver {
         win,
         "type there",
         ref,
-        async (target, world, signal) => {
+        async (target, world, signal, beat) => {
           const { doc, backendNodeId } = target;
           const state = await this.#elementState(win, doc, world, backendNodeId, { scroll: true });
           if (state.stale) throw new BrowserActionError({ reason: "stale" }, win.url);
           if (!state.visible) throw new BrowserActionError({ reason: "hidden" }, win.url);
           if (state.disabled) throw new BrowserActionError({ reason: "disabled" }, win.url);
           if (state.readOnly) throw new BrowserActionError({ reason: "read-only" }, win.url);
-          if (slowly) return this.#typeSlowly(win, target, world, state, text, submit, slowly, signal);
+          if (slowly) return this.#typeSlowly(win, target, world, state, text, submit, slowly, signal, beat);
           if (!state.fillable) throw new BrowserActionError({ reason: "not-fillable" }, win.url);
           const human = this.#humanInput();
           if (human) {
@@ -2663,7 +2735,7 @@ export class DirectCdpDriver implements BrowserDriver {
             if (chars.length <= 200 && total <= this.#humanDelayBudget()) {
               await this.#selectFieldForTyping(win, doc, world, backendNodeId);
               await this.#sendKey(win, "Delete");
-              await this.#typeHuman(win, normalized, signal, delays);
+              await this.#typeHuman(win, normalized, signal, delays, beat);
             } else {
               await this.#selectFieldForTyping(win, doc, world, backendNodeId);
               await this.#sendKey(win, "Delete");
@@ -2691,6 +2763,7 @@ export class DirectCdpDriver implements BrowserDriver {
     submit: boolean,
     slowly: SlowTyping,
     signal: AbortSignal,
+    beat: () => void,
   ): Promise<void> {
     const { doc, backendNodeId } = target;
     let cleared = false;
@@ -2730,14 +2803,16 @@ export class DirectCdpDriver implements BrowserDriver {
     if (this.#humanInput()) {
       const normalized = this.#humanText(text);
       const delays = this.#fitHumanDelays(humanTypingDelays(normalized, { baseMs: 72 }));
-      await this.#typeHuman(win, normalized, signal, delays);
+      await this.#typeHuman(win, normalized, signal, delays, beat);
       if (submit) await this.#sendKey(win, "Enter");
       return;
     }
     const chars = [...this.#humanText(text)];
     for (const [i, char] of chars.entries()) {
       this.#throwIfAborted(win, signal);
+      beat();
       await this.#sendChar(win, char);
+      beat();
       if (i < chars.length - 1) await sleep(30);
     }
     if (submit) await this.#sendKey(win, "Enter");
@@ -3003,28 +3078,29 @@ export class DirectCdpDriver implements BrowserDriver {
           }
         }
         if (condition.target === "text") {
-          let world: IsolatedWorld | undefined;
-          let docId: string | undefined;
+          const worlds = new Map<string, { docKey: string; world: IsolatedWorld }>();
+          const expression = textPresentExpression(condition.value);
           for (;;) {
             let present = false;
             try {
-              await this.#refreshDocs(win);
-              const doc = this.#mainDoc(win);
-              if (doc) {
-                if (!world || docId !== `${doc.frameId}:${doc.generation}`) {
-                  world = await this.#openWorld(win, doc);
-                  docId = `${doc.frameId}:${doc.generation}`;
+              const docs = await this.#refreshDocs(win);
+              for (const doc of docs) {
+                try {
+                  const docKey = `${doc.frameId}:${doc.generation}`;
+                  const cached = worlds.get(doc.frameId);
+                  const world = cached?.docKey === docKey ? cached.world : await this.#openWorld(win, doc);
+                  worlds.set(doc.frameId, { docKey, world });
+                  if (await this.#evalWorld<boolean>(win, doc, world, expression)) {
+                    present = true;
+                    break;
+                  }
+                } catch {
+                  worlds.delete(doc.frameId);
                 }
-                present = await this.#evalWorld<boolean>(
-                  win,
-                  doc,
-                  world,
-                  `(() => { const text = document.body ? document.body.innerText : ""; return text.includes(${JSON.stringify(condition.value)}); })()`,
-                );
               }
             } catch {
               present = false;
-              world = undefined;
+              worlds.clear();
             }
             if (present !== condition.gone) return true;
             const left = deadline - Date.now();
