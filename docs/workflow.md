@@ -35,6 +35,8 @@ Work on a short-lived branch named `type/topic`, with the same types as commits:
 
 A pull request merges only when every required check passes **(enforced)**: `pr-title`, `static`, `test`, `web`, `android`, `macos` and `images (control|gateway|reader|egress|exec|browser)`. The `android`, `macos` and `images` jobs report success without building when a change cannot affect them. A change to the published OpenAPI document needs a regenerated Mac catalog (`python3 apps/macos/Tests/catalog.py`).
 
+While GitHub-hosted macOS runners are unavailable, `macos` is temporarily a Linux placeholder that reports success without running `check:macos`.
+
 When a check fails, fix the cause. Do not lower coverage floors, add skips, loosen timeouts or weaken a check to make it pass. A flaky test is a bug: fix it or open an issue and say so in the pull request.
 
 ## 6. Merge
