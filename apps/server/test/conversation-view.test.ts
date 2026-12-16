@@ -1,9 +1,10 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { EntryRecord, LiveState } from "@earendil-works/pi-durable";
 import type { SessionEvent } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import type { RunRow } from "../src/conversation/runs.ts";
 import { DEFAULT_WINDOW } from "../src/conversation/view.ts";
-import { buildView } from "../src/conversation/view-model.ts";
+import { buildView, liveOf } from "../src/conversation/view-model.ts";
 import { viewSseResponse } from "../src/http/sse.ts";
 import type { SurfacesState } from "../src/surfaces/model.ts";
 import { tool } from "./helpers/approvals.ts";
@@ -232,6 +233,28 @@ describe("the Conversation View over HTTP", () => {
 });
 
 describe("the view model", () => {
+  it("maps the retry backoff's scheduled time when present and leaves legacy records without it", () => {
+    const run = { id: "r1", status: "running", entry_id: null, created_at: 1 } as unknown as RunRow;
+    const runs = new Map([["r1", run]]);
+    const current = liveOf(
+      {
+        run: { taskId: "t1", inputs: [], turns: 1 },
+        generation: { attempt: 2, retry: { from: 1_000, at: 9_000, error: "busy" } },
+      } as unknown as LiveState,
+      runs,
+    );
+    expect(current.generation?.retry).toEqual({ attempt: 2, error: "busy", at: 9_000, from: 1_000 });
+    const legacy = liveOf(
+      {
+        run: { taskId: "t1", inputs: [], turns: 1 },
+        generation: { attempt: 2, retry: { at: 9_000, error: "busy" } },
+      } as unknown as LiveState,
+      runs,
+    );
+    expect(legacy.generation?.retry).toEqual({ attempt: 2, error: "busy", at: 9_000 });
+    expect(legacy.generation?.retry).not.toHaveProperty("from");
+  });
+
   it("keeps the prose a reply wrote before a tool call with the answer after it", () => {
     const assistant = (id: number, text: string, stopReason: "toolUse" | "stop") =>
       ({

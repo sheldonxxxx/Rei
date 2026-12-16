@@ -40,6 +40,7 @@ export const DEFAULT_MODELS_JSON = { fast: "gpt-6-luna", standard: "gpt-6.1-sol"
  * the SDK catalog also contains legacy models and is not a selectable-provider catalog.
  */
 export const KNOWN_MODELS: readonly string[] = [
+  "gpt-6.3-astra",
   "gpt-6.2-sol",
   "gpt-6.1-sol",
   "gpt-6.1-terra",

@@ -50,12 +50,14 @@ Every built-in tool names its callers explicitly (`apps/server/src/pi/callers.ts
 | `sandbox` | `bash` and the file tools |
 | `sessions` | `read_chat` and the read-only session tools |
 | `skills`, `plugins`, `triggers` | the list and read tools |
-| `connectors` | every connector tool the agent may use |
+| `<connector slug>` | each connector's tools, in its own namespace (`notes`, `calendar`, …); a connector still connecting is listed as pending and calls into it wait up to a minute for its tools |
 | `demo` | the demo connector's tools (only where it is turned on) |
 
-A script cannot see a connector tool its conversation's agent may not use. Such a tool is filtered out of what the script sees, not only blocked when called (call-time blocking stays as the second line).
+A script cannot see a connector tool—or its connector namespace, including a pending one—that its conversation's agent may not use. Such tools and namespaces are filtered out of what the script sees, not only blocked when called (call-time blocking stays as the second line).
 
-**What the model sees about tools.** The `codemode` prompt section lists the non-deferred tools as TypeScript declarations within a budget (about 1,500 tokens; `REI_CODEMODE_INLINE_BUDGET`). Deferred tools (browser, plugins, triggers, connectors) are found with `searchTools()` and can be called without loading; policy applies to the call either way. The optional `_activity` label is left out of the declarations. The tools still accept it.
+**What the model sees about tools.** The `codemode` prompt section lists each namespace on one line (`- <namespace>: <description>`), then the names of other tools scripts can call; it spends no prompt tokens on TypeScript declarations by default (`REI_CODEMODE_INLINE_BUDGET=0`). Tools are looked up with `api(...)`: a namespace (`api("sandbox")` shows signatures, or its tool names when it is large), a tool by name in any spelling (`api("bash")`, `api("sandbox.bash")`), or a search (`api({ query: "read a web page" })`). `searchTools()` and `describeTool()` also work, as does `describeNamespace()`. Deferred tools (browser, plugins, triggers, connectors) can be called without loading; policy applies to the call either way. The optional `_activity` label is left out of the declarations. The tools still accept it.
+
+Tool access in scripts matches names in any case or punctuation as well: `tools.Bash` calls `bash`, and `tools.notes.search_notes()` and `tools.notes__search_notes()` call the same connector tool. A pending connector's `tools.<slug>.<tool>()` call waits for its registration (up to 60 seconds) instead of failing at once; if the connector never connects, the call fails as `tool_unavailable`.
 
 ## Results scripts can use
 
@@ -114,7 +116,7 @@ These are server environment variables. `REI_CODEMODE_TIMEOUT_MS`, `REI_CODEMODE
 | `REI_CODEMODE_TIMEOUT_MS` | `600000` | Deadline for a whole script, tool waits included. |
 | `REI_CODEMODE_MEMORY_BYTES` | `134217728` | Heap of the script's VM. |
 | `REI_CODEMODE_MAX_WORKERS` | `4` | Scripts running at once. |
-| `REI_CODEMODE_INLINE_BUDGET` | `1500` | Tokens the `codemode` section may spend on tool declarations. `0` lists none, and scripts find tools with `searchTools()`. |
+| `REI_CODEMODE_INLINE_BUDGET` | `0` | Tokens the `codemode` section may spend on tool declarations. `0` lists none, and scripts find tools with `api()` or `searchTools()`. |
 
 The setting itself (on or off) is stored in Rei, not in the environment. The control image must keep `quickjs-wasi` and the engine's worker file; its build checks both.
 
@@ -131,5 +133,5 @@ The temporary file Pi writes for long output holds the raw text, unwrapped. No m
 
 ## Evidence
 
-- Eval: `apps/server/eval/codemode/RESULTS.md`. Ten scenarios, real model through the local stack. Success was 10/10 with Code mode off and 10/10 on. On the multi-step scenarios turns went from 25 to 26 and prompt tokens rose 17%, because the model already issues parallel tool calls and a script saves no round trip; each model call carries about 2,150 more tokens with the section. Wall time fell 29% and output tokens about half. The budget sweep (0, 1500, 3000) passed 10/10 at each. The setting stays off by default.
+- Eval: `apps/server/eval/codemode/RESULTS.md`. Ten scenarios, real model through the local stack. Success was 10/10 with Code mode off and 10/10 on. On the multi-step scenarios turns went from 25 to 26 and prompt tokens rose 17%, because the model already issues parallel tool calls and a script saves no round trip; each model call carries about 2,150 more tokens with the section. Wall time fell 29% and output tokens about half. The budget sweep (0, 1500, 3000) passed 10/10 at each. Under Pi 1.10 the section is compact at every budget (435 estimated tokens in the faux harness) because offered tools get one summary line and namespaces are listed one line each; `REI_CODEMODE_INLINE_BUDGET` now defaults to Pi's `0`, with `api()` for lookups. The setting stays off by default.
 - Scenario tests: `apps/server/test/codemode*.test.ts`, `apps/web/src/components/ToolActivity.script.test.tsx`, and `tests/e2e/code-mode.test.ts` (a real server process: a script, a nested approval, a restart while parked).

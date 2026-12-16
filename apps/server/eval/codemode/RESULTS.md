@@ -24,8 +24,13 @@ multi-step scenarios with equal or better success and no regression on the singl
 Per the spec's stop condition 2 (no gain: ship with the setting off, record the result, do not tune further), the default
 stays off and nothing was tuned. The setting remains available for anyone who values wall time on fan-out work.
 
-**Budget: keep `inlineBudget` at 1500.** See the sweep below: no budget shows a gain over another beyond run-to-run
-noise, and 3000 costs about 1,500 more tokens on every call for nothing.
+**Budget: Pi 1.10 default `0` (was 1500).** The original sweep below found no budget gain beyond run-to-run noise,
+and 3000 cost about 1,500 more tokens on every call for nothing. Pi 1.10 changes the section to a compact namespace
+list plus one offered-tools line (`offeredToolsLine()`), and `DEFAULT_CODEMODE_INLINE_BUDGET = 0`; the faux harness
+now measures 435 estimated tokens in the section at budgets 0, 1500 and 3000 because offered tools are summarized
+rather than declared. Rei therefore matches Pi's default `0` (`REI_CODEMODE_INLINE_BUDGET` still overrides it), and
+scripts discover tools with `api()` or `searchTools()`. The original real-model sweep (success 10/10 at each budget;
+turns 33 / 30 / 33 and prompt tokens 579,188 / 569,944 / 669,989 for 0 / 1500 / 3000) remains the comparison.
 
 What would change the recommendation: tasks where the tool results are large enough that keeping them out of the
 context pays off (these scenarios' results were small, and the script saved no context), or a provider where parallel tool calls
@@ -188,7 +193,7 @@ Prerequisites for the real part, which is skipped without `REI_EVAL_URL`:
 - a running Rei stack with a reachable provider through the gateway;
 - the demo connector on: `REI_DEMO_TOOLS=1` on the control service;
 - the dev login in `containers/.secrets/dev-login.json` (or `REI_EVAL_LOGIN`);
-- optional: `REI_CODEMODE_INLINE_BUDGET=<n>` on the control service to change the budget (the default is 1500).
+- optional: `REI_CODEMODE_INLINE_BUDGET=<n>` on the control service to change the budget (the default is 0).
 
 ```sh
 # the full off/on run

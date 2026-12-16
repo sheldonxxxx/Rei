@@ -150,7 +150,11 @@ export interface ConversationLive {
   /** Model turns the run has taken. */
   turns?: number;
   /** The in-flight generation: its text so far (shown before Pi stores it; a host crash can lose it). */
-  generation?: { attempt: number; text: string; retry?: { attempt: number; error?: string; at?: number } };
+  generation?: {
+    attempt: number;
+    text: string;
+    retry?: { attempt: number; error?: string; at?: number; from?: number };
+  };
   tools?: LiveTool[];
   compaction?: { status: "running" | "failed"; error?: string };
   /** The newest manual compaction (`/compact`) that has not ended, or that ended without a summary placed. */

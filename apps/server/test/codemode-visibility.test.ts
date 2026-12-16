@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { tool as directive } from "./helpers/approvals.ts";
 import { FakeBrowser } from "./helpers/browser.ts";
+import { until } from "./helpers/client.ts";
 import { startExecServer } from "./helpers/exec.ts";
 import { FakeMcpGateway, tool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
@@ -152,7 +153,7 @@ return JSON.stringify({ described, found, all: JSON.stringify(ALL_TOOLS) });`,
     await say(server, id, "hello");
     await settled(server, id, 2);
     const section = codemodeSection(server, id);
-    expect(section).toContain("## sandbox");
+    expect(section).toContain("- sandbox:");
     expect(section).not.toContain("_activity");
   });
 
@@ -175,7 +176,26 @@ return JSON.stringify({ described, found, all: JSON.stringify(ALL_TOOLS) });`,
       "skills",
       "triggers",
     ])
-      expect(section, name).toContain(`## ${name}\n`);
+      expect(section, name).toContain(`- ${name}:`);
+  });
+
+  it("supports api() discovery and case-insensitive tool access", async () => {
+    server = await startExecServer({ browserDriver: new FakeBrowser() });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    const out = await run(
+      server,
+      id,
+      `const sandbox = String(await api("sandbox"));
+const sessions = await tools.List_Sessions({});
+return JSON.stringify({
+  api: sandbox.includes("tools.bash"),
+  bash: typeof tools.Bash,
+  sessions: typeof sessions,
+});`,
+      1,
+    );
+    expect(JSON.parse(outputOf(out))).toEqual({ api: true, bash: "function", sessions: "string" });
   });
 });
 
@@ -198,17 +218,32 @@ describe("connector tools in scripts", () => {
   all: JSON.stringify(ALL_TOOLS).includes("notes__search_notes"),
   described: (await describeTool("notes__search_notes")) !== undefined,
   callable: await (async () => { try { return typeof tools.notes__search_notes; } catch { return "missing"; } })(),
+  dotted: await (async () => { try { return typeof tools.notes.search_notes; } catch { return "missing"; } })(),
+  calendar: await (async () => { try { return typeof tools.calendar.list_events; } catch { return "missing"; } })(),
+  notesApi: String(await api("notes")).includes("search_notes"),
+  calendarApi: String(await api("calendar")).includes("list_events"),
 });`;
 
   it("are visible to an agent that may use the connector", async () => {
     const { id } = await setup();
     const seen = JSON.parse(outputOf(await run(server!, id, SEE, 2)));
-    expect(seen).toMatchObject({ all: true, described: true, callable: "function" });
+    expect(seen).toMatchObject({
+      all: true,
+      described: true,
+      callable: "function",
+      dotted: "function",
+      notesApi: true,
+    });
     expect(seen.listed).toContain("notes__search_notes");
+    expect(seen.calendar).toBe("missing");
+    expect(seen.calendarApi).toBe(false);
   });
 
   it("are neither listed nor callable for an agent that may not use the connector, in a tree another agent shares", async () => {
-    const { id, store, agentId } = await setup();
+    const { id, gw, store, agentId } = await setup();
+    // A still-connecting connector is declared as a pending namespace for the agents that may use it.
+    gw.add("con_cal", "Calendar", [tool("list_events", "List events.", { readOnlyHint: true })]);
+    gw.toolsUnavailable.add("con_cal");
     const trees = server!.host.plane.adapter.trees;
     const treeId = store.getSessionRow(id)!.tree_id;
     // Agent A (the home chat's) may use only another connector; agent B has a session in the same tree and may use all.
@@ -224,23 +259,134 @@ describe("connector tools in scripts", () => {
       now,
     );
     await trees.syncConnectors();
-    // The tree registers the connector tool because B may use it...
+    // The tree registers the connector tool and B's pending namespace because B may use them...
+    const snapshot = () => trees.get(treeId)!.registry.snapshot();
     const registered = () =>
-      trees
-        .get(treeId)!
-        .registry.snapshot()
+      snapshot()
         .tools()
         .some((t) => t.tool.name === "notes__search_notes");
     expect(registered()).toBe(true);
-    // ...but A's script neither lists, describes nor reaches it.
+    expect(
+      snapshot()
+        .extension("connector_tools")
+        ?.namespaces?.map((n) => n.name),
+    ).toContain("calendar");
+    // ...but A's script and section neither list, describe, nor reach them.
     const seen = JSON.parse(outputOf(await run(server!, id, SEE, 2)));
-    expect(seen).toMatchObject({ all: false, described: false, callable: "missing" });
+    expect(seen).toMatchObject({
+      all: false,
+      described: false,
+      callable: "missing",
+      dotted: "missing",
+      calendar: "missing",
+      notesApi: false,
+      calendarApi: false,
+    });
     expect(seen.listed).not.toContain("notes__search_notes");
+    await say(server!, id, "show the section");
+    await settled(server!, id, 3);
+    const section = codemodeSection(server!, id);
+    expect(section).not.toContain("- notes:");
+    expect(section).not.toContain("- calendar:");
+  });
+
+  it("waits for a pending connector's tool to arrive and runs it when it registers", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_notes", "Notes", [tool("search_notes", "Search the user's notes by text.", { readOnlyHint: true })]);
+    gw.toolsUnavailable.add("con_notes");
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    const c = (await server.host.plane.mcp.list()).find((x) => x.id === "con_notes")!;
+    await server.host.plane.mcp.setProfile("con_notes", "read_only", c.providerIdentity!, c.mcpProfileRevision!, false);
+    await say(
+      server,
+      id,
+      directive("codemode", {
+        code: `const r = await tools.notes.search_notes({ q: "hello" }); return JSON.stringify(r);`,
+      }),
+    );
+    await until(
+      async () =>
+        (await server!.host.plane.adapter.views.view(id, { limit: 50 })).live.tools?.some(
+          (t) => t.name === "notes__search_notes" && t.status === "sleeping",
+        )
+          ? true
+          : undefined,
+      10_000,
+      "the script to wait for the pending connector tool",
+    );
+    expect(gw.calls).toEqual([]);
+    gw.toolsUnavailable.delete("con_notes");
+    await server.host.plane.adapter.trees.syncConnectors();
+    await settled(server, id, 1);
+    expect(gw.calls.map(({ connector, tool }) => ({ connector, tool }))).toEqual([
+      { connector: "con_notes", tool: "search_notes" },
+    ]);
+    const result = toolResults(server, id).at(-1)!.text;
+    expect(result).toContain("Script completed");
+    expect(result).toContain("ok");
+  });
+
+  it("fails cleanly when a pending connector never registers its tool", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_notes", "Notes", [tool("search_notes", "Search the user's notes by text.", { readOnlyHint: true })]);
+    gw.toolsUnavailable.add("con_notes");
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    await say(server, id, directive("codemode", { code: `await tools.notes.search_notes({ q: "hello" });` }));
+    await until(
+      async () =>
+        (await server!.host.plane.adapter.views.view(id, { limit: 50 })).live.tools?.some(
+          (t) => t.name === "notes__search_notes" && t.status === "sleeping",
+        )
+          ? true
+          : undefined,
+      10_000,
+      "the script to wait for the pending connector tool",
+    );
+    gw.connectors.length = 0;
+    gw.tools.clear();
+    await server.host.plane.adapter.trees.syncConnectors();
+    await settled(server, id, 1);
+    const result = toolResults(server, id).at(-1)!.text;
+    expect(result).toContain("Script failed");
+    expect(result).toContain("not available");
+    expect(gw.calls).toEqual([]);
   });
 });
 
 describe("the codemode section", () => {
-  it("does not change when a connector connects or disconnects", async () => {
+  it("stays byte-identical when a connector's tools arrive for its declared namespace", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_notes", "Notes", [tool("search_notes", "Search notes.", { readOnlyHint: true })]);
+    gw.toolsUnavailable.add("con_notes");
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    await say(server, id, "one");
+    await settled(server, id, 1);
+    const before = codemodeSection(server, id);
+    expect(before).toContain("- notes: Tools of the Notes connector.");
+    // The connector's tools arrive.
+    gw.toolsUnavailable.delete("con_notes");
+    await server.host.plane.adapter.trees.syncConnectors();
+    await say(server, id, "two");
+    await settled(server, id, 2);
+    expect(codemodeSection(server, id)).toBe(before);
+    // A further tool arriving under the same namespace does not change the section either.
+    gw.tools.set("con_notes", [
+      tool("search_notes", "Search notes.", { readOnlyHint: true }),
+      tool("add_note", "Add a note."),
+    ]);
+    await server.host.plane.adapter.trees.syncConnectors();
+    await say(server, id, "three");
+    await settled(server, id, 3);
+    expect(codemodeSection(server, id)).toBe(before);
+  });
+
+  it("lists per-connector namespaces as connectors come and go", async () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", [tool("search_notes", "Search notes.", { readOnlyHint: true })]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
@@ -248,19 +394,31 @@ describe("the codemode section", () => {
     await setCodeMode(server);
     await say(server, id, "one");
     await settled(server, id, 1);
-    const before = codemodeSection(server, id);
-    expect(before).toContain("## connectors");
-    // The connector goes away, then comes back with another tool.
+    expect(codemodeSection(server, id)).toContain("- notes:");
     gw.connectors.length = 0;
     gw.tools.clear();
     await server.host.plane.adapter.trees.syncConnectors();
     await say(server, id, "two");
     await settled(server, id, 2);
-    expect(codemodeSection(server, id)).toBe(before);
+    expect(codemodeSection(server, id)).not.toContain("- notes:");
     gw.add("con_cal", "Calendar", [tool("list_events", "List events.", { readOnlyHint: true })]);
     await server.host.plane.adapter.trees.syncConnectors();
     await say(server, id, "three");
     await settled(server, id, 3);
-    expect(codemodeSection(server, id)).toBe(before);
+    expect(codemodeSection(server, id)).toContain("- calendar:");
+  });
+
+  it("keeps distinct namespaces for connectors whose names normalize alike", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_a", "Team Notes!", [tool("search_notes", "Search.", { readOnlyHint: true })]);
+    gw.add("con_b", "team-notes", [tool("search_notes", "Search.", { readOnlyHint: true })]);
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    await say(server, id, "hello");
+    await settled(server, id, 1);
+    const section = codemodeSection(server, id);
+    expect(section).toMatch(/- team_notes: /);
+    expect(section).toMatch(/- team_notes_[0-9a-f]{8}: /);
   });
 });

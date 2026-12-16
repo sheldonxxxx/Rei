@@ -29,6 +29,8 @@ Rei never downgrades a database. Take a backup before an upgrade ([Backup and re
 
 Pi Durable also owns a separate SQLite database for each transcript tree at `trees/<tree_id>/pi.sqlite` in the data directory. Pi Durable 1.8 upgrades each tree from schema 2 to 3 when the tree opens. Older trees may open after startup. Before this upgrade, retain a backup of `app.sqlite` and all tree databases from the same point in time. To roll back to a release using Pi Durable 1.6, stop control and restore the matching pre-upgrade data together. Pi Durable 1.6 cannot read trees already opened by 1.8.
 
+Pi Durable 1.10 keeps the tree SQLite schema at version **3**, with no table migration from 1.8, but bumps in-document versions: `pi.live` to **v4** (adds `generation.retry.from`; older records migrate with `from = at`), `pi.tool` to **v5** (adds nested `namespace` and checkpoint `tool`), and `CODEMODE_MODULE_VERSION` to **3** (in-flight `codemode` scripts started under 1.8 fail cleanly on restart instead of replaying under changed globals). Routine redeploys keep app data after taking a point-in-time backup of `app.sqlite` and all `trees/<tree_id>/pi.sqlite`; rolling back to 1.8 after `pi.live` v4 or `pi.tool` v5 records are written requires stopping control and restoring that matching pre-upgrade backup.
+
 ## Releasing
 
 A release is a Git tag. Pushing a tag `vX.Y.Z` (or `vX.Y.Z-suffix`) starts [`.github/workflows/release.yml`](../.github/workflows/release.yml), which checks it and then publishes everything without stopping. The tag is the release: only repository admins can push a `v*` tag, so pushing one is the decision to release. Do the [one-time setup](#one-time-setup) first.

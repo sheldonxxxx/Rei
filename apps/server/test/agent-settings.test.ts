@@ -145,10 +145,10 @@ describe("agent settings", () => {
     expect(before.default).toBe("gpt-6.1-sol");
     expect(before.models.slice(0, 5)).toEqual([
       before.default,
+      "gpt-6.3-astra",
       "gpt-6.2-sol",
       "gpt-6.1-terra",
       "gpt-6-sol",
-      "gpt-6-astra",
     ]);
     expect(before.models).toContain("gpt-6-luna");
     expect(new Set(before.models).size).toBe(before.models.length);

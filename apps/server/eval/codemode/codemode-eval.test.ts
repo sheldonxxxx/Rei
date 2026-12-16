@@ -118,7 +118,7 @@ describe("code mode eval, faux model", () => {
 });
 
 describe("code mode eval, inline budget (faux model)", () => {
-  it("the codemode section grows with the budget and stays near it", async () => {
+  it("the codemode section stays compact and unchanged across inline budgets", async () => {
     const sizes: Record<number, number> = {};
     for (const inlineBudget of [0, 1500, 3000]) {
       const server = await startSignedIn({ config: { codemode: { ...DEFAULT_CODEMODE_LIMITS, inlineBudget } } });
@@ -132,10 +132,11 @@ describe("code mode eval, inline budget (faux model)", () => {
       }
     }
     console.log(`codemode section tokens by inline budget: ${JSON.stringify(sizes)}`);
-    expect(sizes[0]).toBeLessThan(sizes[1500]!);
-    expect(sizes[1500]).toBeLessThan(sizes[3000]!);
-    // Without declarations the section is the instructions only; the rest of the budget is declarations.
-    expect(sizes[3000]! - sizes[0]!).toBeLessThanOrEqual(3000 + 200);
+    // Pi 1.10 lists namespaces and tool names only; offered tools are summarized in a single line, so the section
+    // is compact at every budget (the default is 0).
+    expect(sizes[0]).toBe(sizes[1500]!);
+    expect(sizes[1500]).toBe(sizes[3000]!);
+    expect(sizes[0]).toBeLessThan(1500);
   }, 120_000);
 });
 

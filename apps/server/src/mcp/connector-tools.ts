@@ -10,7 +10,7 @@
 // the call is not executed (and the gateway's `tool_changed` check backs that up).
 
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { Extension, JsonObject, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
+import type { Extension, JsonObject, ToolNamespace, ToolPark, ToolRegistration } from "@earendil-works/pi-durable";
 import { defineExtension } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
@@ -86,8 +86,15 @@ export interface ConnectorToolEntry {
   name: string;
   connectorId: string;
   connectorName: string;
+  /** The connector's code-mode namespace name (its unique slug). */
+  namespace: string;
   /** The tool's definition as the connector listed it. */
   tool: McpToolInfo;
+}
+
+/** One-line description of a connector's code-mode namespace; the same pending and once its tools arrive. */
+export function connectorNamespaceDescription(name: string): string {
+  return `Tools of the ${name} connector.`;
 }
 
 export interface ConnectorToolDirectoryDeps {
@@ -106,6 +113,8 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
   readonly #d: ConnectorToolDirectoryDeps;
   readonly #slugOf = new Map<string, string>();
   readonly #slugOwner = new Map<string, string>();
+  /** Each connector's current namespace slug, for per-connector code-mode namespaces. */
+  readonly #slugByConnector = new Map<string, string>();
   readonly #nameOf = new Map<string, string>();
   readonly #nameOwner = new Map<string, string>();
   #connectors: Connector[] = [];
@@ -151,7 +160,7 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
       const slug = this.#slug(c);
       for (const tool of tools ?? []) {
         const name = this.#name(c.id, slug, tool.name);
-        entries.set(name, { name, connectorId: c.id, connectorName: c.name, tool });
+        entries.set(name, { name, connectorId: c.id, connectorName: c.name, namespace: slug, tool });
         this.#listed.set(name, { connectorId: c.id, connectorName: c.name });
       }
     }
@@ -194,13 +203,45 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
   #slug(c: Connector): string {
     const key = `${c.id}\u0000${c.name}`;
     const known = this.#slugOf.get(key);
-    if (known) return known;
+    if (known) {
+      this.#slugByConnector.set(c.id, known);
+      return known;
+    }
     let slug = connectorSlug(c.name);
     const owner = this.#slugOwner.get(slug);
     if (owner !== undefined && owner !== c.id) slug = `${slug.slice(0, MAX_SLUG - HASH - 1)}_${shortHash(c.id)}`;
     this.#slugOf.set(key, slug);
     this.#slugOwner.set(slug, c.id);
+    this.#slugByConnector.set(c.id, slug);
     return slug;
+  }
+
+  /** The code-mode namespace name of a connector's tools, stable for the process. */
+  namespaceOf(connectorId: string): string | undefined {
+    return this.#slugByConnector.get(connectorId);
+  }
+
+  /** The connector whose tools live in `namespace` now, if any. */
+  connectorForNamespace(namespace: string): Connector | undefined {
+    return this.#connectors.find((c) => this.#slugByConnector.get(c.id) === namespace);
+  }
+
+  /** Whether an agent may see or use a namespace; built-in namespaces are not connector-owned and pass. */
+  namespaceVisibleTo(namespace: string, agentId: string): boolean {
+    const connector = this.connectorForNamespace(namespace);
+    return !connector || this.allowed(agentId, connector.id);
+  }
+
+  /**
+   * Code-mode namespaces of allowed connectors whose tools are not loaded yet (still connecting, unavailable, or needing
+   * sign-in). Pi keeps a script's call into a pending namespace waiting for the tool to arrive.
+   */
+  pendingNamespaces(agentIds: readonly string[]): ToolNamespace[] {
+    const loaded = new Set([...this.#entries.values()].map((entry) => entry.connectorId));
+    return this.#connectors.flatMap((c) => {
+      if (loaded.has(c.id) || !agentIds.some((agentId) => this.allowed(agentId, c.id))) return [];
+      return [{ name: this.#slug(c), description: connectorNamespaceDescription(c.name), pending: true }];
+    });
   }
 
   #name(connectorId: string, slug: string, tool: string): string {
@@ -710,6 +751,10 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
     : "";
   return policyTool(catalog, connectorToolPolicy(deps, entry), {
     name: entry.name,
+    namespace: {
+      name: entry.namespace,
+      description: connectorNamespaceDescription(entry.connectorName),
+    },
     description: clip(
       `${entry.connectorName} connector, ${toolName}${title}: ${entry.tool.description}${fileRefHint}`.trim(),
       2_000,
@@ -862,14 +907,12 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
  * Not a tool group: search_capabilities loads them one by one.
  */
 export function createConnectorToolsExtension(deps: ConnectorToolsDeps): Extension {
+  const agentIds = deps.agentIds ?? [];
+  const entries = deps.entries ?? deps.directory.register(deps.treeId, agentIds);
+  const pending = deps.directory.pendingNamespaces(agentIds);
   return defineExtension({
     name: CONNECTOR_TOOLS,
-    namespace: {
-      name: "connectors",
-      description: "Tools of the user's connected outside services, for the agent that may use them.",
-    },
-    tools: (deps.entries ?? deps.directory.register(deps.treeId, deps.agentIds ?? [])).map((e) =>
-      connectorTool(deps, e),
-    ),
+    ...(pending.length > 0 ? { namespaces: pending } : {}),
+    tools: entries.map((e) => connectorTool(deps, e)),
   });
 }

@@ -9,7 +9,7 @@ import {
   CodemodeSandbox,
   type CodemodeSandboxOptions,
 } from "@earendil-works/pi-codemode";
-import type { Agent, Extension, PromptSection, ToolRegistration } from "@earendil-works/pi-durable";
+import type { Agent, Extension, PromptSection, ToolNamespace, ToolRegistration } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { Logger } from "../util/log.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "./policy-ext.ts";
@@ -31,8 +31,8 @@ export const DEFAULT_CODEMODE_LIMITS: CodemodeLimits = {
   maxWorkers: 4,
 };
 
-/** Estimated tokens the `codemode` prompt section may spend on tool declarations (the eval tunes it). */
-export const CODEMODE_INLINE_BUDGET = 1500;
+/** Estimated tokens the `codemode` prompt section may spend on tool declarations (matching Pi's default of none). */
+export const CODEMODE_INLINE_BUDGET = 0;
 
 /** What a script over the concurrency limit fails with, at once. */
 export const TOO_MANY_SCRIPTS = "Too many scripts are running; try again shortly.";
@@ -91,6 +91,11 @@ class BoundedSandbox extends CodemodeSandbox {
 export interface ScriptScope {
   /** Whether the conversation's agent may use the tool. A script sees no other tool, and so cannot call it. */
   visible(conversationId: unknown, toolName: string): boolean;
+  /**
+   * Whether the conversation's agent may see or use a tool namespace (including a pending connector namespace). Keeps
+   * one agent's connector namespaces out of another agent's scripts in a shared tree. Absent: every namespace is visible.
+   */
+  namespaceVisible?(conversationId: unknown, namespace: string): boolean;
 }
 
 /** `_activity` is the label the model gives a call for the user; a script's calls are labelled by the script's row. */
@@ -112,10 +117,26 @@ function withoutActivity(tool: ToolRegistration): ToolRegistration {
  * that would have to follow every connector and setting change), so the `codemode` tool and section look at this view
  * instead. Blocking at call time (the policy's connector check) stays as the second line.
  */
+function visibleExtension(extension: Extension, scope: ScriptScope, conversationId: unknown): Extension {
+  const allowed = (name: string) => scope.namespaceVisible?.(conversationId, name) ?? true;
+  const { namespace: ownNamespace, ...rest } = extension;
+  const namespaces = extension.namespaces?.filter((namespace) => allowed(namespace.name));
+  const tools = extension.tools?.filter((tool) => scope.visible(conversationId, tool.name));
+  return {
+    ...rest,
+    ...(ownNamespace && allowed(ownNamespace.name) ? { namespace: ownNamespace } : {}),
+    ...(namespaces ? { namespaces } : {}),
+    ...(tools ? { tools } : {}),
+  };
+}
+
 function scriptView(agent: Agent, scope: ScriptScope, conversationId: unknown): Agent {
   return {
     ...agent,
     callable: agent.callable.filter((tool) => scope.visible(conversationId, tool.name)).map(withoutActivity),
+    tools: agent.tools.filter((tool) => scope.visible(conversationId, tool.name)),
+    deferred: agent.deferred.filter((tool) => scope.visible(conversationId, tool.name)),
+    extensions: agent.extensions.map((extension) => visibleExtension(extension, scope, conversationId)),
   } as Agent;
 }
 
@@ -134,12 +155,33 @@ function scriptApi<A extends { conversationId: unknown; agent(context: never): P
   });
 }
 
+/**
+ * The section renders pending namespaces like any other namespace, without Pi's transient "connecting" note: the
+ * prompt stays byte-identical when a connector's tools arrive, while execution and `api()` still see the pending flag.
+ */
+function sectionView(agent: Agent, scope: ScriptScope, conversationId: unknown): Agent {
+  const view = scriptView(agent, scope, conversationId);
+  const plain = (namespace: ToolNamespace): ToolNamespace => {
+    if (namespace.pending !== true) return namespace;
+    const { pending: _pending, ...rest } = namespace;
+    return rest;
+  };
+  return {
+    ...view,
+    extensions: view.extensions.map((extension) => ({
+      ...extension,
+      ...(extension.namespace ? { namespace: plain(extension.namespace) } : {}),
+      ...(extension.namespaces ? { namespaces: extension.namespaces.map(plain) } : {}),
+    })),
+  } as Agent;
+}
+
 /** The `codemode` section, rendered from the script's view of the agent. */
 function scriptSection(base: PromptSection, scope: ScriptScope): PromptSection {
   return {
     ...base,
     render: (input, context) =>
-      base.render({ ...input, agent: scriptView(input.agent, scope, input.conversationId) }, context),
+      base.render({ ...input, agent: sectionView(input.agent, scope, input.conversationId) }, context),
   };
 }
 

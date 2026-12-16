@@ -31,8 +31,8 @@ describe.skipIf(!enabled)("ExecutionEnv conformance over a device link", () => {
       },
     });
   });
-  afterAll(() => {
-    connection.close();
+  afterAll(async () => {
+    await connection.close();
     device.drop();
   });
 

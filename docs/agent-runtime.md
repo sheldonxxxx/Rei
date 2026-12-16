@@ -57,7 +57,7 @@ The sandbox is one per server process, made at the first tree that has code mode
 | `REI_CODEMODE_TIMEOUT_MS` | `600000` | Deadline for a whole script, tool waits included. A script can lower it with `// @options: {"timeout_ms": …}` but not raise it. A restart gives the replaying attempt a fresh deadline. |
 | `REI_CODEMODE_MEMORY_BYTES` | `134217728` | Heap of the script's VM (128 MiB). |
 | `REI_CODEMODE_MAX_WORKERS` | `4` | Scripts running at once; one over the limit fails at once with "Too many scripts are running; try again shortly." |
-| `REI_CODEMODE_INLINE_BUDGET` | `1500` | Tokens the `codemode` prompt section may spend on tool declarations. |
+| `REI_CODEMODE_INLINE_BUDGET` | `0` | Tokens the `codemode` prompt section may spend on tool declarations. |
 
 A script over the deadline, the heap or the concurrency limit fails with a clear error and leaves no worker running. The image must keep `quickjs-wasi` and the engine's worker file; the control image's build checks both.
 
