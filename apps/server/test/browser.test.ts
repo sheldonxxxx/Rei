@@ -961,11 +961,30 @@ describe("the browser tools", () => {
       expect(await pending(s)).toEqual([]);
     });
 
-    it("asks before a mixed batch with typing after reading private data and runs it once approved", async () => {
+    it("runs a mixed batch with typing in Standard after reading private data", async () => {
       const s = await start();
       withShop(s.fake);
       const id = await chat(s);
       await callTool(s, id, "browser_open", { url: SHOP });
+      s.host.plane.store.addTaint(id, ["external", "private"]);
+      const steps = [
+        { action: "click", ref: "p1e2", element: "Pay now button" },
+        { action: "type", ref: "p1e8", text: "SAVE10", submit: true },
+        { action: "press", key: "Tab" },
+      ];
+      const result = await run(s, id, steps);
+      expect(result.last!.isError).toBe(false);
+      expect(s.fake.count("type")).toBe(1);
+      expect(s.fake.count("click")).toBe(1);
+      expect(await pending(s)).toEqual([]);
+    });
+
+    it("asks before a mixed batch with typing in Strict after reading private data and runs it once approved", async () => {
+      const s = await start();
+      withShop(s.fake);
+      const id = await chat(s);
+      await callTool(s, id, "browser_open", { url: SHOP });
+      await setProfile(s, id, "strict");
       s.host.plane.store.addTaint(id, ["external", "private"]);
       const steps = [
         { action: "click", ref: "p1e2", element: "Pay now button" },
