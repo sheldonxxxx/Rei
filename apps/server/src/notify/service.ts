@@ -80,19 +80,16 @@ export function shownPayload(payload: NotifyPayload, preview: boolean): NotifyPa
   return preview ? payload : { ...payload, body: HIDDEN_BODY[payload.event] ?? "Open Rei to see it." };
 }
 
-/** What one device last said about itself: when it said it, and whether it was visible and touched then. */
-interface Presence {
-  reportedAt: number;
-  visible: boolean;
-  /** When the user last touched the device, on this server's clock. */
-  inputAt: number;
+interface PresenceRow {
+  reported_at: number;
+  visible: number;
+  input_at: number;
 }
 
 const channelId = (row: SubRow) => `ch_${row.id}`;
 
 export class NotificationService {
   readonly #d: NotifyDeps;
-  readonly #presence = new Map<string, Presence>();
   /** Outbox rows (SEEN_SUFFIX) that were queued while a device was in use: you saw them happen. */
   readonly #seen = new Set<number>();
   #chain: Promise<void> = Promise.resolve();
@@ -111,6 +108,11 @@ export class NotificationService {
 
   start(): void {
     this.#stopped = false;
+    this.#seen.clear();
+    for (const row of this.#db.all<{ id: number }>(
+      "SELECT id FROM outbox WHERE kind = 'notify' AND state = 'pending' AND seen_at IS NOT NULL",
+    ))
+      this.#seen.add(row.id);
     this.#d.store.onNotifyQueued = () => {
       this.#noteSeen();
       void this.deliver();
@@ -244,7 +246,7 @@ export class NotificationService {
     for (const row of this.#db.all<SubRow>("SELECT * FROM push_subscriptions WHERE device_id = ?", deviceId))
       this.#removeSubscription(row);
     this.#db.run("DELETE FROM device_notification_muted WHERE device_id = ?", deviceId);
-    this.#presence.delete(deviceId);
+    this.#db.run("DELETE FROM device_presence WHERE device_id = ?", deviceId);
     void this.deliver();
   }
 
@@ -336,18 +338,31 @@ export class NotificationService {
    */
   presence(deviceId: string, visible: boolean, idleMs = 0): void {
     const now = this.#now;
-    this.#presence.set(deviceId, { reportedAt: now, visible, inputAt: now - Math.max(0, idleMs) });
+    this.#db.run(
+      `INSERT INTO device_presence (device_id, reported_at, visible, input_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (device_id) DO UPDATE SET reported_at = excluded.reported_at, visible = excluded.visible, input_at = excluded.input_at`,
+      deviceId,
+      now,
+      visible ? 1 : 0,
+      now - Math.max(0, idleMs),
+    );
     if (!this.#anyActive()) void this.deliver();
   }
   /** Visible and touched within ACTIVE_MS, by a report that is still fresh. */
   active(deviceId: string): boolean {
-    const p = this.#presence.get(deviceId);
+    const p = this.#db.get<PresenceRow>("SELECT * FROM device_presence WHERE device_id = ?", deviceId);
     const now = this.#now;
-    return p?.visible === true && now - p.reportedAt < PRESENCE_MS && now - p.inputAt < ACTIVE_MS;
+    return p?.visible === 1 && now - p.reported_at < PRESENCE_MS && now - p.input_at < ACTIVE_MS;
   }
   #anyActive(): boolean {
-    for (const id of this.#presence.keys()) if (this.active(id)) return true;
-    return false;
+    const now = this.#now;
+    return (
+      this.#db.get<{ device_id: string }>(
+        "SELECT device_id FROM device_presence WHERE visible = 1 AND reported_at > ? AND input_at > ? LIMIT 1",
+        now - PRESENCE_MS,
+        now - ACTIVE_MS,
+      ) !== undefined
+    );
   }
   #present(): boolean {
     return this.#anyActive();
@@ -355,8 +370,12 @@ export class NotificationService {
   /** Remembers which queued notifications about visible things happened while a device was in use. */
   #noteSeen(): void {
     if (!this.#anyActive()) return;
-    for (const row of this.#d.store.pendingOutbox("notify"))
-      if (row.request_id.endsWith(SEEN_SUFFIX)) this.#seen.add(row.id);
+    const now = this.#now;
+    for (const row of this.#d.store.pendingOutbox("notify")) {
+      if (!row.request_id.endsWith(SEEN_SUFFIX) || this.#seen.has(row.id)) continue;
+      this.#seen.add(row.id);
+      this.#db.run("UPDATE outbox SET seen_at = ? WHERE id = ? AND state = 'pending'", now, row.id);
+    }
   }
 
   async state(origin?: string): Promise<NotificationsResponse> {

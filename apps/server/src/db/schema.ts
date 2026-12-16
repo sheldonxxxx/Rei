@@ -1061,7 +1061,20 @@ CREATE TABLE IF NOT EXISTS device_notification_muted (
         category TEXT NOT NULL,
         PRIMARY KEY (device_id, category)
       ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS device_presence (
+        device_id TEXT PRIMARY KEY,
+        reported_at INTEGER NOT NULL,
+        visible INTEGER NOT NULL CHECK (visible IN (0, 1)),
+        input_at INTEGER NOT NULL
+      ) WITHOUT ROWID;
 `;
+
+/** A chat reply queued while a device was active is already seen; the mark survives a restart (additive). */
+function ensureOutboxSeenColumn(db: Db): void {
+  if (!db.all<{ name: string }>("PRAGMA table_info(outbox)").some((c) => c.name === "seen_at"))
+    db.exec("ALTER TABLE outbox ADD COLUMN seen_at INTEGER");
+}
 
 /** Knowledge MCP tokens (docs/knowledge-mcp.md). Additive and idempotent, like PASSKEY_SCHEMA. */
 const KNOWLEDGE_MCP_SCHEMA = `
@@ -1485,6 +1498,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
       db.exec(SESSION_IMPORTS_SCHEMA);
       db.exec(BACKUP_SCHEMA);
       db.exec(NOTIFY_DEVICE_SCHEMA);
+      ensureOutboxSeenColumn(db);
       db.exec(KNOWLEDGE_MCP_SCHEMA);
       db.exec(WORKER_ASSIGNMENTS_SCHEMA);
       db.exec(SPACES_SCHEMA);
@@ -1536,6 +1550,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
     db.exec(SESSION_IMPORTS_SCHEMA);
     db.exec(BACKUP_SCHEMA);
     db.exec(NOTIFY_DEVICE_SCHEMA);
+    ensureOutboxSeenColumn(db);
     db.exec(KNOWLEDGE_MCP_SCHEMA);
     db.exec(WORKER_ASSIGNMENTS_SCHEMA);
     db.exec(SPACES_SCHEMA);

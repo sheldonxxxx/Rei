@@ -5,7 +5,7 @@ import type { TriggerFields } from "../src/triggers/spec.ts";
 import { setProfile, todo, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
-import { STANDIN, startSignedIn, type TestServer } from "./helpers/server.ts";
+import { STANDIN, startSignedIn, startTestServer, type TestServer } from "./helpers/server.ts";
 import { chat, childrenOf, detail, homeChat, say, settled } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
 
@@ -355,6 +355,18 @@ const queue = (
 const deliver = (s: TestServer) => s.host.plane.notifications.deliver();
 const state = (s: TestServer, id: string) =>
   s.host.plane.store.db.get<{ state: string }>("SELECT state FROM outbox WHERE request_id = ?", id)?.state;
+const restartNotify = async (
+  s: TestServer & { totpSecret: string },
+  gw: FakeNotifyGateway,
+): Promise<TestServer & { totpSecret: string }> => {
+  const { dir, clock } = s;
+  const cookie = s.client.cookie;
+  await s.stop();
+  const next = await startTestServer({ dir, clock, gatewayUrl: "http://gateway.test", fetchImpl: gw.fetch });
+  next.client.cookie = cookie;
+  server = Object.assign(next, { totpSecret: s.totpSecret });
+  return server;
+};
 
 describe("Firebase delivery", () => {
   it("sends a readable preview of a Markdown chat reply to Android", async () => {
@@ -742,6 +754,44 @@ describe("delivery", () => {
     await s.client.post("/api/presence", { visible: false });
     await deliver(s);
     expect(gw.sent("/notify/webpush/send")).toHaveLength(2);
+  });
+
+  it("keeps held notifications held across a restart while the device is still active", async () => {
+    const gw = new FakeNotifyGateway();
+    const s = await start(gw);
+    await s.client.post("/api/push/subscriptions", sub(1));
+    await s.client.post("/api/presence", { visible: true });
+    queue(s, { event: "approval", title: "Needs your approval" });
+    await deliver(s);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+
+    const next = await restartNotify(s, gw);
+    await deliver(next);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+    expect(rows(next)).toHaveLength(1);
+
+    await next.client.post("/api/devices/current/presence", { visible: false });
+    await deliver(next);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(1);
+    expect(rows(next)).toHaveLength(0);
+  });
+
+  it("drops a chat reply seen before a restart once the device goes idle", async () => {
+    const gw = new FakeNotifyGateway();
+    const s = await start(gw);
+    await s.client.post("/api/push/subscriptions", sub(1));
+    await s.client.post("/api/presence", { visible: true });
+    queue(s, { event: "session_done", dedupe: "run1:chat" });
+    await deliver(s);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+
+    const next = await restartNotify(s, gw);
+    await deliver(next);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+    await next.client.post("/api/devices/current/presence", { visible: false });
+    await deliver(next);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+    expect(state(next, "notify:session_done:run1:chat")).toBe("dropped");
   });
 
   it("removes a subscription the gateway says is gone", async () => {
