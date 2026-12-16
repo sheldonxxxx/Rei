@@ -12,10 +12,11 @@ export interface TraceState {
   runs: RunTrace[];
   loaded: boolean;
   error: string | null;
+  olderError?: string | null;
   /** There are older runs than the ones loaded. */
   hasOlder: boolean;
   loadingOlder: boolean;
-  loadOlder: () => void;
+  loadOlder: (options?: { beforeCommit?: () => void }) => void;
   reload: () => void;
 }
 
@@ -32,17 +33,25 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
   const [loaded, setLoaded] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [olderError, setOlderError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const gen = useRef(0);
+  const loadingOlderRef = useRef(false);
+  const olderGen = useRef(0);
 
   useEffect(() => {
+    void api;
+    void sessionId;
+    olderGen.current += 1;
+    loadingOlderRef.current = false;
     setFirst([]);
     setFirstNext(null);
     setOlder([]);
     setOlderNext(undefined);
     setLoaded(false);
     setError(null);
+    setOlderError(null);
     setLoadingOlder(false);
   }, [api, sessionId]);
 
@@ -81,21 +90,34 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
   }, [live]);
 
   const next = olderNext === undefined ? firstNext : olderNext;
-  const loadOlder = useCallback(() => {
-    if (!next || loadingOlder) return;
-    setLoadingOlder(true);
-    api.getTrace(sessionId, next).then(
-      (r) => {
-        setOlder((o) => [...o, ...r.runs]);
-        setOlderNext(r.next);
-        setLoadingOlder(false);
-      },
-      (e) => {
-        setError(describeError(e));
-        setLoadingOlder(false);
-      },
-    );
-  }, [api, sessionId, next, loadingOlder]);
+  const loadOlder = useCallback(
+    (options?: { beforeCommit?: () => void }) => {
+      if (!next || loadingOlderRef.current) return;
+      const mine = olderGen.current;
+      loadingOlderRef.current = true;
+      setLoadingOlder(true);
+      setOlderError(null);
+      api.getTrace(sessionId, next).then(
+        (r) => {
+          if (mine !== olderGen.current) return;
+          if (typeof options?.beforeCommit === "function") options.beforeCommit();
+          setOlder((o) => [...o, ...r.runs]);
+          setOlderNext(r.next === next ? null : r.next);
+          loadingOlderRef.current = false;
+          setLoadingOlder(false);
+        },
+        (e) => {
+          if (mine !== olderGen.current) return;
+          const message = describeError(e);
+          setError(message);
+          setOlderError(message);
+          loadingOlderRef.current = false;
+          setLoadingOlder(false);
+        },
+      );
+    },
+    [api, sessionId, next],
+  );
 
   const runs = useMemo(() => {
     const seen = new Set(first.map((r) => r.run.id));
@@ -105,6 +127,7 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
     runs,
     loaded,
     error,
+    olderError,
     hasOlder: next !== null,
     loadingOlder,
     loadOlder,

@@ -79,6 +79,7 @@ private struct Transcript: View {
   let model: Workspace
   let room: ChatRoom
   @State private var following = true
+  @State private var scrollAnchor = TopScrollAnchor()
   @State private var highlighted: String?
   @Environment(\.scenePhase) private var phase
 
@@ -114,27 +115,36 @@ private struct Transcript: View {
     let latestShownReply = shown.last { $0.role == "assistant" }?.id
     let busy = model.conversation?.busy == true
     let thinking = busy && (all.last?.role == "user" || all.last == nil)
+    let canLoadOlder =
+      model.targetMessage == nil
+      && ((model.cursor != nil && !model.loadingHistory && model.historyError == nil)
+        || (room.traceNext != nil && room.traceLoaded && !room.loadingOlder && room.olderTraceError == nil))
 
     ScrollViewReader { proxy in
       Scroller {
         LazyVStack(alignment: .leading, spacing: 28) {
-          if model.cursor != nil {
-            Button(model.loadingHistory ? "Loading…" : "Load Earlier Messages") {
-              following = false
-              let first = all.first?.id
-              Task {
-                await model.older()
-                if let first { proxy.scrollTo(first, anchor: .top) }
-              }
+          if model.loadingHistory || room.loadingOlder {
+            HStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text(model.loadingHistory ? "Loading earlier messages…" : "Loading earlier activity…")
+                .font(.caption).foregroundStyle(Ink.support)
             }
-            .buttonStyle(.borderless).foregroundStyle(Ink.support).disabled(model.loadingHistory)
             .frame(maxWidth: .infinity)
           }
-          if room.traceNext != nil && room.traceLoaded {
-            Button(room.loadingOlder ? "Loading activity…" : "Load Earlier Activity") {
-              Task { await room.loadOlderTrace(model.api) }
+          if let err = model.historyError {
+            HStack(spacing: 8) {
+              Text(err).font(.caption).foregroundStyle(Ink.error)
+              Button("Retry") {
+                Task { await model.older(beforeInsert: { scrollAnchor.preparePrepend() }) }
+              }.buttonStyle(.link)
             }
-            .buttonStyle(.borderless).foregroundStyle(Ink.support).disabled(room.loadingOlder)
+            .frame(maxWidth: .infinity)
+          }
+          if room.olderTraceError != nil {
+            Button("Retry Loading Activity") {
+              Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+            }
+            .buttonStyle(.link)
             .frame(maxWidth: .infinity)
           }
           ForEach(rows) { row in
@@ -179,8 +189,21 @@ private struct Transcript: View {
         .frame(maxWidth: 820).frame(maxWidth: .infinity)
         .clampsScrollToContent()
         .followsBottom($following)
+        .loadsOlderAtTop(anchor: scrollAnchor, enabled: canLoadOlder, threshold: 320) {
+          if model.cursor != nil && !model.loadingHistory && model.historyError == nil {
+            Task { await model.older(beforeInsert: { scrollAnchor.preparePrepend() }) }
+          }
+          if room.traceNext != nil && room.traceLoaded && !room.loadingOlder && room.olderTraceError == nil {
+            Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+          }
+        }
       }
       .defaultScrollAnchor(.bottom)
+      .onChange(of: model.history.count) { old, new in
+        if new > old && room.traceNext != nil && room.traceLoaded && !room.loadingOlder && room.olderTraceError == nil {
+          Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+        }
+      }
       // Rows below the fold draw after the jump to the bottom and can change its height (tables, tool activity
       // from the trace). While following, land on the real bottom once they settle.
       .task(id: following ? scrollKey : nil) {

@@ -11,6 +11,7 @@ final class ChatRoom: Identifiable {
   var olderRuns: [ChatRun] = []
   var traceLoaded = false
   var traceError: String?
+  var olderTraceError: String?
   var loadingOlder = false
 
   struct Focus: Equatable {
@@ -66,15 +67,25 @@ final class ChatRoom: Identifiable {
     }
   }
 
-  func loadOlderTrace(_ api: API) async {
+  func loadOlderTrace(_ api: API, beforeInsert: (() -> Void)? = nil) async {
     guard let next = traceNext, !loadingOlder else { return }
     loadingOlder = true
+    olderTraceError = nil
     defer { loadingOlder = false }
     do {
       let result = try await api.call("sessions/" + id.segment + "/trace", query: ["before": next])
+      try Task.checkCancellation()
+      beforeInsert?()
       olderRuns += result["runs"].list.map(ChatRun.init)
-      traceNext = result["next"] == .null ? nil : result["next"].text
-    } catch { traceError = error.localizedDescription }
+      let nextCursor = result["next"] == .null ? nil : result["next"].text
+      traceNext = nextCursor == next ? nil : nextCursor
+    } catch is CancellationError {
+    } catch {
+      if !Task.isCancelled {
+        olderTraceError = error.localizedDescription
+        traceError = error.localizedDescription
+      }
+    }
   }
 
   /// The agent record, the model labels and the busy-send default: read when the chat opens.

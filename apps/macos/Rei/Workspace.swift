@@ -14,6 +14,7 @@ final class Workspace: Identifiable {
         conversation = nil
         history = []
         cursor = nil
+        historyError = nil
         connected = false
         streamError = nil
         generation = UUID()
@@ -40,6 +41,7 @@ final class Workspace: Identifiable {
   var expired = false
   var working = false
   var loadingHistory = false
+  var historyError: String?
   private var retry: [String: (payload: Value, id: String)] = [:]
   private var refreshID = UUID()
   private var catalogVersion = 0
@@ -146,21 +148,26 @@ final class Workspace: Identifiable {
     }
   }
 
-  func older() async {
+  func older(beforeInsert: (() -> Void)? = nil) async {
     guard let id = selection, !loadingHistory else { return }
     let key = generation
     loadingHistory = true
+    historyError = nil
     defer { loadingHistory = false }
     do {
       repeat {
         guard let before = cursor else { return }
         let page = try await api.older(id, before: before)
         guard generation == key, cursor == before else { return }
+        beforeInsert?()
         let known = Set(history.map(\.id))
         history.insert(contentsOf: page.items.filter { !known.contains($0.id) }, at: 0)
         cursor = page.before == before ? nil : page.before
       } while messages.isEmpty
-    } catch { report(error) }
+    } catch {
+      if !Task.isCancelled && generation == key { historyError = error.localizedDescription }
+      report(error)
+    }
   }
 
   func canSend(_ id: String) -> Bool {
