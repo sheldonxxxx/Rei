@@ -684,22 +684,25 @@ struct Checks {
 
     var settings = LinkSettings()
     settings.lend = true
+    settings.quitWithApp = true
     settings.foldersEnabled = true
     settings.folders = [rw, ro]
     settings.sandboxNetwork = true
     settings.extraReadable = ["/opt/custom"]
     let encoded = try JSONEncoder().encode(settings)
     let decoded = try JSONDecoder().decode(LinkSettings.self, from: encoded)
-    precondition(decoded == settings)
+    precondition(decoded == settings && decoded.quitWithApp)
+    precondition(!LinkSettings().quitWithApp)
     settings.stop()
-    precondition(!settings.lend && !settings.browser && !settings.foldersEnabled)
+    precondition(!settings.lend && !settings.browser && !settings.foldersEnabled && settings.quitWithApp)
 
     // Tolerant decoding: malformed folder drops, legacy settings get default buildCaches.
     let legacy = try JSONDecoder().decode(
       LinkSettings.self,
       from: Data(#"{"folders":[{"key":"ok","name":"OK","path":"/tmp/ok"},{"name":"broken"}]}"#.utf8)
     )
-    precondition(legacy.folders.map(\.key) == ["ok"] && legacy.buildCaches == FolderDefaults.buildCaches)
+    precondition(
+      legacy.folders.map(\.key) == ["ok"] && legacy.buildCaches == FolderDefaults.buildCaches && !legacy.quitWithApp)
     let oldStatus = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
     precondition(oldStatus?.folderStatuses == [] && oldStatus?.workspaceActivity == [])
 
