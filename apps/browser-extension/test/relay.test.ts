@@ -483,6 +483,10 @@ describe("TabRelay", () => {
       "Browser.setPermission",
       "Browser.resetPermissions",
       "ServiceWorker.stopAllWorkers",
+      // Reading the profile's cookies: Rei never needs them, and a stand-in for Rei Link must not get them.
+      "Network.getCookies",
+      "Network.getAllCookies",
+      "Storage.getCookies",
     ];
     for (const method of blocked) {
       await expect(t.relay.call("tab.send", { tabId, method, params: {} })).rejects.toThrow(method);

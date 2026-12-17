@@ -24,7 +24,7 @@ const MATCH_MS = 60_000;
 const FALLBACK_MS = 30_000;
 /** Key prefix for a download item → tab mapping persisted across MV3 worker restarts. */
 const DOWNLOAD_KEY = "reiDownload:";
-/** Chrome DevTools methods a tab must never run at Rei's request: they affect the whole browser profile. */
+/** Chrome DevTools methods a tab must never run at Rei's request: they change or read the whole browser profile. */
 const BLOCKED_METHODS = new Set([
   "Network.clearBrowserCookies",
   "Network.clearBrowserCache",
@@ -38,6 +38,12 @@ const BLOCKED_METHODS = new Set([
   "Browser.setPermission",
   "Browser.resetPermissions",
   "ServiceWorker.stopAllWorkers",
+  // These hand back the profile's cookies, HttpOnly ones included. Rei never asks for them, so a program that
+  // impersonates Rei Link (having read the pairing secret from the Chrome profile) cannot use them to copy the owner's
+  // signed-in sessions.
+  "Network.getCookies",
+  "Network.getAllCookies",
+  "Storage.getCookies",
 ]);
 const RESTRICTED_SCHEME = /^(?:file|chrome|chrome-extension|chrome-untrusted|devtools|view-source|javascript|data):/i;
 const REPLAYABLE_EXACT = new Set(["DOM.describeNode", "Page.captureScreenshot", "Page.createIsolatedWorld"]);
