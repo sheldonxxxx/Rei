@@ -41,7 +41,7 @@ import type { ImageWorker } from "../images/worker.ts";
 import type { KnowledgeService } from "../knowledge/service.ts";
 import { createKnowledgeExtension, createKnowledgeWriteExtension } from "../knowledge/tools.ts";
 import { createLibraryExtension, createLibraryWriteExtension } from "../library/tools.ts";
-import { type ConnectorToolDirectory, createConnectorToolsExtension } from "../mcp/connector-tools.ts";
+import { CONNECTOR_TOOLS, type ConnectorToolDirectory, createConnectorToolsExtension } from "../mcp/connector-tools.ts";
 import type { McpService } from "../mcp/service.ts";
 import type { MemoryService } from "../memory/service.ts";
 import { createHistoryExtension, createMemoryExtension, createMemoryWriteExtension } from "../memory/tools.ts";
@@ -670,8 +670,10 @@ export class TreeManager {
       // Not a tool group: installed as it is, so search loads connector tools one by one.
       const sync = () => {
         const sessions = d.store.treeSessions(treeId);
-        const entries = directory.register(treeId, [...new Set(sessions.map((r) => r.agent_id))]);
-        const signature = canonicalJson(entries.map((e) => [e.name, e.tool]));
+        const agentIds = [...new Set(sessions.map((r) => r.agent_id))];
+        const entries = directory.register(treeId, agentIds);
+        const pending = directory.pendingNamespaces(agentIds);
+        const signature = canonicalJson([entries.map((e) => [e.name, e.namespace, e.tool]), pending]);
         if (signature === registered) return;
         registered = signature;
         const before = definitions;
@@ -692,6 +694,7 @@ export class TreeManager {
             library: d.attachments?.library,
             approvals: d.approvals,
             entries,
+            agentIds,
           }),
         );
       };
@@ -782,6 +785,15 @@ export class TreeManager {
               const connectors = d.mcp?.directory;
               if (!connectors?.info(name)) return true;
               return !!session && connectors.visibleTo(name, session.agent_id);
+            },
+            namespaceVisible: (conversationId, namespace, extension) => {
+              // Only connector namespaces are per-agent; a connector named like a built-in (e.g. "Memory") must never
+              // hide the built-in namespace from an agent that cannot use that connector.
+              if (extension !== CONNECTOR_TOOLS) return true;
+              const connectors = d.mcp?.directory;
+              if (!connectors?.connectorForNamespace(namespace)) return true;
+              const session = d.store.sessionByConversation(treeId, String(conversationId));
+              return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
             },
           });
           install(extension);

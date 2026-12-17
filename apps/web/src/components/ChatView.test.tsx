@@ -1691,6 +1691,56 @@ describe("ChatView: the Conversation View", () => {
       }),
     );
     expect(screen.getByText(/Retrying in \d+s \(attempt 2\)…/)).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("shows backoff progress when retry.from is present and earlier than at", () => {
+    const first = setup();
+    const now = Date.now();
+    act(() =>
+      first.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          live: {
+            runId: "r1",
+            generation: {
+              attempt: 2,
+              text: "",
+              retry: { attempt: 2, from: now - 4_000, at: now + 6_000 },
+            },
+          },
+          runs: [run({ id: "r1" })],
+        }),
+      }),
+    );
+    expect(screen.getByText(/Retrying in \d+s \(attempt 2\)…/)).toBeTruthy();
+    const bar = screen.getByRole("progressbar", { name: "Retry backoff, attempt 2" });
+    const percent = Number(bar.getAttribute("aria-valuenow"));
+    expect(percent).toBeGreaterThanOrEqual(30);
+    expect(percent).toBeLessThanOrEqual(50);
+  });
+
+  it("falls back to the plain retry note when retry.from equals at", () => {
+    const first = setup();
+    const at = Date.now() + 5_000;
+    act(() =>
+      first.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          live: {
+            runId: "r1",
+            generation: { attempt: 2, text: "", retry: { attempt: 2, from: at, at } },
+          },
+          runs: [run({ id: "r1" })],
+        }),
+      }),
+    );
+    expect(screen.getByText(/Retrying in \d+s \(attempt 2\)…/)).toBeTruthy();
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   it("reconnects for a fresh snapshot when the stream skips a frame", () => {

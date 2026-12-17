@@ -4,9 +4,14 @@
 import { StringEnum, type ToolCall, validateToolArguments } from "@earendil-works/pi-ai";
 import { arr, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { describe, expect, it } from "vitest";
+import { ModelCatalog } from "../src/pi/catalog.ts";
 import { runFailureError } from "../src/pi/errors.ts";
 import { providerDefaultEffort } from "../src/pi/instrument.ts";
+import { createModelRuntime } from "../src/pi/models.ts";
 import { harnessCode } from "../src/pi/policy-ext.ts";
+import { type FakeGateway, startFakeGateway } from "./helpers/fake-gateway.ts";
+import { STANDIN, startSignedIn } from "./helpers/server.ts";
+import { chat, say, settled } from "./helpers/sessions.ts";
 
 const call = (name: string, args: Record<string, unknown>) =>
   ({
@@ -103,5 +108,62 @@ describe("thinking Default", () => {
     expect(providerDefaultEffort({ reasoning: { effort: "none" } }, "low")).toBeUndefined();
     expect(providerDefaultEffort({ reasoning: { effort: "high", summary: "auto" } }, undefined)).toBeUndefined();
     expect(providerDefaultEffort({ model: "m" }, undefined)).toBeUndefined();
+  });
+});
+
+describe("GPT-6.3 Astra", () => {
+  it("is in the model catalog with its supported thinking levels, omitting off and minimal", async () => {
+    const runtime = await createModelRuntime({ mode: "gateway" });
+    await runtime.configureProviders([
+      { id: "openai", name: "OpenAI", kind: "openai", auth: "oauth", connected: true, models: [] },
+    ]);
+    let saved: unknown;
+    const catalog = new ModelCatalog({
+      store: { modelsInUse: () => [] },
+      modelsConfig: {
+        read: async () => saved,
+        write: (value) => {
+          saved = value;
+        },
+      },
+      runtime,
+    });
+    const list = await catalog.list();
+    expect(list.models).toContain("gpt-6.3-astra");
+    const levels = list.thinkingLevels?.["gpt-6.3-astra"];
+    expect(levels).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(levels).not.toContain("off");
+    expect(levels).not.toContain("minimal");
+  });
+
+  it("sends no reasoning effort under Rei Default and passes explicit efforts through unchanged", async () => {
+    let gateway: FakeGateway | undefined;
+    const server = await (async () => {
+      gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "text", text: "ok" }) });
+      return startSignedIn({ gatewayUrl: gateway.url });
+    })();
+    try {
+      const agent = (await server.client.get("/api/agents")).body.agents[0] as { id: string };
+      await server.client.call("PATCH", `/api/agents/${agent.id}`, {
+        body: { model: "gpt-6.3-astra", thinkingLevel: "off" },
+      });
+      const id = await chat(server);
+      await say(server, id, "default");
+      await settled(server, id, 1);
+      expect(gateway!.seen.at(-1)!.json.model).toBe("gpt-6.3-astra");
+      expect(gateway!.seen.at(-1)!.json.reasoning).toBeUndefined();
+      let runs = 1;
+      for (const effort of ["low", "medium", "high", "xhigh"] as const) {
+        await server.client.call("PATCH", `/api/agents/${agent.id}`, { body: { thinkingLevel: effort } });
+        await say(server, id, `effort-${effort}`);
+        runs++;
+        await settled(server, id, runs);
+        expect(gateway!.seen.at(-1)!.json.model).toBe("gpt-6.3-astra");
+        expect(gateway!.seen.at(-1)!.json.reasoning?.effort).toBe(effort);
+      }
+    } finally {
+      await server.destroy();
+      await gateway?.close();
+    }
   });
 });

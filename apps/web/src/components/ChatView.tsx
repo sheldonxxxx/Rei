@@ -879,6 +879,7 @@ export function ChatView({
       <RetryNote
         attempt={generationRetry.attempt}
         {...(generationRetry.at === undefined ? {} : { at: generationRetry.at })}
+        {...(generationRetry.from === undefined ? {} : { from: generationRetry.from })}
       />
     ) : state.live?.compaction?.status === "failed" ? (
       "Couldn't summarize earlier messages."
@@ -1498,11 +1499,38 @@ function TriggerRunOf({ api, triggerId }: { api: Api; triggerId: string }) {
 }
 
 /** Counts down Pi's backoff before the next model attempt, so a slow retry does not look like a stuck run. */
-function RetryNote({ attempt, at }: { attempt: number; at?: number }) {
+function RetryNote({ attempt, at, from }: { attempt: number; at?: number; from?: number }) {
   const now = useNow(1_000);
   // Clamped like the retry itself: clock skew must not turn the note into "Retrying in 4200s".
   const seconds = at === undefined ? 0 : Math.min(900, Math.max(0, Math.ceil((at - now) / 1_000)));
-  return <>{seconds > 0 ? `Retrying in ${seconds}s (attempt ${attempt})…` : `Retrying (attempt ${attempt})…`}</>;
+  const label = seconds > 0 ? `Retrying in ${seconds}s (attempt ${attempt})…` : `Retrying (attempt ${attempt})…`;
+  // A scheduled backoff with both ends known shows how far along it is. Older live records (or a zero-length
+  // backoff) have no progress to show and keep the plain countdown.
+  const span = at !== undefined && from !== undefined && from < at ? at - from : 0;
+  if (span <= 0) return <>{label}</>;
+  const elapsed = Math.min(span, Math.max(0, now - from!));
+  const percent = Math.min(100, Math.max(0, Math.round((elapsed / span) * 100)));
+  return (
+    <span className="inline-flex max-w-full flex-col items-center gap-1.5 align-middle">
+      <span>{label}</span>
+      <span className="inline-flex items-center gap-2">
+        <span
+          role="progressbar"
+          aria-label={`Retry backoff, attempt ${attempt}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="h-1.5 w-32 max-w-[50vw] overflow-hidden rounded-full bg-border"
+        >
+          <span
+            className="block h-full rounded-full bg-primary transition-[width] duration-1000 ease-linear"
+            style={{ width: `${percent}%` }}
+          />
+        </span>
+        <span className="text-xs tabular-nums text-muted-foreground">{percent}%</span>
+      </span>
+    </span>
+  );
 }
 
 /** Where this chat came from, when it isn't a plain chat: a session an agent started, or a branch. (A trigger's run says so in the header.) */

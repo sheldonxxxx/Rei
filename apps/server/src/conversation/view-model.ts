@@ -317,6 +317,7 @@ export function liveOf(
               attempt: live.generation.attempt,
               error: live.generation.retry.error,
               at: live.generation.retry.at,
+              ...(live.generation.retry.from === undefined ? {} : { from: live.generation.retry.from }),
             },
           }
         : {}),

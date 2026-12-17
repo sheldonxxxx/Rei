@@ -941,6 +941,29 @@ describe("AgentSettingsDialog", () => {
     await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("a1", { thinkingLevel: "high" }));
   });
 
+  it("offers Default and Astra's supported efforts without minimal", async () => {
+    const getModels = vi.fn().mockResolvedValue({
+      default: "gpt-6.3-astra",
+      models: ["gpt-6.3-astra"],
+      thinkingLevels: { "gpt-6.3-astra": ["low", "medium", "high", "xhigh", "max"] },
+    });
+    render(
+      <AgentSettingsDialog
+        mode="model"
+        agent={{ ...agent, model: "gpt-6.3-astra", thinkingLevel: "off" }}
+        api={asApi({ updateAgent: vi.fn(), getModels })}
+        onClose={() => {}}
+        onChangeLook={() => {}}
+      />,
+    );
+    await screen.findByRole("option", { name: "Default (gpt-6.3-astra)" });
+    expect(screen.getByRole("option", { name: "gpt-6.3-astra" })).toBeTruthy();
+    const effort = screen.getByLabelText("Thinking effort") as HTMLSelectElement;
+    expect(effort.value).toBe("off");
+    expect(Array.from(effort.options).map((o) => o.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
+    expect(screen.getByRole("option", { name: "Default" })).toBeTruthy();
+  });
+
   it("keeps saved effort visible when switching models and lets it return to default", async () => {
     const updateAgent = vi.fn().mockResolvedValue({ agent });
     const getModels = vi.fn().mockResolvedValue({

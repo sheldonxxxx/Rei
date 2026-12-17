@@ -100,8 +100,8 @@ export class DeviceWorkspaces {
     let connection = this.#connections.get(key);
     if (!connection) {
       connection = new Connection({
-        transport: async (token, events) => {
-          const stream = await this.#links.openStream(deviceId, channel, { token });
+        transport: async (token, events, signal) => {
+          const stream = await this.#links.openStream(deviceId, channel, { token }, { signal });
           stream.onData((bytes) => events.data(bytes));
           stream.onEnd((reason) => events.end(reason));
           return { write: (bytes) => stream.write(bytes), close: () => stream.close() };
@@ -115,8 +115,9 @@ export class DeviceWorkspaces {
   #drop(deviceId: string): void {
     for (const channel of ["env", "env-outside"] as const) {
       const key = `${deviceId}\n${channel}`;
-      this.#connections.get(key)?.close();
+      const connection = this.#connections.get(key);
       this.#connections.delete(key);
+      if (connection) void connection.close().catch(() => undefined);
     }
   }
 }

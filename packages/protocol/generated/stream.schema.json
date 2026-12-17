@@ -942,6 +942,9 @@
                 },
                 "at": {
                   "type": "integer"
+                },
+                "from": {
+                  "type": "integer"
                 }
               },
               "required": [

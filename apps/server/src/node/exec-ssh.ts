@@ -84,7 +84,7 @@ export class ReconnectingConnection {
     this.#current = this.#make();
     this.resets++;
     try {
-      old.close();
+      void old.close().catch(() => undefined);
     } catch {
       // already gone
     }
@@ -103,8 +103,8 @@ export class ReconnectingConnection {
     }
   }
 
-  close(): void {
-    this.#current.close();
+  close(): Promise<void> {
+    return this.#current.close();
   }
 }
 
@@ -218,6 +218,6 @@ export class SshExecBackend implements ExecBackend {
   }
 
   async close(): Promise<void> {
-    this.#conn.close();
+    await this.#conn.close();
   }
 }
