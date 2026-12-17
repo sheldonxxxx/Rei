@@ -205,6 +205,24 @@ describe("BackupService: runs", () => {
     expect(rows(fx)).toHaveLength(0);
   });
 
+  it("refuses a second start made at the same moment, before the first is recorded", async () => {
+    fx = backupFixture();
+    const s = await ready(fx);
+    // Both calls begin before either has read the sealed password (the first await in start).
+    const results = await Promise.allSettled([s.start("manual"), s.start("schedule")]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const refused = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(refused.reason).toMatchObject({ code: "backup_running" });
+    await s.idle();
+    expect(fx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM backup_runs")?.n).toBe(1);
+    expect(fx.restic.tags).toHaveLength(1);
+    expect(s.settings().running).toBe(false);
+    // Once it is over, the next start runs.
+    await s.start("manual");
+    await s.idle();
+    expect(fx.restic.tags).toHaveLength(2);
+  });
+
   it("prunes and checks the first time and then only weekly", async () => {
     fx = backupFixture();
     const s = await ready(fx);
