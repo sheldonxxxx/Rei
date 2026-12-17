@@ -68,7 +68,13 @@ import type { Freshness, SearchQuery } from "./search/service.ts";
 import { createSearchService, PROVIDER_IDS } from "./search/service.ts";
 import type { GatewayDeps } from "./types.ts";
 import { TokenError } from "./types.ts";
-import { checkUpstream, downstreamResponseHeaders, isOpenCodeGo, upstreamRequestHeaders } from "./upstream.ts";
+import {
+  baseUrlRule,
+  checkUpstream,
+  downstreamResponseHeaders,
+  isOpenCodeGo,
+  upstreamRequestHeaders,
+} from "./upstream.ts";
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
 /**
@@ -400,7 +406,11 @@ export function createGatewayApps(deps: GatewayDeps): {
             "Transcription calls use the saved provider without an upstream override.",
           );
       }
-      const allowed = [...deps.upstreams, ...((await deps.providers?.upstreams()) ?? [])];
+      // A key may only travel to the host it was entered for: a saved connection reaches only its own base URL, and
+      // the OpenAI credential only the default and configured rules. Never the union, which let a caller name one
+      // provider and send its key to another provider's server.
+      const own = connection?.baseUrl ? [baseUrlRule(connection.baseUrl)] : [];
+      const allowed = connection ? own : deps.upstreams;
       const derived = named ? null : deriveUpstream(providerId, connection, url);
       if (!named && !derived)
         return fail(
