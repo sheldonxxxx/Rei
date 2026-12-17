@@ -13,6 +13,7 @@ import {
   type Schema,
 } from "@rei/protocol";
 import type { Context, Hono } from "hono";
+import { readLimited } from "../events/receive.ts";
 import { badRequest, HttpError } from "../util/errors.ts";
 
 const validators = new WeakMap<object, Validator>();
@@ -89,8 +90,31 @@ function withoutClient(query: Record<string, string>): Record<string, string> {
   return rest;
 }
 
-async function readJson(c: Context): Promise<unknown> {
-  const text = await c.req.text();
+/** The largest JSON body, in bytes, that a route reads unless its options say otherwise. */
+export const JSON_BODY_MAX_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Reads the body up to a limit, counting the bytes as they arrive, so a body with no Content-Length (chunked) or a
+ * false one is refused at the limit instead of being held in memory whole.
+ */
+async function readJson(c: Context, options: ContractOptions): Promise<unknown> {
+  const max = options.maxBodyBytes ?? JSON_BODY_MAX_BYTES;
+  const tooLarge = () => new HttpError(413, "too_large", options.tooLargeMessage ?? "The request body is too large.");
+  let text: string;
+  if (c.req.raw.bodyUsed) {
+    // An earlier middleware already read it (Hono keeps the text); it is in memory either way.
+    text = await c.req.text();
+    if (new TextEncoder().encode(text).length > max) throw tooLarge();
+  } else {
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await readLimited(c.req.raw, max);
+    } catch {
+      throw badRequest("bad_request", "The request body could not be read.");
+    }
+    if (!bytes) throw tooLarge();
+    text = new TextDecoder().decode(bytes);
+  }
   if (text.trim() === "") return {};
   try {
     return JSON.parse(text);
@@ -112,6 +136,10 @@ export type ContractHandler<C> = (
 export interface ContractOptions {
   /** Check every JSON answer against the route's response schema (tests only: it costs a validation per answer). */
   checkResponses: boolean;
+  /** The largest request body these routes read, in bytes (default JSON_BODY_MAX_BYTES). */
+  maxBodyBytes?: number;
+  /** What a refused, too-large body is told (status 413, code too_large). */
+  tooLargeMessage?: string;
 }
 
 /** A response that broke its own contract: a server bug, reported as a 500 so the test that caused it fails. */
@@ -154,7 +182,7 @@ export function mountRoute<C extends RouteContract<unknown, unknown, unknown>>(
   }
   seen.add(label);
   app.on(route.method, route.path, async (c) => {
-    const body = route.body ? checkBody(route.body, await readJson(c), route.fieldCodes) : undefined;
+    const body = route.body ? checkBody(route.body, await readJson(c, options), route.fieldCodes) : undefined;
     const query = route.query ? checkQuery(route.query, withoutClient(c.req.query()), route.fieldCodes) : undefined;
     const answer = await handler(c, { body, query } as ContractInput<C>);
     if (answer instanceof Response) return answer;
