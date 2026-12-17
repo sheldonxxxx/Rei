@@ -112,6 +112,8 @@ Every other path answers `404` on this listener.
 - **An OpenCode Go connection** needs `x-opencode-session` on chat calls. If the caller sends none, the gateway adds a per-call id so Go does not refuse the call with `400 MissingSessionID`. Send your own stable id per conversation to keep Go's routing and prompt cache warm across calls.
 - **Any other provider** needs `x-rei-upstream` set to the full upstream URL, which must be on the gateway's allowlist. Without it the answer is `400 missing_upstream`.
 
+An `x-rei-upstream` override must stay under the named provider's own base URL: a saved provider's key only goes to its own server, and the OpenAI credential only to `api.openai.com` (or a rule in `GATEWAY_ALLOWED_UPSTREAMS`). Anything else answers `403 upstream_not_allowed`.
+
 An OpenAI SDK works with the gateway as its base URL and the caller token as its API key:
 
 ```ts
@@ -194,7 +196,7 @@ The body is `{"error": {"code", "message"}}`. A response from the gateway rather
 | 403    | `provider_not_allowed`  | The caller's budget for this provider is 0                           | Use another provider            |
 | 429    | `caller_concurrency`    | The caller already has its maximum calls in flight                   | Wait `retry-after` seconds, retry |
 | 400    | `missing_upstream`      | No upstream is known for the provider                                | Send `x-rei-upstream`           |
-| 403    | `upstream_not_allowed`  | The upstream URL is not on the allowlist                             | Use a connected provider        |
+| 403    | `upstream_not_allowed`  | The upstream URL is not under the named provider's own base URL      | Use a connected provider        |
 | 400    | `wrong_provider_type`   | The provider does not serve this path (a decision or transcription provider) | Use the path its type serves |
 | 504    | `gateway_start_timeout` | A model call sent no response headers in time                         | Retry later; raise `GATEWAY_MODEL_HEADER_TIMEOUT_MS` if the model is slow to start |
 | 504    | `upstream_timeout`      | A call that is not a model call sent no response headers in time      | Retry later                     |

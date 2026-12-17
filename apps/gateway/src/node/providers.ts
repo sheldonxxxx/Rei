@@ -15,7 +15,7 @@ import {
   takesAudioInput,
 } from "@rei/protocol";
 import type { ProviderManager } from "../core/types.ts";
-import type { UpstreamRule } from "../core/upstream.ts";
+import { baseUrlRule, type UpstreamRule } from "../core/upstream.ts";
 import { createPiModels } from "./auth.ts";
 import { ensureSecretDir, type FileCredentialStore, getDeviceId } from "./credstore.ts";
 
@@ -460,15 +460,7 @@ export class FileProviderManager implements ProviderManager {
     return [
       ...this.#all().flatMap((r) => {
         if (!r.baseUrl || r.kind === "decision") return [];
-        const u = new URL(r.baseUrl);
-        return [
-          {
-            protocol: u.protocol as "http:" | "https:",
-            host: u.hostname,
-            port: u.port,
-            pathPrefix: `${u.pathname.replace(/\/+$/, "")}/`,
-          },
-        ];
+        return [baseUrlRule(r.baseUrl)];
       }),
     ];
   }
