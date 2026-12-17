@@ -432,6 +432,9 @@ function embeddingSetupInput(
   return input;
 }
 
+/** The largest body a route open before sign-in reads. */
+const OPEN_BODY_MAX_BYTES = 64 * 1024;
+
 async function _jsonBody(c: Context): Promise<Record<string, unknown>> {
   let value: unknown;
   try {
@@ -549,6 +552,8 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   const contract = { checkResponses: deps.checkContract === true };
+  /** Routes anyone can reach before signing in take small bodies only (a password, a code, a passkey answer). */
+  const open = { ...contract, maxBodyBytes: OPEN_BODY_MAX_BYTES };
   libraryRoutes(app, deps, contract);
   knowledgeRoutes(app, deps, contract);
   spaceRoutes(app, deps, contract);
@@ -583,7 +588,7 @@ export function createApp(deps: AppDeps): Hono {
     return { ok: true, deviceId: result.deviceId };
   };
   const newDevice = (c: Context, label: string | undefined) => ({ kind: clientKind(c), label: label ?? labelFor(c) });
-  mountRoute(app, setupRoute, contract, async (c, { body }) =>
+  mountRoute(app, setupRoute, open, async (c, { body }) =>
     signedIn(c, await auth.setupStart(body.setupCode, body.password, newDevice(c, body.deviceLabel))),
   );
   mountRoute(app, totpStartRoute, contract, async (_c, { body }) => auth.startTotp(body.password));
@@ -595,7 +600,7 @@ export function createApp(deps: AppDeps): Hono {
     await auth.disableTotp(body.password, body.totpCode);
     return { ok: true };
   });
-  mountRoute(app, loginRoute, contract, async (c, { body }) =>
+  mountRoute(app, loginRoute, open, async (c, { body }) =>
     signedIn(c, await auth.login(body.password, body.totpCode ?? "", newDevice(c, body.deviceLabel))),
   );
   /**
@@ -626,8 +631,8 @@ export function createApp(deps: AppDeps): Hono {
     // An Origin that is not this host never matches; the library then fails the sign-in.
     return { id, origin: originHost === id ? origin : `${secureFor(c) ? "https" : "http"}://${id}` };
   };
-  mountRoute(app, passkeyLoginOptionsRoute, contract, async (c) => auth.passkeyLoginOptions(relyingParty(c)));
-  mountRoute(app, passkeyLoginRoute, contract, async (c, { body }) =>
+  mountRoute(app, passkeyLoginOptionsRoute, open, async (c) => auth.passkeyLoginOptions(relyingParty(c)));
+  mountRoute(app, passkeyLoginRoute, open, async (c, { body }) =>
     signedIn(
       c,
       await auth.passkeyLogin(relyingParty(c), body.challengeId, body.response, newDevice(c, body.deviceLabel)),
@@ -1760,14 +1765,12 @@ export function createApp(deps: AppDeps): Hono {
   /** A skill with the plugin that owns it (null: standalone); built-in skills have no owner. */
   const owned = (s: SkillSummary): SkillSummary =>
     s.builtIn ? s : { ...s, plugin: deps.plugins?.owner("skill", s.id) ?? null };
-  // The one route that takes a large body (a zip, as base64): bounded before the contract parses it.
-  app.post("/api/skills", async (c, next) => {
-    const length = Number(c.req.header("content-length") ?? 0);
-    if (length > SKILL_IMPORT_MAX_BYTES) throw new HttpError(413, "too_large", "That skill is too large to import.");
-    if ((await c.req.text()).length > SKILL_IMPORT_MAX_BYTES)
-      throw new HttpError(413, "too_large", "That skill is too large to import.");
-    await next();
-  });
+  // The one route that takes a large body (a zip, as base64); the contract stops reading at the limit.
+  const skillImport = {
+    ...contract,
+    maxBodyBytes: SKILL_IMPORT_MAX_BYTES,
+    tooLargeMessage: "That skill is too large to import.",
+  };
   mountRoute(app, skillsRoute, contract, () => ({ skills: skills().list().map(owned) }));
   mountRoute(app, exportSkillRoute, contract, (c, { query }) => {
     const found = skills().get(param(c, "id"), query.version);
@@ -1783,7 +1786,7 @@ export function createApp(deps: AppDeps): Hono {
     if (!found) throw notFound("That skill does not exist.");
     return { ...found, skill: owned(found.skill) };
   });
-  mountRoute(app, importSkillRoute, contract, (_c, { body }) => {
+  mountRoute(app, importSkillRoute, skillImport, (_c, { body }) => {
     let files: unknown;
     if (typeof body.zip === "string") {
       let bytes: Uint8Array;
