@@ -211,6 +211,8 @@ Two settings go with either path. Put them in the environment Compose reads (for
 - `REI_PUBLIC_URL`: Rei's public address, such as `https://rei.example.ts.net`. It sets the expected WebAuthn origin and lets the browser live view accept that address when a proxy rewrites the Host header. Startup stops if the value is not an `http(s)` URL.
 - `REI_COOKIE_SECURE=1`: marks the sign-in cookie Secure. Rei already does this for requests that arrive with `X-Forwarded-Proto: https`; the setting makes it unconditional.
 
+Rei answers only at addresses that a web page elsewhere cannot point at your machine (DNS rebinding): IP addresses, `localhost`, one-word names, names ending in `.local`, `.lan`, `.home.arpa`, `.internal` or `.localdomain`, and the host of `REI_PUBLIC_URL`. A request to any other name gets `403 host_not_allowed`. To open Rei at another name, such as `rei.example.com` on your own DNS without a public URL, list it in `REI_ALLOWED_HOSTS` (comma-separated host names, no scheme or port).
+
 ### With Tailscale
 
 [Tailscale Serve](https://tailscale.com/kb/1312/serve) gives the host an HTTPS address on your tailnet and proxies it to the loopback port. The stack does not change and no sidecar is needed. Only devices signed in to your tailnet can reach it.

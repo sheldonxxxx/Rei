@@ -233,6 +233,7 @@ import { normaliseLine } from "../memory/lines.ts";
 import type { MemoryService } from "../memory/service.ts";
 import type { NotificationService } from "../notify/service.ts";
 import type { PiAdapter } from "../pi/adapter.ts";
+import { allowedHostNames, hostAllowed } from "./host-check.ts";
 import { legacyAgentIdentity } from "./legacy-agent-identity.ts";
 
 const INSTRUCTIONS_MAX = 8_000;
@@ -341,6 +342,8 @@ export interface AppDeps {
   cookieSecure?: boolean;
   /** The address people reach this server at (REI_PUBLIC_URL); the passkey relying party when set. */
   publicUrl?: string | undefined;
+  /** Host names to answer besides the built-in ones and REI_PUBLIC_URL's (REI_ALLOWED_HOSTS). */
+  allowedHosts?: string[] | undefined;
   androidPasskeyOrigins?: string[] | undefined;
   /** Test hook. */
   ssePingMs?: number;
@@ -501,6 +504,18 @@ export function createApp(deps: AppDeps): Hono {
       status,
       durationMs: deps.clock.now() - started,
     });
+  });
+
+  // ---- every request: only to a host this server answers at (DNS rebinding) ----------------------------------------
+  const allowedHosts = allowedHostNames(deps.publicUrl, deps.allowedHosts);
+  app.use("*", async (c, next) => {
+    if (!hostAllowed(new URL(c.req.url).hostname, allowedHosts))
+      throw new HttpError(
+        403,
+        "host_not_allowed",
+        "Rei does not answer at this address. Add it to REI_PUBLIC_URL or REI_ALLOWED_HOSTS.",
+      );
+    await next();
   });
 
   // ---- /api: no caching, CSRF header on writes, cookie on everything except the open endpoints -----------------------
