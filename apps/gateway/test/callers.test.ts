@@ -747,6 +747,48 @@ describe("derived upstream", () => {
     expect([unknown.status, await w.code(unknown)]).toEqual([400, "missing_upstream"]);
   });
 
+  it("sends each provider's key only to that provider's own base URL", async () => {
+    const row = (id: string, port: number) => ({
+      id,
+      name: id,
+      kind: "openai-compatible",
+      auth: "api_key",
+      connected: true,
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      models: [],
+    });
+    const two = {
+      list: async () => [row("local", 9000), row("other", 9001)],
+      // The union of both base URLs, which the gateway used to allow for every provider.
+      upstreams: async () =>
+        [9000, 9001].map((port) => ({
+          protocol: "http:",
+          host: "127.0.0.1",
+          port: String(port),
+          pathPrefix: "/v1/",
+        })),
+      token: async (id: string) => `${id}-key-0000000000`,
+    } as unknown as ProviderManager;
+    const w = world({ providers: two });
+    const { token } = await w.create("sdk");
+    const call = async (headers: Record<string, string>) => {
+      const res = await w.send("shared", "/v1/chat/completions", { token, body: { model: "m" }, headers });
+      return [res.status, res.status === 200 ? await res.text().then(() => "") : await w.code(res)];
+    };
+    const refused = [403, "upstream_not_allowed"];
+    const localUrl = "http://127.0.0.1:9000/v1/chat/completions";
+    const otherUrl = "http://127.0.0.1:9001/v1/chat/completions";
+    // One provider's key never goes to another provider's server, nor to OpenAI's.
+    expect(await call({ [PROVIDER_HEADER]: "local", [UPSTREAM_HEADER]: otherUrl })).toEqual(refused);
+    expect(await call({ [PROVIDER_HEADER]: "local", [UPSTREAM_HEADER]: UPSTREAM })).toEqual(refused);
+    // The OpenAI credential never goes to a saved provider's server.
+    expect(await call({ [UPSTREAM_HEADER]: localUrl })).toEqual(refused);
+    expect(w.upstreamUrls).toEqual([]);
+    // Each still reaches its own.
+    expect(await call({ [PROVIDER_HEADER]: "other", [UPSTREAM_HEADER]: otherUrl })).toEqual([200, ""]);
+    expect(w.upstreamUrls).toEqual([otherUrl]);
+  });
+
   it("accepts a provider's name for its id, unless the name is shared", async () => {
     const row = (id: string, name: string, port: number) => ({
       id,
