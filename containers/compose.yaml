@@ -89,6 +89,7 @@ services:
       REI_LOG_LEVEL: ${REI_CONTROL_LOG_LEVEL:-${REI_LOG_LEVEL:-info}}
       REI_COOKIE_SECURE: ${REI_COOKIE_SECURE:-0}
       REI_PUBLIC_URL: ${REI_PUBLIC_URL:-}
+      REI_ALLOWED_HOSTS: ${REI_ALLOWED_HOSTS:-}
       REI_FCM_ENABLED: ${REI_FCM_ENABLED:-0}
       REI_ANDROID_PASSKEY_ORIGINS: ${REI_ANDROID_PASSKEY_ORIGINS:-}
       # Dev-only demo connector (tools with no real effect) for trying approvals with the real model.

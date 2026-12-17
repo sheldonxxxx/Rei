@@ -373,6 +373,12 @@ function readStorage(
       "REI_ANDROID_PASSKEY_ORIGINS needs an HTTPS REI_PUBLIC_URL and comma-separated Android signing origins.",
     );
   }
+  const allowedHosts = text(env, "REI_ALLOWED_HOSTS")
+    ?.split(",")
+    .map((host) => host.trim())
+    .filter(Boolean);
+  if (allowedHosts?.some((host) => !/^[A-Za-z0-9.-]+$/.test(host)))
+    throw new Error("REI_ALLOWED_HOSTS must be comma-separated host names, without a scheme or port.");
   const storage = readStorage(env, mode);
   return {
     logLevel: parseLogLevel(env.REI_LOG_LEVEL),
@@ -399,6 +405,7 @@ function readStorage(
       mode,
       ...(gatewayUrl ? { gatewayUrl } : {}),
       ...(publicOrigin ? { publicUrl: publicOrigin } : {}),
+      ...(allowedHosts?.length ? { allowedHosts } : {}),
       ...(androidPasskeyOrigins ? { androidPasskeyOrigins } : {}),
       cookieSecure: env.REI_COOKIE_SECURE === "1",
       fcmEnabled: env.REI_FCM_ENABLED === "1",

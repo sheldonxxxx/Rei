@@ -100,6 +100,15 @@ describe("config", () => {
     expect(() => readConfig({ ...base, REI_PUBLIC_URL: "rei.example.com" })).toThrow(/REI_PUBLIC_URL/);
     expect(() => readConfig({ ...base, REI_PUBLIC_URL: "ftp://rei.example.com" })).toThrow(/REI_PUBLIC_URL/);
   });
+  it("reads REI_ALLOWED_HOSTS as host names, and refuses a URL or a port", () => {
+    expect(readConfig(base).control.allowedHosts).toBeUndefined();
+    expect(readConfig({ ...base, REI_ALLOWED_HOSTS: " rei.lan, nas.example.com ," }).control.allowedHosts).toEqual([
+      "rei.lan",
+      "nas.example.com",
+    ]);
+    expect(() => readConfig({ ...base, REI_ALLOWED_HOSTS: "https://rei.lan" })).toThrow(/REI_ALLOWED_HOSTS/);
+    expect(() => readConfig({ ...base, REI_ALLOWED_HOSTS: "rei.lan:8787" })).toThrow(/REI_ALLOWED_HOSTS/);
+  });
   it.each(["0.5", "65536", "-1"])("rejects an invalid server port: %s", (value) => {
     expect(() => readConfig({ ...base, REI_PORT: value })).toThrow(/REI_PORT/);
   });

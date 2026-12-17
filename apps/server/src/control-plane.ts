@@ -129,6 +129,8 @@ export interface ControlPlaneConfig {
   gatewayUrl?: string;
   /** REI_PUBLIC_URL: the address people open Rei at (an origin, no trailing slash), for links in notifications. */
   publicUrl?: string;
+  /** REI_ALLOWED_HOSTS: more host names the server answers at, besides IPs, localhost and single-label names. */
+  allowedHosts?: string[];
   fcmEnabled?: boolean;
   androidPasskeyOrigins?: string[];
   cookieSecure: boolean;
@@ -865,6 +867,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     storage: { registry, maintenance: storage, objects: deps.fileObjects },
     cookieSecure: config.cookieSecure,
     publicUrl: config.publicUrl,
+    allowedHosts: config.allowedHosts,
     androidPasskeyOrigins: config.androidPasskeyOrigins,
     ...(deps.web ? { web: deps.web } : {}),
     ...(browser ? { browser: { service: browser.service, takeovers: browser.takeovers } } : {}),
