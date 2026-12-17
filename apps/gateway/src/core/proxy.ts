@@ -48,7 +48,7 @@ import {
 } from "./decisions.ts";
 import { embeddingHandler, embeddingTarget } from "./embedding.ts";
 import { geminiImages } from "./gemini-images.ts";
-import { errorResponse, HttpError, jsonResponse, readJsonObject } from "./http.ts";
+import { errorResponse, HttpError, jsonResponse, readBodyLimited, readJsonObject, readTextLimited } from "./http.ts";
 import {
   encodeBase64,
   type ImageRender,
@@ -464,14 +464,14 @@ export function createGatewayApps(deps: GatewayDeps): {
     let body: ArrayBuffer | undefined;
     const bodyCap = decision ? Math.min(MAX_DECISION_REQUEST_BYTES, maxBody) : maxBody;
     if (method !== "GET" && method !== "HEAD") {
-      if (Number(req.headers.get("content-length") ?? 0) > bodyCap)
-        return fail(413, "body_too_large", "The request body is too large.");
+      let bytes: Uint8Array<ArrayBuffer> | null;
       try {
-        body = await req.arrayBuffer();
+        bytes = await readBodyLimited(req, bodyCap);
       } catch {
         return fail(400, "bad_request", "The request body could not be read.");
       }
-      if (body.byteLength > bodyCap) return fail(413, "body_too_large", "The request body is too large.");
+      if (!bytes) return fail(413, "body_too_large", "The request body is too large.");
+      body = bytes.buffer;
       const fieldModel = decision
         ? null
         : multipartField(new Uint8Array(body), req.headers.get("content-type"), "model");
@@ -761,9 +761,12 @@ export function createGatewayApps(deps: GatewayDeps): {
     const who = { caller: caller.id, provider: "search" };
     const bad = (message: string) => errorResponse(400, { code: "bad_request", message });
 
-    if (Number(req.headers.get("content-length") ?? 0) > SEARCH_BODY_MAX) return bad("The request body is too large.");
-    const text = await req.text();
-    if (text.length > SEARCH_BODY_MAX) return bad("The request body is too large.");
+    let text: string;
+    try {
+      text = await readTextLimited(req, SEARCH_BODY_MAX);
+    } catch (cause) {
+      return bad(cause instanceof HttpError ? cause.message : "The request body could not be read.");
+    }
     let body: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(text);
@@ -880,9 +883,12 @@ export function createGatewayApps(deps: GatewayDeps): {
     const stepId = clean(req.headers.get(STEP_ID_HEADER));
     const who = { caller: caller.id, provider: "read" };
     const bad = (message: string) => errorResponse(400, { code: "bad_request", message });
-    if (Number(req.headers.get("content-length") ?? 0) > READ_BODY_MAX) return bad("The request body is too large.");
-    const text = await req.text();
-    if (text.length > READ_BODY_MAX) return bad("The request body is too large.");
+    let text: string;
+    try {
+      text = await readTextLimited(req, READ_BODY_MAX);
+    } catch (cause) {
+      return bad(cause instanceof HttpError ? cause.message : "The request body could not be read.");
+    }
     let body: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(text);
