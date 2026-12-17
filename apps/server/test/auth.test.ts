@@ -126,6 +126,26 @@ describe("login", () => {
     expect(second.status).toBe(401);
   });
 
+  it("keeps the limit for parallel attempts that are still being checked", async () => {
+    server = await startTestServer();
+    const { totpSecret } = await server.createAccount();
+    const s = server;
+    const burst = await Promise.all(
+      Array.from({ length: 12 }, () =>
+        s.client.post("/api/auth/login", { password: "wrong password here", totpCode: "000000" }),
+      ),
+    );
+    const codes = burst.map((r) => r.body.error.code as string);
+    expect(codes.filter((c) => c === "bad_credentials")).toHaveLength(5);
+    expect(codes.filter((c) => c === "rate_limited")).toHaveLength(7);
+    server.clock.advance(31_000);
+    const limited = await server.client.post("/api/auth/login", {
+      password: PASSWORD,
+      totpCode: await totpCode(totpSecret, server.clock.now()),
+    });
+    expect(limited.status).toBe(429);
+  });
+
   it("limits to 5 failures per 15 minutes and keeps the limit across a restart", async () => {
     server = await startTestServer();
     const { totpSecret } = await server.createAccount();

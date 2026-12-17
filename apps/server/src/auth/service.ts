@@ -85,6 +85,8 @@ export class AuthService {
   readonly #issuer: string;
   readonly #passkeys: Passkeys;
   readonly #revocationListeners = new Map<string, Set<() => void>>();
+  /** Attempts of each kind still being checked. They count as failures until they finish. */
+  readonly #pending = new Map<string, number>();
 
   constructor(db: Db, clock: Clock, codes: SetupCodeStore, log: Logger, webauthn: WebAuthnEngine, issuer = "Rei") {
     this.#passkeys = new Passkeys(db, clock, webauthn, issuer);
@@ -130,6 +132,24 @@ export class AuthService {
       )?.n ?? 0
     );
   }
+  /**
+   * Reserves an attempt of `kind`, or returns null when the limit is reached. It runs before the first await and counts
+   * attempts still being checked, so a burst of parallel requests cannot all pass the check before any failure is
+   * recorded. Call the returned function once the attempt is recorded.
+   */
+  #reserve(kind: string): (() => void) | null {
+    const pending = this.#pending.get(kind) ?? 0;
+    if (this.#failures(kind) + pending >= RATE_MAX_FAILURES) return null;
+    this.#pending.set(kind, pending + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.#pending.get(kind) ?? 1) - 1;
+      if (left > 0) this.#pending.set(kind, left);
+      else this.#pending.delete(kind);
+    };
+  }
   #record(kind: string, ok: boolean): void {
     const now = this.#clock.now();
     this.#db.run("INSERT INTO login_attempts (kind, at, ok) VALUES (?, ?, ?)", kind, now, ok ? 1 : 0);
@@ -140,12 +160,17 @@ export class AuthService {
   // ---- setup -----------------------------------------------------------------------------------------------------------
 
   async #checkSetupCode(code: string): Promise<void> {
-    if (this.#failures("setup") >= RATE_MAX_FAILURES) throw rateLimited();
-    const expected = this.#setupCode;
-    const ok = expected !== undefined && timingSafeEqual(await sha256(code), await sha256(expected));
-    if (!ok) {
-      this.#record("setup", false);
-      throw badSetupCode();
+    const release = this.#reserve("setup");
+    if (!release) throw rateLimited();
+    try {
+      const expected = this.#setupCode;
+      const ok = expected !== undefined && timingSafeEqual(await sha256(code), await sha256(expected));
+      if (!ok) {
+        this.#record("setup", false);
+        throw badSetupCode();
+      }
+    } finally {
+      release();
     }
   }
 
@@ -173,20 +198,25 @@ export class AuthService {
   }
 
   async #checkPassword(password: string): Promise<AccountRow> {
-    if (this.#failures("security") >= RATE_MAX_FAILURES) throw rateLimited();
-    const account = this.#db.get<AccountRow>("SELECT * FROM account WHERE id = 1");
-    if (
-      !account ||
-      !(await verifyPassword(password, {
-        hash: account.password_hash,
-        salt: account.password_salt,
-        iterations: account.iterations,
-      }))
-    ) {
-      this.#record("security", false);
-      throw badCredentials();
+    const release = this.#reserve("security");
+    if (!release) throw rateLimited();
+    try {
+      const account = this.#db.get<AccountRow>("SELECT * FROM account WHERE id = 1");
+      if (
+        !account ||
+        !(await verifyPassword(password, {
+          hash: account.password_hash,
+          salt: account.password_salt,
+          iterations: account.iterations,
+        }))
+      ) {
+        this.#record("security", false);
+        throw badCredentials();
+      }
+      return account;
+    } finally {
+      release();
     }
-    return account;
   }
 
   async startTotp(password: string): Promise<{ totpUri: string; totpSecret: string }> {
@@ -243,10 +273,19 @@ export class AuthService {
 
   /** Signs in as a new device. One error, `bad_credentials`, whichever part is wrong. */
   async login(password: string, totpCode = "", device: NewDevice = WEB_DEVICE): Promise<SignedIn> {
-    if (this.#failures("login") >= RATE_MAX_FAILURES) {
+    const release = this.#reserve("login");
+    if (!release) {
       this.#log.warn("auth.rate_limited");
       throw rateLimited();
     }
+    try {
+      return await this.#login(password, totpCode, device);
+    } finally {
+      release();
+    }
+  }
+
+  async #login(password: string, totpCode: string, device: NewDevice): Promise<SignedIn> {
     const account = this.#db.get<AccountRow>("SELECT * FROM account WHERE id = 1");
     const record: PasswordRecord | undefined = account
       ? { hash: account.password_hash, salt: account.password_salt, iterations: account.iterations }
@@ -325,10 +364,24 @@ export class AuthService {
     response: Record<string, unknown>,
     device: NewDevice = WEB_DEVICE,
   ): Promise<SignedIn> {
-    if (this.#failures("login") >= RATE_MAX_FAILURES) {
+    const release = this.#reserve("login");
+    if (!release) {
       this.#log.warn("auth.rate_limited");
       throw rateLimited();
     }
+    try {
+      return await this.#passkeyLogin(rp, challengeId, response, device);
+    } finally {
+      release();
+    }
+  }
+
+  async #passkeyLogin(
+    rp: RelyingParty,
+    challengeId: string,
+    response: Record<string, unknown>,
+    device: NewDevice,
+  ): Promise<SignedIn> {
     const ok = await this.#passkeys.verifyLogin(rp, challengeId, response);
     if (!ok) {
       this.#record("login", false);
