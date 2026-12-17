@@ -92,10 +92,11 @@ export interface ScriptScope {
   /** Whether the conversation's agent may use the tool. A script sees no other tool, and so cannot call it. */
   visible(conversationId: unknown, toolName: string): boolean;
   /**
-   * Whether the conversation's agent may see or use a tool namespace (including a pending connector namespace). Keeps
-   * one agent's connector namespaces out of another agent's scripts in a shared tree. Absent: every namespace is visible.
+   * Whether the conversation's agent may see or use a tool namespace (including a pending connector namespace) declared
+   * by `extension`. Keeps one agent's connector namespaces out of another agent's scripts in a shared tree. Absent:
+   * every namespace is visible.
    */
-  namespaceVisible?(conversationId: unknown, namespace: string): boolean;
+  namespaceVisible?(conversationId: unknown, namespace: string, extension: string): boolean;
 }
 
 /** `_activity` is the label the model gives a call for the user; a script's calls are labelled by the script's row. */
@@ -118,7 +119,7 @@ function withoutActivity(tool: ToolRegistration): ToolRegistration {
  * instead. Blocking at call time (the policy's connector check) stays as the second line.
  */
 function visibleExtension(extension: Extension, scope: ScriptScope, conversationId: unknown): Extension {
-  const allowed = (name: string) => scope.namespaceVisible?.(conversationId, name) ?? true;
+  const allowed = (name: string) => scope.namespaceVisible?.(conversationId, name, extension.name) ?? true;
   const { namespace: ownNamespace, ...rest } = extension;
   const namespaces = extension.namespaces?.filter((namespace) => allowed(namespace.name));
   const tools = extension.tools?.filter((tool) => scope.visible(conversationId, tool.name));

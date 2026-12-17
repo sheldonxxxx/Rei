@@ -355,6 +355,71 @@ describe("connector tools in scripts", () => {
     expect(result).toContain("not available");
     expect(gw.calls).toEqual([]);
   });
+
+  it("declares pending namespaces only for connectors that may still connect", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_auth", "Auth needed", [tool("act_auth", "Act.", { readOnlyHint: true })], "needs_auth");
+    gw.add("con_empty", "Empty", []);
+    gw.add("con_broken", "Broken", [tool("act_broken", "Act.", { readOnlyHint: true })], "error");
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    await say(server, id, "hello");
+    await settled(server, id, 1);
+    const treeId = server.host.plane.store.getSessionRow(id)!.tree_id;
+    const namespaces =
+      server.host.plane.adapter.trees
+        .get(treeId)!
+        .registry.snapshot()
+        .extension("connector_tools")
+        ?.namespaces?.map((n) => n.name) ?? [];
+    expect(namespaces).toEqual(["broken"]);
+    const section = codemodeSection(server, id);
+    expect(section).toContain("- broken:");
+    expect(section).not.toContain("- auth_needed:");
+    expect(section).not.toContain("- empty:");
+  });
+
+  it("keeps built-in namespaces when a forbidden connector has the same slug", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_mem", "Memory", [tool("peek", "Peek.", { readOnlyHint: true })]);
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    const store = server.host.plane.store;
+    store.updateAgentSettings(store.getSessionRow(id)!.agent_id, { allowedConnectorIds: ["con_other"] });
+    await setCodeMode(server);
+    await say(server, id, "hello");
+    await settled(server, id, 1);
+    const section = codemodeSection(server, id);
+    expect(section).toContain("- memory: The user's memory notes and the history of past chats.");
+    expect(section).not.toContain("Tools of the Memory connector.");
+  });
+
+  it("updates open trees when a pending connector with no tools appears or disappears", async () => {
+    const gw = new FakeMcpGateway();
+    server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const id = homeChat(server);
+    await setCodeMode(server);
+    await say(server, id, "hello");
+    await settled(server, id, 1);
+    const treeId = server.host.plane.store.getSessionRow(id)!.tree_id;
+    const namespaces = () =>
+      server!.host.plane.adapter.trees
+        .get(treeId)!
+        .registry.snapshot()
+        .extension("connector_tools")
+        ?.namespaces?.map((n) => n.name) ?? [];
+    expect(namespaces()).toEqual([]);
+    gw.add("con_cal", "Calendar", [tool("list_events", "List events.", { readOnlyHint: true })]);
+    gw.toolsUnavailable.add("con_cal");
+    await server.host.plane.connectorTools.refresh();
+    expect(namespaces()).toEqual(["calendar"]);
+    gw.connectors.length = 0;
+    gw.tools.clear();
+    gw.toolsUnavailable.delete("con_cal");
+    await server.host.plane.connectorTools.refresh();
+    expect(namespaces()).toEqual([]);
+  });
 });
 
 describe("the codemode section", () => {

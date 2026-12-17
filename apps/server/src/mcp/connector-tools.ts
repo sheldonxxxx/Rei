@@ -166,8 +166,14 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
     }
     this.#connectors = connectors;
     this.#entries = entries;
-    const signature = canonicalJson([...entries].map(([name, entry]) => [name, entry.tool]));
     this.#unavailable = listed.failed.map((c) => c.id);
+    const failed = new Set(this.#unavailable);
+    // Connector rows are part of the signature too: a pending connector with no tools yet appears or disappears without
+    // changing entries, and open trees still need to add or clear its namespace.
+    const signature = canonicalJson({
+      entries: [...entries].map(([name, entry]) => [name, entry.tool]),
+      connectors: connectors.map((c) => [c.id, c.name, c.status, failed.has(c.id)]),
+    });
     if (signature !== this.#signature) {
       this.#signature = signature;
       for (const listener of this.#listeners) {
@@ -233,13 +239,18 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
   }
 
   /**
-   * Code-mode namespaces of allowed connectors whose tools are not loaded yet (still connecting, unavailable, or needing
-   * sign-in). Pi keeps a script's call into a pending namespace waiting for the tool to arrive.
+   * Code-mode namespaces of allowed connectors whose tools are still arriving: a connected connector whose tool listing
+   * failed and will retry, or one in error that may recover when used. A connector needing sign-in cannot connect until
+   * a person acts, and a healthy connector that publishes zero tools will not gain any, so neither is pending. Pi keeps
+   * a script's call into a pending namespace waiting for the tool to arrive.
    */
   pendingNamespaces(agentIds: readonly string[]): ToolNamespace[] {
     const loaded = new Set([...this.#entries.values()].map((entry) => entry.connectorId));
+    const failed = new Set(this.#unavailable);
     return this.#connectors.flatMap((c) => {
-      if (loaded.has(c.id) || !agentIds.some((agentId) => this.allowed(agentId, c.id))) return [];
+      if (loaded.has(c.id) || c.status === "needs_auth") return [];
+      if (!failed.has(c.id) && c.status !== "error") return [];
+      if (!agentIds.some((agentId) => this.allowed(agentId, c.id))) return [];
       return [{ name: this.#slug(c), description: connectorNamespaceDescription(c.name), pending: true }];
     });
   }
