@@ -29,6 +29,17 @@ export const DEFAULT_UPSTREAMS: readonly UpstreamRule[] = [
   { protocol: "https:", host: "api.openai.com", port: "", pathPrefix: "/v1/" },
 ];
 
+/** The rule that allows a provider's own base URL and everything under it. */
+export function baseUrlRule(baseUrl: string): UpstreamRule {
+  const u = new URL(baseUrl);
+  return {
+    protocol: u.protocol as "http:" | "https:",
+    host: u.hostname,
+    port: u.port,
+    pathPrefix: `${u.pathname.replace(/\/+$/, "")}/`,
+  };
+}
+
 /**
  * Parses extra rules from a comma-separated list of origins with an optional path prefix, e.g.
  * `https://chatgpt.com/backend-api/,http://127.0.0.1:9000` (test use). Throws on a malformed entry.
