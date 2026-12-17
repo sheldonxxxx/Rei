@@ -1,6 +1,7 @@
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import {
   CONTRACT_ROUTES,
+  CSRF_HEADER,
   defineRoute,
   healthRoute,
   MIN_CLIENT_PROTOCOL,
@@ -152,5 +153,67 @@ describe("the served contract", () => {
     const served = mountedRoutes(server.host.plane.app);
     const missing = CONTRACT_ROUTES.map((r) => `${r.method} ${r.path}`).filter((r) => !served.has(r));
     expect(missing).toEqual([]);
+  });
+});
+
+describe("contract body limits", () => {
+  /** A body that arrives in chunks with no Content-Length, as a chunked upload does. */
+  const chunked = (parts: string[]) => {
+    const encoder = new TextEncoder();
+    let i = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (i < parts.length) controller.enqueue(encoder.encode(parts[i++]));
+        else controller.close();
+      },
+    });
+  };
+  const limited = (maxBodyBytes: number) => {
+    const app = new Hono();
+    mountRoute(app, echoRoute, { checkResponses: true, maxBodyBytes }, (c, { body }) => ({
+      id: c.req.param("id") ?? "",
+      name: body.name,
+      times: 1,
+    }));
+    app.onError((error, c) => {
+      if (error instanceof HttpError) return c.json({ error: error.info() }, error.status as 400);
+      throw error;
+    });
+    return app;
+  };
+
+  it("refuses a chunked body once it passes the route's limit", async () => {
+    const res = await limited(1024).request("/echo/a1", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: chunked(['{"name":"', "x".repeat(800), "y".repeat(800), '"}']),
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("too_large");
+  });
+
+  it("refuses a declared length over the limit and reads one under it", async () => {
+    const app = limited(1024);
+    expect((await post(app, "/echo/a1", JSON.stringify({ name: "x".repeat(2000) }))).status).toBe(413);
+    const fits = await app.request("/echo/a1", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: chunked(['{"name":', '"Rei"}']),
+      duplex: "half",
+    } as RequestInit);
+    expect(fits.status).toBe(200);
+    expect(await fits.json()).toEqual({ id: "a1", name: "Rei", times: 1 });
+  });
+
+  it("keeps sign-in routes to small bodies", async () => {
+    server = await startTestServer();
+    const res = await server.host.plane.app.request("http://127.0.0.1/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", [CSRF_HEADER]: "1" },
+      body: chunked(['{"password":"', "x".repeat(70 * 1024), '"}']),
+      duplex: "half",
+    } as RequestInit);
+    expect(res.status).toBe(413);
   });
 });

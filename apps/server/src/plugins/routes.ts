@@ -12,21 +12,16 @@ import {
 } from "@rei/protocol";
 import type { Context, Hono } from "hono";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
-import { HttpError, Invalid } from "../util/errors.ts";
+import { Invalid } from "../util/errors.ts";
 import { exportPluginZip, importPlugin, importPluginZip } from "./package.ts";
 import type { PluginService } from "./service.ts";
 
 const PLUGIN_MAX_BYTES = 8_000_000;
 const param = (c: Context, name: string): string => c.req.param(name) ?? "";
 
-export function pluginRoutes(app: Hono, plugins: PluginService, contract: ContractOptions) {
-  // Bounded before the contract parses the body, including bodies without Content-Length.
-  app.use("/api/plugins/*", async (c, next) => {
-    const tooLarge = () => new HttpError(413, "too_large", "The plugin is too large.");
-    if (Number(c.req.header("content-length") ?? 0) > PLUGIN_MAX_BYTES) throw tooLarge();
-    if (c.req.method !== "GET" && (await c.req.text()).length > PLUGIN_MAX_BYTES) throw tooLarge();
-    await next();
-  });
+export function pluginRoutes(app: Hono, plugins: PluginService, base: ContractOptions) {
+  // The contract stops reading a body at the limit, including bodies without Content-Length.
+  const contract = { ...base, maxBodyBytes: PLUGIN_MAX_BYTES, tooLargeMessage: "The plugin is too large." };
   mountRoute(app, pluginsRoute, contract, async () => ({ plugins: await plugins.list() }));
   mountRoute(app, createPluginRoute, contract, async (_c, { body }) => ({
     plugin: await plugins.save(body.package, { author: "user" }),
