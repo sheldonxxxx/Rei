@@ -349,21 +349,34 @@ export class BackupService {
     if (this.#repository() !== "ready")
       throw new HttpError(409, "repository_missing", "Create or connect a repository first.");
     if (this.#running) throw new HttpError(409, "backup_running", "A backup is already running.");
-    const password = await this.#storedPassword(META.password);
-    if (!password) throw new HttpError(409, "repository_missing", "Create or connect a repository first.");
-    const id = `bk_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-    const startedAt = this.#now;
-    this.#d.db.run(
-      "INSERT INTO backup_runs (id, trigger, status, started_at) VALUES (?, ?, 'running', ?)",
-      id,
-      trigger,
-      startedAt,
-    );
-    const run = this.#execute(id, trigger, password).finally(() => {
-      this.#running = undefined;
+    // Claimed before the first await, so a second start (a double click, or the schedule at the same moment) is
+    // refused instead of running restic twice on one repository. The claim lasts until the run is over.
+    let release!: () => void;
+    this.#running = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    this.#running = run;
-    void run;
+    let id: string;
+    let run: Promise<void>;
+    try {
+      const password = await this.#storedPassword(META.password);
+      if (!password) throw new HttpError(409, "repository_missing", "Create or connect a repository first.");
+      id = `bk_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+      this.#d.db.run(
+        "INSERT INTO backup_runs (id, trigger, status, started_at) VALUES (?, ?, 'running', ?)",
+        id,
+        trigger,
+        this.#now,
+      );
+      run = this.#execute(id, trigger, password);
+    } catch (error) {
+      this.#running = undefined;
+      release();
+      throw error;
+    }
+    void run.finally(() => {
+      this.#running = undefined;
+      release();
+    });
     return toRun(this.#d.db.get<RunRow>("SELECT * FROM backup_runs WHERE id = ?", id)!);
   }
 
