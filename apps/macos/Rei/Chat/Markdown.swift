@@ -21,6 +21,10 @@ struct MarkdownBlock: Identifiable, Equatable {
       if kind == "list" { task += body.matches(of: /(?m)^\s*(?:[-*+]|\d+[.)]) +\[[ xX]\]/).count }
     }
     func indented(_ line: String) -> Bool { line.hasPrefix("    ") || line.hasPrefix("\t") }
+    func tableStart(_ at: Int) -> Bool {
+      at + 1 < lines.count && lines[at].contains("|") && lines[at + 1].contains("|")
+        && lines[at + 1].wholeMatch(of: /[|:\- ]+/) != nil
+    }
     while index < lines.count {
       let line = lines[index]
       index += 1
@@ -67,9 +71,7 @@ struct MarkdownBlock: Identifiable, Equatable {
         } else {
           add("quote", quote.joined(separator: "\n"))
         }
-      } else if line.contains("|"), index < lines.count, lines[index].contains("|"),
-        lines[index].wholeMatch(of: /[|:\- ]+/) != nil
-      {
+      } else if tableStart(index - 1) {
         var rows = [line, lines[index]]
         index += 1
         while index < lines.count, lines[index].contains("|") {
@@ -107,6 +109,7 @@ struct MarkdownBlock: Identifiable, Equatable {
             index += 1
             break
           }
+          if tableStart(index) { break }
           if next.firstMatch(of: /^ {0,3}(?:>|#{1,6} |`{3,}|~{3,}|[-*+] |\d+[.)] |\[\^.+?\]:|\*{3,}|_{3,})/) != nil {
             break
           }
