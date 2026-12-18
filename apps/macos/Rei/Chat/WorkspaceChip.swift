@@ -82,7 +82,8 @@ struct ComposerWorkspaceChip: View {
 
   var body: some View {
     let signal = linkSignal
-    Group {
+    // A non-empty container keeps the task alive while the chip is hidden; an empty Group would skip it.
+    ZStack {
       if current != nil || !lentGroups.isEmpty {
         Button {
           query = ""
@@ -105,7 +106,18 @@ struct ComposerWorkspaceChip: View {
         }
       }
     }
-    .task(id: "\(id)\n\(signal)") { await loadDevices() }
+    .task(id: "\(id)\n\(signal)") {
+      await loadDevices()
+      // A chat can load before Rei Link finishes connecting at launch; keep checking while the chip is hidden.
+      while !Task.isCancelled {
+        guard current == nil, lentGroups.isEmpty, LinkHelper.shared.available else { return }
+        try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled else { return }
+        let before = linkSignal
+        await LinkHelper.shared.refresh()
+        if linkSignal != before { await loadDevices() }
+      }
+    }
   }
 
   @ViewBuilder
