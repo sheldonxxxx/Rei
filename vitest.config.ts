@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     projects: ["apps/*", "packages/logging", "packages/network", "tests/*"],
+    globalSetup: ["./scripts/vitest-temp-root.mjs"],
     coverage: {
       provider: "v8",
       include: [
