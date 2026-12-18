@@ -2,7 +2,9 @@ package dev.rei.android.ui.components.chat
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,7 +30,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
@@ -36,10 +38,11 @@ import dev.rei.android.data.TriggerMessage
 import dev.rei.android.ui.components.markdown.ReiMarkdown
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiShapes
+import dev.rei.android.ui.theme.ReiTheme
 
 private enum class TriggerAction { Trigger, Run }
 
-/** A Home chat result with a native trigger link and a separate route into the run's conversation. */
+/** A trigger's line in Home chat: a reminder is a small centered pill, everything else one box. Its name opens the trigger, Open run the run's chat. */
 @Composable
 internal fun TriggerCard(
     trigger: TriggerMessage,
@@ -53,10 +56,10 @@ internal fun TriggerCard(
     val colors = MaterialTheme.colorScheme
     val reminder = !startsReply && trigger.kind == TriggerMessage.Kind.Notify
     val background = when {
-        startsReply -> colors.surfaceContainerLow
+        startsReply -> ReiTheme.colors.muted
         trigger.kind == TriggerMessage.Kind.Failed -> colors.errorContainer
         trigger.kind == TriggerMessage.Kind.Paused -> colors.tertiaryContainer
-        else -> colors.surfaceContainerLow
+        else -> ReiTheme.colors.muted
     }
     val foreground = when {
         startsReply -> colors.onSurface
@@ -91,51 +94,71 @@ internal fun TriggerCard(
             restoreFocus = null
         }
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = ReiShapes.Card,
-        color = lerp(background, colors.tertiaryContainer, rememberFlash(highlighted)),
-        contentColor = foreground,
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = if (reminder) 0.dp else 4.dp)) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .focusRequester(titleFocus)
-                    .onFocusChanged { titleFocused = it.isFocused }
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = stringResource(R.string.chat_trigger_view, name),
-                        onClick = {
-                            if (titleFocused) restoreFocus = TriggerAction.Trigger
-                            onOpenTrigger(trigger.triggerId)
-                        },
-                    )
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val openTrigger = {
+        if (titleFocused) restoreFocus = TriggerAction.Trigger
+        onOpenTrigger(trigger.triggerId)
+    }
+    val title = Modifier
+        .focusRequester(titleFocus)
+        .onFocusChanged { titleFocused = it.isFocused }
+        .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_trigger_view, name), onClick = openTrigger)
+        .heightIn(min = 48.dp)
+    val openRun: (@Composable () -> Unit)? = trigger.sessionId?.let { source ->
+        {
+            TextButton(
+                onClick = {
+                    if (runFocused) restoreFocus = TriggerAction.Run
+                    onOpenRun(source)
+                },
+                modifier = Modifier.heightIn(min = 48.dp).focusRequester(runFocus).onFocusChanged { runFocused = it.isFocused },
             ) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text(name, style = MaterialTheme.typography.titleSmall, textDecoration = TextDecoration.Underline)
-                    if (reminder && trigger.text.isNotBlank()) Text(trigger.text, style = MaterialTheme.typography.bodyMedium)
-                    if (status != null) Text(stringResource(status), style = MaterialTheme.typography.labelMedium)
-                }
+                Text(stringResource(R.string.chat_trigger_open_run))
             }
-            if (!startsReply && !reminder && trigger.text.isNotBlank()) {
-                if (trigger.kind == TriggerMessage.Kind.Report) ReiMarkdown(trigger.text, api)
-                else Text(trigger.text, style = MaterialTheme.typography.bodyMedium)
-            }
-            val source = trigger.sessionId
-            if (source != null) {
-                TextButton(
-                    onClick = {
-                        if (runFocused) restoreFocus = TriggerAction.Run
-                        onOpenRun(source)
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp).focusRequester(runFocus).onFocusChanged { runFocused = it.isFocused },
+        }
+    }
+    val fill = lerp(background, colors.tertiaryContainer, rememberFlash(highlighted))
+    if (reminder) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Surface(shape = ReiShapes.Bubble, color = fill, contentColor = foreground) {
+                FlowRow(
+                    Modifier.padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.chat_trigger_open_run))
+                    Row(title, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = colors.onSurfaceVariant)
+                        Text(name, style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (trigger.text.isNotBlank()) Text(
+                        trigger.text, Modifier.padding(bottom = if (trigger.text.length > 40) 10.dp else 0.dp),
+                        style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                    )
+                    openRun?.invoke()
                 }
+            }
+        }
+        return
+    }
+    Surface(modifier = Modifier.fillMaxWidth(), shape = ReiShapes.Bubble, color = fill, contentColor = foreground) {
+        val body = !startsReply && trigger.text.isNotBlank()
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, bottom = if (body) 12.dp else 0.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(title, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Column(Modifier.padding(vertical = 4.dp)) {
+                        Text(name, style = MaterialTheme.typography.titleSmall)
+                        if (status != null) Text(stringResource(status), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                openRun?.invoke()
+            }
+            if (body) {
+                if (trigger.kind == TriggerMessage.Kind.Report) ReiMarkdown(trigger.text, api, Modifier.padding(end = 8.dp))
+                else Text(trigger.text, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

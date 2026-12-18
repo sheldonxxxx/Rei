@@ -30,6 +30,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.rei.android.data.Message
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.TakeoverInfo
+import dev.rei.android.feature.chat.ChatOptionsButton
 import dev.rei.android.feature.chat.HomeChatTopBar
 import dev.rei.android.shell.Destination
 import dev.rei.android.shell.DrawerMode
@@ -121,6 +122,17 @@ class AccessibilityLayoutTest {
     }
 
     @Test
+    fun chatOptionsSaysHowFullTheContextIsAndStillOnlyOpensTheMenu() {
+        var opened = 0
+        compose.setContent { ReiTheme { ChatOptionsButton(contextPercent = 74) { opened++ } } }
+        compose.onNodeWithContentDescription(str(R.string.chat_options))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, str(R.string.composer_context_desc, 74)))
+            .assertTouchWidthIsEqualTo(48.dp)
+            .performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
+
+    @Test
     fun surfaceToggleMergesCheckboxRoleAndLabelWithoutDuplicateNodes() {
         val surface = Json.parseToJsonElement(
             """{
@@ -205,7 +217,6 @@ class AccessibilityLayoutTest {
                     onAttach = {},
                     onRemoveAttachment = {},
                     onModel = {},
-                    onEffort = {},
                 )
             }
         }
@@ -240,7 +251,6 @@ class AccessibilityLayoutTest {
                             onAttach = {},
                             onRemoveAttachment = {},
                             onModel = {},
-                            onEffort = {},
                         )
                     }
                 }
@@ -281,7 +291,6 @@ class AccessibilityLayoutTest {
                             onAttach = {},
                             onRemoveAttachment = {},
                             onModel = {},
-                            onEffort = {},
                         )
                     }
                 }

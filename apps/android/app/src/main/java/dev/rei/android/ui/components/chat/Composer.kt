@@ -1,8 +1,9 @@
 package dev.rei.android.ui.components.chat
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,13 +25,11 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
@@ -54,33 +54,41 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
-import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.BusySendMode
+import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.SkillOption
 import dev.rei.android.feature.chat.ContextChoice
@@ -94,6 +102,7 @@ import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
+import dev.rei.android.ui.theme.tabular
 
 internal data class SlashMatch(val start: Int, val end: Int, val query: String)
 
@@ -128,8 +137,10 @@ data class ComposerState(
     val attachments: List<AttachmentRef> = emptyList(),
     val skills: List<SkillOption> = emptyList(),
     val uploading: Boolean = false,
-    /** A run is active: Send becomes Stop. */
+    /** A run is active: Send becomes Stop, and a draft brings Send back beside it. */
     val running: Boolean = false,
+    /** Messages of yours wait for the run; Stop cancels them too, so the composer says so. */
+    val queued: Boolean = false,
     val stopping: Boolean = false,
     /** A send is on its way, or failed and waits for Retry. */
     val sending: Boolean = false,
@@ -140,7 +151,7 @@ data class ComposerState(
     val effortLabel: String? = null,
     /** The chat's permission level, shown as a chip; null hides it. */
     val profile: ChatProfile? = null,
-    /** Context use, 0–100, once the model has reported; shown only when it is getting full. */
+    /** Context use, 0–100, once the model has reported: a ring, with the number from [ContextNumberFrom]. */
     val contextPercent: Int? = null,
     val enabled: Boolean = true,
     val mentions: List<MessageMention> = emptyList(),
@@ -158,13 +169,15 @@ data class ComposerState(
     }
 }
 
-/** Context use at which the meter appears. */
-const val ContextMeterFrom = 70
+/** Context use at which the ring also says its number. */
+const val ContextNumberFrom = 70
 
 /**
- * The composer: a rounded field on the card color with the control-border edge, a leading `+`, and a trailing circular
- * Send that becomes Stop while a run is active. Attachments show as removable chips above it; model, effort and context
- * use sit below as quiet chips. The field grows to six lines, then scrolls. The shell pads the chat by the keyboard, so it sits above it.
+ * The composer: one bordered box on the card color. Attachments, skills and mentions sit at its top as removable chips;
+ * under them a leading `+`, the text, and Send, which becomes Stop while a run is active. A draft written during a run
+ * brings Send back beside Stop: a tap does what the saved setting says, a long press offers the other way. Model with
+ * effort, permissions and context use sit below, quiet and to the right. The field grows to six lines, then scrolls. The
+ * shell pads the chat by the keyboard, so it sits above it.
  */
 @Composable
 fun Composer(
@@ -174,10 +187,11 @@ fun Composer(
     onStop: () -> Unit,
     onAttach: () -> Unit,
     onRemoveAttachment: (AttachmentRef) -> Unit,
+    /** Opens the one sheet for model and reasoning effort. */
     onModel: () -> Unit,
-    onEffort: () -> Unit,
     modifier: Modifier = Modifier,
     onPermissions: () -> Unit = {},
+    onContextUsage: () -> Unit = {},
     onRemoveSkill: ((SkillOption) -> Unit)? = null,
     selectedSkills: List<SkillOption> = emptyList(),
     onSelectSkill: ((SkillOption) -> Unit)? = null,
@@ -198,7 +212,6 @@ fun Composer(
     var appliedEpoch by rememberSaveable { mutableIntStateOf(state.draftEpoch) }
     val latestDraft by rememberUpdatedState(state.draft)
     val latestOnDraftChange by rememberUpdatedState(onDraftChange)
-    var sendOptions by remember { mutableStateOf(false) }
 
     // The field owns what you type; the draft is taken back from outside only when its epoch advances,
     // so rotation/recreation restores rememberTextFieldState without wiping live edits.
@@ -342,120 +355,113 @@ fun Composer(
                 }
             }
         }
-        if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.uploading) {
-            FlowRow(
-                Modifier.fillMaxWidth().heightIn(max = 112.dp).verticalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                state.attachments.forEach { file ->
-                    RemovableChip(ReiIcons.File, file.name, stringResource(R.string.composer_remove_target, file.name), { onRemoveAttachment(file) })
-                }
-                selectedSkills.forEach { skill ->
-                    val command = "/${skill.name}"
-                    RemovableChip(ReiIcons.Sparkle, command, stringResource(R.string.composer_remove_target, command), { onRemoveSkill?.invoke(skill) })
-                }
-                state.mentions.forEach { mention ->
-                    val icon = when (mention.kind) {
-                        "page" -> ReiIcons.Page
-                        "space" -> ReiIcons.Spaces
-                        "connector" -> ReiIcons.Globe
-                        else -> ReiIcons.Chat
+        val canSend = state.copy(draft = textState.text.toString()).canSend
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = ReiTheme.colors.card,
+            border = BorderStroke(1.dp, colors.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column {
+            if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.uploading) {
+                FlowRow(
+                    Modifier.fillMaxWidth().heightIn(max = 124.dp).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.attachments.forEach { file ->
+                        RemovableChip(ReiIcons.File, file.name, stringResource(R.string.composer_remove_target, file.name), { onRemoveAttachment(file) })
                     }
-                    RemovableChip(icon, mention.label, stringResource(R.string.composer_remove_target, mention.label)) {
-                        onRemoveContext?.invoke(mention, textState.text.toString())
+                    selectedSkills.forEach { skill ->
+                        val command = "/${skill.name}"
+                        RemovableChip(ReiIcons.Sparkle, command, stringResource(R.string.composer_remove_target, command), { onRemoveSkill?.invoke(skill) })
                     }
-                }
-                if (state.uploading) {
-                    Text(stringResource(R.string.composer_uploading), Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    state.mentions.forEach { mention ->
+                        val icon = when (mention.kind) {
+                            "page" -> ReiIcons.Page
+                            "space" -> ReiIcons.Spaces
+                            "connector" -> ReiIcons.Globe
+                            else -> ReiIcons.Chat
+                        }
+                        RemovableChip(icon, mention.label, stringResource(R.string.composer_remove_target, mention.label)) {
+                            onRemoveContext?.invoke(mention, textState.text.toString())
+                        }
+                    }
+                    if (state.uploading) {
+                        Text(stringResource(R.string.composer_uploading), Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
                 }
             }
-        }
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = ReiTheme.colors.card,
-            modifier = Modifier.fillMaxWidth().border(BorderStroke(1.dp, colors.outline), RoundedCornerShape(28.dp)),
-        ) {
-            Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Bottom) {
-                ReiIconButton(ReiIcons.Plus, stringResource(R.string.composer_attach), onAttach, enabled = state.enabled && !state.uploading)
-                Box(Modifier.weight(1f).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
-                    if (textState.text.isEmpty()) {
-                        Text(
-                            state.placeholder().asString(),
-                            Modifier.clearAndSetSemantics {},
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.Bottom) {
+                    ReiIconButton(ReiIcons.Plus, stringResource(R.string.composer_attach), onAttach, enabled = state.enabled && !state.uploading)
+                    Box(Modifier.weight(1f).padding(vertical = 14.dp), contentAlignment = Alignment.CenterStart) {
+                        if (textState.text.isEmpty()) {
+                            Text(
+                                state.placeholder().asString(),
+                                Modifier.clearAndSetSemantics {},
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val messageDesc = stringResource(R.string.composer_placeholder_generic)
+                        BasicTextField(
+                            state = textState,
+                            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                                if (picker == null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.Escape -> { dismissed = picker; true }
+                                    Key.DirectionDown, Key.DirectionUp -> if (matches.isEmpty()) false else {
+                                        val delta = if (event.key == Key.DirectionDown) 1 else -1
+                                        highlighted = (highlighted + delta + matches.size) % matches.size
+                                        true
+                                    }
+                                    Key.Tab, Key.Enter -> matches.getOrNull(highlighted)?.let { chooseContext(it); true } ?: false
+                                    else -> false
+                                }
+                            }.semantics { contentDescription = messageDesc },
+                            enabled = state.enabled && !state.waitingForAnswer,
+                            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         )
                     }
-                    val messageDesc = stringResource(R.string.composer_placeholder_generic)
-                    BasicTextField(
-                        state = textState,
-                        modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
-                            if (picker == null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (event.key) {
-                                Key.Escape -> { dismissed = picker; true }
-                                Key.DirectionDown, Key.DirectionUp -> if (matches.isEmpty()) false else {
-                                    val delta = if (event.key == Key.DirectionDown) 1 else -1
-                                    highlighted = (highlighted + delta + matches.size) % matches.size
-                                    true
-                                }
-                                Key.Tab, Key.Enter -> matches.getOrNull(highlighted)?.let { chooseContext(it); true } ?: false
-                                else -> false
-                            }
-                        }.semantics { contentDescription = messageDesc },
-                        enabled = state.enabled && !state.waitingForAnswer,
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    )
-                }
-                val send = !state.running
-                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-                    SendButton(
-                        running = state.running,
-                        enabled = if (send) state.copy(draft = textState.text.toString()).canSend else !state.stopping,
-                        onClick = {
+                    if (state.running) StopButton(enabled = !state.stopping) {
+                        haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        onStop()
+                    }
+                    if (!state.running || (onBusySend != null && canSend)) SendButton(
+                        enabled = canSend,
+                        mode = state.busySendMode.takeIf { state.running },
+                        onSend = { mode ->
                             haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            if (send) sendNow() else onStop()
+                            sendNow(mode)
                         },
                     )
                 }
             }
         }
-        if (state.running && onBusySend != null) {
-            val enabled = state.copy(draft = textState.text.toString()).canSend
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ sendNow(state.busySendMode) }, enabled = enabled, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(state.busySendMode.actionLabel()))
-                }
-                Box {
-                    ReiIconButton(ReiIcons.MoreVertical, stringResource(R.string.composer_send_options),
-                        { sendOptions = true }, enabled = enabled)
-                    DropdownMenu(sendOptions, onDismissRequest = { sendOptions = false }) {
-                        val other = state.busySendMode.alternative
-                        DropdownMenuItem(
-                            text = { Text(stringResource(other.actionLabel())) },
-                            onClick = { sendOptions = false; sendNow(other) },
-                        )
-                    }
-                }
+        val hints = buildList {
+            if (state.running && onBusySend != null && canSend) {
+                add(if (state.busySendMode == BusySendMode.Steer) R.string.composer_hint_steer else R.string.composer_hint_queue)
             }
+            if (state.running && state.queued) add(R.string.composer_hint_stop)
         }
-        val chips = state.modelLabel != null || state.effortLabel != null || state.profile != null || (state.contextPercent ?: 0) >= ContextMeterFrom
-        if (chips) {
+        hints.forEach {
+            Text(
+                stringResource(it),
+                Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        if (state.modelLabel != null || state.profile != null || state.contextPercent != null) {
             val chipScroll = rememberScrollState()
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Box(Modifier.actionRow().fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Row(
                     Modifier
-                        .weight(1f)
-                        .horizontalScroll(chipScroll)
                         .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                         .drawWithContent {
                             drawContent()
@@ -471,15 +477,19 @@ fun Composer(
                                     blendMode = BlendMode.DstOut,
                                 )
                             }
-                        },
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        }
+                        .horizontalScroll(chipScroll),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    state.modelLabel?.let { QuietChip(stringResource(R.string.composer_model_desc, it), it, onModel) }
-                    state.effortLabel?.let {
-                        val label = if (it == stringResource(R.string.composer_effort_default)) it
-                        else stringResource(R.string.composer_effort_chip, it)
-                        QuietChip(stringResource(R.string.composer_effort_desc, it), label, onEffort)
+                    state.modelLabel?.let { model ->
+                        val effort = state.effortLabel
+                        QuietChip(
+                            if (effort == null) stringResource(R.string.composer_model_desc, model)
+                            else stringResource(R.string.composer_model_effort_desc, model, effort),
+                            model,
+                            onModel,
+                            detail = effort?.takeUnless { it == stringResource(R.string.composer_effort_default) },
+                        )
                     }
                     state.profile?.let {
                         val profileLabel = stringResource(it.labelRes)
@@ -490,18 +500,49 @@ fun Composer(
                             tint = if (it == ChatProfile.Yolo) colors.onTertiaryContainer else colors.onSurfaceVariant,
                         )
                     }
-                }
-                state.contextPercent?.takeIf { it >= ContextMeterFrom }?.let { percent ->
-                    val contextDesc = stringResource(R.string.composer_context_desc, percent)
-                    Text(
-                        stringResource(R.string.composer_context_percent, percent),
-                        Modifier.semantics { contentDescription = contextDesc },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (percent >= 90) colors.error else colors.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+                    state.contextPercent?.let { ContextRing(it, onContextUsage) }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun contextTint(percent: Int) =
+    if (percent >= 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+
+/** The ring alone: the part of the model's context in use, clockwise from the top. Whoever draws it says the number. */
+@Composable
+internal fun ContextGauge(percent: Int, modifier: Modifier, width: Dp) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val tint = contextTint(percent)
+    Canvas(modifier) {
+        val stroke = Stroke(width.toPx(), cap = StrokeCap.Round)
+        val inset = stroke.width / 2
+        val arc = Size(size.width - stroke.width, size.height - stroke.width)
+        drawArc(track, 0f, 360f, false, Offset(inset, inset), arc, style = stroke)
+        if (percent > 0) drawArc(tint, -90f, 3.6f * percent.coerceIn(0, 100), false, Offset(inset, inset), arc, style = stroke)
+    }
+}
+
+/** How full the model's context is. Tap for the breakdown. */
+@Composable
+private fun ContextRing(percent: Int, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.composer_context_desc, percent)
+    val tint = contextTint(percent)
+    Row(
+        Modifier
+            .clickable(onClickLabel = stringResource(R.string.chat_context_usage), role = Role.Button, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clearAndSetSemantics { contentDescription = label; role = Role.Button; onClick { onClick(); true } }
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        ContextGauge(percent, Modifier.size(16.dp), 2.5.dp)
+        if (percent >= ContextNumberFrom) {
+            Text(stringResource(R.string.composer_context_percent, percent), style = MaterialTheme.typography.bodySmall.tabular(), color = tint, maxLines = 1)
         }
     }
 }
@@ -527,10 +568,61 @@ private fun SlashPopupRow(command: String, summary: String?, onClick: () -> Unit
     }
 }
 
+/**
+ * Send. While a reply runs, [mode] is what a tap does with it: the button's name says so, and a long press (or the
+ * TalkBack action) offers the other way for this one message.
+ */
 @Composable
-private fun SendButton(running: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun SendButton(enabled: Boolean, mode: BusySendMode?, onSend: (BusySendMode?) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val label = stringResource(if (running) R.string.composer_stop else R.string.composer_send)
+    var options by remember { mutableStateOf(false) }
+    val label = stringResource(mode?.actionLabel() ?: R.string.composer_send)
+    val optionsLabel = stringResource(R.string.composer_send_options)
+    val otherLabel = mode?.let { stringResource(it.alternative.actionLabel()) }
+    Box {
+        Box(
+            Modifier
+                .size(48.dp)
+                .combinedClickable(
+                    enabled = enabled,
+                    role = Role.Button,
+                    onLongClickLabel = optionsLabel.takeIf { mode != null },
+                    onLongClick = if (mode != null) ({ options = true }) else null,
+                    onClick = { onSend(mode) },
+                )
+                .semantics {
+                    contentDescription = label
+                    if (mode != null && otherLabel != null) {
+                        customActions = listOf(CustomAccessibilityAction(otherLabel) { onSend(mode.alternative); true })
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colors.primary,
+                contentColor = colors.onPrimary,
+                modifier = Modifier.size(40.dp).alpha(if (enabled) 1f else 0.38f),
+            ) {
+                Box(contentAlignment = Alignment.Center) { Icon(ReiIcons.Send, contentDescription = null, Modifier.size(20.dp)) }
+            }
+        }
+        if (mode != null) DropdownMenu(options, onDismissRequest = { options = false }) {
+            listOf(mode, mode.alternative).forEach { choice ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(choice.actionLabel())) },
+                    onClick = { options = false; onSend(choice) },
+                )
+            }
+        }
+    }
+}
+
+/** Stop: outlined, so it never looks like the way to send. */
+@Composable
+private fun StopButton(enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.composer_stop)
     Box(
         Modifier
             .size(48.dp)
@@ -540,19 +632,12 @@ private fun SendButton(running: Boolean, enabled: Boolean, onClick: () -> Unit) 
     ) {
         Surface(
             shape = CircleShape,
-            color = colors.primary,
-            contentColor = colors.onPrimary,
-            modifier = Modifier
-                .size(40.dp)
-                .alpha(if (enabled) 1f else 0.38f),
+            color = Color.Transparent,
+            contentColor = colors.onSurface,
+            border = BorderStroke(1.dp, colors.outline),
+            modifier = Modifier.size(40.dp).alpha(if (enabled) 1f else 0.38f),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    if (running) ReiIcons.Stop else ReiIcons.Send,
-                    contentDescription = null,
-                    Modifier.size(20.dp),
-                )
-            }
+            Box(contentAlignment = Alignment.Center) { Icon(ReiIcons.Stop, contentDescription = null, Modifier.size(18.dp)) }
         }
     }
 }
@@ -561,7 +646,7 @@ private fun SendButton(running: Boolean, enabled: Boolean, onClick: () -> Unit) 
 private fun RemovableChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, removeDescription: String, onRemove: () -> Unit) {
     Surface(
         shape = ReiShapes.Pill,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        color = ReiTheme.colors.muted,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -578,6 +663,8 @@ private fun QuietChip(
     description: String,
     label: String,
     onClick: () -> Unit,
+    /** A second, quieter word: the model's reasoning effort. */
+    detail: String? = null,
     tooltip: String? = null,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
@@ -590,10 +677,17 @@ private fun QuietChip(
                 .semantics(mergeDescendants = true) { contentDescription = description }
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp))
-            Icon(ReiIcons.Chevron, null, Modifier.size(14.dp), tint = tint)
+            Text(
+                label,
+                Modifier.widthIn(max = 180.dp),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (detail != null) MaterialTheme.colorScheme.onSurface else tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = tint, maxLines = 1)
         }
     }
     if (tooltip == null) {
@@ -628,6 +722,5 @@ private fun ComposerPreview() = ReiPreviewSurface {
         onAttach = {},
         onRemoveAttachment = {},
         onModel = {},
-        onEffort = {},
     )
 }

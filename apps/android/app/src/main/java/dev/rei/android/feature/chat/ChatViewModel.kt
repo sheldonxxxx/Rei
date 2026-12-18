@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.rei.android.R
 import dev.rei.android.chatDraftKey
 import dev.rei.android.data.ChatCatalogRepository
+import dev.rei.android.data.ChatCatalogState
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.uploadBody
 import dev.rei.android.di.AppContainer
@@ -187,6 +188,9 @@ class ChatViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatUiState(showDetails = details.enabled.value))
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
+
+    /** Every chat this device knows, to name the one a branch or a worker came from. */
+    val chats: StateFlow<ChatCatalogState> = catalog.state
     private val requestedLinkedChat = MutableStateFlow<String?>(null)
     val linkedChatTarget: StateFlow<String?> = requestedLinkedChat.asStateFlow()
     private val homeClearPrompt = MutableStateFlow<HomeClearPrompt?>(null)
@@ -798,12 +802,19 @@ class ChatViewModel(
         }
     }
 
+    /** Puts a message that was cancelled before it ran back in the composer, before anything typed since. */
+    fun useAsDraft(message: Message) = prependDraft(message.text, message.mentions, message.fileReferences, message.skills)
+
+    private fun prependDraft(text: String, mentions: List<MessageMention>, attachments: List<AttachmentRef>, skills: List<SkillOption>) {
+        val prefix = if (typed.isBlank()) text else "$text\n"
+        val next = if (typed.isBlank()) text else prefix + typed
+        replaceComposerText(next, mentions + current.mentions.map { it.at(prefix.length) })
+        updateAttachments((attachments + current.attachments).distinctBy { it.versionId })
+        updateSkills((skills + current.selectedSkills).distinctBy { it.id })
+    }
+
     private fun restoreSend(send: PendingSend) {
-        val prefix = if (typed.isBlank()) send.text else "${send.text}\n"
-        val next = if (typed.isBlank()) send.text else prefix + typed
-        replaceComposerText(next, send.mentions + current.mentions.map { it.at(prefix.length) })
-        updateAttachments((send.attachments + current.attachments).distinctBy { it.versionId })
-        updateSkills((send.skills + current.selectedSkills).distinctBy { it.id })
+        prependDraft(send.text, send.mentions, send.attachments, send.skills)
         mutableState.update { it.copy(steeringRequests = it.steeringRequests - send.requestId) }
     }
 

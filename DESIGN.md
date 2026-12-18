@@ -76,7 +76,7 @@ The web chat is the reference. The Mac and Android apps draw the same conversati
 | Notices | Compaction and reset are centered between hairlines. A report is one slim line that opens. |
 | Empty chat | The agent's portrait and one question, high in the column. |
 | Composer | One bordered box on the card color: add, text, send on one line, attachments above the text. Send becomes Stop while a reply runs, and a draft brings Send back beside or in place of Stop. |
-| Under the composer | Right-aligned and quiet: model with effort, permissions, workspace, context ring. |
+| Under the composer | Right-aligned and quiet: model with effort, permissions, workspace, context ring. Android also rings the Chat options button with the context in use; Context usage is in its menu. |
 | Jump to latest | One round button centered above the composer. |
 
 Keep what belongs to the platform: menus, sheets, text selection, gestures and keyboard shortcuts stay native.

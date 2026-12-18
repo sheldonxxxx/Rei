@@ -147,8 +147,10 @@ fun buildTranscript(
     if (pending != null) items += TranscriptItem.Pending(pending)
     // Any approval still waiting, wherever it sits (an older one stays pending when you send another message).
     val awaitingApproval = ordered.any { it.approval?.status == "pending" }
+    // A message sent meanwhile sits below the reply being written; the reply itself shows the run is working.
+    val writing = ordered.any { it.role == "assistant" && it.status == "streaming" && it.isWorthShowing() }
     // Not while an approval waits: nothing is "thinking" then, the run is waiting for you.
-    if (busy && pending == null && !awaitingApproval && items.lastOrNull().let {
+    if (busy && pending == null && !writing && !awaitingApproval && items.lastOrNull().let {
             it is TranscriptItem.User || it is TranscriptItem.Report || it == null || it is TranscriptItem.Approval
         }
     ) items += TranscriptItem.Thinking

@@ -129,4 +129,24 @@ class MessageBubbleMentionsTest {
         compose.onNodeWithText("@Trip").assertHeightIsAtLeast(48.dp).performClick()
         compose.runOnIdle { assertEquals("spc_1", opener.space) }
     }
+
+    @Test
+    fun aCancelledMessageCanGoBackToTheComposerAndALongOneOpens() {
+        var draft = 0
+        val long = (1..12).joinToString("\n") { "Line $it" }
+        compose.setContent {
+            ReiTheme {
+                UserBubble(
+                    message = Message(id = "u1", role = "user", text = long, status = "aborted"),
+                    onLongPress = {},
+                    actions = UserActions(onCopy = {}, onUseDraft = { draft++ }),
+                )
+            }
+        }
+        compose.onNodeWithText(context.getString(R.string.chat_msg_cancelled)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.chat_msg_use_draft)).performClick()
+        compose.runOnIdle { assertEquals(1, draft) }
+        compose.onNodeWithText(context.getString(R.string.chat_msg_show_more)).performClick()
+        compose.onNodeWithText(context.getString(R.string.chat_msg_show_less)).assertExists()
+    }
 }
