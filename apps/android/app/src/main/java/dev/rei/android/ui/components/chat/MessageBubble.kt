@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -503,16 +504,13 @@ private fun ReplyBubble(
     }
 }
 
-/** When the reply finished, then its actions, on one line when they fit. */
+/** When the reply finished, then its actions on a row of their own. */
 @Composable
 private fun ReplyFooter(message: Message, actions: ReplyActions?, outputTokensPerSecond: Double?) {
     val colors = MaterialTheme.colorScheme
     val finished = message.finishedAt?.takeIf { message.status == "complete" || message.status == "aborted" || message.status == "error" }
     if (finished == null && actions == null) return
-    FlowRow(
-        if (actions != null) Modifier.actionRow() else Modifier.padding(top = 6.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
+    Column(Modifier.padding(top = 6.dp)) {
         if (finished != null) {
             val context = LocalContext.current
             val date = Date(finished)
@@ -533,7 +531,8 @@ private fun ReplyFooter(message: Message, actions: ReplyActions?, outputTokensPe
                 color = colors.onSurfaceVariant,
             )
         }
-        if (actions != null) Row {
+        // Moved back by the button's own inset, so the first icon lines up with the time above it.
+        if (actions != null) Row(Modifier.actionRow().offset(x = (-12).dp)) {
             val quiet = colors.onSurfaceVariant
             if (message.text.isNotBlank()) CopyButton(actions.onCopy)
             actions.onBranch?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_branch), it, tint = quiet, iconSize = 16.dp) }

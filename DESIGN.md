@@ -70,7 +70,7 @@ The web chat is the reference. The Mac and Android apps draw the same conversati
 | Your message | Right, `secondary` fill, 18 corners on every side, 80% of the column and 576 at most (88% on phones). Plain text with links and mentions marked, and Show more for a long one. Skills and attachments sit inside it. |
 | Reply | Left, `muted` fill, the same corners, as wide as its text needs. No avatar or name: the header already says who is talking. Each text part has its own bubble and Surfaces sit between them, outside. |
 | Waiting | Three dots in a small reply bubble, read aloud as “Thinking”. |
-| Under a message | Yours: version arrows, Edit, Copy. A reply: Finished time, then Copy and Branch; Detail mode adds Fork and Inspect. Always visible on touch; on hover devices, shown on hover and on the latest reply. |
+| Under a message | Yours: version arrows, Edit, Copy. A reply: Finished time, then Copy and Branch (on their own row in the Android and Mac apps); Detail mode adds Fork and Inspect. Always visible on touch; on hover devices, shown on hover and on the latest reply. |
 | Waiting messages | “Queued”, “Steering” or “Cancelled before running” under the bubble. A cancelled one offers Use as draft. |
 | Activity | One quiet line per step and no card. “Worked for …” opens and closes a finished run. |
 | Notices | Compaction and reset are centered between hairlines. A report is one slim line that opens. |
