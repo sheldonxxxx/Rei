@@ -956,6 +956,55 @@
       ]
     },
     {
+      "name": "table-after-paragraph",
+      "input": "Answer.\n| Name | Qty |\n|---|---|\n| a | 1 |",
+      "expected": [
+        {
+          "t": "p",
+          "children": [
+            {
+              "t": "text",
+              "text": "Answer."
+            }
+          ]
+        },
+        {
+          "t": "table",
+          "align": [null, null],
+          "head": [
+            [
+              {
+                "t": "text",
+                "text": "Name"
+              }
+            ],
+            [
+              {
+                "t": "text",
+                "text": "Qty"
+              }
+            ]
+          ],
+          "rows": [
+            [
+              [
+                {
+                  "t": "text",
+                  "text": "a"
+                }
+              ],
+              [
+                {
+                  "t": "text",
+                  "text": "1"
+                }
+              ]
+            ]
+          ]
+        }
+      ]
+    },
+    {
       "name": "table",
       "input": "| Name | Qty | Note |\n|:-----|----:|:----:|\n| a | 1 | `x\\|y` |\n| b | 2 |",
       "expected": [
