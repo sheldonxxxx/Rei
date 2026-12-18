@@ -328,9 +328,9 @@ enum Format {
   }
   static func bytes(_ count: Double) -> String { ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file) }
   static func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...2))) }
-  /// 12.3K, 1.2M: for token counts where the exact figure is noise.
+  /// 12.3K, 1.2M: compact counts with the same K/M labels as web.
   static func compact(_ value: Double) -> String {
-    value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)))
+    value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US")))
   }
   static func money(_ usd: Double) -> String { usd.formatted(.currency(code: "USD").precision(.fractionLength(2...4))) }
   static func duration(ms: Double) -> String {
