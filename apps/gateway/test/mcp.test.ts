@@ -476,6 +476,60 @@ describe("OAuth", () => {
     expect(connectors).toEqual([connector]);
   });
 
+  it("starts Google OAuth for other Google MCP servers with offline access and consent", async () => {
+    const colabUrl = "https://colaboratory.googleapis.com/mcp";
+    const prmUrl = "https://colaboratory.googleapis.com/.well-known/oauth-protected-resource";
+    rig = startMcpRig({
+      fetch: async (input) => {
+        const req = new Request(input);
+        switch (req.url) {
+          case colabUrl:
+            return new Response(null, {
+              status: 401,
+              headers: {
+                "www-authenticate": `Bearer resource_metadata="${prmUrl}", scope="https://www.googleapis.com/auth/colaboratory"`,
+              },
+            });
+          case prmUrl:
+            return Response.json({
+              resource: colabUrl,
+              authorization_servers: ["https://accounts.google.com/"],
+              scopes_supported: ["https://www.googleapis.com/auth/colaboratory"],
+            });
+          case "https://accounts.google.com/.well-known/oauth-authorization-server":
+            return Response.json({
+              issuer: "https://accounts.google.com",
+              authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+              token_endpoint: "https://oauth2.googleapis.com/token",
+              response_types_supported: ["code"],
+              code_challenge_methods_supported: ["S256"],
+            });
+          default:
+            return new Response(null, { status: 404 });
+        }
+      },
+    });
+    const { connector } = await rig.json(await create({ name: "Google Colab", url: colabUrl }));
+    expect(connector).toMatchObject({ auth: "oauth", status: "needs_auth" });
+    const response = await rig.request("POST", `/mcp/connectors/${connector.id}/oauth/start`, {
+      redirectUri: REDIRECT,
+      clientId: "test-google-client",
+      clientSecret: "test-google-secret",
+    });
+    expect(response.status).toBe(200);
+    const { authorizationUrl } = await rig.json(response);
+    const url = new URL(authorizationUrl);
+    expect(url.origin).toBe("https://accounts.google.com");
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: "test-google-client",
+      redirect_uri: REDIRECT,
+      code_challenge_method: "S256",
+      access_type: "offline",
+      prompt: "consent select_account",
+      scope: "https://www.googleapis.com/auth/colaboratory",
+    });
+  });
+
   it("start, callback, token exchange, tools/list and tools/call", async () => {
     rig = startMcpRig();
     const { id, authorizationUrl, done } = await signIn();
