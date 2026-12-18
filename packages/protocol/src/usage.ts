@@ -65,6 +65,34 @@ export interface UsageResponse {
   reads?: GatewayReadsUsage;
 }
 
+/** One chat's token counters, from its recorded model calls. Calls of sessions you deleted are gone with them. */
+export interface SessionUsageModel {
+  provider: string;
+  providerName: string;
+  model: string;
+  usage: UsageTotals;
+}
+export interface SessionUsageResponse {
+  sessionId: string;
+  summary: UsageTotals;
+  byPurpose: { purpose: UsagePurpose; usage: UsageTotals }[];
+  byModel: SessionUsageModel[];
+}
+/** The sessions that used the most tokens in a period, largest first. */
+export interface TopSessionUsage {
+  sessionId: string;
+  title: string;
+  agentId: string;
+  usage: UsageTotals;
+}
+export interface TopSessionsUsageResponse {
+  period: UsagePeriod;
+  timezone: "UTC";
+  from: string;
+  to: string;
+  sessions: TopSessionUsage[];
+}
+
 /** Why an image request failed, as the server records it. */
 export type ImageFailureReason = "rate_limited" | "busy" | "sign_in_required" | "blocked" | "error";
 /** One image model's counters. Tokens are what the provider reported (Codex reports none). */

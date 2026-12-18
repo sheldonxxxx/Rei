@@ -103,6 +103,7 @@ import type {
   SessionSkillsResponse,
   SessionsResponse,
   SessionTraceResponse,
+  SessionUsageResponse,
   SetupStartRequest,
   SetupStartResponse,
   SkillFile,
@@ -131,6 +132,7 @@ import type {
   SwitchVersionRequest,
   TimeZoneSettings,
   TitleSettings,
+  TopSessionsUsageResponse,
   TranscriptPageResponse,
   TriggerCreatedResponse,
   TriggerResponse,
@@ -651,6 +653,15 @@ export function createApi(options: ApiOptions = {}) {
         "GET",
         `/api/usage?${new URLSearchParams({ period, ...(period === "custom" && range ? range : {}) })}`,
       ),
+    /** The ten chats that processed the most tokens in a period. */
+    getTopSessionsUsage: (period: UsagePeriod = "30d", range?: { from: string; to: string }) =>
+      request<TopSessionsUsageResponse>(
+        "GET",
+        `/api/usage/sessions?${new URLSearchParams({ period, ...(period === "custom" && range ? range : {}) })}`,
+      ),
+    /** One chat's token usage, by purpose and model. */
+    getSessionUsage: (sessionId: string) =>
+      request<SessionUsageResponse>("GET", `/api/sessions/${enc(sessionId)}/usage`),
     getUsageCallers: () => request<UsageCallersResponse>("GET", "/api/usage/callers"),
     getGatewayUsage: (caller: string | null, period: UsagePeriod = "30d", range?: { from: string; to: string }) => {
       const params = new URLSearchParams({

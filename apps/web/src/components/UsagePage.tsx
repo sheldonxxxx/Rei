@@ -6,6 +6,7 @@ import {
   type SearchUsageDetail,
   type SearchUsageProvider,
   type SearchUsageResponse,
+  type TopSessionsUsageResponse,
   USAGE_PERIODS,
   type UsageCallerSummary,
   type UsageMetric,
@@ -23,7 +24,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/primitives/native
 import { Tabs, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
 import type { Api } from "../api/client.ts";
-import { navigate, settingsHref } from "../lib/route.ts";
+import { navigate, sessionHref, settingsHref } from "../lib/route.ts";
 import { CallerUsageSection } from "./CallerUsageSection.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
@@ -110,6 +111,7 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
   const [retry, setRetry] = useState(0);
   const [reiData, setReiData] = useState<UsageResponse | null>(null);
   const [gatewayData, setGatewayData] = useState<CallerUsageResponse | null>(null);
+  const [topSessions, setTopSessions] = useState<TopSessionsUsageResponse | null>(null);
   const [error, setError] = useState(false);
   const fromId = useId();
   const toId = useId();
@@ -166,6 +168,15 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
     setError(false);
     if (isRei) {
       setReiData(null);
+      setTopSessions(null);
+      // The top sessions are an extra: the page does not wait for them and shows no error if they cannot load.
+      if (typeof api.getTopSessionsUsage === "function")
+        (period === "custom" ? api.getTopSessionsUsage(period, range) : api.getTopSessionsUsage(period)).then(
+          (r) => {
+            if (current && Array.isArray(r?.sessions)) setTopSessions(r);
+          },
+          () => {},
+        );
       (period === "custom" ? api.getUsage(period, range) : api.getUsage(period)).then(
         (r) => {
           if (current) setReiData(r);
@@ -344,6 +355,7 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
               Aggregate counters persist regardless of detailed log expiration.
             </InfoTip>
           </div>
+          {topSessions && <TopSessionsTable sessions={topSessions.sessions} />}
           <UsageTable title="By purpose" rows={reiData.byPurpose.map((r) => toTableRow(LABELS[r.purpose], r.usage))} />
           {!!reiData.byModel.length && (
             <UsageTable
@@ -365,6 +377,35 @@ export function UsagePage({ api, tab = null }: { api: Api; tab?: string | null }
         <CallerUsageSection data={gatewayData} onSelectCaller={selectTab} />
       ) : null}
     </PageShell>
+  );
+}
+
+/** The chats that processed the most tokens in the period, each linking to the chat. */
+function TopSessionsTable({ sessions }: { sessions: TopSessionsUsageResponse["sessions"] }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {sessions.length ? (
+        <UsageTable
+          title="Top sessions"
+          labelHeader="Session"
+          cacheHit
+          rows={sessions.map((s) => ({
+            ...toTableRow(s.title || "Untitled chat", s.usage),
+            key: s.sessionId,
+            href: sessionHref(s.sessionId),
+          }))}
+        />
+      ) : (
+        <section className="usage-breakdown min-w-0">
+          <h4 className="mb-3 text-sm font-medium">Top sessions</h4>
+          <p className="m-0 text-sm text-muted-foreground">No chat usage recorded in this period.</p>
+        </section>
+      )}
+      <p className="m-0 text-xs text-muted-foreground">
+        The ten chats with the most tokens processed, counted from their recorded model calls. Chats you have deleted
+        are not listed, so these can add up to less than the totals above.
+      </p>
+    </div>
   );
 }
 

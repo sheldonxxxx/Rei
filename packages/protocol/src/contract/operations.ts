@@ -46,6 +46,8 @@ import type {
 } from "../triggers.ts";
 import {
   type CallerUsageResponse,
+  type SessionUsageResponse,
+  type TopSessionsUsageResponse,
   USAGE_METRICS,
   USAGE_PERIODS,
   USAGE_PURPOSES,
@@ -398,6 +400,21 @@ export const UsageResponseSchema = obj({
   reads: opt(GatewayReadsUsageSchema),
 });
 true satisfies Same<Static<typeof UsageResponseSchema>, UsageResponse>;
+export const SessionUsageResponseSchema = obj({
+  sessionId: str(),
+  summary: UsageTotalsSchema,
+  byPurpose: arr(obj({ purpose: oneOf(USAGE_PURPOSES), usage: UsageTotalsSchema })),
+  byModel: arr(obj({ provider: str(), providerName: str(), model: str(), usage: UsageTotalsSchema })),
+});
+true satisfies Same<Static<typeof SessionUsageResponseSchema>, SessionUsageResponse>;
+export const TopSessionsUsageResponseSchema = obj({
+  period: oneOf(USAGE_PERIODS),
+  timezone: lit("UTC"),
+  from: str(),
+  to: str(),
+  sessions: arr(obj({ sessionId: str(), title: str(), agentId: str(), usage: UsageTotalsSchema })),
+});
+true satisfies Same<Static<typeof TopSessionsUsageResponseSchema>, TopSessionsUsageResponse>;
 export const StorageStatusResponseSchema = obj({
   files: obj({
     bucket: str(),
@@ -521,6 +538,24 @@ export const usageRoute = defineRoute({
     'Errors: "bad_request" (any other parameter, more than one period, from or to outside a custom period, a custom period missing from or to, or from after to).',
   query: UsageQuerySchema,
   response: UsageResponseSchema,
+});
+export const topSessionsUsageRoute = defineRoute({
+  method: "GET",
+  path: "/api/usage/sessions",
+  tag: "usage",
+  summary: "The ten chats that processed the most tokens in a period (UTC), from their recorded model calls.",
+  description:
+    'Chats you deleted are not listed. Errors: "bad_request" (invalid period or range, as for the usage counters).',
+  query: UsageQuerySchema,
+  response: TopSessionsUsageResponseSchema,
+});
+export const sessionUsageRoute = defineRoute({
+  method: "GET",
+  path: "/api/sessions/:id/usage",
+  tag: "usage",
+  summary: "One chat's token usage, by purpose and model, from its recorded model calls.",
+  description: 'Errors: "not_found".',
+  response: SessionUsageResponseSchema,
 });
 export const usageCallersRoute = defineRoute({
   method: "GET",
@@ -817,6 +852,8 @@ export const operationRoutes = [
   deleteTriggerRoute,
   receiveEventRoute,
   usageRoute,
+  topSessionsUsageRoute,
+  sessionUsageRoute,
   usageCallersRoute,
   gatewayUsageRoute,
   storageDiagnosticsRoute,

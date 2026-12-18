@@ -166,6 +166,7 @@ export function Inspector({ id, api, session, agent, sessions, trace, messages, 
               />
             ) : view === "session" ? (
               <SessionInspect
+                api={api}
                 session={session}
                 agent={agent}
                 sessions={sessions}

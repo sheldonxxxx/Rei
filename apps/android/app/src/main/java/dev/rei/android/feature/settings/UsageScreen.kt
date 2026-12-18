@@ -91,6 +91,11 @@ fun UsageScreen(api: ReiApi, onBack: () -> Unit) {
         if (problem != null) null
         else usageData(api.request("GET", listOf("api", "usage"), query = usageQuery(period, from, to)), agents.value.orEmpty())
     }
+    // The busiest chats are an extra: they load beside the report, and a failure just leaves them out.
+    val topSessions = rememberResource("usage.sessions", Triple(period, from.takeIf { period == "custom" }, to.takeIf { period == "custom" })) {
+        if (problem != null) emptyList()
+        else suspendRunCatching { topSessionsData(api.request("GET", listOf("api", "usage", "sessions"), query = usageQuery(period, from, to))) }.getOrDefault(emptyList())
+    }
     SubScreen(stringResource(R.string.settings_page_usage), onBack, busy = usage.loading, error = usage.error, onRetry = usage::reload) {
         SettingsGroup {
             SettingsRow(stringResource(R.string.settings_usage_outside_callers), icon = ReiIcons.Usage,
@@ -103,13 +108,13 @@ fun UsageScreen(api: ReiApi, onBack: () -> Unit) {
             data == null -> if (usage.error == null) Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                 androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
             }
-            else -> UsageContent(data)
+            else -> UsageContent(data, topSessions.value.orEmpty())
         }
     }
 }
 
 @Composable
-private fun UsageContent(data: UsageData) {
+private fun UsageContent(data: UsageData, topSessions: List<UsageRow>) {
     Text(
         stringResource(R.string.settings_usage_range_utc, data.from, data.to) +
             if (data.trackingSince.isNotEmpty()) stringResource(R.string.settings_usage_tracking_since, data.trackingSince) else "",
@@ -132,6 +137,13 @@ private fun UsageContent(data: UsageData) {
         )
         if (totals.callsUnreported > 0) {
             StatusBanner(stringResource(R.string.settings_usage_unreported_calls, compactCount(totals.callsUnreported)))
+        }
+        if (topSessions.isNotEmpty()) {
+            Breakdown(stringResource(R.string.settings_usage_top_sessions), topSessions, cacheHit = true)
+            Text(
+                stringResource(R.string.settings_usage_top_sessions_note),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Breakdown(stringResource(R.string.settings_usage_by_purpose), data.byPurpose, cacheHit = false)
         Breakdown(stringResource(R.string.settings_usage_by_model), data.byModel, cacheHit = true, showThroughput = true)

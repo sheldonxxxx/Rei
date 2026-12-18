@@ -60,6 +60,7 @@ private fun runStatus(run: RunTrace) = when (run.status) {
 @Composable
 fun InspectSheet(
     api: ReiApi,
+    sessionId: String,
     runs: List<RunTrace>,
     target: InspectTarget,
     onDismiss: () -> Unit,
@@ -70,6 +71,7 @@ fun InspectSheet(
     ReiSheet(onDismiss = onDismiss, title = stringResource(R.string.chat_inspect_title)) {
         InspectBody(
             api = api,
+            sessionId = sessionId,
             runs = runs,
             target = target,
             onClose = onDismiss,
@@ -84,6 +86,7 @@ fun InspectSheet(
 @Composable
 fun InspectPane(
     api: ReiApi,
+    sessionId: String,
     runs: List<RunTrace>,
     target: InspectTarget,
     onDismiss: () -> Unit,
@@ -106,6 +109,7 @@ fun InspectPane(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             InspectBody(
                 api = api,
+                sessionId = sessionId,
                 runs = runs,
                 target = target,
                 onClose = {},
@@ -120,6 +124,7 @@ fun InspectPane(
 @Composable
 private fun InspectBody(
     api: ReiApi,
+    sessionId: String,
     runs: List<RunTrace>,
     target: InspectTarget,
     onClose: () -> Unit,
@@ -142,20 +147,27 @@ private fun InspectBody(
                     { onClose(); onOpenApproval(message) }
                 },
             )
-            shown.isEmpty() -> Text(
-                stringResource(R.string.chat_inspect_empty),
-                Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            else -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                shown.forEachIndexed { index, run ->
-                    RunView(
-                        run,
-                        latest = index == 0 && target.runId == null,
-                        onOpenStep = { step = it },
-                        onOpenPage = { pageId -> onClose(); opener?.openPage(pageId) },
-                    )
+            shown.isEmpty() -> {
+                Text(
+                    stringResource(R.string.chat_inspect_empty),
+                    Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                // The chat's token usage is not tied to one run, so it shows whenever the whole chat is inspected.
+                if (target.runId == null) SessionTokenUsage(api, sessionId, runs.size)
+            }
+            else -> Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                if (target.runId == null) SessionTokenUsage(api, sessionId, runs.size)
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    shown.forEachIndexed { index, run ->
+                        RunView(
+                            run,
+                            latest = index == 0 && target.runId == null,
+                            onOpenStep = { step = it },
+                            onOpenPage = { pageId -> onClose(); opener?.openPage(pageId) },
+                        )
+                    }
                 }
             }
         }
