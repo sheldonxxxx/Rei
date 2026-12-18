@@ -58,7 +58,15 @@ const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.drafts",
 ].join(" ");
+const GOOGLE_AUTHORIZATION_ORIGIN = "https://accounts.google.com";
 const isGmail = (url: string) => url === GMAIL_MCP_URL || url === `${GMAIL_MCP_URL}/`;
+const isGoogleAuthorizationServer = (url: string) => {
+  try {
+    return new URL(url).origin === GOOGLE_AUTHORIZATION_ORIGIN;
+  } catch {
+    return false;
+  }
+};
 const RESERVED_TOKEN_HEADER =
   /^(?:accept|accept-encoding|connection|content-.*|cookie2?|date|expect|forwarded|host|keep-alive|origin|referer|te|trailer|transfer-encoding|upgrade|user-agent|via|(?:mcp|proxy|sec|x-forwarded)-.*)$/i;
 
@@ -318,11 +326,12 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     const metadata = info.authorizationServerMetadata;
     checkEndpoints(info.authorizationServerUrl, metadata);
     const gmail = isGmail(rec.url);
+    const google = isGoogleAuthorizationServer(info.authorizationServerUrl);
     if (
       gmail &&
       (!metadata ||
-        new URL(info.authorizationServerUrl).origin !== "https://accounts.google.com" ||
-        new URL(metadata.authorization_endpoint).origin !== "https://accounts.google.com" ||
+        !google ||
+        new URL(metadata.authorization_endpoint).origin !== GOOGLE_AUTHORIZATION_ORIGIN ||
         !metadata.token_endpoint ||
         new URL(metadata.token_endpoint).origin !== "https://oauth2.googleapis.com")
     ) {
@@ -420,7 +429,9 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       };
     });
     deps.log.info("mcp.oauth_started", { connectorId: id });
-    if (gmail) {
+    if (google) {
+      // Google only emits a refresh token when offline access is requested, and only on the first consent for a
+      // client unless consent is prompted again.
       started.authorizationUrl.searchParams.set("access_type", "offline");
       started.authorizationUrl.searchParams.set("prompt", "consent select_account");
     }
