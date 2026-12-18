@@ -18,6 +18,8 @@ struct Composer: View {
   @State private var requested: String?
   @State private var mode: String?
   @State private var focusToken = UUID()
+  @State private var pickerRegion = ComposerPickerRegion()
+  @State private var pickerMonitor: Any?
 
   private var text: String { model.drafts[id] ?? "" }
   private var mentions: [Value] { model.mentions[id] ?? [] }
@@ -52,11 +54,16 @@ struct Composer: View {
     }
     .padding(14).floatingControl().frame(maxWidth: 824)
     .padding(.horizontal, 20).padding(.bottom, 18)
+    .background(ComposerPickerRegionProbe(region: pickerRegion))
     .disabled(!model.connected)
     .onAppear { focusToken = UUID() }
+    .onDisappear { stopPickerMonitor() }
     .onChange(of: room.focusComposer) { focusToken = UUID() }
     .onChange(of: model.working) { if !model.working { focusToken = UUID() } }
     .onChange(of: room.restore?.id) { restoreDraft() }
+    .onChange(of: picker == nil) { _, hidden in
+      if hidden { stopPickerMonitor() } else { startPickerMonitor() }
+    }
     .task(id: picker?.source == .slash ? "slash" : picker == nil ? "" : "context") { await loadPickerData() }
     .dropDestination(for: URL.self) { urls, _ in
       let local = urls.filter(\.isFileURL)
@@ -108,8 +115,14 @@ struct Composer: View {
 
   private var toolbar: some View {
     HStack(spacing: 10) {
-      Button("Add", systemImage: "plus") { open(.init(source: .plus, start: cursor, end: cursor, query: "")) }
-        .labelStyle(.iconOnly).help("Attach files or add context")
+      Button("Add", systemImage: "plus") {
+        if picker?.source == .plus {
+          picker = nil
+        } else {
+          open(.init(source: .plus, start: cursor, end: cursor, query: ""))
+        }
+      }
+      .labelStyle(.iconOnly).help("Attach files or add context")
       Menu {
         ForEach(["strict", "standard", "yolo"], id: \.self) { profile in
           Button {
@@ -233,6 +246,21 @@ struct Composer: View {
     if changedSource { active = 0 }
     let list = choices(next)
     active = ChatDraftText.best(list.map { ($0.label, $0.disabled) }, query: next.query)
+  }
+
+  private func startPickerMonitor() {
+    stopPickerMonitor()
+    pickerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+      if !pickerRegion.contains(event) { picker = nil }
+      return event
+    }
+  }
+
+  private func stopPickerMonitor() {
+    if let monitor = pickerMonitor {
+      NSEvent.removeMonitor(monitor)
+      pickerMonitor = nil
+    }
   }
 
   /// Keys the text view hands over while the list is open, plus Return to send.
@@ -397,6 +425,65 @@ struct ComposerPicker: Equatable {
   var start: Int
   var end: Int
   var query: String
+}
+
+/// The composer's frame in its window, so a click outside it closes the picker list.
+@MainActor
+private final class ComposerPickerRegion {
+  var frame: NSRect = .zero
+  var windowNumber = 0
+
+  func contains(_ event: NSEvent) -> Bool {
+    guard let window = event.window, window.windowNumber == windowNumber else { return false }
+    return frame.contains(event.locationInWindow)
+  }
+}
+
+private struct ComposerPickerRegionProbe: NSViewRepresentable {
+  let region: ComposerPickerRegion
+
+  func makeNSView(context: Context) -> RegionView {
+    let view = RegionView()
+    view.region = region
+    return view
+  }
+
+  func updateNSView(_ view: RegionView, context: Context) {
+    view.region = region
+    view.report()
+  }
+
+  final class RegionView: NSView {
+    var region: ComposerPickerRegion?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      report()
+    }
+
+    override func layout() {
+      super.layout()
+      report()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+      super.setFrameSize(newSize)
+      report()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+      super.setFrameOrigin(newOrigin)
+      report()
+    }
+
+    func report() {
+      guard let window else { return }
+      region?.frame = convert(bounds, to: nil)
+      region?.windowNumber = window.windowNumber
+    }
+  }
 }
 
 struct ComposerChoice: Identifiable {
