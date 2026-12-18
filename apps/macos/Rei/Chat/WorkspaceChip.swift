@@ -53,7 +53,35 @@ struct ComposerWorkspaceChip: View {
     return "\(folder) · \(deviceLabel)"
   }
 
+  /// What this Mac lends right now, from Rei Link's latest settings; changes reload the chip so a folder added in
+  /// Settings shows up in an already open chat.
+  private var linkSignal: String {
+    guard let status = LinkHelper.shared.status else { return "nostatus" }
+    let settings = status.settings
+    let folders = settings.lend && settings.foldersEnabled
+      ? settings.folders.filter(\.valid).map { "\($0.key):\($0.readOnly)" }.joined(separator: ",")
+      : ""
+    return "\(status.state.rawValue)|\(settings.lend)|\(folders)"
+  }
+
+  /// Keys this Mac should be offering while it is linked, so a fetch racing Rei Link's offers frame can retry.
+  private var expectedLocalFolderKeys: Set<String> {
+    guard let status = LinkHelper.shared.status, status.state == .lending else { return [] }
+    let settings = status.settings
+    guard settings.lend, settings.foldersEnabled else { return [] }
+    return Set(settings.folders.filter(\.valid).map(\.key))
+  }
+
+  private func containsExpectedLocalFolders(_ list: [Value]) -> Bool {
+    let expected = expectedLocalFolderKeys
+    guard !expected.isEmpty else { return true }
+    guard let current = list.first(where: { $0["current"].flag }) else { return false }
+    let offered = Set(current["link"]["offers"]["workspace"]["folders"].list.map { $0["key"].text })
+    return expected.isSubset(of: offered)
+  }
+
   var body: some View {
+    let signal = linkSignal
     Group {
       if current != nil || !lentGroups.isEmpty {
         Button {
@@ -77,7 +105,7 @@ struct ComposerWorkspaceChip: View {
         }
       }
     }
-    .task(id: id) { await loadDevices() }
+    .task(id: "\(id)\n\(signal)") { await loadDevices() }
   }
 
   @ViewBuilder
@@ -194,8 +222,15 @@ struct ComposerWorkspaceChip: View {
   }
 
   private func loadDevices() async {
-    if let res = try? await model.api.call("devices") {
-      devices = res["devices"].list
+    for attempt in 0..<5 {
+      if let res = try? await model.api.call("devices") {
+        let list = res["devices"].list
+        devices = list
+        if containsExpectedLocalFolders(list) || attempt == 4 { return }
+      } else if attempt == 4 {
+        return
+      }
+      try? await Task.sleep(for: .milliseconds(200))
     }
   }
 
