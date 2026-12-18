@@ -103,13 +103,13 @@ struct UsageSettings: View {
 
 enum UsageText {
   static func tokens(_ v: Value) -> String {
-    v == .null ? "Unavailable" : Format.number(v.numeric.rounded())
+    v == .null ? "Unavailable" : Format.compact(v.numeric)
   }
   static func cacheHit(_ v: Value) -> String {
     v == .null ? "Unavailable" : String(format: "%.1f%%", v.numeric)
   }
   static func ms(_ v: Value) -> String { v == .null ? "–" : Format.duration(ms: v.numeric) }
-  static func count(_ v: Value) -> String { Format.number(v.numeric) }
+  static func count(_ v: Value) -> String { Format.compact(v.numeric) }
 
   static let purposes = [
     "chat": "Chat", "memory": "Memory maintenance", "title": "Titles", "agent_task": "Agent tasks", "other": "Other",
@@ -337,7 +337,7 @@ private struct UsageRei: View {
           UsageTile(label: "Model calls", value: UsageText.count(summary["modelCalls"]))
         }
         HStack(spacing: 4) {
-          Text("\(Format.number(summary["callsUnreported"].numeric)) calls with missing or unreliable reports")
+          Text("\(UsageText.count(summary["callsUnreported"])) calls with missing or unreliable reports")
           InfoTip(text: UsageText.unreliable, label: "About unreliable reports")
         }
         .font(.caption).foregroundStyle(Ink.support)
@@ -368,7 +368,7 @@ private struct UsageRei: View {
                 text: tps == .null ? "Unavailable" : String(format: "%.1f", tps.numeric),
                 note: tps == .null
                   ? nil
-                  : "\(Format.number(throughput["measuredCalls"].numeric)) of \(Format.number(row["usage"]["modelCalls"].numeric)) measured"),
+                  : "\(UsageText.count(throughput["measuredCalls"])) of \(UsageText.count(row["usage"]["modelCalls"])) measured"),
               at: 4)
             return UsageRow(row["model"].text, detail: row["providerName"].text, cells: cells)
           })
@@ -541,7 +541,7 @@ private struct UsageDailyChart: View {
       .chartYAxis {
         AxisMarks { value in
           AxisGridLine().foregroundStyle(Ink.divider)
-          AxisValueLabel { if let n = value.as(Double.self) { Text(Self.compact(n)) } }
+          AxisValueLabel { if let n = value.as(Double.self) { Text(Format.compact(n)) } }
         }
       }
       .chartForegroundStyleScale(Self.colors)
@@ -574,11 +574,6 @@ private struct UsageDailyChart: View {
     .background(Ink.card, in: RoundedRectangle(cornerRadius: 10))
     .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.divider) }
     .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
-  }
-
-  /// 1.2M, 340K, 900.
-  static func compact(_ n: Double) -> String {
-    n.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))
   }
 }
 
