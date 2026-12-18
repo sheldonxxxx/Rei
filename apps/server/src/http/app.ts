@@ -1266,7 +1266,7 @@ export function createApp(deps: AppDeps): Hono {
         if (!sandbox && inlineAttachmentKind({ name: file.name, mediaType: file.type }) === null) {
           throw badRequest(
             "unsupported_attachment",
-            "This agent has Sandbox disabled and only accepts text and image attachments.",
+            "This agent has Sandbox disabled and only accepts text, image, audio and video attachments.",
           );
         }
         return attachments.upload(id, file);
@@ -1361,7 +1361,7 @@ export function createApp(deps: AppDeps): Hono {
           if (inlineAttachmentKind(f) === null) {
             throw badRequest(
               "unsupported_attachment",
-              "This agent has Sandbox disabled and only supports text and image attachments.",
+              "This agent has Sandbox disabled and only supports text, image, audio and video attachments.",
             );
           }
         }

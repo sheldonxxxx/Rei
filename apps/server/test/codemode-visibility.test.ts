@@ -80,6 +80,7 @@ const MODEL_ONLY = [
   "update_surface",
   "update_trigger",
   "use_skill",
+  "video_read",
 ];
 
 describe("callers of built-in tools", () => {

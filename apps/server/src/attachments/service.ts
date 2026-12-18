@@ -10,6 +10,7 @@ import type { WorkspaceManager } from "../exec/workspaces.ts";
 import { isKnowledgePageInScope } from "../knowledge/service.ts";
 import type { LibraryService } from "../library/service.ts";
 import type { ConnectorToolDirectory } from "../mcp/connector-tools.ts";
+import { formatAudioMarker, INLINE_AUDIO_MAX_BYTES, wavDurationSeconds } from "../pi/audio-input.ts";
 import { type FileObjectStore, StorageError } from "../storage/file-object-store.ts";
 import type { StorageMaintenance } from "../storage/maintenance.ts";
 import type { ObjectRegistry } from "../storage/registry.ts";
@@ -296,6 +297,22 @@ export class AttachmentService {
 
   row(id: string): AttachmentRow | undefined {
     return this.store.db.get<AttachmentRow>("SELECT * FROM attachments WHERE id = ?", id);
+  }
+
+  /** Records an authorized attachment reference for `sessionId` (idempotent). */
+  recordRef(sessionId: string, attachmentId: string, runId: string | null = null): void {
+    this.store.db.run("INSERT OR IGNORE INTO attachment_refs VALUES (?,?,?)", attachmentId, sessionId, runId);
+  }
+
+  /** True when `attachmentId` has been recorded in `attachment_refs` for `sessionId`. */
+  hasSessionRef(sessionId: string, attachmentId: string): boolean {
+    return Boolean(
+      this.store.db.get(
+        "SELECT 1 FROM attachment_refs WHERE session_id = ? AND attachment_id = ? LIMIT 1",
+        sessionId,
+        attachmentId,
+      ),
+    );
   }
 
   /** A fork can read inherited files even after the uploading chat has been deleted. */
@@ -644,7 +661,7 @@ export class AttachmentService {
           if (kind === null)
             throw badRequest(
               "unsupported_attachment",
-              "This agent has Sandbox disabled and only supports text and image attachments.",
+              "This agent has Sandbox disabled and only supports text, image, audio and video attachments.",
             );
           if (kind === "image") {
             const fitted = await this.#fitModelImage(row);
@@ -657,6 +674,29 @@ export class AttachmentService {
             } else {
               context.push(`Attached image ${JSON.stringify(file.name)} could not be included: ${fitted.note}`);
             }
+          } else if (kind === "audio") {
+            this.recordRef(session.id, file.id);
+            if (row.size <= INLINE_AUDIO_MAX_BYTES) {
+              const header = await this.head(row, 4096).catch(() => undefined);
+              const durationSeconds = header ? wavDurationSeconds(header, row.size) : undefined;
+              const marker = formatAudioMarker({
+                id: file.id,
+                mediaType: row.media_type,
+                bytes: row.size,
+                ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+              });
+              context.push(
+                `Attached audio ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}). ${marker} Audio is included inline when the active model supports audio input.`,
+              );
+            } else {
+              context.push(
+                `Attached audio ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}) exceeds the 25 MiB inline audio limit; inspect slices with video_read (attachmentId ${JSON.stringify(file.id)}).`,
+              );
+            }
+          } else if (kind === "video") {
+            context.push(
+              `Attached video ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}, attachmentId ${JSON.stringify(file.id)}). Inspect it progressively with video_read (call action "metadata" first, then "read" for targeted frames and/or audio).`,
+            );
           } else {
             const bytes = await this.head(row, INLINE_TEXT_MAX_BYTES);
             const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
@@ -688,7 +728,35 @@ export class AttachmentService {
             const path = `${dir}/${file.id}-${safeName}`;
             if (!(await this.copyToWorkspace(row, env, path, BACKGROUND_CONTEXT))) throw new Error("write");
             const attachment = `Attachment ${JSON.stringify(file.name)}${file.fileId ? ` (library file ${file.fileId}, version ${file.versionId}${file.location ? `, selected location ${JSON.stringify(file.location)}` : ""})` : ""} (${file.size} bytes, ${file.mediaType}) is available at ${JSON.stringify(path)}.`;
-            if (inlineAttachmentKind(file) !== "image") {
+            const kind = inlineAttachmentKind(file);
+            if (kind === "audio") {
+              this.recordRef(session.id, file.id);
+              if (row.size <= INLINE_AUDIO_MAX_BYTES) {
+                const header = await this.head(row, 4096).catch(() => undefined);
+                const durationSeconds = header ? wavDurationSeconds(header, row.size) : undefined;
+                const marker = formatAudioMarker({
+                  id: file.id,
+                  mediaType: row.media_type,
+                  bytes: row.size,
+                  ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+                });
+                context.push(
+                  `${attachment} ${marker} Audio is included inline when the active model supports audio input.`,
+                );
+              } else {
+                context.push(
+                  `${attachment} It exceeds the 25 MiB inline audio limit; inspect slices with video_read (attachmentId ${JSON.stringify(file.id)}) or sandbox tools.`,
+                );
+              }
+              continue;
+            }
+            if (kind === "video") {
+              context.push(
+                `${attachment} Inspect it progressively with video_read (attachmentId ${JSON.stringify(file.id)}, action "metadata" first, then "read") or sandbox tools.`,
+              );
+              continue;
+            }
+            if (kind !== "image") {
               context.push(`${attachment} Inspect it with sandbox tools; report unsupported formats explicitly.`);
               continue;
             }

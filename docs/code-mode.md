@@ -37,6 +37,7 @@ Every built-in tool names its callers explicitly (`apps/server/src/pi/callers.ts
 | `start_session`, `message_session`, `cancel_session`, `dismiss_event`, `report` | They start or steer sessions, report back to a parent, or dismiss events. |
 | `create_trigger`, `update_trigger`, `delete_trigger` | They change scheduled and event-driven runs. |
 | `save_skill`, `create_plugin`, `update_plugin` | They change skills and plugins. |
+| `video_read` | Returns extracted video frames and hidden audio slice markers directly for the model's multimodal perception. |
 
 **Model and scripts.** Everything else, grouped in the script's `tools` object by namespace:
 

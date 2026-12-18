@@ -679,7 +679,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
             help={
               capabilities.sandbox
                 ? "Allows bash commands and workspace file tools."
-                : "Disables bash and workspace tools. Chat uploads accept text and image files only."
+                : "Disables bash and workspace tools. Chat uploads accept text, image, audio and video files only."
             }
             checked={capabilities.sandbox}
             disabled={busy}

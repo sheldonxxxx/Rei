@@ -7,6 +7,7 @@ import {
   CODEX_IMAGE_PROVIDER,
   GEMINI_BASE_URL,
   type ModelLimits,
+  OPENAI_KNOWN_MODELS,
   OPENCODE_GO_BASE_URL,
   type ProviderConnection,
   type SaveProviderConnectionRequest,
@@ -23,6 +24,11 @@ interface SavedProvider extends Omit<ProviderConnection, "connected"> {
   connected: boolean;
 }
 const ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+
+/** Models available for audio flagging: an `openai` connection with no explicit list uses the curated list. */
+function listedModels(row: Pick<ProviderConnection, "kind" | "models">): readonly string[] {
+  return row.kind === "openai" && row.models.length === 0 ? OPENAI_KNOWN_MODELS : row.models;
+}
 
 /** A whole token count we accept as a limit; anything else (fractions, zero, huge numbers) is not a limit. */
 const MAX_LIMIT = 10_000_000;
@@ -290,12 +296,15 @@ export class FileProviderManager implements ProviderManager {
     }
     // Limits from the last scan are kept while their models are listed; a save that sends new ones replaces them.
     const modelInfo = keepLimits(input.modelInfo ?? previous?.modelInfo ?? {}, models);
-    // Audio flags work the same way, and only a Chat Completions endpoint keeps them.
-    const audioCapable = takesAudioInput({ kind: input.kind, ...(api ? { api } : {}) });
+    // Audio flags work the same way for any chat provider (OpenAI, Responses, Chat Completions, Gemini).
+    const audioCapable = takesAudioInput({ kind: input.kind });
     if (input.audioInput?.length && !audioCapable)
-      throw new Error("Only models of a Chat Completions endpoint can take audio input.");
+      throw new Error("Only models of a chat provider can take audio input.");
+    const availableForAudio = listedModels({ kind: input.kind, models });
     const audioInput = audioCapable
-      ? [...new Set(input.audioInput ?? previous?.audioInput ?? [])].filter((model) => models.includes(model))
+      ? [...new Set(input.audioInput ?? previous?.audioInput ?? [])].filter((model) =>
+          availableForAudio.includes(model),
+        )
       : [];
     const row: SavedProvider = {
       id,
@@ -417,9 +426,10 @@ export class FileProviderManager implements ProviderManager {
       const rows = this.#all();
       const row = rows.find((r) => r.id === id);
       if (!row) throw new Error("Provider connection not found.");
-      if (!takesAudioInput(row)) throw new Error("Only models of a Chat Completions endpoint can take audio input.");
-      if (!row.models.includes(model)) throw new Error("That model is not listed for this connection.");
-      const audioInput = row.models.filter((m) => (m === model ? enabled : (row.audioInput ?? []).includes(m)));
+      if (!takesAudioInput(row)) throw new Error("Only models of a chat provider can take audio input.");
+      const available = listedModels(row);
+      if (!available.includes(model)) throw new Error("That model is not listed for this connection.");
+      const audioInput = available.filter((m) => (m === model ? enabled : (row.audioInput ?? []).includes(m)));
       const { audioInput: _old, ...rest } = row;
       const next: SavedProvider = { ...rest, ...(audioInput.length > 0 ? { audioInput } : {}) };
       this.#write(rows.map((r) => (r.id === id ? next : r)));

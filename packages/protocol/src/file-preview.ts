@@ -39,7 +39,7 @@ for (const [ext, type] of Object.entries({
 add("pdf", "pdf", "application/pdf");
 for (const [ext, type] of Object.entries({ mp3: "mpeg", wav: "wav", ogg: "ogg", m4a: "mp4", aac: "aac", flac: "flac" }))
   add(ext, "audio", `audio/${type}`);
-for (const [ext, type] of Object.entries({ mp4: "mp4", webm: "webm", mov: "quicktime", ogv: "ogg" }))
+for (const [ext, type] of Object.entries({ mp4: "mp4", webm: "webm", mov: "quicktime", ogv: "ogg", mkv: "x-matroska" }))
   add(ext, "video", `video/${type}`);
 add(
   "doc docx dot dotx xls xlsx xlt xltx xlsm xltm xlsb ppt pptx pps ppsx pot potx odt ods odp rtf",
@@ -111,16 +111,22 @@ const inlineTextTypes = new Set([
 ]);
 
 /**
- * Classifies an attachment when Sandbox is disabled: only model-supported images and plain text files can be inlined
- * without a workspace. Returns null for binaries (PDF, Office, archives, audio, video).
+ * Classifies an attachment when Sandbox is disabled: images, audio, video, and plain text files can be used without a
+ * workspace. Returns null for opaque binaries (PDF, Office, archives, SVG).
  */
-export function inlineAttachmentKind(file: { name: string; mediaType: string }): "image" | "text" | null {
+export function inlineAttachmentKind(file: {
+  name: string;
+  mediaType: string;
+}): "image" | "audio" | "video" | "text" | null {
+  const mediaType = file.mediaType.toLowerCase().split(";")[0]!.trim();
+  if (mediaType === "audio/webm") return "audio";
   const preview = filePreview(file);
   if (preview.kind === "image") {
     return inlineImageTypes.has(preview.mediaType) ? "image" : null;
   }
+  if (preview.kind === "audio") return "audio";
+  if (preview.kind === "video") return "video";
   if (inlineTextKinds.has(preview.kind)) return "text";
-  const mediaType = file.mediaType.toLowerCase().split(";")[0]!.trim();
   if (
     mediaType.startsWith("text/") ||
     inlineTextTypes.has(mediaType) ||

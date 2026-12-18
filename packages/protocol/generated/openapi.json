@@ -23715,7 +23715,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "Model IDs that accept audio input; Chat Completions endpoints only."
+                    "description": "Model IDs that accept audio input; chat providers only."
                   },
                   "models": {
                     "type": "array",
@@ -23859,7 +23859,7 @@
           "providers"
         ],
         "summary": "Turn a model's audio-input flag on or off.",
-        "description": "Only models of a Chat Completions endpoint can take audio. Errors: \"bad_request\". Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
+        "description": "Only models of a chat provider can take audio. Errors: \"bad_request\". Errors: \"gateway_unavailable\" (503) when the server has no gateway.",
         "parameters": [
           {
             "name": "id",

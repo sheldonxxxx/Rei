@@ -20,6 +20,7 @@ import { multipartBoundary, multipartField } from "../src/core/multipart.ts";
 import { createGatewayApps } from "../src/core/proxy.ts";
 import { createRedactor } from "../src/core/redact.ts";
 import type { GatewayDeps } from "../src/core/types.ts";
+import { DEFAULT_UPSTREAMS } from "../src/core/upstream.ts";
 import { loadConfig } from "../src/node/config.ts";
 import { FileCredentialStore } from "../src/node/credstore.ts";
 import { FileProviderManager } from "../src/node/providers.ts";
@@ -174,7 +175,7 @@ describe("saving transcription providers", () => {
     await expect(providers.save({ ...whisper, api: "responses" })).rejects.toThrow("audio transcriptions API");
     await expect(providers.save({ ...whisper, api: "chat" })).rejects.toThrow("audio transcriptions API");
     await expect(providers.save({ ...whisper, decisionApi: "systemone" })).rejects.toThrow("decision");
-    await expect(providers.save({ ...whisper, audioInput: ["whisper-1"] })).rejects.toThrow("Chat Completions");
+    await expect(providers.save({ ...whisper, audioInput: ["whisper-1"] })).rejects.toThrow("chat provider");
     await expect(providers.save({ ...whisper, models: [] })).rejects.toThrow("model ID");
     await expect(providers.save({ ...whisper, baseUrl: "ftp://stt.example" })).rejects.toThrow("HTTP or HTTPS");
   });
@@ -206,7 +207,7 @@ describe("saving transcription providers", () => {
 });
 
 describe("audio input flags on chat models", () => {
-  it("saves flags only for listed models of a Chat Completions endpoint, and keeps them when a save omits them", async () => {
+  it("saves flags for listed models of chat providers (including Responses and OpenAI), and keeps them when a save omits them", async () => {
     const saved = await providers.save({ ...gemini, audioInput: ["gemini-flash-latest", "unlisted"] });
     expect(saved.audioInput).toEqual(["gemini-flash-latest"]);
     // A model scan or a rename saves without flags: they stay.
@@ -221,15 +222,19 @@ describe("audio input flags on chat models", () => {
     expect((await providers.save({ ...gemini, audioInput: undefined, models: ["gemini-pro-latest"] })).audioInput).toBe(
       undefined,
     );
-    await expect(providers.save({ ...chat, api: "responses", audioInput: ["chat-model"] })).rejects.toThrow(
-      "Chat Completions",
-    );
-    await expect(
-      providers.save({ id: "openai", kind: "openai", name: "OpenAI", apiKey: "k", audioInput: ["gpt"] }),
-    ).rejects.toThrow("Chat Completions");
+    const respSaved = await providers.save({ ...chat, api: "responses", audioInput: ["chat-model"] });
+    expect(respSaved.audioInput).toEqual(["chat-model"]);
+    const openaiSaved = await providers.save({
+      id: "openai",
+      kind: "openai",
+      name: "OpenAI",
+      apiKey: "sk-test",
+      audioInput: ["gpt-6.3-astra", "unlisted"],
+    });
+    expect(openaiSaved.audioInput).toEqual(["gpt-6.3-astra"]);
   });
 
-  it("drops the flags when an endpoint switches to Responses, and sets one flag at a time", async () => {
+  it("keeps flags when switching between Chat Completions and Responses, and sets one flag at a time", async () => {
     await providers.save(gemini);
     expect((await providers.setAudioInput("gemini", "gemini-pro-latest", true)).audioInput).toEqual([
       "gemini-flash-latest",
@@ -240,9 +245,11 @@ describe("audio input flags on chat models", () => {
     ]);
     await expect(providers.setAudioInput("gemini", "unlisted", true)).rejects.toThrow("not listed");
     await providers.save({ ...chat, id: "resp", api: "responses" });
-    await expect(providers.setAudioInput("resp", "chat-model", true)).rejects.toThrow("Chat Completions");
+    expect((await providers.setAudioInput("resp", "chat-model", true)).audioInput).toEqual(["chat-model"]);
     const switched = await providers.save({ ...gemini, api: "responses", audioInput: undefined });
-    expect(switched.audioInput).toBe(undefined);
+    expect(switched.audioInput).toEqual(["gemini-pro-latest"]);
+    await providers.save({ id: "openai", kind: "openai", name: "OpenAI", apiKey: "sk-test" });
+    expect((await providers.setAudioInput("openai", "gpt-6.3-astra", true)).audioInput).toEqual(["gpt-6.3-astra"]);
   });
 
   it("sets a flag through the admin route only", async () => {
@@ -329,13 +336,48 @@ describe("audio check", () => {
     expect(records.map((record) => record.error?.code)).toEqual(["http_400", "http_401", "http_500", "bad_response"]);
   });
 
+  it("sends a one-second WAV to /responses for OpenAI and custom Responses endpoints", async () => {
+    await providers.save({ id: "openai", kind: "openai", name: "OpenAI", apiKey: "sk-live" });
+    await providers.save({ ...chat, id: "resp", api: "responses", apiKey: "resp-key" });
+    const upstream = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({
+        output: [{ type: "message", content: [{ type: "output_text", text: "A 440 Hz tone." }] }],
+        usage: { input_tokens: 32, output_tokens: 6 },
+      }),
+    );
+    const { internal, records } = apps(upstream, {
+      tokens: { accessToken: async () => "sk-live", status: async () => ({ signedIn: true, accessExpiresInS: null }) },
+    });
+
+    const openaiRes = await check(internal, "gpt-6.3-astra", "openai");
+    expect(openaiRes.status).toBe(200);
+    const openaiBody = (await openaiRes.json()) as CheckAudioInputResponse;
+    expect(openaiBody).toMatchObject({ ok: true, message: "A 440 Hz tone." });
+    expect(openaiBody.connection.audioInput).toEqual(["gpt-6.3-astra"]);
+    const [openaiUrl, openaiInit] = upstream.mock.calls[0]!;
+    expect(String(openaiUrl)).toBe("https://api.openai.com/v1/responses");
+    const sent = JSON.parse(String(openaiInit?.body)) as {
+      model: string;
+      store: boolean;
+      input: { role: string; content: { type: string; audio_url?: string }[] }[];
+    };
+    expect(sent.model).toBe("gpt-6.3-astra");
+    expect(sent.store).toBe(false);
+    const audioPart = sent.input[0]!.content.find((part) => part.type === "input_audio")!;
+    expect(audioPart.audio_url?.startsWith("data:audio/wav;base64,")).toBe(true);
+    expect(records[0]).toMatchObject({ caller: "rei", provider: "openai", model: "gpt-6.3-astra", status: 200 });
+
+    const respRes = await check(internal, "chat-model", "resp");
+    expect(respRes.status).toBe(200);
+    expect(((await respRes.json()) as CheckAudioInputResponse).connection.audioInput).toEqual(["chat-model"]);
+    expect(String(upstream.mock.calls[1]![0])).toBe("https://chat.example/v1/responses");
+  });
+
   it("refuses models that cannot take audio", async () => {
-    await providers.save({ ...chat, id: "resp", api: "responses" });
     await providers.save(whisper);
     await providers.save({ ...gemini, audioInput: [] });
     const upstream = vi.fn();
     const { internal } = apps(upstream);
-    expect((await check(internal, "chat-model", "resp")).status).toBe(400);
     expect((await check(internal, "whisper-1", "stt")).status).toBe(400);
     expect((await check(internal, "unlisted")).status).toBe(400);
     expect(upstream).not.toHaveBeenCalled();
@@ -481,6 +523,53 @@ describe("transcription time limits", () => {
     expect(await done.json()).toEqual({ text: "hello" });
   });
 
+  it("gives a Responses call with input_audio the transcription limit", async () => {
+    await providers.save({
+      id: "openai",
+      kind: "openai",
+      name: "OpenAI",
+      apiKey: "sk-test",
+      audioInput: ["gpt-6.3-astra"],
+    });
+    vi.useFakeTimers();
+    const upstream = slowUpstream(10 * 60_000);
+    const { internal } = apps(upstream, {
+      upstreams: DEFAULT_UPSTREAMS,
+      tokens: { accessToken: async () => "sk-test", status: async () => ({ signedIn: true, accessExpiresInS: null }) },
+    });
+    const send = (body: unknown) =>
+      internal.request("/v1/responses", {
+        method: "POST",
+        headers: { ...auth(STANDIN, "openai"), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const textOnly = send({
+      model: "gpt-6.3-astra",
+      input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
+    });
+    await reached(upstream, 1);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect((await textOnly).status).toBe(504);
+
+    const withAudio = send({
+      model: "gpt-6.3-astra",
+      input: [
+        {
+          role: "user",
+          content: [
+            { type: "input_text", text: "listen" },
+            { type: "input_audio", audio_url: "data:audio/wav;base64,UklGRg==" },
+          ],
+        },
+      ],
+    });
+    await reached(upstream, 2);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const done = await withAudio;
+    expect(done.status).toBe(200);
+    expect(await done.json()).toEqual({ text: "hello" });
+  });
+
   it("cuts a transcription that sends no headers within the transcription limit", async () => {
     await providers.save(whisper);
     vi.useFakeTimers();
@@ -558,7 +647,14 @@ describe("GET /transcription/models", () => {
   it("lists transcription models and audio-flagged chat models, on both listeners, for the models scope only", async () => {
     await providers.save(whisper);
     await providers.save(gemini);
-    await providers.save(chat);
+    await providers.save({ ...chat, api: "responses", audioInput: ["chat-model"] });
+    await providers.save({
+      id: "openai",
+      kind: "openai",
+      name: "OpenAI",
+      apiKey: "sk-test",
+      audioInput: ["gpt-6.3-astra"],
+    });
     await providers.save({
       id: "decide",
       kind: "decision",
@@ -591,6 +687,20 @@ describe("GET /transcription/models", () => {
           providerName: "Gemini",
           model: "gemini-flash-latest",
           api: "chat",
+        },
+        {
+          id: "chat/chat-model",
+          provider: "chat",
+          providerName: "Chat",
+          model: "chat-model",
+          api: "responses",
+        },
+        {
+          id: "openai/gpt-6.3-astra",
+          provider: "openai",
+          providerName: "OpenAI",
+          model: "gpt-6.3-astra",
+          api: "responses",
         },
       ],
     };

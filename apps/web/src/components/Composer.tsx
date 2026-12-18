@@ -587,7 +587,7 @@ export function Composer({
         !api || !sessionId
           ? "Uploads are unavailable."
           : !caps.sandbox && inlineAttachmentKind({ name: file.name, mediaType: file.type }) === null
-            ? "Only text and image files can be attached when Sandbox is disabled for this agent."
+            ? "Only text, image, audio and video files can be attached when Sandbox is disabled for this agent."
             : attachmentLimit(
                 file,
                 next.filter((f) => f.status !== "rejected").map((f) => ({ size: f.attachment?.size ?? f.file.size })),
@@ -958,7 +958,7 @@ export function Composer({
           accept={
             caps.sandbox
               ? undefined
-              : "image/png,image/jpeg,image/webp,image/gif,text/*,.md,.markdown,.mdx,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.html,.htm,.log,.ini,.cfg,.conf,.env,.sh,.bash,.zsh,.py,.js,.jsx,.ts,.tsx,.css,.scss,.sql,.c,.h,.cpp,.hpp,.java,.go,.rs,.rb,.php,.swift,.tex,.diff,.patch,.eml"
+              : "image/png,image/jpeg,image/webp,image/gif,audio/*,video/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.mp4,.webm,.mov,.ogv,.mkv,text/*,.md,.markdown,.mdx,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.html,.htm,.log,.ini,.cfg,.conf,.env,.sh,.bash,.zsh,.py,.js,.jsx,.ts,.tsx,.css,.scss,.sql,.c,.h,.cpp,.hpp,.java,.go,.rs,.rb,.php,.swift,.tex,.diff,.patch,.eml"
           }
           aria-label="Upload attachments"
           onChange={(e) => {

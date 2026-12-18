@@ -593,7 +593,7 @@ export const SaveProviderConnectionRequestSchema = obj({
   baseUrl: opt(str()),
   api: opt(CustomEndpointApiSchema),
   decisionApi: opt(DecisionEndpointApiSchema),
-  audioInput: opt(arr(str(), { description: "Model IDs that accept audio input; Chat Completions endpoints only." })),
+  audioInput: opt(arr(str(), { description: "Model IDs that accept audio input; chat providers only." })),
   models: opt(arr(str())),
   imageModels: opt(arr(str(), { description: "Gemini connections only: the image models." })),
   modelInfo: opt(map(ModelLimitsSchema, { description: "Keyed by model id; at most 200." })),
@@ -761,7 +761,7 @@ export const setAudioInputRoute = defineRoute({
   path: "/api/providers/:id/audio-input",
   tag: "providers",
   summary: "Turn a model's audio-input flag on or off.",
-  description: `Only models of a Chat Completions endpoint can take audio. Errors: "bad_request". ${gateway}`,
+  description: `Only models of a chat provider can take audio. Errors: "bad_request". ${gateway}`,
   body: SetAudioInputRequestSchema,
   response: ProviderConnectionSchema,
 });

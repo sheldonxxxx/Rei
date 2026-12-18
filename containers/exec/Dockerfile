@@ -20,7 +20,8 @@ FROM debian:trixie-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-server bash curl git python3 jq ripgrep ca-certificates coreutils procps \
       libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation fonts-noto-cjk \
-      sqlite3 poppler-utils unzip zip xz-utils file less make wget \
+      sqlite3 poppler-utils unzip zip xz-utils file less make wget ffmpeg \
+ && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
  && rm -rf /var/lib/apt/lists/* \
  # sshd refuses accounts with a locked password even for key logins; "*" is "no password", not "locked".
  && useradd --create-home --uid 1000 --shell /bin/bash agent \

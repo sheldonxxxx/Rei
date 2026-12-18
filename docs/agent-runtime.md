@@ -44,7 +44,7 @@ App-owned prompt sections use explicit tags. Inspect maps their stable names to 
 
 ## Core and deferred tools
 
-A chat starts with its core tools: chat and session tools, memory, the Library, Knowledge, skills and `search_capabilities`. The browser, plugins and triggers groups, and every connector tool, are registered with Pi as deferred tools and offered to the model only after `search_capabilities` loads them. A group loads whole; connector tools load one by one. The `<capabilities>` prompt section lists what can be loaded. Connector changes re-register an open tree's connector tools between model requests. See [capability-discovery.md](capability-discovery.md).
+A chat starts with its core tools: chat and session tools, memory, the Library, Knowledge, `video_read`, skills and `search_capabilities`. The browser, plugins and triggers groups, and every connector tool, are registered with Pi as deferred tools and offered to the model only after `search_capabilities` loads them. A group loads whole; connector tools load one by one. The `<capabilities>` prompt section lists what can be loaded. Connector changes re-register an open tree's connector tools between model requests. See [capability-discovery.md](capability-discovery.md).
 
 ## Code mode
 

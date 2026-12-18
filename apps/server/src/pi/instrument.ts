@@ -3,8 +3,17 @@ import type { Models } from "@earendil-works/pi-ai/models";
 import { estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { OPENCODE_GO_BASE_URL, type UsagePurpose } from "@rei/protocol";
+import type { AttachmentService } from "../attachments/service.ts";
+import type { MediaWorker } from "../media/types.ts";
 import { offeredTools } from "../trace-tools.ts";
 import { usageEvidenceFromEvent } from "../usage/accounting.ts";
+import {
+  type AudioTrimState,
+  countAuthorizedAudioMarkers,
+  estimateAudioTokens,
+  injectAudioInput,
+  isCombinedAudioLimitError,
+} from "./audio-input.ts";
 import {
   CONTEXT_LIMIT_PREFIX,
   DEADLINE_PREFIX,
@@ -65,6 +74,13 @@ export interface InstrumentDeps {
    * to retry from the message it got; the tree's settings function reads this to choose the retry budget.
    */
   onFailure?(failure: ProviderFailure | undefined): void;
+  /** Injects inline audio into outbound provider payloads when the active model accepts audio input. */
+  audioInput?: {
+    supports(provider: string, modelId: string): boolean;
+    attachments: AttachmentService;
+    media?: MediaWorker;
+    trim?: AudioTrimState;
+  };
   /** The clock that stamps failures (the tree's clock, so the settings policy compares like with like). */
   now?(): number;
 }
@@ -119,10 +135,11 @@ function failedMessage(model: { id: string; provider: string }, text: string): A
 function overflowTokens(
   model: { contextWindow?: number },
   context: Parameters<typeof estimateContextTokens>[0],
+  extraTokens = 0,
 ): number | undefined {
   const window = model.contextWindow ?? 0;
   if (window <= 0) return undefined;
-  const tokens = estimateContextTokens(context).tokens;
+  const tokens = estimateContextTokens(context).tokens + extraTokens;
   return tokens >= window ? tokens : undefined;
 }
 
@@ -214,7 +231,13 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
       });
       const callerOnPayload: AnyFn | undefined = options.onPayload;
       const callerOnProviderEvent: AnyFn | undefined = options.onProviderStreamEvent;
-      const callOptions: Record<string, any> = {
+      const audioConfig = deps.audioInput;
+      const audioSupported = audioConfig?.supports(model.provider, model.id) === true;
+      const activeAudioMarkers =
+        audioSupported && audioConfig
+          ? countAuthorizedAudioMarkers(context, audioConfig.attachments, info.sessionId)
+          : 0;
+      const callOptions: Record<string, unknown> = {
         ...options,
         onProviderStreamEvent: async (event: unknown, m: unknown) => {
           const evidence = usageEvidenceFromEvent(event, (m as { api?: string } | undefined)?.api);
@@ -223,7 +246,20 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
         },
         onPayload: async (payload: unknown, m: unknown) => {
           const effort = providerDefaultEffort(payload, options.reasoningEffort);
-          const own = native ? withNativeSearch(effort ?? payload) : effort;
+          const searched = native ? withNativeSearch(effort ?? payload) : (effort ?? payload);
+          const injected =
+            audioSupported && audioConfig
+              ? (
+                  await injectAudioInput(searched, {
+                    api: (m as { api?: string } | undefined)?.api ?? model.api,
+                    sessionId: info.sessionId,
+                    attachments: audioConfig.attachments,
+                    media: audioConfig.media,
+                    trimOldest: audioConfig.trim?.skipped(info.sessionId, activeAudioMarkers) ?? 0,
+                  })
+                ).payload
+              : searched;
+          const own = injected === payload ? undefined : injected;
           const replaced = (await callerOnPayload?.(own ?? payload, m)) ?? own;
           await step.capture(replaced === undefined ? payload : replaced);
           return replaced;
@@ -250,12 +286,15 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
         });
       }
       const out = createAssistantMessageEventStream();
+      const extraAudioTokens =
+        audioSupported && audioConfig ? estimateAudioTokens(context, audioConfig.attachments, info.sessionId) : 0;
       const overBudget =
         deps.maxInputTokens &&
-        estimateContextTokens(context as Parameters<typeof estimateContextTokens>[0]).tokens > deps.maxInputTokens;
+        estimateContextTokens(context as Parameters<typeof estimateContextTokens>[0]).tokens + extraAudioTokens >
+          deps.maxInputTokens;
       const overflow = overBudget
         ? deps.maxInputTokens
-        : overflowTokens(model, context as Parameters<typeof estimateContextTokens>[0]);
+        : overflowTokens(model, context as Parameters<typeof estimateContextTokens>[0], extraAudioTokens);
       if (overflow !== undefined) {
         // Refused before the request leaves: the step records why, and the chat gets the error at once.
         const error = failedMessage(
@@ -282,50 +321,69 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
               system: context.systemPrompt ?? null,
             });
           }
-          const stream = (inner[method] as AnyFn).call(
-            inner,
-            model,
-            context,
-            callOptions,
-          ) as AsyncIterable<AssistantMessageEvent>;
-          for await (const event of stream) {
-            const partial = "partial" in event ? event.partial : event.type === "done" ? event.message : undefined;
-            if (deps.maxOutputTokens && partial && estimateMessageTokens(partial) > deps.maxOutputTokens) {
-              outputAbort?.abort();
-              const error = {
-                ...partial,
-                stopReason: "error" as const,
-                errorMessage: `${OUTPUT_LIMIT_PREFIX} Private execution output budget exceeded.`,
-              };
-              final = error;
-              status = "error";
-              terminal = { type: "error", reason: "error", error };
-              break;
-            }
-            if (event.type === "error") {
-              const error = rewriteFailure(step, event.error, scrub);
-              final = error;
-              status = error.stopReason === "aborted" ? "aborted" : "error";
-              terminal = { type: "error", reason: event.reason, error };
-            } else {
-              if (event.type === "done" && emptyLengthStop(event.message)) {
-                // The model used its whole output budget (reasoning, usually) and never wrote an answer. Say so.
-                const error: AssistantMessage = {
-                  ...event.message,
-                  stopReason: "error",
-                  errorMessage: `${OUTPUT_LIMIT_PREFIX} The model stopped at its output limit before writing a reply. Raise Max output tokens for this model in Settings → Models, or lower its thinking level.`,
+          for (let trimAttempt = 0; ; trimAttempt++) {
+            let emittedNonTerminal = false;
+            const stream = (inner[method] as AnyFn).call(
+              inner,
+              model,
+              context,
+              callOptions,
+            ) as AsyncIterable<AssistantMessageEvent>;
+            for await (const event of stream) {
+              const partial = "partial" in event ? event.partial : event.type === "done" ? event.message : undefined;
+              if (deps.maxOutputTokens && partial && estimateMessageTokens(partial) > deps.maxOutputTokens) {
+                outputAbort?.abort();
+                const error = {
+                  ...partial,
+                  stopReason: "error" as const,
+                  errorMessage: `${OUTPUT_LIMIT_PREFIX} Private execution output budget exceeded.`,
                 };
                 final = error;
                 status = "error";
                 terminal = { type: "error", reason: "error", error };
-              } else if (event.type === "done") {
-                final = event.message;
-                status = "ok";
-                terminal = event;
-              } else out.push(event);
+                break;
+              }
+              if (event.type === "error") {
+                const error = rewriteFailure(step, event.error, scrub);
+                final = error;
+                status = error.stopReason === "aborted" ? "aborted" : "error";
+                terminal = { type: "error", reason: event.reason, error };
+              } else {
+                if (event.type === "done" && emptyLengthStop(event.message)) {
+                  // The model used its whole output budget (reasoning, usually) and never wrote an answer. Say so.
+                  const error: AssistantMessage = {
+                    ...event.message,
+                    stopReason: "error",
+                    errorMessage: `${OUTPUT_LIMIT_PREFIX} The model stopped at its output limit before writing a reply. Raise Max output tokens for this model in Settings → Models, or lower its thinking level.`,
+                  };
+                  final = error;
+                  status = "error";
+                  terminal = { type: "error", reason: "error", error };
+                } else if (event.type === "done") {
+                  final = event.message;
+                  status = "ok";
+                  terminal = event;
+                } else {
+                  emittedNonTerminal = true;
+                  out.push(event);
+                }
+              }
             }
+            if (!terminal) throw new Error("The model stream ended without a terminal event.");
+            if (
+              !emittedNonTerminal &&
+              status === "error" &&
+              audioSupported &&
+              audioConfig?.trim &&
+              isCombinedAudioLimitError(final?.errorMessage) &&
+              audioConfig.trim.bump(info.sessionId, activeAudioMarkers, trimAttempt)
+            ) {
+              final = undefined;
+              terminal = undefined;
+              continue;
+            }
+            break;
           }
-          if (!terminal) throw new Error("The model stream ended without a terminal event.");
         } catch (cause) {
           const error = options.signal?.aborted
             ? { ...failedMessage(model, "The run was stopped."), stopReason: "aborted" as const }
