@@ -53,7 +53,8 @@ RUN deluser --remove-home node && delgroup node 2>/dev/null; \
 # the egress container, whose user is also uid 1000); creating it here gives an empty volume the right owner.
 # restic makes the backups (docs/backup-user.md); /backup-staging is where a bundle is built before restic reads it (a
 # volume in compose, which takes the owner from this directory).
-RUN apk add --no-cache openssh-client restic \
+RUN apk add --no-cache openssh-client restic ffmpeg \
+ && ffmpeg -version >/dev/null && ffprobe -version >/dev/null \
  && mkdir /run/egress && chown 1000:1000 /run/egress \
  && mkdir /run/browser-downloads && chown 1000:1000 /run/browser-downloads && chmod 700 /run/browser-downloads \
  && mkdir /backup-staging && chown 1000:1000 /backup-staging && chmod 700 /backup-staging

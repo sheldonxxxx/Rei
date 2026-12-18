@@ -352,7 +352,7 @@ describe("composer agent capabilities", () => {
     const pdf = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
     fireEvent.change(fileInput, { target: { files: [pdf] } });
     expect(api.uploadAttachment).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toContain("Only text and image files can be attached");
+    expect(screen.getByRole("status").textContent).toContain("Only text, image, audio and video files can be attached");
 
     const txt = new File(["hello"], "notes.txt", { type: "text/plain" });
     fireEvent.change(fileInput, { target: { files: [txt] } });

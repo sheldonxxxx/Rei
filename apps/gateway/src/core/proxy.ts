@@ -24,6 +24,7 @@ import type {
 import {
   CODEX_IMAGE_PROVIDER,
   GEMINI_CHAT_PATHS,
+  OPENAI_KNOWN_MODELS,
   PROVIDER_HEADER,
   READ_CALLER_HEADER,
   READ_ID_HEADER,
@@ -164,6 +165,42 @@ function audioCheckRequest(model: string) {
   };
 }
 
+function audioCheckResponsesRequest(model: string) {
+  return {
+    model,
+    store: false,
+    input: [
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: "Describe this audio clip in a few words." },
+          { type: "input_audio", audio_url: `data:audio/wav;base64,${audioCheckClip()}` },
+        ],
+      },
+    ],
+  };
+}
+
+function responsesReplyText(text: string): string | null {
+  try {
+    const parsed = JSON.parse(text) as {
+      output_text?: unknown;
+      output?: { type?: unknown; content?: { type?: unknown; text?: unknown }[] }[];
+    };
+    if (typeof parsed.output_text === "string") return parsed.output_text;
+    if (!Array.isArray(parsed.output)) return null;
+    const messages = parsed.output.filter((item) => item?.type === "message");
+    if (messages.length === 0) return null;
+    return messages
+      .flatMap((item) => (Array.isArray(item.content) ? item.content : []))
+      .filter((part) => part?.type === "output_text" && typeof part.text === "string")
+      .map((part) => part.text as string)
+      .join("");
+  } catch {
+    return null;
+  }
+}
+
 /** The `error.message` of an OpenAI-shaped error body, printable and short, or null. */
 function providerMessage(text: string): string | null {
   try {
@@ -184,17 +221,28 @@ function providerMessage(text: string): string | null {
 
 const INPUT_AUDIO_TOKEN = new TextEncoder().encode('"input_audio"');
 
-/** True when a Chat Completions body has an `input_audio` content part in any message. */
-function hasInputAudio(body: unknown): boolean {
-  const messages = (body as { messages?: unknown } | null)?.messages;
-  if (!Array.isArray(messages)) return false;
-  return messages.some(
-    (message) =>
-      Array.isArray((message as { content?: unknown } | null)?.content) &&
-      ((message as { content: unknown[] }).content as unknown[]).some(
-        (part) => (part as { type?: unknown } | null)?.type === "input_audio",
-      ),
-  );
+/** True when a Chat Completions or Responses body carries an `input_audio` part. */
+function hasInputAudio(body: unknown, isResponses: boolean): boolean {
+  if (!isResponses) {
+    const messages = (body as { messages?: unknown } | null)?.messages;
+    if (!Array.isArray(messages)) return false;
+    return messages.some(
+      (message) =>
+        Array.isArray((message as { content?: unknown } | null)?.content) &&
+        ((message as { content: unknown[] }).content as unknown[]).some(
+          (part) => (part as { type?: unknown } | null)?.type === "input_audio",
+        ),
+    );
+  }
+  const input = (body as { input?: unknown } | null)?.input;
+  if (!Array.isArray(input)) return false;
+  const hasPart = (parts: unknown) =>
+    Array.isArray(parts) && parts.some((part) => (part as { type?: unknown } | null)?.type === "input_audio");
+  return input.some((item) => {
+    if (!item || typeof item !== "object") return false;
+    const record = item as { content?: unknown; output?: unknown };
+    return hasPart(record.content) || hasPart(record.output);
+  });
 }
 
 function containsBytes(haystack: Uint8Array, needle: Uint8Array): boolean {
@@ -480,16 +528,21 @@ export function createGatewayApps(deps: GatewayDeps): {
         url.pathname === "/v1/chat/completions" &&
         connection !== undefined &&
         takesAudioInput(connection);
+      const audioResponses =
+        method === "POST" &&
+        url.pathname === "/v1/responses" &&
+        (providerId === "openai" || (connection !== undefined && takesAudioInput(connection)));
+      const audioCall = audioChat || audioResponses;
       if (fieldModel !== null) model = clean(fieldModel);
       else if (!decision && body.byteLength > 0 && body.byteLength < 32 * 1024 * 1024) {
         try {
           const parsed: unknown = JSON.parse(new TextDecoder().decode(body));
           if (typeof parsed === "object" && parsed !== null) model = clean((parsed as { model?: unknown }).model);
-          if (audioChat && hasInputAudio(parsed)) longLimits = true;
+          if (audioCall && hasInputAudio(parsed, audioResponses)) longLimits = true;
         } catch {
           // not JSON; the model stays unknown
         }
-      } else if (audioChat && body.byteLength > 0 && containsBytes(new Uint8Array(body), INPUT_AUDIO_TOKEN)) {
+      } else if (audioCall && body.byteLength > 0 && containsBytes(new Uint8Array(body), INPUT_AUDIO_TOKEN)) {
         // Too large to parse here; a body this size that names input_audio is an audio call.
         longLimits = true;
       }
@@ -1093,7 +1146,7 @@ export function createGatewayApps(deps: GatewayDeps): {
 
   /**
    * Every model that takes audio, with the request shape it takes: each transcription connection's models
-   * (`transcriptions`) and the chat models flagged for audio input (`chat`). Never a key or a URL.
+   * (`transcriptions`) and the chat models flagged for audio input (`chat` or `responses`). Never a key or a URL.
    */
   async function transcriptionModels(): Promise<TranscriptionModelsResponse> {
     const rows = (await deps.providers?.list()) ?? [];
@@ -1108,26 +1161,43 @@ export function createGatewayApps(deps: GatewayDeps): {
           api,
         });
         if (row.kind === "transcription") return row.models.map((model) => entry(model, "transcriptions"));
-        if (takesAudioInput(row))
-          return row.models.filter((model) => row.audioInput?.includes(model)).map((model) => entry(model, "chat"));
+        if (takesAudioInput(row)) {
+          const available = row.kind === "openai" && row.models.length === 0 ? OPENAI_KNOWN_MODELS : row.models;
+          const api: TranscriptionModel["api"] =
+            row.kind === "openai" || (row.kind === "openai-compatible" && row.api === "responses")
+              ? "responses"
+              : "chat";
+          return available.filter((model) => row.audioInput?.includes(model)).map((model) => entry(model, api));
+        }
         return [];
       }),
     };
   }
 
   /**
-   * Sends a one-second generated clip to one Chat Completions model. A 2xx answer with a reply turns its audio flag on.
-   * A smoke check only: an endpoint that ignores audio still answers. Written to the call log as Rei's own call.
+   * Sends a one-second generated clip to one chat model (Responses or Chat Completions). A 2xx answer with a reply
+   * turns its audio flag on. A smoke check only: an endpoint that ignores audio still answers. Written to the call log
+   * as Rei's own call.
    */
   async function checkAudioInput(id: string, model: string): Promise<CheckAudioInputResponse> {
     const providers = deps.providers!;
     const connection = (await providers.list()).find((row) => row.id === id);
-    if (!connection || !takesAudioInput(connection) || !connection.baseUrl)
-      throw new HttpError(400, "bad_request", "Only models of a Chat Completions endpoint can take audio input.");
-    if (!connection.models.includes(model))
+    const isResponses =
+      connection?.kind === "openai" || (connection?.kind === "openai-compatible" && connection.api === "responses");
+    if (!connection || !takesAudioInput(connection) || (connection.kind !== "openai" && !connection.baseUrl))
+      throw new HttpError(400, "bad_request", "Only models of a chat provider can take audio input.");
+    const available =
+      connection.kind === "openai" && connection.models.length === 0 ? OPENAI_KNOWN_MODELS : connection.models;
+    if (!available.includes(model))
       throw new HttpError(400, "bad_request", "That model is not listed for this connection.");
-    const key = await providers.token(id);
+    const key = connection.kind === "openai" ? await deps.tokens.accessToken() : await providers.token(id);
     if (key) redactor.add(key);
+    const targetUrl =
+      connection.kind === "openai"
+        ? `${OPENAI_V1}responses`
+        : isResponses
+          ? `${chatBase(connection)}/responses`
+          : `${chatBase(connection)}/chat/completions`;
     const startedAt = now();
     const t0 = performance.now();
     const record = (status: number, usage: GatewayCallRecord["usage"], code: string | null) =>
@@ -1150,10 +1220,10 @@ export function createGatewayApps(deps: GatewayDeps): {
     const failed = (message: string): CheckAudioInputResponse => ({ ok: false, message, connection });
     let response: Response;
     try {
-      response = await fetchFn(`${chatBase(connection)}/chat/completions`, {
+      response = await fetchFn(targetUrl, {
         method: "POST",
         headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify(audioCheckRequest(model)),
+        body: JSON.stringify(isResponses ? audioCheckResponsesRequest(model) : audioCheckRequest(model)),
         redirect: "manual",
         signal: AbortSignal.timeout(AUDIO_CHECK_TIMEOUT_MS),
       });
@@ -1174,11 +1244,15 @@ export function createGatewayApps(deps: GatewayDeps): {
       return failed(`HTTP ${response.status}${detail ? `: ${redactor.redact(detail)}` : "."}`);
     }
     let reply: string | null = null;
-    try {
-      const message = (JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message;
-      if (message) reply = typeof message.content === "string" ? message.content : "";
-    } catch {
-      // not JSON
+    if (isResponses) {
+      reply = responsesReplyText(text);
+    } else {
+      try {
+        const message = (JSON.parse(text) as { choices?: { message?: { content?: unknown } }[] }).choices?.[0]?.message;
+        if (message) reply = typeof message.content === "string" ? message.content : "";
+      } catch {
+        // not JSON
+      }
     }
     record(response.status, usageFromJson(text), reply === null ? "bad_response" : null);
     if (reply === null) return failed("The endpoint answered without a chat reply.");

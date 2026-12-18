@@ -22,6 +22,7 @@ import { deviceBrowser } from "./device-browser.ts";
 import { EgressSocketListener } from "./egress-socket.ts";
 import { LocalExecBackend } from "./exec-local.ts";
 import { SshExecBackend } from "./exec-ssh.ts";
+import { NodeMediaWorker } from "./ffmpeg.ts";
 import { FolderFileObjectStore } from "./folder-object-store.ts";
 import { GarageFileObjectStore } from "./garage-object-store.ts";
 import { GatewayImages } from "./gateway-images.ts";
@@ -265,6 +266,7 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
     ...(config.imageGateway
       ? { images: new GatewayImages(config.imageGateway, () => standin.read(), options.fetchImpl) }
       : {}),
+    media: new NodeMediaWorker({ spoolDir: join(config.dataDir, "media-spool") }),
     webTools: { ...options.web },
     ...(options.mcp ? { mcp: options.mcp } : {}),
     ...(options.delegationRouter ? { delegationRouter: options.delegationRouter } : {}),

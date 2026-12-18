@@ -30,8 +30,13 @@ struct ProviderConnection: Decodable, Identifiable, Hashable {
 
   var isChat: Bool { ["openai", "openai-compatible", "gemini"].contains(kind) }
   var isOpenCodeGo: Bool { kind == "openai-compatible" && baseUrl == ProviderPreset.openCodeGoURL }
-  /// A Chat Completions endpoint or a Gemini connection: its models can be flagged for audio input.
-  var takesAudioInput: Bool { (kind == "openai-compatible" && api != "responses") || kind == "gemini" }
+  /// Any chat provider (OpenAI, Responses, Chat Completions, or Gemini): its models can be flagged for audio input.
+  var takesAudioInput: Bool { isChat }
+
+  static let openAIKnownModels = [
+    "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra",
+    "gpt-6-sol", "gpt-6-astra", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+  ]
 
   /// One line under the name, as web shows it.
   var summary: String {

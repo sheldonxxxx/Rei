@@ -60,6 +60,8 @@ export interface ModelRuntime {
    * change can be checked before it is saved; it defaults to the override that applies now.
    */
   limits(choice: string, own?: ModelOverride): { contextWindow: LimitState; maxTokens: LimitState };
+  /** Whether a model choice supports inline audio input (per gateway provider settings). */
+  supportsAudioInput(provider: string, modelId: string): boolean;
   /** The efforts a model offers without the user's list: what the provider or the built-in catalog says. */
   defaultThinkingLevels(choice: string): ThinkingLevel[];
 }
@@ -89,6 +91,7 @@ export interface ModelRuntimeOptions {
   mode: "gateway" | "faux";
   standin?: StandinSource;
   fauxTokensPerSecond?: number;
+  fauxAudioInput?: boolean;
   providerConnections?: ProviderConnection[];
   providerLoader?: () => Promise<ProviderConnection[]>;
   onProviderLoadError?: (error: unknown) => void;
@@ -124,6 +127,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
         contextWindow: { value: null, source: "unknown" },
         maxTokens: { value: null, source: "unknown" },
       }),
+      supportsAudioInput: () => options.fauxAudioInput === true,
       defaultThinkingLevels: () => ["off"],
     };
   }
@@ -150,6 +154,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
   // built-in limits are unknown, so nothing is inherited from a catalog model).
   const detected = new Map<string, ModelLimits>();
   const custom = new Set<string>();
+  const audioModels = new Set<string>();
   let overrides: Record<string, ModelOverride> = {};
   let outputCap: number | null = null;
   let nativeSearch = false;
@@ -190,7 +195,9 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     configured.clear();
     custom.clear();
     detected.clear();
+    audioModels.clear();
     for (const connection of connections) {
+      for (const id of connection.audioInput ?? []) audioModels.add(`${connection.id}\0${id}`);
       if (connection.kind !== "openai-compatible" && connection.kind !== "gemini") continue;
       if (!connection.baseUrl) continue;
       const modelIds = connection.models.length ? connection.models : [];
@@ -369,6 +376,7 @@ export async function createModelRuntime(options: ModelRuntimeOptions): Promise<
     },
     nativeSearch: () => nativeSearch,
     limits,
+    supportsAudioInput: (provider, modelId) => audioModels.has(`${provider}\0${modelId}`),
     defaultThinkingLevels: (choice) => {
       const { provider, modelId } = ref(choice);
       const model = build(provider, modelId, false);

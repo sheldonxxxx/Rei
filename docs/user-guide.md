@@ -80,6 +80,8 @@ A ref such as `p3e12` belongs to a particular page or iframe document. After tha
 
 Each agent has a **Sandbox network** setting. **Block** disables network access from sandbox commands. **Whitelist** allows only listed destinations. To reach a local-network hostname, add both the name and its IP address or network. **Any** allows public and local-network destinations without approval. Edit the whitelist in **Settings → Permissions → Sandbox network**. The package registries and GitHub are on it by default. See [sandbox network](sandbox-network.md) for details.
 
+Agents can understand uploaded audio and video even when Sandbox is disabled: enable audio input per model in **Settings → Models → Audio input** (for OpenAI, Responses, Chat Completions, or Gemini models) to pass audio clips inline, and attach videos of any size up to 1 GiB for progressive frame and audio inspection with `video_read`.
+
 ## Manage memory and skills
 
 Open **Settings → Memory** to see saved facts and instructions. Add or edit a line, review suggested changes, or undo an edit. To remove something from memory, delete its line. To remove a conversation from searchable history, delete the chat: deleting a chat is the only way to erase what was said in it.

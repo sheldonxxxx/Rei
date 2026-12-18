@@ -1979,7 +1979,7 @@
     <string name="agents_network_any_help">Allows any site on ports 80 and 443, including your local network.</string>
     <string name="agents_tool_sandbox">Sandbox</string>
     <string name="agents_tool_sandbox_help">Allows shell commands and workspace file tools.</string>
-    <string name="agents_tool_sandbox_off">Shell and workspace tools are off. Chat accepts text and image uploads.</string>
+    <string name="agents_tool_sandbox_off">Shell and workspace tools are off. Chat accepts text, image, audio, and video uploads.</string>
     <string name="agents_tool_web">Web search &amp; fetch</string>
     <string name="agents_tool_web_help">Lets the agent search the web and read web pages.</string>
     <string name="agents_tool_browser">Browser</string>

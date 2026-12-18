@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL_DEADLINES } from "@rei/protocol";
+import { DEFAULT_MODEL_DEADLINES, OPENAI_KNOWN_MODELS } from "@rei/protocol";
 
 /** Default chat and automatic-title model configuration. Agents may override the chat model. */
 /** Model-call deadlines: no first event in 15 minutes, 15 minutes without an event, 2 hours per call including retries. */
@@ -39,18 +39,7 @@ export const DEFAULT_MODELS_JSON = { fast: "gpt-6-luna", standard: "gpt-6.1-sol"
  * Maintained OpenAI chat choices, newest first. Used only for a connected OpenAI provider without explicit model IDs;
  * the SDK catalog also contains legacy models and is not a selectable-provider catalog.
  */
-export const KNOWN_MODELS: readonly string[] = [
-  "gpt-6.3-astra",
-  "gpt-6.2-sol",
-  "gpt-6.1-sol",
-  "gpt-6.1-terra",
-  "gpt-6-sol",
-  "gpt-6-astra",
-  "gpt-6-luna",
-  "gpt-5.6-sol",
-  "gpt-5.6-terra",
-  "gpt-5.6-luna",
-];
+export const KNOWN_MODELS: readonly string[] = OPENAI_KNOWN_MODELS;
 
 /** The model a call uses: the agent's own choice, else the default (the "standard" entry). */
 export const modelFor = (config: ModelsConfig, agentModel: string | null): string =>

@@ -43,6 +43,8 @@ import { createKnowledgeExtension, createKnowledgeWriteExtension } from "../know
 import { createLibraryExtension, createLibraryWriteExtension } from "../library/tools.ts";
 import { CONNECTOR_TOOLS, type ConnectorToolDirectory, createConnectorToolsExtension } from "../mcp/connector-tools.ts";
 import type { McpService } from "../mcp/service.ts";
+import type { MediaWorker } from "../media/types.ts";
+import { createMediaExtension } from "../media/video-tools.ts";
 import type { MemoryService } from "../memory/service.ts";
 import { createHistoryExtension, createMemoryExtension, createMemoryWriteExtension } from "../memory/tools.ts";
 import type { PluginService } from "../plugins/service.ts";
@@ -62,6 +64,7 @@ import { createTriggerRunExtension, createTriggersExtension } from "../triggers/
 import type { Clock } from "../util/clock.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { createWebExtension, type WebToolsDeps } from "../web/tools.ts";
+import { createAudioTrimState } from "./audio-input.ts";
 import { type BehaviorDefaults, behaviorSettings, defaultBehavior } from "./behavior-settings.ts";
 import { createChatContextExtension } from "./chat-context.ts";
 import { createChatFormatExtension } from "./chat-format.ts";
@@ -125,6 +128,7 @@ export interface TreeSettings {
 export interface TreeManagerDeps {
   attachments?: AttachmentService;
   images?: ImageWorker;
+  media?: MediaWorker;
   store: AppStore;
   treeFiles: TreeFiles;
   openStorage: PiStorageOpener;
@@ -488,6 +492,7 @@ export class TreeManager {
       groups.isDeferred(name) || d.mcp?.directory.registered(treeId, name) !== undefined;
     // Per tree: the last model failure sets the retry budget for the next attempt (see retry-policy.ts).
     const hints = retryHints();
+    const audioTrim = createAudioTrimState();
     const models = instrumentModels(d.runtime.models, {
       recorder: d.recorder,
       onFailure: hints.record,
@@ -566,6 +571,16 @@ export class TreeManager {
       scrub: (text) => d.runtime.scrub(text),
       nativeSearch: (info) =>
         d.runtime.nativeSearch() && (info.agentId ? d.store.agentCapabilities(info.agentId).web : true),
+      ...(d.attachments
+        ? {
+            audioInput: {
+              supports: (provider, modelId) => d.runtime.supportsAudioInput(provider, modelId),
+              attachments: d.attachments,
+              ...(d.media ? { media: d.media } : {}),
+              trim: audioTrim,
+            },
+          }
+        : {}),
     });
 
     const registry = createRegistry();
@@ -706,6 +721,22 @@ export class TreeManager {
       install(createLibraryWriteExtension(treeId, d.attachments.library, d.catalog));
     }
     if (d.images && d.attachments) install(createImageExtension(treeId, d.attachments, d.catalog, d.images));
+    const mediaWorkspaces = d.workspaces ?? d.exec?.workspaces ?? d.attachments?.workspaces;
+    if (d.media && d.attachments)
+      install(
+        createMediaExtension({
+          treeId,
+          attachments: d.attachments,
+          catalog: d.catalog,
+          media: d.media,
+          ...(mediaWorkspaces ? { workspaces: mediaWorkspaces } : {}),
+          supportsAudioInput: (provider, modelId) => d.runtime.supportsAudioInput(provider, modelId),
+          currentModel: async (sessionId) => {
+            const config = parseModelsConfig(await d.modelsConfig.read().catch(() => undefined));
+            return d.runtime.ref(modelFor(config, d.store.modelOf(sessionId)));
+          },
+        }),
+      );
     if (d.knowledge) {
       install(createKnowledgeExtension({ treeId, store: d.store, knowledge: d.knowledge, catalog: d.catalog }));
       install(createKnowledgeWriteExtension({ treeId, store: d.store, knowledge: d.knowledge, catalog: d.catalog }));

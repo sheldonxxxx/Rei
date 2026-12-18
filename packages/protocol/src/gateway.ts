@@ -79,8 +79,9 @@ export interface ProviderConnection {
   api?: CustomEndpointApi;
   decisionApi?: DecisionEndpointApi;
   /**
-   * Model IDs that accept audio as `input_audio` parts, set by the owner. Only a Chat Completions endpoint
-   * (`openai-compatible` without `api: "responses"`) can have them; callers find them at GET /transcription/models.
+   * Model IDs that accept audio as `input_audio` parts, set by the owner. Chat providers (`openai`,
+   * `openai-compatible`, `gemini`) can have them; callers find them at GET /transcription/models and Rei uses them
+   * to inject inline audio in chats.
    */
   audioInput?: string[];
   models: string[];
@@ -111,12 +112,29 @@ export const GEMINI_CHAT_PATHS = [
 ] as const;
 
 /**
- * True for a connection whose models may be flagged for audio input: a custom endpoint that speaks Chat Completions,
- * or a Gemini connection (whose chat is Chat Completions).
+ * True for a connection whose models may be flagged for audio input: any chat provider (`openai`,
+ * `openai-compatible` with Chat Completions or Responses, or `gemini`).
  */
-export function takesAudioInput(connection: Pick<ProviderConnection, "kind" | "api">): boolean {
-  return (connection.kind === "openai-compatible" && connection.api !== "responses") || connection.kind === "gemini";
+export function takesAudioInput(connection: Pick<ProviderConnection, "kind">): boolean {
+  return isChatProviderKind(connection.kind);
 }
+
+/**
+ * Maintained OpenAI chat choices, newest first. Used when an `openai` connection leaves its `models` list empty so
+ * Rei, Settings, and the gateway share the same curated list.
+ */
+export const OPENAI_KNOWN_MODELS: readonly string[] = [
+  "gpt-6.3-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6-sol",
+  "gpt-6-astra",
+  "gpt-6-luna",
+  "gpt-5.6-sol",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+];
 
 /** True for the kinds Rei itself can run as chat models. */
 export function isChatProviderKind(kind: ProviderKind): kind is "openai" | "openai-compatible" | "gemini" {
@@ -128,10 +146,11 @@ export type CustomEndpointApi = "chat" | "responses";
 export type DecisionEndpointApi = "systemone" | "cloudflare";
 /**
  * How a model that takes audio is called. `transcriptions`: a transcription connection, through the OpenAI audio API
- * (POST /audio/transcriptions, multipart). `chat`: a chat model flagged for audio input, through Chat Completions with
- * `input_audio` content parts (for example Gemini's OpenAI-compatible endpoint).
+ * (POST /audio/transcriptions, multipart). `chat`: a Chat Completions or Gemini model flagged for audio input,
+ * through Chat Completions with `input_audio` content parts. `responses`: an OpenAI or custom Responses model
+ * flagged for audio input, through Responses with `input_audio` content parts.
  */
-export type TranscriptionApi = "transcriptions" | "chat";
+export type TranscriptionApi = "transcriptions" | "chat" | "responses";
 
 /** The upstream paths a transcription connection may be called on, after `/v1`. Anything else is `wrong_provider_type`. */
 export const TRANSCRIPTION_PATHS = [
@@ -150,7 +169,7 @@ export interface TranscriptionModel {
 }
 /**
  * GET /transcription/models (scope `models`, on both listeners): every transcription connection's models
- * (`transcriptions`) and every chat model flagged for audio input (`chat`).
+ * (`transcriptions`) and every chat model flagged for audio input (`chat` or `responses`).
  */
 export interface TranscriptionModelsResponse {
   models: TranscriptionModel[];
@@ -235,7 +254,7 @@ export interface SaveProviderConnectionRequest {
   /** Only used for custom endpoints; omitted or "chat" means Chat Completions. */
   api?: CustomEndpointApi;
   decisionApi?: DecisionEndpointApi;
-  /** Omitted: the stored flags are kept for models that are still listed. Refused unless the endpoint speaks Chat Completions. */
+  /** Omitted: the stored flags are kept for models that are still listed. Refused for non-chat providers. */
   audioInput?: string[];
   models?: string[];
   /** Gemini connections only: the image models. Omitted: the stored list is kept. */

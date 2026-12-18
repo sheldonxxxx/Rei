@@ -354,7 +354,7 @@ private struct ModelLimitsTab: View {
   }
 }
 
-/// Which chat models accept audio, for services that call the gateway. Changes save at once.
+/// Which chat models accept audio, for Rei chat and services that call the gateway. Changes save at once.
 private struct ModelAudioTab: View {
   let model: Workspace
   @State private var rows: [ProviderConnection]?
@@ -366,22 +366,24 @@ private struct ModelAudioTab: View {
   var body: some View {
     ProviderForm {
       Section {
-        Text("Mark the models that accept audio, so services that use the gateway can send them speech. Only Chat Completions endpoints take audio; Responses endpoints and the ChatGPT sign-in don’t. Changes save at once and don’t change Rei’s own chats.")
+        Text("Mark the models that accept audio, so Rei can pass audio attachments in chat and outside services can send them speech. Works for OpenAI, Responses, Chat Completions, and Gemini connections. Changes save at once.")
           .foregroundStyle(Ink.support).fixedSize(horizontal: false, vertical: true)
       }
       if let rows {
         if rows.isEmpty {
           Section {
             EmptyState(
-              title: "No Chat Completions endpoint connected", systemImage: "waveform",
-              message: "Add one in Providers → Chat, for example Gemini.")
+              title: "No chat provider connected", systemImage: "waveform",
+              message: "Add one in Providers → Chat.")
             Button("Open Providers") { AppModel.shared.settings = .providers }
           }
         }
         ForEach(rows) { connection in
+          let models = connection.models.isEmpty && connection.kind == "openai"
+            ? ProviderConnection.openAIKnownModels : connection.models
           Section(connection.name) {
-            if connection.models.isEmpty { Text("No models.").foregroundStyle(Ink.support) }
-            ForEach(connection.models, id: \.self) { item in
+            if models.isEmpty { Text("No models.").foregroundStyle(Ink.support) }
+            ForEach(models, id: \.self) { item in
               let key = connection.id + "\u{0}" + item
               VStack(alignment: .leading, spacing: 4) {
                 HStack {

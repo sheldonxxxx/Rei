@@ -105,6 +105,9 @@ describe("protocol capability helpers", () => {
 
   it("classifies inline attachments for sandbox-disabled agents", () => {
     expect(inlineAttachmentKind({ name: "photo.png", mediaType: "image/png" })).toBe("image");
+    expect(inlineAttachmentKind({ name: "clip.wav", mediaType: "audio/wav" })).toBe("audio");
+    expect(inlineAttachmentKind({ name: "voice.webm", mediaType: "audio/webm" })).toBe("audio");
+    expect(inlineAttachmentKind({ name: "screen.mp4", mediaType: "video/mp4" })).toBe("video");
     expect(inlineAttachmentKind({ name: "notes.md", mediaType: "application/octet-stream" })).toBe("text");
     expect(inlineAttachmentKind({ name: "data", mediaType: "application/json" })).toBe("text");
     expect(inlineAttachmentKind({ name: "report.pdf", mediaType: "application/pdf" })).toBeNull();

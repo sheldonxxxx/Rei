@@ -31,6 +31,7 @@ import { KnowledgeService } from "./knowledge/service.ts";
 import { LibraryService } from "./library/service.ts";
 import { ConnectorToolDirectory } from "./mcp/connector-tools.ts";
 import { McpService } from "./mcp/service.ts";
+import type { MediaWorker } from "./media/types.ts";
 import { BackgroundMemoryReview } from "./memory/background-review.ts";
 import { Embedder, type EmbedderConfig, type EmbedderDeps } from "./memory/embedder.ts";
 import { MemoryService, type MemoryServiceDeps } from "./memory/service.ts";
@@ -202,6 +203,7 @@ export interface WebHostOptions {
 /** Host-provided pieces: the only things that touch the operating system. */
 export interface ControlPlaneDeps {
   images?: ImageWorker;
+  media?: MediaWorker;
   db: Db;
   /**
    * Trace payloads: step bodies, context breakdowns, browser screenshots. Content-addressed and redactable in place,
@@ -503,6 +505,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     catalog,
     browser: browserRef,
     ...(deps.images ? { images: deps.images } : {}),
+    ...(deps.media ? { media: deps.media } : {}),
     memory,
     knowledge,
     spaces,
@@ -974,6 +977,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       memory.stop();
       await browser?.service.stop();
       await deps.exec?.close();
+      await deps.media?.dispose?.();
       await plugins.drain();
     },
   };

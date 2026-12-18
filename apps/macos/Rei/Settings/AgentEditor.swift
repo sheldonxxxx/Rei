@@ -393,7 +393,7 @@ struct AgentEditor: View {
         label: "Sandbox",
         help: caps.sandbox
           ? "Allows bash commands and workspace file tools."
-          : "Disables bash and workspace tools. Chat uploads accept text and image files only.",
+          : "Disables bash and workspace tools. Chat uploads accept text, image, audio and video files only.",
         isOn: $caps.sandbox)
       if caps.sandbox {
         AgentChoiceRow(

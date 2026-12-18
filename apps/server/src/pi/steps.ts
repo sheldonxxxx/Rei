@@ -13,6 +13,7 @@ import type { Clock } from "../util/clock.ts";
 import { sha256Hex, utf8 } from "../util/encoding.ts";
 import { newId } from "../util/ids.ts";
 import type { Logger } from "../util/log.ts";
+import { redactAudioForTrace } from "./audio-input.ts";
 import type { Deadlines } from "./model-config.ts";
 
 export type DeadlineKind = "first_event" | "idle" | "total";
@@ -152,8 +153,9 @@ export class StepRecorder {
 
   async capture(stepId: string, payload: unknown): Promise<void> {
     // Serialized inside onPayload: the object is the live reference pi-ai sends from.
-    const bytes = utf8(JSON.stringify(payload));
     const hashing = requestItemHashes(payload);
+    const tracePayload = await redactAudioForTrace(payload);
+    const bytes = utf8(JSON.stringify(tracePayload));
     const ref = await blobRefFor(bytes);
     const items = hashing ? await hashing : undefined;
     const row = this.#db.get<{ session_id: string | null; usage_purpose: string | null }>(
