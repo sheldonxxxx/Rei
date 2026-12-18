@@ -192,20 +192,29 @@ fun FileViewerContent(
                 state.error != null -> EmptyState(ReiIcons.Alert, stringResource(R.string.viewer_open_failed_title), body = state.error.asString()) {
                     OutlinedButton(onRetry) { Text(stringResource(R.string.common_try_again)) }
                 }
-                else -> ViewerBody(state.content, api, shown?.name.orEmpty(), onRetry, onDownload)
+                else -> ViewerBody(state.content, state.progress, api, shown?.name.orEmpty(), onRetry, onDownload)
             }
         }
     }
 }
 
 @Composable
-private fun ViewerBody(content: ViewerContent, api: ReiApi?, name: String, onRetry: () -> Unit, onDownload: () -> Unit) {
+private fun ViewerBody(
+    content: ViewerContent,
+    progress: Float?,
+    api: ReiApi?,
+    name: String,
+    onRetry: () -> Unit,
+    onDownload: () -> Unit,
+) {
     when (content) {
         ViewerContent.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+            if (progress != null) CircularProgressIndicator({ progress }, Modifier.size(28.dp), strokeWidth = 3.dp)
+            else CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
         }
         is ViewerContent.Picture -> ZoomableImage(content.bitmap, name.ifBlank { stringResource(R.string.viewer_image_fallback) })
         is ViewerContent.Audio -> AudioPreview(content.bytes, content.name, onDownload)
+        is ViewerContent.Video -> VideoPreview(content.file, content.sizeBytes, onDownload)
         is ViewerContent.Document -> DocumentWebView(content.bytes, content.name)
         is ViewerContent.Unavailable -> EmptyState(ReiIcons.File, stringResource(R.string.viewer_no_preview), body = content.message.asString()) {
             if (content.retry) OutlinedButton(onRetry) { Text(stringResource(R.string.common_try_again)) }

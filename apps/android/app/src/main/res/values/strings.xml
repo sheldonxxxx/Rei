@@ -1005,6 +1005,9 @@
     <string name="viewer_audio_position">Playback position</string>
     <string name="viewer_audio_duration_unknown">--:--</string>
     <string name="viewer_audio_err_play">This audio file can’t be played on this device. Download it to open it in another app.</string>
+    <string name="viewer_video_play">Play video</string>
+    <string name="viewer_video_pause">Pause video</string>
+    <string name="viewer_video_err_play">This video can’t be played on this device. Download it to open it in another app.</string>
     <string name="viewer_err_open">Could not open this file.</string>
     <string name="viewer_err_no_preview">This file has no preview here. Download it to open it in another app.</string>
     <string name="viewer_err_image_decode">This image can’t be previewed. Download it to open it in another app.</string>

@@ -13,6 +13,7 @@ import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.ReiStateException
 import dev.rei.android.ui.UiText
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +38,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileViewerViewModelTest {
@@ -58,8 +61,15 @@ class FileViewerViewModelTest {
         mainThread.close()
     }
 
-    private fun model(session: SessionRepository, workspace: WorkspaceRepository, savedState: SavedStateHandle) =
-        FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers).also { models += it }
+    @get:Rule
+    val temporary = TemporaryFolder()
+
+    private fun model(
+        session: SessionRepository,
+        workspace: WorkspaceRepository,
+        savedState: SavedStateHandle,
+        videoCacheDir: File? = null,
+    ) = FileViewerViewModel("f1", null, session, workspace, savedState, dispatchers, videoCacheDir).also { models += it }
 
     private class FakeCredentials(@Volatile var saved: SavedConnection?) : CredentialsGateway {
         override fun load() = saved
@@ -200,6 +210,112 @@ class FileViewerViewModelTest {
                 dev.rei.android.ui.UiText.Resource(dev.rei.android.R.string.viewer_err_preview_http, 503),
                 failure.message,
             )
+            scope.cancel()
+        }
+    }
+
+    private fun videoDetailJson(videoSize: Long): String = """{"file":{"id":"f1","name":"clip.mp4","origin":"upload","createdAt":1,"updatedAt":3,"favorite":false,
+        "current":{"fileId":"f1","versionId":"v2","number":2,"name":"clip.mp4","mediaType":"video/mp4","size":$videoSize,"createdAt":2}},
+        "versions":[{"fileId":"f1","versionId":"v2","number":2,"name":"clip.mp4","mediaType":"video/mp4","size":$videoSize,"createdAt":2},
+        {"fileId":"f1","versionId":"v1","number":1,"name":"notes.txt","mediaType":"text/plain","size":5,"createdAt":1}],
+        "chats":[]}"""
+
+    private suspend fun signedIn(server: MockWebServer, scope: CoroutineScope): Pair<SessionRepository, WorkspaceRepository> {
+        val url = server.url("/").toString().removeSuffix("/")
+        val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
+        val workspace = WorkspaceRepository(scope, { session.currentApi })
+        session.restore()
+        withTimeout(5_000) { session.state.first { it.signedIn } }
+        return session to workspace
+    }
+
+    @Test
+    fun loadsAVideoIntoAPrivateCacheFileAndDeletesItWhenAnotherVersionIsShown() = runBlocking {
+        MockWebServer().use { server ->
+            val contentAuthorization = AtomicReference<String?>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 13))
+                    "/api/files/f1/versions/v2/content" -> {
+                        contentAuthorization.set(request.getHeader("Authorization"))
+                        MockResponse().setBody("video-preview")
+                    }
+                    "/api/files/f1/versions/v1/content" -> MockResponse().setBody("notes")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val (session, workspace) = signedIn(server, scope)
+            val cache = temporary.newFolder("viewer-video")
+
+            val vm = model(session, workspace, SavedStateHandle(), cache)
+            val videoState = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Video } }
+            val video = videoState.content as ViewerContent.Video
+            assertEquals(cache, video.file.parentFile)
+            assertTrue(video.file.name.endsWith(".mp4"))
+            assertEquals("video-preview", video.file.readText())
+            assertEquals(13L, video.sizeBytes)
+            assertEquals(null, videoState.progress)
+            assertEquals("Bearer tok", contentAuthorization.get())
+
+            vm.showVersion(videoState.detail!!.versions.first { it.versionId == "v1" })
+            withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Words } }
+            assertFalse(video.file.exists())
+            assertEquals(0, cache.listFiles()!!.size)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aVideoOverThePreviewCapOffersDownloadWithoutFetchingIt() = runBlocking {
+        MockWebServer().use { server ->
+            val contentRequests = java.util.concurrent.atomic.AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 100L * 1024 * 1024 + 1))
+                    "/api/files/f1/versions/v2/content" -> {
+                        contentRequests.incrementAndGet()
+                        MockResponse().setBody("too big")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val (session, workspace) = signedIn(server, scope)
+            val cache = temporary.newFolder("viewer-video")
+
+            val vm = model(session, workspace, SavedStateHandle(), cache)
+            val previewState = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Unavailable } }
+            val failure = previewState.content as ViewerContent.Unavailable
+            assertEquals(UiText.Resource(R.string.viewer_err_too_large), failure.message)
+            assertFalse(failure.retry)
+            assertEquals(0, contentRequests.get())
+            assertEquals(0, cache.listFiles()!!.size)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aVideoWithoutACacheFolderHasNoPreview() = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 13))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val (session, workspace) = signedIn(server, scope)
+
+            val vm = model(session, workspace, SavedStateHandle())
+            val previewState = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Unavailable } }
+            assertEquals(UiText.Resource(R.string.viewer_err_no_preview), (previewState.content as ViewerContent.Unavailable).message)
             scope.cancel()
         }
     }
