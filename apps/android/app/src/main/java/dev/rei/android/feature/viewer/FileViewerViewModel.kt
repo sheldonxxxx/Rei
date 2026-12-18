@@ -29,8 +29,10 @@ import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.ReiStateException
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -40,6 +42,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.buffer
+import okio.sink
 
 /** What the viewer body shows for the previewed version. */
 sealed interface ViewerContent {
@@ -47,6 +51,10 @@ sealed interface ViewerContent {
     class Words(val text: String, val truncated: Boolean, val markdown: Boolean) : ViewerContent
     class Picture(val bitmap: ImageBitmap) : ViewerContent
     class Audio(val bytes: ByteArray, val name: String) : ViewerContent
+
+    /** A video downloaded to a private cache [file], deleted when another preview replaces it or the viewer closes. */
+    class Video(val file: File, val sizeBytes: Long) : ViewerContent
+
     class Document(val bytes: ByteArray, val name: String, val mediaType: String) : ViewerContent
 
     /** No preview for this kind (or it failed): [message] says why; Download is still offered. */
@@ -62,6 +70,8 @@ data class ViewerUiState(
     /** The version being previewed; null until the detail arrives. Defaults to the pinned one, else the current one. */
     val shown: LibraryVersion? = null,
     val content: ViewerContent = ViewerContent.Loading,
+    /** How much of a large preview (a video) has arrived while [content] is loading, from 0 to 1; null when unknown. */
+    val progress: Float? = null,
     val compatibility: Boolean = false,
     /** The detail call failed, so there is nothing to show. */
     val error: UiText? = null,
@@ -77,6 +87,12 @@ sealed interface ViewerEvent {
 
 private const val MaxBytes = 25L * 1024 * 1024
 private const val MaxTextBytes = 1L * 1024 * 1024
+
+/** The same cap as web: videos are downloaded whole before playing, to a file rather than memory. */
+private const val MaxVideoBytes = 100L * 1024 * 1024
+
+/** Cache files older than this are left over from a viewer the process did not close, and are removed. */
+private const val StaleVideoMs = 24L * 60 * 60 * 1000
 private const val KeyPendingDownloadVersionId = "viewer_pending_download_version_id"
 private const val KeyShownVersionId = "viewer_shown_version_id"
 private const val KeyCompatibility = "viewer_compatibility"
@@ -85,6 +101,7 @@ private const val KeyCompatibility = "viewer_compatibility"
  * The open file: its detail, the previewed version's content, favorite, Trash and download.
  * Scoped to its NavBackStackEntry with [SavedStateHandle] so rotation keeps the downloaded preview and
  * process death while the system `CreateDocument` picker is open completes the download on return.
+ * Videos are previewed from a file in [videoCacheDir]; without one, a video has no preview.
  */
 class FileViewerViewModel(
     private val fileId: String,
@@ -93,6 +110,7 @@ class FileViewerViewModel(
     private val workspace: WorkspaceRepository,
     private val savedStateHandle: SavedStateHandle,
     private val dispatchers: AppDispatchers = AppDispatchers(),
+    private val videoCacheDir: File? = null,
 ) : ViewModel() {
     private val initialCompatibility = savedStateHandle.get<Boolean>(KeyCompatibility) ?: false
     private val preferredVersionId = savedStateHandle.get<String>(KeyShownVersionId) ?: pinnedVersionId
@@ -104,6 +122,9 @@ class FileViewerViewModel(
     val events: SharedFlow<ViewerEvent> = eventsFlow.asSharedFlow()
 
     private var load: Job? = null
+
+    /** The cache file behind the shown [ViewerContent.Video], if any; only touched on the main thread. */
+    private var videoFile: File? = null
     private val api: ReiApi? get() = session.currentApi
 
     init {
@@ -140,7 +161,7 @@ class FileViewerViewModel(
         if (version.versionId == mutable.value.shown?.versionId) return
         savedStateHandle[KeyShownVersionId] = version.versionId
         savedStateHandle[KeyCompatibility] = false
-        mutable.update { it.copy(shown = version, compatibility = false, content = ViewerContent.Loading) }
+        mutable.update { it.copy(shown = version, compatibility = false, content = ViewerContent.Loading, progress = null) }
         load?.cancel()
         load = viewModelScope.launch { preview(api, version) }
     }
@@ -152,7 +173,7 @@ class FileViewerViewModel(
         val shown = mutable.value.shown ?: return
         val next = !mutable.value.compatibility
         savedStateHandle[KeyCompatibility] = next
-        mutable.update { it.copy(compatibility = next, content = ViewerContent.Loading) }
+        mutable.update { it.copy(compatibility = next, content = ViewerContent.Loading, progress = null) }
         load?.cancel()
         load = viewModelScope.launch { preview(api, shown) }
     }
@@ -160,12 +181,13 @@ class FileViewerViewModel(
     fun reload() {
         val api = api ?: return
         val shown = mutable.value.shown ?: return
-        mutable.update { it.copy(content = ViewerContent.Loading) }
+        mutable.update { it.copy(content = ViewerContent.Loading, progress = null) }
         load?.cancel()
         load = viewModelScope.launch { preview(api, shown) }
     }
 
     private suspend fun preview(api: ReiApi, version: LibraryVersion) {
+        discardVideo()
         val kind = previewKind(version.name, version.mediaType)
         val compat = mutable.value.compatibility && kind == PreviewKind.Office
         val content = try {
@@ -174,8 +196,12 @@ class FileViewerViewModel(
                     val (bytes, _) = fetch(api, version, MaxBytes, truncate = false, compat = false)
                     ViewerContent.Audio(bytes, version.name)
                 }
-                PreviewKind.Video, PreviewKind.Unsupported ->
-                    ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
+                PreviewKind.Video -> {
+                    val dir = videoCacheDir
+                    if (dir == null) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
+                    else ViewerContent.Video(fetchVideo(api, version, dir), version.size)
+                }
+                PreviewKind.Unsupported -> ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
                 PreviewKind.Text, PreviewKind.Markdown, PreviewKind.Html, PreviewKind.Csv -> {
                     val (bytes, cut) = fetch(api, version, MaxTextBytes, truncate = true, compat = false)
                     ViewerContent.Words(bytes.decodeToString(), truncated = cut, markdown = kind == PreviewKind.Markdown)
@@ -197,7 +223,82 @@ class FileViewerViewModel(
             previewUnavailable(failure)
         }
         // A newer choice may have replaced this version while the bytes were arriving.
-        mutable.update { if (it.shown?.versionId == version.versionId && it.compatibility == compat) it.copy(content = content) else it }
+        val current = mutable.value
+        if (current.shown?.versionId == version.versionId && current.compatibility == compat) {
+            if (content is ViewerContent.Video) videoFile = content.file
+            mutable.value = current.copy(content = content, progress = null)
+        } else if (content is ViewerContent.Video) {
+            content.file.delete()
+        }
+    }
+
+    /**
+     * Downloads one video version to a new file in [dir] under [MaxVideoBytes], reporting progress while it arrives.
+     * The file keeps the version's extension so ExoPlayer picks the matching extractor; a failed or cancelled download
+     * leaves no file behind.
+     */
+    private suspend fun fetchVideo(api: ReiApi, version: LibraryVersion, dir: File): File {
+        if (version.size > MaxVideoBytes) throw ReiStateException(UiText.Resource(R.string.viewer_err_too_large))
+        val file = withContext(dispatchers.io) {
+            dir.mkdirs()
+            val now = System.currentTimeMillis()
+            dir.listFiles()?.forEach { if (now - it.lastModified() > StaleVideoMs) it.delete() }
+            val extension = version.name.substringAfterLast('.', "").lowercase()
+                .takeIf { it.isNotEmpty() && it.length <= 8 && it.all(Char::isLetterOrDigit) }
+            File.createTempFile("preview-", ".${extension ?: "video"}", dir)
+        }
+        try {
+            val request = api.fileRequest(version.fileId, version.versionId)
+            with(ReiApi.Companion) {
+                api.client.executeStreaming(request, dispatchers.io) { response ->
+                    if (!response.isSuccessful) {
+                        throw ReiStateException(UiText.Resource(R.string.viewer_err_preview_http, response.code))
+                    }
+                    val body = response.body
+                    val expected = body.contentLength().takeIf { it > 0L } ?: version.size
+                    if (expected > MaxVideoBytes) throw ReiStateException(UiText.Resource(R.string.viewer_err_too_large))
+                    val source = body.source()
+                    file.sink().buffer().use { sink ->
+                        var received = 0L
+                        var shownPercent = -1
+                        while (true) {
+                            val read = source.read(sink.buffer, 64L * 1024)
+                            if (read == -1L) break
+                            received += read
+                            if (received > MaxVideoBytes) throw ReiStateException(UiText.Resource(R.string.viewer_err_too_large))
+                            sink.emitCompleteSegments()
+                            if (expected > 0L) {
+                                val percent = (received * 100 / expected).toInt().coerceIn(0, 100)
+                                if (percent != shownPercent) {
+                                    shownPercent = percent
+                                    mutable.update {
+                                        if (it.shown?.versionId == version.versionId && it.content == ViewerContent.Loading) {
+                                            it.copy(progress = percent / 100f)
+                                        } else {
+                                            it
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            return file
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + dispatchers.io) { file.delete() }
+            throw failure
+        }
+    }
+
+    /** Deletes the shown video's cache file; a player that still has it open keeps reading it until it releases. */
+    private fun discardVideo() {
+        videoFile?.delete()
+        videoFile = null
+    }
+
+    override fun onCleared() {
+        discardVideo()
     }
 
     /** Reads one version (or its compatibility PDF) under a cap; [truncate] keeps the first [limit] bytes instead of failing. */
@@ -329,6 +430,7 @@ class FileViewerViewModel(
                     workspace = container.workspaceRepository,
                     savedStateHandle = createSavedStateHandle(),
                     dispatchers = container.dispatchers,
+                    videoCacheDir = File(container.appContext.cacheDir, "viewer-video"),
                 )
             }
         }
