@@ -19,7 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.rei.android.R
 import dev.rei.android.feature.viewer.AudioPreview
 import dev.rei.android.feature.viewer.AudioPlaybackCard
-import dev.rei.android.feature.viewer.AudioPlaybackState
+import dev.rei.android.feature.viewer.MediaPlaybackState
 import dev.rei.android.ui.theme.ReiTheme
 import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
@@ -38,7 +38,7 @@ class AudioPreviewUiTest {
     private fun str(id: Int, vararg args: Any) = context.getString(id, *args)
 
     private fun card(
-        state: AudioPlaybackState,
+        state: MediaPlaybackState,
         onTogglePlay: () -> Unit = {},
         onSeek: (Long) -> Unit = {},
         onDownload: () -> Unit = {},
@@ -74,7 +74,7 @@ class AudioPreviewUiTest {
     @Test
     fun anIdleAudioCardShowsItsFileTimesAndPlay() {
         var plays = 0
-        card(AudioPlaybackState(durationMs = 3_000L), onTogglePlay = { plays++ })
+        card(MediaPlaybackState(durationMs = 3_000L), onTogglePlay = { plays++ })
         compose.onNodeWithText("voice.mp3").assertIsDisplayed()
         compose.onNodeWithText(str(R.string.viewer_audio_meta, str(R.string.library_type_audio), "2.0 KiB")).assertIsDisplayed()
         compose.onNodeWithText("0:00").assertIsDisplayed()
@@ -87,7 +87,7 @@ class AudioPreviewUiTest {
     @Test
     fun aPlayingAudioCardOffersPauseAndItsCurrentTime() {
         var pauses = 0
-        card(AudioPlaybackState(playing = true, positionMs = 1_500L, durationMs = 3_000L), onTogglePlay = { pauses++ })
+        card(MediaPlaybackState(playing = true, positionMs = 1_500L, durationMs = 3_000L), onTogglePlay = { pauses++ })
         compose.onNodeWithText("0:01").assertIsDisplayed()
         compose.onNodeWithContentDescription(str(R.string.viewer_audio_pause)).assertIsDisplayed().performClick()
         assertEquals(1, pauses)
@@ -96,7 +96,7 @@ class AudioPreviewUiTest {
     @Test
     fun aFailedAudioCardExplainsTheProblemAndOffersDownload() {
         var downloads = 0
-        card(AudioPlaybackState(failed = true), onDownload = { downloads++ })
+        card(MediaPlaybackState(failed = true), onDownload = { downloads++ })
         compose.onNodeWithText(str(R.string.viewer_audio_err_play)).assertIsDisplayed()
         compose.onNodeWithContentDescription(str(R.string.viewer_audio_play)).assertDoesNotExist()
         compose.onNodeWithText(str(R.string.viewer_download)).assertIsDisplayed().performClick()
@@ -106,7 +106,7 @@ class AudioPreviewUiTest {
     @Test
     fun theSliderSeeksToTheChosenTimeWhenTheGestureFinishes() {
         val seeks = mutableListOf<Long>()
-        card(AudioPlaybackState(durationMs = 10_000L), onSeek = { seeks += it })
+        card(MediaPlaybackState(durationMs = 10_000L), onSeek = { seeks += it })
         compose.onNodeWithContentDescription(str(R.string.viewer_audio_position))
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.4f) }
         compose.waitForIdle()
@@ -116,7 +116,7 @@ class AudioPreviewUiTest {
     @Test
     fun draggingTheSliderMovesTheThumbBeforeTheSeekIsCommitted() {
         val seeks = mutableListOf<Long>()
-        card(AudioPlaybackState(durationMs = 10_000L), onSeek = { seeks += it })
+        card(MediaPlaybackState(durationMs = 10_000L), onSeek = { seeks += it })
         val slider = compose.onNodeWithContentDescription(str(R.string.viewer_audio_position)).assertIsDisplayed()
         slider.performTouchInput {
             down(center)
