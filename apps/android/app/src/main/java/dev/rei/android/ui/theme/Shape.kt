@@ -5,7 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
-/** No square corners. Cards and panels 18dp, bubbles 20dp with a 6dp tail, inputs, chips and buttons fully rounded, sheets 28dp. */
+/** No square corners. Cards, panels and chat bubbles 18dp, inputs, chips and buttons fully rounded, sheets 28dp. */
 object ReiShapes {
     val Card = RoundedCornerShape(18.dp)
     val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -14,11 +14,8 @@ object ReiShapes {
     /** Inputs, chips, buttons, badges. */
     val Pill = CircleShape
 
-    /** Your message: the tail corner is bottom-end. */
-    val BubbleUser = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp)
-
-    /** The assistant's reply: the tail corner is bottom-start. */
-    val BubbleAssistant = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 6.dp)
+    /** A chat bubble, yours or the assistant's: the side and the fill say whose it is, so there is no tail. */
+    val Bubble = RoundedCornerShape(18.dp)
 
     /** Inset blocks inside a bubble or card (code, tables, tool rows). */
     val Inset = RoundedCornerShape(12.dp)

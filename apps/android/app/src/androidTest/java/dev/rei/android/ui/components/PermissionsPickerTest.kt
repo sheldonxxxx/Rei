@@ -55,7 +55,6 @@ class PermissionsPickerTest {
                     onAttach = {},
                     onRemoveAttachment = {},
                     onModel = {},
-                    onEffort = {},
                     onPermissions = { open = true },
                 )
                 if (open) {
@@ -129,7 +128,7 @@ class PermissionsPickerTest {
             ReiTheme {
                 Composer(
                     state = ComposerState(agentName = "Rei"),
-                    onDraftChange = {}, onSend = {}, onStop = {}, onAttach = {}, onRemoveAttachment = {}, onModel = {}, onEffort = {},
+                    onDraftChange = {}, onSend = {}, onStop = {}, onAttach = {}, onRemoveAttachment = {}, onModel = {},
                 )
             }
         }

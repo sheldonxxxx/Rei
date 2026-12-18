@@ -205,6 +205,9 @@
     <string name="composer_steer_reply">Change this reply</string>
     <string name="composer_queue_reply">Send after this reply</string>
     <string name="composer_send_options">Send options</string>
+    <string name="composer_hint_steer">Send changes this reply. Hold Send to wait for it instead.</string>
+    <string name="composer_hint_queue">Send waits for this reply. Hold Send to change it instead.</string>
+    <string name="composer_hint_stop">Stop also cancels messages still waiting.</string>
     <string name="composer_effort_default">Default</string>
     <string name="chat_msg_steering">Steering</string>
     <string name="chat_context_usage">Context usage</string>
@@ -222,12 +225,11 @@
     <string name="composer_stop">Stop reply</string>
     <string name="composer_change">Change</string>
     <string name="composer_model_desc">Model: %1$s</string>
-    <string name="composer_effort_desc">Reasoning effort: %1$s</string>
-    <string name="composer_effort_chip">%1$s effort</string>
+    <string name="composer_model_effort_desc">Model: %1$s. Reasoning effort: %2$s</string>
     <string name="composer_effort_extra_high">Extra high</string>
     <string name="composer_permissions_desc">Permissions: %1$s. Change</string>
     <string name="composer_permissions_tooltip">Permissions for this chat</string>
-    <string name="composer_context_percent">%1$d%% of context</string>
+    <string name="composer_context_percent">%1$d%%</string>
     <string name="composer_context_desc">Context used: %1$d percent</string>
     <string name="composer_attach_title">Add to your message</string>
     <string name="composer_attach_files">Device files</string>
@@ -243,9 +245,9 @@
     <string name="composer_skills_title">Skills</string>
     <string name="composer_skills_empty">This agent has no skills to run yet.</string>
     <string name="composer_model_title">Model</string>
+    <string name="composer_model_effort_title">Model and effort</string>
     <string name="composer_model_default">Default (%1$s)</string>
     <string name="composer_effort_title">Reasoning effort</string>
-    <string name="composer_effort_empty">This model has no reasoning effort to choose.</string>
     <string name="composer_permissions_title">Permissions</string>
     <string name="composer_permissions_this_chat">This chat only.</string>
     <string name="composer_permissions_settings">Settings → Permissions</string>
@@ -258,6 +260,11 @@
     <string name="chat_profile_yolo_desc">Runs built-in actions automatically, including sends and irreversible actions. Logins still need you.</string>
     <string name="chat_msg_options">Message options</string>
     <string name="chat_msg_inspect">Inspect</string>
+    <string name="chat_msg_branch">Branch in new chat</string>
+    <string name="chat_msg_fork">Fork from here</string>
+    <string name="chat_msg_use_draft">Use as draft</string>
+    <string name="chat_msg_show_more">Show more</string>
+    <string name="chat_msg_show_less">Show less</string>
     <string name="chat_msg_version_title">Version</string>
     <string name="chat_msg_version_prev">Previous version</string>
     <string name="chat_msg_version_next">Next version</string>
@@ -322,10 +329,6 @@
     <plurals name="chat_activity_steps">
         <item quantity="one">%1$d step</item>
         <item quantity="other">%1$d steps</item>
-    </plurals>
-    <plurals name="chat_activity_hidden_steps">
-        <item quantity="one">+%1$d earlier step</item>
-        <item quantity="other">+%1$d earlier steps</item>
     </plurals>
 
     <!-- Approvals -->
@@ -481,7 +484,15 @@
     <string name="chat_empty_none_title">No chat open</string>
     <string name="chat_empty_loading_title">Loading chats</string>
     <string name="chat_empty_none_body">Start a new chat to talk with Rei.</string>
-    <string name="chat_empty_subtitle">Ask anything, or attach a file to start.</string>
+    <string name="chat_hero">What’s on your mind?</string>
+    <string name="chat_hero_home">Hi, I’m %1$s.</string>
+    <string name="chat_origin_started">Started by %1$s</string>
+    <string name="chat_origin_branched">Branched from %1$s</string>
+    <string name="chat_origin_forked">Forked from %1$s</string>
+    <string name="chat_origin_edited">Edited from %1$s</string>
+    <string name="chat_origin_retried">Retried from %1$s</string>
+    <string name="chat_origin_other">another chat</string>
+    <string name="chat_origin_deleted">a deleted chat</string>
     <string name="chat_clipboard_label">Message</string>
     <string name="chat_reconnecting">Reconnecting to Rei…</string>
     <string name="chat_retry_title">Retry from here?</string>

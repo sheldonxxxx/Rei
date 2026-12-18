@@ -342,7 +342,7 @@ private struct RuntimeSection {
       RuntimeSection(
         tab: "runs", title: "Messages during a reply",
         blurb:
-          "On, a message you send while a reply is running joins it after its current step, so the agent can change course. Off, it waits and gets its own reply. The Steer and Queue switch in the message box changes it for one message.",
+          "On, a message you send while a reply is running joins it after its current step, so the agent can change course. Off, it waits and gets its own reply. ⌘Return in the message box does the other for one message.",
         switches: [("steer", "Steer the running reply")]),
       RuntimeSection(
         tab: "runs", title: "Run limits",

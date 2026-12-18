@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +55,7 @@ import dev.rei.android.ui.components.ReiSheet
 import dev.rei.android.ui.components.SettingsChevron
 import dev.rei.android.ui.components.SettingsRow
 import dev.rei.android.ui.icons.ReiIcons
+import dev.rei.android.ui.theme.ReiShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -153,9 +156,36 @@ fun SkillSheet(skills: List<SkillOption>, loaded: Boolean, onDismiss: () -> Unit
     }
 }
 
+/** Model and reasoning effort together, as their one chip shows them. Effort comes first: it changes more often and is short. */
 @Composable
-fun ModelSheet(catalog: ModelCatalog, current: String?, onDismiss: () -> Unit, onSelect: (String?) -> Unit) {
-    ReiSheet(onDismiss = onDismiss, title = stringResource(R.string.composer_model_title)) {
+fun ModelSheet(
+    catalog: ModelCatalog,
+    current: String?,
+    onDismiss: () -> Unit,
+    onSelect: (String?) -> Unit,
+    levels: List<String> = emptyList(),
+    effort: String = "off",
+    onEffort: (String) -> Unit = {},
+) {
+    val choosable = levels.size > 1
+    ReiSheet(onDismiss = onDismiss, title = stringResource(if (choosable) R.string.composer_model_effort_title else R.string.composer_model_title)) {
+        if (choosable) {
+            Text(
+                stringResource(R.string.composer_effort_title),
+                Modifier.padding(horizontal = 24.dp),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                levels.forEach { level ->
+                    FilterChip(selected = effort == level, onClick = { onEffort(level) }, label = { Text(effortLabel(level)) }, shape = ReiShapes.Pill)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
         Column(Modifier.heightIn(max = 480.dp).selectableGroup()) {
             Choice(stringResource(R.string.composer_model_default, catalog.label(null)), selected = current == null, onClick = { onSelect(null) })
             LazyColumn {
@@ -163,18 +193,6 @@ fun ModelSheet(catalog: ModelCatalog, current: String?, onDismiss: () -> Unit, o
                     Choice(catalog.label(model), selected = current == model, onClick = { onSelect(model) })
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun EffortSheet(levels: List<String>, current: String, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
-    ReiSheet(onDismiss = onDismiss, title = stringResource(R.string.composer_effort_title)) {
-        if (levels.isEmpty()) {
-            Text(stringResource(R.string.composer_effort_empty), Modifier.padding(horizontal = 24.dp, vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.selectableGroup()) {
-            levels.forEach { level -> Choice(effortLabel(level), selected = current == level, onClick = { onSelect(level) }) }
         }
     }
 }

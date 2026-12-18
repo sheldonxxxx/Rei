@@ -34,6 +34,7 @@ struct ConversationView: View {
           .frame(maxWidth: .infinity).background(Ink.inset)
       }
       if let view = model.conversation {
+        ChatOrigin(model: model, session: view.session)
         Transcript(model: model, room: room)
         Composer(model: model, id: id, view: view, room: room)
       } else {
@@ -60,6 +61,50 @@ struct ConversationView: View {
   }
 }
 
+/// Where this chat came from, when an agent started it or it was branched from another.
+private struct ChatOrigin: View {
+  let model: Workspace
+  let session: Chat
+
+  private var source: (verb: String, id: String, message: String?, note: String)? {
+    if session.origin == "spawned" {
+      guard let parent = session.parentSessionId else { return ("Started by", "", nil, "") }
+      return ("Started by", parent, nil, "")
+    }
+    guard session.origin == "fork", let from = session.forkedFrom, from != .null else { return nil }
+    let verb =
+      from["edited"].flag
+      ? (from["retried"].flag ? "Retried from" : "Edited from")
+      : from["stepId"].text.isEmpty ? "Branched from" : "Forked from"
+    let moved = from["onAnotherVersion"].flag
+    let message = from["messageId"].text
+    return (
+      verb, from["sessionId"].text, moved || message.isEmpty ? nil : message,
+      moved ? " (on another version of this chat)" : ""
+    )
+  }
+
+  var body: some View {
+    if let source {
+      HStack(spacing: 6) {
+        Image(systemName: session.origin == "fork" ? "arrow.triangle.branch" : "arrow.turn.down.right")
+        Text(source.verb)
+        if let chat = model.chats.first(where: { $0.id == source.id }) {
+          Button { model.openChat(chat.id, message: source.message) } label: { Text(chat.name).underline().lineLimit(1) }
+            .buttonStyle(.plain).foregroundStyle(Ink.primary).help("Open this chat")
+          Text(source.note)
+        } else {
+          Text("a deleted chat")
+        }
+        Spacer(minLength: 0)
+      }
+      .font(.caption).foregroundStyle(Ink.support)
+      .padding(.horizontal, 16).padding(.vertical, 7)
+      .background(Ink.inset).overlay(alignment: .bottom) { Divider() }
+    }
+  }
+}
+
 /// One row of the transcript: a message, an approval group, or a run of memory chips.
 private enum ChatRow: Identifiable {
   case message(Message)
@@ -81,17 +126,21 @@ private struct Transcript: View {
   @State private var following = true
   @State private var scrollAnchor = TopScrollAnchor()
   @State private var highlighted: String?
+  @AppStorage("showDetails") private var details = false
   @Environment(\.scenePhase) private var phase
 
   var body: some View {
     let all = model.messages
     let outcomes = ChatRules.outcomes(all)
     let quiet = ChatRules.quietRuns(room.allRuns, outcomes: outcomes, messages: all)
-    let shown = ChatRules.liftApprovalCards(all).filter {
-      !ChatRules.isNoise($0, quiet: quiet) && !ChatRules.isApprovalEcho($0)
+    let anchors = Self.anchors(room.allRuns, messages: all)
+    let shown = ChatRules.liftApprovalCards(all).filter { m in
+      if ChatRules.isNoise(m, quiet: quiet) || ChatRules.isApprovalEcho(m) { return false }
+      // A trigger that started a reply is a Detail-mode line; its row stays only to hold the run's activity.
+      return m.role != "trigger" || m.runId == nil || details
+        || (anchors[m.id] ?? []).contains { !quiet.contains($0.id) && !$0.activitySteps.isEmpty }
     }
     let rows = Self.rows(shown)
-    let anchors = Self.anchors(room.allRuns, messages: all)
     let waiting = Set(
       all.compactMap { m -> String? in
         guard let run = m.runId, let a = m.approval, a.pending, a.resumesTool == true || a.groupId != nil else {
@@ -114,7 +163,9 @@ private struct Transcript: View {
     let latestReply = all.last { $0.role == "assistant" }
     let latestShownReply = shown.last { $0.role == "assistant" }?.id
     let busy = model.conversation?.busy == true
-    let thinking = busy && (all.last?.role == "user" || all.last == nil)
+    // A message waiting its turn sits under a reply that is still streaming; the dots are for nothing streamed yet.
+    let thinking =
+      busy && (all.last?.role == "user" || all.last == nil) && !all.contains { $0.status == "streaming" }
     let canLoadOlder =
       model.targetMessage == nil
       && ((model.cursor != nil && !model.loadingHistory && model.historyError == nil)
@@ -122,7 +173,7 @@ private struct Transcript: View {
 
     ScrollViewReader { proxy in
       Scroller {
-        LazyVStack(alignment: .leading, spacing: 28) {
+        LazyVStack(alignment: .leading, spacing: ChatMetrics.gap) {
           if model.loadingHistory || room.loadingOlder {
             HStack(spacing: 8) {
               ProgressView().controlSize(.small)
@@ -154,12 +205,13 @@ private struct Transcript: View {
             case .memory(let messages):
               ChatMemoryChips(messages: messages, model: model)
             case .message(let message):
-              VStack(alignment: .leading, spacing: 10) {
+              VStack(alignment: .leading, spacing: 14) {
                 ChatMessageRow(
                   message: message, model: model, room: room,
                   shortcuts: message.id == newestPending,
                   highlighted: highlighted == message.id,
-                  latest: message.id == latestShownReply
+                  latest: message.id == latestShownReply, details: details,
+                  waiting: message.runId.map(waiting.contains) == true
                 )
                 .id(message.id)
                 ForEach(anchors[message.id] ?? []) { run in
@@ -171,22 +223,19 @@ private struct Transcript: View {
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.top, message.role == "user" && row.id != rows.first?.id ? 8 : 0)
+              .padding(.top, message.role == "user" && row.id != rows.first?.id ? ChatMetrics.turnGap : 0)
             }
           }
           if thinking {
-            HStack(spacing: 10) {
-              ChatAvatar(avatar: room.agent.avatar, size: 26)
-              ChatThinking()
-            }
+            ChatThinking().replyBubble(compact: true)
           }
           if let failure = model.conversation?.live.runFailure, failure["canContinue"].flag {
             ChatRunFailure(failure: failure, model: model)
           }
           Color.clear.frame(height: 1).id("bottom")
         }
-        .padding(.horizontal, 28).padding(.vertical, 24)
-        .frame(maxWidth: 820).frame(maxWidth: .infinity)
+        .padding(.horizontal, 24).padding(.vertical, 28)
+        .frame(maxWidth: ChatMetrics.column + 48).frame(maxWidth: .infinity)
         .clampsScrollToContent()
         .followsBottom($following)
         .loadsOlderAtTop(anchor: scrollAnchor, enabled: canLoadOlder, threshold: 320) {
@@ -265,23 +314,37 @@ private struct Transcript: View {
       }
       .overlay {
         if all.isEmpty && model.cursor == nil && !busy {
-          VStack(spacing: 10) {
-            ChatAvatar(avatar: room.agent.avatar, size: 56)
-            Text(model.agent?.name ?? "Rei").font(.title2.bold())
-            Text("Send a message to start.").foregroundStyle(Ink.support)
+          GeometryReader { space in
+            VStack(spacing: 14) {
+              ChatAvatar(avatar: room.agent.avatar, size: 48)
+              Text(greeting).font(.system(size: 26, weight: .semibold)).multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 24).padding(.top, space.size.height * 0.16)
+            .frame(maxWidth: .infinity).padding(.trailing, Scroller<EmptyView>.gutter)
           }
         }
       }
       .overlay(alignment: .bottom) {
         if !following && !all.isEmpty {
-          Button("Jump to Latest", systemImage: "arrow.down") {
+          Button {
             following = true
             proxy.scrollTo("bottom", anchor: .bottom)
+          } label: {
+            Image(systemName: "arrow.down").font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.primary)
+              .frame(width: 36, height: 36).background(Ink.card, in: Circle())
+              .overlay { Circle().strokeBorder(Ink.divider) }
+              .shadow(color: .black.opacity(0.14), radius: 6, y: 2).contentShape(Circle())
           }
-          .buttonStyle(.bordered).controlSize(.small).clipShape(Capsule()).padding(.bottom, 10)
+          .buttonStyle(.plain).help("Jump to latest").accessibilityLabel("Jump to latest")
+          .padding(.bottom, 10).padding(.trailing, Scroller<EmptyView>.gutter)
         }
       }
     }
+  }
+
+  private var greeting: String {
+    if model.conversation?.session.origin == "home", let name = model.agent?.name { return "Hi, I’m \(name)." }
+    return "What’s on your mind?"
   }
 
   /// Groups approval requests of one tool round into one card, and consecutive memory changes into one chip row.
@@ -331,15 +394,18 @@ private struct ChatMessageRow: View {
   let shortcuts: Bool
   let highlighted: Bool
   let latest: Bool
+  let details: Bool
+  let waiting: Bool
   @State private var hover = false
-  @State private var editing = false
-  @State private var editText = ""
   @State private var forking = false
+  @State private var branching = false
+  @State private var resultShown = false
 
   var body: some View {
     Group {
       switch message.role {
-      case "user": user
+      case "user":
+        if let from = message.from, from != .null { brief(from) } else { user }
       case "assistant": assistant
       case "approval":
         if let approval = message.approval {
@@ -355,8 +421,8 @@ private struct ChatMessageRow: View {
             },
             openBrowser: { room.browserOpen = true })
         }
-      case "report": report
-      case "trigger": trigger
+      case "report": report(message.report ?? .null)
+      case "trigger": trigger(message.trigger ?? .null)
       default: notice
       }
     }
@@ -364,7 +430,6 @@ private struct ChatMessageRow: View {
     .background(highlighted ? Ink.attention.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
     .animation(.easeOut(duration: 0.3), value: highlighted)
     .onHover { hover = $0 }
-    .sheet(isPresented: $editing) { editSheet }
     .sheet(isPresented: $forking) {
       if let id = model.selection {
         ForkSheet(model: model, chatID: id, messageID: message.id)
@@ -372,38 +437,71 @@ private struct ChatMessageRow: View {
     }
   }
 
-  // A message you sent: right-aligned on an inset surface.
-  private var user: some View {
-    VStack(alignment: .trailing, spacing: 6) {
-      if message.steer == true {
-        Label("Sent while the reply was running", systemImage: "arrow.turn.down.right")
-          .font(.caption).foregroundStyle(Ink.support)
+  // A message you sent: right-aligned, with its skills and files inside.
+  @ViewBuilder private var user: some View {
+    if room.edit?.id == message.id {
+      ChatMessageEditor(model: model, room: room, message: message)
+    } else {
+      VStack(alignment: .trailing, spacing: 5) {
+        if let via { Text("via " + via).font(.caption).foregroundStyle(Ink.support) }
+        ChatTrailing {
+          VStack(alignment: .leading, spacing: 8) {
+            skillChips
+            if !message.text.isEmpty { ChatPlainText(text: message.text, mentions: message.mentions ?? [], model: model) }
+            attachments
+          }
+          .mineBubble()
+        }
+        if message.status == "pending" {
+          Text(message.steer == true ? "Steering" : "Queued").font(.caption).foregroundStyle(Ink.support)
+        } else if message.status == "aborted" {
+          HStack(spacing: 8) {
+            Text("Cancelled before running").foregroundStyle(Ink.support)
+            Button("Use as Draft") { room.restore = message }.buttonStyle(.link)
+          }.font(.caption)
+        }
+        userFooter
       }
-      if !message.text.isEmpty {
-        Reading(text: message.text, model: model)
-          .padding(.horizontal, 14).padding(.vertical, 10)
-          .background(Ink.inset, in: RoundedRectangle(cornerRadius: 16))
-          .frame(maxWidth: 620, alignment: .trailing)
-      }
-      chips
-      attachments
-      userFooter
+      .frame(maxWidth: .infinity, alignment: .trailing)
     }
-    .frame(maxWidth: .infinity, alignment: .trailing)
+  }
+
+  /// The surface a button or form sent this message from.
+  private var via: String? {
+    guard let action = message.surfaceAction, action != .null else { return nil }
+    let id = action["surfaceId"].text
+    for item in model.messages.reversed() {
+      for part in item.parts ?? [] where part.surface?["surfaceId"].text == id {
+        if let title = part.surface?["title"].text, !title.isEmpty { return title }
+      }
+    }
+    return "a surface"
+  }
+
+  /// A brief or follow-up another chat's agent wrote, so it is not shown as your own bubble.
+  private func brief(_ from: Value) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 4) {
+        Text("From").foregroundStyle(Ink.support)
+        ChatLink(model: model, id: from["sessionId"].text, title: from["title"].text)
+      }.font(.caption.weight(.medium))
+      Reading(text: message.text, model: model)
+    }
+    .padding(14)
+    .background(Ink.reply.opacity(0.5), in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+    .overlay { RoundedRectangle(cornerRadius: ChatMetrics.corner).strokeBorder(Ink.divider).allowsHitTesting(false) }
   }
 
   private var assistant: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 8) {
-        ChatAvatar(avatar: room.agent.avatar, size: 24)
-        Text(model.agent?.name ?? "Rei").font(.callout.weight(.semibold))
-      }
-      if let thoughts = message.thinking, !thoughts.joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    VStack(alignment: .leading, spacing: 12) {
+      if details, let thoughts = message.thinking,
+        !thoughts.joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
         DisclosureGroup {
           Text(thoughts.joined(separator: "\n\n")).font(.callout).foregroundStyle(Ink.support).textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
-          Label("Thought", systemImage: "brain").font(.callout).foregroundStyle(Ink.support)
+          Label("Thinking", systemImage: "brain").font(.callout).foregroundStyle(Ink.support)
         }
       }
       if let parts = message.parts, parts.contains(where: { $0.surface != nil }) {
@@ -411,78 +509,150 @@ private struct ChatMessageRow: View {
           if let surface = parts[index].surface {
             SurfaceCard(surface: surface, model: model).id(surface["surfaceId"].text)
           } else if let text = parts[index].text, !text.isEmpty {
-            Reading(text: text, model: model)
+            Reading(text: text, model: model, fits: true).replyBubble()
           }
         }
       } else if !message.text.isEmpty {
-        Reading(text: message.text, model: model)
-      } else if message.status == "streaming" {
-        ChatThinking()
+        Reading(text: message.text, model: model, fits: true).replyBubble()
+      } else if message.status == "streaming" && !waiting {
+        ChatThinking().replyBubble(compact: true)
       }
       attachments
       if message.status == "error" {
-        Label(message.error?.message ?? "The reply failed.", systemImage: "exclamationmark.triangle")
-          .foregroundStyle(Ink.error).textSelection(.enabled)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          Image(systemName: "exclamationmark.triangle")
+          Text(message.error?.message ?? "The reply failed.").textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout).foregroundStyle(Ink.error)
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .background(Ink.error.opacity(0.1), in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
       } else if message.status == "aborted" {
-        Label("Stopped", systemImage: "stop.circle").font(.callout).foregroundStyle(Ink.support)
+        Text("Stopped").font(.caption).foregroundStyle(Ink.support)
       }
-      assistantFooter
+      assistantFooter.padding(.top, -6)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private var report: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Label(
-        message.report?["title"].text.isEmpty == false ? message.report!["title"].text : "Report from a worker",
-        systemImage: "doc.text.magnifyingglass"
-      ).font(.headline)
-      if !message.report!["sessionId"].text.isEmpty {
-        ChatLink(model: model, id: message.report!["sessionId"].text, title: "Open the worker’s chat")
+  /// A finished session as one slim line; its result opens under it.
+  private func report(_ report: Value) -> some View {
+    let outcome = report["outcome"].text
+    let summary = report["summary"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let verb = outcome == "failed" ? "failed" : outcome == "cancelled" ? "was cancelled" : "finished"
+    let symbol = outcome == "failed" ? "exclamationmark.triangle" : outcome == "cancelled" ? "stop" : "checkmark"
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 10) {
+        Image(systemName: symbol).foregroundStyle(outcome == "failed" ? Ink.error : Ink.support)
+        Text((report["title"].text.isEmpty ? "A chat" : report["title"].text) + " " + verb).fontWeight(.medium)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 8)
+        if !summary.isEmpty {
+          Button(resultShown ? "Hide Result" : "Show Result") { resultShown.toggle() }
+        }
+        if !report["sessionId"].text.isEmpty {
+          Button("Open Chat", systemImage: "arrow.up.right") {
+            model.openChat(
+              report["sessionId"].text, message: report["resultId"].text.isEmpty ? nil : report["resultId"].text)
+          }
+        }
       }
-      Reading(text: message.text, model: model)
+      .buttonStyle(.borderless).foregroundStyle(Ink.support)
+      if resultShown {
+        Reading(text: summary, model: model)
+        if report["resultChars"].numeric > Double(report["summary"].text.utf16.count) {
+          Text("Showing the start of the result. Open the chat for the rest.").font(.caption).foregroundStyle(Ink.support)
+        }
+      }
     }
-    .card(padding: 14)
+    .font(.callout)
+    .padding(.horizontal, 12).padding(.vertical, 9)
+    .background(Ink.reply.opacity(0.5), in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+    .overlay { RoundedRectangle(cornerRadius: ChatMetrics.corner).strokeBorder(Ink.divider).allowsHitTesting(false) }
   }
 
-  private var trigger: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      Label(
-        "Started by " + (message.trigger?["name"].text.isEmpty == false ? "“\(message.trigger!["name"].text)”" : "a trigger"),
-        systemImage: "clock.arrow.circlepath"
-      ).font(.callout.weight(.medium)).foregroundStyle(Ink.support)
-      if !message.text.isEmpty { Reading(text: message.text, model: model) }
+  /// A trigger's line: a notify is a centered pill; a report, failure or pause is a box. One that only started a
+  /// reply is a Detail-mode line, since the reply says the rest.
+  @ViewBuilder private func trigger(_ trigger: Value) -> some View {
+    let kind = trigger["kind"].text
+    let name = trigger["triggerName"].text.isEmpty ? "Trigger" : trigger["triggerName"].text
+    let text = trigger["text"].text.isEmpty ? message.text : trigger["text"].text
+    let tint = kind == "failed" ? Ink.error : kind == "paused" ? Ink.attentionText : Ink.primary
+    let fill = kind == "failed" ? Ink.error.opacity(0.1) : kind == "paused" ? Ink.attentionSoft : Ink.reply
+    let shape = RoundedRectangle(cornerRadius: ChatMetrics.corner)
+    if message.runId != nil {
+      if details {
+        HStack(spacing: 10) {
+          Text("Background result · " + name).lineLimit(1)
+          Spacer(minLength: 8)
+          if !trigger["sessionId"].text.isEmpty {
+            ChatLink(model: model, id: trigger["sessionId"].text, title: "Open chat")
+          }
+        }
+        .font(.callout).foregroundStyle(Ink.support)
+        .padding(.horizontal, 12).padding(.vertical, 8).background(Ink.reply, in: shape)
+      }
+    } else if kind == "notify" {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Image(systemName: "bell").foregroundStyle(Ink.support)
+        Text("\(Text(name).fontWeight(.semibold))  \(text)").textSelection(.enabled)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      .font(.callout)
+      .padding(.horizontal, 12).padding(.vertical, 5).background(fill, in: shape)
+      .frame(maxWidth: .infinity)
+    } else {
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 8) {
+          Image(systemName: "clock").foregroundStyle(kind == "report" ? Ink.support : tint)
+          Text(name).fontWeight(.semibold)
+          Spacer(minLength: 8)
+          if !trigger["sessionId"].text.isEmpty {
+            ChatLink(model: model, id: trigger["sessionId"].text, title: "Open run").font(.caption.weight(.medium))
+          }
+        }
+        if kind == "report" {
+          Reading(text: text, model: model)
+        } else {
+          Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .font(.callout).foregroundStyle(tint)
+      .padding(.horizontal, 12).padding(.vertical, 9).background(fill, in: shape)
     }
   }
 
-  private var notice: some View {
-    HStack(spacing: 10) {
-      Rectangle().fill(Ink.divider).frame(height: 1)
-      Text(message.role == "compaction" ? "Older messages were summarized" : message.text)
-        .font(.caption).foregroundStyle(Ink.support).multilineTextAlignment(.center).layoutPriority(1)
-      Rectangle().fill(Ink.divider).frame(height: 1)
+  @ViewBuilder private var notice: some View {
+    let divides = message.role == "compaction" || message.role == "reset"
+    HStack(spacing: 12) {
+      if divides { Rectangle().fill(Ink.divider).frame(height: 1) }
+      Text(message.text.isEmpty && message.role == "compaction" ? "Older messages were summarized" : message.text)
+        .font(divides ? .caption : .callout).foregroundStyle(Ink.support).multilineTextAlignment(.center)
+        .textSelection(.enabled).layoutPriority(1)
+      if divides { Rectangle().fill(Ink.divider).frame(height: 1) }
     }
-    .padding(.vertical, 2)
+    .frame(maxWidth: .infinity)
   }
 
-  @ViewBuilder private var chips: some View {
+  @ViewBuilder private var skillChips: some View {
     let skills = (message.selectedSkills ?? []).map { $0["name"].text.isEmpty ? $0["id"].text : $0["name"].text }
     if !skills.isEmpty {
-      HStack(spacing: 6) {
+      HStack(spacing: 4) {
         ForEach(skills, id: \.self) { Badge(text: $0, systemImage: "wand.and.stars") }
       }
+      .accessibilityElement(children: .contain).accessibilityLabel("Skills")
     }
   }
 
   @ViewBuilder private var attachments: some View {
     if let files = message.attachments, !files.isEmpty, let id = model.selection {
-      HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 6) {
         ForEach(files) { file in
           DocumentLink(model: model, item: PreviewItem(path: "sessions/\(id)/attachments/\(file.id)", name: file.name))
             .disabled(file.unavailable != nil)
             .padding(.horizontal, 10).padding(.vertical, 6)
             .background(Ink.card, in: RoundedRectangle(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.divider) }
+            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.divider).allowsHitTesting(false) }
         }
       }
     }
@@ -500,7 +670,7 @@ private struct ChatMessageRow: View {
   private var canFork: Bool { message.role == "assistant" && message.forkable == true && model.selection != nil }
 
   private var inspectRun: String? {
-    guard message.role == "assistant", let run = message.runId,
+    guard details, message.role == "assistant", let run = message.runId,
       room.allRuns.contains(where: { $0.id == run })
     else { return nil }
     return run
@@ -510,12 +680,7 @@ private struct ChatMessageRow: View {
     if isVersioned || canEdit || !message.text.isEmpty {
       HStack(spacing: 8) {
         versionControls
-        if canEdit {
-          footerButton("Edit", systemImage: "pencil") {
-            editText = message.text
-            editing = true
-          }
-        }
+        if canEdit { footerButton("Edit", systemImage: "pencil") { room.edit = .init(message) } }
         if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy message") }
       }
       .opacity(showsActions ? 1 : 0.0001)
@@ -548,7 +713,7 @@ private struct ChatMessageRow: View {
     let run = message.runId.flatMap { id in room.allRuns.first { $0.id == id } }
     let finished = finishedLine(run: run)
     let hasActions = done && (!message.text.isEmpty || canFork || inspectRun != nil)
-    return VStack(alignment: .leading, spacing: 6) {
+    return VStack(alignment: .leading, spacing: 5) {
       if let finished {
         Text(finished)
           .font(.caption).monospacedDigit().foregroundStyle(Ink.support)
@@ -558,7 +723,12 @@ private struct ChatMessageRow: View {
         HStack(spacing: 8) {
           if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy reply") }
           if canFork {
-            footerButton("Fork from here", systemImage: "arrow.triangle.branch") { forking = true }
+            // Detail mode's fork asks first; here the branch opens straight away.
+            if details {
+              footerButton("Fork from here", systemImage: "arrow.triangle.branch") { forking = true }
+            } else {
+              footerButton("Branch in new chat", systemImage: "arrow.triangle.branch") { branch() }.disabled(branching)
+            }
           }
           if let inspectRun {
             footerButton("Inspect", systemImage: "eye") { room.openInspector(run: inspectRun) }
@@ -584,21 +754,14 @@ private struct ChatMessageRow: View {
     IconButton(label, systemImage: systemImage, action: action).foregroundStyle(Ink.support)
   }
 
-  private var editSheet: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Edit and resend").font(.headline)
-      TextEditor(text: $editText).font(.system(size: 16))
-      HStack {
-        Spacer()
-        Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-        Button("Resend") {
-          guard let id = model.selection else { return }
-          let text = editText
-          editing = false
-          Task { await model.action("sessions/\(id)/edit", ["messageId": message.id, "text": text]) }
-        }.disabled(editText.isEmpty).buttonStyle(.borderedProminent)
-      }
-    }.padding(20).frame(width: 500, height: 300)
+  /// Opens a copy of the chat up to this reply, straight away.
+  private func branch() {
+    guard let id = model.selection, !branching else { return }
+    branching = true
+    Task {
+      do { try await model.fork(id, at: message.id) } catch { model.report(error) }
+      branching = false
+    }
   }
 }
 

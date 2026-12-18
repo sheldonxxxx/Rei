@@ -96,6 +96,7 @@ struct ComposerWorkspaceChip: View {
           }
           .frame(maxWidth: 200, alignment: .leading)
         }
+        .fixedSize().padding(.leading, 14)
         .help("Where this chat works")
         .accessibilityLabel("Works in: \(label). Change")
         .popover(isPresented: $showing, arrowEdge: .top) {

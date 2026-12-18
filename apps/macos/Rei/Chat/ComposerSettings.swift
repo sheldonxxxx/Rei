@@ -57,8 +57,8 @@ struct ComposerModelMenu: View {
       } label: {
         Text(title) + Text("  " + AgentWords.effort(room.agent.effort)).foregroundStyle(Ink.support.opacity(0.7))
       }
-      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .frame(maxWidth: 280, alignment: .leading)
+      .menuStyle(.button).menuIndicator(.hidden).lineLimit(1)
+      .frame(maxWidth: 280, alignment: .trailing).fixedSize()
       .disabled(saving)
       .help("Model and thinking effort for \(agentName). Applies from the next reply.")
       .accessibilityLabel("Model: \(title), thinking effort: \(AgentWords.effort(room.agent.effort))")

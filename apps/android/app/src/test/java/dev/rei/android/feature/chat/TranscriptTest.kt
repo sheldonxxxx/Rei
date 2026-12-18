@@ -162,6 +162,12 @@ class TranscriptTest {
     }
 
     @Test
+    fun thinkingStaysAwayWhileAReplyIsWrittenAboveAQueuedMessage() {
+        val messages = listOf(user("u1"), reply("a1", "r1", text = "partial", status = "streaming"), user("u2"))
+        assertEquals(listOf("u1", "a1", "u2"), keys(buildTranscript(messages, emptyList(), null, true)))
+    }
+
+    @Test
     fun thinkingNeverShowsWhileAnApprovalWaits() {
         // The approval is last: nothing is thinking, the run waits for the owner.
         val atEnd = buildTranscript(listOf(user("u1"), approval("p1", "r1")), emptyList(), null, true)

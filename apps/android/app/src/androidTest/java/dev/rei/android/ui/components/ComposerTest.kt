@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
@@ -45,6 +48,7 @@ class ComposerTest {
     private var stopped = 0
     private var attached = 0
     private var model = 0
+    private var usage = 0
     private var removed: AttachmentRef? = null
 
     private fun show(
@@ -66,7 +70,7 @@ class ComposerTest {
                     onAttach = { attached++ },
                     onRemoveAttachment = { removed = it },
                     onModel = { model++ },
-                    onEffort = {},
+                    onContextUsage = { usage++ },
                     onBusySend = onBusySend,
                     references = references,
                     onContextSelect = onContextSelect,
@@ -94,16 +98,35 @@ class ComposerTest {
     }
 
     @Test
-    fun aBusyReplyNamesTheConfiguredActionAndOffersAnAlternative() {
+    fun aDraftDuringAReplyBringsSendBackBesideStopWithTheOtherWayOnALongPress() {
         val modes = mutableListOf<BusySendMode>()
         show(ComposerState(draft = "Keep this draft", running = true, busySendMode = BusySendMode.Queue), onBusySend = { modes += it })
-        compose.onNodeWithText(str(R.string.composer_queue_reply)).performClick()
-        compose.onNodeWithContentDescription(str(R.string.composer_send_options)).performClick()
+        val send = compose.onNodeWithContentDescription(str(R.string.composer_queue_reply))
+        send.performClick()
+        send.performTouchInput { longClick() }
         compose.onNodeWithText(str(R.string.composer_steer_reply)).performClick()
         compose.onNodeWithContentDescription(str(R.string.composer_stop)).performClick()
         compose.onNodeWithText("Keep this draft").assertExists()
+        compose.onNodeWithText(str(R.string.composer_hint_queue)).assertExists()
         assertEquals(listOf(BusySendMode.Queue, BusySendMode.Steer), modes)
         assertEquals(1, stopped)
+    }
+
+    @Test
+    fun talkBackCanSendTheOtherWayWithoutALongPress() {
+        val modes = mutableListOf<BusySendMode>()
+        show(ComposerState(draft = "Also check the fares", running = true, busySendMode = BusySendMode.Steer), onBusySend = { modes += it })
+        val actions = compose.onNodeWithContentDescription(str(R.string.composer_steer_reply))
+            .fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        compose.runOnIdle { actions.single { it.label == str(R.string.composer_queue_reply) }.action() }
+        assertEquals(listOf(BusySendMode.Queue), modes)
+    }
+
+    @Test
+    fun stopSaysItAlsoCancelsWaitingMessages() {
+        show(ComposerState(running = true, queued = true), onBusySend = {})
+        compose.onNodeWithText(str(R.string.composer_hint_stop)).assertExists()
+        compose.onNodeWithContentDescription(str(R.string.composer_steer_reply)).assertDoesNotExist()
     }
 
     @Test
@@ -134,9 +157,10 @@ class ComposerTest {
     }
 
     @Test
-    fun theContextMeterIncludesItsThreshold() {
-        show(ComposerState(contextPercent = 70))
-        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 70)).assertExists()
+    fun theContextRingOpensTheBreakdownAndSaysItsNumberOnceItMatters() {
+        show(ComposerState(contextPercent = 69))
+        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 69)).performClick()
+        assertEquals(1, usage)
     }
 
     @Test
@@ -156,8 +180,7 @@ class ComposerTest {
     fun theAttachButtonAndModelChipAreReachable() {
         show(ComposerState(agentName = "Rei", modelLabel = "GPT 5", effortLabel = "Medium"))
         compose.onNodeWithContentDescription(str(R.string.composer_attach)).performClick()
-        compose.onNodeWithContentDescription(str(R.string.composer_model_desc, "GPT 5")).performClick()
-        compose.onNodeWithContentDescription(str(R.string.composer_effort_desc, "Medium")).assertExists()
+        compose.onNodeWithContentDescription(str(R.string.composer_model_effort_desc, "GPT 5", "Medium")).performClick()
         assertEquals(1, attached)
         assertEquals(1, model)
     }
@@ -191,14 +214,8 @@ class ComposerTest {
     }
 
     @Test
-    fun theContextMeterAppearsOnlyWhenTheChatIsGettingFull() {
-        show(ComposerState(agentName = "Rei", contextPercent = 40))
-        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 40)).assertDoesNotExist()
-    }
-
-    @Test
-    fun theContextMeterShowsWhenFull() {
-        show(ComposerState(agentName = "Rei", contextPercent = 82))
-        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 82)).assertExists()
+    fun theContextRingIsAbsentUntilTheModelHasReported() {
+        show(ComposerState(agentName = "Rei", modelLabel = "GPT 5"))
+        compose.onNodeWithContentDescription(str(R.string.composer_context_desc, 0)).assertDoesNotExist()
     }
 }

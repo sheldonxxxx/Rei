@@ -270,6 +270,10 @@ struct ChatRun: Identifiable {
   var live: Bool { ["running", "queued"].contains(status) }
   var trigger: String { value["triggerMessageId"].text }
   var steps: [ChatStep] { value["steps"].list.map(ChatStep.init) }
+  /// The tool calls the transcript lists; a Surface that worked shows itself in the reply.
+  var activitySteps: [ChatStep] {
+    steps.filter { $0.type == "tool.call" && !($0.isSurface && $0.status != "error") }
+  }
   var totals: Value { value["totals"] }
   var outputTokensPerSecond: Double? {
     guard case .number(let value) = totals["outputTokensPerSecond"], value.isFinite else { return nil }

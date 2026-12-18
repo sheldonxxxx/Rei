@@ -1,9 +1,14 @@
 package dev.rei.android.ui.components.chat
 
 import android.text.format.DateFormat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,10 +17,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,40 +35,46 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.Message
 import dev.rei.android.data.MessageMention
-import dev.rei.android.data.ReplyError
 import dev.rei.android.data.MessagePart
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.ReplyError
+import dev.rei.android.data.SkillOption
 import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviewSurface
@@ -68,15 +82,34 @@ import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.components.markdown.ReiMarkdown
+import dev.rei.android.ui.components.markdown.openExternalLink
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.LocalMotionScale
 import dev.rei.android.ui.theme.ReiEnter
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 import dev.rei.android.ui.theme.arrive
+import dev.rei.android.ui.theme.tabular
 import java.util.Date
+import kotlin.math.roundToInt
 
-/** Your message: right-aligned in `surfaceContainerHigh`, up to 85 % of the width. No arrival animation: you just wrote it. */
+/** Lines of your own message shown before Show more. */
+private const val CollapsedLines = 6
+
+/** What the row under your message offers. A null action is not shown; the long-press sheet keeps the rest. */
+@Immutable
+data class UserActions(
+    val onCopy: () -> Unit,
+    val onEdit: (() -> Unit)? = null,
+    val onSwitchVersion: ((next: Boolean) -> Unit)? = null,
+    /** Puts a message that never ran back in the composer. */
+    val onUseDraft: (() -> Unit)? = null,
+)
+
+/**
+ * Your message: on the right, with its skills and attachments inside and its actions under it. No arrival animation: you
+ * just wrote it.
+ */
 @Composable
 fun UserBubble(
     message: Message,
@@ -84,12 +117,13 @@ fun UserBubble(
     modifier: Modifier = Modifier,
     highlighted: Boolean = false,
     onOpenAttachment: (AttachmentRef) -> Unit = {},
-    onShowVersions: () -> Unit = {},
     steering: Boolean = false,
+    actions: UserActions? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val opener = LocalWorkspaceOpener.current
     val optionsLabel = stringResource(R.string.chat_msg_options)
     val inlineMentions = remember(message.text, message.mentions) { messageMentionSpans(message.text, message.mentions) }
@@ -113,19 +147,22 @@ fun UserBubble(
             fontWeight = FontWeight.Medium, textDecoration = TextDecoration.None,
         ),
     )
-    val mentionText = remember(message.text, inlineMentions, colors, opener) {
+    val linkStyle = TextLinkStyles(style = SpanStyle(textDecoration = TextDecoration.Underline))
+    val body = remember(message.text, inlineMentions, colors, opener, context) {
         buildAnnotatedString {
-            var cursor = 0
-            for (mention in inlineMentions) {
-                append(message.text.substring(cursor, mention.start))
-                withLink(LinkAnnotation.Clickable(
-                    "mention-${mention.kind}-${mention.id}-${mention.start}", mentionStyle,
-                ) { openMention(mention) }) {
-                    append(message.text.substring(mention.start, mention.end))
-                }
-                cursor = mention.end
+            append(message.text)
+            for (mention in inlineMentions) addLink(
+                LinkAnnotation.Clickable("mention-${mention.kind}-${mention.id}-${mention.start}", mentionStyle) { openMention(mention) },
+                mention.start, mention.end,
+            )
+            for (link in webLinkSpans(message.text)) {
+                if (inlineMentions.any { link.first < it.end && it.start <= link.last }) continue
+                val address = message.text.substring(link)
+                addLink(
+                    LinkAnnotation.Clickable("link-${link.first}", linkStyle) { openExternalLink(context, address) },
+                    link.first, link.last + 1,
+                )
             }
-            append(message.text.substring(cursor))
         }
     }
     val mentionActions = mutableListOf<CustomAccessibilityAction>()
@@ -136,53 +173,134 @@ fun UserBubble(
         )
         mentionActions += CustomAccessibilityAction(label) { openMention(mention); true }
     }
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BubbleBox(Alignment.End, 0.85f) {
-            Surface(
-                shape = ReiShapes.BubbleUser,
-                color = lerp(colors.surfaceContainerHigh, colors.tertiaryContainer, flash),
-                contentColor = colors.onSurface,
-                modifier = Modifier
-                    .semantics {
-                        customActions = listOf(CustomAccessibilityAction(optionsLabel) { onLongPress(); true }) + mentionActions
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Surface(
+            shape = ReiShapes.Bubble,
+            color = lerp(colors.surfaceContainerHigh, colors.tertiaryContainer, flash),
+            contentColor = colors.onSurface,
+            modifier = Modifier
+                .mineWidth()
+                .semantics {
+                    customActions = listOf(CustomAccessibilityAction(optionsLabel) { onLongPress(); true }) + mentionActions
+                }
+                .pointerInput(onLongPress) {
+                    detectTapGestures(onLongPress = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    })
+                },
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (message.skills.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        message.skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
                     }
-                    .pointerInput(onLongPress) {
-                        detectTapGestures(onLongPress = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongPress()
-                        })
-                    },
-            ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (message.text.isNotBlank()) {
-                        if (inlineMentions.isEmpty()) Text(message.text, style = MaterialTheme.typography.bodyLarge)
-                        else Text(mentionText, style = MaterialTheme.typography.bodyLarge)
+                }
+                if (message.text.isNotBlank()) ClampedText(body, message.id)
+                if (extraMentions.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        extraMentions.forEach { mention -> MentionPill(mention) { openMention(mention) } }
                     }
-                    if (extraMentions.isNotEmpty()) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            extraMentions.forEach { mention -> MentionPill(mention) { openMention(mention) } }
-                        }
-                    }
-                    message.attachments.forEach { label ->
-                        val file = message.fileReferences.firstOrNull { it.name == label }
-                        AttachmentLabel(label, if (file != null) ({ onOpenAttachment(file) }) else null)
-                    }
+                }
+                message.attachments.forEach { label ->
+                    val file = message.fileReferences.firstOrNull { it.name == label }
+                    AttachmentLabel(label, if (file != null) ({ onOpenAttachment(file) }) else null)
                 }
             }
         }
-        message.versions?.let { versions ->
-            TextButton(onClick = onShowVersions, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.chat_msg_version_of, versions.index, versions.count), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-            }
+        val status = when {
+            message.status == "aborted" -> R.string.chat_msg_cancelled
+            steering -> R.string.chat_msg_steering
+            message.status == "pending" -> R.string.chat_msg_queued
+            else -> null
         }
-        if (message.status == "aborted") {
-            Text(stringResource(R.string.chat_msg_cancelled), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
-        } else if (message.status == "pending" || steering) {
-            Text(stringResource(if (steering) R.string.chat_msg_steering else R.string.chat_msg_queued),
-                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
-        }
+        if (status != null) MessageStatus(stringResource(status))
+        if (actions != null) UserActionRow(message, actions)
     }
 }
+
+/** The quiet word under your message: Queued, Steering, Sending…, Cancelled before running. */
+@Composable
+private fun MessageStatus(text: String) {
+    Text(
+        text,
+        Modifier.padding(top = 6.dp, end = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Your text as you typed it, cut at [CollapsedLines] with Show more when it runs longer. */
+@Composable
+private fun ClampedText(text: AnnotatedString, key: String) {
+    var expanded by rememberSaveable(key) { mutableStateOf(false) }
+    var overflows by remember(text) { mutableStateOf(false) }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodyLarge,
+        maxLines = if (expanded) Int.MAX_VALUE else CollapsedLines,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { if (!expanded) overflows = it.hasVisualOverflow },
+    )
+    if (overflows || expanded) {
+        Text(
+            stringResource(if (expanded) R.string.chat_msg_show_less else R.string.chat_msg_show_more),
+            Modifier
+                .actionRow()
+                .clickable(role = Role.Button) { expanded = !expanded }
+                .heightIn(min = 48.dp)
+                .wrapContentHeight(),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun UserActionRow(message: Message, actions: UserActions) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.actionRow(), verticalAlignment = Alignment.CenterVertically) {
+        val versions = message.versions
+        val switch = actions.onSwitchVersion
+        if (versions != null) {
+            if (switch != null) ReiIconButton(
+                ReiIcons.Back, stringResource(R.string.chat_msg_version_prev), { switch(false) },
+                enabled = versions.index > 1, tint = quiet, iconSize = 16.dp,
+            )
+            val versionDesc = stringResource(R.string.chat_msg_version_of, versions.index, versions.count)
+            Text(
+                stringResource(R.string.chat_msg_version_ratio, versions.index, versions.count),
+                Modifier.semantics { contentDescription = versionDesc },
+                style = MaterialTheme.typography.bodySmall.tabular(),
+                color = quiet,
+            )
+            if (switch != null) ReiIconButton(
+                ReiIcons.Forward, stringResource(R.string.chat_msg_version_next), { switch(true) },
+                enabled = versions.index < versions.count, tint = quiet, iconSize = 16.dp,
+            )
+        }
+        actions.onUseDraft?.let { use ->
+            TextButton(onClick = use, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.chat_msg_use_draft), color = quiet)
+            }
+        }
+        actions.onEdit?.let { ReiIconButton(ReiIcons.Edit, stringResource(R.string.common_edit), it, tint = quiet, iconSize = 16.dp) }
+        if (message.text.isNotBlank()) CopyButton(actions.onCopy)
+    }
+}
+
+private val WebLink = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+
+/** Web addresses in what you typed, without the punctuation that ends the sentence around them. */
+internal fun webLinkSpans(text: String): List<IntRange> = WebLink.findAll(text).mapNotNull { match ->
+    var end = match.range.last
+    while (end > match.range.first) {
+        val last = text[end]
+        val unopened = last == ')' && text.substring(match.range.first, end + 1).let { part -> part.count { it == ')' } > part.count { it == '(' } }
+        if (last in ".,;:!?'\u2019\u201D]" || unopened) end-- else break
+    }
+    (match.range.first..end).takeIf { text.substring(it).substringAfter("://").isNotEmpty() }
+}.toList()
 
 /** Mentions whose encoded span is exactly `@label` in [text]; malformed, overlapping, or unsupported entries are skipped. */
 internal fun messageMentionSpans(text: String, mentions: List<MessageMention>): List<MessageMention> {
@@ -242,21 +360,25 @@ fun PendingBubble(
     onDiscard: () -> Unit,
     modifier: Modifier = Modifier,
     whenBusy: dev.rei.android.data.BusySendMode? = null,
+    skills: List<SkillOption> = emptyList(),
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BubbleBox(Alignment.End, 0.85f) {
-            Surface(shape = ReiShapes.BubbleUser, color = colors.surfaceContainerHigh) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyLarge)
-                    attachments.forEach { AttachmentLabel(it.name, null) }
+    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Surface(Modifier.mineWidth(), shape = ReiShapes.Bubble, color = colors.surfaceContainerHigh) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (skills.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
+                    }
                 }
+                if (text.isNotBlank()) ClampedText(AnnotatedString(text), "pending")
+                attachments.forEach { AttachmentLabel(it.name, null) }
             }
         }
         if (failed) {
             Text(
                 error ?: stringResource(R.string.chat_msg_not_sent),
-                Modifier.padding(end = 4.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+                Modifier.padding(top = 6.dp, end = 4.dp).semantics { liveRegion = LiveRegionMode.Assertive },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.error,
             )
@@ -265,25 +387,33 @@ fun PendingBubble(
                 TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_retry)) }
             }
         } else {
-            Text(stringResource(when (whenBusy) {
+            MessageStatus(stringResource(when (whenBusy) {
                 dev.rei.android.data.BusySendMode.Steer -> R.string.chat_msg_steering
                 dev.rei.android.data.BusySendMode.Queue -> R.string.chat_msg_queued
                 null -> R.string.chat_msg_sending
-            }), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }))
         }
     }
 }
 
-/** The assistant's quiet icon row under a finished reply: Copy (with brief check) and Inspect; Fork/Retry live in the message sheet. */
+/**
+ * What the row under a finished reply offers: Copy, Branch, and in Detail mode Fork and Inspect. A null action is not
+ * shown; Retry and Select text live in the long-press sheet.
+ */
 @Immutable
 data class ReplyActions(
     val onCopy: () -> Unit,
     val onInspect: (() -> Unit)? = null,
+    /** Opens the branch straight away. */
+    val onBranch: (() -> Unit)? = null,
+    /** Asks first. */
+    val onFork: (() -> Unit)? = null,
 )
 
 /**
- * The assistant's reply: left-aligned in `surfaceContainerLow`, up to 92 % of the width, Markdown inside. Text appears in
- * place while [streaming], with a caret. Content arrives with `rise`; [actions] shows once the reply is finished.
+ * The assistant's reply, on the left: each text part in its own bubble, as wide as it needs, with Surfaces between them at
+ * full width. Text appears in place while [streaming], with a caret. Content arrives with `rise`; [actions] shows once the
+ * reply is finished.
  */
 @Composable
 fun AssistantBubble(
@@ -300,86 +430,115 @@ fun AssistantBubble(
     showDetails: Boolean = false,
     outputTokensPerSecond: Double? = null,
 ) {
-    val haptics = LocalHapticFeedback.current
-    val flash = rememberFlash(highlighted)
     val colors = MaterialTheme.colorScheme
     val failed = message?.status == "error"
     val parts = message?.parts.orEmpty()
     val hasContent = text.isNotBlank() || parts.isNotEmpty()
-    val optionsLabel = stringResource(R.string.chat_msg_options)
-    val copyLabel = stringResource(R.string.common_copy)
-    val inspectLabel = stringResource(R.string.chat_msg_inspect)
-    Column(modifier.fillMaxWidth().arrive(ReiEnter.Rise), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (hasContent) BubbleBox(Alignment.Start, 0.92f) {
-            Surface(
-                shape = ReiShapes.BubbleAssistant,
-                color = lerp(colors.surfaceContainerLow, colors.tertiaryContainer, flash),
-                contentColor = colors.onSurface,
-                modifier = Modifier
-                    .semantics {
-                        customActions = buildList {
-                            add(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
-                            if (!streaming && actions != null) {
-                                add(CustomAccessibilityAction(copyLabel) { actions.onCopy(); true })
-                                actions.onInspect?.let { inspect ->
-                                    add(CustomAccessibilityAction(inspectLabel) { inspect(); true })
-                                }
-                            }
-                        }
+    Column(modifier.fillMaxWidth().arrive(ReiEnter.Rise), horizontalAlignment = Alignment.Start) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (parts.isEmpty()) {
+                if (text.isNotBlank()) ReplyBubble(text, api, streaming, highlighted, streaming, actions, onLongPress)
+            } else parts.forEachIndexed { index, part ->
+                when (part) {
+                    is MessagePart.Text -> if (part.text.isNotBlank()) {
+                        ReplyBubble(part.text, api, streaming && index == parts.lastIndex, highlighted, streaming, actions, onLongPress)
                     }
-                    .pointerInput(onLongPress) {
-                        detectTapGestures(onLongPress = {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onLongPress()
-                        })
-                    },
-            ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (parts.isEmpty()) {
-                        if (text.isNotBlank()) ReiMarkdown(text, api, caret = streaming)
-                    } else {
-                        parts.forEachIndexed { index, part ->
-                            when (part) {
-                                is MessagePart.Text -> if (part.text.isNotBlank()) ReiMarkdown(part.text, api, caret = streaming && index == parts.lastIndex)
-                                is MessagePart.Surface -> if (api != null) InlineSurface(api, sessionId, part.value, detail = showDetails)
-                            }
-                        }
-                    }
+                    is MessagePart.Surface -> if (api != null) InlineSurface(api, sessionId, part.value, detail = showDetails)
                 }
             }
         }
         if (failed) {
             StatusBanner(
                 replyErrorText(message?.error),
-                Modifier.padding(top = 4.dp).widthIn(max = 640.dp),
+                Modifier.padding(top = if (hasContent) 8.dp else 0.dp).widthIn(max = 640.dp),
                 kind = StatusKind.Error,
             )
         } else if (message?.status == "aborted") {
-            Text(stringResource(R.string.chat_msg_stopped), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text(stringResource(R.string.chat_msg_stopped), Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        if (!streaming && (message?.status == "complete" || message?.status == "aborted" || failed)) {
-            message.finishedAt?.let { millis ->
-                val context = LocalContext.current
-                val date = Date(millis)
-                val timestamp = stringResource(
-                    R.string.chat_msg_finished_at,
-                    DateFormat.getMediumDateFormat(context).format(date),
-                    DateFormat.getTimeFormat(context).format(date),
-                )
-                val footer = if (outputTokensPerSecond == null) timestamp else stringResource(
-                    R.string.chat_msg_finished_with_throughput,
-                    timestamp,
-                    stringResource(R.string.output_tokens_per_second, outputTokensPerSecond),
-                )
-                Text(
-                    footer,
-                    Modifier.padding(start = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+        if (!streaming && message != null) ReplyFooter(message, actions?.takeIf { hasContent }, outputTokensPerSecond)
+    }
+}
+
+@Composable
+private fun ReplyBubble(
+    text: String,
+    api: ReiApi?,
+    caret: Boolean,
+    highlighted: Boolean,
+    streaming: Boolean,
+    actions: ReplyActions?,
+    onLongPress: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    val optionsLabel = stringResource(R.string.chat_msg_options)
+    val copyLabel = stringResource(R.string.common_copy)
+    val branchLabel = stringResource(R.string.chat_msg_branch)
+    val forkLabel = stringResource(R.string.chat_msg_fork)
+    val inspectLabel = stringResource(R.string.chat_msg_inspect)
+    Surface(
+        shape = ReiShapes.Bubble,
+        color = lerp(ReiTheme.colors.muted, colors.tertiaryContainer, rememberFlash(highlighted)),
+        contentColor = colors.onSurface,
+        modifier = Modifier
+            .semantics {
+                customActions = buildList {
+                    add(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
+                    if (!streaming && actions != null) {
+                        add(CustomAccessibilityAction(copyLabel) { actions.onCopy(); true })
+                        actions.onBranch?.let { branch -> add(CustomAccessibilityAction(branchLabel) { branch(); true }) }
+                        actions.onFork?.let { fork -> add(CustomAccessibilityAction(forkLabel) { fork(); true }) }
+                        actions.onInspect?.let { inspect -> add(CustomAccessibilityAction(inspectLabel) { inspect(); true }) }
+                    }
+                }
             }
+            .pointerInput(onLongPress) {
+                detectTapGestures(onLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongPress()
+                })
+            },
+    ) {
+        ReiMarkdown(text, api, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), caret = caret)
+    }
+}
+
+/** When the reply finished, then its actions on a row of their own. */
+@Composable
+private fun ReplyFooter(message: Message, actions: ReplyActions?, outputTokensPerSecond: Double?) {
+    val colors = MaterialTheme.colorScheme
+    val finished = message.finishedAt?.takeIf { message.status == "complete" || message.status == "aborted" || message.status == "error" }
+    if (finished == null && actions == null) return
+    Column(Modifier.padding(top = 6.dp)) {
+        if (finished != null) {
+            val context = LocalContext.current
+            val date = Date(finished)
+            val timestamp = stringResource(
+                R.string.chat_msg_finished_at,
+                DateFormat.getMediumDateFormat(context).format(date),
+                DateFormat.getTimeFormat(context).format(date),
+            )
+            val footer = if (outputTokensPerSecond == null) timestamp else stringResource(
+                R.string.chat_msg_finished_with_throughput,
+                timestamp,
+                stringResource(R.string.output_tokens_per_second, outputTokensPerSecond),
+            )
+            Text(
+                footer,
+                Modifier.padding(start = 4.dp, end = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
         }
-        if (actions != null && hasContent && !streaming) ReplyActionRow(actions)
+        // Moved back by the button's own inset, so the first icon lines up with the time above it.
+        if (actions != null) Row(Modifier.actionRow().offset(x = (-12).dp)) {
+            val quiet = colors.onSurfaceVariant
+            if (message.text.isNotBlank()) CopyButton(actions.onCopy)
+            actions.onBranch?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_branch), it, tint = quiet, iconSize = 16.dp) }
+            actions.onFork?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_fork), it, tint = quiet, iconSize = 16.dp) }
+            actions.onInspect?.let { ReiIconButton(ReiIcons.Eye, stringResource(R.string.chat_msg_inspect), it, tint = quiet, iconSize = 16.dp) }
+        }
     }
 }
 
@@ -398,9 +557,9 @@ private fun replyErrorText(error: ReplyError?): String =
     if (error?.code == "loop_guard") stringResource(R.string.chat_msg_loop_guard)
     else error?.message?.takeIf(String::isNotBlank) ?: stringResource(R.string.chat_msg_reply_failed)
 
+/** Copy, with a check in its place for a moment once it worked. */
 @Composable
-private fun ReplyActionRow(actions: ReplyActions) {
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+private fun CopyButton(onCopy: () -> Unit) {
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -408,46 +567,72 @@ private fun ReplyActionRow(actions: ReplyActions) {
             copied = false
         }
     }
-    Row(Modifier.padding(start = 0.dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-        ReiIconButton(
-            icon = if (copied) ReiIcons.Check else ReiIcons.Copy,
-            contentDescription = stringResource(if (copied) R.string.common_copied else R.string.common_copy),
-            onClick = {
-                actions.onCopy()
-                copied = true
-            },
-            tint = if (copied) MaterialTheme.colorScheme.primary else quiet,
-            iconSize = 16.dp,
+    ReiIconButton(
+        icon = if (copied) ReiIcons.Check else ReiIcons.Copy,
+        contentDescription = stringResource(if (copied) R.string.common_copied else R.string.common_copy),
+        onClick = {
+            onCopy()
+            copied = true
+        },
+        tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        iconSize = 16.dp,
+    )
+}
+
+/** A system line in the transcript. [divider] sets it between hairlines: compaction and reset split the chat in two. */
+@Composable
+fun NoticeLine(text: String, modifier: Modifier = Modifier, divider: Boolean = false) {
+    Row(
+        modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+    ) {
+        if (divider) HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+        Text(
+            text,
+            Modifier.weight(4f, fill = false),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
-        actions.onInspect?.let { ReiIconButton(ReiIcons.Eye, stringResource(R.string.chat_msg_inspect), it, tint = quiet, iconSize = 16.dp) }
+        if (divider) HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
-/** A system line in the transcript: "Earlier context was summarized." and "New context". */
+/** Shown while a run is working and nothing has streamed yet: three dots in a small reply bubble, read as "… is thinking". */
 @Composable
-fun NoticeLine(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier.fillMaxWidth().padding(vertical = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-    )
+fun ThinkingBubble(agentName: String, modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.chat_msg_thinking, agentName)
+    val dot = MaterialTheme.colorScheme.onSurfaceVariant
+    val moving = LocalMotionScale.current > 0f
+    val beat = if (moving) rememberInfiniteTransition(label = "thinking").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "beat",
+    ) else null
+    Surface(
+        modifier.arrive(ReiEnter.Fade).clearAndSetSemantics {
+            contentDescription = label
+            liveRegion = LiveRegionMode.Polite
+        },
+        shape = ReiShapes.Bubble,
+        color = ReiTheme.colors.muted,
+    ) {
+        Row(
+            Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            repeat(3) { index ->
+                Box(Modifier.size(6.dp).drawBehind {
+                    val phase = beat?.let { ((it.value - index * 0.15f) % 1f + 1f) % 1f } ?: 0f
+                    drawCircle(dot, alpha = if (beat == null) 0.7f else 0.35f + 0.55f * (1f - kotlin.math.abs(phase * 2f - 1f)))
+                })
+            }
+        }
+    }
 }
 
-/** Shown while a run is working and nothing has streamed yet. */
 @Composable
-fun ThinkingLine(agentName: String, modifier: Modifier = Modifier) {
-    Text(
-        stringResource(R.string.chat_msg_thinking, agentName),
-        modifier.padding(horizontal = 4.dp, vertical = 8.dp).arrive(ReiEnter.Fade).semantics { liveRegion = LiveRegionMode.Polite },
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-}
-
-@Composable
-internal fun AttachmentLabel(label: String, onClick: (() -> Unit)?) {
+internal fun AttachmentLabel(label: String, onClick: (() -> Unit)?, icon: ImageVector = ReiIcons.File) {
     Surface(
         onClick = { onClick?.invoke() },
         enabled = onClick != null,
@@ -456,20 +641,28 @@ internal fun AttachmentLabel(label: String, onClick: (() -> Unit)?) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            androidx.compose.material3.Icon(ReiIcons.File, null, Modifier.padding(0.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(icon, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 220.dp))
         }
     }
 }
 
-/** Aligns a bubble and caps it at [fraction] of the container width, and at the reading column on wide screens. */
-@Composable
-private fun BubbleBox(alignment: Alignment.Horizontal, fraction: Float, content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    val width = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (alignment == Alignment.End) Alignment.CenterEnd else Alignment.CenterStart) {
-        Box(Modifier.widthIn(max = minOf(width * fraction, 680.dp))) { content() }
-    }
+/** Under this the column counts as a phone's, and your bubble may take more of it. */
+private val NarrowColumn = 600.dp
+
+/** Caps your bubble at its share of the column it is in (not of the window: a tablet's drawer takes part of that). */
+private fun Modifier.mineWidth(): Modifier = layout { measurable, constraints ->
+    val column = constraints.maxWidth
+    val cap = if (column < NarrowColumn.roundToPx()) (column * 0.88f).roundToInt() else minOf((column * 0.8f).roundToInt(), 576.dp.roundToPx())
+    val bubble = measurable.measure(constraints.copy(minWidth = 0, maxWidth = cap))
+    layout(bubble.width, bubble.height) { bubble.placeRelative(0, 0) }
+}
+
+/** A row of 48dp icon targets drawn as a 36dp one, so quiet actions do not push the messages apart. The targets keep their size. */
+internal fun Modifier.actionRow(): Modifier = layout { measurable, constraints ->
+    val row = measurable.measure(constraints.copy(minHeight = 0))
+    val trim = minOf(12.dp.roundToPx(), row.height)
+    layout(row.width, row.height - trim) { row.placeRelative(0, -trim / 2) }
 }
 
 /** 1 while a bubble is the target of a notification or search hit, easing back to 0. */

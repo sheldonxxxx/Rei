@@ -156,6 +156,8 @@ data class ReiColors(
     val attentionBorder: Color,
     /** `--card`: cards and panels (`#FFFEFC` in light, `#302C29` in dark). */
     val card: Color,
+    /** `--muted`: the assistant's bubble and other quiet chat boxes. The M3 ladder has no slot for it in dark. */
+    val muted: Color,
     val syntaxKeyword: Color,
     val syntaxString: Color,
     val syntaxNumber: Color,
@@ -192,6 +194,7 @@ val EngawaLightReiColors = ReiColors(
     supportingTextStrong = Color(0xFF625C56),
     attentionBorder = Light.attention,
     card = Light.card,
+    muted = Light.muted,
     syntaxKeyword = Color(0xFF7140A0),
     syntaxString = Color(0xFF25703B),
     syntaxNumber = Color(0xFF955B15),
@@ -206,6 +209,7 @@ val EngawaDarkReiColors = ReiColors(
     supportingTextStrong = Color(0xFFC9BFB5),
     attentionBorder = Dark.attention,
     card = Dark.card,
+    muted = Dark.sidebar,
     syntaxKeyword = Color(0xFFC5A3EE),
     syntaxString = Color(0xFF91C79C),
     syntaxNumber = Color(0xFFE9B778),

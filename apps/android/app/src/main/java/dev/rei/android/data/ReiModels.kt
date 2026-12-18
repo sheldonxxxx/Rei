@@ -45,7 +45,11 @@ data class Session(
     /** The chat's permission level; a missing or legacy `relaxed` value reads as Standard. */
     val profile: ChatProfile = ChatProfile.Standard,
     val forkedFromSessionId: String? = null,
+    /** How a fork came to be, for the line that says where the chat came from. */
+    val forkKind: ForkKind = ForkKind.Branched,
 )
+
+enum class ForkKind { Branched, Forked, Edited, Retried }
 
 data class Message(
     val id: String,
@@ -74,6 +78,8 @@ data class Message(
     val finishedAt: Long? = null,
     /** References to Spaces, Knowledge pages, chats and connectors inside [text], in UTF-16 offsets. */
     val mentions: List<MessageMention> = emptyList(),
+    /** The skills this message was sent with, named as they were then. */
+    val skills: List<SkillOption> = emptyList(),
 )
 
 /** A scheduled or event-driven reminder, result, or problem posted in Home chat. */
@@ -254,6 +260,13 @@ internal fun JsonObject.session() = Session(
     takeoverPending = ((this["browser"] as? JsonObject)?.get("takeover") as? JsonObject)?.optionalString("status") == "pending",
     profile = ChatProfile.fromWire(optionalString("profile")),
     forkedFromSessionId = (get("forkedFrom") as? JsonObject)?.optionalString("sessionId"),
+    forkKind = (get("forkedFrom") as? JsonObject).let { from ->
+        when {
+            from?.optionalString("edited") == "true" -> if (from.optionalString("retried") == "true") ForkKind.Retried else ForkKind.Edited
+            from?.optionalString("stepId") != null -> ForkKind.Forked
+            else -> ForkKind.Branched
+        }
+    },
 )
 
 internal fun JsonObject.message() = Message(
@@ -296,7 +309,16 @@ internal fun JsonObject.message() = Message(
         if (surface != null && component != null) surface to component else null
     },
     mentions = array("mentions").orEmpty().mapNotNull { (it as? JsonObject)?.messageMention() },
+    skills = array("selectedSkills").orEmpty().mapNotNull { (it as? JsonObject)?.messageSkill() },
 )
+
+/** One skill on a message; like mentions, a malformed entry is skipped. */
+private fun JsonObject.messageSkill(): SkillOption? {
+    val id = (get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    val name = (get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+    val version = (get("version") as? JsonPrimitive)?.intOrNull ?: return null
+    return SkillOption(id, name, "", version)
+}
 
 /** One mention on a message; malformed entries are skipped so an odd payload never hides the message. */
 private fun JsonObject.messageMention(): MessageMention? {

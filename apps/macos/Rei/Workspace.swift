@@ -89,6 +89,13 @@ final class Workspace: Identifiable {
     selection = id
   }
 
+  /// Copies a chat up to one of its replies into a new chat and opens it. The original stays as it is.
+  func fork(_ id: String, at message: String) async throws {
+    let result = try await api.call("sessions/\(id)/fork", method: "POST", body: ["messageId": .string(message)])
+    await refresh()
+    openChat(result["session"]["id"].text)
+  }
+
   func create() async {
     guard !working, let agent else { return }
     working = true

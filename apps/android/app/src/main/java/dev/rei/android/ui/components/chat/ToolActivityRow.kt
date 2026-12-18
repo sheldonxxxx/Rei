@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,7 +36,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -45,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.RunTrace
@@ -64,7 +63,7 @@ import dev.rei.android.ui.theme.tabular
 private const val SimpleLiveRows = 5
 
 /**
- * One quiet row for a run ("Worked for 4.4 s") with a chevron. Finished runs stay collapsed; a live run is open. Tapping
+ * One quiet row for a run ("Worked for 4.4 s") with a chevron, and no card around its steps. Finished runs stay collapsed; a live run is open. Tapping
  * expands the calls in place: Simple mode as one-line summaries, Detail mode with model calls, timing and Inspect.
  */
 @Composable
@@ -102,9 +101,10 @@ fun ToolActivityRow(
     } else null
     val clickActionLabel = stringResource(if (open) R.string.chat_activity_hide else R.string.chat_activity_show)
     val toggleStateDesc = stringResource(if (open) R.string.common_expanded else R.string.common_collapsed)
-    Column(modifier.fillMaxWidth().arrive(ReiEnter.Rise), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier.fillMaxWidth().arrive(ReiEnter.Rise)) {
         Column(
             Modifier
+                .actionRow()
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clickable(onClickLabel = clickActionLabel, role = Role.Button) {
@@ -140,7 +140,7 @@ fun ToolActivityRow(
             }
         }
         AnimatedVisibility(open, enter = ReiMotion.enter(ReiEnter.Fade, scale, density), exit = ReiMotion.exit(scale)) {
-            Column(Modifier.padding(bottom = 4.dp).testTag("activity-list"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.testTag("activity-list"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (detail) {
                     val stepsSummary = pluralStringResource(R.plurals.chat_activity_steps, steps.size, steps.size) +
                         if (acted > 0) stringResource(R.string.chat_activity_acted_outside_suffix, acted) else ""
@@ -150,31 +150,9 @@ fun ToolActivityRow(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Surface(
-                        shape = ReiShapes.Inset,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    ) {
-                        Column {
-                            shown.forEachIndexed { index, step ->
-                                if (index > 0) HorizontalDivider(Modifier.padding(start = 36.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                                ActivityRowItem(step, true, outcomes, waitingForApproval, onInspect, onOpenPage)
-                            }
-                        }
-                    }
+                    Column { shown.forEach { step -> ActivityRowItem(step, true, outcomes, waitingForApproval, onInspect, onOpenPage) } }
                 } else {
-                    Column(Modifier.padding(start = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val hidden = steps.size - shown.size
-                        if (hidden > 0) {
-                            Text(
-                                pluralStringResource(R.plurals.chat_activity_hidden_steps, hidden, hidden),
-                                Modifier.padding(vertical = 2.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        shown.forEach { step -> ActivityRowItem(step, false, outcomes, waitingForApproval, null, onOpenPage) }
-                    }
+                    Column { shown.forEach { step -> ActivityRowItem(step, false, outcomes, waitingForApproval, null, onOpenPage) } }
                 }
             }
         }
@@ -218,12 +196,12 @@ internal fun ActivityRowItem(
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .then(if (onInspect != null) Modifier.clickable(onClickLabel = inspectStepLabel, role = Role.Button) { onInspect(step.id) } else Modifier)
+                // Only a row that opens Inspect is a touch target; the rest are lines of text and stay close together.
+                .then(if (onInspect != null) Modifier.heightIn(min = 48.dp).clickable(onClickLabel = inspectStepLabel, role = Role.Button) { onInspect(step.id) } else Modifier)
                 .semantics(mergeDescendants = true) { contentDescription = rowDesc }
-                .padding(horizontal = if (detail) 12.dp else 0.dp, vertical = if (detail) 8.dp else 4.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(activityIcon(step, allowed), contentDescription = null, Modifier.size(16.dp), tint = tone)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -259,7 +237,7 @@ internal fun ActivityRowItem(
         }
         if (detail && (step.pageId != null || step.webTitle != null)) {
             FlowRow(
-                Modifier.padding(start = 40.dp, end = 12.dp, bottom = 4.dp),
+                Modifier.padding(start = 30.dp, end = 4.dp, bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

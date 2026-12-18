@@ -3,13 +3,17 @@ package dev.rei.android.feature.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +26,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -31,9 +36,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.layout.SupportingPaneScaffold
-import androidx.compose.material3.adaptive.layout.SupportingPaneScaffoldRole
-import androidx.compose.material3.adaptive.navigation.rememberSupportingPaneScaffoldNavigator
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -61,68 +67,72 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.window.core.layout.WindowSizeClass
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
+import dev.rei.android.data.ForkKind
 import dev.rei.android.data.Message
-import dev.rei.android.data.offline.ShareHandoffStore
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.Session
+import dev.rei.android.data.offline.ShareHandoffStore
+import dev.rei.android.feature.knowledge.KnowledgePreview
 import dev.rei.android.feature.settings.SettingsPage
+import dev.rei.android.feature.settings.rememberResource
 import dev.rei.android.shell.LocalShell
 import dev.rei.android.shell.ReiTopBar
 import dev.rei.android.ui.components.AgentAvatar
+import dev.rei.android.ui.components.ApprovalCard
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
 import dev.rei.android.ui.components.LocalNotices
 import dev.rei.android.ui.components.LocalSnackbarClearance
 import dev.rei.android.ui.components.LocalWorkspaceOpener
-import dev.rei.android.ui.components.WorkspaceOpener
-import dev.rei.android.ui.components.ReiSheet
-import dev.rei.android.feature.knowledge.KnowledgePreview
-import dev.rei.android.feature.settings.rememberResource
-import androidx.compose.foundation.layout.BoxWithConstraints
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.components.ReiScreenPreviewSurface
+import dev.rei.android.ui.components.ReiSheet
 import dev.rei.android.ui.components.ReiTextField
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
-import dev.rei.android.ui.components.copyToClipboard
-import dev.rei.android.ui.components.ApprovalCard
-import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
+import dev.rei.android.ui.components.WorkspaceOpener
 import dev.rei.android.ui.components.chat.AssistantBubble
 import dev.rei.android.ui.components.chat.AttachmentSheet
 import dev.rei.android.ui.components.chat.Composer
 import dev.rei.android.ui.components.chat.ComposerState
+import dev.rei.android.ui.components.chat.ContextGauge
+import dev.rei.android.ui.components.chat.ContinueRun
 import dev.rei.android.ui.components.chat.EditMessageSheet
-import dev.rei.android.ui.components.chat.EffortSheet
 import dev.rei.android.ui.components.chat.ImageViewer
 import dev.rei.android.ui.components.chat.LibraryAttachmentSheet
+import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
 import dev.rei.android.ui.components.chat.MessageSheet
 import dev.rei.android.ui.components.chat.MessageSheetActions
 import dev.rei.android.ui.components.chat.ModelSheet
-import dev.rei.android.ui.components.chat.PermissionsSheet
 import dev.rei.android.ui.components.chat.NoticeLine
 import dev.rei.android.ui.components.chat.PendingBubble
-import dev.rei.android.ui.components.chat.ContinueRun
+import dev.rei.android.ui.components.chat.PermissionsSheet
 import dev.rei.android.ui.components.chat.ReplyActions
 import dev.rei.android.ui.components.chat.SelectTextSheet
 import dev.rei.android.ui.components.chat.SkillSheet
 import dev.rei.android.ui.components.chat.TakeoverCard
-import dev.rei.android.ui.components.chat.TriggerCard
-import dev.rei.android.ui.components.chat.ThinkingLine
+import dev.rei.android.ui.components.chat.ThinkingBubble
 import dev.rei.android.ui.components.chat.ToolActivityRow
+import dev.rei.android.ui.components.chat.TriggerCard
+import dev.rei.android.ui.components.chat.UserActions
 import dev.rei.android.ui.components.chat.UserBubble
 import dev.rei.android.ui.components.chat.WorkerReportCard
 import dev.rei.android.ui.components.chat.effortLabel
+import dev.rei.android.ui.components.copyToClipboard
 import dev.rei.android.ui.components.markdown.LocalPictureOpener
 import dev.rei.android.ui.components.markdown.PictureSource
 import dev.rei.android.ui.icons.ReiIcons
@@ -132,6 +142,13 @@ import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+private fun chatPanes(supporting: Boolean, sideBySide: Boolean) = ThreePaneScaffoldValue(
+    primary = if (supporting && !sideBySide) PaneAdaptedValue.Hidden else PaneAdaptedValue.Expanded,
+    secondary = if (supporting) PaneAdaptedValue.Expanded else PaneAdaptedValue.Hidden,
+    tertiary = PaneAdaptedValue.Hidden,
+)
 
 /** The transcript's reading column on wide screens; matches the web's. */
 private val ReadingColumn = 760.dp
@@ -223,6 +240,7 @@ private fun Conversation(
     val items = remember(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails, isHome) {
         buildTranscript(state.messages, state.runs, state.pending, state.busy, state.detail?.failure, state.showDetails, home = isHome)
     }
+    val firstMine = remember(items) { items.firstOrNull { it.isMine() }?.key }
     val submittedSurfaces = remember(state.messages) {
         state.messages.filter { it.role == "user" }.mapNotNull { it.surfaceAction }.toSet()
     }
@@ -243,7 +261,6 @@ private fun Conversation(
     var library by remember { mutableStateOf(false) }
     var skills by remember { mutableStateOf(false) }
     var modelSheet by remember { mutableStateOf(false) }
-    var effortSheet by remember { mutableStateOf(false) }
     var permissionsSheet by remember { mutableStateOf(false) }
     var confirmRetry by remember { mutableStateOf<Message?>(null) }
     var confirmFork by remember { mutableStateOf<Message?>(null) }
@@ -375,6 +392,7 @@ private fun Conversation(
                 },
                 onBack = onBack,
             )
+            (state.detail?.session ?: state.session)?.let { ChatOrigin(it, chat, onOpen = { id -> follow.pause(); onOpenRun(id, null) }) }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = ReadingColumn).fillMaxSize()) {
                     MotionRegion(key = sessionId, ready = state.ready) {
@@ -385,9 +403,9 @@ private fun Conversation(
                             LazyColumn(
                                 state = listState,
                                 modifier = Modifier.fillMaxSize().nestedScroll(dismissKeyboardOnDrag),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 20.dp),
                                 // Top-aligned like web so expanding a trace always opens downward below its summary.
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(22.dp),
                             ) {
                                 if (items.isEmpty() && state.olderAvailable) {
                                     item(key = "earlier-messages") {
@@ -408,6 +426,8 @@ private fun Conversation(
                                 }
                                 items(items, key = { it.key }, contentType = { it::class }) { item ->
                                     TranscriptRow(
+                                        // A message of yours starts a new exchange, so it stands a little further off.
+                                        modifier = if (item.isMine() && item.key != firstMine) Modifier.padding(top = 12.dp) else Modifier,
                                         item = item,
                                         state = state,
                                         active = active,
@@ -417,6 +437,8 @@ private fun Conversation(
                                         outcomes = outcomes,
                                         chat = chat,
                                         onLongPress = { messageSheet = it.id },
+                                        onEdit = { editing = it },
+                                        onFork = { confirmFork = it },
                                         onInspectRun = { inspect = InspectTarget(runId = it) },
                                         onInspectStep = { run, step -> inspect = InspectTarget(runId = run, stepId = step) },
                                         onCopy = ::copy,
@@ -485,6 +507,7 @@ private fun Conversation(
                         skills = state.skills,
                         uploading = state.uploading,
                         running = state.busy,
+                        queued = state.messages.any { it.status == "pending" && it.role == "user" && it.requestId !in state.steeringRequests },
                         stopping = state.stopping,
                         sending = state.pending != null,
                         waitingForAnswer = state.waitingForAnswer,
@@ -506,7 +529,7 @@ private fun Conversation(
                     onAttach = { attach = true },
                     onRemoveAttachment = chat::removeAttachment,
                     onModel = { modelSheet = true },
-                    onEffort = { effortSheet = true },
+                    onContextUsage = { showUsage = true },
                     onPermissions = { chat.clearProfileError(); permissionsSheet = true },
                     modifier = Modifier.widthIn(max = ReadingColumn),
                     onRemoveSkill = chat::removeSkill,
@@ -543,15 +566,12 @@ private fun Conversation(
         }
         CompositionLocalProvider(LocalWorkspaceOpener provides chatOpener) {
             if (expanded) {
-                val navigator = rememberSupportingPaneScaffoldNavigator()
-                LaunchedEffect(showSupporting) {
-                    if (showSupporting) navigator.navigateTo(SupportingPaneScaffoldRole.Supporting)
-                    else if (navigator.canNavigateBack()) navigator.navigateBack()
-                }
+                val directive = calculatePaneScaffoldDirective(currentWindowAdaptiveInfo())
                 BackHandler(enabled = showSupporting) { inspect = null; previewPage = null }
                 SupportingPaneScaffold(
-                    directive = navigator.scaffoldDirective,
-                    value = navigator.scaffoldValue,
+                    directive = directive,
+                    // The chat has the whole window until something opens beside it.
+                    value = chatPanes(showSupporting, sideBySide = directive.maxHorizontalPartitions > 1),
                     modifier = Modifier.fillMaxSize(),
                     mainPane = {
                         AnimatedPane {
@@ -671,7 +691,15 @@ private fun Conversation(
     if (modelSheet) {
         val catalog = state.models
         if (catalog != null) {
-            ModelSheet(catalog, state.agent?.model, onDismiss = { modelSheet = false }, onSelect = { chat.setModel(it); modelSheet = false })
+            ModelSheet(
+                catalog,
+                state.agent?.model,
+                onDismiss = { modelSheet = false },
+                onSelect = { chat.setModel(it); modelSheet = false },
+                levels = catalog.thinkingLevels[state.agent?.model ?: catalog.default].orEmpty(),
+                effort = state.agent?.thinkingLevel ?: "off",
+                onEffort = { chat.setEffort(it); modelSheet = false },
+            )
         }
     }
     if (permissionsSheet) {
@@ -684,15 +712,56 @@ private fun Conversation(
             onOpenSettings = { permissionsSheet = false; shell.openSettings(SettingsPage.Permissions) },
         )
     }
-    if (effortSheet) {
-        val catalog = state.models
-        val levels = catalog?.thinkingLevels?.get(state.agent?.model ?: catalog.default).orEmpty()
-        EffortSheet(levels, state.agent?.thinkingLevel ?: "off", onDismiss = { effortSheet = false }, onSelect = { chat.setEffort(it); effortSheet = false })
+}
+
+private fun TranscriptItem.isMine() = this is TranscriptItem.User || this is TranscriptItem.Pending
+
+/** Where this chat came from, when an agent started it or it was branched from another. A tap opens that chat. */
+@Composable
+private fun ChatOrigin(session: Session, chat: ChatViewModel, onOpen: (String) -> Unit) {
+    val fork = session.origin == "fork"
+    if (!fork && session.origin != "spawned") return
+    val chats by chat.chats.collectAsStateWithLifecycle()
+    val id = session.parentId
+    val gone = id == null || id in chats.removedSessionIds
+    val source = chats.sessions.firstOrNull { it.id == id }?.title?.takeIf(String::isNotBlank)
+        ?: stringResource(if (gone) R.string.chat_origin_deleted else R.string.chat_origin_other)
+    val line = stringResource(
+        when {
+            !fork -> R.string.chat_origin_started
+            session.forkKind == ForkKind.Forked -> R.string.chat_origin_forked
+            session.forkKind == ForkKind.Edited -> R.string.chat_origin_edited
+            session.forkKind == ForkKind.Retried -> R.string.chat_origin_retried
+            else -> R.string.chat_origin_branched
+        },
+        source,
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (gone) Modifier else Modifier.clickable(role = Role.Button) { onOpen(id!!) })
+            .heightIn(min = if (gone) 32.dp else 48.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(if (fork) ReiIcons.Branch else ReiIcons.Spawned, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            line,
+            Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!gone) Icon(ReiIcons.Forward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable
 private fun TranscriptRow(
+    modifier: Modifier,
     item: TranscriptItem,
     state: ChatUiState,
     active: Boolean,
@@ -702,6 +771,8 @@ private fun TranscriptRow(
     outcomes: Map<String, String>,
     chat: ChatViewModel,
     onLongPress: (Message) -> Unit,
+    onEdit: (Message) -> Unit,
+    onFork: (Message) -> Unit,
     onInspectRun: (String) -> Unit,
     onInspectStep: (run: String, step: String) -> Unit,
     onCopy: (String) -> Unit,
@@ -714,12 +785,18 @@ private fun TranscriptRow(
     val opener = LocalWorkspaceOpener.current
     when (item) {
         is TranscriptItem.User -> UserBubble(
+            modifier = modifier,
             message = item.message,
             onLongPress = { onLongPress(item.message) },
             highlighted = state.focus == item.message.id,
             onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
-            onShowVersions = { onLongPress(item.message) },
             steering = item.message.requestId in state.steeringRequests,
+            actions = UserActions(
+                onCopy = { onCopy(item.message.text) },
+                onEdit = if (item.message.editable && !state.busy) ({ onEdit(item.message) }) else null,
+                onSwitchVersion = if ((item.message.versions?.count ?: 0) > 1 && !state.busy) ({ next -> chat.switchVersion(item.message, next) }) else null,
+                onUseDraft = if (item.message.status == "aborted") ({ chat.useAsDraft(item.message) }) else null,
+            ),
         )
         is TranscriptItem.Reply -> {
             val message = item.message
@@ -733,9 +810,11 @@ private fun TranscriptRow(
                 onLongPress = { onLongPress(message) },
                 highlighted = state.focus == message.id,
                 streaming = streaming,
-                actions = if (streaming || message.status == "error") null else ReplyActions(
+                actions = if (streaming) null else ReplyActions(
                     onCopy = { onCopy(message.text) },
-                    onInspect = message.runId?.let { run -> { onInspectRun(run) } },
+                    onInspect = message.runId?.takeIf { state.showDetails }?.let { run -> { onInspectRun(run) } },
+                    onBranch = if (message.forkable && !state.showDetails) ({ chat.fork(message) }) else null,
+                    onFork = if (message.forkable && state.showDetails) ({ onFork(message) }) else null,
                 ),
                 showDetails = state.showDetails,
                 outputTokensPerSecond = item.outputTokensPerSecond,
@@ -778,8 +857,10 @@ private fun TranscriptRow(
             onDisclosureChanged = onTraceToggle,
             highlighted = state.focus == item.id,
         )
-        is TranscriptItem.Notice -> NoticeLine(item.text.asString())
+        is TranscriptItem.Notice -> NoticeLine(item.text.asString(), divider = true)
         is TranscriptItem.Pending -> PendingBubble(
+            modifier = modifier,
+            skills = item.send.skills,
             text = item.send.text,
             attachments = item.send.attachments,
             failed = item.send.failed,
@@ -789,7 +870,21 @@ private fun TranscriptRow(
             whenBusy = item.send.whenBusy,
         )
         is TranscriptItem.Continue -> ContinueRun(item.error, onContinue = chat::continueRun)
-        TranscriptItem.Thinking -> ThinkingLine(agentName)
+        TranscriptItem.Thinking -> ThinkingBubble(agentName)
+    }
+}
+
+/** Chat options, ringed by how full the model's context is. The ring only informs; Context usage is in the menu. */
+@Composable
+internal fun ChatOptionsButton(contextPercent: Int?, onClick: () -> Unit) {
+    val used = contextPercent?.let { stringResource(R.string.composer_context_desc, it) }
+    Box(contentAlignment = Alignment.Center) {
+        if (contextPercent != null) ContextGauge(contextPercent, Modifier.size(34.dp), 2.dp)
+        ReiIconButton(
+            ReiIcons.MoreVertical, stringResource(R.string.chat_options), onClick,
+            modifier = if (used != null) Modifier.semantics { stateDescription = used } else Modifier,
+            iconSize = if (used != null) 20.dp else 24.dp,
+        )
     }
 }
 
@@ -813,7 +908,7 @@ private fun ChatTopBar(
     val manageable = session != null && !home
     val actions: @Composable RowScope.() -> Unit = {
         Box {
-            ReiIconButton(ReiIcons.MoreVertical, stringResource(R.string.chat_options), { menu = true })
+            ChatOptionsButton(state.usage?.percent) { menu = true }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 if (manageable && session != null) {
                     DropdownMenuItem(
@@ -915,29 +1010,25 @@ private fun ChatTopBar(
     }
 }
 
-/** A new chat: the agent's avatar and name. The protocol carries no description or suggestions, so none are shown. */
+/** A new chat: the agent's portrait and one question, high in the column, so the keyboard never covers them. */
 @Composable
 private fun EmptyChat(state: ChatUiState) {
     val agent = state.agent
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        if (agent != null) AgentAvatar(agent.avatar, size = 72.dp, name = agent.name)
-        Text(
-            agent?.name ?: stringResource(R.string.app_name),
-            Modifier.padding(top = 16.dp),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            stringResource(R.string.chat_empty_subtitle),
-            Modifier.padding(top = 4.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+    val home = (state.detail?.session ?: state.session)?.origin == "home"
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = maxHeight * 0.12f),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (agent != null) AgentAvatar(agent.avatar, size = 48.dp)
+            Text(
+                if (home && agent != null) stringResource(R.string.chat_hero_home, agent.name) else stringResource(R.string.chat_hero),
+                Modifier.semantics { heading() },
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
