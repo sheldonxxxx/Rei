@@ -1,6 +1,6 @@
-import type { Agent, StepDetailResponse } from "@rei/protocol";
+import type { Agent, SessionUsageResponse, StepDetailResponse, UsageTotals } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../../api/client.ts";
 import { ApiError } from "../../api/client.ts";
 import type { TraceState } from "../../lib/useTrace.ts";
@@ -838,6 +838,70 @@ describe("Inspector", () => {
     );
     fireEvent.click(screen.getByRole("tab", { name: "Session" }));
     expect(screen.getByRole("tabpanel").textContent).toMatch(/fork|Fork|Branch/i);
+  });
+});
+
+describe("Inspector session token usage", () => {
+  const totals = (calls: number): UsageTotals => ({
+    tokens: {
+      inputTotal: 2000 * calls,
+      inputCached: 1500 * calls,
+      inputUncached: 500 * calls,
+      outputTotal: 300 * calls,
+      totalProcessed: 2300 * calls,
+      reasoningOutput: null,
+    },
+    unknown: {
+      inputTotal: 0,
+      inputCached: 0,
+      inputUncached: 0,
+      outputTotal: 0,
+      totalProcessed: 0,
+      reasoningOutput: calls,
+    },
+    modelCalls: calls,
+    callsReported: calls,
+    callsUnreported: 0,
+    cacheHitPercent: 75,
+  });
+  const usage = (calls: number): SessionUsageResponse => ({
+    sessionId: "s1",
+    summary: totals(calls),
+    byPurpose: [
+      { purpose: "chat", usage: totals(calls) },
+      { purpose: "title", usage: { ...totals(1), cacheHitPercent: null } },
+    ],
+    byModel: [{ provider: "openai", providerName: "OpenAI", model: "gpt-test", usage: totals(calls) }],
+  });
+
+  it("shows the token breakdown on the Session tab", async () => {
+    const getSessionUsage = vi.fn().mockResolvedValue(usage(2));
+    inspector({ getSessionUsage });
+    fireEvent.click(screen.getByRole("tab", { name: "Session" }));
+    const section = await screen.findByRole("region", { name: "Token usage" });
+    expect(getSessionUsage).toHaveBeenCalledWith("s1");
+    const fact = (label: string) =>
+      within(section).getByText(label, { selector: "dt" }).nextElementSibling?.textContent;
+    expect(fact("Input")).toBe("4K");
+    expect(fact("Cached input")).toBe("3K");
+    expect(fact("Output")).toBe("600");
+    expect(fact("Cache hit")).toBe("75.0%");
+    expect(fact("Model calls")).toBe("2");
+    expect(within(section).getByText("Titles")).toBeTruthy();
+    expect(within(section).getByText("OpenAI / gpt-test")).toBeTruthy();
+  });
+
+  it("says when a chat has no model calls and when usage cannot load", async () => {
+    const empty = usage(0);
+    inspector({ getSessionUsage: vi.fn().mockResolvedValue({ ...empty, byPurpose: [], byModel: [] }) });
+    fireEvent.click(screen.getByRole("tab", { name: "Session" }));
+    expect(await screen.findByText("No model calls recorded for this chat yet.")).toBeTruthy();
+  });
+
+  it("reports a failed load", async () => {
+    inspector({ getSessionUsage: vi.fn().mockRejectedValue(new Error("no")) });
+    fireEvent.click(screen.getByRole("tab", { name: "Session" }));
+    expect(await screen.findByText("Could not load token usage.")).toBeTruthy();
   });
 });
 

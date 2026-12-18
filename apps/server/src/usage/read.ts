@@ -13,7 +13,7 @@ import { COLUMNS, outputTokensPerSecond } from "./accounting.ts";
 import { readImageUsage } from "./images.ts";
 import { readSearchUsage } from "./search.ts";
 
-type Row = {
+export type Row = {
   day: string;
   purpose: string;
   provider: string;
@@ -70,7 +70,7 @@ export function resolveRequestedWindow(
           : Date.UTC(date.getUTCFullYear(), 0, 1);
   return { period, from: utcDay(start), to: today, today };
 }
-function totals(rows: Row[]): UsageTotals {
+export function totals(rows: Row[]): UsageTotals {
   const callsReported = rows.reduce((n, r) => n + r.calls_reported, 0);
   const callsUnreported = rows.reduce((n, r) => n + r.calls_unreported, 0);
   const modelCalls = callsReported + callsUnreported;

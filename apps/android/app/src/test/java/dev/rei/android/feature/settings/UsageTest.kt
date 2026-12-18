@@ -142,4 +142,38 @@ class UsageTest {
         assertNull(utcDayMillis("not a date"))
         assertEquals("2026-02-04" to "2026-03-05", defaultRange(millis))
     }
+
+    @Test fun parsesTheTopSessionsAnswer() {
+        val rows = topSessionsData(
+            json(
+                """{"period":"30d","sessions":[
+                    {"sessionId":"s1","title":"Plan the trip","agentId":"main","usage":{"modelCalls":3,"callsUnreported":0,"cacheHitPercent":92.5,"tokens":{"inputTotal":9000,"inputCached":8000,"inputUncached":1000,"outputTotal":500,"totalProcessed":9500},"unknown":{}}},
+                    {"sessionId":"s2","title":"  ","agentId":"main","usage":{"modelCalls":1,"callsUnreported":0,"tokens":{"totalProcessed":10},"unknown":{}}}]}""",
+            ),
+        )
+        assertEquals(2, rows.size)
+        assertEquals(UiText.Literal("Plan the trip"), rows[0].label)
+        assertEquals(UiText.Literal("9.5K"), rows[0].totals.totalProcessed.text)
+        assertEquals(3L, rows[0].totals.calls)
+        assertEquals(UiText.Resource(R.string.settings_usage_untitled_chat), rows[1].label)
+        assertTrue(topSessionsData(json("""{"sessions":[]}""")).isEmpty())
+        assertTrue(topSessionsData(json("{}")).isEmpty())
+    }
+
+    @Test fun parsesOneChatsUsage() {
+        val usage = sessionUsageData(
+            json(
+                """{"sessionId":"s1",
+                    "summary":{"modelCalls":5,"callsUnreported":1,"cacheHitPercent":75,"tokens":{"inputTotal":78000,"inputCached":45000,"inputUncached":33000,"outputTotal":3200,"totalProcessed":81200},"unknown":{"inputTotal":1}},
+                    "byPurpose":[{"purpose":"chat","usage":{"modelCalls":4,"tokens":{"totalProcessed":80000},"unknown":{}}},{"purpose":"title","usage":{"modelCalls":1,"tokens":{"totalProcessed":1200},"unknown":{}}}],
+                    "byModel":[{"provider":"openai","providerName":"OpenAI","model":"gpt-5-mini","usage":{"modelCalls":5,"tokens":{"totalProcessed":81200},"unknown":{}}}]}""",
+            ),
+        )
+        assertEquals(UiText.Literal("≥78K"), usage.summary.inputTotal.text)
+        assertEquals(5L, usage.summary.calls)
+        assertEquals(1L, usage.summary.callsUnreported)
+        assertEquals(listOf<UiText>(UiText.Resource(R.string.settings_usage_purpose_chat), UiText.Resource(R.string.settings_usage_purpose_title)), usage.byPurpose.map { it.label })
+        assertEquals(UiText.Literal("OpenAI / gpt-5-mini"), usage.byModel.single().label)
+        assertEquals(0L, sessionUsageData(json("{}")).summary.calls)
+    }
 }

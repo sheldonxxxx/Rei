@@ -23,6 +23,10 @@ export function cacheHitLabel(percent: number | null): string {
 
 export interface UsageTableRow {
   label: string;
+  /** Makes the label a link. */
+  href?: string | undefined;
+  /** Tells apart rows that share a label. */
+  key?: string | undefined;
   inputTotal: number | null;
   inputCached: number | null;
   outputTotal: number | null;
@@ -36,11 +40,13 @@ export function UsageTable({
   rows,
   cacheHit = false,
   showThroughput = false,
+  labelHeader = "Category",
 }: {
   title: string;
   rows: UsageTableRow[];
   cacheHit?: boolean;
   showThroughput?: boolean;
+  labelHeader?: string;
 }) {
   return (
     <section className="usage-breakdown min-w-0 [&>h4]:mb-3 [&>h4]:text-sm [&>h4]:font-medium">
@@ -55,7 +61,7 @@ export function UsageTable({
           <thead>
             <tr>
               <th scope="col" className={showThroughput ? "sticky start-0 bg-muted" : undefined}>
-                Category
+                {labelHeader}
               </th>
               <th scope="col">Input</th>
               <th scope="col">Cached</th>
@@ -77,9 +83,15 @@ export function UsageTable({
           </thead>
           <tbody>
             {rows.map((row) => (
-              <tr key={row.label}>
+              <tr key={row.key ?? row.label}>
                 <th scope="row" className={showThroughput ? "sticky start-0 bg-card" : undefined}>
-                  {row.label}
+                  {row.href ? (
+                    <a href={row.href} className="underline-offset-4 hover:underline">
+                      {row.label}
+                    </a>
+                  ) : (
+                    row.label
+                  )}
                 </th>
                 <td>{formatTokenCount(row.inputTotal)}</td>
                 <td>{formatTokenCount(row.inputCached)}</td>

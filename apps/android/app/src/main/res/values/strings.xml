@@ -563,6 +563,9 @@
     <string name="chat_inspect_totals">Totals</string>
     <string name="chat_inspect_totals_value">%1$s · %2$s · %3$s tokens</string>
     <string name="chat_inspect_steps_header">Steps · %1$d</string>
+    <string name="chat_inspect_token_usage">Token usage</string>
+    <string name="chat_inspect_token_usage_empty">No model calls recorded for this chat yet.</string>
+    <string name="chat_inspect_token_usage_note">Counted from this chat\'s recorded model calls, so it stops growing if the chat is deleted.</string>
     <string name="chat_inspect_no_steps">No steps recorded for this run.</string>
     <string name="chat_run_queued">Queued</string>
     <string name="chat_run_running">Running</string>
@@ -1408,6 +1411,9 @@
     <string name="settings_usage_cache_hit">Cache hit</string>
     <string name="settings_usage_model_calls">Model calls</string>
     <string name="settings_usage_unreported_calls">%1$s calls with missing or unreliable reports. Totals count only calls with reliable reports.</string>
+    <string name="settings_usage_top_sessions">Top sessions</string>
+    <string name="settings_usage_top_sessions_note">The ten chats with the most tokens processed, counted from their recorded model calls. Chats you have deleted are not listed, so these can add up to less than the totals above.</string>
+    <string name="settings_usage_untitled_chat">Untitled chat</string>
     <string name="settings_usage_by_purpose">By purpose</string>
     <string name="settings_usage_by_model">By model</string>
     <string name="settings_usage_by_agent">By agent</string>

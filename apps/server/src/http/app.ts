@@ -160,6 +160,7 @@ import {
   sessionStreamRoute,
   sessionSummaryRoute,
   sessionTraceRoute,
+  sessionUsageRoute,
   setAudioInputRoute,
   setConnectorProfileRoute,
   setConnectorToolRoute,
@@ -177,6 +178,7 @@ import {
   testNotificationsRoute,
   timeZoneRoute,
   titleSettingsRoute,
+  topSessionsUsageRoute,
   totpConfirmRoute,
   totpDisableRoute,
   totpStartRoute,
@@ -272,6 +274,7 @@ import type { TriggerStore } from "../triggers/store.ts";
 import { loadedNames, readContextBreakdown } from "../usage/context-breakdown.ts";
 import { readGatewayUsage, readReiGatewayServices, readUsageCallers } from "../usage/gateway.ts";
 import { readUsage } from "../usage/read.ts";
+import { readSessionUsage, readTopSessionsUsage } from "../usage/sessions.ts";
 import { normalizeAvatar } from "../util/avatar.ts";
 import type { Clock } from "../util/clock.ts";
 import { badRequest, HttpError, notFound, unauthenticated } from "../util/errors.ts";
@@ -707,6 +710,16 @@ export function createApp(deps: AppDeps): Hono {
     });
     const services = await readReiGatewayServices(deps.providers, usage.from, usage.to);
     return services ? { ...usage, ...services } : usage;
+  });
+  mountRoute(app, topSessionsUsageRoute, contract, (c, { query }) => {
+    if (c.req.query("period") === "" || (c.req.queries("period")?.length ?? 0) > 1)
+      throw badRequest("bad_request", "Only one period is supported.");
+    return readTopSessionsUsage(store.db, query.period, deps.clock.now(), { from: query.from, to: query.to });
+  });
+  mountRoute(app, sessionUsageRoute, contract, (c) => {
+    const id = param(c, "id");
+    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    return readSessionUsage(store.db, id, providerNames());
   });
   mountRoute(app, usageCallersRoute, contract, () => readUsageCallers(deps.providers));
   mountRoute(app, gatewayUsageRoute, contract, (c, { query }) => {

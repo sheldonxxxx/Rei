@@ -171,6 +171,7 @@ struct Inspector: View {
         ChatFact(label: "Runs", value: "\(runs.count)\(room.traceNext != nil ? "+" : "")")
       }
       .font(.callout).card(padding: 12)
+      SessionTokenUsage(model: model, id: id, runCount: runs.count)
       if let from = session.forkedFrom, from != .null {
         Button("Forked from \(title(from["sessionId"].text))") {
           model.openChat(from["sessionId"].text)
@@ -202,6 +203,92 @@ struct Inspector: View {
         }
       }
       .disabled(compacting || view.busy)
+    }
+  }
+}
+
+// MARK: - Token usage
+
+/// What the chat used in tokens, from the model calls Rei recorded for it: the totals, then by purpose and by model.
+/// It loads when the Session tab opens and again whenever the chat gains a run.
+private struct SessionTokenUsage: View {
+  let model: Workspace
+  let id: String
+  let runCount: Int
+  @State private var usage: Value?
+  @State private var failed = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Token usage").font(.headline).padding(.top, 4)
+      if failed {
+        Text("Could not load token usage.").font(.callout).foregroundStyle(Ink.support)
+      } else if let usage {
+        content(usage)
+      } else {
+        ProgressView().frame(maxWidth: .infinity)
+      }
+    }
+    .task(id: "\(id)|\(runCount)") { await load() }
+  }
+
+  @ViewBuilder private func content(_ usage: Value) -> some View {
+    let summary = usage["summary"]
+    let tokens = summary["tokens"]
+    if summary["modelCalls"].numeric == 0 {
+      Text("No model calls recorded for this chat yet.").font(.callout).foregroundStyle(Ink.support)
+    } else {
+      Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+        ChatFact(label: "Input", value: UsageText.tokens(tokens["inputTotal"]))
+        ChatFact(label: "Cached input", value: UsageText.tokens(tokens["inputCached"]))
+        ChatFact(label: "Uncached input", value: UsageText.tokens(tokens["inputUncached"]))
+        ChatFact(label: "Output", value: UsageText.tokens(tokens["outputTotal"]))
+        ChatFact(label: "Total processed", value: UsageText.tokens(tokens["totalProcessed"]))
+        ChatFact(label: "Cache hit", value: UsageText.cacheHit(summary["cacheHitPercent"]))
+        ChatFact(label: "Model calls", value: UsageText.count(summary["modelCalls"]))
+      }
+      .font(.callout).card(padding: 12)
+      if summary["callsUnreported"].numeric > 0 {
+        Text(
+          "\(UsageText.count(summary["callsUnreported"])) calls without a reliable token report; totals count only the reliable ones."
+        ).font(.caption).foregroundStyle(Ink.support)
+      }
+      let purposes = usage["byPurpose"].list
+      if purposes.count > 1 {
+        Text("By purpose").font(.subheadline.weight(.semibold)).padding(.top, 2)
+        ForEach(purposes.indices, id: \.self) { index in
+          line(UsageText.purposes[purposes[index]["purpose"].text] ?? purposes[index]["purpose"].text.displayName, purposes[index]["usage"])
+        }
+      }
+      Text("By model").font(.subheadline.weight(.semibold)).padding(.top, 2)
+      let models = usage["byModel"].list
+      ForEach(models.indices, id: \.self) { index in
+        line("\(models[index]["providerName"].text) / \(models[index]["model"].text)", models[index]["usage"])
+      }
+      Text("Counted from this chat’s recorded model calls, so it stops growing if the chat is deleted.")
+        .font(.caption).foregroundStyle(Ink.support)
+    }
+  }
+
+  private func line(_ label: String, _ usage: Value) -> some View {
+    let tokens = usage["tokens"]
+    let calls = Int(usage["modelCalls"].numeric)
+    return VStack(alignment: .leading, spacing: 2) {
+      Text(label).font(.callout).textSelection(.enabled)
+      Text(
+        "\(UsageText.tokens(tokens["inputTotal"])) in · \(UsageText.tokens(tokens["inputCached"])) cached · \(UsageText.tokens(tokens["outputTotal"])) out · \(calls) \(calls == 1 ? "call" : "calls")"
+      ).font(.caption.monospacedDigit()).foregroundStyle(Ink.support)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .combine)
+  }
+
+  private func load() async {
+    failed = false
+    do {
+      usage = try await model.api.call("sessions/\(id.segment)/usage")
+    } catch {
+      if !Task.isCancelled { failed = true }
     }
   }
 }

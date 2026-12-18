@@ -136,6 +136,26 @@ internal fun usageData(body: JsonObject, agentNames: Map<String, String>): Usage
     search = (body["search"] as? JsonObject)?.searchUsage(),
 )
 
+/** The `GET /api/usage/sessions` answer: the chats that processed the most tokens, largest first, as breakdown rows. */
+internal fun topSessionsData(body: JsonObject): List<UsageRow> = body.objects("sessions").map {
+    val title = it.optionalString("title")?.takeIf { t -> t.isNotBlank() }
+    UsageRow(if (title == null) UiText.Resource(R.string.settings_usage_untitled_chat) else UiText.Literal(title), it.section("usage").usageTotals())
+}
+
+/** One chat's token usage, the `GET /api/sessions/{id}/usage` answer: totals, then by purpose and by model. */
+internal data class SessionUsage(val summary: UsageTotals, val byPurpose: List<UsageRow>, val byModel: List<UsageRow>)
+
+internal fun sessionUsageData(body: JsonObject): SessionUsage = SessionUsage(
+    summary = body.section("summary").usageTotals(),
+    byPurpose = body.objects("byPurpose").map { UsageRow(purposeLabel(it.string("purpose")), it.section("usage").usageTotals()) },
+    byModel = body.objects("byModel").map {
+        UsageRow(
+            UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")),
+            it.section("usage").usageTotals(),
+        )
+    },
+)
+
 /** The web's wording for an empty answer: all-time, or the whole of tracking, versus a quiet period. */
 internal fun emptyUsageMessage(data: UsageData): UiText = UiText.Resource(
     if (data.period == "all" || data.from == data.trackingSince) R.string.settings_usage_empty_all else R.string.settings_usage_empty_period,

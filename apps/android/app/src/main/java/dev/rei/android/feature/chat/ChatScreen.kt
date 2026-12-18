@@ -564,6 +564,7 @@ private fun Conversation(
                             inspect?.let { target ->
                                 InspectPane(
                                     api = api,
+                                    sessionId = sessionId,
                                     runs = state.runs,
                                     target = target,
                                     onDismiss = { inspect = null },
@@ -636,6 +637,7 @@ private fun Conversation(
         inspect?.let {
             InspectSheet(
                 api,
+                sessionId,
                 state.runs,
                 it,
                 onDismiss = { inspect = null },

@@ -11,6 +11,8 @@ struct UsageSettings: View {
   @State private var from = Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date()
   @State private var to = Date()
   @State private var data: Value?
+  /// The busiest chats for the period: an extra beside the usage, so the page does not wait for it.
+  @State private var topSessions: Value?
   @State private var error: String?
   @State private var attempt = 0
 
@@ -47,7 +49,9 @@ struct UsageSettings: View {
           if let error {
             FailureState(message: error) { attempt += 1 }
           } else if let data {
-            if caller == "rei" { UsageRei(data: data) } else { UsageGateway(data: data) { caller = $0 } }
+            if caller == "rei" {
+              UsageRei(data: data, topSessions: topSessions) { model.openChat($0) }
+            } else { UsageGateway(data: data) { caller = $0 } }
           } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
           }
@@ -74,6 +78,7 @@ struct UsageSettings: View {
 
   private func load() async {
     data = nil
+    topSessions = nil
     error = nil
     var query = ["period": period]
     if period == "custom" {
@@ -83,6 +88,7 @@ struct UsageSettings: View {
     do {
       if caller == "rei" {
         data = try await model.api.call("usage", query: query)
+        topSessions = try? await model.api.call("usage/sessions", query: query)
       } else {
         if caller != "all" { query["caller"] = caller }
         data = try await model.api.call("usage/gateway", query: query)
@@ -104,6 +110,10 @@ enum UsageText {
   }
   static func ms(_ v: Value) -> String { v == .null ? "–" : Format.duration(ms: v.numeric) }
   static func count(_ v: Value) -> String { Format.number(v.numeric) }
+
+  static let purposes = [
+    "chat": "Chat", "memory": "Memory maintenance", "title": "Titles", "agent_task": "Agent tasks", "other": "Other",
+  ]
 
   static let unreliable =
     "Unavailable means no reliable report. Totals count only calls with reliable reports. Cache hit leaves out calls that lack an input or cached count. Interrupted calls without a completion report are excluded."
@@ -182,12 +192,17 @@ struct UsageRow {
   let values: [UsageCell]
   /// Makes the label a link, such as "show only this caller".
   var open: (() -> Void)? = nil
+  /// What the link's tooltip says; "Show only <label>" when not set.
+  var openHelp: String? = nil
 
-  init(_ label: String, detail: String? = nil, _ values: [String], open: (() -> Void)? = nil) {
+  init(
+    _ label: String, detail: String? = nil, _ values: [String], open: (() -> Void)? = nil, openHelp: String? = nil
+  ) {
     self.label = label
     self.detail = detail
     self.values = values.map { UsageCell(text: $0) }
     self.open = open
+    self.openHelp = openHelp
   }
 
   init(_ label: String, detail: String? = nil, cells: [UsageCell]) {
@@ -260,7 +275,7 @@ struct UsageTable: View {
     GridRow {
       VStack(alignment: .leading, spacing: 2) {
         if let open = row.open {
-          Button(row.label, action: open).buttonStyle(.link).help("Show only \(row.label)")
+          Button(row.label, action: open).buttonStyle(.link).help(row.openHelp ?? "Show only \(row.label)")
         } else {
           Text(row.label).foregroundStyle(Ink.primary)
         }
@@ -289,10 +304,9 @@ struct UsageTable: View {
 
 private struct UsageRei: View {
   let data: Value
-
-  private static let purposes = [
-    "chat": "Chat", "memory": "Memory maintenance", "title": "Titles", "agent_task": "Agent tasks", "other": "Other",
-  ]
+  let topSessions: Value?
+  /// Opens a chat by id, for the rows of the top sessions.
+  let openChat: (String) -> Void
 
   var body: some View {
     let summary = data["summary"]
@@ -328,13 +342,14 @@ private struct UsageRei: View {
         }
         .font(.caption).foregroundStyle(Ink.support)
       }
+      topSessionsTable
       daily
       UsageTable(
         title: "By purpose", header: "Purpose",
         columns: [UsageColumn(title: "Input"), UsageColumn(title: "Cached"), UsageColumn(title: "Output"), UsageColumn(title: "Calls")],
         rows: data["byPurpose"].list.map { row in
           UsageRow(
-            Self.purposes[row["purpose"].text] ?? row["purpose"].text.displayName, tokenColumns(row["usage"], cacheHit: false))
+            UsageText.purposes[row["purpose"].text] ?? row["purpose"].text.displayName, tokenColumns(row["usage"], cacheHit: false))
         })
       if !data["byModel"].list.isEmpty {
         UsageTable(
@@ -378,6 +393,37 @@ private struct UsageRei: View {
             UsageText.count(data["reads"]["calls"]), UsageText.count(data["reads"]["ok"]),
             UsageText.count(data["reads"]["errors"]), UsageText.ms(data["reads"]["averageMs"]),
           ])])
+      }
+    }
+  }
+
+  /// The chats that processed the most tokens in the period, each opening the chat.
+  @ViewBuilder private var topSessionsTable: some View {
+    if let topSessions {
+      let sessions = topSessions["sessions"].list
+      if sessions.isEmpty {
+        UsageSection(title: "Top sessions") {
+          Text("No chat usage recorded in this period.").font(.callout).foregroundStyle(Ink.support)
+        }
+      } else {
+        VStack(alignment: .leading, spacing: 8) {
+          UsageTable(
+            title: "Top sessions", header: "Session",
+            columns: [
+              UsageColumn(title: "Input"), UsageColumn(title: "Cached"),
+              UsageColumn(title: "Cache hit", help: UsageText.cacheHitHelp), UsageColumn(title: "Output"),
+              UsageColumn(title: "Calls"),
+            ],
+            rows: sessions.map { row in
+              let title = row["title"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+              return UsageRow(
+                title.isEmpty ? "Untitled chat" : title, tokenColumns(row["usage"], cacheHit: true),
+                open: { openChat(row["sessionId"].text) }, openHelp: "Open this chat")
+            })
+          Text(
+            "The ten chats with the most tokens processed, counted from their recorded model calls. Chats you have deleted are not listed, so these can add up to less than the totals above."
+          ).font(.caption).foregroundStyle(Ink.support)
+        }
       }
     }
   }

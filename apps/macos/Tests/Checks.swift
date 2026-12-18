@@ -95,7 +95,7 @@ struct Checks {
     for path in [
       "knowledge/tree", "spaces", "files", "agents", "triggers", "memory", "background", "approvals", "grants",
       "history/search", "devices", "notifications", "settings/behavior", "models", "providers", "connectors", "skills",
-      "plugins", "usage", "embedding/setup", "auth/passkeys",
+      "plugins", "usage", "usage/sessions", "embedding/setup", "auth/passkeys",
     ] {
       do { try await api.call(path, query: path == "history/search" ? ["q": "test"] : [:]) } catch ClientError.server(
         let message) where message.lowercased().contains("gateway")

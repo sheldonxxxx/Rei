@@ -2,6 +2,7 @@ import {
   type CallerUsageResponse,
   type ImageUsageResponse,
   type SearchUsageResponse,
+  type TopSessionsUsageResponse,
   USAGE_METRICS,
   USAGE_PURPOSES,
   type UsageCallersResponse,
@@ -66,10 +67,13 @@ function mockUsageFetch(
   usageBody: UsageResponse | (() => UsageResponse | Response | Promise<Response>) = () => response(),
   callers: UsageCallersResponse = NO_CALLERS,
   gatewayHandler?: (url: URL) => Response | Promise<Response>,
+  topSessions: TopSessionsUsageResponse | Response = { period: "30d", timezone: "UTC", from: "", to: "", sessions: [] },
 ) {
   return vi.fn<typeof fetch>().mockImplementation(async (input) => {
     const url = new URL(String(input), "https://test.invalid");
     if (url.pathname === "/api/usage/callers") return json(callers);
+    if (url.pathname === "/api/usage/sessions")
+      return topSessions instanceof Response ? topSessions : json(topSessions);
     if (url.pathname === "/api/usage/gateway") {
       if (gatewayHandler) return gatewayHandler(url);
       return json({ error: { code: "not_found", message: "missing mock" } }, 404);
@@ -688,5 +692,48 @@ describe("UsagePage", () => {
     await waitFor(() =>
       expect(fetchMock).toHaveBeenLastCalledWith("/api/usage/gateway?period=30d&caller=c4", expect.anything()),
     );
+  });
+});
+
+describe("UsagePage top sessions", () => {
+  const top = (sessions: TopSessionsUsageResponse["sessions"]): TopSessionsUsageResponse => ({
+    period: "30d",
+    timezone: "UTC",
+    from: "2026-11-01",
+    to: "2026-11-02",
+    sessions,
+  });
+
+  it("lists the busiest chats with their tokens, each linking to the chat", async () => {
+    const fetchMock = mockUsageFetch(
+      undefined,
+      NO_CALLERS,
+      undefined,
+      top([
+        { sessionId: "s-big", title: "Plan the trip", agentId: "main", usage: totals(3) },
+        { sessionId: "s-small", title: "Quick question", agentId: "main", usage: totals(1) },
+      ]),
+    );
+    setup(fetchMock);
+    const table = await screen.findByRole("region", { name: "Top sessions usage table" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    const link = within(rows[1]!).getByRole("link", { name: "Plan the trip" });
+    expect(link.getAttribute("href")).toBe("/s/s-big");
+    expect(within(rows[1]!).getByText("3K")).toBeTruthy();
+    expect(within(rows[2]!).getByRole("link", { name: "Quick question" })).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/usage/sessions?period=30d"))).toBe(true);
+  });
+
+  it("says so when no chat used tokens", async () => {
+    setup();
+    expect(await screen.findByText("No chat usage recorded in this period.")).toBeTruthy();
+  });
+
+  it("still shows the usage when the top sessions cannot load", async () => {
+    setup(mockUsageFetch(undefined, NO_CALLERS, undefined, json({ error: { code: "internal", message: "x" } }, 500)));
+    expect(await screen.findByText("By purpose")).toBeTruthy();
+    expect(screen.queryByText("Could not load usage.")).toBeNull();
+    expect(screen.queryByText("Top sessions")).toBeNull();
   });
 });
