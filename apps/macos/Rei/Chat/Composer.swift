@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The message box: inline `@` mentions, `/` skills and `/compact`, attachments, the permission profile, what a
-/// message sent mid-reply does, Stop, and context usage. Return sends, Shift-Return adds a line.
+/// The message box, laid out as on web: add, text and Send in one box with files and skills above the text, and the
+/// model, permissions, folder and context usage in a quiet row under it. Return sends, Shift-Return adds a line, and
+/// ⌘Return sends with the other Steer/Queue choice while a reply runs.
 struct Composer: View {
   @Bindable var model: Workspace
   let id: String
@@ -16,44 +17,39 @@ struct Composer: View {
   @State private var importing = false
   @State private var library = false
   @State private var requested: String?
-  @State private var mode: String?
   @State private var focusToken = UUID()
   @State private var pickerRegion = ComposerPickerRegion()
+  @State private var listRegion = ComposerPickerRegion()
   @State private var pickerMonitor: Any?
 
   private var text: String { model.drafts[id] ?? "" }
   private var mentions: [Value] { model.mentions[id] ?? [] }
   private var files: [Value] { model.files[id] ?? [] }
   private var skills: [Value] { model.skills[id] ?? [] }
-  private var queued: Bool { room.runs.contains { $0.status == "queued" } }
+  private var queued: Bool { model.messages.contains { $0.role == "user" && $0.status == "pending" } }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(spacing: 4) {
+      box
+      toolbar
+    }
+    .frame(maxWidth: ChatMetrics.column)
+    .overlay(alignment: .top) {
       if let picker {
         ComposerPickerList(
           picker: picker, choices: choices(picker), active: $active, choose: { choose($0, in: picker) })
-      }
-      if !files.isEmpty || !skills.isEmpty { chips }
-      ZStack(alignment: .topLeading) {
-        if text.isEmpty {
-          Text("Message \(model.agent?.name ?? "Rei")  ·  @ to mention, / for skills")
-            .font(.system(size: 15)).foregroundStyle(Ink.support.opacity(0.8)).padding(.leading, 5)
-            .allowsHitTesting(false)
-        }
-        ComposerTextView(
-          text: text, mentions: mentions, cursor: $cursor, height: $height, focusToken: focusToken,
-          changed: edited, key: key
-        )
-        .frame(height: min(max(height, 22), 220))
-      }
-      .padding(.horizontal, 2)
-      toolbar
-      if let reason = sendReason {
-        Text(reason).font(.caption).foregroundStyle(Ink.support)
+          .padding(8)
+          .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
+          .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.divider).allowsHitTesting(false) }
+          .shadow(color: .black.opacity(0.16), radius: 14, y: 4)
+          .background(ComposerPickerRegionProbe(region: listRegion))
+          // No height of its own, held at its bottom edge: the list grows upward over the transcript.
+          .frame(height: 0, alignment: .bottom).offset(y: -8)
       }
     }
-    .padding(14).floatingControl().frame(maxWidth: 824)
-    .padding(.horizontal, 20).padding(.bottom, 18)
+    .padding(.horizontal, 24).padding(.bottom, 10)
+    // The transcript keeps a gutter for its scroll bar; share it, so the box lines up with the messages.
+    .padding(.trailing, Scroller<EmptyView>.gutter)
     .background(ComposerPickerRegionProbe(region: pickerRegion))
     .disabled(!model.connected)
     .onAppear { focusToken = UUID() }
@@ -83,7 +79,7 @@ struct Composer: View {
       isPresented: Binding(get: { requested != nil }, set: { if !$0 { requested = nil } }), presenting: requested
     ) { profile in
       Button("Cancel", role: .cancel) {}
-      Button("Use " + profile.displayName) {
+      Button("Use " + ChatWords.profile(profile)) {
         Task { await model.perform("sessions/" + id, method: "PATCH", body: ["profile": .string(profile)]) }
       }
     } message: { profile in
@@ -97,6 +93,71 @@ struct Composer: View {
   }
 
   // MARK: Pieces
+
+  /// One line by default: add, text, send. It grows with the text, and files and skills sit above it.
+  private var box: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if !files.isEmpty || !skills.isEmpty { chips }
+      HStack(alignment: .bottom, spacing: 6) {
+        Button {
+          if picker?.source == .plus {
+            picker = nil
+          } else {
+            open(.init(source: .plus, start: cursor, end: cursor, query: ""))
+          }
+        } label: {
+          Image(systemName: "plus").font(.system(size: 16)).frame(width: 34, height: 34).contentShape(Circle())
+        }
+        .buttonStyle(.plain).foregroundStyle(Ink.support)
+        .accessibilityLabel("Add").help("Attach files or add context (@ to mention, / for skills)")
+        ZStack(alignment: .topLeading) {
+          if text.isEmpty {
+            Text("Message \(model.agent?.name ?? "Rei")").lineLimit(1)
+              .font(.system(size: 16)).foregroundStyle(Ink.support).padding(.leading, 5).padding(.top, 2)
+              .allowsHitTesting(false).accessibilityHidden(true)
+          }
+          ComposerTextView(
+            text: text, mentions: mentions, cursor: $cursor, height: $height, focusToken: focusToken,
+            changed: edited, key: key
+          )
+          .frame(height: min(max(height, 23), 220))
+        }
+        .padding(.vertical, 5.5)
+        if view.busy { stopButton }
+        if !view.busy || hasDraft { sendButton }
+      }
+    }
+    .padding(8)
+    .background(Ink.card, in: RoundedRectangle(cornerRadius: 24))
+    .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Ink.control).allowsHitTesting(false) }
+    .background {
+      Button("Send With the Other Choice") { submit(flip: true) }
+        .keyboardShortcut(.return, modifiers: .command).disabled(!canSend || room.edit != nil)
+        .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+    }
+  }
+
+  private var sendButton: some View {
+    Button { submit() } label: {
+      Image(systemName: "arrow.up").font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(canSend ? Ink.canvas : Ink.support)
+        .frame(width: 34, height: 34).background(canSend ? Ink.accent : Ink.mine, in: Circle()).contentShape(Circle())
+    }
+    .buttonStyle(.plain).disabled(!canSend)
+    .accessibilityLabel(view.busy ? (room.whenBusy == "steer" ? "Steer the reply" : "Queue message") : "Send")
+    .help(view.busy ? "\(busyHint)" : "Send (Return)")
+  }
+
+  private var stopButton: some View {
+    Button {
+      Task { await model.action("sessions/\(id)/cancel") }
+    } label: {
+      Image(systemName: "stop.fill").font(.system(size: 12)).foregroundStyle(Ink.primary)
+        .frame(width: 34, height: 34).overlay { Circle().strokeBorder(Ink.control) }.contentShape(Circle())
+    }
+    .buttonStyle(.plain).keyboardShortcut(".", modifiers: .command)
+    .accessibilityLabel("Stop").help("Stop the reply (⌘.)")
+  }
 
   private var chips: some View {
     Scroller(.horizontal, showsIndicators: false) {
@@ -113,63 +174,65 @@ struct Composer: View {
     }
   }
 
+  private var busyHint: String {
+    room.whenBusy == "steer" ? "Return to steer · ⌘Return to queue" : "Return to queue · ⌘Return to steer"
+  }
+
+  /// The one thing worth saying under the box right now, if anything.
+  private var hint: String? {
+    if let sendReason { return sendReason }
+    if view.busy && queued { return "Stop also cancels messages still waiting." }
+    if view.busy && hasDraft { return busyHint }
+    return nil
+  }
+
   private var toolbar: some View {
-    HStack(spacing: 10) {
-      Button("Add", systemImage: "plus") {
-        if picker?.source == .plus {
-          picker = nil
-        } else {
-          open(.init(source: .plus, start: cursor, end: cursor, query: ""))
-        }
-      }
-      .labelStyle(.iconOnly).help("Attach files or add context")
-      Menu {
-        ForEach(["strict", "standard", "yolo"], id: \.self) { profile in
-          Button {
-            if profile != (view.session.profile ?? "standard") { requested = profile }
-          } label: {
-            if profile == (view.session.profile ?? "standard") {
-              Label(profile.displayName, systemImage: "checkmark")
-            } else {
-              Text(profile.displayName)
-            }
-          }
-        }
-      } label: {
-        Label((view.session.profile ?? "standard").displayName, systemImage: "shield")
-      }
-      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Permission profile")
-      ComposerWorkspaceChip(model: model, id: id, session: view.session)
-      ComposerModelMenu(model: model, room: room)
+    HStack(spacing: 14) {
       if model.working { ProgressView().controlSize(.small) }
-      Spacer()
-      ContextUsageButton(model: model, id: id, running: view.busy, revision: room.runs.last.map { $0.id + $0.status })
-      if view.busy {
-        Picker("When you send now", selection: Binding(get: { mode ?? room.whenBusy }, set: { mode = $0 })) {
-          Text("Steer").tag("steer")
-          Text("Queue").tag("queue")
-        }
-        .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .help("Steer: the reply reads your message now. Queue: it is sent after the reply finishes.")
-        Button("Stop", systemImage: "stop.circle.fill") { Task { await model.action("sessions/\(id)/cancel") } }
-          .labelStyle(.iconOnly).font(.system(size: 22)).help(queued ? "Stop the reply (queued messages stay)" : "Stop the reply")
-          .keyboardShortcut(".", modifiers: .command)
+      if let hint {
+        Text(hint).font(.caption).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.updatesFrequently)
       }
-      Button { submit() } label: {
-        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
-          .foregroundStyle(canSend ? Ink.accent : Ink.support.opacity(0.5))
-      }
-      .accessibilityLabel("Send").help(view.busy ? "Send (Return). ⌘Return sends with the other Steer/Queue choice." : "Send (Return)")
-      .disabled(!canSend)
-      .background {
-        Button("Send With the Other Choice") { submit(flip: true) }
-          .keyboardShortcut(.return, modifiers: .command).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+      Spacer(minLength: 0)
+      // The folder chip is often hidden, so it and its neighbors bring their own space.
+      HStack(spacing: 0) {
+        ComposerModelMenu(model: model, room: room)
+        profileMenu.padding(.leading, 14)
+        ComposerWorkspaceChip(model: model, id: id, session: view.session)
+        ContextUsageButton(model: model, id: id, running: view.busy, revision: room.runs.last.map { $0.id + $0.status })
+          .padding(.leading, 12)
       }
     }
-    .buttonStyle(.plain).font(.system(size: 15)).foregroundStyle(Ink.support)
+    .buttonStyle(.plain).font(.callout).foregroundStyle(Ink.support)
+    .padding(.horizontal, 12).frame(minHeight: 30)
+  }
+
+  private var profileMenu: some View {
+    let current = view.session.profile ?? "standard"
+    return Menu {
+      ForEach(ChatWords.profiles, id: \.self) { profile in
+        Button {
+          if profile != current { requested = profile }
+        } label: {
+          if profile == current {
+            Label(ChatWords.profile(profile), systemImage: "checkmark")
+          } else {
+            Text(ChatWords.profile(profile))
+          }
+        }
+      }
+    } label: {
+      Label(ChatWords.profile(current), systemImage: "shield")
+    }
+    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+    .foregroundStyle(current == "yolo" ? Ink.attentionText : Ink.support)
+    .help("Permissions: " + ChatWords.profileHelp(current))
+    .accessibilityLabel("Permissions: " + ChatWords.profile(current))
   }
 
   // MARK: Sending
+
+  private var hasDraft: Bool { model.canSend(id) }
 
   private var compacting: Bool { view.liveInfo["manualCompaction"] != .null }
 
@@ -187,7 +250,7 @@ struct Composer: View {
       && !(view.busy && ChatDraftText.compact(text) != nil)
   }
 
-  /// `flip` sends with the other choice than the Steer/Queue switch shows (⌘Return), for one message.
+  /// `flip` sends with the other choice than your setting (Settings > Runtime), for one message.
   private func submit(flip: Bool = false) {
     guard canSend else { return }
     picker = nil
@@ -202,7 +265,7 @@ struct Composer: View {
       }
       return
     }
-    let chosen = mode ?? room.whenBusy
+    let chosen = room.whenBusy
     let sent = flip ? (chosen == "steer" ? "queue" : "steer") : chosen
     Task { await model.send(mode: view.busy ? sent : nil) }
   }
@@ -251,7 +314,7 @@ struct Composer: View {
   private func startPickerMonitor() {
     stopPickerMonitor()
     pickerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
-      if !pickerRegion.contains(event) { picker = nil }
+      if !pickerRegion.contains(event) && !listRegion.contains(event) { picker = nil }
       return event
     }
   }
@@ -570,7 +633,7 @@ private struct ComposerPickerList: View {
   }
 }
 
-private struct ComposerChip: View {
+struct ComposerChip: View {
   let text: String
   let systemImage: String
   let remove: () -> Void
@@ -582,7 +645,7 @@ private struct ComposerChip: View {
         .foregroundStyle(Ink.support)
     }
     .font(.callout).padding(.horizontal, 9).padding(.vertical, 4)
-    .background(Ink.inset, in: Capsule())
+    .background(Ink.mine, in: Capsule())
   }
 }
 
@@ -635,7 +698,7 @@ struct ComposerTextView: NSViewRepresentable {
     view.importsGraphics = false
     view.allowsUndo = true
     view.drawsBackground = false
-    view.font = .systemFont(ofSize: 15)
+    view.font = .systemFont(ofSize: 16)
     view.textColor = .labelColor
     view.textContainerInset = NSSize(width: 0, height: 2)
     view.textContainer?.lineFragmentPadding = 5
@@ -829,11 +892,8 @@ struct ForkSheet: View {
     busy = true
     error = nil
     do {
-      let result = try await model.api.call(
-        "sessions/\(chatID.segment)/fork", method: "POST", body: ["messageId": .string(messageID)])
+      try await model.fork(chatID, at: messageID)
       dismiss()
-      await model.refresh()
-      model.openChat(result["session"]["id"].text)
     } catch {
       self.error = error.localizedDescription
       busy = false

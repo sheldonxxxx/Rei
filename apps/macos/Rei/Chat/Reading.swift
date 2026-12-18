@@ -7,6 +7,8 @@ struct Reading: View {
   let model: Workspace
   var tick: ((Int, Bool) -> Void)?
   var anchor: String?
+  /// As wide as the text needs instead of the whole column, for a chat bubble.
+  var fits = false
   @State private var link: Destination?
   private struct Destination: Identifiable {
     let id: String
@@ -23,7 +25,8 @@ struct Reading: View {
       }
     }
     .font(.system(size: 16)).textSelection(.enabled).lineSpacing(3)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: fits ? nil : .infinity, alignment: .leading)
+    .environment(\.readingWell, fits ? Ink.card : Ink.inset)
     .environment(
       \.openURL,
       OpenURLAction { url in
@@ -53,6 +56,11 @@ struct Reading: View {
       }
     }
   }
+}
+
+extension EnvironmentValues {
+  /// What code and callouts sit on: one step away from the surface around them.
+  @Entry fileprivate var readingWell: Color = Ink.inset
 }
 
 /// Footnotes as citations: each reference becomes a small chip naming its first source, and opens the note.
@@ -168,6 +176,7 @@ private struct Callout: View {
   let notes: ReadingNotes
   let model: Workspace
   @State private var expanded = false
+  @Environment(\.readingWell) private var well
 
   var body: some View {
     let fold = block.info.first.map { "+-".contains($0) } ?? false
@@ -193,7 +202,7 @@ private struct Callout: View {
       }
     }
     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-    .background(Ink.inset, in: RoundedRectangle(cornerRadius: 12))
+    .background(well, in: RoundedRectangle(cornerRadius: 12))
     .overlay(alignment: .leading) {
       UnevenRoundedRectangle(topLeadingRadius: 12, bottomLeadingRadius: 12).fill(tone).frame(width: 3)
     }
@@ -203,6 +212,7 @@ private struct Callout: View {
 
 private struct CodeBlock: View {
   let block: MarkdownBlock
+  @Environment(\.readingWell) private var well
   var body: some View {
     let language = block.info.split(separator: " ").first.map { String($0).lowercased() } ?? ""
     let diagram = ["mermaid", "plantuml", "dot", "graphviz", "d2"].contains(language)
@@ -235,7 +245,7 @@ private struct CodeBlock: View {
           .padding([.horizontal, .bottom], 12)
       }
     }
-    .background(Ink.inset, in: RoundedRectangle(cornerRadius: 12))
+    .background(well, in: RoundedRectangle(cornerRadius: 12))
     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.divider) }
   }
 }
@@ -299,6 +309,7 @@ private struct ReadingList: View {
 private struct PipeTable: View {
   let text: String
   let notes: ReadingNotes
+  @Environment(\.readingWell) private var well
   private func cells(_ line: String) -> [String] {
     var row = line.trimmingCharacters(in: .whitespaces)
     if row.hasPrefix("|") { row.removeFirst() }
@@ -323,7 +334,7 @@ private struct PipeTable: View {
                 .gridColumnAlignment(spec.hasSuffix(":") ? spec.hasPrefix(":") ? .center : .trailing : .leading)
             }
           }
-          .background(i == 0 ? Ink.inset : Color.clear)
+          .background(i == 0 ? well : Color.clear)
           if i != body.last { Divider().gridCellUnsizedAxes(.horizontal) }
         }
       }
@@ -357,7 +368,7 @@ struct MessageText: View, Equatable {
         result[run.range].link = nil
       }
       if run.inlinePresentationIntent?.contains(.code) == true {
-        result[run.range].swiftUI.backgroundColor = Ink.inset
+        result[run.range].swiftUI.backgroundColor = Ink.primary.opacity(0.07)
       }
     }
     while let range = result.range(of: "〔", options: []),
@@ -367,7 +378,7 @@ struct MessageText: View, Equatable {
       var chip = AttributedString("\u{2009}" + (notes[Int(number) ?? -1] ?? number) + "\u{2009}")
       chip.swiftUI.font = .system(size: 12, weight: .medium)
       chip.swiftUI.foregroundColor = Ink.support
-      chip.swiftUI.backgroundColor = Ink.inset
+      chip.swiftUI.backgroundColor = Ink.primary.opacity(0.07)
       chip.link = URL(string: "rei-note:" + number)
       chip.swiftUI.baselineOffset = 1
       result.replaceSubrange(range.lowerBound..<close.upperBound, with: chip)

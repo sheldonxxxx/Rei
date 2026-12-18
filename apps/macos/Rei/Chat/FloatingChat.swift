@@ -300,16 +300,15 @@ struct FloatingChat: View {
       } else if let request = message.takeover {
         takeoverCard(request)
       } else if message.role == "user" {
-        Text(message.text).font(.system(size: 14)).textSelection(.enabled)
-          .padding(.horizontal, 14).padding(.vertical, 9)
-          .background(Ink.inset, in: RoundedRectangle(cornerRadius: 16))
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .padding(.leading, 60)
+        ChatTrailing {
+          Text(message.text).font(.system(size: 14)).textSelection(.enabled)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Ink.mineOnCard, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+        }
       } else {
-        Reading(text: message.text, model: model).font(.system(size: 14))
-          .padding(.horizontal, 12).padding(.vertical, 8)
-          .background(Ink.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
-          .padding(.trailing, 24)
+        Reading(text: message.text, model: model, fits: true).font(.system(size: 14))
+          .padding(.horizontal, 14).padding(.vertical, 9)
+          .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
       }
     }
     if latest?.status == "streaming" && (latest?.text ?? "").isEmpty { ChatThinking() }

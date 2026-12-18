@@ -40,6 +40,19 @@ final class ChatRoom: Identifiable {
   var thinkingLevels: Value = .null
   /// A draft to put back in the composer ("Use as draft").
   var restore: Message?
+  struct Edit {
+    let id: String
+    var text: String
+    var mentions, skills: [Value]
+    init(_ message: Message) {
+      id = message.id
+      text = message.text
+      mentions = message.mentions ?? []
+      skills = message.selectedSkills ?? []
+    }
+  }
+  /// The message of yours being edited in the transcript.
+  var edit: Edit?
   /// Forces the composer to take focus.
   var focusComposer = UUID()
 

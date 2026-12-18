@@ -9,7 +9,16 @@ enum Ink {
   static let selected = tone(0xded7cf, 0x544b45)
   static let accent = tone(0x736052, 0xae9680)
   static let attention = tone(0x927147, 0xc3a57b)
+  static let attentionText = tone(0x755633, 0xdabd95)
+  static let attentionSoft = tone(0xf6ecdd, 0x3a3027)
   static let divider = tone(0xdcd6ce, 0x49423d)
+  /// The edge of something you type in or switch, where a divider would be too faint.
+  static let control = tone(0x82776d, 0xa99a8e)
+  /// Chat bubbles, as on web: yours is `secondary`, a reply is `muted`.
+  static let mine = tone(0xeeeae5, 0x302c29)
+  static let reply = tone(0xf2efeb, 0x242120)
+  /// Your bubble on a card, whose dark tone `mine` would match.
+  static let mineOnCard = tone(0xeeeae5, 0x49423d)
   static let error = tone(0xa93636, 0xed998f)
   /// Series colours for charts and breakdown bars, the same eight as web.
   static let chart = [

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A run's tool activity under the message that started it: "Working…" with its latest steps while it runs, then a
-/// collapsed "Worked for 4.0 s" that expands to the steps. A step opens in the Inspector.
+/// collapsed "Worked for 4.0 s" that expands to the steps, as quiet lines with no card. A step opens in the Inspector.
 struct ChatToolActivity: View {
   let run: ChatRun
   let outcomes: [String: String]
@@ -16,7 +16,7 @@ struct ChatToolActivity: View {
   private static let liveRows = 5
 
   var body: some View {
-    let steps = run.steps.filter { $0.type == "tool.call" && !($0.isSurface && $0.status != "error") }
+    let steps = run.activitySteps
     let top = steps.filter { step in step.parentStep.isEmpty || !steps.contains(where: { $0.id == step.parentStep }) }
     let calls = Dictionary(grouping: steps.filter { !$0.parentStep.isEmpty }, by: \.parentStep)
     let live = run.live
@@ -46,14 +46,9 @@ struct ChatToolActivity: View {
           if !live && wait > 0 {
             Text("Waited for approval " + ChatWords.duration(wait)).font(.caption).foregroundStyle(Ink.support)
           }
-          if live { ProgressView().controlSize(.mini) }
         }
         if open {
-          VStack(alignment: .leading, spacing: 2) {
-            if live && expanded == nil && top.count > shown.count {
-              Text("\(top.count - shown.count) earlier steps").font(.caption).foregroundStyle(Ink.support)
-                .padding(.leading, 26)
-            }
+          VStack(alignment: .leading, spacing: 0) {
             ForEach(shown) { step in
               ChatStepRow(
                 step: step, outcomes: outcomes, waiting: waitingForApproval, parked: parked,
@@ -101,8 +96,8 @@ struct ChatStepRow: View {
     let status = step.statusWord(outcomes, waiting: waiting, parked: parked)
     let label = step.label + (calls.map { " · \($0) \($0 == 1 ? "call" : "calls")" } ?? "")
     Button(action: open) {
-      HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Image(systemName: step.symbol(outcomes)).frame(width: 18).foregroundStyle(step.tone(outcomes))
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Image(systemName: step.symbol(outcomes)).imageScale(.small).frame(width: 18).foregroundStyle(step.tone(outcomes))
         VStack(alignment: .leading, spacing: 2) {
           Text(label).lineLimit(detail ? 3 : 1).truncationMode(.tail)
           if detail {
@@ -112,17 +107,17 @@ struct ChatStepRow: View {
             }
           }
         }
-        Spacer(minLength: 6)
         if step.status != "ok" {
-          Text(status).font(.caption).foregroundStyle(step.tone(outcomes))
+          Text(status).font(.caption).foregroundStyle(step.tone(outcomes)).fixedSize()
         }
         Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Ink.support).opacity(hover ? 1 : 0)
+        Spacer(minLength: 0)
       }
-      .padding(.horizontal, 8).padding(.vertical, 4)
-      .background(hover ? Ink.inset : .clear, in: RoundedRectangle(cornerRadius: 8))
+      .padding(.horizontal, detail ? 8 : 0).padding(.vertical, detail ? 4 : 3)
+      .background(hover && detail ? Ink.inset : .clear, in: RoundedRectangle(cornerRadius: 8))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain).foregroundStyle(step.status == "ok" ? Ink.support : Ink.primary)
+    .buttonStyle(.plain).foregroundStyle(step.status == "ok" && !(hover && !detail) ? Ink.support : Ink.primary)
     .onHover { hover = $0 }
     .help(step.label)
     .accessibilityLabel("Inspect step: \(label), \(status)")

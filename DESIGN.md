@@ -1,6 +1,6 @@
 # Design
 
-The rules for how Rei's web app looks and behaves. Follow them when adding or changing UI. Where a rule has a longer home, it links there: motion is in [docs/motion.md](docs/motion.md) and the words used in the app are in [GLOSSARY.md](GLOSSARY.md).
+The rules for how Rei's web app looks and behaves, and the chat layout its Mac and Android apps share. Follow them when adding or changing UI. Where a rule has a longer home, it links there: motion is in [docs/motion.md](docs/motion.md) and the words used in the app are in [GLOSSARY.md](GLOSSARY.md).
 
 ## Engawa · 縁側
 
@@ -59,6 +59,27 @@ Keep 16 px for conversation and reading, 12–14 px for metadata, compact bar-si
 - **Tool activity is a quiet row, not a wall of text.** Detail shows the call. The simple view shows one line that says what was done.
 - Blocks of code and tool calls stack with a visible gap and keep their own scroll.
 - **Place each surface inline with its reply.** It sits inline where the agent placed it, changes in place, and shows a state label only when it is not idle. Its revisions and actions belong in Full mode's Inspector. See [docs/surfaces.md](docs/surfaces.md).
+
+### One chat on every client
+
+The web chat is the reference. The Mac and Android apps draw the same conversation with native controls, so a chat looks and reads the same wherever it is opened. Change the layout here first, then in all three clients.
+
+| Part | Rule |
+| --- | --- |
+| Column | 760 wide at most, centered. 24 between rows (22 on phones), with 12 more above each of your messages after the first. |
+| Your message | Right, `secondary` fill, 18 corners on every side, 80% of the column and 576 at most (88% on phones). Plain text with links and mentions marked, and Show more for a long one. Skills and attachments sit inside it. |
+| Reply | Left, `muted` fill, the same corners, as wide as its text needs. No avatar or name: the header already says who is talking. Each text part has its own bubble and Surfaces sit between them, outside. |
+| Waiting | Three dots in a small reply bubble, read aloud as “Thinking”. |
+| Under a message | Yours: version arrows, Edit, Copy. A reply: Finished time, then Copy and Branch; Detail mode adds Fork and Inspect. Always visible on touch; on hover devices, shown on hover and on the latest reply. |
+| Waiting messages | “Queued”, “Steering” or “Cancelled before running” under the bubble. A cancelled one offers Use as draft. |
+| Activity | One quiet line per step and no card. “Worked for …” opens and closes a finished run. |
+| Notices | Compaction and reset are centered between hairlines. A report is one slim line that opens. |
+| Empty chat | The agent's portrait and one question, high in the column. |
+| Composer | One bordered box on the card color: add, text, send on one line, attachments above the text. Send becomes Stop while a reply runs, and a draft brings Send back beside or in place of Stop. |
+| Under the composer | Right-aligned and quiet: model with effort, permissions, workspace, context ring. |
+| Jump to latest | One round button centered above the composer. |
+
+Keep what belongs to the platform: menus, sheets, text selection, gestures and keyboard shortcuts stay native.
 
 ## Approvals and Inspect
 
