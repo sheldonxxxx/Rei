@@ -305,7 +305,7 @@ describe("delegation router unit helpers", () => {
     };
     const store = {
       metaGet: (key: string) => (key === "home_context" ? JSON.stringify({ maxTokens: 1_200 }) : undefined),
-      getSessionRow: () => ({ origin: "home" }),
+      sessions: { getSessionRow: () => ({ origin: "home" }) },
       getRun: () => run,
       runs: { forSession: () => [run] },
     } as unknown as AppStore;

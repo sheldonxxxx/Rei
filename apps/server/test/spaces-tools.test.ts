@@ -47,7 +47,7 @@ describe("Space agent tools, prompt pointer, skill, scoping, and @Space mentions
     expect(spc.pinned).toBe(true);
 
     // Tainted session updates propagate hadOutsideContent
-    store.addTaint(sessionId, ["external"]);
+    store.sessions.addTaint(sessionId, ["external"]);
     await sayAndSettle(
       server,
       sessionId,

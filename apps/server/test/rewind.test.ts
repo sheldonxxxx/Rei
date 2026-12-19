@@ -94,14 +94,14 @@ describe("Rewind in place: versions and records", () => {
     const id = await chat(s());
     await talk(id, "alpha question");
     const src = await talk(id, "beta question");
-    const original = s().host.plane.store.getSessionRow(id)!.pi_conversation_id!;
+    const original = s().host.plane.store.sessions.getSessionRow(id)!.pi_conversation_id!;
     const v2 = await rewind(id, users(src)[1]!.id, "beta two");
     expect(userTexts(v2.messages)).toEqual(["alpha question", "beta two"]);
     expect(users(v2).map((item) => item.versions)).toEqual([undefined, { index: 2, count: 2 }]);
     const [orig, second] = branches(id);
     expect(orig).toMatchObject({ pi_conversation_id: original, parent_conversation_id: null, cut_entry_id: null });
     expect(second).toMatchObject({ parent_conversation_id: original, replaced_message_id: users(src)[1]!.id });
-    expect(s().host.plane.store.getSessionRow(id)!.pi_conversation_id).toBe(second!.pi_conversation_id);
+    expect(s().host.plane.store.sessions.getSessionRow(id)!.pi_conversation_id).toBe(second!.pi_conversation_id);
 
     // Version 2's first message again: a third version of the same message, hanging off the same parent at the same cut.
     const v3 = await rewind(id, users(v2)[1]!.id, "beta three");
@@ -140,7 +140,7 @@ describe("Rewind in place: versions and records", () => {
     expect((await switchVersion(id, users(oldest)[1]!.id, "next")).status).toBe(200);
     expect((await switchVersion(id, users(current)[1]!.id, "next")).status).toBe(200);
     expect(userTexts((await detail(s(), id)).messages)).toEqual(["alpha question", "beta three", "gamma two"]);
-    expect(s().host.plane.store.getSessionRow(id)!.pi_conversation_id).toBe(fourth.pi_conversation_id);
+    expect(s().host.plane.store.sessions.getSessionRow(id)!.pi_conversation_id).toBe(fourth.pi_conversation_id);
     await watch.close();
     // Still one chat.
     const list = (await s().client.get("/api/sessions")).body.sessions as { id: string }[];
@@ -264,7 +264,7 @@ describe("Rewind in place: versions and records", () => {
       db.get<{ n: number }>("SELECT COUNT(*) AS n FROM history_entries WHERE session_id = ?", id)!.n,
     ).toBeGreaterThan(0);
     expect((await s().client.call("DELETE", `/api/sessions/${id}`)).status).toBe(200);
-    await until(() => !s().host.plane.store.getSessionRowAny(id) || branches(id).length === 0, 10_000, "the purge");
+    await until(() => !s().host.plane.store.sessions.getSessionRowAny(id) || branches(id).length === 0, 10_000, "the purge");
     expect(branches(id)).toHaveLength(0);
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM history_entries WHERE session_id = ?", id)!.n).toBe(0);
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM session_branches WHERE session_id = ?", id)!.n).toBe(0);

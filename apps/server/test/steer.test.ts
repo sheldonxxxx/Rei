@@ -160,7 +160,7 @@ describe("steering a running reply", () => {
     const parent = homeChat(s);
     const { adapter, store } = s.host.plane;
     const slow = gatedSlow(s);
-    await adapter.startSession({ caller: store.getSessionRow(parent)!, callId: "start", brief: slow.prompt });
+    await adapter.startSession({ caller: store.sessions.getSessionRow(parent)!, callId: "start", brief: slow.prompt });
     const [child] = await childrenOf(s, parent);
     let before: Awaited<ReturnType<typeof toolRunning>>;
     try {
@@ -191,7 +191,7 @@ describe("steering a running reply", () => {
     const s = server;
     const home = homeChat(s);
     const { adapter, store } = s.host.plane;
-    const caller = store.getSessionRow(home)!;
+    const caller = store.sessions.getSessionRow(home)!;
     const slow = gatedSlow(s);
     await adapter.startSession({ caller, callId: "draft", brief: slow.prompt });
     const [child] = await childrenOf(s, home);

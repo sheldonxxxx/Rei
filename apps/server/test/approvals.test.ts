@@ -16,7 +16,7 @@ describe("D28: block, approve, run once", () => {
   it("blocks a write outside, shows the approval, and runs it exactly once after approval", async () => {
     server = await startSignedIn();
     const sid = await chat(server);
-    server.host.plane.store.setProfile(sid, "strict");
+    server.host.plane.store.sessions.setProfile(sid, "strict");
     await askApproval(server, sid, tool("demo_add_todo", { text: "milk" }));
     const d = await detail(server, sid);
     expect(effects(server)).toHaveLength(0);

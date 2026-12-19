@@ -709,7 +709,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
   const revalidate: ExecutionGuard = async (name, args, memo, taskId, conversationId, context) => {
     const tool = catalog.get(name);
     const saved = memo as BoundMemo | undefined;
-    const session = store.sessionByConversation(deps.treeId, conversationId);
+    const session = store.sessions.sessionByConversation(deps.treeId, conversationId);
     if (
       !tool?.binding ||
       !session ||
@@ -735,7 +735,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
     // Synchronous and repeatable: run again after token acquisition, immediately before gateway fetch.
     const assert = () => {
       if (saved.authority !== tool.mcpPolicy?.(facts).authority) throw new Error(STALE);
-      const current = store.sessionByConversation(deps.treeId, conversationId);
+      const current = store.sessions.sessionByConversation(deps.treeId, conversationId);
       if (
         !current ||
         current.id !== saved.sessionId ||
@@ -834,7 +834,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           const policyName = call.name;
           const policyArgs = args;
           const tool = catalog.get(policyName);
-          const session = store.sessionByConversation(deps.treeId, String(api.conversationId));
+          const session = store.sessions.sessionByConversation(deps.treeId, String(api.conversationId));
           const oneLine = (facts?: unknown): string | null => {
             if (!tool) return null;
             try {
@@ -958,7 +958,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             : undefined;
           if (checkpointState && "sleep" in checkpointState) return checkpointState;
           const authorize = async (checkpointed?: ApprovalRow): Promise<{ block: string } | Park | undefined> => {
-            const current = store.getSessionRow(session.id);
+            const current = store.sessions.getSessionRow(session.id);
             if (!current) return { block: "Blocked: this session is no longer available." };
             if (checkpointed && checkpointed.status !== "approved")
               return blocked(
@@ -1069,11 +1069,11 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             const letThrough = async (via: string) => {
               if (
                 tool.mcpPolicy &&
-                canonicalJson(JSON.parse(store.getSessionRow(session.id)?.taint ?? "null")) !== canonicalJson(taint)
+                canonicalJson(JSON.parse(store.sessions.getSessionRow(session.id)?.taint ?? "null")) !== canonicalJson(taint)
               )
                 return blocked(STALE, "deny", actionClass, summaryLine);
               // A read of outside content taints the session before the content can reach the model.
-              if (tool.actionClass === "read_external") store.addTaint(session.id, readTaint());
+              if (tool.actionClass === "read_external") store.sessions.addTaint(session.id, readTaint());
               if (binding) {
                 const memo: BoundMemo = {
                   version: 1,
@@ -1089,7 +1089,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
                   args: canonicalJson(args),
                   via,
                   taintBefore: taint,
-                  taintAfter: JSON.parse(store.getSessionRow(session.id)!.taint) as TaintLabel[],
+                  taintAfter: JSON.parse(store.sessions.getSessionRow(session.id)!.taint) as TaintLabel[],
                   ...(mcpPolicy ? { authority: mcpPolicy.authority } : {}),
                 };
                 await api.memo(POLICY_MEMO, { ...memo }, context);
@@ -1206,7 +1206,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         afterTool: async (call, harnessResult, api, context) => {
           if (call.parent) deps.onScriptCall?.(String(call.parent.taskId), call.id, false);
           const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name, deps.treeId));
-          const session = store.sessionByConversation(deps.treeId, String(api.conversationId));
+          const session = store.sessions.sessionByConversation(deps.treeId, String(api.conversationId));
           const code = harnessCode(result.diagnostics);
           if (session) {
             const approvalId =

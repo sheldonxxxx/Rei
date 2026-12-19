@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 const script = (code: string) => directive("codemode", { code });
-const taintOf = (s: TestServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: TestServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
 /** The text of the `codemode` result the model got, from the newest model request. */
 const scriptResult = (s: TestServer, id: string): string => {

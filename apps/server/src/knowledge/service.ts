@@ -527,7 +527,7 @@ export class KnowledgeService {
       metadata: JSON.parse(r.metadata_json) as KnowledgeMetadata,
       actor: this.#actor(r.actor),
       sessionId: r.session_id,
-      sessionTitle: r.session_id ? (this.store.getSession(r.session_id)?.title ?? null) : null,
+      sessionTitle: r.session_id ? (this.store.sessions.getSession(r.session_id)?.title ?? null) : null,
       runId: r.run_id,
       external: r.external === 1,
       note: r.note,

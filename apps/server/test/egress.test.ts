@@ -19,7 +19,7 @@ afterEach(async () => {
 const start = async (...args: Parameters<typeof startExecServer>): Promise<ExecServer> =>
   (server = await startExecServer(...args));
 const payloads = (s: ExecServer, id: string) => stepPayloads(s, id).join("\n");
-const row = (s: ExecServer, id: string) => s.host.plane.store.getSessionRow(id)!;
+const row = (s: ExecServer, id: string) => s.host.plane.store.sessions.getSessionRow(id)!;
 
 const setMode = (s: ExecServer, id: string, networkMode: string) =>
   s.client.call("PATCH", `/api/agents/${row(s, id).agent_id}`, { body: { networkMode } });
@@ -30,7 +30,7 @@ describe("egress decisions over the socket", () => {
     const id = await chat(s);
     await setMode(s, id, "any");
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     const d = await run(s, id, bash(askCommand(s.socket, "Example.COM")));
     expect(lastAssistant(d)).toContain("Done. allow");
     expect(JSON.parse(row(s, id).taint)).toEqual(expect.arrayContaining(["external", "private"]));
@@ -240,7 +240,7 @@ describe("the sandbox network setting", () => {
     expect(await held.ask("10.0.0.6")).toEqual({ decision: "allow", localNetworks: "all" });
     expect(await held.ask("example.com")).toEqual({ decision: "allow", localNetworks: "all" });
     expect(await pending(s)).toEqual([]);
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     expect(await held.ask("other.example")).toEqual({ decision: "allow", localNetworks: "all" });
     expect(await pending(s)).toEqual([]);
     await held.release();

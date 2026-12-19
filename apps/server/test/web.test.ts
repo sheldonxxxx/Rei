@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 const start = async (...args: Parameters<typeof startWebServer>): Promise<WebServer> =>
   (server = await startWebServer(...args));
-const taintOf = (s: WebServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: WebServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
 describe("web_search", () => {
   it("posts to the gateway with the stand-in token and the step id, and lists the results", async () => {
@@ -84,7 +84,7 @@ describe("web_search", () => {
     const s = await start();
     const id = await chat(s);
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     await askApproval(s, id, tool("web_search", { query: "weather" }));
     const [approval] = await waitPending(s, id, 1);
     expect(approval).toMatchObject({ tool: "web_search", actionClass: "send" });
@@ -272,7 +272,7 @@ describe("web_fetch", () => {
     const store = s.host.plane.store;
     const jobId = store.beginDeletion({
       sessionIds: [id],
-      treeId: store.getSessionRow(id)!.tree_id,
+      treeId: store.sessions.getSessionRow(id)!.tree_id,
       removeTree: false,
     });
     store.purgeSessions(jobId);
@@ -534,7 +534,7 @@ describe("web_fetch and private data", () => {
     s.web.page("https://a.example/p", html("<html><body><p>page a</p></body></html>"));
     const id = await chat(s);
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     await askApproval(s, id, tool("web_fetch", { url: "https://a.example/p" }));
     const [a] = await waitPending(s, id, 1);
     expect(a).toMatchObject({
@@ -560,7 +560,7 @@ describe("web_fetch and private data", () => {
       .page("https://a.example/q", html("<html><body><p>page q</p></body></html>"));
     const id = await chat(s);
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     await askApproval(s, id, tool("web_fetch", { url: "https://a.example/p" }));
     await approve(s, id, { length: "session" });
     expect((await callTool(s, id, "web_fetch", { url: "https://a.example/q" })).last!.isError).toBe(false);
@@ -572,7 +572,7 @@ describe("web_fetch and private data", () => {
     s.web.page("https://a.example/p", html("<html><body><p>page a</p></body></html>"));
     const id = await chat(s);
     await setProfile(s, id, profile);
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     expect((await callTool(s, id, "web_search", { query: "public research" })).last!.isError).toBe(false);
     expect((await callTool(s, id, "web_fetch", { url: "https://a.example/p" })).last!.isError).toBe(false);
     expect(await pending(s)).toEqual([]);
@@ -623,7 +623,7 @@ describe("web_fetch and private data", () => {
       .page("https://b.example/", html("<html><body><p>b</p></body></html>"));
     const id = await chat(s);
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     await askApproval(s, id, tool("web_fetch", { url: "https://a.example/p" }));
     await approve(s, id, { length: "once" });
     const results = toolResults(s, id);
@@ -851,7 +851,7 @@ describe("web_fetch stored copies and the policy", () => {
     s.web.page(GUIDE_URL, guideHtml());
     const id = await chat(s);
     await callTool(s, id, "web_fetch", { url: GUIDE_URL });
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     const r = (await callTool(s, id, "web_fetch", { url: GUIDE_URL, query: "maples" })).last!;
     expect(r.isError).toBe(false);
     expect(r.text).toContain("mid November");
@@ -869,7 +869,7 @@ describe("web_fetch stored copies and the policy", () => {
     const id = await chat(s);
     await callTool(s, id, "web_fetch", { url: GUIDE_URL });
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["private"]);
+    s.host.plane.store.sessions.addTaint(id, ["private"]);
     await askApproval(s, id, tool("web_fetch", { url: GUIDE_URL, refresh: true }));
     expect((await waitPending(s, id, 1))[0]).toMatchObject({
       actionClass: "send",
@@ -879,7 +879,7 @@ describe("web_fetch stored copies and the policy", () => {
 
     const helper = s.host.plane.adapter.createAgent({ name: "Helper", avatar: "bot:round", instructions: "Help." });
     await setProfile(s, helper.session.id, "strict");
-    s.host.plane.store.addTaint(helper.session.id, ["private"]);
+    s.host.plane.store.sessions.addTaint(helper.session.id, ["private"]);
     await askApproval(s, helper.session.id, tool("web_fetch", { url: GUIDE_URL }));
     expect((await waitPending(s, helper.session.id, 1))[0]).toMatchObject({ actionClass: "send" });
   });

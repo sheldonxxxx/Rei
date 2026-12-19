@@ -569,7 +569,7 @@ export function createDelegationRouterExtension(deps: DelegationRouterDeps): Ext
           if (!settings.enabled) return undefined;
           if (deps.mode === "faux" && !deps.decisionClient) return undefined;
 
-          const session = deps.store.sessionByConversation(deps.treeId, String(api.conversationId));
+          const session = deps.store.sessions.sessionByConversation(deps.treeId, String(api.conversationId));
           if (session?.origin !== "home") return undefined;
 
           const caps = deps.store.agents.agentCapabilities(session.agent_id);
@@ -647,7 +647,7 @@ export function createDelegationRouterExtension(deps: DelegationRouterDeps): Ext
 
             const agentRow = deps.store.agents.getAgentRow(session.agent_id);
             const agent = deps.store.agents.getAgent(session.agent_id);
-            const children = deps.store.childrenOf(session.id);
+            const children = deps.store.sessions.childrenOf(session.id);
             const activeWorkerCount = children.filter((c) => deps.store.hasUnfinishedRun(c.id)).length;
             // Only sessions a follow-up can steer: finished workers' reports are history the conversation already
             // carries, and sending them buried the live request under unrelated topics and most of the input tokens.

@@ -24,7 +24,7 @@ afterEach(async () => {
 const start = async (...args: Parameters<typeof startBrowserServer>): Promise<BrowserServer> =>
   (server = await startBrowserServer(...args));
 const BLOCKED = /Blocked: this needs the user's approval \(#\d+\)/;
-const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 const SHOP = "https://shop.example/cart";
 
 const withShop = (fake: FakeBrowser) =>
@@ -153,7 +153,7 @@ describe("the browser tools", () => {
     const s = await start({ config: { exec: { mode: "local" } } });
     uploadPage(s);
     const id = await chat(s);
-    const row = s.host.plane.store.getSessionRow(id)!;
+    const row = s.host.plane.store.sessions.getSessionRow(id)!;
     const backend = s.host.plane.adapter.attachments!.workspaces!.forTree(row.tree_id);
     await backend.ready(row.tree_id);
     const root = backend.cwd(row.tree_id);
@@ -408,7 +408,7 @@ describe("the browser tools", () => {
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     expect((await callTool(s, id, "browser_click", { ref: "p1e5", element: "Elsewhere link" })).last!.text).not.toMatch(
       BLOCKED,
     );
@@ -422,7 +422,7 @@ describe("the browser tools", () => {
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     await askApproval(s, id, tool("browser_type", { ref: "p1e8", text: "SAVE10" }));
     expect(s.fake.count("type")).toBe(0);
     const [a] = await waitPending(s, id, 1);
@@ -450,7 +450,7 @@ describe("the browser tools", () => {
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     expect((await callTool(s, id, "browser_type", { ref: "p1e8", text: "SAVE10", submit })).last!.isError).toBe(false);
     expect(s.fake.count("type")).toBe(1);
     expect(await pending(s)).toEqual([]);
@@ -461,7 +461,7 @@ describe("the browser tools", () => {
     withShop(s.fake);
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     for (const ref of ["p1e6", "p1e7"]) {
       const r = await callTool(s, id, "browser_type", { ref, text: "hunter2" });
       expect(r.last).toEqual({
@@ -954,7 +954,7 @@ describe("the browser tools", () => {
       withShop(s.fake);
       const id = await chat(s);
       await callTool(s, id, "browser_open", { url: SHOP });
-      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
       const result = await run(s, id, [{ action: "type", ref: "p1e8", text: "SAVE10" }]);
       expect(result.last!.isError).toBe(false);
       expect(s.fake.count("type")).toBe(1);
@@ -966,7 +966,7 @@ describe("the browser tools", () => {
       withShop(s.fake);
       const id = await chat(s);
       await callTool(s, id, "browser_open", { url: SHOP });
-      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
       const steps = [
         { action: "click", ref: "p1e2", element: "Pay now button" },
         { action: "type", ref: "p1e8", text: "SAVE10", submit: true },
@@ -985,7 +985,7 @@ describe("the browser tools", () => {
       const id = await chat(s);
       await callTool(s, id, "browser_open", { url: SHOP });
       await setProfile(s, id, "strict");
-      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
       const steps = [
         { action: "click", ref: "p1e2", element: "Pay now button" },
         { action: "type", ref: "p1e8", text: "SAVE10", submit: true },
@@ -1015,7 +1015,7 @@ describe("the browser tools", () => {
       withShop(s.fake);
       const id = await chat(s);
       await callTool(s, id, "browser_open", { url: SHOP });
-      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
       expect(
         (
           await run(s, id, [
@@ -1298,7 +1298,7 @@ describe("the browser tools", () => {
       expect(relative.isError).toBe(false);
       expect(s.fake.calls).toContain(`captureDownload ${id} https://shop.example/safe.txt`);
 
-      s.host.plane.store.addTaint(id, ["external", "private"]);
+      s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
       s.fake.captures.set("https://files.example/secret.txt", {
         name: "secret.txt",
         mediaType: "text/plain",
@@ -1313,7 +1313,7 @@ describe("the browser tools", () => {
       expect(allowed.isError).toBe(false);
 
       const policy = s.host.plane.catalog.get("browser_download")!;
-      const row = s.host.plane.store.getSessionRow(id)!;
+      const row = s.host.plane.store.sessions.getSessionRow(id)!;
       const facts = await policy.inspect!({ url: "https://files.example/photo.png" }, row, {} as never);
       expect(policy.destination!({ url: "https://files.example/photo.png" }, facts)).toBe("files.example");
       const relativeFacts = await policy.inspect!({ url: "/safe.txt" }, row, {} as never);

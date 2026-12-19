@@ -109,7 +109,7 @@ export class TitleService {
         kind: TITLE_TASK,
         dedupe: `${TITLE_TASK}:${source.sessionId}`,
         sessionId: source.sessionId,
-        agentId: d.store.getSessionRow(source.sessionId)?.agent_id ?? "",
+        agentId: d.store.sessions.getSessionRow(source.sessionId)?.agent_id ?? "",
         payload,
       });
     } catch (cause) {
@@ -123,7 +123,7 @@ export class TitleService {
   async #title(job: BackgroundJob, task: TaskContext): Promise<TaskOutcome> {
     const d = this.#d;
     const payload = JSON.parse(job.payload) as Partial<TitlePayload>;
-    const session = job.session_id ? d.store.getSessionRow(job.session_id) : undefined;
+    const session = job.session_id ? d.store.sessions.getSessionRow(job.session_id) : undefined;
     if (!session || typeof payload.from !== "string" || typeof payload.user !== "string")
       throw new TaskFailure("SOURCE_UNAVAILABLE", "The chat or its first message is no longer available.");
     if (session.title !== payload.from) return { status: "skipped", result: { reason: "TITLE_CHANGED" } };

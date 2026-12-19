@@ -59,7 +59,7 @@ export class WorkspaceBinding {
     const { store, approvals, log } = this.#d;
     const before = store.workspaceOfTree(treeId);
     if (sameWorkspaceFolder(before, stored)) return false;
-    const sessions = store.treeSessions(treeId);
+    const sessions = store.sessions.treeSessions(treeId);
     if (store.hasWork(treeId) || sessions.some((s) => approvals.pendingForSession(s.id).length > 0))
       throw new HttpError(409, "workspace_busy", BUSY);
     // Close first, then commit the new workspace: watchers react once to a tree that is already closed and will

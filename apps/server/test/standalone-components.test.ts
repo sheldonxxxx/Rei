@@ -34,7 +34,7 @@ const saveSkill = async (s: TestServer, id: string, args: unknown) => {
 };
 const skillsOf = async (s: TestServer) => (await s.client.get("/api/skills")).body.skills as SkillSummary[];
 const connectorsOf = async (s: TestServer) => (await s.client.get("/api/connectors")).body.connectors as Connector[];
-const agentOf = (s: TestServer, session: string) => s.host.plane.store.getSessionRow(session)!.agent_id;
+const agentOf = (s: TestServer, session: string) => s.host.plane.store.sessions.getSessionRow(session)!.agent_id;
 const createPlugin = async (s: TestServer, pkg: PluginPackage) => {
   const r = await s.client.post("/api/plugins", { package: pkg });
   expect(r.status, JSON.stringify(r.body)).toBe(200);

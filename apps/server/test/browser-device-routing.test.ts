@@ -121,7 +121,7 @@ async function boot() {
   };
 }
 
-const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
 describe("a device's browser in a chat", () => {
   it("asks once per chat in Standard, routes each chat to its browser, and marks reads as private", async () => {
@@ -338,7 +338,7 @@ describe("a device's browser in a chat", () => {
       pending.id,
     )!;
     expect(row).toMatchObject({ status: "done", note: null });
-    expect(JSON.parse(s.host.plane.store.getSessionRow(continued)!.taint)).toContain("external");
+    expect(JSON.parse(s.host.plane.store.sessions.getSessionRow(continued)!.taint)).toContain("external");
     expect(device.takeovers.at(-1)).toMatchObject({ key: continued, active: false });
     expect(device.wins.get(continued)!.dialogMode).toBe("auto");
     expect(device.wins.get(continued)!.guard).not.toBeNull();

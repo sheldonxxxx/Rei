@@ -121,7 +121,7 @@ describe("plugin lifecycle", () => {
     const a = await create(s, pkg("one"));
     await create(s, pkg("two"));
     const id = await chat(s);
-    const agent = s.host.plane.store.getSessionRow(id)!.agent_id;
+    const agent = s.host.plane.store.sessions.getSessionRow(id)!.agent_id;
     // Two plugins share the bare name: it is ambiguous, so only the qualified names resolve.
     expect(s.host.plane.skills.byName("notes", agent)).toBeUndefined();
     expect(s.host.plane.skills.byName("one/notes", agent)).toBeDefined();

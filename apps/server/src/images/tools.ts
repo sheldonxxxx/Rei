@@ -176,7 +176,7 @@ export function createImageExtension(
       }),
       execute: async (args, api, context) => {
         try {
-          const session = store.sessionByConversation(treeId, String(api.conversationId));
+          const session = store.sessions.sessionByConversation(treeId, String(api.conversationId));
           const run = session && store.runningRun(session.id);
           if (!session || !run) throw new Error("No active chat run is available for this image.");
           const prompt = args.prompt.trim();

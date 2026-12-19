@@ -182,7 +182,7 @@ export function sessionTrace(
   before?: string,
   providerNames: Record<string, string> = {},
 ): SessionTraceResponse {
-  const session = store.getSession(sessionId);
+  const session = store.sessions.getSession(sessionId);
   if (!session) throw notFound("That session does not exist.");
   const db = store.db;
   // The runs of the session, newest first (the registry holds every run of an open tree's sessions).
@@ -287,7 +287,7 @@ export async function stepDetail(
 ): Promise<StepDetailResponse> {
   const row = store.db.get<StepRow>("SELECT * FROM steps WHERE id = ?", stepId);
   const sessionId = row?.session_id ?? (row?.run_id ? store.getRun(row.run_id)?.session_id : undefined);
-  if (!row || !sessionId || !store.getSession(sessionId)) throw notFound("That step does not exist.");
+  if (!row || !sessionId || !store.sessions.getSession(sessionId)) throw notFound("That step does not exist.");
   const state = { truncated: false };
   let payloadBytes = 0;
   const read = async (ref: string | null): Promise<unknown> => {
@@ -369,7 +369,7 @@ export async function stepImage(
     index,
   );
   const sessionId = row?.session_id ?? (row?.run_id ? store.getRun(row.run_id)?.session_id : undefined);
-  if (!row || !sessionId || !store.getSession(sessionId)) throw notFound("That picture does not exist.");
+  if (!row || !sessionId || !store.sessions.getSession(sessionId)) throw notFound("That picture does not exist.");
   const bytes = await blobs.get(row.blob);
   if (!bytes) throw notFound("That picture does not exist.");
   return { bytes, mime: IMAGE_TYPES.has(row.mime) ? row.mime : "application/octet-stream" };
@@ -386,7 +386,7 @@ export function stepWebDocument(store: AppStore, stepId: string): WebDocumentRes
     stepId,
   );
   if (row?.tool_name !== "web_fetch" || !row.session_id || !row.tool_call_id) throw notFound(gone);
-  const session = store.getSessionRow(row.session_id);
+  const session = store.sessions.getSessionRow(row.session_id);
   if (!session) throw notFound(gone);
   const doc = store.db.get<{
     title: string;
@@ -424,7 +424,7 @@ export function forkPreview(
   cut: { entry: string | null; after: number; edited: boolean },
   providerNames: Record<string, string> = {},
 ): ForkPreviewResponse {
-  if (!store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+  if (!store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
   const edit = cut.edited === true;
   const rows = store.db.all<StepRow>(
     "SELECT * FROM steps WHERE session_id = ? AND type = 'tool.call' AND side_effect = 1 ORDER BY started_at, id",

@@ -85,7 +85,7 @@ export class SurfaceActions {
 
   async send(sessionId: string, surfaceId: string, request: SurfaceActionRequest): Promise<SurfaceActionResponse> {
     const { store, trees, commands, clock } = this.#d;
-    const row = store.getSessionRow(sessionId);
+    const row = store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await trees.open(row.tree_id);
     const ts = tree.session(sessionId);

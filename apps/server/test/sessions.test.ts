@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const store = () => server!.host.plane.store;
 const adapter = () => server!.host.plane.adapter;
-const row = (id: string) => store().getSessionRowAny(id)!;
+const row = (id: string) => store().sessions.getSessionRowAny(id)!;
 const reports = (d: { messages: Message[] }): Message[] => d.messages.filter((m) => m.role === "report");
 const text = (r: { output: { text: string }[] }) => r.output.map((o) => o.text).join("");
 

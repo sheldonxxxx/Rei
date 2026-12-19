@@ -181,7 +181,7 @@ describe("private sessions", () => {
     const guard = () => s.fake.wins.get(a)!.guard!;
     // Without private data a page may go anywhere.
     expect(guard()(new URL("https://elsewhere.example/"))).toBe(true);
-    s.host.plane.store.addTaint(a, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(a, ["external", "private"]);
     expect(guard()(new URL("https://a.example/page"))).toBe(true);
     expect(guard()(new URL("https://www.a.example/"))).toBe(true);
     expect(guard()(new URL("https://elsewhere.example/"))).toBe(false);
@@ -196,7 +196,7 @@ describe("private sessions", () => {
     const s = await start();
     const id = await chat(s);
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
 
     await askApproval(s, id, tool("browser_open", { url: "https://elsewhere.example/" }));
     expect(s.fake.hasWindow(id)).toBe(false);

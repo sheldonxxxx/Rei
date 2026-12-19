@@ -1,5 +1,6 @@
 // Sessions in the app store: the reads behind the chat list and an open chat, and the simple per-session settings
-// (title, pin, profile, taint). Every change emits `session.upserted` through `AppStore.emitSession`.
+// (title, pin, profile, taint). Every change emits `session.upserted` through `AppStore.emitSession`. Callers reach it
+// as `store.sessions`.
 import type { ProfileInput, Session, SessionOrigin, SessionStatus, TaintLabel, Takeover } from "@rei/protocol";
 import { canonicalProfile } from "../policy/decision.ts";
 import { fromBase64Url, fromUtf8, toBase64Url, utf8 } from "../util/encoding.ts";

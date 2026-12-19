@@ -159,7 +159,7 @@ export class TakeoverStore {
       this.app.addTakeoverMessage(input.session.id, input.runId, text, takeover);
       const parent =
         input.session.origin === "spawned" && input.session.parent_session_id
-          ? this.app.getSessionRow(input.session.parent_session_id)
+          ? this.app.sessions.getSessionRow(input.session.parent_session_id)
           : undefined;
       if (parent) this.app.addTakeoverMessage(parent.id, null, text, takeover);
       this.app.events.append(GLOBAL_STREAM, { type: "takeover.upserted", takeover });
@@ -246,7 +246,7 @@ export class TakeoverStore {
       if (action === "done" && row.status === "pending") throw new HttpError(409, "not_open", "Take over first.");
       if (action === "done" && row.requested_by === "agent") {
         const takeover = this.#end(row, "done", note, true);
-        const accepted = this.app.getSessionRow(row.session_id)
+        const accepted = this.app.sessions.getSessionRow(row.session_id)
           ? this.app.queueAdmission({
               sessionId: row.session_id,
               requestId: `takeover:${row.id}`,

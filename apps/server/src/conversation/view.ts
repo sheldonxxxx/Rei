@@ -112,7 +112,7 @@ export class ViewService {
   }
 
   async #open(sessionId: string): Promise<{ tree: OpenTree; ts: TreeSession }> {
-    const row = this.#d.store.getSessionRow(sessionId);
+    const row = this.#d.store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await this.#d.trees.open(row.tree_id);
     const ts = tree.session(sessionId);
@@ -139,7 +139,7 @@ export class ViewService {
     const limit = Math.min(Math.max(1, options.limit ?? DEFAULT_WINDOW), MAX_WINDOW);
     const max = options.before !== undefined ? entryOf(options.before) : undefined;
     const { ts } = await this.#open(sessionId);
-    const row = store.getSessionRow(sessionId);
+    const row = store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const read: PiRead = options.reuse && max === undefined ? options.reuse : await this.#readPi(ts, limit, max);
     options.onRead?.(read);
@@ -231,7 +231,7 @@ export class ViewService {
     reuse?: PiRead,
     onRead?: (read: PiRead) => void,
   ): Promise<ReiConversationViewV2> {
-    const session = this.#d.store.getSession(sessionId);
+    const session = this.#d.store.sessions.getSession(sessionId);
     if (!session) throw notFound("That session does not exist.");
     const model = await this.view(sessionId, {
       ...(live ? { live } : {}),
@@ -254,7 +254,7 @@ export class ViewService {
     const from = session.forkedFrom;
     if (!from) return session;
     const store = this.#d.store;
-    const source = store.getSessionRow(from.sessionId);
+    const source = store.sessions.getSessionRow(from.sessionId);
     const conversationId = source?.pi_conversation_id;
     if (!conversationId) return session;
     let cached = hub?.forkSource;
@@ -265,7 +265,7 @@ export class ViewService {
           store.branchesOf(from.sessionId).length > 0 &&
           (await this.findItem(from.sessionId, from.messageId)) === undefined;
       } catch (error) {
-        if (!store.getSessionRow(from.sessionId)) return session;
+        if (!store.sessions.getSessionRow(from.sessionId)) return session;
         throw error;
       }
       cached = { conversationId, hidden };
@@ -277,7 +277,7 @@ export class ViewService {
   /** A source swap can change the header of an open fork. */
   refreshForkSources(sourceId: string): void {
     for (const hub of this.#hubs.values()) {
-      const row = this.#d.store.getSessionRow(hub.sessionId);
+      const row = this.#d.store.sessions.getSessionRow(hub.sessionId);
       if (row?.forked_from_session_id === sourceId) this.#schedule(hub);
     }
   }
@@ -443,7 +443,7 @@ export class ViewService {
   /** Watches the conversation itself (Pi commits and live partials), while its tree is open. */
   async #attach(hub: Hub): Promise<void> {
     if (hub.observation) return;
-    const row = this.#d.store.getSessionRow(hub.sessionId);
+    const row = this.#d.store.sessions.getSessionRow(hub.sessionId);
     const tree = row ? this.#d.trees.get(row.tree_id) : undefined;
     const ts = tree?.session(hub.sessionId);
     if (!tree || !ts) return;
@@ -522,7 +522,7 @@ export class ViewService {
   async #recompute(hub: Hub): Promise<void> {
     if (this.#hubs.get(hub.sessionId) !== hub) return;
     const store = this.#d.store;
-    const row = store.getSessionRow(hub.sessionId);
+    const row = store.sessions.getSessionRow(hub.sessionId);
     if (!row) return;
     // A store event from admission or settlement can arrive during a swap. The next view of that
     // conversation must start with rebind's snapshot, even if a recompute was already in progress.
@@ -537,7 +537,7 @@ export class ViewService {
         hub.piRead = read;
       });
     } catch (error) {
-      if (store.getSessionRow(hub.sessionId)?.pi_conversation_id !== row.pi_conversation_id) return;
+      if (store.sessions.getSessionRow(hub.sessionId)?.pi_conversation_id !== row.pi_conversation_id) return;
       const close = this.#d.trees.treeCloseState(row.tree_id);
       const closing = close.closing || close.generation !== initialClose.generation;
       hub.stale = true;
@@ -558,7 +558,7 @@ export class ViewService {
       }
       return;
     }
-    const current = store.getSessionRow(hub.sessionId);
+    const current = store.sessions.getSessionRow(hub.sessionId);
     if (!current || (hub.last && current.pi_conversation_id !== row.pi_conversation_id)) return;
     const previous = hub.last;
     hub.conversationId = current.pi_conversation_id;

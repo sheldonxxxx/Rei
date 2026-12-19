@@ -335,7 +335,7 @@ export class PiAdapter implements SessionHost {
     // Again until none is left: a trigger can start a run while the others are going.
     for (let ids = this.#store.agentSessionIds(agentId); ids.length > 0; ids = this.#store.agentSessionIds(agentId)) {
       // A fork or a spawned chat may already have gone with an earlier one.
-      for (const id of ids) if (this.#store.getSessionRow(id)) await this.deleteSession(id, false, "purge");
+      for (const id of ids) if (this.#store.sessions.getSessionRow(id)) await this.deleteSession(id, false, "purge");
     }
     this.#store.tx(() => {
       this.#workspaces?.scheduleAgentPurge(agentId);
@@ -355,7 +355,7 @@ export class PiAdapter implements SessionHost {
    * model turn (a write with a model message). Both are idempotent by request id.
    */
   async noteInHome(sessionId: string, requestId: string, text: string, trigger?: TriggerMessage): Promise<void> {
-    const session = this.#store.getSessionRow(sessionId);
+    const session = this.#store.sessions.getSessionRow(sessionId);
     if (!session) return;
     if (this.#stopped) throw new Error("The control plane is stopping.");
     if (trigger) {
@@ -368,8 +368,8 @@ export class PiAdapter implements SessionHost {
         modelText: triggerReportText(trigger, text),
       });
       // Background observations have the same provenance as their originating session.
-      const source = trigger.sessionId ? this.#store.getSessionRowAny(trigger.sessionId) : undefined;
-      if (source) this.#store.addTaint(sessionId, JSON.parse(source.taint));
+      const source = trigger.sessionId ? this.#store.sessions.getSessionRowAny(trigger.sessionId) : undefined;
+      if (source) this.#store.sessions.addTaint(sessionId, JSON.parse(source.taint));
       return;
     }
     await this.commands.contextNote(sessionId, requestId, text);
@@ -412,7 +412,7 @@ export class PiAdapter implements SessionHost {
    */
   async checkSkills(sessionId: string, selected: SelectedSkill[]): Promise<void> {
     if (selected.length === 0) return;
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     if (!this.skillPreparer) throw new HttpError(503, "unavailable", "Skills are unavailable.");
     this.skillPreparer.resolve(row.agent_id, selected, await this.#trees.contextWindowOf(sessionId));
@@ -445,7 +445,7 @@ export class PiAdapter implements SessionHost {
       this.#admitAgain = false;
       for (const { row, admission } of this.#store.pendingAdmissions()) {
         if (this.#stopped) return;
-        if (!this.#store.getSessionRow(admission.sessionId)) {
+        if (!this.#store.sessions.getSessionRow(admission.sessionId)) {
           this.#store.dropQueuedAdmission(admission.runId);
           continue;
         }
@@ -472,14 +472,14 @@ export class PiAdapter implements SessionHost {
    * withdrawn (Pi drops queued inputs on abort) and end as cancelled. Returns the run that was running (or first queued).
    */
   async cancel(sessionId: string): Promise<{ cancelledRunId: string | null }> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) return { cancelledRunId: null };
     return this.commands.cancel(sessionId);
   }
 
   /** Continue after a run failure: a run on the conversation as it is. */
   continueRun(sessionId: string): Promise<{ runId: string }> {
-    if (!this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+    if (!this.#store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
     return this.commands.continueRun(sessionId);
   }
 
@@ -501,13 +501,13 @@ export class PiAdapter implements SessionHost {
    * anything else (409 `not_forkable`).
    */
   async forkSession(sessionId: string, messageId: string): Promise<Session> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const cut = await this.#forkPoint(row, messageId);
     const tree = await this.#trees.open(row.tree_id);
     return tree.serial(async () => {
       const ts = tree.session(sessionId);
-      const source = this.#store.getSessionRow(sessionId);
+      const source = this.#store.sessions.getSessionRow(sessionId);
       if (!ts || !source) throw notFound("That session does not exist.");
       // Safe while the conversation is busy: the fork copies entries up to the cut, no tasks, no queue.
       const conv = await tree.guard.fork(ts.conv, cut.entry as never, { ownership: { kind: "ownerless" } }, context);
@@ -517,11 +517,11 @@ export class PiAdapter implements SessionHost {
         conversationId: String(conv.id),
         preview: cut.preview,
       });
-      await this.#trees.attachSession(tree, this.#store.getSessionRowAny(session.id)!, conv);
+      await this.#trees.attachSession(tree, this.#store.sessions.getSessionRowAny(session.id)!, conv);
       await this.commands.inheritFiles(source.id, session.id);
       tree.lastActivity = this.#clock.now();
       this.#log.info("session.forked", { sessionId: session.id, from: sessionId });
-      return this.#store.getSession(session.id) ?? session;
+      return this.#store.sessions.getSession(session.id) ?? session;
     });
   }
 
@@ -533,7 +533,7 @@ export class PiAdapter implements SessionHost {
     sessionId: string,
     messageId: string,
   ): Promise<{ entry: string | null; after: number; edited: boolean }> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const item = await this.views.findItem(sessionId, messageId);
     if (!item) throw notFound("That message does not exist.");
@@ -570,7 +570,7 @@ export class PiAdapter implements SessionHost {
     editedMentions?: MessageMention[],
     editedSkills?: SelectedSkill[],
   ): Promise<EditMessageResponse> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await this.#trees.open(row.tree_id);
     return tree.serial(async () => {
@@ -590,7 +590,7 @@ export class PiAdapter implements SessionHost {
       // Nothing of the conversation stays before a chat's first message: an empty conversation instead of a fork.
       const first = !input || before === undefined;
       const ts = tree.session(sessionId);
-      if (!ts || !this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+      if (!ts || !this.#store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
       this.#refuseBusy(sessionId);
       const retried = original.text === text;
       const retryOpeningTitle = retried && original.runId && ts.sync.ledger.byId[original.runId]?.firstUser;
@@ -646,7 +646,7 @@ export class PiAdapter implements SessionHost {
           tree,
         );
       } catch (error) {
-        if (this.#store.getSessionRow(sessionId) && !tree.session(sessionId)?.sync.ledger.byRequest[requestId]) {
+        if (this.#store.sessions.getSessionRow(sessionId) && !tree.session(sessionId)?.sync.ledger.byRequest[requestId]) {
           if (first) this.#store.setSessionWorkspaceAnnounced(sessionId, parseWorkspace(previousAnnounced) ?? null);
           this.#store.undoBranch(sessionId, String(conv.id), active, rows.length > 0);
           await this.#swapIn(tree, sessionId, ts.conv);
@@ -656,18 +656,18 @@ export class PiAdapter implements SessionHost {
       }
       await this.#afterSwap(sessionId);
       this.#log.info("session.rewound", { sessionId, first, retried });
-      return { session: this.#store.getSession(sessionId)!, messageId: sent.messageId, runId: sent.runId };
+      return { session: this.#store.sessions.getSession(sessionId)!, messageId: sent.messageId, runId: sent.runId };
     });
   }
 
   /** Shows a neighboring version, with whichever continuation was last active below it. */
   async switchVersion(sessionId: string, { messageId, to }: SwitchVersionRequest): Promise<void> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await this.#trees.open(row.tree_id);
     await tree.serial(async () => {
       const ts = tree.session(sessionId);
-      if (!ts || !this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+      if (!ts || !this.#store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
       this.#refuseBusy(sessionId);
       const item = await this.views.findItem(sessionId, messageId);
       if (!item) throw notFound("That message does not exist.");
@@ -725,7 +725,7 @@ export class PiAdapter implements SessionHost {
 
   /** After a swap: the history index follows the active chain, and every watcher gets the new conversation's view. */
   async #afterSwap(sessionId: string): Promise<void> {
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     const ts = row ? this.#trees.get(row.tree_id)?.session(sessionId) : undefined;
     if (row && ts) {
       const chain = chainOf(this.#store.branchesOf(sessionId), String(ts.conv.id));
@@ -766,7 +766,7 @@ export class PiAdapter implements SessionHost {
     clearHome: boolean | "purge" = false,
   ): Promise<string | undefined> {
     const next = this.#deleteChain.then(async () => {
-      const row = this.#store.getSessionRow(sessionId);
+      const row = this.#store.sessions.getSessionRow(sessionId);
       if (!row) throw notFound("That session does not exist.");
       let homeSessionId: string | undefined;
       if (row.origin === "home") {
@@ -778,9 +778,9 @@ export class PiAdapter implements SessionHost {
           homeSessionId = fresh.session.id;
         }
       }
-      const doomed = withForks ? [row, ...this.#store.forkDescendants(row.id)] : [row];
+      const doomed = withForks ? [row, ...this.#store.sessions.forkDescendants(row.id)] : [row];
       const ids = new Set(doomed.map((r) => r.id));
-      const removeTree = this.#store.treeSessions(row.tree_id).every((r) => ids.has(r.id));
+      const removeTree = this.#store.sessions.treeSessions(row.tree_id).every((r) => ids.has(r.id));
       this.approvals.cancelForSessions([...ids]);
       this.onSessionsDeleting?.([...ids]);
       const jobId = this.#store.beginDeletion({ sessionIds: [...ids], treeId: row.tree_id, removeTree });
@@ -800,7 +800,7 @@ export class PiAdapter implements SessionHost {
     const store = this.#store;
     // 1. Stop the runs and give them a bounded time to settle; whatever is left is closed here.
     for (const id of job.sessionIds) {
-      const row = store.getSessionRowAny(id);
+      const row = store.sessions.getSessionRowAny(id);
       if (row) await this.commands.cancel(row.id, { withdrawAll: true }).catch(() => undefined);
     }
     const deadline = Date.now() + this.#o.deleteSettleMs;
@@ -944,7 +944,7 @@ export class PiAdapter implements SessionHost {
   }
 
   #ownChild(caller: SessionRow, sessionId: string): SessionRow | undefined {
-    const child = this.#store.getSessionRow(sessionId);
+    const child = this.#store.sessions.getSessionRow(sessionId);
     return child && child.parent_session_id === caller.id ? child : undefined;
   }
 
@@ -995,7 +995,7 @@ export class PiAdapter implements SessionHost {
   }
 
   listSessions(caller: SessionRow): ToolText {
-    const children = this.#store.childrenOf(caller.id);
+    const children = this.#store.sessions.childrenOf(caller.id);
     if (children.length === 0) return ok("You have not started any sessions.");
     const lines = children.map((c) => {
       const report = this.#store.lastReportFrom(caller.id, c.id);

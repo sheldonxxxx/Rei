@@ -455,7 +455,7 @@ describe("per-agent capability enforcement", () => {
     expect(parts.some((p) => p.type === "image" && p.mimeType === "image/png")).toBe(true);
 
     // browser_upload sandbox source & library off checks via readUploadSource.
-    const sessionRow = server.host.plane.store.getSessionRow(chatId)!;
+    const sessionRow = server.host.plane.store.sessions.getSessionRow(chatId)!;
     await expect(
       readUploadSource(
         { type: "sandbox", path: "file.txt" },
@@ -466,7 +466,7 @@ describe("per-agent capability enforcement", () => {
     ).rejects.toThrow("Sandbox access is disabled");
 
     const { chatId: noLibChat } = await createAgent(server, "NoLib", { library: "off" });
-    const noLibSession = server.host.plane.store.getSessionRow(noLibChat)!;
+    const noLibSession = server.host.plane.store.sessions.getSessionRow(noLibChat)!;
     await expect(
       readUploadSource(
         { type: "library", fileId: "f_1", versionId: "v_1" },

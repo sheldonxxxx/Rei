@@ -59,7 +59,7 @@ function fixture(_fresh = false, path = ":memory:") {
     } = {},
   ) => {
     const chat = opts.origin ? store.createSession(agent, opts.origin as "user").session.id : session;
-    const row = store.getSessionRow(chat)!;
+    const row = store.sessions.getSessionRow(chat)!;
     const runId = newId("run", clock.now());
     const role = (opts.role ?? "user") as InputRole;
     const status = opts.status ?? "completed";

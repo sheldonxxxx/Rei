@@ -131,7 +131,7 @@ export function createSurfaceExtension(deps: SurfaceToolDeps): Extension {
   const { treeId, store, catalog } = deps;
   const now = deps.now ?? Date.now;
   const callerOf = (conversationId: unknown) => {
-    const session = store.sessionByConversation(treeId, String(conversationId));
+    const session = store.sessions.sessionByConversation(treeId, String(conversationId));
     const runId = session ? store.runningRun(session.id)?.id : undefined;
     return { session, runId };
   };
@@ -221,7 +221,7 @@ export function createSurfaceExtension(deps: SurfaceToolDeps): Extension {
         const title = args.title.trim().slice(0, 80) || "Surface";
         let feed: SurfaceRecord["feed"];
         if (args.feed) {
-          const worker = store.getSessionRow(args.feed.session);
+          const worker = store.sessions.getSessionRow(args.feed.session);
           if (!worker || worker.parent_session_id !== session.id) {
             await recordFailure(api, context, {
               runId,
