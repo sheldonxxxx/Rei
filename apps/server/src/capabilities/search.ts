@@ -241,21 +241,12 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
             else add(hit.name, "ranked");
           }
           const loadedNames = new Set(toLoad.map((l) => l.name));
-          const connectorSuggestions = new Set(
-            ranked
-              .filter((r) => connectorInfo.has(r.name) && r.coverage >= least)
-              .slice(0, discovery.maxConnectorTools)
-              .map((r) => r.name),
-          );
-          details.alsoRelevant = ranked
-            .filter(
-              (r) =>
-                !loadedNames.has(r.name) &&
-                r.coverage >= least &&
-                (!connectorInfo.has(r.name) || connectorSuggestions.has(r.name)),
-            )
-            .slice(0, ALSO_RELEVANT)
-            .map((r) => r.name);
+          const relevant = ranked.filter((r) => !loadedNames.has(r.name) && r.coverage >= least).map((r) => r.name);
+          // Each kind has its own limit, so built-in matches never crowd out the connector tools the setting allows.
+          details.alsoRelevant = [
+            ...relevant.filter((name) => connectorInfo.has(name)).slice(0, discovery.maxConnectorTools),
+            ...relevant.filter((name) => !connectorInfo.has(name)).slice(0, ALSO_RELEVANT),
+          ];
         }
         details.candidates = ranked.slice(0, 20).map((r) => ({ name: r.name, kind: "tool" as const, ...scoreOf(r) }));
 

@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { ToolGroups } from "../src/capabilities/groups.ts";
+import { ALSO_RELEVANT, searchCapabilitiesTool } from "../src/capabilities/search.ts";
 import { droppedExtensions } from "../src/pi/trees.ts";
 import { tool } from "./helpers/approvals.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
@@ -200,5 +201,38 @@ describe("search_capabilities", () => {
     const result = toolResults(s, id).at(-1)!;
     expect(result.isError).toBe(true);
     expect(result.text).toMatch(/list_triggers is not available/i);
+  });
+});
+
+describe("search result limits", () => {
+  it("suggests as many connector tools as the setting allows, whatever built-in tools also match", async () => {
+    const registration = (name: string) => ({ name, description: "Read an invoice", parameters: { type: "object" } });
+    const builtin = Array.from({ length: 12 }, (_, i) => registration(`invoice_reader_${i}`));
+    const connector = Array.from({ length: 20 }, (_, i) => registration(`books__invoice_${i}`));
+    const search = searchCapabilitiesTool({
+      treeId: "tr_1",
+      groups: new ToolGroups(),
+      store: {
+        sessionByConversation: () => ({ id: "ses_1", agent_id: "ag_1" }),
+        metaGet: () => JSON.stringify({ discovery: { maxConnectorTools: 15 } }),
+      },
+      connectors: {
+        info: (name: string) =>
+          name.startsWith("books__")
+            ? { connectorId: "c1", connectorName: "Books", tool: name.slice(7), description: "Read an invoice" }
+            : undefined,
+      },
+    } as never);
+    const agent = { deferred: [...builtin, ...connector], tools: [] };
+    const found = await search.execute(
+      { query: "read an invoice" },
+      { conversationId: "1", agent: async () => agent as never },
+      undefined,
+    );
+    const { alsoRelevant, loaded } = (found as { details: { alsoRelevant: string[]; loaded: { name: string }[] } })
+      .details;
+    expect(alsoRelevant.filter((name) => name.startsWith("books__"))).toHaveLength(15);
+    expect(alsoRelevant.filter((name) => !name.startsWith("books__")).length).toBeLessThanOrEqual(ALSO_RELEVANT);
+    expect(loaded.some((l) => l.name.startsWith("books__"))).toBe(false);
   });
 });
