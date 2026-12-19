@@ -27,10 +27,11 @@ it("defaults to password-only, confirms enrollment, enforces codes, and disables
   await s.client.post("/api/auth/logout");
   expect((await s.client.post("/api/auth/login", { password: PASSWORD })).status).toBe(401);
   s.clock.advance(31_000);
-  expect((await s.client.post("/api/auth/login", { password: PASSWORD, totpCode: await code() })).status).toBe(200);
-  expect((await s.client.post("/api/auth/totp/disable", { password: PASSWORD, totpCode: await code() })).status).toBe(
-    401,
-  );
+  // Reuse the very code the login burned: the test clock follows real time, so a fresh code() could fall in the next
+  // step and be accepted.
+  const loginCode = await code();
+  expect((await s.client.post("/api/auth/login", { password: PASSWORD, totpCode: loginCode })).status).toBe(200);
+  expect((await s.client.post("/api/auth/totp/disable", { password: PASSWORD, totpCode: loginCode })).status).toBe(401);
   s.clock.advance(31_000);
   expect((await s.client.post("/api/auth/totp/disable", { password: PASSWORD, totpCode: await code() })).status).toBe(
     200,
