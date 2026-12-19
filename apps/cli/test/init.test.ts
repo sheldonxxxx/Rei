@@ -39,7 +39,7 @@ describe("rei init", () => {
       "QDRANT__SERVICE__API_KEY",
       "REI_EVENTS_KEY",
     ]);
-    expect(value(file.text, "REI_STANDIN")).toMatch(/^[A-Za-z0-9]{38,43}$/);
+    expect(value(file.text, "REI_STANDIN")).toMatch(/^[A-Za-z0-9]{43}$/);
     expect(value(file.text, "GARAGE_RPC_SECRET")).toMatch(/^[0-9a-f]{64}$/);
     expect(value(file.text, "GARAGE_ADMIN_TOKEN")).toMatch(/^[0-9a-f]{32}$/);
     expect(value(file.text, "GARAGE_DEFAULT_BUCKET")).toBe("rei-files");
@@ -134,7 +134,7 @@ describe("rei init", () => {
     const r = fresh();
     r.host.files.set(`${DIR}/standin`, { text: "", mode: 0o600 });
     expect(await r.run()).toBe(0);
-    expect(value(r.host.readText(SECRETS)!, "REI_STANDIN")).toMatch(/^[A-Za-z0-9]{38,43}$/);
+    expect(value(r.host.readText(SECRETS)!, "REI_STANDIN")).toMatch(/^[A-Za-z0-9]{43}$/);
     expect(r.host.files.has(`${DIR}/standin`)).toBe(false);
   });
 
