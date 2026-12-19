@@ -520,9 +520,9 @@ export class AttachmentService {
     if (mentions !== undefined && (!Array.isArray(mentions) || mentions.length > 100))
       throw badRequest("bad_request", "Invalid mentions.");
     const session = this.store.getSessionRow(sessionId);
-    const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
-    const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
-    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
+    const caps = session ? this.store.agents.agentCapabilities(session.agent_id) : undefined;
+    const allowedKnowledgeRoots = session ? this.store.agents.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agents.agentAllowedSpaceIds(session.agent_id) : null;
     let end = 0;
     for (const value of (mentions ?? []) as unknown[]) {
       if (!value || typeof value !== "object") throw badRequest("bad_request", "Invalid mention.");
@@ -593,9 +593,9 @@ export class AttachmentService {
     base: string,
   ): Promise<UserInput> {
     const session = this.store.getSessionRow(message.sessionId);
-    const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
-    const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
-    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
+    const caps = session ? this.store.agents.agentCapabilities(session.agent_id) : undefined;
+    const allowedKnowledgeRoots = session ? this.store.agents.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agents.agentAllowedSpaceIds(session.agent_id) : null;
     const context: string[] = [];
     const imageBlocks: ImageContent[] = [];
     for (const m of message.mentions ?? []) {

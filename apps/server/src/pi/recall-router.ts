@@ -36,7 +36,7 @@ export function createRecallRouterExtension(layers: RecallLayers & { treeId?: st
         if (!layers.treeId || !layers.store) return recallRouterText(layers);
         const session = layers.store.sessionByConversation(layers.treeId, String(input.conversationId));
         if (!session) return recallRouterText(layers);
-        const caps = layers.store.agentCapabilities(session.agent_id);
+        const caps = layers.store.agents.agentCapabilities(session.agent_id);
         return recallRouterText({
           memory: layers.memory && caps.memory === "read_write",
           history: layers.memory && caps.chatHistory !== "off",

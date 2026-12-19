@@ -229,7 +229,7 @@ export class SpaceFeedRunner {
     definition: Awaited<ReturnType<McpService["tools"]>>["tools"][number];
   }> {
     if (!this.#mcp) throw new HttpError(503, "unavailable", "MCP connectors are unavailable.");
-    if (agentId && !this.#store.agentCanUseConnector(agentId, connectorId)) {
+    if (agentId && !this.#store.agents.agentCanUseConnector(agentId, connectorId)) {
       throw badRequest("forbidden", "This Space's agent does not have access to that connector.");
     }
     const connectors = await this.#mcp.list();

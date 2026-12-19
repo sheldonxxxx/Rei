@@ -181,7 +181,7 @@ export class ConversationCommands {
         skillBlocks = await prep.prepare(resolved, {
           treeId: row.tree_id,
           runId,
-          sandbox: store.agentCapabilities(row.agent_id).sandbox,
+          sandbox: store.agents.agentCapabilities(row.agent_id).sandbox,
         });
         skills = resolved.map(({ id, version, name }) => ({ id, version, name }));
       }

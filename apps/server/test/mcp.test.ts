@@ -1540,7 +1540,7 @@ it("limits discovery and direct calls per agent, without changing other agents",
   const id = await chat(s);
   const { store } = s.host.plane;
   const agentId = store.getSessionRow(id)!.agent_id;
-  store.updateAgentSettings(agentId, { allowedConnectorIds: ["con_cal"] });
+  store.agents.updateAgentSettings(agentId, { allowedConnectorIds: ["con_cal"] });
   const found = await search(s, id, { query: "notes calendar events" });
   expect(found.last!.text).toContain("calendar__list_events");
   expect(found.last!.text).not.toContain("notes__");
@@ -1549,13 +1549,13 @@ it("limits discovery and direct calls per agent, without changing other agents",
     "Not found: notes__search_notes",
   );
   // A tool loaded before the limit changed still does not run.
-  store.updateAgentSettings(agentId, { allowedConnectorIds: null });
+  store.agents.updateAgentSettings(agentId, { allowedConnectorIds: null });
   await search(s, id, { load: ["notes__search_notes"] });
-  store.updateAgentSettings(agentId, { allowedConnectorIds: ["con_cal"] });
+  store.agents.updateAgentSettings(agentId, { allowedConnectorIds: ["con_cal"] });
   expect((await callTool(s, id, "notes__search_notes", {})).last!.isError).toBe(true);
   expect(gw.calls).toEqual([]);
   const other = store.createAgent({ name: "Other", avatar: "bot:default", instructions: "" }).agent;
-  expect(store.agentCanUseConnector(other.id, "con_notes")).toBe(true);
+  expect(store.agents.agentCanUseConnector(other.id, "con_notes")).toBe(true);
 });
 
 it("hides a disabled plugin's connector from search and refuses its calls", async () => {

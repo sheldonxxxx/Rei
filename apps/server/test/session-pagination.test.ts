@@ -22,7 +22,7 @@ describe("progressive session history", () => {
       ids[0]!,
     );
     store.db.run("UPDATE sessions SET deleted_at = 1 WHERE id = ?", ids[1]!);
-    const agent = store.defaultAgentId()!;
+    const agent = store.agents.defaultAgentId()!;
     const all: string[] = [];
     let cursor: string | null = null;
     do {
@@ -69,7 +69,7 @@ describe("progressive session history", () => {
       "UPDATE sessions SET origin = 'trigger', hide_in_list = 0, status = 'completed' WHERE id = ?",
       visibleId,
     );
-    const agent = store.defaultAgentId()!;
+    const agent = store.agents.defaultAgentId()!;
     const defaultIds = store.sessionPage(agent, undefined).sessions.map((s) => s.id);
     expect(defaultIds).not.toContain(hiddenId);
     expect(defaultIds).toContain(visibleId);

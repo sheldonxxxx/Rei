@@ -150,11 +150,11 @@ describe("notification events", () => {
   describe("triggers", () => {
     const plane = () => server!.host.plane;
     const T = () => plane().triggers;
-    const home = () => plane().store.getAgent(plane().store.defaultAgentId()!)!.homeSessionId;
+    const home = () => plane().store.agents.getAgent(plane().store.agents.defaultAgentId()!)!.homeSessionId;
     let n = 0;
     const make = (over: Partial<TriggerFields>): Trigger =>
       T().store.create({
-        agentId: plane().store.defaultAgentId()!,
+        agentId: plane().store.agents.defaultAgentId()!,
         createdBySessionId: null,
         fields: {
           name: `Trigger ${++n}`,

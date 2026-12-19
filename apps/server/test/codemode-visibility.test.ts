@@ -237,7 +237,7 @@ describe("connector tools in scripts", () => {
     const trees = server!.host.plane.adapter.trees;
     const treeId = store.getSessionRow(id)!.tree_id;
     // Agent A (the home chat's) may use only another connector; agent B has a session in the same tree and may use all.
-    store.updateAgentSettings(agentId, { allowedConnectorIds: ["con_other"] });
+    store.agents.updateAgentSettings(agentId, { allowedConnectorIds: ["con_other"] });
     const other = store.createAgent({ name: "Other", avatar: "bot:default", instructions: "" }).agent;
     const now = Date.now();
     store.db.run(
@@ -373,7 +373,7 @@ describe("connector tools in scripts", () => {
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
     const id = homeChat(server);
     const store = server.host.plane.store;
-    store.updateAgentSettings(store.getSessionRow(id)!.agent_id, { allowedConnectorIds: ["con_other"] });
+    store.agents.updateAgentSettings(store.getSessionRow(id)!.agent_id, { allowedConnectorIds: ["con_other"] });
     await say(server, id, "hello");
     await settled(server, id, 1);
     const section = codemodeSection(server, id);

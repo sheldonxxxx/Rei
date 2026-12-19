@@ -204,7 +204,7 @@ export function createImageExtension(
           );
           const rows: AttachmentRow[] = [];
           let total = 0;
-          const libraryOff = store.agentCapabilities(session.agent_id).library === "off";
+          const libraryOff = store.agents.agentCapabilities(session.agent_id).library === "off";
           for (const ref of args.references ?? []) {
             if (ref.type === "library" && libraryOff)
               throw new Error("File Library access is disabled for this agent.");
@@ -281,7 +281,7 @@ export function createImageExtension(
               session.id,
               new File([result.bytes], imageFileName(args.name, prompt, ext), { type }),
               undefined,
-              store.getAgent(session.agent_id)?.name ?? "Agent",
+              store.agents.getAgent(session.agent_id)?.name ?? "Agent",
               keyOf(index),
             );
             await store.addFileOutputs(session.id, run.id, [file]);

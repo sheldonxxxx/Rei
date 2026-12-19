@@ -229,7 +229,7 @@ describe("approvals inside a script", () => {
       allow: [{ tool: "demo_add_todo" }],
     };
     const t: Trigger = triggers.store.create({
-      agentId: server.host.plane.store.defaultAgentId()!,
+      agentId: server.host.plane.store.agents.defaultAgentId()!,
       createdBySessionId: null,
       fields,
     });

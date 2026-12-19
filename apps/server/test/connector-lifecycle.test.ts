@@ -164,11 +164,11 @@ describe("connector changes in an open conversation", () => {
     const { s, id, settle } = await setup();
     const { store } = s.host.plane;
     const agentId = store.getSessionRow(id)!.agent_id;
-    store.updateAgentSettings(agentId, { allowedConnectorIds: [] });
+    store.agents.updateAgentSettings(agentId, { allowedConnectorIds: [] });
     await settle();
     expect(await registered(s, id)).not.toContain("- Notes (");
     expect(offered(s, id).has("notes__search_notes")).toBe(false);
-    store.updateAgentSettings(agentId, { allowedConnectorIds: null });
+    store.agents.updateAgentSettings(agentId, { allowedConnectorIds: null });
     await settle();
     expect(await registered(s, id)).toContain("- Notes (2 tools)");
     expect(offered(s, id).has("notes__search_notes")).toBe(true);

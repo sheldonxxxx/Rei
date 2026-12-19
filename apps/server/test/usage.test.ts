@@ -658,15 +658,18 @@ describe("Usage API and real Pi instrumentation", () => {
       requestId: "assigned",
       role: "user",
       text: "An agent message",
-      from: { sessionId: plane.store.getAgent(plane.store.defaultAgentId()!)!.homeSessionId, title: "Agent" },
+      from: {
+        sessionId: plane.store.agents.getAgent(plane.store.agents.defaultAgentId()!)!.homeSessionId,
+        title: "Agent",
+      },
     });
     await settled(server, id, 3);
     const child = plane.store.createSpawned({
-      callerId: plane.store.getAgent(plane.store.defaultAgentId()!)!.homeSessionId,
+      callerId: plane.store.agents.getAgent(plane.store.agents.defaultAgentId()!)!.homeSessionId,
       spawnKey: "usage-child",
       brief: "Do a task",
       title: "Child",
-      agentId: plane.store.defaultAgentId()!,
+      agentId: plane.store.agents.defaultAgentId()!,
       maxDepth: 3,
       maxActive: 3,
     });
@@ -679,7 +682,7 @@ describe("Usage API and real Pi instrumentation", () => {
     });
     await settled(server, child.session.id);
     const trigger = plane.triggers.store.create({
-      agentId: plane.store.defaultAgentId()!,
+      agentId: plane.store.agents.defaultAgentId()!,
       createdBySessionId: null,
       fields: {
         name: "Usage trigger",

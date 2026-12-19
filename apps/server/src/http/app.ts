@@ -723,9 +723,9 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   mountRoute(app, listAgentsRoute, contract, () => ({
-    agents: store.listAgents(),
-    defaultAgentId: store.defaultAgentId() ?? "",
-    companion: store.companion(),
+    agents: store.agents.listAgents(),
+    defaultAgentId: store.agents.defaultAgentId() ?? "",
+    companion: store.agents.companion(),
   }));
   mountRoute(app, glanceRoute, contract, async (c) => {
     const body = glance(store, deps.notifications?.previewShown() ?? true);
@@ -737,7 +737,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, readMarkerRoute, contract, (c, { body }) => store.markRead(param(c, "id"), body));
   mountRoute(app, updateCompanionRoute, contract, (_c, { body }) => ({
-    companion: store.setCompanionAgent(body.agentId),
+    companion: store.agents.setCompanionAgent(body.agentId),
   }));
   mountRoute(app, listSessionsRoute, contract, (_c, { query }) =>
     query.paged === "1"
@@ -745,8 +745,8 @@ export function createApp(deps: AppDeps): Hono {
       : { sessions: store.listSessions() },
   );
   mountRoute(app, createSessionRoute, contract, (_c, { body }) => {
-    const target = body.agentId ?? store.defaultAgentId();
-    if (!target || !store.getAgent(target)) throw badRequest("unknown_agent", "That agent does not exist.");
+    const target = body.agentId ?? store.agents.defaultAgentId();
+    if (!target || !store.agents.getAgent(target)) throw badRequest("unknown_agent", "That agent does not exist.");
     return { session: adapter.createSession(target) };
   });
   mountRoute(app, createAgentRoute, contract, (_c, { body }) => {
@@ -766,7 +766,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, updateAgentRoute, contract, (c, { body: b }) => {
     const id = param(c, "id");
-    if (!store.getAgent(id)) throw notFound("That agent does not exist.");
+    if (!store.agents.getAgent(id)) throw notFound("That agent does not exist.");
     // Everything is checked before anything is changed.
     const avatar = b.avatar === undefined ? undefined : agentAvatar(b.avatar);
     const settings: AgentSettingsPatch = {};
@@ -809,7 +809,7 @@ export function createApp(deps: AppDeps): Hono {
         if (normalized.length > 100)
           throw badRequest("bad_request", "At most 100 allowed folders may be assigned per agent.");
         if (deps.knowledge) {
-          const existing = new Set(store.agentAllowedKnowledgePageIds(id) ?? []);
+          const existing = new Set(store.agents.agentAllowedKnowledgePageIds(id) ?? []);
           for (const pageId of normalized) {
             if (existing.has(pageId)) continue;
             const page = deps.knowledge.page(pageId);
@@ -836,7 +836,7 @@ export function createApp(deps: AppDeps): Hono {
         if (normalized.length > 200)
           throw badRequest("bad_request", "At most 200 allowed Spaces may be assigned per agent.");
         if (deps.spaces) {
-          const existing = new Set(store.agentAllowedSpaceIds(id) ?? []);
+          const existing = new Set(store.agents.agentAllowedSpaceIds(id) ?? []);
           for (const spaceId of normalized) {
             if (existing.has(spaceId)) continue;
             if (!deps.spaces.liveRow(spaceId)) throw badRequest("bad_request", `Space ${spaceId} is not a live Space.`);
@@ -852,14 +852,14 @@ export function createApp(deps: AppDeps): Hono {
     }
     if (b.defaultProfile !== undefined) settings.defaultProfile = b.defaultProfile;
     if (avatar !== undefined) {
-      store.setAgentAvatar(id, avatar);
+      store.agents.setAgentAvatar(id, avatar);
       log.info("agent.avatar_changed", { agentId: id });
     }
     if (Object.keys(settings).length > 0) {
-      store.updateAgentSettings(id, settings);
+      store.agents.updateAgentSettings(id, settings);
       log.info("agent.settings_changed", { agentId: id, fields: Object.keys(settings).join(",") });
     }
-    return { agent: store.getAgent(id)! };
+    return { agent: store.agents.getAgent(id)! };
   });
   mountRoute(app, titleSettingsRoute, contract, async () => {
     if (!deps.titles) throw notFound("Chat titles are not available.");
@@ -918,7 +918,7 @@ export function createApp(deps: AppDeps): Hono {
           ...job,
           summary: {
             sessionTitle: job.session_id ? (store.getSessionRow(job.session_id)?.title ?? null) : null,
-            agentName: store.getAgent(job.agent_id)?.name ?? null,
+            agentName: store.agents.getAgent(job.agent_id)?.name ?? null,
             provider: last?.provider ?? null,
             model: last?.model ?? null,
             eligibleTurns: count,
@@ -978,7 +978,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, agentInstructionsRoute, contract, (c) => {
     const id = param(c, "id");
-    const row = store.getAgentRow(id);
+    const row = store.agents.getAgentRow(id);
     if (!row) throw notFound("That agent does not exist.");
     return { instructions: row.instructions, maxLength: INSTRUCTIONS_MAX, history: store.instructionHistory(id) };
   });
@@ -1236,7 +1236,7 @@ export function createApp(deps: AppDeps): Hono {
     const session = store.getSessionRow(id);
     if (!session) throw notFound("That session does not exist.");
     const attachments = deps.attachments;
-    const sandbox = store.agentCapabilities(session.agent_id).sandbox;
+    const sandbox = store.agents.agentCapabilities(session.agent_id).sandbox;
     return {
       attachment: await withUpload(c, (file) => {
         if (!sandbox && inlineAttachmentKind({ name: file.name, mediaType: file.type }) === null) {
@@ -1332,7 +1332,7 @@ export function createApp(deps: AppDeps): Hono {
       )
         throw badRequest("bad_request", "Choose at most 10 distinct files totaling at most 2 GiB.");
       const sessionRow = store.getSessionRow(id)!;
-      if (!store.agentCapabilities(sessionRow.agent_id).sandbox) {
+      if (!store.agents.agentCapabilities(sessionRow.agent_id).sandbox) {
         for (const f of all) {
           if (inlineAttachmentKind(f) === null) {
             throw badRequest(
@@ -1527,7 +1527,7 @@ export function createApp(deps: AppDeps): Hono {
       throw badRequest("bad_query", "from must be a time in epoch milliseconds.");
     if (to !== undefined && !Number.isFinite(to))
       throw badRequest("bad_query", "to must be a time in epoch milliseconds.");
-    if (agentId !== undefined && !svc.store.getAgent(agentId))
+    if (agentId !== undefined && !svc.store.agents.getAgent(agentId))
       throw badRequest("unknown_agent", "That agent does not exist.");
     const hits = await svc.search({
       query: q ?? "",
@@ -1635,9 +1635,9 @@ export function createApp(deps: AppDeps): Hono {
       lastEventId: c.req.header("last-event-id"),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
       snapshot: () => ({
-        agents: store.listAgents(),
-        defaultAgentId: store.defaultAgentId() ?? "",
-        companion: store.companion(),
+        agents: store.agents.listAgents(),
+        defaultAgentId: store.agents.defaultAgentId() ?? "",
+        companion: store.agents.companion(),
         sessions: query.paged === "1" ? store.sessionSeed() : store.listSessions(),
         approvals: adapter.approvals.list(),
         takeovers: deps.browser?.takeovers.list() ?? [],

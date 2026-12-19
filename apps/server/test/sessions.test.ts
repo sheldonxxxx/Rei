@@ -183,7 +183,7 @@ describe("start_session and the report back", () => {
     const bad = await adapter().startSession({ caller: row(parent), callId: "t3", brief: "anything", agent: "nobody" });
     expect(bad.isError).toBe(true);
     expect(text(bad)).toContain('Unknown agent "nobody"');
-    const agent = store().listAgents()[0]!;
+    const agent = store().agents.listAgents()[0]!;
     const named = await adapter().startSession({
       caller: row(parent),
       callId: "t4",

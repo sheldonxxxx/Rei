@@ -1149,7 +1149,7 @@ export class BrowserService {
     if (control) {
       const open = this.#takeovers.openFor(sessionId);
       const session = this.#store.getSessionRow(sessionId);
-      const agent = session ? this.#store.getAgent(session.agent_id)?.name : undefined;
+      const agent = session ? this.#store.agents.getAgent(session.agent_id)?.name : undefined;
       this.driver.setTakeover?.(sessionId, {
         active: true,
         ...(open?.reason ? { reason: open.reason } : {}),

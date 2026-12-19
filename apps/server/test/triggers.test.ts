@@ -27,8 +27,8 @@ afterEach(async () => {
 });
 const plane = () => server!.host.plane;
 const T = () => plane().triggers;
-const agent = () => plane().store.defaultAgentId()!;
-const home = () => plane().store.getAgent(agent())!.homeSessionId;
+const agent = () => plane().store.agents.defaultAgentId()!;
+const home = () => plane().store.agents.getAgent(agent())!.homeSessionId;
 let n = 0;
 const make = (over: Partial<TriggerFields> = {}, agentId = agent()): Trigger =>
   T().store.create({
@@ -768,11 +768,11 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
   it("opts in the creator, previews the target, and runs the trigger as the target", async () => {
     server = await startSignedIn();
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
-    plane().store.updateAgentSettings(target.id, { defaultProfile: "strict" });
+    plane().store.agents.updateAgentSettings(target.id, { defaultProfile: "strict" });
     const id = await chat(server);
     await setProfile(server, id, "strict");
     const delegated = tool("create_trigger", { ...draft, agentId: target.id });
-    expect(plane().store.getAgent(agent())!.canCreateTriggersForOtherAgents).toBe(false);
+    expect(plane().store.agents.getAgent(agent())!.canCreateTriggersForOtherAgents).toBe(false);
     await say(server, id, delegated);
     await settled(server, id, 1);
     expect(toolResults(server, id).at(-1)!.text).toMatch(/Enable .*Manage triggers for other agents/);
@@ -810,10 +810,10 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     const id = await chat(server);
     await setProfile(server, id, "strict");
-    plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: true });
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: true });
     await say(server, id, tool("create_trigger", { ...draft, agentId: target.id }));
     await waitPending(server, id, 1);
-    plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: false });
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: false });
     await approve(server, id);
     expect(T().store.list()).toEqual([]);
     expect(toolResults(server, id).at(-1)!.text).toMatch(/Enable .*Manage triggers for other agents/);
@@ -897,7 +897,8 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: other } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     return { other, theirs: make({ name: "Their check", ...over }, other.id) };
   };
-  const permit = (on: boolean) => plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
+  const permit = (on: boolean) =>
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
 
   it("without the permission, another agent's trigger is neither listed nor changeable", async () => {
     server = await startSignedIn();

@@ -180,7 +180,7 @@ export function createMediaExtension(deps: MediaExtensionDeps): Extension {
           if (!session) throw new Error("No active chat session is available for video_read.");
 
           const source = validateSourceSelector(args);
-          const caps = store.agentCapabilities(session.agent_id);
+          const caps = store.agents.agentCapabilities(session.agent_id);
 
           let row: AttachmentRow | undefined;
           let sandboxPath: { env: ExecutionEnv; filePath: string; scratchDir: string } | undefined;

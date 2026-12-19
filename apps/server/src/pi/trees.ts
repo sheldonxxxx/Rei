@@ -569,7 +569,7 @@ export class TreeManager {
       beforeCall: () => d.runtime.arm(),
       scrub: (text) => d.runtime.scrub(text),
       nativeSearch: (info) =>
-        d.runtime.nativeSearch() && (info.agentId ? d.store.agentCapabilities(info.agentId).web : true),
+        d.runtime.nativeSearch() && (info.agentId ? d.store.agents.agentCapabilities(info.agentId).web : true),
       ...(d.attachments
         ? {
             audioInput: {
@@ -804,7 +804,7 @@ export class TreeManager {
           // search_capabilities does.
           visible: (conversationId, name) => {
             const session = d.store.sessionByConversation(treeId, String(conversationId));
-            if (session && !agentAllowsTool(d.store.agentCapabilities(session.agent_id), name)) return false;
+            if (session && !agentAllowsTool(d.store.agents.agentCapabilities(session.agent_id), name)) return false;
             const connectors = d.mcp?.directory;
             if (!connectors?.info(name)) return true;
             return !!session && connectors.visibleTo(name, session.agent_id);
@@ -912,7 +912,7 @@ export class TreeManager {
         let conv: Conversation | undefined;
         if (session.pi_conversation_id === null) {
           // The first session of the tree: its root conversation, made with the agent's model and instructions.
-          const agentRow = d.store.getAgentRow(session.agent_id);
+          const agentRow = d.store.agents.getAgentRow(session.agent_id);
           conv = await guard.root(harness, context, {
             model: d.runtime.ref(modelFor(config, agentRow?.model ?? null)),
             thinkingLevel: agentRow?.thinking_level ?? "off",
@@ -998,7 +998,7 @@ export class TreeManager {
     const policy = compactionSettings(store);
     if (!policy.enabled && !Object.values(policy.modelOverrides).some((override) => override.enabled)) return;
     const { idleGapMs } = homeContextConfig(store);
-    const agents = store.listAgents();
+    const agents = store.agents.listAgents();
     const homes = new Set(agents.map((agent) => agent.homeSessionId));
     for (const id of this.#idleHome.keys()) if (!homes.has(id)) this.#idleHome.delete(id);
     for (const id of homes) {
@@ -1138,7 +1138,7 @@ export class TreeManager {
         (sessionId
           ? d.store.getSessionRow(sessionId)?.agent_id
           : d.store.sessionByConversation(tree.id, conversationId)?.agent_id);
-      const capabilities = resolvedAgentId ? d.store.agentCapabilities(resolvedAgentId) : undefined;
+      const capabilities = resolvedAgentId ? d.store.agents.agentCapabilities(resolvedAgentId) : undefined;
       const installed = tree.registry.snapshot().installed();
       const agent = await conv.agent(context);
       const selected = agent.extensions.map((e) => e.name);
@@ -1184,7 +1184,7 @@ export class TreeManager {
     this.#connectorSlots.get(tree.id)?.();
     // Applies to existing conversations and forks too, before they resume. The store also refuses non-home spawns.
     await this.alignExtensions(tree, conv, session.origin, session.id, session.agent_id);
-    this.#alignedCaps.set(session.id, JSON.stringify(d.store.agentCapabilities(session.agent_id)));
+    this.#alignedCaps.set(session.id, JSON.stringify(d.store.agents.agentCapabilities(session.agent_id)));
     const sync = new SessionSync({
       store: d.store,
       approvals: d.approvals,
@@ -1263,7 +1263,7 @@ export class TreeManager {
     const d = this.#d;
     const session = d.store.getSessionRow(ts.sessionId);
     if (session) {
-      const capsJson = JSON.stringify(d.store.agentCapabilities(session.agent_id));
+      const capsJson = JSON.stringify(d.store.agents.agentCapabilities(session.agent_id));
       if (this.#alignedCaps.get(ts.sessionId) !== capsJson) {
         await this.alignExtensions(tree, ts.conv, session.origin, session.id, session.agent_id);
         this.#alignedCaps.set(ts.sessionId, capsJson);
