@@ -44,18 +44,15 @@ import {
   createAgentRoute,
   createConnectorRoute,
   createSessionRoute,
-  createTriggerRoute,
   type Device,
   decideApprovalGroupRoute,
   decideApprovalRoute,
   deleteAgentRoute,
   deleteConnectorRoute,
   deleteSessionRoute,
-  deleteTriggerRoute,
   editLogRoute,
   editMessageRoute,
   endTakeoverRoute,
-  eventSourcesRoute,
   fetchSettingsRoute,
   filePreview,
   firstTimeSetupRoute,
@@ -102,7 +99,6 @@ import {
   providersRoute,
   type ResponseOf,
   readMarkerRoute,
-  receiveEventRoute,
   relatedSessionsRoute,
   removePasskeyRoute,
   removeProviderRoute,
@@ -110,7 +106,6 @@ import {
   renamePasskeyRoute,
   revokeDeviceRoute,
   revokeGrantRoute,
-  runTriggerRoute,
   type SandboxNetworkSettings,
   SESSION_COOKIE,
   type SelectedSkill,
@@ -149,8 +144,6 @@ import {
   totpDisableRoute,
   totpStartRoute,
   transcriptRoute,
-  triggerRoute,
-  triggersRoute,
   updateAgentRoute,
   updateBehaviorSettingsRoute,
   updateCompanionRoute,
@@ -164,7 +157,6 @@ import {
   updateSessionRoute,
   updateTimeZoneRoute,
   updateTitleSettingsRoute,
-  updateTriggerRoute,
   uploadAttachmentRoute,
   usageCallersRoute,
   usageRoute,
@@ -202,7 +194,7 @@ const INSTRUCTIONS_MAX = 8_000;
 
 import { backupRoutes } from "../backup/routes.ts";
 import type { BackupService } from "../backup/service.ts";
-import { EVENT_LIMITS, type EventReceiver, readLimited } from "../events/receive.ts";
+import type { EventReceiver } from "../events/receive.ts";
 import type { EventSources } from "../events/sources.ts";
 import { isImageModelId, readImageSettings, writeImageSettings } from "../images/settings.ts";
 import type { ImageWorker } from "../images/worker.ts";
@@ -229,7 +221,7 @@ import { GLOBAL_STREAM } from "../store/events.ts";
 import { etagOf, glance, matchesEtag } from "../store/glance.ts";
 import type { AppStore } from "../store/store.ts";
 import { forkPreview, sessionTrace, stepDetail, stepImage, stepWebDocument } from "../trace.ts";
-import { createTrigger, patchTrigger } from "../triggers/api.ts";
+import { triggerRoutes } from "../triggers/routes.ts";
 import type { TriggerScheduler } from "../triggers/scheduler.ts";
 import type { TriggerStore } from "../triggers/store.ts";
 import { loadedNames, readContextBreakdown } from "../usage/context-breakdown.ts";
@@ -1503,85 +1495,7 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   // ---- triggers and skills ---------------------------------------------------------------------------------------
-  const triggers = () => {
-    if (!deps.triggers) throw new HttpError(404, "not_found", "Triggers are not available.");
-    return deps.triggers;
-  };
-  const skills = (): SkillStore => {
-    if (!deps.skills) throw new HttpError(404, "not_found", "Skills are not available.");
-    return deps.skills;
-  };
-  const triggerOr404 = (id: string) => {
-    const trigger = triggers().store.get(id);
-    if (!trigger) throw notFound("That trigger does not exist.");
-    return trigger;
-  };
-  mountRoute(app, receiveEventRoute, contract, async (c) => {
-    const receiver = deps.events;
-    const source = param(c, "source");
-    // The same answer for a server that takes no events as for a source it does not know.
-    const answer = receiver
-      ? await receiver.receive({
-          source,
-          webhookId: c.req.header("webhook-id") ?? null,
-          timestamp: c.req.header("webhook-timestamp") ?? null,
-          signature: c.req.header("webhook-signature") ?? null,
-          body: await readLimited(c.req.raw, EVENT_LIMITS.bodyBytes),
-        })
-      : { status: 404 as const, code: "unknown_source" as const };
-    if (answer.body) return c.json(answer.body, answer.status as 200);
-    if (answer.retryAfterSeconds) c.header("retry-after", String(answer.retryAfterSeconds));
-    return c.json(
-      { error: { code: answer.code ?? "bad_event", message: answer.code ?? "bad_event" } },
-      answer.status as 400,
-    );
-  });
-  mountRoute(app, eventSourcesRoute, contract, () => ({
-    sources: (deps.eventSources?.list() ?? []).map(({ id, name, status, lastEventAt, types }) => ({
-      id,
-      name,
-      status,
-      lastEventAt,
-      types,
-    })),
-  }));
-  mountRoute(app, triggersRoute, contract, () => ({ triggers: triggers().store.list() }));
-  mountRoute(app, createTriggerRoute, contract, (_c, { body }) => {
-    const t = triggers();
-    return { trigger: createTrigger({ app: store, triggers: t.store, catalog: t.catalog, skills: skills() }, body) };
-  });
-  mountRoute(app, triggerRoute, contract, (c, { query }) => {
-    const trigger = triggerOr404(param(c, "id"));
-    const page = triggers().store.runsPage(trigger.id, query.before);
-    return { trigger, runs: page.runs, next: page.next };
-  });
-  mountRoute(app, updateTriggerRoute, contract, async (c, { body }) => {
-    const t = triggers();
-    if (body.workspace !== undefined) {
-      const row = t.store.row(param(c, "id"));
-      if (!row) throw notFound("That trigger does not exist.");
-      const stored = checkWorkspace(body.workspace, row.agent_id);
-      // An ongoing trigger's chat moves with it.
-      const ongoing = row.ongoing_session_id ? store.sessions.getSessionRow(row.ongoing_session_id) : undefined;
-      if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored);
-      t.store.setWorkspace(row.id, stored);
-    }
-    const trigger = patchTrigger(
-      { app: store, triggers: t.store, catalog: t.catalog, skills: skills() },
-      param(c, "id"),
-      body as Record<string, unknown>,
-    );
-    return { trigger };
-  });
-  mountRoute(app, runTriggerRoute, contract, (c) => ({ run: triggers().scheduler.runNow(param(c, "id")) }));
-  mountRoute(app, deleteTriggerRoute, contract, async (c, { query }) => {
-    const removed = triggers().store.remove(param(c, "id"));
-    if (!removed) throw notFound("That trigger does not exist.");
-    if (query.withSessions === "1")
-      for (const id of removed.sessionIds) await adapter.deleteSession(id, false).catch(() => undefined);
-    return { ok: true } as const;
-  });
-
+  triggerRoutes(app, deps, contract);
   skillRoutes(app, deps, contract);
 
   notificationRoutes(app, deps, contract, currentDevice);
