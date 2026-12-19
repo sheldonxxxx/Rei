@@ -1,5 +1,25 @@
 import Foundation
 
+struct MarkdownEmbed: Equatable {
+  let alt: String
+  let url: String
+  /// Library reference parsed from `file:<id>[@<version>]` (docs/rendering.md); nil for web image URLs.
+  let fileID: String?
+  let versionID: String?
+
+  var isLibraryFile: Bool { fileID != nil }
+
+  static func parseFileURI(_ raw: String) -> (fileID: String, versionID: String?)? {
+    guard let match = raw.wholeMatch(of: /file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?/) else { return nil }
+    return (String(match.1), match.2.map(String.init))
+  }
+}
+
+enum MarkdownSegment: Equatable {
+  case text(String)
+  case embed(MarkdownEmbed)
+}
+
 struct MarkdownBlock: Identifiable, Equatable {
   let id: Int
   let kind: String
@@ -136,5 +156,72 @@ struct MarkdownBlock: Identifiable, Equatable {
       add("footnotes", order.enumerated().map { i, key in "〔\(i+1)〕 " + (notes[key] ?? "") }.joined(separator: "\n"))
     }
     return blocks
+  }
+
+  /// Splits a paragraph block into ordered text and media embed segments (`![alt](file:...)` or `http(s)://`),
+  /// skipping inline code spans, backslash escapes and invalid `file:` references (such as fragments).
+  static func segments(_ source: String) -> [MarkdownSegment] {
+    guard source.contains("![") else {
+      let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+      return trimmed.isEmpty ? [] : [.text(source)]
+    }
+    var out: [MarkdownSegment] = []
+    var cursor = source.startIndex
+    var textStart = source.startIndex
+
+    func flushText(upTo end: String.Index) {
+      let chunk = source[textStart..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+      if !chunk.isEmpty { out.append(.text(chunk)) }
+    }
+
+    while cursor < source.endIndex {
+      let ch = source[cursor]
+      if ch == "\\" {
+        let next = source.index(after: cursor)
+        cursor = next < source.endIndex ? source.index(after: next) : next
+        continue
+      }
+      if ch == "`" {
+        var tickEnd = cursor
+        while tickEnd < source.endIndex && source[tickEnd] == "`" { tickEnd = source.index(after: tickEnd) }
+        let fence = source[cursor..<tickEnd]
+        if let close = source[tickEnd...].range(of: fence) {
+          cursor = close.upperBound
+        } else {
+          cursor = tickEnd
+        }
+        continue
+      }
+      if ch == "!", let next = source.index(cursor, offsetBy: 1, limitedBy: source.endIndex),
+        next < source.endIndex, source[next] == "["
+      {
+        let altStart = source.index(after: next)
+        if let altEnd = source[altStart...].firstIndex(of: "]") {
+          let afterBracket = source.index(after: altEnd)
+          if afterBracket < source.endIndex, source[afterBracket] == "(" {
+            let urlStart = source.index(after: afterBracket)
+            if let urlEnd = source[urlStart...].firstIndex(of: ")") {
+              let alt = String(source[altStart..<altEnd])
+              let rawURL = String(source[urlStart..<urlEnd])
+              let validFile = rawURL.hasPrefix("file:") ? MarkdownEmbed.parseFileURI(rawURL) : nil
+              let isWeb = rawURL.hasPrefix("https://") || rawURL.hasPrefix("http://")
+              if !alt.contains("\n"), !rawURL.contains(where: \.isWhitespace), validFile != nil || isWeb {
+                flushText(upTo: cursor)
+                out.append(
+                  .embed(
+                    MarkdownEmbed(
+                      alt: alt, url: rawURL, fileID: validFile?.fileID, versionID: validFile?.versionID)))
+                cursor = source.index(after: urlEnd)
+                textStart = cursor
+                continue
+              }
+            }
+          }
+        }
+      }
+      cursor = source.index(after: cursor)
+    }
+    flushText(upTo: source.endIndex)
+    return out
   }
 }

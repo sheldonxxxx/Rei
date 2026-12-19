@@ -9,6 +9,8 @@ struct Reading: View {
   var anchor: String?
   /// As wide as the text needs instead of the whole column, for a chat bubble.
   var fits = false
+  /// Attachments carried on the message, used to resolve inline `file:` embeds without an extra fetch.
+  var attachments: [Message.Attachment] = []
   @State private var link: Destination?
   private struct Destination: Identifiable {
     let id: String
@@ -21,7 +23,7 @@ struct Reading: View {
     let notes = ReadingNotes(blocks: blocks)
     VStack(alignment: .leading, spacing: 12) {
       ForEach(blocks) { block in
-        ReadingBlock(block: block, notes: notes, model: model, tick: tick)
+        ReadingBlock(block: block, notes: notes, model: model, tick: tick, attachments: attachments)
       }
     }
     .font(.system(size: 16)).textSelection(.enabled).lineSpacing(3)
@@ -109,6 +111,7 @@ private struct ReadingBlock: View {
   let notes: ReadingNotes
   let model: Workspace
   let tick: ((Int, Bool) -> Void)?
+  let attachments: [Message.Attachment]
 
   var body: some View {
     switch block.kind {
@@ -127,11 +130,11 @@ private struct ReadingBlock: View {
     case "code": CodeBlock(block: block)
     case "table": PipeTable(text: block.text, notes: notes).citations(notes, model: model)
     case "list": ReadingList(block: block, notes: notes, tick: tick).citations(notes, model: model)
-    case "callout": Callout(block: block, notes: notes, model: model)
+    case "callout": Callout(block: block, notes: notes, model: model, attachments: attachments)
     case "quote":
       HStack(alignment: .top, spacing: 12) {
         RoundedRectangle(cornerRadius: 1.5).fill(Ink.divider).frame(width: 3)
-        AnyView(NestedReading(text: block.text, model: model)).foregroundStyle(Ink.support)
+        AnyView(NestedReading(text: block.text, model: model, attachments: attachments)).foregroundStyle(Ink.support)
       }.fixedSize(horizontal: false, vertical: true)
     case "footnotes":
       let unused = notes.notes.values.filter { !notes.used.contains($0.number) }.sorted { $0.number < $1.number }
@@ -143,17 +146,265 @@ private struct ReadingBlock: View {
         }.foregroundStyle(Ink.support)
       }
     default:
-      let images = block.text.matches(of: /!\[([^\]]*)\]\(((?:file:|https?:\/\/)[^\s)]+)\)/)
-      let rest = block.text.replacing(/!\[[^\]]*\]\((?:file:|https?:\/\/)[^\s)]+\)/, with: "")
+      let segments = MarkdownBlock.segments(block.text)
       VStack(alignment: .leading, spacing: 8) {
-        if !rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-          MessageText(text: rest, notes: notes).citations(notes, model: model)
-        }
-        ForEach(images.indices, id: \.self) { i in
-          SurfaceImage(
-            item: ["url": .string(String(images[i].2)), "description": .string(String(images[i].1))], model: model)
+        ForEach(segments.indices, id: \.self) { i in
+          switch segments[i] {
+          case .text(let chunk):
+            MessageText(text: chunk, notes: notes).citations(notes, model: model)
+          case .embed(let embed):
+            if embed.isLibraryFile {
+              ReadingFileEmbed(embed: embed, model: model, attachments: attachments)
+            } else {
+              SurfaceImage(item: ["url": .string(embed.url), "description": .string(embed.alt)], model: model)
+            }
+          }
         }
       }
+    }
+  }
+}
+
+/// An inline Library reference written as `![alt](file:<id>[@<version>])`: resolves metadata before downloading
+/// content, displays real images inline with preview/save actions, and renders non-images as clickable file cards.
+private struct ReadingFileEmbed: View {
+  let embed: MarkdownEmbed
+  let model: Workspace
+  let attachments: [Message.Attachment]
+
+  private struct Metadata: Equatable {
+    let name: String
+    let mediaType: String
+    let size: Double
+    let contentPath: String
+    let kind: LibraryPreviewKind
+    let pinned: Bool
+  }
+
+  private enum Resolved: Equatable {
+    case loading
+    case file(Metadata)
+    case unavailable(note: String)
+  }
+
+  @State private var fetched: Resolved = .loading
+  @State private var image: NSImage?
+  @State private var imageFailed = false
+  @State private var preview = false
+  @Environment(\.readingWell) private var well
+
+  private var carried: Resolved? {
+    guard let fileID = embed.fileID,
+      let match = attachments.first(where: {
+        $0.fileId == fileID && (embed.versionID == nil || $0.versionId == embed.versionID)
+      })
+    else { return nil }
+    if match.unavailable != nil { return .unavailable(note: "File removed") }
+    let mediaType = match.mediaType ?? ""
+    let version = match.versionId ?? embed.versionID
+    let path = "files/\(fileID.segment)" + (version.map { "/versions/\($0.segment)" } ?? "") + "/content"
+    return .file(
+      Metadata(
+        name: match.name, mediaType: mediaType, size: match.size ?? 0, contentPath: path,
+        kind: LibraryPreviewKind(name: match.name, mediaType: mediaType), pinned: embed.versionID != nil))
+  }
+
+  private var resolved: Resolved { carried ?? fetched }
+
+  private var alt: String { embed.alt.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  var body: some View {
+    Group {
+      switch resolved {
+      case .loading:
+        loadingRow
+      case .unavailable(let note):
+        unavailableRow(note: note)
+      case .file(let meta):
+        if meta.kind == .image, !imageFailed {
+          imageView(meta)
+        } else {
+          fileCard(meta)
+        }
+      }
+    }
+    .task(id: "\(embed.url)#\(carried != nil)") {
+      await load()
+    }
+  }
+
+  private var loadingRow: some View {
+    HStack(spacing: 8) {
+      ProgressView().controlSize(.small)
+      Text(alt.isEmpty ? "Loading file…" : alt)
+        .font(.system(size: 14)).foregroundStyle(Ink.support)
+        .lineLimit(1).truncationMode(.middle)
+    }
+    .padding(.horizontal, 10).padding(.vertical, 8)
+    .background(well, in: RoundedRectangle(cornerRadius: 10))
+    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.divider).allowsHitTesting(false) }
+  }
+
+  private func unavailableRow(note: String) -> some View {
+    let label = alt.isEmpty ? "File" : alt
+    return HStack(spacing: 10) {
+      Image(systemName: "doc")
+        .font(.system(size: 15)).foregroundStyle(Ink.support)
+        .frame(width: 28, height: 28)
+        .background(Ink.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(label).font(.system(size: 14)).foregroundStyle(Ink.support).lineLimit(1).truncationMode(.middle)
+        Text(note).font(.caption).foregroundStyle(Ink.support)
+      }
+    }
+    .padding(.horizontal, 10).padding(.vertical, 7)
+    .background(well.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+    .overlay {
+      RoundedRectangle(cornerRadius: 10)
+        .strokeBorder(Ink.divider, style: StrokeStyle(lineWidth: 1, dash: [4]))
+        .allowsHitTesting(false)
+    }
+    .accessibilityElement(children: .combine)
+  }
+
+  private func imageView(_ meta: Metadata) -> some View {
+    let label = alt.isEmpty ? meta.name : alt
+    let item = PreviewItem(path: meta.contentPath, name: meta.name.isEmpty ? label : meta.name)
+    return VStack(alignment: .leading, spacing: 4) {
+      if let image {
+        Button {
+          preview = true
+        } label: {
+          Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 280)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .accessibilityLabel(label.isEmpty ? "Image" : label)
+        }
+        .buttonStyle(.plain)
+        .help("Preview " + (label.isEmpty ? "image" : label))
+        .contextMenu {
+          Button("Preview") { preview = true }
+          Button("Save As…") { documentSaveAs(model, path: item.path, name: item.name) }
+        }
+        .sheet(isPresented: $preview) { DocumentPreview(item: item, model: model) }
+        if !alt.isEmpty {
+          Text(alt).font(.caption).foregroundStyle(Ink.support)
+        }
+      } else {
+        loadingRow
+      }
+    }
+  }
+
+  private func fileCard(_ meta: Metadata) -> some View {
+    let label = alt.isEmpty ? (meta.name.isEmpty ? "File" : meta.name) : alt
+    let item = PreviewItem(path: meta.contentPath, name: meta.name.isEmpty ? label : meta.name)
+    var details: [String] = []
+    if !meta.name.isEmpty && meta.name != label { details.append(meta.name) }
+    if meta.size > 0 { details.append(Format.bytes(meta.size)) }
+    if meta.pinned { details.append("pinned version") }
+    let subtitle = details.joined(separator: " · ")
+
+    return Button {
+      preview = true
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: meta.kind.symbol(for: meta.name))
+          .font(.system(size: 16)).foregroundStyle(Ink.accent)
+          .frame(width: 28, height: 28)
+          .background(Ink.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 1) {
+          Text(label)
+            .font(.system(size: 14, weight: .medium)).foregroundStyle(Ink.primary)
+            .lineLimit(1).truncationMode(.middle)
+          if !subtitle.isEmpty {
+            Text(subtitle)
+              .font(.caption).foregroundStyle(Ink.support)
+              .lineLimit(1).truncationMode(.middle)
+          }
+        }
+        Image(systemName: "chevron.right")
+          .font(.caption2.weight(.semibold)).foregroundStyle(Ink.support)
+          .padding(.leading, 4)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 10).padding(.vertical, 7)
+      .background(well, in: RoundedRectangle(cornerRadius: 10))
+      .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Ink.divider).allowsHitTesting(false) }
+      .contentShape(RoundedRectangle(cornerRadius: 10))
+    }
+    .buttonStyle(.plain)
+    .help("Preview " + label)
+    .contextMenu {
+      Button("Preview") { preview = true }
+      Button("Save As…") { documentSaveAs(model, path: item.path, name: item.name) }
+    }
+    .sheet(isPresented: $preview) { DocumentPreview(item: item, model: model) }
+  }
+
+  private func load() async {
+    image = nil
+    imageFailed = false
+    guard let fileID = embed.fileID else { return }
+
+    let meta: Metadata?
+    if case .file(let known) = carried {
+      meta = known
+    } else if carried != nil {
+      return
+    } else {
+      fetched = .loading
+      do {
+        let detail = try await model.api.call("files/" + fileID.segment)
+        try Task.checkCancellation()
+        if detail["file"]["trashedAt"] != .null {
+          fetched = .unavailable(note: "File removed")
+          return
+        }
+        let chosen: Value
+        let resolvedVersionID: String
+        if let pinned = embed.versionID {
+          guard let version = detail["versions"].list.first(where: { $0["versionId"].text == pinned }) else {
+            fetched = .unavailable(note: "File unavailable")
+            return
+          }
+          chosen = version
+          resolvedVersionID = pinned
+        } else {
+          chosen = detail["file"]["current"]
+          resolvedVersionID = chosen["versionId"].text
+        }
+        let name = chosen["name"].text.isEmpty ? detail["file"]["name"].text : chosen["name"].text
+        let mediaType = chosen["mediaType"].text
+        let path =
+          "files/\(fileID.segment)"
+          + (resolvedVersionID.isEmpty ? "" : "/versions/\(resolvedVersionID.segment)")
+          + "/content"
+        let resolvedMeta = Metadata(
+          name: name, mediaType: mediaType, size: chosen["size"].numeric, contentPath: path,
+          kind: LibraryPreviewKind(name: name, mediaType: mediaType), pinned: embed.versionID != nil)
+        fetched = .file(resolvedMeta)
+        meta = resolvedMeta
+      } catch {
+        if !Task.isCancelled { fetched = .unavailable(note: "File unavailable") }
+        return
+      }
+    }
+
+    guard let meta, meta.kind == .image else { return }
+    let tmp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    do {
+      try await model.api.download(meta.contentPath, to: tmp, query: ["thumbnail": "1"])
+      try Task.checkCancellation()
+      if let decoded = NSImage(contentsOf: tmp) {
+        image = decoded
+      } else {
+        imageFailed = true
+      }
+    } catch {
+      if !Task.isCancelled { imageFailed = true }
     }
   }
 }
@@ -162,11 +413,12 @@ private struct ReadingBlock: View {
 private struct NestedReading: View {
   let text: String
   let model: Workspace
+  let attachments: [Message.Attachment]
   var body: some View {
     let blocks = MarkdownBlock.parse(text)
     let notes = ReadingNotes(blocks: blocks)
     VStack(alignment: .leading, spacing: 8) {
-      ForEach(blocks) { ReadingBlock(block: $0, notes: notes, model: model, tick: nil) }
+      ForEach(blocks) { ReadingBlock(block: $0, notes: notes, model: model, tick: nil, attachments: attachments) }
     }
   }
 }
@@ -175,6 +427,7 @@ private struct Callout: View {
   let block: MarkdownBlock
   let notes: ReadingNotes
   let model: Workspace
+  let attachments: [Message.Attachment]
   @State private var expanded = false
   @Environment(\.readingWell) private var well
 
@@ -192,13 +445,13 @@ private struct Callout: View {
     VStack(alignment: .leading, spacing: 8) {
       if fold {
         DisclosureGroup(isExpanded: $expanded) {
-          AnyView(NestedReading(text: block.text, model: model)).padding(.top, 4)
+          AnyView(NestedReading(text: block.text, model: model, attachments: attachments)).padding(.top, 4)
         } label: {
           Label(title, systemImage: symbol).font(.body.weight(.semibold)).foregroundStyle(tone)
         }
       } else {
         Label(title, systemImage: symbol).font(.body.weight(.semibold)).foregroundStyle(tone)
-        AnyView(NestedReading(text: block.text, model: model))
+        AnyView(NestedReading(text: block.text, model: model, attachments: attachments))
       }
     }
     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
