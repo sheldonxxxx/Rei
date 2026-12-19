@@ -3,7 +3,7 @@
 import Foundation
 
 /// The published contract's shapes. Missing optional fields decode as nil; required ones must be present.
-enum API {
+enum APIModels {
   struct A2uiAction: Decodable, Sendable {
     let version: String
     let action: Value

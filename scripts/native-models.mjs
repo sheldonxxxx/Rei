@@ -3,9 +3,9 @@
 //   node scripts/native-models.mjs          writes the generated files
 //   node scripts/native-models.mjs --check  fails when they are stale (part of `npm run check:static`)
 // Input: packages/protocol/generated/openapi.json (`npm run contract` writes it). Output: one Kotlin file of
-// @Serializable data classes and one Swift file of Decodable structs (inside `enum API`, so they never clash with the
-// Mac app's own types), one per named schema in `components.schemas`. Enums are kept as strings, so a value a newer
-// server adds still decodes; inline objects and unions other than "T or null" are kept as raw JSON.
+// @Serializable data classes and one Swift file of Decodable structs (inside `enum APIModels`, so they never clash with
+// the Mac app's own types), one per named schema in `components.schemas`. Enums are kept as strings, so a value a
+// newer server adds still decodes; inline objects and unions other than "T or null" are kept as raw JSON.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -154,7 +154,7 @@ function swiftProperty(name, schema, required) {
   return lines.join("\n");
 }
 
-/** The generated Swift source for every named schema, inside `enum API`. */
+/** The generated Swift source for every named schema, inside `enum APIModels`. */
 export function swiftModels(openapi) {
   const schemas = openapi.components?.schemas ?? {};
   const blocks = Object.keys(schemas)
@@ -174,7 +174,7 @@ export function swiftModels(openapi) {
 import Foundation
 
 /// The published contract's shapes. Missing optional fields decode as nil; required ones must be present.
-enum API {
+enum APIModels {
 ${blocks.join("\n\n")}
 }
 `;

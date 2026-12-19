@@ -56,7 +56,7 @@ describe("the native model generator", () => {
     expect(swiftType(schema)).toBe(type);
   });
 
-  it("puts the Swift models inside enum API and escapes keywords", () => {
+  it("puts the Swift models inside enum APIModels and escapes keywords", () => {
     const source = swiftModels({
       components: {
         schemas: {
@@ -68,7 +68,7 @@ describe("the native model generator", () => {
         },
       },
     });
-    expect(source).toContain("enum API {\n  struct Thing: Decodable, Sendable {\n");
+    expect(source).toContain("enum APIModels {\n  struct Thing: Decodable, Sendable {\n");
     expect(source).toContain("    let id: String\n");
     expect(source).toContain("    let `internal`: Bool?\n");
   });
