@@ -136,7 +136,7 @@ export class EgressService {
 
   #verdict(agentId: string, host: string): { via?: "any" | "whitelist"; localNetworks: LocalScope } {
     const { store } = this.#d;
-    const mode = store.getAgent(agentId)?.networkMode ?? "block";
+    const mode = store.agents.getAgent(agentId)?.networkMode ?? "block";
     if (mode === "any") return { via: "any", localNetworks: "all" };
     if (mode !== "whitelist") return { localNetworks: "none" };
     const whitelist = store.sandboxWhitelist();
@@ -161,7 +161,7 @@ export class EgressService {
     const verdict = this.#verdict(session.agent_id, host);
     if (!verdict.via) {
       const message =
-        store.getAgent(session.agent_id)?.networkMode === "whitelist"
+        store.agents.getAgent(session.agent_id)?.networkMode === "whitelist"
           ? "The destination is outside the sandbox whitelist."
           : "Sandbox network access is blocked.";
       return this.#deny(run.id, host, message);

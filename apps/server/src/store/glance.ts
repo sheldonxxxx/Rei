@@ -8,8 +8,8 @@ import type { AppStore } from "./store.ts";
 const PREVIEW_MAX = 200;
 
 export function glance(store: AppStore, previewShown: boolean): GlanceResponse {
-  const companion = store.companion();
-  const agent = store.getAgent(companion.agentId);
+  const companion = store.agents.companion();
+  const agent = store.agents.getAgent(companion.agentId);
   const home = store.getSessionRow(companion.homeSessionId);
   const text = home ? plainText(home.preview).replace(/\s+/g, " ").trim() : "";
   const clipped = text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX - 1)}…` : text;

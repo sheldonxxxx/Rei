@@ -153,7 +153,7 @@ export class ImportService {
     if (this.#inFlight.has(key)) throw new HttpError(409, "import_in_progress", "This chat is being imported already.");
     this.#inFlight.add(key);
     try {
-      if (!store.getAgentRow(agentId)) throw badRequest("unknown_agent", "That agent does not exist.");
+      if (!store.agents.getAgentRow(agentId)) throw badRequest("unknown_agent", "That agent does not exist.");
       const files = this.#checkFiles(transcript.turns);
       // A pending import was cut off (a crash, a lost connection): its half-written chat goes, and it starts again.
       const stale = store.importRow(transcript.source, transcript.sourceId);

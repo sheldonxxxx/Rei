@@ -146,7 +146,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
       section("memory", (input) => {
         try {
           const caller = callerOf(input.conversationId);
-          const mode = caller ? store.agentCapabilities(caller.agent_id).memory : "read_write";
+          const mode = caller ? store.agents.agentCapabilities(caller.agent_id).memory : "read_write";
           return mode === "read" ? MEMORY_READ_ONLY_NOTE : MEMORY_PROFILE_NOTE;
         } catch {
           return MEMORY_PROFILE_NOTE;
@@ -432,13 +432,13 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
       execute: async (args, api) => {
         const session = callerOf(api.conversationId);
         if (!session) return fail("This session is no longer available.");
-        const chatHistory = store.agentCapabilities(session.agent_id).chatHistory;
+        const chatHistory = store.agents.agentCapabilities(session.agent_id).chatHistory;
         if (chatHistory === "off") return fail("Chat history is disabled for this agent.");
         const from = parseWhen(args.from, false);
         const to = parseWhen(args.to, true);
         if (from === "bad" || to === "bad") return fail("from and to must be ISO dates, like 2026-09-01.");
         if (args.query.trim() === "") return fail("Give something to search for.");
-        const agents = store.listAgents();
+        const agents = store.agents.listAgents();
         let agentId: string | undefined = chatHistory === "own" ? session.agent_id : undefined;
         if (args.agent !== undefined && args.agent.trim() !== "") {
           const wanted = args.agent.trim().toLowerCase();
@@ -532,7 +532,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
       execute: async (args, api) => {
         const session = callerOf(api.conversationId);
         if (!session) return fail("This session is no longer available.");
-        const chatHistory = store.agentCapabilities(session.agent_id).chatHistory;
+        const chatHistory = store.agents.agentCapabilities(session.agent_id).chatHistory;
         if (chatHistory === "off") return fail("Chat history is disabled for this agent.");
         const hit = store.db.get<{ session_id: string }>(
           "SELECT session_id FROM history_entries WHERE message_id = ? OR (message_id IS NULL AND 'a:' || run_id = ?) LIMIT 1",
@@ -617,9 +617,9 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
  * renamed. search_history's error for an unknown agent lists the agents instead. Empty when the agent is unknown.
  */
 export function identityText(store: AppStore, agentId: string | undefined): string {
-  const me = agentId === undefined ? undefined : store.getAgent(agentId);
+  const me = agentId === undefined ? undefined : store.agents.getAgent(agentId);
   if (!me) return "";
-  if (store.agentCapabilities(me.id).chatHistory === "own") {
+  if (store.agents.agentCapabilities(me.id).chatHistory === "own") {
     return `\nYou are ${me.name} (agent id ${me.id}). search_history searches only your own chats.`;
   }
   return `\nYou are ${me.name} (agent id ${me.id}). search_history covers every agent's chats; pass agent (a name or id, e.g. agent: "${me.name}" for your own) to narrow it. An unknown name returns the list of agents.`;

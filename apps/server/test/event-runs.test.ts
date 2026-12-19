@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 const plane = () => server!.host.plane;
 const T = () => plane().triggers;
-const agent = () => plane().store.defaultAgentId()!;
+const agent = () => plane().store.agents.defaultAgentId()!;
 let n = 0;
 const make = (over: Partial<TriggerFields> = {}): Trigger =>
   T().store.create({
@@ -49,7 +49,7 @@ const start = async () => {
 const homeTexts = async (): Promise<string[]> => {
   await T().runner.idle();
   await plane().adapter.writesSettled();
-  const home = plane().store.getAgent(agent())!.homeSessionId!;
+  const home = plane().store.agents.getAgent(agent())!.homeSessionId!;
   return (await detail(server!, home)).messages.flatMap((m) =>
     m.role === "trigger" && m.trigger ? [m.trigger.text] : [],
   );

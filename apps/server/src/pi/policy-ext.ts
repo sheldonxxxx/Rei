@@ -893,7 +893,10 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           if (saved !== undefined) {
             if (
               session &&
-              !agentAllowsTool(store.agentCapabilities?.(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES, policyName)
+              !agentAllowsTool(
+                store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES,
+                policyName,
+              )
             ) {
               return blocked(
                 `Blocked: ${policyName} is disabled for this agent.`,
@@ -924,7 +927,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             return { block: text };
           }
           if (!session) return { block: "Blocked: this session is no longer available." };
-          const agentCaps = store.agentCapabilities?.(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
+          const agentCaps = store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
           if (!agentAllowsTool(agentCaps, policyName)) {
             return blocked(`Blocked: ${policyName} is disabled for this agent.`, "deny", tool.actionClass, oneLine());
           }

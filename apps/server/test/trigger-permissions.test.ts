@@ -20,7 +20,7 @@ afterEach(async () => {
 const start = async (): Promise<WebServer> => (server = await startWebServer());
 
 const PAGE = "https://a.example/kyoto";
-const agentOf = (s: WebServer) => s.host.plane.store.defaultAgentId()!;
+const agentOf = (s: WebServer) => s.host.plane.store.agents.defaultAgentId()!;
 const triggers = (s: WebServer) => s.host.plane.triggers;
 const makeTrigger = (s: WebServer, over: Partial<TriggerFields> = {}): Trigger =>
   triggers(s).store.create({

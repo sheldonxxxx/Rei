@@ -15,7 +15,7 @@ afterEach(async () => {
 const start = async () => (server = await startSignedIn());
 const k = () => server!.host.plane.knowledge;
 const USER = { actor: "user" } as const;
-const agentId = () => server!.host.plane.store.listAgents()[0]!.id;
+const agentId = () => server!.host.plane.store.agents.listAgents()[0]!.id;
 const talk = async (id: string, text: string) => {
   const before = (await detail(server!, id)).runs.length;
   await say(server!, id, text);

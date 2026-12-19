@@ -199,12 +199,12 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
     });
 
   /** Read at every use, so turning the permission off also stops a call that was already waiting for approval. */
-  const triggerAccess = (session: Caller) => store.agentCapabilities(session.agent_id).triggers;
+  const triggerAccess = (session: Caller) => store.agents.agentCapabilities(session.agent_id).triggers;
   const managesOthers = (session: Caller): boolean => triggerAccess(session) === "all";
 
   /** " for <name>" in a card's summary when the trigger belongs to an agent other than the caller's. */
   const forOther = (agentId: string | undefined, session: Caller | undefined): string => {
-    const other = agentId === undefined || agentId === session?.agent_id ? undefined : store.getAgent(agentId);
+    const other = agentId === undefined || agentId === session?.agent_id ? undefined : store.agents.getAgent(agentId);
     return other ? ` for ${other.name}` : "";
   };
 
@@ -214,7 +214,8 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
     if (agentId === undefined || agentId === session.agent_id) return session.agent_id;
     if (access !== "all")
       throw new Invalid("Enable ‘Manage triggers for other agents’ in your agent settings to choose another agent.");
-    if (!store.getAgent(agentId)) throw new Invalid("That agent does not exist. list_triggers shows eligible agents.");
+    if (!store.agents.getAgent(agentId))
+      throw new Invalid("That agent does not exist. list_triggers shows eligible agents.");
     return agentId;
   };
 
@@ -224,7 +225,7 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
       kind: "trigger",
       op,
       name: fields.name,
-      agentName: store.getAgent(agentId)?.name ?? "",
+      agentName: store.agents.getAgent(agentId)?.name ?? "",
       startText: startText(fields.start),
       startKind: fields.start.kind,
       nextRuns:
@@ -436,7 +437,7 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
             ? "\nEvent sources: none."
             : `\nEvent sources (a trigger can start on their events):\n${sources.map((x) => `- ${x.id}: types seen lately: ${x.types.length ? x.types.join(", ") : "none yet"}`).join("\n")}`;
         const others = managesOthers(session)
-          ? store.listAgents().filter((agent) => agent.id !== session.agent_id)
+          ? store.agents.listAgents().filter((agent) => agent.id !== session.agent_id)
           : [];
         const otherLines = others.map((agent) => {
           const theirs = all.filter((t) => t.agentId === agent.id);

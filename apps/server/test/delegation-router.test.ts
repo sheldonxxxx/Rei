@@ -475,7 +475,7 @@ describe("delegation router integration in Rei", () => {
     expect(errDetail.delegation?.request).toMatchObject({ model: "@cf/cloudflare/clef-flash" });
 
     // Disable delegation capability on the agent -> decision client is skipped.
-    const defaultAgentId = server.host.plane.store.defaultAgentId()!;
+    const defaultAgentId = server.host.plane.store.agents.defaultAgentId()!;
     await server.client.call("PATCH", `/api/agents/${defaultAgentId}`, {
       body: { capabilities: { delegation: "off" } },
     });

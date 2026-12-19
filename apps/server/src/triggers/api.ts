@@ -25,7 +25,7 @@ function triggerContext(deps: TriggerApiDeps, agentId: string) {
 }
 
 export function createTrigger(deps: TriggerApiDeps, { agentId, ...draft }: CreateTriggerRequest): Trigger {
-  if (!deps.app.getAgent(agentId)) throw notFound("That agent does not exist.");
+  if (!deps.app.agents.getAgent(agentId)) throw notFound("That agent does not exist.");
   const fields = buildNew(draft, triggerContext(deps, agentId));
   return deps.triggers.create({ agentId, fields, createdBySessionId: null, author: "user" });
 }

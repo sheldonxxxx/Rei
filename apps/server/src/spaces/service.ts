@@ -327,7 +327,7 @@ export class SpaceService {
   #resolveActor(kind: SpaceActorKind, id: string | null): SpaceActor {
     if (kind === "user") return { kind: "user", id: null, name: "You" };
     if (kind === "agent") {
-      const agent = id ? this.#store.getAgent(id) : undefined;
+      const agent = id ? this.#store.agents.getAgent(id) : undefined;
       return { kind: "agent", id, name: agent?.name ?? "Removed agent" };
     }
     if (kind === "trigger") {
@@ -436,8 +436,8 @@ export class SpaceService {
   // ---- scoping & access --------------------------------------------------------------------------------------------
 
   resolveScope(agentId: string): SpaceScope {
-    const caps = this.#store.agentCapabilities(agentId);
-    const rawIds = this.#store.agentAllowedSpaceIds(agentId);
+    const caps = this.#store.agents.agentCapabilities(agentId);
+    const rawIds = this.#store.agents.agentAllowedSpaceIds(agentId);
     if (rawIds === null) {
       return { access: caps.spaces, allowedIds: null, isScoped: false };
     }
@@ -453,7 +453,7 @@ export class SpaceService {
 
   getAccess(spaceId: string): SpaceAccessEntry[] {
     if (!this.liveRow(spaceId)) throw notFound("Space not found.");
-    return this.#store.listAgents().map((agent) => {
+    return this.#store.agents.listAgents().map((agent) => {
       const capability = agent.capabilities?.spaces ?? "read_write";
       const scopeMode = agent.allowedSpaceIds == null ? "all" : "selected";
       const hasAccess =
@@ -473,25 +473,25 @@ export class SpaceService {
     if (!this.liveRow(spaceId)) throw notFound("Space not found.");
     this.#store.tx(() => {
       for (const { agentId, allow } of updates) {
-        const agent = this.#store.getAgent(agentId);
+        const agent = this.#store.agents.getAgent(agentId);
         if (!agent) throw notFound(`Agent ${agentId} not found.`);
         const capability = agent.capabilities?.spaces ?? "read_write";
         const currentIds = agent.allowedSpaceIds ?? null;
         if (allow) {
           if (capability === "off") {
-            this.#store.updateAgentSettings(agentId, { capabilities: { spaces: "read_write" } });
+            this.#store.agents.updateAgentSettings(agentId, { capabilities: { spaces: "read_write" } });
           }
           if (currentIds !== null && !currentIds.includes(spaceId)) {
-            this.#store.updateAgentSettings(agentId, { allowedSpaceIds: [...currentIds, spaceId] });
+            this.#store.agents.updateAgentSettings(agentId, { allowedSpaceIds: [...currentIds, spaceId] });
           }
         } else {
           if (currentIds === null) {
             const otherLiveIds = this.#db
               .all<{ id: string }>("SELECT id FROM spaces WHERE trashed_at IS NULL AND id != ?", spaceId)
               .map((r) => r.id);
-            this.#store.updateAgentSettings(agentId, { allowedSpaceIds: otherLiveIds });
+            this.#store.agents.updateAgentSettings(agentId, { allowedSpaceIds: otherLiveIds });
           } else if (currentIds.includes(spaceId)) {
-            this.#store.updateAgentSettings(agentId, {
+            this.#store.agents.updateAgentSettings(agentId, {
               allowedSpaceIds: currentIds.filter((id) => id !== spaceId),
             });
           }
@@ -1156,7 +1156,7 @@ export class SpaceService {
       this.#db.run("DELETE FROM space_calls WHERE space_id = ?", id);
       this.#db.run("DELETE FROM spaces WHERE id = ?", id);
       this.#db.run("UPDATE triggers SET space_id = NULL WHERE space_id = ?", id);
-      this.#store.removeSpaceFromAgentAllowLists(id);
+      this.#store.agents.removeSpaceFromAgentAllowLists(id);
     });
     this.#emit(id);
   }

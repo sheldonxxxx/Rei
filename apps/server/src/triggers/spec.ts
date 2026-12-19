@@ -71,10 +71,10 @@ export function specContext(
     catalog: input.catalog,
     skills: input.skills,
     sources: input.sources,
-    agentProfile: store.getAgent(input.agentId)?.defaultProfile ?? "standard",
+    agentProfile: store.agents.getAgent(input.agentId)?.defaultProfile ?? "standard",
     checkSpace: (spaceId: string) => {
-      const caps = store.agentCapabilities(input.agentId);
-      const allowed = store.agentAllowedSpaceIds(input.agentId);
+      const caps = store.agents.agentCapabilities(input.agentId);
+      const allowed = store.agents.agentAllowedSpaceIds(input.agentId);
       const row = store.db.get<{ id: string }>("SELECT id FROM spaces WHERE id = ? AND trashed_at IS NULL", spaceId);
       if (!row || caps.spaces !== "read_write" || (allowed !== null && !allowed.includes(spaceId))) {
         throw new Invalid(`Space ${spaceId} is not accessible for this agent.`);

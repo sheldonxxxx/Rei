@@ -204,7 +204,7 @@ describe("delete agent", () => {
   it("refuses the default agent (409) and an unknown one (404) and changes nothing", async () => {
     server = await startSignedIn();
     const before = await agents();
-    const defaultId = store().defaultAgentId()!;
+    const defaultId = store().agents.defaultAgentId()!;
     const home = before.find((a) => a.id === defaultId)!.homeSessionId;
     const id = await chat(s());
     const res = await remove(defaultId);

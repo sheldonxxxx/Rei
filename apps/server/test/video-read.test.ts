@@ -137,7 +137,7 @@ describe("video_read tool", () => {
     expect(crossSession.isError).toBe(true);
     expect((crossSession.output[0] as { text: string }).text).toContain("not available in this chat");
 
-    store.updateAgentSettings(agent.id, { capabilities: { library: "off", sandbox: false } });
+    store.agents.updateAgentSettings(agent.id, { capabilities: { library: "off", sandbox: false } });
     const libFile = await attachments.upload(
       session.id,
       new File([new Uint8Array([1, 2, 3])], "lib.mp4", { type: "video/mp4" }),

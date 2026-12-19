@@ -1,12 +1,9 @@
 import { DEFAULT_SANDBOX_WHITELIST } from "@rei/network";
 import type {
   Agent,
-  AgentCapabilities,
-  AgentSettingsPatch,
   Approval,
   Attachment,
   ChatItem,
-  Companion,
   DeviceWorkspace,
   EditLogEntry,
   MessageMemory,
@@ -50,7 +47,7 @@ import type { Clock } from "../util/clock.ts";
 import { fromBase64Url, fromUtf8, toBase64Url, utf8 } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
-import { type AgentRow, AgentStore } from "./agents.ts";
+import { AgentStore } from "./agents.ts";
 import { type EventLog, GLOBAL_STREAM, sessionStream } from "./events.ts";
 import { ManualCompactionStore } from "./manual-compactions.ts";
 import { type TakeoverRow, toTakeover } from "./takeovers.ts";
@@ -374,24 +371,6 @@ export class AppStore {
 
   // ---- reads -------------------------------------------------------------------------------------------------------
 
-  listAgents(): Agent[] {
-    return this.agents.listAgents();
-  }
-  getAgentRow(id: string): AgentRow | undefined {
-    return this.agents.getAgentRow(id);
-  }
-  getAgent(id: string): Agent | undefined {
-    return this.agents.getAgent(id);
-  }
-  defaultAgentId(): string | undefined {
-    return this.agents.defaultAgentId();
-  }
-  companion(): Companion {
-    return this.agents.companion();
-  }
-  setCompanionAgent(agentId: string): Companion {
-    return this.agents.setCompanionAgent(agentId);
-  }
   listSessions(): Session[] {
     const open = new Map<string, Takeover>();
     for (const t of this.db.all<TakeoverRow>(
@@ -608,13 +587,13 @@ export class AppStore {
   /** The model of the agent a session belongs to (sessions have none of their own); null: the default model. */
   modelOf(sessionId: string): string | null {
     const session = this.getSessionRow(sessionId);
-    const agent = session ? this.getAgentRow(session.agent_id) : undefined;
+    const agent = session ? this.agents.getAgentRow(session.agent_id) : undefined;
     return agent?.model ?? null;
   }
   /** The instructions of the session's agent; undefined when the agent is gone. */
   instructionsOf(sessionId: string): string | undefined {
     const session = this.getSessionRow(sessionId);
-    return session ? this.getAgentRow(session.agent_id)?.instructions : undefined;
+    return session ? this.agents.getAgentRow(session.agent_id)?.instructions : undefined;
   }
   /** Earlier versions of an agent's instructions from the edit log, newest first. */
   instructionHistory(agentId: string, limit = 20): { at: number; author: "user" | "agent"; text: string }[] {
@@ -632,7 +611,7 @@ export class AppStore {
   }
   thinkingLevelOf(sessionId: string): ThinkingLevel {
     const session = this.getSessionRow(sessionId);
-    return (session ? this.getAgentRow(session.agent_id)?.thinking_level : undefined) ?? "off";
+    return (session ? this.agents.getAgentRow(session.agent_id)?.thinking_level : undefined) ?? "off";
   }
   /** Every model some agent is set to, for the model list. */
   modelsInUse(): string[] {
@@ -661,9 +640,9 @@ export class AppStore {
 
   /** Seeds the default agent and its home chat once; returns what exists on later starts. */
   seedDefaultAgent(): { agent: Agent; session: Session; created: boolean } {
-    const existing = this.defaultAgentId();
+    const existing = this.agents.defaultAgentId();
     if (existing) {
-      const agent = this.getAgent(existing);
+      const agent = this.agents.getAgent(existing);
       const session = agent ? this.getSession(agent.homeSessionId) : undefined;
       if (agent && session) return { agent, session, created: false };
     }
@@ -714,7 +693,7 @@ export class AppStore {
       now,
       now,
     );
-    const agent = this.getAgent(agentId)!;
+    const agent = this.agents.getAgent(agentId)!;
     const session = this.getSession(sessionId)!;
     this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
     this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
@@ -746,9 +725,9 @@ export class AppStore {
    */
   removeAgentRows(agentId: string): void {
     this.tx(() => {
-      const row = this.getAgentRow(agentId);
+      const row = this.agents.getAgentRow(agentId);
       if (!row) throw notFound("That agent does not exist.");
-      if (this.defaultAgentId() === agentId)
+      if (this.agents.defaultAgentId() === agentId)
         throw new HttpError(409, "default_agent", "The default agent can't be deleted.");
       const now = this.clock.now();
       this.db.run("DELETE FROM trigger_runs WHERE trigger_id IN (SELECT id FROM triggers WHERE agent_id = ?)", agentId);
@@ -771,36 +750,8 @@ export class AppStore {
       this.events.append(GLOBAL_STREAM, { type: "memory.changed", what: "lines" });
       this.events.append(GLOBAL_STREAM, { type: "agent.removed", agentId });
       if (this.db.run("DELETE FROM meta WHERE key = 'companion_agent_id' AND value = ?", agentId).changes > 0)
-        this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.companion() });
+        this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.agents.companion() });
     });
-  }
-
-  setAgentAvatar(agentId: string, avatar: string): Agent | undefined {
-    return this.agents.setAgentAvatar(agentId, avatar);
-  }
-
-  agentCanUseConnector(agentId: string, connectorId: string): boolean {
-    return this.agents.agentCanUseConnector(agentId, connectorId);
-  }
-
-  agentCapabilities(agentId: string): AgentCapabilities {
-    return this.agents.agentCapabilities(agentId);
-  }
-
-  agentAllowedKnowledgePageIds(agentId: string): string[] | null {
-    return this.agents.agentAllowedKnowledgePageIds(agentId);
-  }
-
-  agentAllowedSpaceIds(agentId: string): string[] | null {
-    return this.agents.agentAllowedSpaceIds(agentId);
-  }
-
-  removeSpaceFromAgentAllowLists(spaceId: string): void {
-    this.agents.removeSpaceFromAgentAllowLists(spaceId);
-  }
-
-  updateAgentSettings(agentId: string, patch: AgentSettingsPatch): Agent | undefined {
-    return this.agents.updateAgentSettings(agentId, patch);
   }
 
   /** The edit log, newest first. */
@@ -837,7 +788,7 @@ export class AppStore {
   /** New chat: a session and its own new tree (D29). The Pi conversation is attached afterwards by the adapter. */
   createSession(agentId: string, origin: SessionOrigin = "user"): { session: Session; treeId: string } {
     return this.tx(() => {
-      const agent = this.getAgentRow(agentId);
+      const agent = this.agents.getAgentRow(agentId);
       if (!agent) throw badRequest("unknown_agent", "That agent does not exist.");
       const now = this.clock.now();
       const sessionId = newId("ses", now);
@@ -924,15 +875,15 @@ export class AppStore {
   /** A fresh home chat in a new tree for an agent whose old one is being cleared; the agent now points at it. The adapter creates the tree file. */
   replaceHome(agentId: string): { session: Session; treeId: string } {
     return this.tx(() => {
-      const agent = this.getAgentRow(agentId);
+      const agent = this.agents.getAgentRow(agentId);
       if (!agent) throw badRequest("unknown_agent", "That agent does not exist.");
       const made = this.createSession(agentId, "home");
       this.db.run("UPDATE sessions SET title = ? WHERE id = ?", agent.name, made.session.id);
       this.db.run("UPDATE agents SET home_session_id = ? WHERE id = ?", made.session.id, agentId);
-      this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.getAgent(agentId)! });
+      this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.agents.getAgent(agentId)! });
       this.events.append(GLOBAL_STREAM, { type: "session.upserted", session: this.getSession(made.session.id)! });
-      if (this.companion().agentId === agentId)
-        this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.companion() });
+      if (this.agents.companion().agentId === agentId)
+        this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.agents.companion() });
       return { session: this.getSession(made.session.id)!, treeId: made.treeId };
     });
   }
@@ -1217,7 +1168,7 @@ export class AppStore {
       if (!caller) throw new SpawnRefused("The calling session no longer exists.");
       if (caller.origin !== "home")
         throw new SpawnRefused("Only an agent's home chat can start worker sessions. Complete the task here yourself.");
-      if (!this.getAgentRow(input.agentId)) throw new SpawnRefused("That agent does not exist.");
+      if (!this.agents.getAgentRow(input.agentId)) throw new SpawnRefused("That agent does not exist.");
       const depth = caller.depth + 1;
       if (depth > input.maxDepth)
         throw new SpawnRefused(
@@ -1930,7 +1881,7 @@ export class AppStore {
 
   networkModeOfTree(treeId: string): SandboxNetworkMode {
     const owner = this.db.get<{ agent_id: string }>("SELECT agent_id FROM sessions WHERE tree_id = ? LIMIT 1", treeId);
-    return (owner ? this.getAgent(owner.agent_id)?.networkMode : undefined) ?? "block";
+    return (owner ? this.agents.getAgent(owner.agent_id)?.networkMode : undefined) ?? "block";
   }
 
   /** A small key-value store for single settings (the default agent, how chats are titled). */

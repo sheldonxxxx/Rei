@@ -115,7 +115,7 @@ export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
     store.sessionByConversation(treeId, String(conversationId));
   const scopeOf = (session: SessionRow): KnowledgeScope | null => {
-    const roots = store.agentAllowedKnowledgePageIds(session.agent_id);
+    const roots = store.agents.agentAllowedKnowledgePageIds(session.agent_id);
     return roots === null ? null : knowledge.resolveScope(roots);
   };
   const readInto = (session: SessionRow, page: PageRow): void => {
@@ -356,7 +356,7 @@ export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
     sections: [
       section("knowledge", (input) => {
         const session = callerOf(input.conversationId);
-        const mode = session ? store.agentCapabilities(session.agent_id).knowledge : "read_write";
+        const mode = session ? store.agents.agentCapabilities(session.agent_id).knowledge : "read_write";
         const scope = session ? scopeOf(session) : null;
         const baseNote = mode === "read" ? KNOWLEDGE_READ_ONLY_NOTE : KNOWLEDGE_NOTE;
         const note = scope
@@ -394,7 +394,7 @@ export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extensi
     };
   };
   const scopeOf = (session: SessionRow): KnowledgeScope | null => {
-    const roots = store.agentAllowedKnowledgePageIds(session.agent_id);
+    const roots = store.agents.agentAllowedKnowledgePageIds(session.agent_id);
     return roots === null ? null : knowledge.resolveScope(roots);
   };
   /** Section links this write left pointing nowhere: other pages' links to removed headings, and this page's own. */

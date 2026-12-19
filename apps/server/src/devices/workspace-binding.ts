@@ -31,7 +31,7 @@ export class WorkspaceBinding {
   /** The stored form of a binding the device offers now, for an agent that may use files and commands; null for the sandbox. */
   check(binding: DeviceWorkspace | null, agentId: string): StoredWorkspace | null {
     if (binding === null) return null;
-    if (this.#d.store.agentCapabilities(agentId).sandbox === false)
+    if (this.#d.store.agents.agentCapabilities(agentId).sandbox === false)
       throw badRequest(
         "bad_workspace",
         "This agent cannot use files and commands. Turn them on in its settings first.",

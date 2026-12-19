@@ -349,7 +349,7 @@ export class TriggerRunner {
       else if (!denied) {
         // Not reported to the home chat, so it is told like any chat that ran into trouble: on the task's own session
         // (or the home chat when it failed before it had one).
-        const target = fresh.session_id ?? app.getAgent(trigger.agent_id)?.homeSessionId;
+        const target = fresh.session_id ?? app.agents.getAgent(trigger.agent_id)?.homeSessionId;
         if (target)
           app.queueNotify({
             event: "trigger_failed",
@@ -386,7 +386,7 @@ export class TriggerRunner {
     extra: string | null,
   ): void {
     const { app } = this.#d;
-    const home = app.getAgent(trigger.agent_id)?.homeSessionId;
+    const home = app.agents.getAgent(trigger.agent_id)?.homeSessionId;
     if (!home || !app.getSessionRow(home)) return;
     let result: TriggerMessage | undefined;
     if (text !== null) {
