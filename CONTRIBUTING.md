@@ -13,7 +13,7 @@ You need Node.js 26 or newer. Docker with Compose v2 is only needed to run the w
 ```sh
 git clone https://github.com/sheldonxxxx/Rei.git
 cd Rei
-npm ci                                        # installs the workspaces and the Husky pre-commit hook
+npm ci                                        # installs the workspaces and the Husky hooks
 REI_MODEL_MODE=faux npm start -w @rei/server  # server with a simulated model
 npm run dev -w @rei/web                       # Vite on :5173, proxying to :8787
 ```
