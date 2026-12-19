@@ -48,6 +48,8 @@ Storage: the list is a JSON array under the `sandbox_whitelist` key of the `meta
 
 The agent tells the model which mode applies, and which ports, in its sandbox note, so a refused command is reported to the user rather than retried. The note does not mention a proxy: programs reach the network without being configured.
 
+The initial note stays unchanged in a conversation. When the tree's mode changes mid-session (for example from Block to Whitelist, Whitelist to Any, or Any to Block), the sandbox section is rendered with the new mode's note and, if the previous section was already shown in the transcript, a short `Update: sandbox network access is now …` line states the new access and says it supersedes the earlier instructions. Device-folder workspaces likewise report when the device starts or stops offering network access. To keep retries and rewinds honest, the control plane keeps a per-conversation map of rendered-section digests to their network state under the `sandbox-network:<treeId>:<conversationId>` key of the `meta` table (bounded to the latest 64 rendered sections). A render that never reached the transcript cannot suppress the update on retry, and rewinding to an earlier branch compares against the section that branch actually showed; if the stored map is missing, the state is derived from the shown note's wording.
+
 ## How a decision is made
 
 1. The proxy sends the destination hostname and port to the control plane before resolving the name.

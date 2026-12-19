@@ -37,15 +37,7 @@ import type {
   McpConnectorCallResult,
   McpToolInfo,
 } from "@rei/protocol";
-import {
-  DEFAULT_MCP_IDLE_TIMEOUT_MS,
-  DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS,
-  flattenResult,
-  GMAIL_MCP_URL,
-  MCP_ERROR_CODES,
-  mcpToolCallOptions,
-  toToolInfo,
-} from "@rei/protocol";
+import { flattenResult, GMAIL_MCP_URL, MCP_ERROR_CODES, mcpToolCallOptions, toToolInfo } from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -188,9 +180,7 @@ type ToolCatalog = { tools: McpToolInfo[]; fetchedAt: number };
 
 export function createConnectorService(deps: ConnectorServiceDeps) {
   const { redactor, now } = deps;
-  const callTimeout = deps.callTimeoutMs ?? DEFAULT_MCP_IDLE_TIMEOUT_MS;
-  const maxTotalTimeout = Math.max(callTimeout, deps.maxTotalTimeoutMs ?? DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
-  const callOptions = mcpToolCallOptions(callTimeout, maxTotalTimeout);
+  const callOptions = mcpToolCallOptions(deps.callTimeoutMs, deps.maxTotalTimeoutMs);
   const toolCache = new Map<
     string,
     { authentication: TokenAuthentication; tools: McpToolInfo[]; fetchedAt: number; expiresAt: number }
@@ -651,7 +641,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         inToolCall = true;
       });
     } catch (cause) {
-      throw await translate(rec, cause, needsAuth, inToolCall);
+      throw await translate(rec, cause, needsAuth, inToolCall ? "tool" : "request");
     } finally {
       await client.close().catch(() => {});
     }
@@ -671,7 +661,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     rec: ConnectorRecord,
     cause: unknown,
     needsAuth: boolean,
-    toolCall: boolean,
+    callKind: "tool" | "request",
   ): Promise<HttpError> {
     if (cause instanceof HttpError) return cause;
     const unauthorized =
@@ -698,7 +688,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       return new HttpError(409, MCP_ERROR_CODES.needsAuth, message);
     }
     if (isTimeoutError(cause))
-      return toolCall
+      return callKind === "tool"
         ? new HttpError(
             504,
             MCP_ERROR_CODES.timeout,

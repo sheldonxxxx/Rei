@@ -619,10 +619,13 @@ export interface McpToolCallOptions {
   onprogress: () => void;
 }
 
-export const mcpToolCallOptions = (timeout: number, maxTotalTimeout: number): McpToolCallOptions => ({
+export const mcpToolCallOptions = (
+  timeout: number = DEFAULT_MCP_IDLE_TIMEOUT_MS,
+  maxTotalTimeout: number = DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS,
+): McpToolCallOptions => ({
   timeout,
   resetTimeoutOnProgress: true,
-  maxTotalTimeout,
+  maxTotalTimeout: Math.max(timeout, maxTotalTimeout),
   onprogress: () => {},
 });
 

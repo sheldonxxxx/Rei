@@ -9,8 +9,6 @@ import {
   type ConnectorTool,
   type ConnectorToolClass,
   type ConnectorToolsResponse,
-  DEFAULT_MCP_IDLE_TIMEOUT_MS,
-  DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS,
   flattenResult,
   type GatewayConnector,
   MCP_ERROR_CODES,
@@ -165,9 +163,7 @@ export class McpService {
   }
 
   get #deviceCallOptions() {
-    const timeout = this.#d.deviceCallTimeoutMs ?? DEFAULT_MCP_IDLE_TIMEOUT_MS;
-    const maxTotalTimeout = Math.max(timeout, this.#d.deviceMaxTotalTimeoutMs ?? DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
-    return mcpToolCallOptions(timeout, maxTotalTimeout);
+    return mcpToolCallOptions(this.#d.deviceCallTimeoutMs, this.#d.deviceMaxTotalTimeoutMs);
   }
 
   /** Whether an error from the gateway HTTP call was a timeout rather than an unreachable gateway. */
@@ -322,6 +318,17 @@ export class McpService {
 
   // ---- the gateway -------------------------------------------------------------------------------------------------
 
+  /** A gateway HTTP timeout: an MCP tool call may still be running remotely; other requests are plain gateway timeouts. */
+  #gatewayTimeout(options: GatewayCallOptions, phase: "answer" | "finish its answer"): HttpError {
+    return options.toolCall
+      ? new HttpError(
+          504,
+          MCP_ERROR_CODES.timeout,
+          `The gateway did not ${phase} before the MCP call timeout; the remote tool may still be running.`,
+        )
+      : new HttpError(504, MCP_ERROR_CODES.gatewayTimeout, "The gateway did not answer before the request timed out.");
+  }
+
   async #gateway<T = Record<string, unknown>>(
     method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
@@ -339,6 +346,9 @@ export class McpService {
     const token = await this.#d.token();
     const timeoutMs = options.timeoutMs ?? GATEWAY_TIMEOUT_MS;
     const signal = options.signal;
+    const requestSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs);
     options.beforeDispatch?.();
     let res: Response;
     try {
@@ -349,28 +359,18 @@ export class McpService {
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
         },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+        signal: requestSignal,
       });
     } catch (cause) {
-      if (this.#isTimeout(cause, signal))
-        throw options.toolCall
-          ? new HttpError(
-              504,
-              MCP_ERROR_CODES.timeout,
-              "The gateway did not answer before the MCP call timeout; the remote tool may still be running.",
-            )
-          : new HttpError(
-              504,
-              MCP_ERROR_CODES.gatewayTimeout,
-              "The gateway did not answer before the request timed out.",
-            );
+      if (this.#isTimeout(cause, signal)) throw this.#gatewayTimeout(options, "answer");
       throw new HttpError(502, MCP_ERROR_CODES.gatewayUnavailable, "The gateway could not be reached.");
     }
     if (res.status === 204) return undefined as T;
     let parsed: unknown;
     try {
       parsed = await res.json();
-    } catch {
+    } catch (cause) {
+      if (this.#isTimeout(cause, signal)) throw this.#gatewayTimeout(options, "finish its answer");
       parsed = undefined;
     }
     if (!res.ok) {

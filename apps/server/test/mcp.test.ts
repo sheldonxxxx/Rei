@@ -564,6 +564,41 @@ describe("calling a connector tool", () => {
     expect(step?.errorCode).toBe("mcp_timeout");
   });
 
+  it("maps a timeout while reading the gateway response body to mcp_timeout, not an empty result", async () => {
+    const gw = world();
+    const bodyTimeout: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname.endsWith("/call")) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => {
+            const error = new Error("body timeout");
+            error.name = "TimeoutError";
+            throw error;
+          },
+        } as unknown as Response;
+      }
+      return gw.fetch(input, init);
+    };
+    const s = await startSignedIn({ fetchImpl: bodyTimeout, mcp: { gatewayUrl: "http://gateway.test" } });
+    server = s;
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const result = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(result.last!.isError).toBe(true);
+    expect(result.last!.text).toMatch(/timed out/i);
+    expect(result.last!.text).toMatch(/may still be running/i);
+    expect(result.last!.text).not.toMatch(/could not be reached/i);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_timeout");
+  });
+
   it("does not call a schema rejection unreachable, and keeps genuine gateway outages unreachable", async () => {
     const gw = world();
     const s = await start(gw);
@@ -620,6 +655,24 @@ describe("calling a connector tool", () => {
     expect(res.status).toBe(504);
     expect(res.body.error).toMatchObject({ code: "gateway_timeout" });
     expect(res.body.error.message).not.toMatch(/may still be running/i);
+  });
+
+  it("maps a non-call response body timeout to gateway_timeout", async () => {
+    const bodyTimeout: typeof fetch = async () =>
+      ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          const error = new Error("body timeout");
+          error.name = "TimeoutError";
+          throw error;
+        },
+      }) as unknown as Response;
+    server = await startSignedIn({ fetchImpl: bodyTimeout, mcp: { gatewayUrl: "http://gateway.test" } });
+    const res = await server.client.get("/api/connectors");
+    expect(res.status).toBe(504);
+    expect(res.body.error).toMatchObject({ code: "gateway_timeout" });
+    expect(res.body.error.message).toMatch(/request timed out/i);
   });
 
   it("refuses stray activity locally before calling the gateway, unless the tool declares activity", async () => {

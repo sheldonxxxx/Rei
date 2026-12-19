@@ -28,7 +28,7 @@ import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore, RunRow, SessionRow } from "../store/store.ts";
-import { toBase64 } from "../util/encoding.ts";
+import { fnv1a64Hex, toBase64 } from "../util/encoding.ts";
 import { MCP_GRANT_CONNECTOR, MCP_GRANT_OPERATION, McpCallError, type McpService, mcpDestination } from "./service.ts";
 
 export const CONNECTOR_TOOLS = "connector_tools";
@@ -66,15 +66,7 @@ const compact = (value: unknown, max: number): string => {
 
 /** A short, stable hex digest (two FNV-1a passes); names only, never security. */
 export function shortHash(text: string): string {
-  const pass = (seed: number): string => {
-    let h = seed >>> 0;
-    for (let i = 0; i < text.length; i++) {
-      h ^= text.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h.toString(16).padStart(8, "0");
-  };
-  return (pass(0x811c9dc5) + pass(0x9747b28c)).slice(0, HASH);
+  return fnv1a64Hex(text).slice(0, HASH);
 }
 
 /** A connector's name as the first part of its tools' names: lower case letters, digits and single underscores. */

@@ -289,7 +289,7 @@ export class OpenTree {
   }
 
   serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn);
+    const next = this.chain.then(fn);
     this.chain = next.catch(() => undefined);
     return next;
   }
@@ -460,11 +460,7 @@ export class TreeManager {
 
   open(treeId: string): Promise<OpenTree> {
     const closing = this.#closing.get(treeId);
-    if (closing)
-      return closing.then(
-        () => this.open(treeId),
-        () => this.open(treeId),
-      );
+    if (closing) return closing.catch(() => undefined).then(() => this.open(treeId));
     let pending = this.#open.get(treeId);
     if (!pending) {
       pending = this.#openNow(treeId).then(
@@ -1321,10 +1317,7 @@ export class TreeManager {
     return {
       generation: this.#closeGeneration.get(treeId) ?? 0,
       closing: running !== undefined,
-      done: running?.then(
-        () => undefined,
-        () => undefined,
-      ),
+      done: running?.then(() => undefined).catch(() => undefined),
     };
   }
 

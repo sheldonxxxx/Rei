@@ -21,6 +21,7 @@ import { policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.
 import { type AppStore, parseWorkspace, type RunRow, type SessionRow } from "../store/store.ts";
 import type { ExecBackend } from "./backend.ts";
 import { blockNote, type EgressService } from "./egress.ts";
+import { sandboxNetworkKey, sandboxNetworkSection } from "./sandbox-network.ts";
 
 export const SANDBOX_CONNECTOR = "sandbox";
 export const DEFAULT_TIMEOUT_S = 120;
@@ -175,105 +176,6 @@ export function deviceNote(
     "When the sandbox blocks a command that the task needs (such as git push, or installing a tool globally), run it again with outside_sandbox: true. The user approves each one, so say in your message why it needs to run outside the sandbox.",
     `A bash command stops after ${DEFAULT_TIMEOUT_S} seconds unless you pass a timeout (at most ${MAX_TIMEOUT_S} seconds); each command is its own shell, so nothing but files carries over between commands.`,
   ].join("\n");
-}
-
-/** Per-conversation key for the sandbox network state already shown in its transcript. */
-export const sandboxNetworkKey = (treeId: string, conversationId: string): string =>
-  `sandbox-network:${treeId}:${conversationId}`;
-
-const NETWORK_DELTA_PREFIX = "Update: sandbox network access is now ";
-const networkDeltaText = (network: boolean): string =>
-  `${NETWORK_DELTA_PREFIX}${network ? "enabled" : "disabled"}; sandboxed commands ${
-    network ? "can now use" : "can no longer use"
-  } the network. This supersedes earlier sandbox network instructions.`;
-
-const deltaState = (line: string): boolean | undefined =>
-  line.startsWith(`${NETWORK_DELTA_PREFIX}enabled;`)
-    ? true
-    : line.startsWith(`${NETWORK_DELTA_PREFIX}disabled;`)
-      ? false
-      : undefined;
-
-const SECTION_OPEN = "<sandbox>\n";
-const SECTION_CLOSE = "\n</sandbox>";
-const sectionText = (shown: string): string =>
-  shown.startsWith(SECTION_OPEN) && shown.endsWith(SECTION_CLOSE)
-    ? shown.slice(SECTION_OPEN.length, -SECTION_CLOSE.length)
-    : shown;
-
-/** A compact deterministic 64-bit digest (two FNV-1a passes) of a rendered section. */
-const sectionDigest = (text: string): string => {
-  let first = 0x811c9dc5;
-  let second = 0x9747b28c;
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    first = Math.imul(first ^ code, 0x01000193) >>> 0;
-    second = Math.imul(second ^ code, 0x85ebca6b) >>> 0;
-  }
-  return `${first.toString(16).padStart(8, "0")}${second.toString(16).padStart(8, "0")}`;
-};
-
-const MAX_NETWORK_HISTORY = 64;
-type NetworkHistory = Record<string, "0" | "1">;
-const readNetworkHistory = (raw: string | undefined): NetworkHistory => {
-  if (!raw) return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const history: NetworkHistory = {};
-    for (const [digest, state] of Object.entries(parsed)) {
-      if (state === "0" || state === "1") history[digest] = state;
-    }
-    return history;
-  } catch {
-    return {};
-  }
-};
-
-/**
- * Renders the sandbox network section for one conversation. The initial section stays unchanged; after the section
- * was shown in the transcript, a network change appends one explicit superseding update. The network state is keyed
- * by a digest of the exact rendered section it belongs to, so a render that never reached the transcript cannot
- * affect a retry, and rewinding the transcript compares against the section actually shown on that branch.
- */
-export function sandboxNetworkSection(
-  store: Pick<AppStore, "metaGet" | "metaSet">,
-  key: string,
-  base: string,
-  network: boolean | undefined,
-  shown: string | undefined,
-): string {
-  if (network === undefined) return base;
-  const state: "0" | "1" = network ? "1" : "0";
-  const history = readNetworkHistory(store.metaGet(key));
-  let dirty = false;
-  const remember = (text: string): void => {
-    const digest = sectionDigest(text);
-    if (history[digest] === state) return;
-    history[digest] = state;
-    const keys = Object.keys(history);
-    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_NETWORK_HISTORY))) delete history[old];
-    dirty = true;
-  };
-  let rendered: string;
-  if (shown === undefined) {
-    rendered = base;
-  } else {
-    const text = sectionText(shown);
-    const existing = text.split("\n").find((line) => line.startsWith(NETWORK_DELTA_PREFIX));
-    const stored = history[sectionDigest(text)];
-    const previous =
-      stored === "1" ? true : stored === "0" ? false : existing === undefined ? undefined : deltaState(existing);
-    rendered =
-      previous === undefined || previous === network
-        ? existing === undefined
-          ? base
-          : `${base}\n${existing}`
-        : `${base}\n${networkDeltaText(network)}`;
-  }
-  remember(rendered);
-  if (dirty) store.metaSet(key, JSON.stringify(history));
-  return rendered;
 }
 
 export function createExecExtension(deps: ExecToolsDeps): Extension {
@@ -459,7 +361,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
         const key = sandboxNetworkKey(treeId, String(input.conversationId));
         if (!device) {
           const mode = store.networkModeOfTree(treeId);
-          return sandboxNetworkSection(store, key, sandboxNote(backend.cwd(treeId), mode), mode !== "block", shown);
+          return sandboxNetworkSection(store, key, sandboxNote(backend.cwd(treeId), mode), mode, shown);
         }
         const found = device.devices.resolve(device.stored, device.stored);
         const base = deviceNote(device.stored, found.ok ? found : undefined);
@@ -467,7 +369,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
           store,
           key,
           base,
-          found.ok ? found.offer.sandboxNetwork === true : undefined,
+          found.ok ? (found.offer.sandboxNetwork === true ? "device_enabled" : "device_disabled") : undefined,
           shown,
         );
       }),

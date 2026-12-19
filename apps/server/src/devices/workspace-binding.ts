@@ -46,10 +46,7 @@ export class WorkspaceBinding {
   /** Binds the chat's tree; a no-op when nothing changes. Throws 409 "workspace_busy" while the tree works. */
   async setForTree(treeId: string, stored: StoredWorkspace | null): Promise<boolean> {
     const previous = this.#queues.get(treeId) ?? Promise.resolve(false);
-    const run = previous.then(
-      () => this.#setNow(treeId, stored),
-      () => this.#setNow(treeId, stored),
-    );
+    const run = previous.catch(() => false).then(() => this.#setNow(treeId, stored));
     this.#queues.set(treeId, run);
     try {
       return await run;

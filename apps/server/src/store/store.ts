@@ -2584,7 +2584,7 @@ export class AppStore {
    * preview. Keeps long-running sessions near the top of lists without a write for every completed step. A session
    * with no unfinished run is left alone: a late step from a settled run does not count as new activity.
    */
-  touchSessionActivity(sessionId: string, at = this.clock.now(), throttleMs = SESSION_ACTIVITY_TOUCH_MS): boolean {
+  touchSessionActivity(sessionId: string, at = this.clock.now()): boolean {
     if (this.runs.nonTerminal(sessionId).length === 0) return false;
     let changed = false;
     this.tx(() => {
@@ -2593,7 +2593,7 @@ export class AppStore {
           "UPDATE sessions SET updated_at = ? WHERE id = ? AND deleted_at IS NULL AND updated_at <= ?",
           at,
           sessionId,
-          at - throttleMs,
+          at - SESSION_ACTIVITY_TOUCH_MS,
         ).changes > 0;
       if (!changed) return;
       const session = this.getSession(sessionId);
