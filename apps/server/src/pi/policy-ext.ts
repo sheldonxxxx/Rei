@@ -1218,11 +1218,16 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               input: executionArgs(call.arguments as JsonObject),
               parentToolCallId: call.parent?.callId,
             });
+            const executedError = code === undefined && result.isError === true ? executedErrorCode(result) : undefined;
             await recorder!.finishTool(step, {
               status: code === undefined ? (result.isError ? "error" : "ok") : "not_executed",
               isError: result.isError === true,
               output: result.output ?? [],
-              ...(code !== undefined ? { errorCode: code } : {}),
+              ...(code !== undefined
+                ? { errorCode: code }
+                : executedError !== undefined
+                  ? { errorCode: executedError }
+                  : {}),
               ...(code === undefined && result.details !== undefined ? stepDetails(call.name, result.details) : {}),
             });
           });
@@ -1245,6 +1250,23 @@ function stepDetails(toolName: string, details: unknown): { details?: unknown } 
     if (Array.isArray(calls)) return { details: { calls } };
   }
   return {};
+}
+
+/** A stable code for an executed tool error: its structured diagnostic, model-hidden MCP code, else generic. */
+function executedErrorCode(result: {
+  diagnostics?: readonly { severity?: string; code?: string }[];
+  details?: unknown;
+}): string {
+  const diagnostic = result.diagnostics?.find(
+    (d) => d.severity === "error" && typeof d.code === "string" && d.code.length > 0,
+  );
+  if (diagnostic?.code) return diagnostic.code;
+  const details = result.details;
+  if (details !== null && typeof details === "object" && !Array.isArray(details)) {
+    const code = (details as { errorCode?: unknown }).errorCode;
+    if (typeof code === "string" && code.length > 0) return code;
+  }
+  return "tool_error";
 }
 
 /**

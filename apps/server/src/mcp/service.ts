@@ -85,7 +85,13 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const deviceOnly = () => new HttpError(409, "device_connector", "Change this connector on its device.");
 
 /** Why a tool call could not be made, as a sentence for the model. */
-export class McpCallError extends Error {}
+export class McpCallError extends Error {
+  readonly code: string | undefined;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 const readTrustPrefix = (id: string): string => `mcp:read-trust:${encodeURIComponent(id)}:`;
 const readTrustKey = (id: string, tool: string): string => `${readTrustPrefix(id)}${encodeURIComponent(tool)}`;
@@ -839,7 +845,7 @@ export class McpService {
         connector = recovered;
       }
     } catch (error) {
-      throw new McpCallError(this.#failure(name, error));
+      throw new McpCallError(this.#failure(name, error), error instanceof HttpError ? error.code : undefined);
     }
     const matches = tools.filter((t) => t.name === toolName);
     if (matches.length > 1)
@@ -967,7 +973,7 @@ export class McpService {
     } catch (error) {
       if (error instanceof McpCallError) throw error;
       if (error instanceof HttpError && error.code === "needs_auth") this.#cache.delete(connector.id);
-      throw new McpCallError(this.#failure(connector.name, error));
+      throw new McpCallError(this.#failure(connector.name, error), error instanceof HttpError ? error.code : undefined);
     }
   }
 
@@ -982,7 +988,7 @@ export class McpService {
     try {
       client = await this.#client(connector.id);
     } catch (error) {
-      throw new McpCallError(this.#failure(connector.name, error));
+      throw new McpCallError(this.#failure(connector.name, error), error instanceof HttpError ? error.code : undefined);
     }
     let current: McpToolInfo[];
     try {
@@ -991,6 +997,7 @@ export class McpService {
       this.#dropClient(connector.id);
       throw new McpCallError(
         this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
+        "connector_unreachable",
       );
     }
     const matches = current.filter((t) => t.name === tool);
@@ -1017,6 +1024,7 @@ export class McpService {
         return { isError: true, text: error.message, structured: null, truncated: false };
       throw new McpCallError(
         this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
+        "connector_unreachable",
       );
     }
   }

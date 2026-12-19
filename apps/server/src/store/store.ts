@@ -97,6 +97,8 @@ export interface QueuedAdmission {
   mentions?: MessageMention[];
 }
 export const NEW_CHAT_TITLE = "New chat";
+/** How often an active run's step completions refresh `sessions.updated_at`. */
+export const SESSION_ACTIVITY_TOUCH_MS = 20_000;
 /** Chats the user has (their own words are input there): not a worker, not a trigger run. */
 export const USER_CHAT_ORIGINS: readonly string[] = ["home", "user", "fork", "import"];
 /**
@@ -2575,6 +2577,27 @@ export class AppStore {
   finishDeletionJob(jobId: string): void {
     this.db.run("DELETE FROM deletion_jobs WHERE id = ?", jobId);
     this.db.checkpoint?.();
+  }
+
+  /**
+   * Refreshes `updated_at` for an active session at most once per throttle window, without touching status or
+   * preview. Keeps long-running sessions near the top of lists without a write for every completed step.
+   */
+  touchSessionActivity(sessionId: string, at = this.clock.now(), throttleMs = SESSION_ACTIVITY_TOUCH_MS): boolean {
+    let changed = false;
+    this.tx(() => {
+      changed =
+        this.db.run(
+          "UPDATE sessions SET updated_at = ? WHERE id = ? AND deleted_at IS NULL AND updated_at <= ?",
+          at,
+          sessionId,
+          at - throttleMs,
+        ).changes > 0;
+      if (!changed) return;
+      const session = this.getSession(sessionId);
+      if (session) this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
+    });
+    return changed;
   }
 
   /** Recomputes status, bumps updatedAt, optionally sets the preview, and emits `session.upserted` on both streams. */

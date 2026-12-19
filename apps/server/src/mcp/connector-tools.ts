@@ -40,8 +40,14 @@ const HASH = 8;
 type ToolText = {
   output: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
   structuredOutput?: JsonValue;
+  /** Model-hidden metadata for the Trace; the failure code is stored without adding harness text to the result. */
+  details?: { errorCode?: string };
 };
-const fail = (text: string) => ({ isError: true as const, output: [{ type: "text" as const, text }] });
+const fail = (text: string, code?: string) => ({
+  isError: true as const,
+  output: [{ type: "text" as const, text }],
+  ...(code ? { details: { errorCode: code } } : {}),
+});
 const hasStrayActivity = (args: unknown, schema: unknown): boolean =>
   !!args &&
   typeof args === "object" &&
@@ -892,7 +898,8 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
         }
         let text = result.text;
         if (text === "" && result.structured !== null) text = clip(JSON.stringify(result.structured), 100_000);
-        if (result.isError) return fail(`${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`);
+        if (result.isError)
+          return fail(`${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`, "mcp_tool_error");
         const note = result.truncated ? "\n(The output was cut because it was too long.)" : "";
         const retained =
           deps.library && result.media?.length ? await deps.library.retainMedia(ctx.session.id, result.media) : [];
@@ -918,7 +925,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
           ],
         };
       } catch (error) {
-        return fail(error instanceof McpCallError ? error.message : "The connector call failed.");
+        return error instanceof McpCallError ? fail(error.message, error.code) : fail("The connector call failed.");
       }
     },
   } as ToolRegistration<object>) as ToolRegistration;

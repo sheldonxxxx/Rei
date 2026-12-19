@@ -555,6 +555,13 @@ describe("calling a connector tool", () => {
     expect(result.last!.text).toMatch(/timed out/i);
     expect(result.last!.text).toMatch(/may still be running/i);
     expect(result.last!.text).not.toMatch(/could not be reached/i);
+    expect(result.last!.text).not.toContain("<harness>");
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_timeout");
   });
 
   it("does not call a schema rejection unreachable, and keeps genuine gateway outages unreachable", async () => {
@@ -578,6 +585,13 @@ describe("calling a connector tool", () => {
     expect(rejected.last!.text).toMatch(/rejected the request or arguments/i);
     expect(rejected.last!.text).toContain('Unknown name "activity"');
     expect(rejected.last!.text).not.toMatch(/could not be reached/i);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_tool_error");
+
     gw.callReply = () => ({
       status: 502,
       json: { error: { code: "gateway_unavailable", message: "The gateway could not be reached." } },
@@ -640,6 +654,26 @@ describe("calling a connector tool", () => {
     });
   });
 
+  it("records mcp_tool_error for an MCP result flagged isError", async () => {
+    const gw = world();
+    gw.callReply = () => ({ json: { isError: true, text: "Note not found", structured: null, truncated: false } });
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const failed = await callTool(s, id, "notes__search_notes", {});
+    expect(failed.last!.isError).toBe(true);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.status).toBe("error");
+    expect(step?.errorCode).toBe("mcp_tool_error");
+  });
+});
+
+describe("MCP permission profiles", () => {
   it("resumes a single read in place before processing a queued message", async () => {
     const gw = world();
     const s = await start(gw);

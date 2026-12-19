@@ -5,6 +5,7 @@ import { FolderBlobStore } from "../src/node/blob-store.ts";
 import { approve, askApproval, pending, sayAndSettle, setProfile, todo, tool } from "./helpers/approvals.ts";
 import { type BrowserServer, el, SCREENSHOT_JPEG, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
+import { bash, startExecServer } from "./helpers/exec.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, detail, filesContaining, say, settled } from "./helpers/sessions.ts";
 import { callTool } from "./helpers/web.ts";
@@ -29,6 +30,23 @@ const tools = async (id: string) => (await allSteps(id)).filter((x) => x.type ==
 const stepDetail = async (id: string): Promise<StepDetailResponse> => (await s().client.get(`/api/steps/${id}`)).body;
 
 describe("tool steps", () => {
+  it("records error_code for executed tool failures: exit_code, mcp codes and generic tool_error", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    await setProfile(s(), id, "yolo");
+    await sayAndSettle(s(), id, tool("demo_read_record", { id: "rec-missing" }));
+    const generic = (await tools(id)).at(-1)!;
+    expect(generic).toMatchObject({ toolName: "demo_read_record", status: "error", errorCode: "tool_error" });
+
+    await server.destroy();
+    server = await startExecServer();
+    const execId = await chat(s());
+    await setProfile(s(), execId, "yolo");
+    await sayAndSettle(s(), execId, bash("echo failing; exit 7"));
+    const failed = (await tools(execId)).at(-1)!;
+    expect(failed).toMatchObject({ toolName: "bash", status: "error", errorCode: "exit_code" });
+  });
+
   it("keeps the model's activity label separate from approval summaries and execution arguments", async () => {
     server = await startSignedIn();
     const id = await chat(s());
