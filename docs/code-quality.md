@@ -40,6 +40,8 @@ The lint baseline is tested to reject new/changed/duplicate findings and parser 
 
 Applications communicate through `@rei/protocol`; imports into another application's internals fail. The gateway core and server domain cannot import `src/node` adapters. Web code cannot import Node built-ins. Production source cannot import tests or evaluation helpers. Type-only dependencies are included in the checks. TypeScript remains the authority for detailed type/module resolution.
 
+Inside the server, most top-level folders still import each other freely. The first layer rules hold the bottom of the stack in place: `util/` imports nothing else in the server, `db/` only `util/`, and `store/` only `db/`, `util/` and the few domain files it already uses, listed in `.dependency-cruiser.cjs`. Shrink that list as those edges move; never add to it. Further layers (per-area stores, then domain services, the agent runtime and HTTP) are added the same way, as rules that pass on the day they land.
+
 The CLI has no grandfathered cross-workspace import: its former embedding setup, which imported `apps/server/src/memory/embedder.ts`, was removed. `vite/client` is a declaration-only TypeScript reference handled by the compiler.
 
 Knip's mandatory gate focuses on dependency declarations rather than pruning intentionally exported contracts or unused UI primitives. `npx knip` is available for a broader manual dead-code review. The Secretlint preset is loaded by `.secretlintrc.json`, so Knip explicitly allows that configuration dependency. An absolute import inside the deployed-image test's remote `node -e` script is resolved in its container, not on the host, and has an exact Knip exception.

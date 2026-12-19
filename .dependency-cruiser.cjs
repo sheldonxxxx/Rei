@@ -49,6 +49,34 @@ module.exports = {
       from: { path: "^apps/server/src/", pathNot: "^apps/server/src/(node/|main[.]ts$)" },
       to: { path: "^apps/server/src/node/" },
     },
+    // The bottom layers of the server (docs/code-quality.md#architecture-and-dependency-checks). util/ and db/ import
+    // nothing above them, and store/ may use only the domain files it uses today, so the import cycle across the
+    // server's folders cannot grow through its foundations.
+    {
+      name: "server-util-is-a-leaf",
+      severity: "error",
+      from: { path: "^apps/server/src/util/" },
+      to: { path: "^apps/server/src/", pathNot: "^apps/server/src/util/" },
+    },
+    {
+      name: "server-db-depends-only-on-util",
+      severity: "error",
+      from: { path: "^apps/server/src/db/" },
+      to: { path: "^apps/server/src/", pathNot: "^apps/server/src/(db|util)/" },
+    },
+    {
+      name: "server-store-does-not-reach-further-into-domain",
+      severity: "error",
+      from: { path: "^apps/server/src/store/" },
+      to: {
+        path: "^apps/server/src/",
+        pathNot: [
+          "^apps/server/src/(store|db|util)/",
+          // Known edges from store/ into domain code: move these down or out, and remove each one here when it goes.
+          "^apps/server/src/(conversation/(branches|ledger|runs|view-model)|devices/exec-backend|memory/(history-indexing|rows|text)|notify/preview|policy/decision|surfaces/text)[.]ts$",
+        ],
+      },
+    },
     {
       name: "production-does-not-import-tests",
       severity: "error",
