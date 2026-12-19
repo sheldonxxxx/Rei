@@ -96,9 +96,7 @@ export class AgentStore {
 
   /** The companion agent (GLOSSARY) and its home chat: the user's pick while that agent exists, else the default agent. */
   companion(): Companion {
-    const picked = this.app.db.get<{ value: string }>(
-      "SELECT value FROM meta WHERE key = 'companion_agent_id'",
-    )?.value;
+    const picked = this.app.db.get<{ value: string }>("SELECT value FROM meta WHERE key = 'companion_agent_id'")?.value;
     const agent =
       (picked !== undefined ? this.getAgentRow(picked) : undefined) ?? this.getAgentRow(this.defaultAgentId() ?? "");
     return { agentId: agent?.id ?? "", homeSessionId: agent?.home_session_id ?? "" };
