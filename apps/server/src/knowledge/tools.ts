@@ -113,14 +113,14 @@ const KnowledgeReadOutput = obj({
 export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
   const { treeId, store, knowledge, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const scopeOf = (session: SessionRow): KnowledgeScope | null => {
     const roots = store.agents.agentAllowedKnowledgePageIds(session.agent_id);
     return roots === null ? null : knowledge.resolveScope(roots);
   };
   const readInto = (session: SessionRow, page: PageRow): void => {
     const labels = knowledge.taintOf(page);
-    if (labels.length > 0) store.addTaint(session.id, labels);
+    if (labels.length > 0) store.sessions.addTaint(session.id, labels);
   };
   const now = () => store.clock.now();
   const line = (p: PageRow, indent: number): string => formatKnowledgePageLine(p, indent, knowledge, now());
@@ -376,7 +376,7 @@ export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
 export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extension {
   const { treeId, store, knowledge, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const writerOf = (session: SessionRow, callId: string | undefined): Writer => {
     const run = store.runningRun(session.id);
     let taint: TaintLabel[] = [];

@@ -124,7 +124,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
         notFound: [],
       };
       const fail = (text: string): ToolText => ({ isError: true, output: [{ type: "text", text }], details });
-      const session = store.sessionByConversation(treeId, String(api.conversationId));
+      const session = store.sessions.sessionByConversation(treeId, String(api.conversationId));
       if (!session) return fail("This session is no longer available.");
       const query = args.query?.trim() ?? "";
       const load = (args.load ?? []).map((n) => n.trim()).filter((n) => n !== "");

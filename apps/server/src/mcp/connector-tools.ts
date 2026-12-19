@@ -760,7 +760,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
   const { treeId, store, mcp, catalog, directory } = deps;
   const toolName = entry.tool.name;
   const context = (conversationId: unknown): { session: SessionRow; run: RunRow | undefined } | undefined => {
-    const session = store.sessionByConversation(treeId, String(conversationId));
+    const session = store.sessions.sessionByConversation(treeId, String(conversationId));
     if (!session) return undefined;
     return { session, run: store.runningRun(session.id) };
   };

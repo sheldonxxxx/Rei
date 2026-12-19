@@ -311,11 +311,11 @@ describe("context recovery and history boundaries", () => {
     await send(s, source, "private violet heron");
     const history = await settled(s, source);
     const said = history.messages.find((m) => m.role === "user")!;
-    s.host.plane.store.addTaint(source, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(source, ["external", "private"]);
     await send(s, caller, tool("read_chat", { session_id: source }));
     await settled(s, caller);
     expect(readResult(s, caller).messages.find((m) => m.id === said.id)!.text).toBe("private violet heron");
-    expect(JSON.parse(s.host.plane.store.getSessionRow(caller)!.taint)).toEqual(["external", "private"]);
+    expect(JSON.parse(s.host.plane.store.sessions.getSessionRow(caller)!.taint)).toEqual(["external", "private"]);
     await s.client.call("DELETE", `/api/sessions/${source}`);
     await send(s, caller, tool("read_chat", { session_id: source }));
     await settled(s, caller, 2);

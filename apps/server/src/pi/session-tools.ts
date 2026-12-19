@@ -66,7 +66,7 @@ export function createSessionRoleExtension(treeId: string, store: AppStore): Ext
     name: "session_context",
     sections: [
       section("session_role", (input) => {
-        const caller = store.sessionByConversation(treeId, String(input.conversationId));
+        const caller = store.sessions.sessionByConversation(treeId, String(input.conversationId));
         if (!caller) return undefined;
         if (caller.origin === "home") {
           const delegation = store.agents.agentCapabilities(caller.agent_id).delegation;
@@ -109,7 +109,7 @@ export function createSessionExtension(
     summary: ToolPolicy["summary"],
   ): ToolPolicy => ({ actionClass, connector: "sessions", operation, summary });
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const withCaller = async (
     conversationId: unknown,
     run: (caller: SessionRow, host: SessionHost) => ToolText | Promise<ToolText>,
@@ -220,7 +220,7 @@ export function createSessionExtension(
           const caller = callerOf(input.conversationId);
           if (!caller) return undefined;
           return sessionsText(
-            store.childrenOf(caller.id).map((child) => ({
+            store.sessions.childrenOf(caller.id).map((child) => ({
               ...child,
               homeMessageId: store.workerAssignment(child.id)?.home_message_id ?? null,
             })),
@@ -237,7 +237,7 @@ export function createSessionExtension(
 /** Kept separate from `sessions` so a home chat with worker delegation off can still dismiss trigger events. */
 export function createHomeEventsExtension(treeId: string, store: AppStore, catalog: ToolCatalog): Extension {
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const dismissEvent = policyTool(
     catalog,
     {

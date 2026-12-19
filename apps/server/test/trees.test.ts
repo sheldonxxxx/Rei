@@ -19,7 +19,7 @@ const done = (s: TestServer, id: string, runs = 1) =>
     const d = (await s.client.get(`/api/sessions/${id}`)).body;
     return d.runs.length >= runs && d.runs.every((r: { status: string }) => r.status === "completed") ? d : undefined;
   });
-const treeOf = (s: TestServer, sessionId: string) => s.host.plane.store.getSessionRow(sessionId)!.tree_id;
+const treeOf = (s: TestServer, sessionId: string) => s.host.plane.store.sessions.getSessionRow(sessionId)!.tree_id;
 const trees = (s: TestServer) => join(s.dir, "trees");
 
 describe("tree folders", () => {

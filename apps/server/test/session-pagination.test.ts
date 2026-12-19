@@ -48,9 +48,9 @@ describe("progressive session history", () => {
     expect((await server.client.get("/api/sessions?paged=1&before=invalid")).status).toBe(400);
     const other = store.createAgent({ name: "Other", avatar: "O", instructions: "" });
     const foreign = (await server.client.post("/api/sessions", { agentId: other.agent.id })).body.session.id as string;
-    expect(store.sessionPage(agent, undefined).sessions.map((s) => s.id)).not.toContain(foreign);
-    expect(store.sessionPage(other.agent.id, undefined).sessions.map((s) => s.id)).toEqual([foreign]);
-    const seed = store.sessionSeed();
+    expect(store.sessions.sessionPage(agent, undefined).sessions.map((s) => s.id)).not.toContain(foreign);
+    expect(store.sessions.sessionPage(other.agent.id, undefined).sessions.map((s) => s.id)).toEqual([foreign]);
+    const seed = store.sessions.sessionSeed();
     expect(seed.length).toBeLessThanOrEqual(8);
     expect(seed.map((s) => s.id)).toContain(homeChat(server));
     expect(seed.length).toBeLessThan(all.length);
@@ -70,10 +70,12 @@ describe("progressive session history", () => {
       visibleId,
     );
     const agent = store.agents.defaultAgentId()!;
-    const defaultIds = store.sessionPage(agent, undefined).sessions.map((s) => s.id);
+    const defaultIds = store.sessions.sessionPage(agent, undefined).sessions.map((s) => s.id);
     expect(defaultIds).not.toContain(hiddenId);
     expect(defaultIds).toContain(visibleId);
-    expect(store.sessionPage(agent, undefined, 30, { triggers: true }).sessions.map((s) => s.id)).toContain(hiddenId);
+    expect(store.sessions.sessionPage(agent, undefined, 30, { triggers: true }).sessions.map((s) => s.id)).toContain(
+      hiddenId,
+    );
     const reply = await server.client.get(`/api/sessions?paged=1&agent=${agent}&triggers=1`);
     expect(reply.body.sessions.map((s: { id: string }) => s.id)).toContain(hiddenId);
   });

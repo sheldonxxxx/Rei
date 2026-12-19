@@ -39,7 +39,8 @@ const world = (): FakeMcpGateway => {
   return gw;
 };
 const lastPayload = (s: TestServer, id: string): string => stepPayloads(s, id).at(-1) ?? "";
-const taintOf = (s: TestServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: TestServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 async function askMcp(s: TestServer, id: string, name: string, args: unknown = {}) {
   await say(s, id, directive(name, args));
   const [approval] = await waitPending(s, id);
@@ -1165,7 +1166,7 @@ describe("MCP permission profiles", () => {
     const s = await start(gw);
     const id = await chat(s);
     await askMcp(s, id, "notes__add_note", {});
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     await approve(s, id);
     expect(gw.calls).toEqual([]);
   });
@@ -1177,7 +1178,7 @@ describe("MCP permission profiles", () => {
     const id = await chat(s);
     await askMcp(s, id, "calendar__list_events", {});
     const [publicRead] = await waitPending(s, id);
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     await approve(s, id);
     expect(gw.calls).toEqual([]);
     expect(s.host.plane.approvals.row(publicRead!.id)).toMatchObject({
@@ -1539,7 +1540,7 @@ it("limits discovery and direct calls per agent, without changing other agents",
   const s = await start(gw);
   const id = await chat(s);
   const { store } = s.host.plane;
-  const agentId = store.getSessionRow(id)!.agent_id;
+  const agentId = store.sessions.getSessionRow(id)!.agent_id;
   store.agents.updateAgentSettings(agentId, { allowedConnectorIds: ["con_cal"] });
   const found = await search(s, id, { query: "notes calendar events" });
   expect(found.last!.text).toContain("calendar__list_events");

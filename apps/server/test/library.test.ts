@@ -147,7 +147,7 @@ describe("persistent Library", () => {
       versionId: attachment.versionId,
       location: { page: 1 },
     });
-    expect(s.host.plane.store.getSession(target)?.taint).toContain("private");
+    expect(s.host.plane.store.sessions.getSession(target)?.taint).toContain("private");
     await s.client.raw("DELETE", `/api/sessions/${source}`);
     const saved = (await s.client.get(`/api/files/${attachment.fileId}`)).body;
     expect(saved.chats.map((c: { id: string }) => c.id)).toContain(target);

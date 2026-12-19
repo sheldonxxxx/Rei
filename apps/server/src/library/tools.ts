@@ -108,7 +108,7 @@ async function openWorkspaceFile(env: ExecutionEnv, path: string, context: Conte
 export function createLibraryExtension(treeId: string, library: LibraryService, catalog: ToolCatalog): Extension {
   const store = library.store;
   const caller = (conversationId: unknown) => {
-    const s = store.sessionByConversation(treeId, String(conversationId));
+    const s = store.sessions.sessionByConversation(treeId, String(conversationId));
     if (!s) throw new Error("The chat is unavailable.");
     return s;
   };
@@ -212,7 +212,7 @@ export function createLibraryExtension(treeId: string, library: LibraryService, 
     tools: [search, read],
     sections: [
       section("library", (input) => {
-        const session = store.sessionByConversation(treeId, String(input.conversationId));
+        const session = store.sessions.sessionByConversation(treeId, String(input.conversationId));
         const caps = session ? store.agents.agentCapabilities(session.agent_id) : undefined;
         if (caps?.library === "read") {
           return "Use search_library/read_library_file for saved files in the user's Library.";
@@ -226,7 +226,7 @@ export function createLibraryExtension(treeId: string, library: LibraryService, 
 export function createLibraryWriteExtension(treeId: string, library: LibraryService, catalog: ToolCatalog): Extension {
   const store = library.store;
   const caller = (conversationId: unknown) => {
-    const s = store.sessionByConversation(treeId, String(conversationId));
+    const s = store.sessions.sessionByConversation(treeId, String(conversationId));
     if (!s) throw new Error("The chat is unavailable.");
     return s;
   };

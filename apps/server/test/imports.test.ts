@@ -127,7 +127,7 @@ describe("importing a past conversation", () => {
     );
     expect(rows).toEqual([{ run_id: d.runs.at(-1)!.id, eligible: 1 }]);
     // A chat that is moving again keeps its title.
-    expect(store().getSession(id)!.title).toBe("Planning a garden");
+    expect(store().sessions.getSession(id)!.title).toBe("Planning a garden");
   });
 
   it("is idempotent by source id, and a deleted import can be imported again", async () => {
@@ -161,7 +161,11 @@ describe("importing a past conversation", () => {
     const res = await importChat(transcript());
     expect(res.body.created).toBe(true);
     expect(res.body.session.id).not.toBe(half.session.id);
-    await until(async () => (store().getSessionRowAny(half.session.id)?.deleted_at ? true : undefined), 5_000, "gone");
+    await until(
+      async () => (store().sessions.getSessionRowAny(half.session.id)?.deleted_at ? true : undefined),
+      5_000,
+      "gone",
+    );
     expect((await sessions(s())).filter((x) => x.origin === "import").map((x) => x.id)).toEqual([res.body.session.id]);
   });
 

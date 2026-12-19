@@ -77,7 +77,7 @@ export class SurfaceFeeds {
 
   /** What the feed writes now for a worker, or null when the worker is gone. */
   snapshot(workerSessionId: string): FeedSnapshot | null {
-    const worker = this.#store.getSessionRow(workerSessionId);
+    const worker = this.#store.sessions.getSessionRow(workerSessionId);
     if (!worker || worker.deleted_at) return null;
     const ended = TERMINAL[worker.status];
     const status = ended ?? (worker.status === "running" ? "running" : "waiting");
@@ -120,7 +120,7 @@ export class SurfaceFeeds {
 
   async #write(row: FeedRow): Promise<void> {
     const drop = () => this.#store.db.run("DELETE FROM surface_feeds WHERE surface_id = ?", row.surface_id);
-    const owner = this.#store.getSessionRow(row.owner_session_id);
+    const owner = this.#store.sessions.getSessionRow(row.owner_session_id);
     const snap = this.snapshot(row.worker_session_id);
     if (!owner || owner.deleted_at) return void drop();
     const ended = !snap || snap.status in { done: 1, failed: 1, cancelled: 1 };

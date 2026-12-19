@@ -117,7 +117,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     const detail = spaces().get(spaceId);
     const existingSessionId = detail.space.pairedSessionId;
     if (existingSessionId && !preferredAgentId) {
-      const row = deps.store.getSessionRow(existingSessionId);
+      const row = deps.store.sessions.getSessionRow(existingSessionId);
       if (row && row.deleted_at === null && canWriteSpace(row.agent_id, spaceId)) {
         return { sessionId: row.id, agentId: row.agent_id };
       }
@@ -142,14 +142,14 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     }
 
     if (existingSessionId) {
-      const row = deps.store.getSessionRow(existingSessionId);
+      const row = deps.store.sessions.getSessionRow(existingSessionId);
       if (row && row.deleted_at === null && row.agent_id === chosenAgentId) {
         return { sessionId: row.id, agentId: row.agent_id };
       }
     }
 
     const session = deps.adapter.createSession(chosenAgentId);
-    deps.store.setSessionTitle(session.id, detail.space.title);
+    deps.store.sessions.setSessionTitle(session.id, detail.space.title);
     spaces().setPairedSession(spaceId, chosenAgentId, session.id);
     return { sessionId: session.id, agentId: chosenAgentId };
   };

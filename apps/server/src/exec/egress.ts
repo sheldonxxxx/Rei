@@ -151,7 +151,7 @@ export class EgressService {
     const { store, log } = this.#d;
     if ("source" in request) return this.#decideBrowser(request);
     const run = await this.verify(request.token);
-    const session = run ? store.getSessionRow(run.session_id) : undefined;
+    const session = run ? store.sessions.getSessionRow(run.session_id) : undefined;
     if (!run || !session) return { decision: "deny", message: NOT_A_RUN };
     const host = normalizeHost(request.host);
     const { port } = request;
@@ -167,7 +167,7 @@ export class EgressService {
       return this.#deny(run.id, host, message);
     }
 
-    store.addTaint(session.id, ["external"]);
+    store.sessions.addTaint(session.id, ["external"]);
     log.debug("egress.allowed", { sessionId: session.id, runId: run.id, host, port, via: verdict.via });
     return { decision: "allow", localNetworks: verdict.localNetworks };
   }

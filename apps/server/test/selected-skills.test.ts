@@ -65,7 +65,7 @@ describe("session skill list", () => {
   it("hides skills the agent cannot see and disabled plugins, and qualifies plugin skills", async () => {
     const s = await start();
     const id = await chat(s);
-    const agent = s.host.plane.store.getSessionRow(id)!.agent_id;
+    const agent = s.host.plane.store.sessions.getSessionRow(id)!.agent_id;
     const hidden = save(s, "private-skill", "Secret way.");
     s.host.plane.skills.setAgents(hidden.id, []);
     const pkg: PluginPackage = {
@@ -233,7 +233,7 @@ describe("selecting skills for a message", () => {
     const s = await start();
     const id = await chat(s);
     const big = save(s, "big-skill", "x".repeat(4000));
-    const agent = s.host.plane.store.getSessionRow(id)!.agent_id;
+    const agent = s.host.plane.store.sessions.getSessionRow(id)!.agent_id;
     const skillPreparer = s.host.plane.adapter.skillPreparer!;
     const chosen = [{ id: big.id, version: 1 }];
     expect(() => skillPreparer.resolve(agent, chosen, 500)).toThrowError(/too large/);

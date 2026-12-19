@@ -45,7 +45,7 @@ it("keeps queue pressure durable and serializes jobs within a source session", a
   server = await startSignedIn();
   const { store, background } = server.host.plane;
   const id = await chat(server);
-  const agentId = store.getSessionRow(id)!.agent_id;
+  const agentId = store.sessions.getSessionRow(id)!.agent_id;
   let active = 0,
     maxActive = 0;
   background.register("probe", async (_job, task) => {
@@ -77,7 +77,7 @@ it("fences a late side effect when the source is deleted and redacts the activit
   server = await startSignedIn();
   const { store, background } = server.host.plane;
   const id = await chat(server),
-    agentId = store.getSessionRow(id)!.agent_id;
+    agentId = store.sessions.getSessionRow(id)!.agent_id;
   let release = () => {};
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -108,7 +108,7 @@ it("retries failed work without advancing or duplicating its guarded commit", as
   server = await startSignedIn();
   const { store, background } = server.host.plane;
   const id = await chat(server),
-    agentId = store.getSessionRow(id)!.agent_id;
+    agentId = store.sessions.getSessionRow(id)!.agent_id;
   let succeed = false;
   background.register("probe", async (_job, task) => {
     if (!succeed) throw new Error("MODEL_UNAVAILABLE");

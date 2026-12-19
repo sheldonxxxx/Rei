@@ -80,8 +80,8 @@ export function createChatContextExtension(treeId: string, store: AppStore, cata
           structuredOutputSchema: ReadChatOutput,
           replay: "safe",
           execute: async (args, api) => {
-            const caller = store.sessionByConversation(treeId, String(api.conversationId));
-            const target = store.getSessionRow(args.session_id);
+            const caller = store.sessions.sessionByConversation(treeId, String(api.conversationId));
+            const target = store.sessions.getSessionRow(args.session_id);
             const fail = (text: string) => ({ isError: true as const, output: [{ type: "text" as const, text }] });
             if (!caller) return fail("That chat is unavailable.");
             const chatHistory = store.agents.agentCapabilities(caller.agent_id).chatHistory;
@@ -114,7 +114,8 @@ export function createChatContextExtension(treeId: string, store: AppStore, cata
               if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) return fail("Invalid offset.");
               const fragment = text.slice(offset, offset + MESSAGE_PAGE);
               const next = offset + fragment.length < text.length ? offset + fragment.length : null;
-              if (m.role !== "user" || m.from) store.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
+              if (m.role !== "user" || m.from)
+                store.sessions.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
               return readChatResult({
                 sessionId: target.id,
                 title: target.title,
@@ -182,7 +183,7 @@ export function createChatContextExtension(treeId: string, store: AppStore, cata
               offset = 0;
             }
             while (at < 0 && (await older()));
-            if (tainted) store.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
+            if (tainted) store.sessions.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
             return readChatResult({
               sessionId: target.id,
               title: target.title,

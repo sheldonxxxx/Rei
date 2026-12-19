@@ -476,8 +476,8 @@ export class TreeManager {
   async #openNow(treeId: string): Promise<OpenTree> {
     const d = this.#d;
     const row = d.store.treeRow(treeId);
-    if (!row || row.state !== "live") throw new Error(`tree ${treeId} is not a live tree`);
-    const rows = d.store.treeSessions(treeId);
+    if (row?.state !== "live") throw new Error(`tree ${treeId} is not a live tree`);
+    const rows = d.store.sessions.treeSessions(treeId);
     if (rows.length === 0) throw new Error(`tree ${treeId} has no live session`);
     await d.runtime.ensureProviders?.();
     if (!d.treeFiles.exists(treeId)) d.treeFiles.create(treeId);
@@ -508,7 +508,7 @@ export class TreeManager {
           ) ??
           rows[0]!.id;
         const run = completion ? undefined : d.store.runningRun(sessionId);
-        const session = d.store.getSessionRow(sessionId);
+        const session = d.store.sessions.getSessionRow(sessionId);
         // Only a direct user input in a user-facing session is chat. Reports/notices/agent messages are automated work.
         const chat =
           run?.direct === 1 &&
@@ -683,7 +683,7 @@ export class TreeManager {
       let definitions: Map<string, { connectorId: string; connectorName: string; definition: string }> | undefined;
       // Not a tool group: installed as it is, so search loads connector tools one by one.
       const sync = () => {
-        const sessions = d.store.treeSessions(treeId);
+        const sessions = d.store.sessions.treeSessions(treeId);
         const agentIds = [...new Set(sessions.map((r) => r.agent_id))];
         const entries = directory.register(treeId, agentIds);
         const pending = directory.pendingNamespaces(agentIds);
@@ -803,7 +803,7 @@ export class TreeManager {
           // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
           // search_capabilities does.
           visible: (conversationId, name) => {
-            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            const session = d.store.sessions.sessionByConversation(treeId, String(conversationId));
             if (session && !agentAllowsTool(d.store.agents.agentCapabilities(session.agent_id), name)) return false;
             const connectors = d.mcp?.directory;
             if (!connectors?.info(name)) return true;
@@ -815,7 +815,7 @@ export class TreeManager {
             if (extension !== CONNECTOR_TOOLS) return true;
             const connectors = d.mcp?.directory;
             if (!connectors?.connectorForNamespace(namespace)) return true;
-            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            const session = d.store.sessions.sessionByConversation(treeId, String(conversationId));
             return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
           },
         }),
@@ -1004,7 +1004,7 @@ export class TreeManager {
     for (const id of homes) {
       const hint = this.#idleHome.get(id);
       if (hint && (!hint.human || hint.checked || clock.now() - hint.human.at < idleGapMs)) continue;
-      const row = store.getSessionRow(id);
+      const row = store.sessions.getSessionRow(id);
       if (!row?.pi_conversation_id) continue;
       try {
         const tree = await this.open(row.tree_id);
@@ -1107,7 +1107,7 @@ export class TreeManager {
       if (conv) {
         await tree.guard.repair(conv, context);
         // Repair restores the host defaults, so reapply the per-origin and per-agent extension selection too.
-        const session = this.#d.store.sessionByConversation(tree.id, String(conv.id));
+        const session = this.#d.store.sessions.sessionByConversation(tree.id, String(conv.id));
         await this.alignExtensions(tree, conv, session?.origin, session?.id, session?.agent_id);
       }
     }
@@ -1136,8 +1136,8 @@ export class TreeManager {
       const resolvedAgentId =
         agentId ??
         (sessionId
-          ? d.store.getSessionRow(sessionId)?.agent_id
-          : d.store.sessionByConversation(tree.id, conversationId)?.agent_id);
+          ? d.store.sessions.getSessionRow(sessionId)?.agent_id
+          : d.store.sessions.sessionByConversation(tree.id, conversationId)?.agent_id);
       const capabilities = resolvedAgentId ? d.store.agents.agentCapabilities(resolvedAgentId) : undefined;
       const installed = tree.registry.snapshot().installed();
       const agent = await conv.agent(context);
@@ -1225,7 +1225,7 @@ export class TreeManager {
    * conversation in the store. The session's runs are rebuilt from the new conversation's ledger.
    */
   async swapConversation(tree: OpenTree, sessionId: string, conv: Conversation): Promise<TreeSession> {
-    const row = this.#d.store.getSessionRow(sessionId);
+    const row = this.#d.store.sessions.getSessionRow(sessionId);
     if (!row) throw new Error(`session ${sessionId} is gone`);
     const old = tree.sessions.get(sessionId);
     if (old) {
@@ -1261,7 +1261,7 @@ export class TreeManager {
 
   async prepareCall(tree: OpenTree, ts: TreeSession): Promise<void> {
     const d = this.#d;
-    const session = d.store.getSessionRow(ts.sessionId);
+    const session = d.store.sessions.getSessionRow(ts.sessionId);
     if (session) {
       const capsJson = JSON.stringify(d.store.agents.agentCapabilities(session.agent_id));
       if (this.#alignedCaps.get(ts.sessionId) !== capsJson) {

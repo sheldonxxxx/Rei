@@ -320,7 +320,7 @@ describe("the sandbox tools", () => {
     } as unknown as ExecBackend;
     const store = {
       db: { get: () => undefined },
-      sessionByConversation: () => ({ id: "ses_1" }),
+      sessions: { sessionByConversation: () => ({ id: "ses_1" }) },
       nonTerminalRuns: () => [{ id: "run_000000000000000000000001", status: "running" }],
       runningRun: () => ({ id: "run_000000000000000000000001", status: "running" }),
     };
@@ -555,7 +555,7 @@ describe("the sandbox tools", () => {
     const catalog = new ToolCatalog();
     const store = {
       db: { get: () => undefined },
-      sessionByConversation: () => undefined,
+      sessions: { sessionByConversation: () => undefined },
       networkModeOfTree: () => "block",
     };
     const backend = { cwd: () => "/w", ready: async () => undefined, reset: () => undefined };

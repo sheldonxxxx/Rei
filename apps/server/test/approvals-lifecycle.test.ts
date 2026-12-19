@@ -281,7 +281,7 @@ describe("HTTP", () => {
       expect(r.status, `${method} ${path}`).toBe(403);
     }
     expect(await pending(server)).toHaveLength(1);
-    expect(plane().store.getSession(a)!.profile).toBe("strict");
+    expect(plane().store.sessions.getSession(a)!.profile).toBe("strict");
   });
 
   it("answers not_found, not_pending and bad_request with the contract's codes", async () => {

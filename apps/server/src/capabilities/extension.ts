@@ -114,7 +114,7 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
     sections: [
       section("capabilities", (input) => {
         try {
-          const session = store.sessionByConversation(treeId, String(input.conversationId));
+          const session = store.sessions.sessionByConversation(treeId, String(input.conversationId));
           return session ? steadyText(index(session.agent_id), "No deferred tools, connectors or skills.") : undefined;
         } catch {
           return undefined;

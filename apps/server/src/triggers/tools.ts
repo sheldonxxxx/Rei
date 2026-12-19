@@ -188,7 +188,7 @@ const settings = {
 export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
   const { treeId, store, triggers, catalog, skills } = deps;
   const callerOf = (conversationId: unknown): Caller | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const contextFor = (agentId: string): SpecContext =>
     specContext(store, {
       agentId,
@@ -494,7 +494,7 @@ export interface TriggerRunDeps {
 export function createTriggerRunExtension(deps: TriggerRunDeps): Extension {
   const { treeId, store, triggers, catalog } = deps;
   const callerOf = (conversationId: unknown): Caller | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
 
   const report = policyTool(
     catalog,

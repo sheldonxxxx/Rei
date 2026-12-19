@@ -138,7 +138,7 @@ describe("Stop and inputs their sender cannot resend", () => {
     await runLong(server, id);
     await admit(server, id, "report", "bg-deleted");
     expect((await server.client.raw("DELETE", `/api/sessions/${id}`)).status).toBe(200);
-    expect(server.host.plane.store.getSessionRow(id)).toBeUndefined();
+    expect(server.host.plane.store.sessions.getSessionRow(id)).toBeUndefined();
     expect(server.host.plane.store.nonTerminalRuns(id)).toHaveLength(0);
   });
 });
