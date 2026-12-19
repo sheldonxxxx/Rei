@@ -1,6 +1,6 @@
 # Rendering: the Rei レイ Markdown dialect
 
-User and assistant messages (`Message.text`) and knowledge pages are Markdown in the Rei dialect: the subset models actually write, plus a few Rei additions. Rich components travel beside the text as message parts (`MessagePart`). This page is what a client must render. The conformance fixtures in [`packages/protocol/fixtures/rendering.json`](../packages/protocol/fixtures/rendering.json) pin each rule down as input text and expected structure. The web parser (`apps/web/src/lib/markdown.ts`) runs against them in its tests, and a native parser should too.
+User and assistant messages (`Message.text`) and knowledge pages are Markdown in the Rei dialect: the subset models actually write, plus a few Rei additions. Rich components travel beside the text as message parts (`MessagePart`). This page is what a client must render. The conformance fixtures in [`packages/protocol/fixtures/rendering.json`](../packages/protocol/fixtures/rendering.json) pin each rule down as input text and expected structure. The web parser (`apps/web/src/lib/markdown.ts`) runs against all of them in its tests. The Mac checks compare block kinds, and the Android unit tests (`RenderingFixturesTest`) compare task chips and section anchors; block structure on Android is not compared yet.
 
 ## Safety rules
 
