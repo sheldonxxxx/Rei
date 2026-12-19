@@ -54,6 +54,8 @@ const DEFAULT_TOOLS_TTL_MS = 10 * 60_000;
 const CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const NAME_MAX = 80;
+/** 4xx statuses a server gives for something other than the request's shape or arguments. */
+const NOT_ABOUT_ARGUMENTS = new Set([401, 403, 404, 429]);
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.drafts",
@@ -647,11 +649,15 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     }
   }
 
-  /** Whether the upstream refused the request shape or arguments rather than failing as a service. */
+  /**
+   * Whether the upstream refused the request shape or arguments, which a changed request can fix. Other 4xx answers (no
+   * sign-in, no permission, no such endpoint or session, too many requests) are not about the arguments.
+   */
   function isRejectedRequest(cause: unknown): boolean {
     for (const item of errorCauses(cause)) {
       if (item instanceof ProtocolError) return true;
-      if (item instanceof SdkHttpError && item.status >= 400 && item.status < 500 && item.status !== 401) return true;
+      if (item instanceof SdkHttpError && item.status >= 400 && item.status < 500)
+        return !NOT_ABOUT_ARGUMENTS.has(item.status);
     }
     return false;
   }

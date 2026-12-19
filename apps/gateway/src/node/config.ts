@@ -103,12 +103,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const modelIdleTimeoutMs = Number(env.GATEWAY_MODEL_IDLE_TIMEOUT_MS ?? 900_000);
   if (!Number.isFinite(modelIdleTimeoutMs) || modelIdleTimeoutMs < 1000)
     throw new Error(`GATEWAY_MODEL_IDLE_TIMEOUT_MS must be at least 1000: ${env.GATEWAY_MODEL_IDLE_TIMEOUT_MS}`);
-  const mcpCallTimeoutMs = Number(env.GATEWAY_MCP_CALL_TIMEOUT_MS ?? DEFAULT_MCP_IDLE_TIMEOUT_MS);
+  const mcpCallTimeoutMs = Number(env.GATEWAY_MCP_CALL_TIMEOUT_MS?.trim() || DEFAULT_MCP_IDLE_TIMEOUT_MS);
   if (!Number.isSafeInteger(mcpCallTimeoutMs) || mcpCallTimeoutMs < 15_000 || mcpCallTimeoutMs > 600_000)
     throw new Error(
       `GATEWAY_MCP_CALL_TIMEOUT_MS must be a safe integer between 15000 and 600000: ${env.GATEWAY_MCP_CALL_TIMEOUT_MS}`,
     );
-  const mcpMaxTotalTimeoutMs = Number(env.GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS ?? DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
+  const mcpMaxTotalTimeoutMs = Number(env.GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS?.trim() || DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
   if (!Number.isSafeInteger(mcpMaxTotalTimeoutMs) || mcpMaxTotalTimeoutMs < mcpCallTimeoutMs)
     throw new Error(
       `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS must be a safe integer of at least GATEWAY_MCP_CALL_TIMEOUT_MS (${mcpCallTimeoutMs}): ${env.GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS}`,

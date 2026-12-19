@@ -63,7 +63,7 @@ const waitForCallTimer = async () => {
 /** Calls the fake world for everything except tools/call, which this test shapes. */
 const wrapped =
   (
-    mode: "silent" | "progress" | "progress-forever" | "reject-400" | "fail-500",
+    mode: "silent" | "progress" | "progress-forever" | "reject-400" | "limit-429" | "fail-500",
     progress: { everyMs?: number; untilMs?: number } = {},
   ) =>
   (real: typeof fetch): typeof fetch =>
@@ -95,6 +95,7 @@ const wrapped =
           status: 400,
           headers: { "content-type": "text/plain" },
         });
+      if (mode === "limit-429") return new Response("slow down", { status: 429 });
       if (mode === "fail-500") return new Response("upstream exploded", { status: 500 });
       const progressToken = body.params?._meta?.progressToken;
       const everyMs = progress.everyMs ?? 25;
@@ -281,7 +282,7 @@ describe("MCP call timeouts and error classification", () => {
     expect(result.error?.message).toMatch(/may still be running/i);
   });
 
-  it("classifies an upstream 4xx rejection as mcp_tool_error, not mcp_error, and keeps 500 as mcp_error", async () => {
+  it("classifies an upstream 4xx rejection as mcp_tool_error, and keeps 429 and 500 as mcp_error", async () => {
     rig = startMcpRig({
       world: { require: null },
       callTimeoutMs: 100,
@@ -295,15 +296,19 @@ describe("MCP call timeouts and error classification", () => {
     expect(rejected.error?.message).toContain("Invalid JSON payload");
     rig.stop();
 
-    rig = startMcpRig({
-      world: { require: null },
-      callTimeoutMs: 100,
-      maxTotalTimeoutMs: 300,
-      wrapFetch: wrapped("fail-500"),
-    });
-    const id2 = await create(rig);
-    const failed = await call(rig, id2, { tool: "echo", arguments: {} });
-    expect(failed.response.status).toBe(502);
-    expect(failed.error?.code).toBe("mcp_error");
+    for (const mode of ["limit-429", "fail-500"] as const) {
+      rig = startMcpRig({
+        world: { require: null },
+        callTimeoutMs: 100,
+        maxTotalTimeoutMs: 300,
+        wrapFetch: wrapped(mode),
+      });
+      const failedId = await create(rig);
+      const failed = await call(rig, failedId, { tool: "echo", arguments: {} });
+      expect(failed.response.status, mode).toBe(502);
+      expect(failed.error?.code, mode).toBe("mcp_error");
+      rig.stop();
+      rig = undefined;
+    }
   });
 });

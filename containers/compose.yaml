@@ -96,6 +96,8 @@ services:
       REI_DEMO_TOOLS: ${REI_DEMO_TOOLS:-0}
       # Tokens the codemode prompt section may spend on tool declarations (default 0); the Code mode eval sweeps it.
       REI_CODEMODE_INLINE_BUDGET: ${REI_CODEMODE_INLINE_BUDGET-}
+      # How long control waits for one MCP tool call, in ms; raise it with the gateway's GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS.
+      REI_MCP_CALL_TIMEOUT_MS: ${REI_MCP_CALL_TIMEOUT_MS:-}
       # The user's time zone, for dates the server writes (rei setup sets it from the host).
       TZ: ${REI_TZ:-UTC}
       # The sandbox. The control plane reaches exec over ssh with the client key, pinning the host key from exec-client.

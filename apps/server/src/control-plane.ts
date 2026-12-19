@@ -30,7 +30,7 @@ import { KNOWLEDGE_FUSION, KnowledgeMeaning } from "./knowledge/meaning.ts";
 import { KnowledgeService } from "./knowledge/service.ts";
 import { LibraryService } from "./library/service.ts";
 import { ConnectorToolDirectory } from "./mcp/connector-tools.ts";
-import { McpService } from "./mcp/service.ts";
+import { DEFAULT_MCP_CALL_TIMEOUT_MS, McpService } from "./mcp/service.ts";
 import type { MediaWorker } from "./media/types.ts";
 import { BackgroundMemoryReview } from "./memory/background-review.ts";
 import { Embedder, type EmbedderConfig, type EmbedderDeps } from "./memory/embedder.ts";
@@ -192,7 +192,7 @@ export const DEFAULT_CONFIG: ControlPlaneConfig = {
   maxModelCallsPerRun: 50,
   maxRunMs: 30 * 60_000,
   codemode: DEFAULT_CODEMODE_LIMITS,
-  mcpCallTimeoutMs: 655_000,
+  mcpCallTimeoutMs: DEFAULT_MCP_CALL_TIMEOUT_MS,
   exec: { mode: "off" },
   browser: { mode: "off" },
 };

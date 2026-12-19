@@ -329,7 +329,7 @@ Numeric control-plane environment settings must be non-negative safe integers; b
 
 ### MCP connector timeouts
 
-These settings bound remote MCP tool calls through the gateway. A silent server fails at the idle timeout; a server that emits MCP progress notifications keeps the call alive until the total ceiling. On a timeout the model is told the remote tool timed out and **may still be running**, so it does not blindly re-execute side effects. Node's built-in fetch stops waiting for response headers after 300 seconds, so the Node hosts use `node:http(s)` for connector calls and these waits are not capped by it. Device-lent MCP servers use the same 5-minute idle and 10-minute total ceilings inside the control plane.
+These settings bound remote MCP tool calls through the gateway. A silent server fails at the idle timeout; a server that emits MCP progress notifications keeps the call alive until the total ceiling. On a timeout the model is told the remote tool timed out and **may still be running**, so it does not blindly re-execute side effects. Node's built-in fetch stops waiting for response headers after 300 seconds, so the Node hosts use `node:http(s)` for connector calls and these waits are not capped by it. Device-lent MCP servers use the same 5-minute idle and 10-minute total ceilings inside the control plane. Set them in the same environment Compose reads (for example `containers/.env`); a blank value uses the default.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

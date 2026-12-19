@@ -313,6 +313,10 @@ describe("configuration", () => {
     expect(
       loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: "15000", GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: "900000" }),
     ).toMatchObject({ mcpCallTimeoutMs: 15_000, mcpMaxTotalTimeoutMs: 900_000 });
+    // Compose passes an unset setting as a blank value.
+    expect(
+      loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: "", GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: "" }),
+    ).toMatchObject({ mcpCallTimeoutMs: 300_000, mcpMaxTotalTimeoutMs: 600_000 });
     for (const value of ["0", "14999", "600001", "1.5", "NaN", "-1"]) {
       expect(() => loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: value }), value).toThrow(
         /GATEWAY_MCP_CALL_TIMEOUT_MS/,
