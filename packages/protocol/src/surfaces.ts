@@ -123,9 +123,10 @@ export interface Surface {
 
 /**
  * A complete or streaming assistant reply that shows surfaces, as parts in order: markdown text and surfaces placed
- * where their tool call happened.
+ * where their tool call happened. Each update the agent wrote between tool calls is a text part of its own; `at` is when
+ * the agent began it, so a client can place an approval card between the updates around it.
  */
-export type MessagePart = { type: "text"; text: string } | { type: "surface"; surface: Surface };
+export type MessagePart = { type: "text"; text: string; at?: number } | { type: "surface"; surface: Surface };
 
 /** On a user message an action sent: which surface, revision and component, and the action's name. */
 export interface SurfaceActionRef {

@@ -5,6 +5,7 @@ import { Card, CardContent } from "@/components/primitives/card.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import { cn } from "@/lib/utils.ts";
 import { describeError, describeErrorInfo } from "../api/client.ts";
+import type { ReplyPiece } from "../lib/approvals.ts";
 import { attachmentUrl, changedDraft, isPreviewImage } from "../lib/composer.ts";
 import { fileContentUrl, libraryHref, versionAttachment } from "../lib/library.ts";
 import { linkify } from "../lib/linkify.ts";
@@ -19,6 +20,7 @@ import { ApprovalCard } from "./ApprovalCard.tsx";
 import { CopyButton } from "./CopyButton.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { useLibrary } from "./LibraryContext.tsx";
 import { Markdown, type MarkdownRefs } from "./Markdown.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
@@ -789,6 +791,8 @@ function AssistantItem({
   workerResult,
   outputTokensPerSecond,
 }: ItemProps) {
+  // A reply cut at its approval cards still copies, branches and forks as one.
+  const whole = (message as ReplyPiece).whole ?? message;
   const [branching, setBranching] = useState(false);
   const [branchError, setBranchError] = useState<string | null>(null);
   const [embeddedPreview, setEmbeddedPreview] = useState<Attachment | null>(null);
@@ -799,7 +803,7 @@ function AssistantItem({
     setBranching(true);
     setBranchError(null);
     try {
-      await onBranch(message.id);
+      await onBranch(whole.id);
     } catch (e) {
       setBranchError(describeError(e));
     } finally {
@@ -812,13 +816,13 @@ function AssistantItem({
   const finishedAt =
     (done || message.status === "error") && message.finishedAt !== undefined ? new Date(message.finishedAt) : null;
   const arrival = useArrival("rise");
-  const attachments = message.attachments ?? [];
+  const attachments = whole.attachments ?? [];
   // A Library file the reply carries is known without a fetch: its embeds show as images and open straight away.
   const carried = (fileId: string, versionId: string | null) =>
     attachments.find((a) => a.fileId === fileId && (!versionId || a.versionId === versionId));
   const embedded = useMemo(
-    () => embeddedFiles(message.parts ? partsText(message.parts) : message.text, message.attachments ?? []),
-    [message.parts, message.text, message.attachments],
+    () => embeddedFiles(whole.parts ? partsText(whole.parts) : whole.text, whole.attachments ?? []),
+    [whole.parts, whole.text, whole.attachments],
   );
   const refs: MarkdownRefs = {
     file: (fileId, versionId) => {
@@ -925,7 +929,7 @@ function AssistantItem({
       )}
       {done && message.text && (
         <div className={ACTIONS}>
-          <CopyButton text={message.parts ? partsText(message.parts) : message.text} label="Copy reply" />
+          <CopyButton text={whole.parts ? partsText(whole.parts) : whole.text} label="Copy reply" />
           {/* In Full mode "Fork from here" does the same and is a plain confirm. */}
           {message.forkable && onBranch && !full && (
             <Tip label="Branch in new chat">
@@ -943,18 +947,12 @@ function AssistantItem({
             </Tip>
           )}
           {full && message.forkable && (
-            <Tip label="Fork from here">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                aria-label="Fork from here"
-                onClick={() => full.onFork(message.id)}
-              >
-                <Icon name="branch" />
-              </Button>
-            </Tip>
+            <IconButton
+              label="Fork from here"
+              icon="branch"
+              className="text-muted-foreground"
+              onClick={() => full.onFork(whole.id)}
+            />
           )}
           {full && <InspectButton message={message} full={full} />}
         </div>

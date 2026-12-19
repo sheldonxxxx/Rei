@@ -16,7 +16,7 @@ import type {
 } from "@rei/protocol";
 import { runFailureError } from "../pi/errors.ts";
 import type { SurfacesState } from "../surfaces/model.ts";
-import { surfaceParts } from "../surfaces/text.ts";
+import { type ReplyUpdate, surfaceParts } from "../surfaces/text.ts";
 import {
   INPUT_KIND,
   type InputData,
@@ -106,11 +106,14 @@ interface Reply {
   runId: string;
   /** The answer written after the turn's last tool call. */
   text: string;
+  /** When the agent began its newest generation. */
+  at?: number;
   /**
-   * Text written before tool calls in this turn. A tool call ends one generation and starts another, so the model's
-   * prose before it lives in an earlier assistant entry; keep it and show it above the surfaces and the answer.
+   * Text written before tool calls in this turn, one entry per update. A tool call ends one generation and starts
+   * another, so the model's prose before it lives in an earlier assistant entry; keep each and show them above the
+   * surfaces and the answer.
    */
-  lead: string;
+  lead: ReplyUpdate[];
   /** Text of an aborted generation, shown only when the run was cancelled (a crashed stream's partial is not). */
   abortedText?: string;
   errorText?: string;
@@ -193,8 +196,8 @@ function inputItem(sessionId: string, data: InputData, run: RunRow | undefined, 
 interface ShownReply {
   item: ChatItem;
   /** The answer without the lead, so parts can put surfaces between the two. */
-  answer: string;
-  lead: string;
+  answer: ReplyUpdate;
+  lead: readonly ReplyUpdate[];
 }
 
 function replyItem(
@@ -210,6 +213,7 @@ function replyItem(
 ): ShownReply | undefined {
   const status = run?.status ?? "completed";
   let answer = reply.text;
+  let at = reply.at;
   let itemStatus: ChatItem["status"];
   let error: ChatItem["error"];
   let entryId = reply.entryId;
@@ -223,7 +227,10 @@ function replyItem(
     // The in-flight generation's committed partial (Pi stores it shortly after; a host crash can lose it).
     if (liveRunId === reply.runId && live?.generation?.message) {
       const partial = textOf(live.generation.message as unknown as AssistantMessage);
-      if (partial !== "" || answer === "") answer = partial;
+      if (partial !== "" || answer === "") {
+        answer = partial;
+        at = (live.generation.message as unknown as AssistantMessage).timestamp;
+      }
     }
     entryId = undefined;
   } else if (status === "cancelled") {
@@ -248,7 +255,10 @@ function replyItem(
     sessionId,
     role: "assistant",
     runId: reply.runId,
-    text: joinReplyText(reply.lead, answer),
+    text: joinReplyText(
+      reply.lead.reduce((before, update) => joinReplyText(before, update.text), ""),
+      answer,
+    ),
     status: itemStatus,
     ...(internal ? { internal: true } : {}),
     ...(files?.length ? { attachments: files } : {}),
@@ -258,7 +268,7 @@ function replyItem(
     ...(itemStatus !== "streaming" && finishedAt != null ? { finishedAt } : {}),
     createdAt: reply.createdAt,
   };
-  return { item, answer, lead: reply.lead };
+  return { item, answer: { text: answer, at }, lead: reply.lead };
 }
 
 function overlayItem(row: OverlayRow): ChatItem {
@@ -409,7 +419,7 @@ export function buildView(input: ViewInputs): ViewModel {
           reply = {
             runId: current,
             text: "",
-            lead: "",
+            lead: [],
             generationFinishedAt: undefined,
             createdAt: timestampOf(entry) ?? 0,
           };
@@ -423,6 +433,7 @@ export function buildView(input: ViewInputs): ViewModel {
               ? message.timestamp
               : undefined;
         const text = textOf(message);
+        reply.at = message.timestamp;
         switch (message.stopReason) {
           case "stop":
           case "length": {
@@ -441,7 +452,7 @@ export function buildView(input: ViewInputs): ViewModel {
             break;
           default:
             // A tool call ends this generation: its prose opens the reply, and the next generation answers it.
-            reply.lead = joinReplyText(reply.lead, text);
+            if (text.trim() !== "") reply.lead.push({ text, at: message.timestamp });
         }
         break;
       }
@@ -578,7 +589,7 @@ export function buildView(input: ViewInputs): ViewModel {
     // A queued input withdrawn by Cancel never ran: it has no reply.
     const withdrawn = item.status === "aborted" || wasWithdrawn(run);
     if (!reply && run && run.status !== "queued" && !withdrawn)
-      reply = { runId: key, text: "", lead: "", generationFinishedAt: undefined, createdAt: run.started_at };
+      reply = { runId: key, text: "", lead: [], generationFinishedAt: undefined, createdAt: run.started_at };
     if (!reply) continue;
     const continuer = continuedBy.get(key);
     const shown = replyItem(

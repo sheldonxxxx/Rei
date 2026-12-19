@@ -20,7 +20,7 @@ import {
 import type { Api } from "../api/client.ts";
 import { describeError, describeErrorInfo } from "../api/client.ts";
 import { isScriptStep, parkedCalls } from "../lib/activity.ts";
-import { approvalGroups, liftApprovalCards } from "../lib/approvals.ts";
+import { approvalGroups, placeApprovalCards, wholeReplies } from "../lib/approvals.ts";
 import { branchesOf, childrenOf, isUnfinished } from "../lib/family.ts";
 import { useFullMode } from "../lib/fullMode.tsx";
 import { newId } from "../lib/id.ts";
@@ -774,7 +774,7 @@ export function ChatView({
 
   // Opened at a message (a link from the Memory page): scroll to it once the chat has loaded, and mark it for a moment. This
   // runs after the follow-the-bottom effect above, so it wins; staying off the bottom keeps the new messages from pulling away.
-  const rows = useMemo(() => groupMessages(liftApprovalCards(state.messages)), [state.messages]);
+  const rows = useMemo(() => groupMessages(placeApprovalCards(state.messages)), [state.messages]);
   // Simple mode leaves out the bookkeeping: approvals you gave, memory chips, and the assistant's follow-ups about saving memory.
   const outcomes = useMemo(() => approvalOutcomes(state.messages), [state.messages]);
   const parked = useMemo(() => parkedCalls(state.live), [state.live]);
@@ -846,10 +846,13 @@ export function ChatView({
     for (const m of state.messages) if (m.role === "report" && m.runId && m.report) byRun.set(m.runId, m.report);
     return byRun;
   }, [state.messages]);
+  // The floating card draws each reply in one bubble, so a reply cut at its cards goes there whole.
   const floatingMessages = useMemo(
     () =>
-      shownRows.flatMap((row) =>
-        row.kind === "message" && (full || !home || row.message.role !== "report") ? [row.message] : [],
+      wholeReplies(
+        shownRows.flatMap((row) =>
+          row.kind === "message" && (full || !home || row.message.role !== "report") ? [row.message] : [],
+        ),
       ),
     [shownRows, full, home],
   );
@@ -910,8 +913,11 @@ export function ChatView({
 
   const live = useMemo(() => liveStatus(state.messages), [state.messages]);
   const latestReplyId = useMemo(
-    () => state.messages.findLast((m) => m.role === "assistant" && !isSimpleNoise(m, quietRuns))?.id,
-    [state.messages, quietRuns],
+    () =>
+      rows
+        .flatMap((row) => (row.kind === "message" ? [row.message] : []))
+        .findLast((m) => m.role === "assistant" && !isSimpleNoise(m, quietRuns))?.id,
+    [rows, quietRuns],
   );
 
   return (

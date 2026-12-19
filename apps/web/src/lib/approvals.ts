@@ -43,33 +43,98 @@ export function approvalGroups(approvals: Approval[]): Map<string, Approval[]> {
   return groups;
 }
 
+/** A stretch of a reply between approval cards, drawn as a message of its own. */
+export interface ReplyPiece extends Message {
+  /** The reply it is a stretch of: what Copy, Branch and Fork act on. */
+  whole?: Message;
+}
+
+/** The first part written after the card was asked for. A part that does not say when it was written counts as after. */
+function partAfter(reply: Message, card: Message): number {
+  const asked = card.approval?.createdAt ?? card.createdAt;
+  const parts = reply.parts ?? [];
+  const at = parts.findIndex((p) => p.type === "text" && !(p.at !== undefined && p.at <= asked));
+  return at === -1 ? parts.length : at;
+}
+
+/** The cards still waiting for an answer. Requests decided together wait until every one of them has been answered. */
+function waitingCards(messages: Message[]): Message[] {
+  const pending = messages.filter((m) => m.approval?.status === "pending");
+  const groups = new Set(pending.map((m) => m.approval!.groupId).filter((id) => id !== undefined));
+  return messages.filter(
+    (m) => m.approval?.status === "pending" || (m.approval?.groupId && groups.has(m.approval.groupId)),
+  );
+}
+
 /**
- * A run's approval card belongs under its activity ("Worked for") and above the reply: you decide before reading the
- * answer that depended on the call. The server files the card after the run's last item, so move it just before that
- * run's reply. A card whose run has no reply in view stays where it is.
+ * A card waiting for your answer is always the last thing in the chat, so you can't miss it. A decided one sits where it
+ * was asked for: under the updates written before it and above what followed. The server files the cards after the run's
+ * last item, so each run's reply is cut at its decided cards. The first piece keeps the reply's id; only the last one carries how the reply ended, its files and
+ * its actions. A decided card whose run has no reply in view stays where it is.
  */
-export function liftApprovalCards(messages: Message[]): Message[] {
+export function placeApprovalCards(messages: Message[]): ReplyPiece[] {
   const replyAt = new Map<string, number>();
   messages.forEach((m, i) => {
     if (m.role === "assistant" && m.runId !== null) replyAt.set(m.runId, i);
   });
-  if (replyAt.size === 0) return messages;
-
-  const lifted = new Set<Message>();
+  const waiting = waitingCards(messages);
+  const placed = new Set(waiting);
   const byRun = new Map<string, Message[]>();
   for (const m of messages) {
-    if (m.role !== "approval" || m.runId === null || !replyAt.has(m.runId)) continue;
-    lifted.add(m);
+    if (m.role !== "approval" || m.runId === null || !replyAt.has(m.runId) || placed.has(m)) continue;
     byRun.set(m.runId, [...(byRun.get(m.runId) ?? []), m]);
   }
-  if (lifted.size === 0) return messages;
+  if (byRun.size === 0 && waiting.length === 0) return messages;
 
-  const out: Message[] = [];
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i]!;
-    if (m.role === "assistant" && m.runId !== null && replyAt.get(m.runId) === i)
-      out.push(...(byRun.get(m.runId) ?? []));
-    if (!lifted.has(m)) out.push(m);
-  }
-  return out;
+  for (const cards of byRun.values()) for (const card of cards) placed.add(card);
+  const out: ReplyPiece[] = [];
+  messages.forEach((m, i) => {
+    if (placed.has(m)) return;
+    const cards = m.role === "assistant" && m.runId !== null && replyAt.get(m.runId) === i ? byRun.get(m.runId) : null;
+    if (!cards) {
+      out.push(m);
+      return;
+    }
+    let start = 0;
+    const id = () => (start === 0 ? m.id : `${m.id}~${start}`);
+    for (const card of cards) {
+      const end = partAfter(m, card);
+      if (end > start) {
+        const parts = m.parts!.slice(start, end);
+        out.push({
+          id: id(),
+          sessionId: m.sessionId,
+          role: "assistant",
+          runId: null,
+          text: "",
+          parts,
+          status: "complete",
+          createdAt: m.createdAt,
+          ...(start === 0 && m.thinking ? { thinking: m.thinking } : {}),
+          whole: m,
+        });
+        start = end;
+      }
+      out.push(card);
+    }
+    if (start === 0) {
+      out.push(m);
+      return;
+    }
+    const { parts = [], thinking: _, ...rest } = m;
+    const left = parts.slice(start);
+    out.push({ ...rest, id: id(), ...(left.length > 0 ? { parts: left } : { text: "" }), whole: m });
+  });
+  return [...out, ...waiting];
+}
+
+/** Puts replies cut by `placeApprovalCards` back together, each where its first piece was. */
+export function wholeReplies(pieces: ReplyPiece[]): Message[] {
+  const seen = new Set<Message>();
+  return pieces.flatMap((m) => {
+    if (!m.whole) return [m];
+    if (seen.has(m.whole)) return [];
+    seen.add(m.whole);
+    return [m.whole];
+  });
 }

@@ -61,28 +61,113 @@ struct Message: Decodable, Identifiable {
     let type: String
     let text: String?
     let surface: Value?
+    /// When the agent began writing it (text parts).
+    let at: Double?
   }
   let createdAt: Double?
-  let editable, forkable: Bool?
+  let editable: Bool?
+  var forkable: Bool?
   let versions, takeover: Value?
   struct Failure: Decodable {
     let message: String?
     let code: String?
   }
-  let id, role, text, status: String
+  let role: String
+  var id, text, status: String
   let `internal`: Bool?
-  let attachments: [Attachment]?
+  var attachments: [Attachment]?
   let approval: Approval?
-  let parts: [Part]?
-  let error: Failure?
+  var parts: [Part]?
+  var error: Failure?
   // Chat workstream: optional fields for the transcript. Structured extras stay `Value` so decoding stays tolerant.
-  let sessionId, runId, requestId: String?
-  let finishedAt: Double?
+  let sessionId, requestId: String?
+  var runId: String?
+  var finishedAt: Double?
   let steer: Bool?
-  let thinking: [String]?
+  var thinking: [String]?
   let mentions, selectedSkills: [Value]?
   let from, report, trigger, memory, surfaceAction: Value?
+  /// On a piece of a reply cut at its approval cards: the reply's own id, which Branch and Fork act on.
+  var replyID: String?
   var visible: Bool { self.internal != true }
+
+  /// The first part written after the card was asked for. A part that does not say when it was written counts as after.
+  private func partAfter(_ card: Message) -> Int {
+    let asked = card.approval?.createdAt ?? card.createdAt ?? 0
+    let parts = parts ?? []
+    return parts.firstIndex { $0.surface == nil && ($0.at.map { $0 > asked } ?? true) } ?? parts.count
+  }
+
+  /// The cards still waiting for an answer. Requests decided together wait until every one is answered.
+  private static func waitingCards(_ messages: [Message]) -> [Message] {
+    let groups = Set(messages.compactMap { $0.approval?.status == "pending" ? $0.approval?.groupId : nil })
+    return messages.filter { $0.approval?.status == "pending" || $0.approval?.groupId.map(groups.contains) == true }
+  }
+
+  /// The messages as they are, with the cards waiting for an answer last.
+  static func waitingCardsLast(_ messages: [Message]) -> [Message] {
+    let waiting = waitingCards(messages)
+    let ids = Set(waiting.map(\.id))
+    return messages.filter { !ids.contains($0.id) } + waiting
+  }
+
+  /// A card waiting for your answer is always the last thing in the chat, so you can't miss it. A decided card sits where it was asked for, as on web: under the updates written
+  /// before it and above what followed. The server files the cards after the run's last item, so each run's reply is cut
+  /// at its decided cards. The first piece keeps the reply's id; only the last one carries how the reply
+  /// ended, its files and its actions. A decided card whose run has no reply in view stays where it is.
+  static func placingApprovalCards(_ messages: [Message]) -> [Message] {
+    var replyAt: [String: Int] = [:]
+    for (i, m) in messages.enumerated() where m.role == "assistant" { if let run = m.runId { replyAt[run] = i } }
+    let waiting = waitingCards(messages)
+    var byRun: [String: [Message]] = [:]
+    var placed = Set(waiting.map(\.id))
+    for m in messages where m.role == "approval" && !placed.contains(m.id) {
+      guard let run = m.runId, replyAt[run] != nil else { continue }
+      placed.insert(m.id)
+      byRun[run, default: []].append(m)
+    }
+    guard !placed.isEmpty else { return messages }
+    var out: [Message] = []
+    for (i, m) in messages.enumerated() where !placed.contains(m.id) {
+      guard m.role == "assistant", let run = m.runId, replyAt[run] == i, let cards = byRun[run] else {
+        out.append(m)
+        continue
+      }
+      var start = 0
+      func piece() -> Message {
+        var piece = m
+        piece.id = start == 0 ? m.id : "\(m.id)~\(start)"
+        piece.replyID = m.id
+        if start > 0 { piece.thinking = nil }
+        return piece
+      }
+      for card in cards {
+        let end = m.partAfter(card)
+        if end > start {
+          var head = piece()
+          head.parts = Array((m.parts ?? [])[start..<end])
+          head.text = ""
+          head.status = "complete"
+          head.runId = nil
+          head.forkable = nil
+          head.finishedAt = nil
+          head.attachments = nil
+          head.error = nil
+          out.append(head)
+          start = end
+        }
+        out.append(card)
+      }
+      var tail = piece()
+      if start > 0 {
+        let left = Array((m.parts ?? [])[start...])
+        tail.parts = left.isEmpty ? nil : left
+        if left.isEmpty { tail.text = "" }
+      }
+      out.append(tail)
+    }
+    return out + waiting
+  }
 }
 
 struct Page: Decodable {
