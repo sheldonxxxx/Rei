@@ -52,7 +52,6 @@ import {
   deleteConnectorRoute,
   deleteSessionRoute,
   deleteTriggerRoute,
-  deviceNotificationsRoute,
   editLogRoute,
   editMessageRoute,
   endTakeoverRoute,
@@ -74,7 +73,6 @@ import {
   importLookupRoute,
   importSessionRoute,
   inlineAttachmentKind,
-  legacyPresenceRoute,
   listAgentsRoute,
   listApprovalsRoute,
   listDevicesRoute,
@@ -90,7 +88,6 @@ import {
   modelSettingsRoute,
   modelsRoute,
   NATIVE_CLIENT_KINDS,
-  notificationsRoute,
   openAiOAuthCallbackRoute,
   openAiOAuthCancelRoute,
   openAiOAuthStartRoute,
@@ -101,18 +98,12 @@ import {
   passkeyLoginRoute,
   passkeyRegisterOptionsRoute,
   passkeyRegisterRoute,
-  presenceRoute,
   previewAttachmentRoute,
   providersRoute,
-  pushKeyRoute,
-  pushSubscribeRoute,
-  pushUnsubscribeRoute,
   type ResponseOf,
   readMarkerRoute,
   receiveEventRoute,
-  registerChannelRoute,
   relatedSessionsRoute,
-  removeChannelRoute,
   removePasskeyRoute,
   removeProviderRoute,
   renameDeviceRoute,
@@ -151,7 +142,6 @@ import {
   surfaceActionRoute,
   surfaceDetailRoute,
   switchVersionRoute,
-  testNotificationsRoute,
   timeZoneRoute,
   titleSettingsRoute,
   topSessionsUsageRoute,
@@ -166,12 +156,10 @@ import {
   updateCompanionRoute,
   updateConnectorRoute,
   updateContextSettingsRoute,
-  updateDeviceNotificationsRoute,
   updateFirstTimeSetupRoute,
   updateImageSettingsRoute,
   updateMemoryExtractionRoute,
   updateModelSettingsRoute,
-  updatePreviewRoute,
   updateSandboxNetworkRoute,
   updateSessionRoute,
   updateTimeZoneRoute,
@@ -204,6 +192,7 @@ import type { McpService } from "../mcp/service.ts";
 import type { BackgroundMemoryReview } from "../memory/background-review.ts";
 import { memoryRoutes } from "../memory/routes.ts";
 import type { MemoryService } from "../memory/service.ts";
+import { notificationRoutes } from "../notify/routes.ts";
 import type { NotificationService } from "../notify/service.ts";
 import type { PiAdapter } from "../pi/adapter.ts";
 import { allowedHostNames, hostAllowed } from "./host-check.ts";
@@ -256,6 +245,7 @@ import { knownTimeZone } from "../util/time.ts";
 import { API_CSP, securityHeaders, serveWeb, type WebAssets } from "./assets.ts";
 import { ContractViolation, mountRoute } from "./contract.ts";
 import { withUpload } from "./multipart.ts";
+import { appOrigin } from "./origin.ts";
 import { sseResponse, viewSseResponse } from "./sse.ts";
 
 export interface AppDeps {
@@ -1594,77 +1584,7 @@ export function createApp(deps: AppDeps): Hono {
 
   skillRoutes(app, deps, contract);
 
-  // ---- notifications --------------------------------------------------------------------------------------------
-  const notifications = (): NotificationService => {
-    if (!deps.notifications) throw notFound("Notifications are not available.");
-    return deps.notifications;
-  };
-  /** The app's public origin for OAuth redirects and its stored fallback: use the browser Origin, then forwarded host. */
-  const appOrigin = (c: Context): string | undefined => {
-    const candidates = [
-      c.req.header("origin"),
-      c.req.header("x-forwarded-host")
-        ? `${c.req.header("x-forwarded-proto") ?? "https"}://${c.req.header("x-forwarded-host")}`
-        : undefined,
-    ];
-    for (const candidate of candidates) {
-      if (!candidate) continue;
-      try {
-        const url = new URL(candidate);
-        if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
-      } catch {
-        // try the next one
-      }
-    }
-    return undefined;
-  };
-  mountRoute(app, pushKeyRoute, contract, async () => ({ publicKey: await notifications().vapidKey() }));
-  /** Deprecated (docs/adr/0009): POST /api/devices/current/channels registers a Web Push channel. */
-  mountRoute(app, pushSubscribeRoute, contract, (c, { body }) => {
-    const label = body.label.replace(/\s+/g, " ").trim().slice(0, 60);
-    if (label === "") throw badRequest("bad_request", "Give the device a label.");
-    const { endpoint, keys } = body.subscription;
-    notifications().subscribe(
-      { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
-      label,
-      appOrigin(c),
-      currentDevice(c).id,
-    );
-    return undefined;
-  });
-  mountRoute(app, registerChannelRoute, contract, (c, { body }) => {
-    const device = currentDevice(c);
-    return { channel: notifications().registerChannel(device.id, device.label, body, appOrigin(c)) };
-  });
-  mountRoute(app, removeChannelRoute, contract, (c) => {
-    notifications().removeChannel(currentDevice(c).id, param(c, "channelId") ?? "");
-    return { ok: true };
-  });
-  mountRoute(app, presenceRoute, contract, (c, { body }) => {
-    notifications().presence(currentDevice(c).id, body.visible, body.idleMs ?? 0);
-    return { ok: true };
-  });
-  mountRoute(app, pushUnsubscribeRoute, contract, (_c, { body }) => {
-    notifications().unsubscribe(body.endpoint);
-    return undefined;
-  });
-  /** Deprecated (docs/adr/0009): POST /api/devices/current/presence reports idle time too. */
-  mountRoute(app, legacyPresenceRoute, contract, (c, { body }) => {
-    notifications().presence(currentDevice(c).id, body.visible);
-    return undefined;
-  });
-  mountRoute(app, notificationsRoute, contract, (c) => notifications().state(appOrigin(c)));
-  mountRoute(app, deviceNotificationsRoute, contract, (c) => notifications().deviceSettings(currentDevice(c).id));
-  mountRoute(app, updateDeviceNotificationsRoute, contract, (c, { body }) =>
-    notifications().updateDeviceSettings(currentDevice(c).id, body),
-  );
-  mountRoute(app, updatePreviewRoute, contract, (c, { body }) =>
-    notifications().setPreview(body.preview, appOrigin(c)),
-  );
-  mountRoute(app, testNotificationsRoute, contract, async () => {
-    await notifications().test();
-    return undefined;
-  });
+  notificationRoutes(app, deps, contract, currentDevice);
 
   // ---- MCP connectors -------------------------------------------------------------------------------------------
   const mcp = (): McpService => {
