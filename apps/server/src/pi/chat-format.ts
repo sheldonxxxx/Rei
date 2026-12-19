@@ -6,7 +6,7 @@ import { defineExtension, section } from "@earendil-works/pi-durable";
  * `Markdown.tsx`) turns into structure. Anything else shows as plain text, so the list is the contract.
  */
 export const CHAT_FORMAT_NOTE = [
-  "Reply in the language the user writes in, unless they ask for another.",
+  "Reply in the language the user writes in, unless an explicit reply-language preference in the user's profile or instructions specifies another; that preference takes precedence, including in interim progress updates and final replies.",
   "Chat replies are rendered as Markdown. Use only the syntax below; anything else shows as plain text.",
   "",
   "- Emphasis: **bold**, *italic*, ***bold and italic***, ~~strikethrough~~, `inline code`.",

@@ -345,6 +345,27 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     treeId,
   );
 
+  // The first rendered <sandbox> section stays byte-identical to before; a later render only changes when the
+  // workspace or network changed. When network access flips on or off mid-session, append a concise delta cue so the
+  // model sees that the new instruction supersedes the earlier one.
+  let lastNetwork: boolean | undefined;
+  let networkDelta: string | undefined;
+  const withNetworkDelta = (base: string, network: boolean | undefined): string => {
+    if (network === undefined) return base;
+    if (lastNetwork === undefined) {
+      lastNetwork = network;
+      return base;
+    }
+    if (lastNetwork !== network) {
+      const enabled = network;
+      lastNetwork = network;
+      networkDelta = `Update: sandbox network access is now ${enabled ? "enabled" : "disabled"}; sandboxed commands ${
+        enabled ? "can now use" : "can no longer use"
+      } the network. This supersedes earlier sandbox network instructions.`;
+    }
+    return networkDelta === undefined ? base : `${base}\n${networkDelta}`;
+  };
+
   return defineExtension({
     name: "sandbox",
     namespace: {
@@ -356,9 +377,13 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     tools: [read, write, edit, bash],
     sections: [
       section("sandbox", () => {
-        if (!device) return sandboxNote(backend.cwd(treeId), store.networkModeOfTree(treeId));
+        if (!device) {
+          const mode = store.networkModeOfTree(treeId);
+          return withNetworkDelta(sandboxNote(backend.cwd(treeId), mode), mode !== "block");
+        }
         const found = device.devices.resolve(device.stored, device.stored);
-        return deviceNote(device.stored, found.ok ? found : undefined);
+        const base = deviceNote(device.stored, found.ok ? found : undefined);
+        return withNetworkDelta(base, found.ok ? found.offer.sandboxNetwork === true : undefined);
       }),
     ],
   });

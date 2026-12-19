@@ -9,7 +9,14 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/control-plane.ts";
 import { type ExecBackend, UNAVAILABLE } from "../src/exec/backend.ts";
 import { blockNote, EgressService } from "../src/exec/egress.ts";
-import { createExecExtension, DEADLINE_TEXT, effectiveTimeout, LOST_TEXT, sandboxNote } from "../src/exec/tools.ts";
+import {
+  createExecExtension,
+  DEADLINE_TEXT,
+  deviceNote,
+  effectiveTimeout,
+  LOST_TEXT,
+  sandboxNote,
+} from "../src/exec/tools.ts";
 import { checkExecConfig, readConfig } from "../src/node/config.ts";
 import { LocalExecBackend } from "../src/node/exec-local.ts";
 import { knownHostsLine, ReconnectingConnection, SshExecBackend } from "../src/node/exec-ssh.ts";
@@ -375,6 +382,99 @@ describe("the sandbox tools", () => {
     expect(sandboxNote("/workspace/tr_1", "any")).toContain("without approval");
     for (const mode of ["block", "whitelist", "any"] as const)
       expect(sandboxNote("/workspace/tr_1", mode)).not.toMatch(/proxy/i);
+  });
+
+  it("makes a mid-session <sandbox> network change explicit without changing the initial section", () => {
+    let mode: "block" | "whitelist" | "any" = "block";
+    const catalog = new ToolCatalog();
+    const store = {
+      db: { get: () => undefined },
+      sessionByConversation: () => ({ id: "ses_1" }),
+      networkModeOfTree: () => mode,
+    };
+    const backend = {
+      cwd: (treeId: string) => `/w/${treeId}`,
+      ready: async () => undefined,
+      reset: () => undefined,
+    };
+    const ext = createExecExtension({
+      treeId: "tr_1",
+      store: store as never,
+      backend: backend as never,
+      catalog,
+      images: { prepare: async () => undefined },
+    });
+    const render = (ext.sections![0] as unknown as { render: () => string }).render;
+    const initial = render();
+    expect(initial).toBe(sandboxNote("/w/tr_1", "block"));
+    expect(initial).not.toMatch(/supersedes earlier/);
+    mode = "whitelist";
+    const enabled = render();
+    expect(enabled).toContain("sandbox network access is now enabled");
+    expect(enabled).toContain("can now use the network");
+    expect(enabled).toContain("supersedes earlier sandbox network instructions");
+    expect(render()).toBe(enabled);
+    mode = "block";
+    const disabled = render();
+    expect(disabled).toContain("sandbox network access is now disabled");
+    expect(disabled).toContain("can no longer use the network");
+    expect(disabled).toContain("supersedes earlier sandbox network instructions");
+  });
+
+  it("makes a device offer's mid-session sandbox network toggle explicit too", () => {
+    let network = false;
+    const catalog = new ToolCatalog();
+    const offer = {
+      folders: [{ key: "proj", name: "Project", path: "/Users/me/project", readOnly: false }],
+      os: "macos" as const,
+      shell: "/bin/zsh",
+      home: "/Users/me",
+      sandboxNetwork: false,
+      envVersion: "1",
+    };
+    const stored = {
+      deviceId: "dev_mac",
+      folderKey: "proj",
+      folderName: "Project",
+      deviceLabel: "Mac",
+      path: "/Users/me/project",
+    };
+    const found = () => ({
+      ok: true as const,
+      label: "Mac",
+      offer: { ...offer, sandboxNetwork: network },
+      folder: offer.folders[0]!,
+    });
+    const store = {
+      db: { get: () => undefined },
+      sessionByConversation: () => ({ id: "ses_1" }),
+    };
+    const backend = { cwd: () => stored.path, ready: async () => undefined, reset: () => undefined };
+    const ext = createExecExtension({
+      treeId: "tr_1",
+      store: store as never,
+      backend: backend as never,
+      device: {
+        stored,
+        devices: { resolve: found },
+      } as never,
+      catalog,
+      images: { prepare: async () => undefined },
+    });
+    const render = (ext.sections![0] as unknown as { render: () => string }).render;
+    const initial = render();
+    expect(initial).toBe(deviceNote(stored, found()));
+    expect(initial).toContain("Sandboxed commands cannot use the network.");
+    expect(initial).not.toMatch(/supersedes earlier/);
+    network = true;
+    const enabled = render();
+    expect(enabled).toContain("Sandboxed commands can use the network.");
+    expect(enabled).toContain("sandbox network access is now enabled");
+    expect(enabled).toContain("supersedes earlier sandbox network instructions");
+    network = false;
+    const disabled = render();
+    expect(disabled).toContain("sandbox network access is now disabled");
+    expect(disabled).toContain("supersedes earlier sandbox network instructions");
   });
 
   it("keeps device and sandbox bash field hints separate per tree", () => {

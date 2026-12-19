@@ -266,10 +266,10 @@ function activityLabel(args: JsonObject): string | undefined {
   );
 }
 
-export const ACTIVITY_PARAM = "Short label for the user, in their language (see tool_activity).";
+export const ACTIVITY_PARAM = "Short label for the user, in the preferred reply language (see tool_activity).";
 
 export const ACTIVITY_NOTE =
-  "For each tool call, provide _activity: a brief, plain-language label describing what you are doing, in the user's language. Use a few words, such as ‘Read the project settings’ or ‘Compare flight prices’. Do not include secrets or claim the action has succeeded. The app displays progress and completion status automatically.";
+  "For each tool call, provide _activity: a brief, plain-language label describing what you are doing, in the reply language. An explicit reply-language preference in the user's profile or instructions takes precedence; otherwise use the language the user writes in. Use a few words, such as ‘Read the project settings’ or ‘Compare flight prices’. Do not include secrets or claim the action has succeeded. The app displays progress and completion status automatically.";
 
 /** What the policy decided about one call of one tool in one session. */
 export interface ToolEvaluation {
