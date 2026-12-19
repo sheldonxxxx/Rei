@@ -51,9 +51,6 @@ describe("end to end: a script with nested calls, a nested approval and a restar
     writeFileSync(join(dir, "standin.txt"), `${STANDIN}\n`, { mode: 0o600 });
     child = await startChild(dir);
     await setUpAccount(child, dir);
-    const on = await child.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: true } } });
-    expect(on.status).toBe(200);
-    expect(on.body.settings?.codeMode ?? on.body.codeMode).toMatchObject({ enabled: true });
     const sessionId = (await child.client.post("/api/sessions", {})).body.session.id as string;
 
     const sent = await child.client.post(`/api/sessions/${sessionId}/messages`, {
@@ -122,10 +119,8 @@ describe("end to end: a script with nested calls, a nested approval and a restar
     expect(output).toContain("read 2 records; finished");
     expect(await pendingFor(child, sessionId)).toEqual([]);
 
-    // Turning Code mode off again takes the tool away without a restart.
-    const off = await child.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: false } } });
-    expect(off.status).toBe(200);
-    const settings = (await child.client.get("/api/settings/behavior")).body;
-    expect(settings.settings?.codeMode ?? settings.codeMode).toMatchObject({ enabled: false });
+    // Code mode is always available: the tool stays installed without a restart.
+    const settings = (await child.client.get("/api/settings/behavior")).body as { settings?: Record<string, unknown> };
+    expect(settings.settings).not.toHaveProperty("codeMode");
   });
 });

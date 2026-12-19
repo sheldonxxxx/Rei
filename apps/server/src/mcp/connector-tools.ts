@@ -1,6 +1,7 @@
 // Connector tools as Pi tools. Every tool of every connected connector is registered in a tree as its own deferred Pi
-// tool, named `<connector slug>__<tool>`, with the tool's real input schema: search_capabilities loads the ones a task
-// needs (Pi's `control.addTools`), and the model then calls them like any other tool. There is no proxy tool.
+// tool, named `<connector slug>__<tool>`, with the tool's real input schema. With code mode always on they are called
+// from codemode scripts without loading them into the top-level tool list; search_capabilities finds and describes them.
+// An exact explicit load still offers one directly, at the cost of changing the model's tool list. There is no proxy tool.
 //
 // A call is decided by the usual policy as read_external / write_external / send / irreversible: the provider's claim
 // or an owner override, with a destructive classification floor. Execution is decided by the connector's MCP profile,
@@ -15,7 +16,7 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import type { ActionClass, Connector, ConnectorToolClass, McpToolInfo, TaintLabel } from "@rei/protocol";
-import { MCP_CONFIRMATION_OPERATION } from "@rei/protocol";
+import { MCP_CONFIRMATION_OPERATION, MCP_ERROR_CODES } from "@rei/protocol";
 import type { AttachmentRow } from "../attachments/service.ts";
 import type { ConnectorIndexSource, IndexConnector } from "../capabilities/extension.ts";
 import { type ConnectorToolInfo, directoryLine } from "../capabilities/search.ts";
@@ -23,11 +24,12 @@ import type { LibraryService } from "../library/service.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
 import { approvalHash, POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
 import { ApprovalWake } from "../pi/signals.ts";
+import { ACTIVITY_TYPO_HINT, toolFields } from "../pi/tool-arguments.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore, RunRow, SessionRow } from "../store/store.ts";
-import { toBase64 } from "../util/encoding.ts";
+import { fnv1a64Hex, toBase64 } from "../util/encoding.ts";
 import { MCP_GRANT_CONNECTOR, MCP_GRANT_OPERATION, McpCallError, type McpService, mcpDestination } from "./service.ts";
 
 export const CONNECTOR_TOOLS = "connector_tools";
@@ -39,8 +41,21 @@ const HASH = 8;
 type ToolText = {
   output: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
   structuredOutput?: JsonValue;
+  /** Model-hidden metadata for the Trace; the failure code is stored without adding harness text to the result. */
+  details?: { errorCode?: string };
 };
-const fail = (text: string) => ({ isError: true as const, output: [{ type: "text" as const, text }] });
+const fail = (text: string, code?: string) => ({
+  isError: true as const,
+  output: [{ type: "text" as const, text }],
+  ...(code ? { details: { errorCode: code } } : {}),
+});
+const hasStrayActivity = (args: unknown, schema: unknown): boolean =>
+  !!args &&
+  typeof args === "object" &&
+  !Array.isArray(args) &&
+  Object.hasOwn(args, "activity") &&
+  !toolFields(schema).names.includes("activity");
+const strayActivityText = (name: string): string => `${name} has no "activity" parameter. ${ACTIVITY_TYPO_HINT}`;
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const compact = (value: unknown, max: number): string => {
   try {
@@ -52,15 +67,7 @@ const compact = (value: unknown, max: number): string => {
 
 /** A short, stable hex digest (two FNV-1a passes); names only, never security. */
 export function shortHash(text: string): string {
-  const pass = (seed: number): string => {
-    let h = seed >>> 0;
-    for (let i = 0; i < text.length; i++) {
-      h ^= text.charCodeAt(i);
-      h = Math.imul(h, 0x01000193) >>> 0;
-    }
-    return h.toString(16).padStart(8, "0");
-  };
-  return (pass(0x811c9dc5) + pass(0x9747b28c)).slice(0, HASH);
+  return fnv1a64Hex(text).slice(0, HASH);
 }
 
 /** A connector's name as the first part of its tools' names: lower case letters, digits and single underscores. */
@@ -353,7 +360,7 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
       return `${intro}: it is not working right now, so its tools can't be used.`;
     if (tools.length === 0) return `${intro}: its tools could not be listed.`;
     return [
-      `${intro}. It has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none is loaded. Load the tools you need with search_capabilities({ load: [names] }):`,
+      `${intro}. It has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none is loaded. Call the tools you need from a codemode script as tools.<name>(args):`,
       ...tools.map((e) => directoryLine(e.name, e.tool.description)),
     ].join("\n");
   }
@@ -426,7 +433,9 @@ export function connectorToolPolicy(
     actionClass: "read_external",
     connector: MCP_GRANT_CONNECTOR,
     operation: MCP_GRANT_OPERATION,
-    inspect: async (_a: unknown, session: SessionRow): Promise<McpFacts> => {
+    inspect: async (args: unknown, session: SessionRow): Promise<McpFacts> => {
+      if (hasStrayActivity(args, entry.tool.inputSchema))
+        return { resolved: false, actionClass: "write_external", error: strayActivityText(entry.name) };
       try {
         const r = await mcp.resolve(entry.connectorId, toolName, true);
         if (!directory.allowed(session.agent_id, r.connector.id))
@@ -782,6 +791,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
       if (pending) await mcp.dismissConfirmation(entry.connectorId, pending.confirmationId);
     },
     execute: async (args, api, piContext): Promise<ToolText | ReturnType<typeof fail> | ToolPark> => {
+      if (hasStrayActivity(args, entry.tool.inputSchema)) return fail(strayActivityText(entry.name));
       const ctx = context(api.conversationId);
       if (!ctx) return fail("This session is no longer available.");
       let checked: Awaited<ReturnType<ToolCatalog["revalidate"]>>;
@@ -881,7 +891,11 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
         }
         let text = result.text;
         if (text === "" && result.structured !== null) text = clip(JSON.stringify(result.structured), 100_000);
-        if (result.isError) return fail(`${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`);
+        if (result.isError)
+          return fail(
+            `${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`,
+            MCP_ERROR_CODES.toolError,
+          );
         const note = result.truncated ? "\n(The output was cut because it was too long.)" : "";
         const retained =
           deps.library && result.media?.length ? await deps.library.retainMedia(ctx.session.id, result.media) : [];
@@ -907,7 +921,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
           ],
         };
       } catch (error) {
-        return fail(error instanceof McpCallError ? error.message : "The connector call failed.");
+        return error instanceof McpCallError ? fail(error.message, error.code) : fail("The connector call failed.");
       }
     },
   } as ToolRegistration<object>) as ToolRegistration;

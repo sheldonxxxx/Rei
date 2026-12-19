@@ -22,6 +22,7 @@ export interface McpRigOptions {
   wrapFetch?: (real: typeof fetch) => typeof fetch;
   pushEncrypt?: EncryptOptions;
   callTimeoutMs?: number;
+  maxTotalTimeoutMs?: number;
 }
 
 export function startMcpRig(options: McpRigOptions = {}) {
@@ -64,6 +65,7 @@ export function startMcpRig(options: McpRigOptions = {}) {
       mcp: {
         devHosts: options.devHosts ?? [],
         ...(options.callTimeoutMs ? { callTimeoutMs: options.callTimeoutMs } : {}),
+        ...(options.maxTotalTimeoutMs ? { maxTotalTimeoutMs: options.maxTotalTimeoutMs } : {}),
       },
       ...(options.pushEncrypt ? { pushEncrypt: options.pushEncrypt } : {}),
     });

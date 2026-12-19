@@ -157,10 +157,6 @@ export async function purge(client: Client, dryRun = false): Promise<{ files: st
   return { files, pages };
 }
 
-export async function setCodeMode(client: Client, on: boolean): Promise<void> {
-  await ok("behavior", client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: on } } }));
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // One run
 

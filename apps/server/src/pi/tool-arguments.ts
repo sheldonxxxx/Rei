@@ -21,7 +21,10 @@ export function toolFields(parameters: unknown): ToolFields {
 const RECEIVED = "\n\nReceived arguments:";
 /** A top-level field the model left out or invented, in pi-ai's `  - path: message` lines. */
 const TOP_LEVEL_FIELD_ERROR = /^\s*- [^.\s]+: (missing|unknown field)\s*$/m;
+const ACTIVITY_UNKNOWN_FIELD = /^\s*-\s*activity:\s*unknown field\s*$/m;
 const MAX_HINT_FIELDS = 30;
+/** The hint shown whenever the model sends `activity` instead of the `_activity` meta field. */
+export const ACTIVITY_TYPO_HINT = 'Did you mean "_activity" (with a leading underscore)?';
 
 /**
  * The argument error without the echoed arguments: the model already has them in its own call, and echoing a long
@@ -37,5 +40,6 @@ export function conciseArgumentError(message: string, fields?: ToolFields): stri
     const more = fields.names.length > MAX_HINT_FIELDS ? `, and ${fields.names.length - MAX_HINT_FIELDS} more` : "";
     text += `\nAccepted fields: ${shown.join(", ")}${more}.`;
   }
+  if (ACTIVITY_UNKNOWN_FIELD.test(text) && !fields?.names.includes("activity")) text += `\n${ACTIVITY_TYPO_HINT}`;
   return text;
 }

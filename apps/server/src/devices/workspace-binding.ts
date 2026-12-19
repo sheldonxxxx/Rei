@@ -22,6 +22,8 @@ const BUSY = "Wait for this chat and its branches to finish, or stop them, befor
 
 export class WorkspaceBinding {
   readonly #d: WorkspaceBindingDeps;
+  /** One promise queue per tree, so concurrent bindings settle against the latest committed choice. */
+  readonly #queues = new Map<string, Promise<boolean>>();
   constructor(deps: WorkspaceBindingDeps) {
     this.#d = deps;
   }
@@ -43,18 +45,27 @@ export class WorkspaceBinding {
 
   /** Binds the chat's tree; a no-op when nothing changes. Throws 409 "workspace_busy" while the tree works. */
   async setForTree(treeId: string, stored: StoredWorkspace | null): Promise<boolean> {
+    const previous = this.#queues.get(treeId) ?? Promise.resolve(false);
+    const run = previous.catch(() => false).then(() => this.#setNow(treeId, stored));
+    this.#queues.set(treeId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.#queues.get(treeId) === run) this.#queues.delete(treeId);
+    }
+  }
+
+  async #setNow(treeId: string, stored: StoredWorkspace | null): Promise<boolean> {
     const { store, approvals, log } = this.#d;
     const before = store.workspaceOfTree(treeId);
     if (sameWorkspaceFolder(before, stored)) return false;
     const sessions = store.treeSessions(treeId);
     if (store.hasWork(treeId) || sessions.some((s) => approvals.pendingForSession(s.id).length > 0))
       throw new HttpError(409, "workspace_busy", BUSY);
+    // Close first, then commit the new workspace: watchers react once to a tree that is already closed and will
+    // reopen with tools for the new place on its next message.
+    if (!(await this.#d.trees().close(treeId))) throw new HttpError(409, "workspace_busy", BUSY);
     store.setTreeWorkspace(treeId, stored);
-    // The tree reopens with tools for the new place on its next message.
-    if (!(await this.#d.trees().close(treeId))) {
-      store.setTreeWorkspace(treeId, before ?? null);
-      throw new HttpError(409, "workspace_busy", BUSY);
-    }
     log.info("session.workspace_changed", { treeId, device: stored ? "on" : "off" });
     return true;
   }

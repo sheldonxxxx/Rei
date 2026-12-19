@@ -2,7 +2,8 @@
 // fewer tokens on multi-step work, without lowering task success? See RESULTS.md for the questions and the numbers.
 //
 // Faux part (this file, normal suite, no model): every scenario runs through the in-process server with the faux model,
-// once without Code mode (the tool calls a good agent makes) and once with it (the one script a good agent writes). The
+// once with direct tool calls (the calls a good agent makes) and once with a script (the one a good agent writes). Code
+// mode is always installed, so both arms carry its section; the comparison is the calls and turns each path takes. The
 // faux model cannot reason, so this proves the fixtures, the assertions and the metrics, and that Code mode's tools
 // work on the fixtures. It says nothing about how a real model behaves.
 //
@@ -19,7 +20,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CODEMODE_LIMITS } from "../../src/pi/codemode.ts";
 import { startSignedIn, type TestServer } from "../../test/helpers/server.ts";
-import { type Arm, cleanup, liveClient, purge, type RunMetrics, runOnce, seed, setCodeMode } from "./driver.ts";
+import { type Arm, cleanup, liveClient, purge, type RunMetrics, runOnce, seed } from "./driver.ts";
 import { SCENARIOS, type SeedIds } from "./scenarios.ts";
 
 const fauxText = (id: string, arm: Arm, ids: SeedIds): string => {
@@ -37,7 +38,6 @@ describe("code mode eval, faux model", () => {
     const key = `${scenario.id}:${arm}`;
     const cached = runs.get(key);
     if (cached) return cached;
-    await setCodeMode(server.client, arm === "on");
     const m = await runOnce(server.client, scenario, arm, {
       text: fauxText(scenario.id, arm, ids),
       timeoutMs: 40_000,
@@ -84,7 +84,8 @@ describe("code mode eval, faux model", () => {
           expect(m.scripts).toBe(0);
           expect(m.nestedCalls).toBe(0);
           expect(m.directCalls).toBeGreaterThanOrEqual(1);
-          expect(m.firstCall.codemodeSection).toBe(0);
+          // Code mode is always installed: its section is present even without calling codemode.
+          expect(m.firstCall.codemodeSection).toBeGreaterThan(0);
         }
         expect(m.firstCall.prompt).toBeGreaterThan(0);
         expect(m.wallMs).toBeGreaterThanOrEqual(0);
@@ -109,9 +110,11 @@ describe("code mode eval, faux model", () => {
       expect(off.directCalls, id).toBeGreaterThanOrEqual(9);
       expect(on.turns, id).toBeLessThan(off.turns);
     }
-    // The setting on adds its section to every conversation's first call.
-    for (const s of SCENARIOS)
-      expect((await by(s.id, "on")).firstCall.prompt, s.id).toBeGreaterThan((await by(s.id, "off")).firstCall.prompt);
+    // Code mode is always installed: both paths carry its section on the first call.
+    for (const s of SCENARIOS) {
+      expect((await by(s.id, "on")).firstCall.codemodeSection, s.id).toBeGreaterThan(0);
+      expect((await by(s.id, "off")).firstCall.codemodeSection, s.id).toBeGreaterThan(0);
+    }
     if (process.env.REI_EVAL_OUT && !process.env.REI_EVAL_URL)
       writeFileSync(process.env.REI_EVAL_OUT, JSON.stringify({ label: "faux", runs: [...runs.values()] }, null, 2));
   }, 60_000);
@@ -123,7 +126,6 @@ describe("code mode eval, inline budget (faux model)", () => {
     for (const inlineBudget of [0, 1500, 3000]) {
       const server = await startSignedIn({ config: { codemode: { ...DEFAULT_CODEMODE_LIMITS, inlineBudget } } });
       try {
-        await setCodeMode(server.client, true);
         const scenario = SCENARIOS.find((s) => s.id === "single-lookup")!;
         const m = await runOnce(server.client, scenario, "on", { text: "hello", timeoutMs: 40_000 });
         sizes[inlineBudget] = m.firstCall.codemodeSection;
@@ -143,7 +145,7 @@ describe("code mode eval, inline budget (faux model)", () => {
 const live = process.env.REI_EVAL_URL;
 describe.skipIf(!live)("code mode eval, real model (REI_EVAL_URL)", () => {
   it(
-    "runs every scenario with Code mode off and on and writes the metrics",
+    "runs every scenario with code mode always on and writes the metrics",
     async () => {
       const login = JSON.parse(
         readFileSync(process.env.REI_EVAL_LOGIN ?? "containers/.secrets/dev-login.json", "utf8"),
@@ -151,34 +153,26 @@ describe.skipIf(!live)("code mode eval, real model (REI_EVAL_URL)", () => {
         password: string;
       };
       const client = await liveClient(live!, login.password);
-      const arms = (process.env.REI_EVAL_ARMS ?? "off,on").split(",") as Arm[];
       const only = process.env.REI_EVAL_ONLY?.split(",");
       const repeat = Number(process.env.REI_EVAL_REPEAT ?? 1);
-      const wasOn =
-        ((await client.get("/api/settings/behavior")).body as { codeMode?: { enabled?: boolean } }).codeMode?.enabled ??
-        false;
       await purge(client); // fixtures a killed run left behind
       const ids = await seed(client);
       const runs: RunMetrics[] = [];
       try {
-        for (const arm of arms) {
-          await setCodeMode(client, arm === "on");
-          for (const scenario of SCENARIOS.filter((s) => !only || only.includes(s.id)))
-            for (let i = 0; i < repeat; i++) {
-              const m = await runOnce(client, scenario, arm, { text: scenario.prompt, timeoutMs: 15 * 60_000 });
-              runs.push(m);
-              console.log(
-                `${scenario.id} ${arm}: ${m.success ? "ok" : `FAIL ${m.failures.join("; ")}`} turns=${m.turns} in=${m.inputTokens} scripts=${m.scripts} nested=${m.nestedCalls} wall=${(m.wallMs / 1000).toFixed(1)}s`,
+        for (const scenario of SCENARIOS.filter((s) => !only || only.includes(s.id)))
+          for (let i = 0; i < repeat; i++) {
+            const m = await runOnce(client, scenario, "on", { text: scenario.prompt, timeoutMs: 15 * 60_000 });
+            runs.push(m);
+            console.log(
+              `${scenario.id} on: ${m.success ? "ok" : `FAIL ${m.failures.join("; ")}`} turns=${m.turns} in=${m.inputTokens} scripts=${m.scripts} nested=${m.nestedCalls} wall=${(m.wallMs / 1000).toFixed(1)}s`,
+            );
+            if (process.env.REI_EVAL_OUT)
+              writeFileSync(
+                process.env.REI_EVAL_OUT,
+                JSON.stringify({ label: process.env.REI_EVAL_LABEL ?? "", runs }, null, 2),
               );
-              if (process.env.REI_EVAL_OUT)
-                writeFileSync(
-                  process.env.REI_EVAL_OUT,
-                  JSON.stringify({ label: process.env.REI_EVAL_LABEL ?? "", runs }, null, 2),
-                );
-            }
-        }
+          }
       } finally {
-        await setCodeMode(client, wasOn);
         await cleanup(client, ids);
       }
       expect(runs.length).toBeGreaterThan(0);

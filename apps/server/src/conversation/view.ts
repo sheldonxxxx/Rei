@@ -20,7 +20,7 @@ import { sessionStream } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
 import { detailOf, SurfacesDoc, type SurfacesState } from "../surfaces/model.ts";
 import { badRequest, notFound } from "../util/errors.ts";
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 import { activeVersion, type BranchRow, chainOf, versionsByCut } from "./branches.ts";
 import { INPUT_KIND, type InputData, isInputData } from "./ledger.ts";
 import type { RunRow } from "./runs.ts";
@@ -362,15 +362,30 @@ export class ViewService {
   /** Watches a session's view: a snapshot first, then patches; `session.removed` when it is deleted. */
   async subscribe(sessionId: string, listener: (event: SessionEvent) => void): Promise<() => void> {
     const hub = this.#hub(sessionId);
-    hub.listeners.add(listener);
+    let sent = false;
+    const deliver = (event: SessionEvent) => {
+      if (event.type === "snapshot") sent = true;
+      listener(event);
+    };
+    hub.listeners.add(deliver);
     const done = () => {
-      hub.listeners.delete(listener);
+      hub.listeners.delete(deliver);
       if (hub.listeners.size === 0) this.#dropHub(hub);
+    };
+    const sendInitial = () => {
+      const view = hub.last;
+      if (sent || !view) return;
+      sent = true;
+      listener({ type: "snapshot", epoch: hub.epoch, rev: hub.rev, view });
     };
     try {
       await hub.running;
-      if (!hub.last) await this.#recompute(hub);
-      if (hub.last) listener({ type: "snapshot", epoch: hub.epoch, rev: hub.rev, view: hub.last });
+      if (!hub.last) {
+        const next = hub.running.then(() => (hub.last ? undefined : this.#recompute(hub)));
+        hub.running = next.catch(() => undefined);
+        await next;
+      }
+      sendInitial();
     } catch (error) {
       done();
       throw error;
@@ -484,8 +499,6 @@ export class ViewService {
       hub.rev = 0;
       hub.last = undefined;
       await this.#recompute(hub);
-      if (hub.last)
-        for (const fn of [...hub.listeners]) fn({ type: "snapshot", epoch: hub.epoch, rev: 0, view: hub.last });
     };
     const next = hub.running.then(run);
     hub.running = next.catch(() => undefined);
@@ -515,6 +528,7 @@ export class ViewService {
     // conversation must start with rebind's snapshot, even if a recompute was already in progress.
     if (hub.last && hub.conversationId !== row.pi_conversation_id) return;
     let next: ReiConversationViewV2;
+    const initialClose = this.#d.trees.treeCloseState(row.tree_id);
     try {
       await this.#attach(hub);
       const reuse = hub.stale ? undefined : hub.piRead;
@@ -524,7 +538,18 @@ export class ViewService {
       });
     } catch (error) {
       if (store.getSessionRow(hub.sessionId)?.pi_conversation_id !== row.pi_conversation_id) return;
-      this.#d.log.warn("view.recompute_failed", { error: error instanceof Error ? error.name : "error" });
+      const close = this.#d.trees.treeCloseState(row.tree_id);
+      const closing = close.closing || close.generation !== initialClose.generation;
+      hub.stale = true;
+      if (closing) {
+        // A workspace switch closes and reopens the tree while a view recompute is in flight. Wait for the close
+        // to settle and try again; this is not a failure to report or resync for.
+        if (this.#hubs.get(hub.sessionId) !== hub) return;
+        await close.done;
+        if (this.#hubs.get(hub.sessionId) !== hub) return;
+        return this.#recompute(hub);
+      }
+      this.#d.log.warn("view.recompute_failed", classifyError(error));
       if (hub.last) {
         // The view could not be read: clients start over with a fresh snapshot when they reconnect.
         hub.rev++;
@@ -538,7 +563,13 @@ export class ViewService {
     const previous = hub.last;
     hub.conversationId = current.pi_conversation_id;
     hub.last = next;
-    if (!previous) return;
+    if (!previous) {
+      if (hub.listeners.size > 0) {
+        const frame: SessionEvent = { type: "snapshot", epoch: hub.epoch, rev: hub.rev, view: next };
+        for (const fn of [...hub.listeners]) fn(frame);
+      }
+      return;
+    }
     const patch = diffViews(previous, next);
     if (!patch) return;
     hub.rev++;

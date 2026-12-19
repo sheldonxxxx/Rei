@@ -89,20 +89,28 @@ describe("connector tools in search_capabilities", () => {
     expect(payload).toContain("- Mail — needs sign-in");
   });
 
-  it("loads the best connector tools for a task, one by one, and lists the next best as also relevant", async () => {
+  it("suggests the best connector tools for code mode without loading them, keeping the offered tools stable", async () => {
     const s = await start(world());
     const id = await chat(s);
+    await search(s, id, { query: "zzqx" });
+    const before = offered(s, id);
     const r = await search(s, id, { query: "list calendar events" });
     expect(r.last!.isError).toBe(false);
-    expect(r.last!.text).toContain("- calendar__list_events (Calendar): Calendar connector, list_events");
     expect(r.last!.text).not.toContain("Loaded the");
+    expect(r.last!.text).toContain(
+      "Connector tools to call from a codemode script without loading them (use tools.<name>(args); approvals still apply):",
+    );
+    expect(r.last!.text).toContain("- calendar__list_events (Calendar): Calendar connector, list_events");
     const now = offered(s, id);
-    expect(now.has("calendar__list_events")).toBe(true);
+    // Code mode is offered and connector discovery is code-mode routed: the offered tool list does not change.
+    expect(now.has("codemode")).toBe(true);
+    expect([...now].sort()).toEqual([...before].sort());
+    expect(now.has("calendar__list_events")).toBe(false);
     expect(now.has("calendar__create_event")).toBe(false);
     expect(now.has("notes__search_notes")).toBe(false);
   });
 
-  it("loads at most five tools, at least half the top score, and the next eight best are listed, not loaded", async () => {
+  it("suggests at most five connector matches by default without loading any", async () => {
     const gw = new FakeMcpGateway();
     gw.add(
       "con_big",
@@ -112,12 +120,11 @@ describe("connector tools in search_capabilities", () => {
     const s = await start(gw);
     const id = await chat(s);
     const text = (await search(s, id, { query: "count widgets" })).last!.text;
-    expect(text).toContain("Loaded 5 tools:");
-    const loaded = [...offered(s, id)].filter((n) => n.startsWith("big__"));
-    expect(loaded).toHaveLength(5);
-    const also = text.slice(text.indexOf("Also relevant")).match(/^- big__thing_\d+/gm) ?? [];
-    expect(also).toHaveLength(8);
-    for (const line of also) expect(loaded).not.toContain(line.slice(2));
+    expect(text).toContain("Connector tools to call from a codemode script without loading them");
+    const suggested = text.match(/^- big__thing_\d+/gm) ?? [];
+    expect(suggested).toHaveLength(5);
+    const now = offered(s, id);
+    expect([...now].filter((n) => n.startsWith("big__"))).toEqual([]);
   });
 
   it("answers a connector's name alone with its directory and loads nothing; load then picks from it", async () => {
@@ -140,7 +147,9 @@ describe("connector tools in search_capabilities", () => {
     const text = r.last!.text;
     expect(text).toContain('"Notes" is a connector, not a tool. Notes has 4 tools; none was loaded.');
     expect(text).toContain("- notes__delete_note: Delete a note for good.");
-    expect(text).toContain("search_notes is a connector tool's own name; load it as notes__search_notes.");
+    expect(text).toContain(
+      "search_notes is a connector tool's own name; call notes__search_notes from a codemode script.",
+    );
     expect(text).toContain("Not found: search_notes, nothing_here.");
     expect(text).not.toContain("Not found: Notes");
     expect([...offered(s, id)].some((n) => n.startsWith("notes__"))).toBe(false);
@@ -529,6 +538,201 @@ describe("calling a connector tool", () => {
     await s.host.plane.adapter.trees.syncConnectors();
     gw.down = true;
     expect((await callTool(s, id, "notes__search_notes", {})).last!.text).toMatch(/could not be reached right now/);
+  });
+
+  it("maps an MCP timeout to a 504 mcp_timeout and tells the model remote work may still be running", async () => {
+    const gw = world();
+    const timedFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname.endsWith("/call")) {
+        const error = new Error("socket timeout");
+        error.name = "TimeoutError";
+        throw error;
+      }
+      return gw.fetch(input, init);
+    };
+    const s = await startSignedIn({
+      fetchImpl: timedFetch,
+      mcp: { gatewayUrl: "http://gateway.test" },
+    });
+    server = s;
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const result = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(result.last!.isError).toBe(true);
+    expect(result.last!.text).toMatch(/timed out/i);
+    expect(result.last!.text).toMatch(/may still be running/i);
+    expect(result.last!.text).not.toMatch(/could not be reached/i);
+    expect(result.last!.text).not.toContain("<harness>");
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_timeout");
+  });
+
+  it("maps a timeout while reading the gateway response body to mcp_timeout, not an empty result", async () => {
+    const gw = world();
+    const bodyTimeout: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname.endsWith("/call")) {
+        return {
+          status: 200,
+          ok: true,
+          json: async () => {
+            const error = new Error("body timeout");
+            error.name = "TimeoutError";
+            throw error;
+          },
+        } as unknown as Response;
+      }
+      return gw.fetch(input, init);
+    };
+    const s = await startSignedIn({ fetchImpl: bodyTimeout, mcp: { gatewayUrl: "http://gateway.test" } });
+    server = s;
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const result = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(result.last!.isError).toBe(true);
+    expect(result.last!.text).toMatch(/timed out/i);
+    expect(result.last!.text).toMatch(/may still be running/i);
+    expect(result.last!.text).not.toMatch(/could not be reached/i);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_timeout");
+  });
+
+  it("does not call a schema rejection unreachable, and keeps genuine gateway outages unreachable", async () => {
+    const gw = world();
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await setProfile(s, id, "relaxed");
+    gw.callReply = () => ({
+      status: 502,
+      json: {
+        error: {
+          code: "mcp_tool_error",
+          message:
+            'The MCP server rejected the request or arguments: Invalid JSON payload received. Unknown name "activity".',
+        },
+      },
+    });
+    const rejected = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(rejected.last!.isError).toBe(true);
+    expect(rejected.last!.text).toMatch(/rejected the request or arguments/i);
+    expect(rejected.last!.text).toContain('Unknown name "activity"');
+    expect(rejected.last!.text).not.toMatch(/could not be reached/i);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.errorCode).toBe("mcp_tool_error");
+
+    gw.callReply = () => ({
+      status: 502,
+      json: { error: { code: "gateway_unavailable", message: "The gateway could not be reached." } },
+    });
+    const unavailable = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(unavailable.last!.text).toMatch(/could not be reached right now/i);
+
+    gw.callReply = () => ({
+      status: 502,
+      json: { error: { code: "mcp_error", message: "The MCP server failed the request: upstream closed." } },
+    });
+    const failedServer = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(failedServer.last!.text).toMatch(/failed:/i);
+    expect(failedServer.last!.text).not.toMatch(/could not be reached right now/i);
+  });
+
+  it("keeps non-call gateway timeouts from claiming a remote tool may still be running", async () => {
+    const timedFetch: typeof fetch = async () => {
+      throw Object.assign(new Error("Headers Timeout Error"), {
+        name: "HeadersTimeoutError",
+        code: "UND_ERR_HEADERS_TIMEOUT",
+      });
+    };
+    server = await startSignedIn({ fetchImpl: timedFetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const res = await server.client.get("/api/connectors");
+    expect(res.status).toBe(504);
+    expect(res.body.error).toMatchObject({ code: "gateway_timeout" });
+    expect(res.body.error.message).not.toMatch(/may still be running/i);
+  });
+
+  it("maps a non-call response body timeout to gateway_timeout", async () => {
+    const bodyTimeout: typeof fetch = async () =>
+      ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          const error = new Error("body timeout");
+          error.name = "TimeoutError";
+          throw error;
+        },
+      }) as unknown as Response;
+    server = await startSignedIn({ fetchImpl: bodyTimeout, mcp: { gatewayUrl: "http://gateway.test" } });
+    const res = await server.client.get("/api/connectors");
+    expect(res.status).toBe(504);
+    expect(res.body.error).toMatchObject({ code: "gateway_timeout" });
+    expect(res.body.error.message).toMatch(/request timed out/i);
+  });
+
+  it("refuses stray activity locally before calling the gateway, unless the tool declares activity", async () => {
+    const gw = world();
+    gw.tools.set("con_notes", [
+      ...gw.tools.get("con_notes")!,
+      {
+        ...tool("labeled_note", "Add a labeled note.", { readOnlyHint: true }),
+        inputSchema: {
+          type: "object",
+          properties: { q: { type: "string" }, activity: { type: "string" } },
+        },
+      },
+    ]);
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes", "notes__labeled_note"] });
+    const before = gw.requests.length;
+    const stray = await callTool(s, id, "notes__search_notes", { q: "receipt", activity: "Checking notes" });
+    expect(stray.last!.isError).toBe(true);
+    expect(stray.last!.text).toContain('Did you mean "_activity"');
+    expect(gw.requests.length).toBe(before);
+    expect(gw.calls).toEqual([]);
+    expect((await pending(s)).length).toBe(0);
+
+    const declared = await callTool(s, id, "notes__labeled_note", { q: "receipt", activity: "Checking labels" });
+    expect(declared.last!.isError).toBe(false);
+    expect(gw.calls.at(-1)).toMatchObject({
+      connector: "con_notes",
+      tool: "labeled_note",
+      args: { q: "receipt", activity: "Checking labels" },
+    });
+  });
+
+  it("records mcp_tool_error for an MCP result flagged isError", async () => {
+    const gw = world();
+    gw.callReply = () => ({ json: { isError: true, text: "Note not found", structured: null, truncated: false } });
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const failed = await callTool(s, id, "notes__search_notes", {});
+    expect(failed.last!.isError).toBe(true);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((st) => st.type === "tool.call" && st.toolName === "notes__search_notes")
+      .at(-1);
+    expect(step?.status).toBe("error");
+    expect(step?.errorCode).toBe("mcp_tool_error");
   });
 });
 

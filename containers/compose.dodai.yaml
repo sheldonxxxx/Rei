@@ -69,6 +69,9 @@ services:
       GATEWAY_REI_BUDGET: ${GATEWAY_REI_BUDGET:-}
       # Explicit hostname exceptions for local MCP servers. Empty by default.
       GATEWAY_MCP_DEV_HOSTS: ${GATEWAY_MCP_DEV_HOSTS:-}
+      # MCP tool call limits in ms: idle, and total with progress. Blank: the defaults in docs/installation.md.
+      GATEWAY_MCP_CALL_TIMEOUT_MS: ${GATEWAY_MCP_CALL_TIMEOUT_MS:-}
+      GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: ${GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS:-}
       # Web search (providers, Exa auth, an external SearXNG, every API key) is configured in the web app, not here.
       GATEWAY_EMBEDDING_URL: ${GATEWAY_EMBEDDING_URL:-}
       GATEWAY_EMBEDDING_MODEL: ${GATEWAY_EMBEDDING_MODEL:-}

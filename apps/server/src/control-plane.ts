@@ -30,7 +30,7 @@ import { KNOWLEDGE_FUSION, KnowledgeMeaning } from "./knowledge/meaning.ts";
 import { KnowledgeService } from "./knowledge/service.ts";
 import { LibraryService } from "./library/service.ts";
 import { ConnectorToolDirectory } from "./mcp/connector-tools.ts";
-import { McpService } from "./mcp/service.ts";
+import { DEFAULT_MCP_CALL_TIMEOUT_MS, McpService } from "./mcp/service.ts";
 import type { MediaWorker } from "./media/types.ts";
 import { BackgroundMemoryReview } from "./memory/background-review.ts";
 import { Embedder, type EmbedderConfig, type EmbedderDeps } from "./memory/embedder.ts";
@@ -165,8 +165,10 @@ export interface ControlPlaneConfig {
   maxModelCallsPerRun: number;
   /** Loop guard: wall-clock time one run may take (default 30 minutes). */
   maxRunMs: number;
-  /** Code mode's sandbox: script deadline, VM heap and scripts at once (the Runtime setting turns code mode on). */
+  /** Code mode's sandbox: script deadline, VM heap and scripts at once. Always available to agents. */
   codemode: CodemodeLimits;
+  /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. Default 655 s. */
+  mcpCallTimeoutMs: number;
   exec: ExecConfig;
   browser: BrowserConfig;
   /** The embedder history search uses; unset: keyword search only (the index state is "off"). */
@@ -190,6 +192,7 @@ export const DEFAULT_CONFIG: ControlPlaneConfig = {
   maxModelCallsPerRun: 50,
   maxRunMs: 30 * 60_000,
   codemode: DEFAULT_CODEMODE_LIMITS,
+  mcpCallTimeoutMs: DEFAULT_MCP_CALL_TIMEOUT_MS,
   exec: { mode: "off" },
   browser: { mode: "off" },
 };
@@ -253,7 +256,14 @@ export interface ControlPlaneDeps {
   /** The web tools' outside connections (the Node host builds the egress client from `exec.egressProxy`). */
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
-  mcp?: { gatewayUrl?: string };
+  mcp?: {
+    gatewayUrl?: string;
+    callTimeoutMs?: number;
+    fetch?: typeof fetch;
+    /** Device MCP call limits (gateway defaults apply; tests may shorten them). */
+    deviceCallTimeoutMs?: number;
+    deviceMaxTotalTimeoutMs?: number;
+  };
   /** Tests: override the decision model client or provider connections used for Home delegation routing. */
   delegationRouter?: {
     decisionClient?: DecisionClient;
@@ -423,7 +433,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const knowledge = new KnowledgeService(store);
   const knowledgeMcpTokens = new KnowledgeMcpTokenStore({ db, knowledge, clock, log });
   const spaces = new SpaceService(store);
-  const recorder = new StepRecorder(db, deps.traceBlobs, clock, log);
+  const recorder = new StepRecorder(db, deps.traceBlobs, clock, log, (sessionId, at) =>
+    store.touchSessionActivity(sessionId, at),
+  );
   const sessionHost: SessionHostRef = { current: undefined };
   const browserRef: BrowserRef = { current: undefined };
   const takeoverStore = new TakeoverStore(store);
@@ -473,8 +485,13 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     log,
     gatewayUrl: deps.mcp?.gatewayUrl ?? config.gatewayUrl,
     token: () => deps.standin.read(),
-    fetchImpl: deps.fetchImpl,
+    fetchImpl: deps.fetchImpl ?? deps.mcp?.fetch,
     devices: deviceLinks,
+    callTimeoutMs: deps.mcp?.callTimeoutMs ?? config.mcpCallTimeoutMs,
+    ...(deps.mcp?.deviceCallTimeoutMs !== undefined ? { deviceCallTimeoutMs: deps.mcp.deviceCallTimeoutMs } : {}),
+    ...(deps.mcp?.deviceMaxTotalTimeoutMs !== undefined
+      ? { deviceMaxTotalTimeoutMs: deps.mcp.deviceMaxTotalTimeoutMs }
+      : {}),
   });
   const plugins = new PluginService(store, skillStore, mcp);
   const connectorTools = new ConnectorToolDirectory({ mcp, store, plugins });
@@ -848,8 +865,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       onChange: (s) => {
         runtime.setOutputCap(s.generation.maxOutputTokens);
         runtime.setNativeSearch(s.search.useOpenAiNativeSearch);
-        // Open trees install or drop the codemode tool between model requests.
-        trees.syncCodemode();
       },
     },
     modelCatalog,

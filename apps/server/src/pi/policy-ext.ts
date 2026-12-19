@@ -3,7 +3,14 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Tool, ToolCall } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
-import type { Extension, HookApi, JsonObject, SignalKey, ToolRegistration } from "@earendil-works/pi-durable";
+import type {
+  Extension,
+  HookApi,
+  JsonObject,
+  SignalKey,
+  ToolHooks,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
 import { defineExtension, defineTool, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { str } from "@earendil-works/pi-schema";
 import {
@@ -121,6 +128,7 @@ export class ToolCatalog {
   readonly #tools = new Map<string, ToolPolicy>();
   readonly #descriptions = new Map<string, string>();
   readonly #fields = new Map<string, ToolFields>();
+  readonly #treeFields = new Map<string, Map<string, ToolFields>>();
   readonly approvalTools = new Map<string, Tool>();
   /** Installed by the central policy, used at the MCP execution boundary. */
   readonly executionGuards = new Map<string, ExecutionGuard>();
@@ -151,12 +159,26 @@ export class ToolCatalog {
   get(name: string): ToolPolicy | undefined {
     return this.#tools.get(name);
   }
-  /** The tool's declared top-level fields, for argument error hints. */
-  setFields(name: string, fields: ToolFields): void {
-    this.#fields.set(name, fields);
+  /** The tool's declared top-level fields, for argument error hints; with `treeId`, only that tree's view. */
+  setFields(name: string, fields: ToolFields, treeId?: string): void {
+    if (treeId === undefined) {
+      this.#fields.set(name, fields);
+      return;
+    }
+    let tree = this.#treeFields.get(treeId);
+    if (!tree) {
+      tree = new Map();
+      this.#treeFields.set(treeId, tree);
+    }
+    tree.set(name, fields);
   }
-  fields(name: string): ToolFields | undefined {
-    return this.#fields.get(name);
+  fields(name: string, treeId?: string): ToolFields | undefined {
+    return (treeId !== undefined ? this.#treeFields.get(treeId)?.get(name) : undefined) ?? this.#fields.get(name);
+  }
+  /** Drops a closed tree's overrides and execution guard so the catalog does not grow with every tree opened. */
+  forgetTree(treeId: string): void {
+    this.#treeFields.delete(treeId);
+    this.executionGuards.delete(treeId);
   }
   names(): string[] {
     return [...this.#tools.keys()];
@@ -211,10 +233,11 @@ export function policyTool<P extends object>(
   catalog: ToolCatalog,
   policy: ToolPolicy,
   tool: ToolRegistration<P>,
+  treeId?: string,
 ): ToolRegistration<P> {
   catalog.add(tool.name, policy, tool.description);
   const fields = toolFields(tool.parameters);
-  catalog.setFields(tool.name, fields);
+  catalog.setFields(tool.name, fields, treeId);
   const registered = defineTool({
     ...tool,
     parameters: {
@@ -255,10 +278,10 @@ function activityLabel(args: JsonObject): string | undefined {
   );
 }
 
-export const ACTIVITY_PARAM = "Short label for the user, in their language (see tool_activity).";
+export const ACTIVITY_PARAM = "Short label for the user, in the preferred reply language (see tool_activity).";
 
 export const ACTIVITY_NOTE =
-  "For each tool call, provide _activity: a brief, plain-language label describing what you are doing, in the user's language. Use a few words, such as ‘Read the project settings’ or ‘Compare flight prices’. Do not include secrets or claim the action has succeeded. The app displays progress and completion status automatically.";
+  "For each tool call, provide _activity: a brief, plain-language label describing what you are doing, in the reply language. An explicit reply-language preference in the user's profile or instructions takes precedence; otherwise use the language the user writes in. Use a few words, such as ‘Read the project settings’ or ‘Compare flight prices’. Do not include secrets or claim the action has succeeded. The app displays progress and completion status automatically.";
 
 /** What the policy decided about one call of one tool in one session. */
 export interface ToolEvaluation {
@@ -500,6 +523,8 @@ export interface PolicyDeps {
   recorder?: StepRecorder;
   /** The allow list of a trigger: what its runs may do without asking; undefined when the trigger is gone. */
   triggerAllow?: (triggerId: string) => TriggerAllow[] | undefined;
+  /** A script's nested call was decided or ended: whether it is parked until a person acts. */
+  onScriptCall?: (scriptTaskId: string, callId: string, parked: boolean) => void;
 }
 
 export const blockedText = (n: number): string =>
@@ -524,6 +549,20 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
  */
 export function createPolicyExtension(deps: PolicyDeps): Extension {
   const { store, approvals, catalog, log, recorder } = deps;
+
+  /** Every sleep of the policy hook waits for a person (an approval, or the browser the user controls). */
+  const reportScriptCall =
+    (decide: NonNullable<ToolHooks["beforeTool"]>): NonNullable<ToolHooks["beforeTool"]> =>
+    async (call, api, context) => {
+      let parked = false;
+      try {
+        const decision = await decide(call, api, context);
+        parked = decision?.sleep !== undefined;
+        return decision;
+      } finally {
+        if (call.parent) deps.onScriptCall?.(String(call.parent.taskId), call.id, parked);
+      }
+    };
 
   // An approval records a definition-bound hash. Older/unbound approvals cannot confer MCP authority.
   const authorizationFor = async (
@@ -785,7 +824,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
     sections: [section("approvals", () => APPROVALS_NOTE), section("tool_activity", () => ACTIVITY_NOTE)],
     hooks: [
       hook(ToolTask, {
-        beforeTool: async (call, api, context) => {
+        beforeTool: reportScriptCall(async (call, api, context) => {
           if (deps.internalExecution)
             return deps.internalExecution.authorize(String(api.conversationId), call.name)
               ? undefined
@@ -896,7 +935,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           const retryId =
             retryApproval?.consumed_by && retryApproval.consumed_by !== String(api.taskId) ? undefined : retryRequest;
           // A script's nested call (`call.parent`) that needs approval parks on the single-task path like a direct call,
-          // and its script waits on the promise, up to the script's deadline. Grouped reads stay direct-only: they read
+          // and its script waits on the promise; its deadline stands still meanwhile. Grouped reads stay direct-only: they read
           // the assistant entry, which holds no nested calls. A nested ask in a trigger session blocks at once with the
           // approval number and no checkpoint, so the script fails fast.
           const nestedBlocksAtOnce = call.parent !== undefined && isTriggerSession(session);
@@ -1157,12 +1196,13 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             return blocked(blockedText(made.number), "ask", actionClass, summary, made.approval.id);
           };
           return authorize(checkpointState);
-        },
+        }),
         // Every result the tool task writes: an executed call's ends its step as ok or error; one the Harness wrote itself
         // (not executed) ends it as not_executed with Pi's diagnostic code. A block keeps the step the hook ended. Steps
         // are keyed by the tool call, so a hook that runs again after a crash rewrites the same row.
         afterTool: async (call, harnessResult, api, context) => {
-          const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name));
+          if (call.parent) deps.onScriptCall?.(String(call.parent.taskId), call.id, false);
+          const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name, deps.treeId));
           const session = store.sessionByConversation(deps.treeId, String(api.conversationId));
           const code = harnessCode(result.diagnostics);
           if (session) {
@@ -1207,11 +1247,16 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               input: executionArgs(call.arguments as JsonObject),
               parentToolCallId: call.parent?.callId,
             });
+            const executedError = code === undefined && result.isError === true ? executedErrorCode(result) : undefined;
             await recorder!.finishTool(step, {
               status: code === undefined ? (result.isError ? "error" : "ok") : "not_executed",
               isError: result.isError === true,
               output: result.output ?? [],
-              ...(code !== undefined ? { errorCode: code } : {}),
+              ...(code !== undefined
+                ? { errorCode: code }
+                : executedError !== undefined
+                  ? { errorCode: executedError }
+                  : {}),
               ...(code === undefined && result.details !== undefined ? stepDetails(call.name, result.details) : {}),
             });
           });
@@ -1234,6 +1279,23 @@ function stepDetails(toolName: string, details: unknown): { details?: unknown } 
     if (Array.isArray(calls)) return { details: { calls } };
   }
   return {};
+}
+
+/** A stable code for an executed tool error: its structured diagnostic, model-hidden MCP code, else generic. */
+function executedErrorCode(result: {
+  diagnostics?: readonly { severity?: string; code?: string }[];
+  details?: unknown;
+}): string {
+  const diagnostic = result.diagnostics?.find(
+    (d) => d.severity === "error" && typeof d.code === "string" && d.code.length > 0,
+  );
+  if (diagnostic?.code) return diagnostic.code;
+  const details = result.details;
+  if (details !== null && typeof details === "object" && !Array.isArray(details)) {
+    const code = (details as { errorCode?: unknown }).errorCode;
+    if (typeof code === "string" && code.length > 0) return code;
+  }
+  return "tool_error";
 }
 
 /**

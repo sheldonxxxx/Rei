@@ -126,6 +126,9 @@ export interface GatewayDeps {
     /** Hostnames allowed over plain http and exempt from the public-host rule (tests, a local MCP server). */
     devHosts?: readonly string[];
     callTimeoutMs?: number;
+    maxTotalTimeoutMs?: number;
+    /** Node host injects a long-wait fetch; tests keep the Web fetch seam. */
+    fetch?: typeof fetch;
   };
   /** VAPID `sub` claim for Web Push (a mailto: or https: URL). */
   vapidSubject?: string;

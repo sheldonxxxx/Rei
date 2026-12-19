@@ -194,8 +194,6 @@ export interface BehaviorSettings {
   discovery: { maxConnectorTools: number; maxSkills: number };
   /** Web search: `useOpenAiNativeSearch` lets OpenAI models search with OpenAI's built-in tool instead of web_search. */
   search: { useOpenAiNativeSearch: boolean };
-  /** Code mode: the model may write a short script that calls its tools, as one extra tool. Off by default. */
-  codeMode: { enabled: boolean };
   /** Home chat delegation routing: calls a connected decision model before a Home reply to inject an advisory hint. Off by default. */
   delegationRouting: { enabled: boolean; model: string | null };
   /**

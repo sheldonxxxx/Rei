@@ -28,6 +28,7 @@ import {
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { classifyError, type Logger } from "@rei/logging";
+import { errorCauses, isTimeoutError } from "@rei/network";
 import type {
   ConnectorAuth,
   ConnectorStatus,
@@ -36,7 +37,7 @@ import type {
   McpConnectorCallResult,
   McpToolInfo,
 } from "@rei/protocol";
-import { flattenResult, GMAIL_MCP_URL, toToolInfo } from "@rei/protocol";
+import { flattenResult, GMAIL_MCP_URL, MCP_ERROR_CODES, mcpToolCallOptions, toToolInfo } from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
@@ -52,8 +53,9 @@ const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_TOOLS_TTL_MS = 10 * 60_000;
 const CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 15_000;
-const CALL_TIMEOUT_MS = 90_000;
 const NAME_MAX = 80;
+/** 4xx statuses a server gives for something other than the request's shape or arguments. */
+const NOT_ABOUT_ARGUMENTS = new Set([401, 403, 404, 429]);
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.drafts",
@@ -123,6 +125,7 @@ export interface ConnectorServiceDeps {
   /** Hosts exempt from the https and public-host rules (tests; a local MCP server). */
   devHosts: readonly string[];
   callTimeoutMs?: number;
+  maxTotalTimeoutMs?: number;
 }
 
 /** Gmail allows anonymous discovery, including for connectors saved before OAuth was required. */
@@ -179,7 +182,7 @@ type ToolCatalog = { tools: McpToolInfo[]; fetchedAt: number };
 
 export function createConnectorService(deps: ConnectorServiceDeps) {
   const { redactor, now } = deps;
-  const callTimeout = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
+  const callOptions = mcpToolCallOptions(deps.callTimeoutMs, deps.maxTotalTimeoutMs);
   const toolCache = new Map<
     string,
     { authentication: TokenAuthentication; tools: McpToolInfo[]; fetchedAt: number; expiresAt: number }
@@ -214,7 +217,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
 
   async function get(id: string): Promise<ConnectorRecord> {
     const rec = (await load()).connectors[id];
-    if (!rec) throw new HttpError(404, "connector_not_found", "No such connector.");
+    if (!rec) throw new HttpError(404, MCP_ERROR_CODES.connectorNotFound, "No such connector.");
     return rec;
   }
 
@@ -264,7 +267,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       });
     } catch (cause) {
-      throw new HttpError(502, "connector_unreachable", `Could not reach the server: ${describe(cause)}`);
+      throw new HttpError(502, MCP_ERROR_CODES.connectorUnreachable, `Could not reach the server: ${describe(cause)}`);
     }
     await res.body?.cancel().catch(() => {});
     if (res.status !== 401) return { unauthorized: false };
@@ -501,7 +504,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         },
       };
     });
-    if (!saved) throw new HttpError(404, "connector_not_found", "The connector was removed.");
+    if (!saved) throw new HttpError(404, MCP_ERROR_CODES.connectorNotFound, "The connector was removed.");
     toolCache.delete(owner.id);
     deps.log.info("mcp.oauth_finished", { connectorId: owner.id });
     // Learn the tool count now; a failure here is not the sign-in's.
@@ -561,7 +564,11 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           deps.log.info("mcp.oauth_refresh_refused", { connectorId: id });
           throw new NeedsAuthError(describe(cause));
         }
-        throw new HttpError(502, "connector_unreachable", `Could not refresh the sign-in: ${describe(cause)}`);
+        throw new HttpError(
+          502,
+          MCP_ERROR_CODES.connectorUnreachable,
+          `Could not refresh the sign-in: ${describe(cause)}`,
+        );
       }
     })().finally(() => void refreshing.delete(id));
     refreshing.set(id, run);
@@ -586,9 +593,13 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     return token;
   }
 
-  async function withClient<T>(rec: ConnectorRecord, fn: (client: Client) => Promise<T>): Promise<T> {
+  async function withClient<T>(
+    rec: ConnectorRecord,
+    fn: (client: Client, markToolCall: () => void) => Promise<T>,
+  ): Promise<T> {
     const id = rec.id;
     let needsAuth = false;
+    let inToolCall = false;
     const authProvider: AuthProvider | undefined =
       rec.auth === "none" || rec.tokenHeader
         ? undefined
@@ -628,16 +639,36 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     });
     try {
       await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
-      return await fn(client);
+      return await fn(client, () => {
+        inToolCall = true;
+      });
     } catch (cause) {
-      throw await translate(rec, cause, needsAuth);
+      throw await translate(rec, cause, needsAuth, inToolCall ? "tool" : "request");
     } finally {
       await client.close().catch(() => {});
     }
   }
 
+  /**
+   * Whether the upstream refused the request shape or arguments, which a changed request can fix. Other 4xx answers (no
+   * sign-in, no permission, no such endpoint or session, too many requests) are not about the arguments.
+   */
+  function isRejectedRequest(cause: unknown): boolean {
+    for (const item of errorCauses(cause)) {
+      if (item instanceof ProtocolError) return true;
+      if (item instanceof SdkHttpError && item.status >= 400 && item.status < 500)
+        return !NOT_ABOUT_ARGUMENTS.has(item.status);
+    }
+    return false;
+  }
+
   /** What went wrong with an MCP request, as an HttpError; records `needs_auth` on the connector when that is it. */
-  async function translate(rec: ConnectorRecord, cause: unknown, needsAuth: boolean): Promise<HttpError> {
+  async function translate(
+    rec: ConnectorRecord,
+    cause: unknown,
+    needsAuth: boolean,
+    callKind: "tool" | "request",
+  ): Promise<HttpError> {
     if (cause instanceof HttpError) return cause;
     const unauthorized =
       needsAuth ||
@@ -660,9 +691,32 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
             }
           : r,
       );
-      return new HttpError(409, "needs_auth", message);
+      return new HttpError(409, MCP_ERROR_CODES.needsAuth, message);
     }
-    return new HttpError(502, "mcp_error", `The MCP server failed the request: ${describe(cause)}`, { cause });
+    if (isTimeoutError(cause))
+      return callKind === "tool"
+        ? new HttpError(
+            504,
+            MCP_ERROR_CODES.timeout,
+            `The MCP tool call timed out after waiting; it may still be running on the remote service. Check before retrying side-effecting calls (${describe(cause)}).`,
+            { cause },
+          )
+        : new HttpError(
+            504,
+            MCP_ERROR_CODES.requestTimeout,
+            `The MCP request timed out before the server answered (${describe(cause)}).`,
+            { cause },
+          );
+    if (isRejectedRequest(cause))
+      return new HttpError(
+        502,
+        MCP_ERROR_CODES.toolError,
+        `The MCP server rejected the request or arguments: ${describe(cause)}`,
+        { cause },
+      );
+    return new HttpError(502, MCP_ERROR_CODES.mcpError, `The MCP server failed the request: ${describe(cause)}`, {
+      cause,
+    });
   }
 
   /** Lists the tools (fresh from the server) and keeps them for the cache. */
@@ -696,7 +750,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
   async function tools(id: string, refreshCache: boolean): Promise<ToolCatalog> {
     const rec = await get(id);
     if (rec.auth === "oauth" && (!rec.oauth?.tokens || rec.status === "needs_auth"))
-      throw new HttpError(409, "needs_auth", rec.error ?? "Sign in to this connector first.");
+      throw new HttpError(409, MCP_ERROR_CODES.needsAuth, rec.error ?? "Sign in to this connector first.");
     const hit = toolCache.get(id);
     if (
       !refreshCache &&
@@ -720,7 +774,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       return current.result;
     const result = fetchTools(rec)
       .catch(async (cause: unknown) => {
-        if (cause instanceof HttpError && cause.code !== "needs_auth")
+        if (cause instanceof HttpError && cause.code !== MCP_ERROR_CODES.needsAuth)
           await update(id, (r) =>
             listing.get(id)?.connector === rec &&
             sameTokenAuthentication(r, rec) &&
@@ -772,7 +826,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       typeof input.stepId === "string" ? input.stepId.replace(/[^\x21-\x7e]/g, "_").slice(0, 128) || null : null;
     const rec = await get(id);
     if (rec.auth === "oauth" && (!rec.oauth?.tokens || rec.status === "needs_auth"))
-      throw new HttpError(409, "needs_auth", rec.error ?? "Sign in to this connector first.");
+      throw new HttpError(409, MCP_ERROR_CODES.needsAuth, rec.error ?? "Sign in to this connector first.");
     const confirmationId = input.confirmationId;
     if (confirmationId !== undefined && (input.formConfirmations !== true || typeof confirmationId !== "string"))
       throw new HttpError(400, "bad_request", "Invalid MCP confirmation.");
@@ -783,7 +837,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     const t0 = performance.now();
     let record: Pick<GatewayCallRecord, "status" | "error"> = { status: 200, error: null };
     try {
-      const raw = await withClient(rec, async (client) => {
+      const raw = await withClient(rec, async (client, markToolCall) => {
         // Bound app-server calls bypass every catalog cache, on the same connection used for tools/call.
         {
           const expected = input.expected as { connector?: unknown; tool?: unknown } | null;
@@ -803,15 +857,17 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           ) {
             throw new HttpError(
               409,
-              "tool_changed",
+              MCP_ERROR_CODES.toolChanged,
               "The connector or tool definition changed after authorization. Nothing was executed; inspect and approve it again.",
             );
           }
           const callArgs = args as Record<string, unknown>;
-          if (input.formConfirmations !== true)
+          if (input.formConfirmations !== true) {
+            markToolCall();
             return {
-              result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, { timeout: callTimeout }),
+              result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, callOptions),
             };
+          }
 
           const binding = b64u.encode(
             new Uint8Array(
@@ -838,11 +894,12 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
             deps.log.info("mcp.confirmation_accepted", { connectorId: id, stepId });
           }
 
+          markToolCall();
           const outcome = await callWithConfirmation(
             client,
             matches[0]!,
             callArgs,
-            callTimeout,
+            callOptions,
             confirmation?.response,
           );
           if ("result" in outcome) return outcome;
@@ -865,12 +922,16 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       });
       if ("confirmation" in raw) return raw;
       const result = flattenResult(raw.result);
-      if (result.isError) record = { status: 200, error: { code: "tool_error" } };
+      if (result.isError) record = { status: 200, error: { code: MCP_ERROR_CODES.toolError } };
       return { ...result, text: redactor.redact(result.text), structured: redactValue(result.structured) };
     } catch (cause) {
       // A JSON-RPC error (unknown tool, bad arguments) is something the model can read and react to.
-      if (cause instanceof HttpError && cause.code === "mcp_error" && cause.cause instanceof ProtocolError) {
-        record = { status: 200, error: { code: "tool_error" } };
+      if (
+        cause instanceof HttpError &&
+        (cause.code === MCP_ERROR_CODES.mcpError || cause.code === MCP_ERROR_CODES.toolError) &&
+        cause.cause instanceof ProtocolError
+      ) {
+        record = { status: 200, error: { code: MCP_ERROR_CODES.toolError } };
         return { isError: true, text: safe(cause.cause.message), structured: null, truncated: false };
       }
       if (cause instanceof HttpError) record = { status: cause.status, error: { code: cause.code } };

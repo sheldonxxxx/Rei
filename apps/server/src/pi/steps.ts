@@ -98,12 +98,20 @@ export class StepRecorder {
   readonly #traceBlobs: BlobStore;
   readonly #clock: Clock;
   readonly #log: Logger;
+  readonly #touchSessionActivity: ((sessionId: string, at: number) => void) | undefined;
 
-  constructor(db: Db, traceBlobs: BlobStore, clock: Clock, log: Logger) {
+  constructor(
+    db: Db,
+    traceBlobs: BlobStore,
+    clock: Clock,
+    log: Logger,
+    touchSessionActivity?: (sessionId: string, at: number) => void,
+  ) {
     this.#db = db;
     this.#traceBlobs = traceBlobs;
     this.#clock = clock;
     this.#log = log;
+    this.#touchSessionActivity = touchSessionActivity;
   }
 
   begin(info: {
@@ -220,6 +228,7 @@ export class StepRecorder {
       return true;
     });
     if (!recorded) return;
+    if (step.sessionId) this.#touchSessionActivity?.(step.sessionId, now);
     this.#log.debug("step.finished", {
       stepId: step.id,
       status,
@@ -413,8 +422,8 @@ export class StepRecorder {
       details?: unknown;
     },
   ): Promise<void> {
-    const row = this.#db.get<{ started_at: number; latency_ms: number | null }>(
-      "SELECT started_at, latency_ms FROM steps WHERE id = ?",
+    const row = this.#db.get<{ started_at: number; latency_ms: number | null; session_id: string | null }>(
+      "SELECT started_at, latency_ms, session_id FROM steps WHERE id = ?",
       stepId,
     );
     if (!row) return;
@@ -458,6 +467,8 @@ export class StepRecorder {
       result.errorCode ?? null,
       stepId,
     );
+    if (row.session_id && result.status !== "not_executed")
+      this.#touchSessionActivity?.(row.session_id, this.#clock.now());
   }
 
   /**

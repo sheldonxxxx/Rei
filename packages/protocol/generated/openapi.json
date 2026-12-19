@@ -33642,18 +33642,6 @@
                           ],
                           "additionalProperties": false
                         },
-                        "codeMode": {
-                          "type": "object",
-                          "properties": {
-                            "enabled": {
-                              "type": "boolean"
-                            }
-                          },
-                          "required": [
-                            "enabled"
-                          ],
-                          "additionalProperties": false
-                        },
                         "delegationRouting": {
                           "type": "object",
                           "properties": {
@@ -33712,7 +33700,6 @@
                         "generation",
                         "discovery",
                         "search",
-                        "codeMode",
                         "delegationRouting",
                         "chat",
                         "devices"
@@ -33821,18 +33808,6 @@
                           ],
                           "additionalProperties": false
                         },
-                        "codeMode": {
-                          "type": "object",
-                          "properties": {
-                            "enabled": {
-                              "type": "boolean"
-                            }
-                          },
-                          "required": [
-                            "enabled"
-                          ],
-                          "additionalProperties": false
-                        },
                         "delegationRouting": {
                           "type": "object",
                           "properties": {
@@ -33891,7 +33866,6 @@
                         "generation",
                         "discovery",
                         "search",
-                        "codeMode",
                         "delegationRouting",
                         "chat",
                         "devices"
@@ -34118,18 +34092,6 @@
                           ],
                           "additionalProperties": false
                         },
-                        "codeMode": {
-                          "type": "object",
-                          "properties": {
-                            "enabled": {
-                              "type": "boolean"
-                            }
-                          },
-                          "required": [
-                            "enabled"
-                          ],
-                          "additionalProperties": false
-                        },
                         "delegationRouting": {
                           "type": "object",
                           "properties": {
@@ -34188,7 +34150,6 @@
                         "generation",
                         "discovery",
                         "search",
-                        "codeMode",
                         "delegationRouting",
                         "chat",
                         "devices"
@@ -34297,18 +34258,6 @@
                           ],
                           "additionalProperties": false
                         },
-                        "codeMode": {
-                          "type": "object",
-                          "properties": {
-                            "enabled": {
-                              "type": "boolean"
-                            }
-                          },
-                          "required": [
-                            "enabled"
-                          ],
-                          "additionalProperties": false
-                        },
                         "delegationRouting": {
                           "type": "object",
                           "properties": {
@@ -34367,7 +34316,6 @@
                         "generation",
                         "discovery",
                         "search",
-                        "codeMode",
                         "delegationRouting",
                         "chat",
                         "devices"
@@ -34557,15 +34505,6 @@
                         "type": "object",
                         "properties": {
                           "useOpenAiNativeSearch": {
-                            "type": "boolean"
-                          }
-                        },
-                        "additionalProperties": false
-                      },
-                      "codeMode": {
-                        "type": "object",
-                        "properties": {
-                          "enabled": {
                             "type": "boolean"
                           }
                         },

@@ -42,6 +42,18 @@ describe("argument errors the model sees", () => {
     expect(conciseArgumentError(parse, fields)).toBe('Invalid arguments for tool "t": Unexpected end of JSON input');
   });
 
+  it("hints at _activity for a stray activity field unless the tool declares activity", () => {
+    const typo = 'Validation failed for tool "bash":\n  - activity: unknown field\n\nReceived arguments:\n{}';
+    const hinted = conciseArgumentError(typo, fields);
+    expect(hinted).toContain('Did you mean "_activity" (with a leading underscore)?');
+    expect(hinted).toContain("Accepted fields:");
+    const declared = toolFields({
+      type: "object",
+      properties: { activity: { type: "string" }, q: { type: "string" } },
+    });
+    expect(conciseArgumentError(typo, declared)).not.toContain("Did you mean");
+  });
+
   it("rewrites only invalid_arguments diagnostics", () => {
     const result = {
       isError: true,

@@ -133,7 +133,6 @@ struct RuntimeSettings: View {
       "injectProfile": s["memory"]["injectProfile"].flag,
       "injectRecent": s["memory"]["injectRecent"].flag,
       "nativeSearch": s["search"]["useOpenAiNativeSearch"].flag,
-      "codeMode": s["codeMode"]["enabled"].flag,
       "delegationRouting": s["delegationRouting"]["enabled"].flag,
       "steer": (s["chat"]["whenBusy"].text.isEmpty ? "steer" : s["chat"]["whenBusy"].text) == "steer",
     ]
@@ -188,7 +187,6 @@ struct RuntimeSettings: View {
     let behavior: Value = [
       "runLimits": group("runLimits"), "retry": group("retry"), "memory": memory, "generation": group("generation"),
       "discovery": group("discovery"), "search": ["useOpenAiNativeSearch": .bool(flags["nativeSearch"] ?? false)],
-      "codeMode": ["enabled": .bool(flags["codeMode"] ?? false)],
       "delegationRouting": [
         "enabled": .bool(flags["delegationRouting"] ?? false),
         "model": delegationModel.isEmpty ? .null : .string(delegationModel),
@@ -390,15 +388,10 @@ private struct RuntimeSection {
           "OpenAI models can search with OpenAI’s built-in tool instead of the web_search tool and the providers set up under Providers. Other models keep using web_search.",
         switches: [("nativeSearch", "Use OpenAI’s built-in search with OpenAI models")]),
       RuntimeSection(
-        tab: "tools", title: "Code mode",
-        blurb:
-          "Lets an agent write a short script that calls its tools in a sandbox, so multi-step work takes fewer replies. Every call the script makes follows the same approval rules.",
-        switches: [("codeMode", "Let agents run scripts")]),
-      RuntimeSection(
-        tab: "tools", title: "Capability search", blurb: "How much the search_capabilities tool loads for an agent at once.",
+        tab: "tools", title: "Capability search", blurb: "How many connector matches and skills search_capabilities suggests at once.",
         fields: [
           RuntimeField(
-            key: "discovery.maxConnectorTools", label: "Connector tools per search", help: "More tools make the model’s list longer.",
+            key: "discovery.maxConnectorTools", label: "Connector matches per search", help: "More matches make the search result longer.",
             defaultText: d("discovery", "maxConnectorTools"), min: 1, max: 20),
           RuntimeField(
             key: "discovery.maxSkills", label: "Skills per search", help: "0 stops search from suggesting skills.",

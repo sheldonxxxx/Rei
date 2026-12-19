@@ -19,10 +19,6 @@ afterEach(async () => {
   server = undefined;
 });
 
-const setCodeMode = async (s: TestServer, enabled: boolean) => {
-  const res = await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled } } });
-  expect(res.status).toBe(200);
-};
 const script = (code: string) => directive("codemode", { code });
 const taintOf = (s: TestServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
 
@@ -129,7 +125,6 @@ describe("a script's output", () => {
     server = await startWebServer();
     server.web.page(HOSTILE_URL, { type: "text/markdown", body: HOSTILE_PAGE });
     const id = await chat(server);
-    await setCodeMode(server, true);
     // Prints the page's text without web_fetch's own markers: only the part from "Opening" on.
     await say(
       server,
@@ -161,7 +156,6 @@ describe("a script's output", () => {
   it("is left plain when the script read only internal tools", async () => {
     server = await startWebServer();
     const id = homeChat(server);
-    await setCodeMode(server, true);
     await say(server, id, script(`await tools.list_sessions({}); console.log("internal only");`));
     await settled(server, id, 1);
     const result = scriptResult(server, id);
@@ -177,7 +171,6 @@ describe("a nested outside read", () => {
   it("taints the session before a later nested write in the same script is decided", async () => {
     server = await startWebServer();
     const id = await chat(server);
-    await setCodeMode(server, true);
     expect(taintOf(server, id)).toEqual([]);
     await say(
       server,

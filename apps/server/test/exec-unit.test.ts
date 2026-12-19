@@ -9,13 +9,21 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/control-plane.ts";
 import { type ExecBackend, UNAVAILABLE } from "../src/exec/backend.ts";
 import { blockNote, EgressService } from "../src/exec/egress.ts";
-import { createExecExtension, DEADLINE_TEXT, effectiveTimeout, LOST_TEXT, sandboxNote } from "../src/exec/tools.ts";
+import { sandboxNetworkKey, sandboxNetworkSection } from "../src/exec/sandbox-network.ts";
+import {
+  createExecExtension,
+  DEADLINE_TEXT,
+  deviceNote,
+  effectiveTimeout,
+  LOST_TEXT,
+  sandboxNote,
+} from "../src/exec/tools.ts";
 import { checkExecConfig, readConfig } from "../src/node/config.ts";
 import { LocalExecBackend } from "../src/node/exec-local.ts";
 import { knownHostsLine, ReconnectingConnection, SshExecBackend } from "../src/node/exec-ssh.ts";
 import { createExecBackend } from "../src/node/host.ts";
 import { parseApprovalInput } from "../src/pi/faux.ts";
-import { ToolCatalog } from "../src/pi/policy-ext.ts";
+import { ToolCatalog, withConciseArgumentErrors } from "../src/pi/policy-ext.ts";
 import { approvedText } from "../src/store/approvals.ts";
 import { nullLogger } from "../src/util/log.ts";
 
@@ -86,6 +94,13 @@ describe("config", () => {
   });
   it.each(["0.5", "-1", "Infinity", "NaN", "9007199254740992"])("rejects invalid integer settings: %s", (value) => {
     expect(() => readConfig({ ...base, REI_RETRY_MAX: value })).toThrow(/REI_RETRY_MAX/);
+  });
+  it("reads REI_MCP_CALL_TIMEOUT_MS, defaulting above the gateway total timeout plus headroom", () => {
+    expect(readConfig(base).control.mcpCallTimeoutMs).toBe(655_000);
+    expect(readConfig({ ...base, REI_MCP_CALL_TIMEOUT_MS: "900000" }).control.mcpCallTimeoutMs).toBe(900_000);
+    for (const value of ["0", "-1", "1.5"]) {
+      expect(() => readConfig({ ...base, REI_MCP_CALL_TIMEOUT_MS: value }), value).toThrow(/REI_MCP_CALL_TIMEOUT_MS/);
+    }
   });
   it("reads REI_LOG_LEVEL, defaulting to info, and refuses a typo at startup", () => {
     expect(readConfig(base).logLevel).toBe("info");
@@ -368,6 +383,220 @@ describe("the sandbox tools", () => {
     expect(sandboxNote("/workspace/tr_1", "any")).toContain("without approval");
     for (const mode of ["block", "whitelist", "any"] as const)
       expect(sandboxNote("/workspace/tr_1", mode)).not.toMatch(/proxy/i);
+  });
+
+  const memoryMeta = () => {
+    const values = new Map<string, string>();
+    const store = {
+      metaGet: (key: string) => values.get(key),
+      metaSet: (key: string, value: string | null) => {
+        if (value === null) values.delete(key);
+        else values.set(key, value);
+      },
+    };
+    return { store, values };
+  };
+
+  it("keeps the first <sandbox> section unchanged and appends mode-accurate deltas after shown changes", () => {
+    const { store } = memoryMeta();
+    const key = sandboxNetworkKey("tr_1", "c1");
+    const block = sandboxNote("/w/tr_1", "block");
+    const whitelist = sandboxNote("/w/tr_1", "whitelist");
+    const anyNote = sandboxNote("/w/tr_1", "any");
+    expect(sandboxNetworkSection(store, key, block, "block", undefined)).toBe(block);
+    // A new chat in the same tree starts from its own base, never another chat's last network state.
+    expect(sandboxNetworkSection(store, sandboxNetworkKey("tr_1", "c2"), whitelist, "whitelist", undefined)).toBe(
+      whitelist,
+    );
+
+    const limited = sandboxNetworkSection(store, key, whitelist, "whitelist", block);
+    expect(limited).toContain("sandbox network access is now limited to whitelisted sites");
+    expect(limited).toContain("can reach only whitelisted sites on ports 80 and 443");
+    expect(limited).not.toContain("sandbox network access is now enabled");
+    expect(limited).toContain("supersedes earlier sandbox network instructions");
+    expect(sandboxNetworkSection(store, key, whitelist, "whitelist", limited)).toBe(limited);
+
+    // Whitelist and Any both allow some network, but widening and narrowing are still explicit changes.
+    const expanded = sandboxNetworkSection(store, key, anyNote, "any", limited);
+    expect(expanded).toContain("sandbox network access is now unrestricted");
+    expect(expanded).toContain("can reach any site on ports 80 and 443");
+    expect(sandboxNetworkSection(store, key, anyNote, "any", expanded)).toBe(expanded);
+    const narrowed = sandboxNetworkSection(store, key, whitelist, "whitelist", expanded);
+    expect(narrowed).toContain("sandbox network access is now limited to whitelisted sites");
+    expect(narrowed).not.toContain("is now unrestricted");
+
+    const disabled = sandboxNetworkSection(store, key, block, "block", narrowed);
+    expect(disabled).toContain("sandbox network access is now disabled in Block mode");
+    expect(disabled).toContain("sandboxed commands cannot use the network");
+    expect(disabled).toContain("supersedes earlier sandbox network instructions");
+    expect(sandboxNetworkSection(store, key, block, "block", disabled)).toBe(disabled);
+
+    // A tree close/reopen or restart replays the shown section (with Pi's tags); the stored state keeps the delta.
+    const tagged = (text: string) => `<sandbox>\n${text}\n</sandbox>`;
+    const closedKey = sandboxNetworkKey("tr_1", "c3");
+    expect(sandboxNetworkSection(store, closedKey, block, "block", undefined)).toBe(block);
+    expect(sandboxNetworkSection(store, closedKey, whitelist, "whitelist", tagged(block))).toContain(
+      "sandbox network access is now limited to whitelisted sites",
+    );
+    expect(sandboxNetworkSection(store, closedKey, whitelist, "whitelist", tagged(limited))).toBe(limited);
+
+    // The prior state is stored separately from the note text: rewording the prose cannot break change detection.
+    const customKey = sandboxNetworkKey("tr_1", "c4");
+    expect(sandboxNetworkSection(store, customKey, "custom note", "block", undefined)).toBe("custom note");
+    const custom = sandboxNetworkSection(store, customKey, "reworded note", "any", "custom note");
+    expect(custom).toBe(`reworded note\n${custom.split("\n")[1]}`);
+    expect(custom).toContain("sandbox network access is now unrestricted");
+    expect(sandboxNetworkSection(store, customKey, "reworded note", "any", custom)).toBe(custom);
+  });
+
+  it("does not lose a delta when a render never reaches the transcript, and follows rewound shown sections", () => {
+    const { store } = memoryMeta();
+    const block = sandboxNote("/w/tr_1", "block");
+    const whitelist = sandboxNote("/w/tr_1", "whitelist");
+    const anyNote = sandboxNote("/w/tr_1", "any");
+
+    // A render that failed before the transcript committed it must not suppress the retry's update line.
+    const retryKey = sandboxNetworkKey("tr_1", "retry");
+    const initial = sandboxNetworkSection(store, retryKey, block, "block", undefined);
+    const attempted = sandboxNetworkSection(store, retryKey, whitelist, "whitelist", initial);
+    expect(attempted).toContain("sandbox network access is now limited to whitelisted sites");
+    expect(sandboxNetworkSection(store, retryKey, whitelist, "whitelist", initial)).toBe(attempted);
+
+    // Rewinding to an earlier shown section compares against that section's state, not a later branch's.
+    const rewindKey = sandboxNetworkKey("tr_1", "rewind");
+    const start = sandboxNetworkSection(store, rewindKey, block, "block", undefined);
+    const limited = sandboxNetworkSection(store, rewindKey, whitelist, "whitelist", start);
+    const expanded = sandboxNetworkSection(store, rewindKey, anyNote, "any", limited);
+    expect(expanded).toContain("sandbox network access is now unrestricted");
+    const rewound = sandboxNetworkSection(store, rewindKey, anyNote, "any", limited);
+    expect(rewound).toContain("sandbox network access is now unrestricted");
+    const back = sandboxNetworkSection(store, rewindKey, whitelist, "whitelist", start);
+    expect(back).toContain("sandbox network access is now limited to whitelisted sites");
+  });
+
+  it("derives the previous state from a shown base note when stored history is missing", () => {
+    const { store } = memoryMeta();
+    const block = sandboxNote("/w/tr_1", "block");
+    const whitelist = sandboxNote("/w/tr_1", "whitelist");
+    const anyNote = sandboxNote("/w/tr_1", "any");
+    const tagged = (text: string) => `<sandbox>\n${text}\n</sandbox>`;
+
+    // A pre-upgrade chat (or one whose meta was lost/evicted) only has the rendered note, not our digest entry.
+    const first = sandboxNetworkSection(
+      store,
+      sandboxNetworkKey("tr_1", "old1"),
+      whitelist,
+      "whitelist",
+      tagged(block),
+    );
+    expect(first).toContain("sandbox network access is now limited to whitelisted sites");
+    const second = sandboxNetworkSection(store, sandboxNetworkKey("tr_1", "old2"), anyNote, "any", tagged(whitelist));
+    expect(second).toContain("sandbox network access is now unrestricted");
+  });
+
+  it("makes a device offer's mid-session sandbox network toggle explicit per conversation too", () => {
+    const { store } = memoryMeta();
+    const offer = {
+      folders: [{ key: "proj", name: "Project", path: "/Users/me/project", readOnly: false }],
+      os: "macos" as const,
+      shell: "/bin/zsh",
+      home: "/Users/me",
+      sandboxNetwork: false,
+      envVersion: "1",
+    };
+    const stored = {
+      deviceId: "dev_mac",
+      folderKey: "proj",
+      folderName: "Project",
+      deviceLabel: "Mac",
+      path: "/Users/me/project",
+    };
+    const found = (network: boolean) => ({
+      ok: true as const,
+      label: "Mac",
+      offer: { ...offer, sandboxNetwork: network },
+      folder: offer.folders[0]!,
+    });
+    const key = sandboxNetworkKey("tr_1", "c1");
+    const initial = deviceNote(stored, found(false));
+    expect(sandboxNetworkSection(store, key, initial, "device_disabled", undefined)).toBe(initial);
+    expect(initial).toContain("Sandboxed commands cannot use the network.");
+    expect(initial).not.toMatch(/supersedes earlier/);
+
+    const enabled = sandboxNetworkSection(store, key, deviceNote(stored, found(true)), "device_enabled", initial);
+    expect(enabled).toContain("Sandboxed commands can use the network.");
+    expect(enabled).toContain("sandbox network access is now enabled");
+    expect(enabled).toContain("supersedes earlier sandbox network instructions");
+    expect(sandboxNetworkSection(store, key, deviceNote(stored, found(true)), "device_enabled", enabled)).toBe(enabled);
+
+    const disabled = sandboxNetworkSection(store, key, deviceNote(stored, found(false)), "device_disabled", enabled);
+    expect(disabled).toContain("sandbox network access is now disabled");
+    expect(disabled).toContain("supersedes earlier sandbox network instructions");
+
+    // A new chat while the device already offers network access starts from its base note without an "Update:" line.
+    const freshBase = deviceNote(stored, found(true));
+    expect(sandboxNetworkSection(store, sandboxNetworkKey("tr_1", "c2"), freshBase, "device_enabled", undefined)).toBe(
+      freshBase,
+    );
+
+    // No stored history: the shown device base note alone is enough to detect the change.
+    const lost = memoryMeta();
+    const inferred = sandboxNetworkSection(
+      lost.store,
+      sandboxNetworkKey("tr_1", "old"),
+      deviceNote(stored, found(true)),
+      "device_enabled",
+      initial,
+    );
+    expect(inferred).toContain("sandbox network access is now enabled");
+  });
+
+  it("keeps device and sandbox bash field hints separate per tree", () => {
+    const catalog = new ToolCatalog();
+    const store = {
+      db: { get: () => undefined },
+      sessionByConversation: () => undefined,
+      networkModeOfTree: () => "block",
+    };
+    const backend = { cwd: () => "/w", ready: async () => undefined, reset: () => undefined };
+    const images = { prepare: async () => undefined };
+    const base = { store: store as never, backend: backend as never, catalog, images };
+    createExecExtension({
+      ...base,
+      treeId: "tr_device",
+      device: {
+        stored: {
+          deviceId: "dev_mac",
+          folderKey: "proj",
+          folderName: "Project",
+          deviceLabel: "Mac",
+          path: "/Users/me/project",
+        },
+        devices: { resolve: () => undefined },
+      } as never,
+    });
+    createExecExtension({ ...base, treeId: "tr_sandbox" });
+    expect(catalog.fields("bash", "tr_device")!.names).toContain("outside_sandbox");
+    expect(catalog.fields("bash", "tr_sandbox")!.names).not.toContain("outside_sandbox");
+    const invalid = {
+      isError: true,
+      diagnostics: [
+        {
+          severity: "error",
+          code: "invalid_arguments",
+          message: 'Validation failed for tool "bash":\n  - bogus: unknown field\n\nReceived arguments:\n{}',
+        },
+      ],
+    };
+    expect(withConciseArgumentErrors(invalid, catalog.fields("bash", "tr_device")).diagnostics[0]!.message).toContain(
+      "outside_sandbox",
+    );
+    expect(
+      withConciseArgumentErrors(invalid, catalog.fields("bash", "tr_sandbox")).diagnostics[0]!.message,
+    ).not.toContain("outside_sandbox");
+    catalog.forgetTree("tr_device");
+    expect(catalog.fields("bash", "tr_device")).toBeUndefined();
+    expect(catalog.fields("bash", "tr_sandbox")).toBeDefined();
   });
 
   it("caps and defaults the timeout", () => {

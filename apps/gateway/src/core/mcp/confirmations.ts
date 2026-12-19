@@ -1,5 +1,6 @@
 import type { CallToolResult, Client, InputRequiredResult, Tool } from "@modelcontextprotocol/client";
 import { isInputRequiredResult } from "@modelcontextprotocol/client";
+import { MCP_ERROR_CODES, type McpToolCallOptions } from "@rei/protocol";
 import { HttpError } from "../http.ts";
 import type { SecretStore } from "../secrets.ts";
 import { outputValidator } from "./output-validator.ts";
@@ -118,13 +119,15 @@ export async function callWithConfirmation(
   client: Client,
   tool: Tool,
   args: Record<string, unknown>,
-  timeout: number,
+  options: McpToolCallOptions,
   resume: ConfirmationResponse | undefined,
 ): Promise<{ result: CallToolResult } | { form: ConfirmationForm }> {
   if (client.getProtocolEra() !== "modern") {
     if (resume)
       throw new HttpError(409, "mcp_confirmation_stale", "The MCP server no longer supports this confirmation.");
-    return { result: await client.callTool({ name: tool.name, arguments: args }, { timeout }) };
+    return {
+      result: await client.callTool({ name: tool.name, arguments: args }, options),
+    };
   }
 
   const { outputSchema, ...definition } = tool;
@@ -146,14 +149,26 @@ export async function callWithConfirmation(
         }
       : {}),
   };
-  const result = await client.callTool(params, { timeout, allowInputRequired: true, toolDefinition: definition });
+  const result = await client.callTool(params, {
+    ...options,
+    allowInputRequired: true,
+    toolDefinition: definition,
+  });
   if (isInputRequiredResult(result)) return { form: confirmationForm(result) };
   if (output && !result.isError) {
     if (result.structuredContent === undefined)
-      throw new HttpError(502, "mcp_error", "The MCP server did not return its declared structured output.");
+      throw new HttpError(
+        502,
+        MCP_ERROR_CODES.mcpError,
+        "The MCP server did not return its declared structured output.",
+      );
     const validation = await output["~standard"].validate(result.structuredContent);
     if (validation.issues)
-      throw new HttpError(502, "mcp_error", "The MCP server result did not match its declared output schema.");
+      throw new HttpError(
+        502,
+        MCP_ERROR_CODES.mcpError,
+        "The MCP server result did not match its declared output schema.",
+      );
   }
   return { result };
 }

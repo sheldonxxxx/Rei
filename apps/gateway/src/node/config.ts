@@ -1,7 +1,7 @@
 // Environment, paths and the stand-in token. Everything the gateway process reads from its surroundings is here.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CallerBudget } from "@rei/protocol";
+import { type CallerBudget, DEFAULT_MCP_IDLE_TIMEOUT_MS, DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS } from "@rei/protocol";
 import { parseBudget, UNCAPPED_BUDGET } from "../core/callers.ts";
 import type { UpstreamRule } from "../core/upstream.ts";
 import { DEFAULT_UPSTREAMS, parseUpstreamRules } from "../core/upstream.ts";
@@ -50,6 +50,10 @@ export interface GatewayConfig {
   transcriptionTimeoutMs: number;
   /** MCP connectors: hostnames allowed over plain http (GATEWAY_MCP_DEV_HOSTS, comma separated; empty by default). */
   mcpDevHosts: string[];
+  /** GATEWAY_MCP_CALL_TIMEOUT_MS: the idle timeout for one MCP tool call (default 5 minutes). */
+  mcpCallTimeoutMs: number;
+  /** GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: the total ceiling for one MCP tool call, progress included (default 10 minutes). */
+  mcpMaxTotalTimeoutMs: number;
   /** Web Push VAPID `sub` (REI_VAPID_SUBJECT). */
   vapidSubject: string;
   fcmServiceAccount?: string;
@@ -99,6 +103,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
   const modelIdleTimeoutMs = Number(env.GATEWAY_MODEL_IDLE_TIMEOUT_MS ?? 900_000);
   if (!Number.isFinite(modelIdleTimeoutMs) || modelIdleTimeoutMs < 1000)
     throw new Error(`GATEWAY_MODEL_IDLE_TIMEOUT_MS must be at least 1000: ${env.GATEWAY_MODEL_IDLE_TIMEOUT_MS}`);
+  const mcpCallTimeoutMs = Number(env.GATEWAY_MCP_CALL_TIMEOUT_MS?.trim() || DEFAULT_MCP_IDLE_TIMEOUT_MS);
+  if (!Number.isSafeInteger(mcpCallTimeoutMs) || mcpCallTimeoutMs < 15_000 || mcpCallTimeoutMs > 600_000)
+    throw new Error(
+      `GATEWAY_MCP_CALL_TIMEOUT_MS must be a safe integer between 15000 and 600000: ${env.GATEWAY_MCP_CALL_TIMEOUT_MS}`,
+    );
+  const mcpMaxTotalTimeoutMs = Number(env.GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS?.trim() || DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
+  if (!Number.isSafeInteger(mcpMaxTotalTimeoutMs) || mcpMaxTotalTimeoutMs < mcpCallTimeoutMs)
+    throw new Error(
+      `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS must be a safe integer of at least GATEWAY_MCP_CALL_TIMEOUT_MS (${mcpCallTimeoutMs}): ${env.GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS}`,
+    );
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
   return {
     embeddingUrl: env.GATEWAY_EMBEDDING_URL || undefined,
@@ -118,6 +132,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): GatewayConfig 
     modelIdleTimeoutMs,
     idleTimeoutMs: Number(env.GATEWAY_IDLE_TIMEOUT_MS ?? 60_000),
     transcriptionTimeoutMs,
+    mcpCallTimeoutMs,
+    mcpMaxTotalTimeoutMs,
     mcpDevHosts: (env.GATEWAY_MCP_DEV_HOSTS ?? "")
       .split(",")
       .map((h) => h.trim().toLowerCase())

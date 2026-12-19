@@ -6,9 +6,14 @@
 // GATEWAY_TRANSCRIPTION_TIMEOUT_MS (900000: header wait, idle limit and ceiling for transcription providers). Web search (POST /search) is configured in the web
 // app only: providers, an external SearXNG URL and every API key are saved settings (see node/search-setup.ts).
 // MCP connectors and notifications: REI_VAPID_SUBJECT (Web Push `sub`, default https://example.com/), GATEWAY_MCP_DEV_HOSTS
-// (hosts allowed over plain http, for local MCP servers; none by default). Their secrets live in <data>/secret/gateway-state.json.
+// (hosts allowed over plain http, for local MCP servers; none by default), GATEWAY_MCP_CALL_TIMEOUT_MS (300000: idle
+// timeout for one MCP tool call; 15000..600000), GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS (600000: total ceiling for one MCP
+// tool call, progress included; at least GATEWAY_MCP_CALL_TIMEOUT_MS). The control plane's HTTP wait for these calls is
+// REI_MCP_CALL_TIMEOUT_MS (655000 = 600000 max total + 20 s connect + 20 s tool listing + 15 s headroom; raise it with
+// GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS). Their secrets live in <data>/secret/gateway-state.json.
 import { serve } from "@hono/node-server";
 import { classifyError, createLogger, parseLogLevel } from "@rei/logging";
+import { nodeHttpFetch } from "@rei/network/node-http-fetch";
 import { createFcmSender, readFcmAccount } from "./core/notify/fcm.ts";
 import { createGatewayApps } from "./core/proxy.ts";
 import { createRedactor } from "./core/redact.ts";
@@ -91,7 +96,12 @@ const apps = createGatewayApps({
     version: config.version,
   }),
   ...(config.readerUrl ? { reader: { url: config.readerUrl } } : {}),
-  mcp: { devHosts: config.mcpDevHosts },
+  mcp: {
+    devHosts: config.mcpDevHosts,
+    callTimeoutMs: config.mcpCallTimeoutMs,
+    maxTotalTimeoutMs: config.mcpMaxTotalTimeoutMs,
+    fetch: nodeHttpFetch,
+  },
   vapidSubject: config.vapidSubject,
   ...(config.fcmServiceAccount
     ? { fcm: createFcmSender(await readFcmAccount(config.fcmServiceAccount), fetch, Date.now) }

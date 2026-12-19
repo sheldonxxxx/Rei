@@ -176,7 +176,7 @@ export interface TreeManagerDeps {
   plugins?: PluginService;
   /** MCP connectors: each tree registers its agents' connector tools as deferred tools, under the directory's names. */
   mcp?: { service: McpService; directory: ConnectorToolDirectory };
-  /** Code mode's sandbox. Each tree installs the `codemode` tool only while the Runtime setting is on. */
+  /** Code mode's sandbox; each tree installs the `codemode` tool and its prompt section. */
   codemode?: CodemodeRuntime;
   /** Home-chat delegation routing via connected decision model providers. */
   delegationRouter?: {
@@ -289,7 +289,7 @@ export class OpenTree {
   }
 
   serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.chain.then(fn, fn);
+    const next = this.chain.then(fn);
     this.chain = next.catch(() => undefined);
     return next;
   }
@@ -299,13 +299,13 @@ export class OpenTree {
 export class TreeManager {
   readonly #d: TreeManagerDeps;
   readonly #open = new Map<string, Promise<OpenTree>>();
+  readonly #closing = new Map<string, Promise<boolean>>();
+  readonly #closeGeneration = new Map<string, number>();
   readonly #ready = new Map<string, OpenTree>();
   /** Keeps each run's model calls on one prefix (home window start, mid-run section updates). */
   readonly #pins = new RunPins();
   /** Each open tree's connector tool registration, replaced in place when what its agents may use changes. */
   readonly #connectorSlots = new Map<string, () => void>();
-  /** Each open tree's code mode switch: installs or removes the `codemode` tool to match the setting. */
-  readonly #codemodeSlots = new Map<string, () => void>();
   /** Last aligned capabilities snapshot per open session, so live Agent Settings edits realign on the next call. */
   readonly #alignedCaps = new Map<string, string>();
   /** Prepares the images tools return (one Pi Images worker shared across trees; it exits when idle). Made at the first tree. */
@@ -441,11 +441,6 @@ export class TreeManager {
     this.#d.log.info("connectors.recovered", this.#d.mcp?.directory.snapshot() ?? {});
   }
 
-  /** Makes every open tree match the Code mode setting. Nothing changes in a tree whose state already matches. */
-  syncCodemode(): void {
-    for (const [treeId, sync] of this.#codemodeSlots) if (this.#ready.has(treeId)) sync();
-  }
-
   openIds(): string[] {
     return [...this.#ready.keys()];
   }
@@ -457,6 +452,10 @@ export class TreeManager {
   }
 
   open(treeId: string): Promise<OpenTree> {
+    const closing = this.#closing.get(treeId);
+    // Until its teardown starts, a closing tree is still open: the serialized work a close waits for (an edit, a version
+    // switch) opens the tree itself, so making it wait for that close would deadlock both.
+    if (closing && !this.#open.has(treeId)) return closing.catch(() => undefined).then(() => this.open(treeId));
     let pending = this.#open.get(treeId);
     if (!pending) {
       pending = this.#openNow(treeId).then(
@@ -795,45 +794,32 @@ export class TreeManager {
         spaces: Boolean(d.spaces),
       }),
     );
-    // Code mode, when its setting is on: the tool and its prompt section. Here so the policy declaration is in the
-    // catalog before the policy runs. Turning the setting on or off later installs or removes it in place (Pi's
-    // registry publishes between model requests); a tree whose state already matches is left alone, so the prompt
-    // cache holds. Off, the tree has no trace of it.
+    // Code mode is always on: the tool and its prompt section. Here so the policy declaration is in the catalog
+    // before the policy runs. Connector tools stay deferred and are called from scripts, keeping the model's offered
+    // tools (and provider prompt prefix) stable as connectors change.
     if (d.codemode) {
-      const codemode = d.codemode;
-      let extension: Extension | undefined;
-      let on = false;
-      const sync = () => {
-        const want = behaviorSettings(d.store, this.#defaults()).codeMode.enabled;
-        if (want === on) return;
-        if (want) {
-          extension ??= codemode.extension(d.catalog, {
-            // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
-            // search_capabilities does.
-            visible: (conversationId, name) => {
-              const session = d.store.sessionByConversation(treeId, String(conversationId));
-              if (session && !agentAllowsTool(d.store.agentCapabilities(session.agent_id), name)) return false;
-              const connectors = d.mcp?.directory;
-              if (!connectors?.info(name)) return true;
-              return !!session && connectors.visibleTo(name, session.agent_id);
-            },
-            namespaceVisible: (conversationId, namespace, extension) => {
-              // Only connector namespaces are per-agent; a connector named like a built-in (e.g. "Memory") must never
-              // hide the built-in namespace from an agent that cannot use that connector.
-              if (extension !== CONNECTOR_TOOLS) return true;
-              const connectors = d.mcp?.directory;
-              if (!connectors?.connectorForNamespace(namespace)) return true;
-              const session = d.store.sessionByConversation(treeId, String(conversationId));
-              return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
-            },
-          });
-          install(extension);
-        } else if (extension) registry.uninstall(extension);
-        on = want;
-        d.log.info("codemode.tree_synced", { treeId, enabled: want });
-      };
-      sync();
-      this.#codemodeSlots.set(treeId, sync);
+      install(
+        d.codemode.extension(treeId, d.catalog, {
+          // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
+          // search_capabilities does.
+          visible: (conversationId, name) => {
+            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            if (session && !agentAllowsTool(d.store.agentCapabilities(session.agent_id), name)) return false;
+            const connectors = d.mcp?.directory;
+            if (!connectors?.info(name)) return true;
+            return !!session && connectors.visibleTo(name, session.agent_id);
+          },
+          namespaceVisible: (conversationId, namespace, extension) => {
+            // Only connector namespaces are per-agent; a connector named like a built-in (e.g. "Memory") must never
+            // hide the built-in namespace from an agent that cannot use that connector.
+            if (extension !== CONNECTOR_TOOLS) return true;
+            const connectors = d.mcp?.directory;
+            if (!connectors?.connectorForNamespace(namespace)) return true;
+            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
+          },
+        }),
+      );
     }
     // Last, so its hook sees the arguments every other hook settled on (and every conversation selects it by default).
     const policy = createPolicyExtension({
@@ -845,6 +831,7 @@ export class TreeManager {
       approvalTtlMs: d.approvalTtlMs,
       recorder: d.recorder,
       ...(d.triggers ? { triggerAllow: (id) => d.triggers!.allowOf(id) } : {}),
+      onScriptCall: (scriptTaskId, callId, parked) => d.codemode?.setParked(treeId, scriptTaskId, callId, parked),
     });
     install(policy);
     const guard = createGuard(policy);
@@ -949,6 +936,7 @@ export class TreeManager {
       holder.tree?.commits?.detach();
       for (const ts of holderSessions(holder.tree)) ts.sync.dispose();
       d.store.runs.dropTree(treeId);
+      d.catalog.forgetTree(treeId);
       await harness.close(context).catch(() => undefined);
       throw error;
     }
@@ -1194,8 +1182,6 @@ export class TreeManager {
     const d = this.#d;
     // A session of another agent may bring connectors the tree has not registered.
     this.#connectorSlots.get(tree.id)?.();
-    // A setting saved while the tree was opening.
-    this.#codemodeSlots.get(tree.id)?.();
     // Applies to existing conversations and forks too, before they resume. The store also refuses non-home spawns.
     await this.alignExtensions(tree, conv, session.origin, session.id, session.agent_id);
     this.#alignedCaps.set(session.id, JSON.stringify(d.store.agentCapabilities(session.agent_id)));
@@ -1306,21 +1292,57 @@ export class TreeManager {
     }
   }
 
+  /**
+   * A tree's close generation, whether it is being torn down, and when that settles. A close that still waits for the
+   * tree's serialized work is not a teardown yet: that work may itself be waiting on a view.
+   */
+  treeCloseState(treeId: string): { generation: number; closing: boolean; done: Promise<void> | undefined } {
+    const running = this.#open.has(treeId) ? undefined : this.#closing.get(treeId);
+    return {
+      generation: this.#closeGeneration.get(treeId) ?? 0,
+      closing: running !== undefined,
+      done: running?.then(() => undefined).catch(() => undefined),
+    };
+  }
+
   /** Closes a tree. Refuses (returns false) while a run is unfinished, unless `force` (shutdown: Pi resumes it next start). */
-  async close(treeId: string, force = false): Promise<boolean> {
+  close(treeId: string, force = false): Promise<boolean> {
+    const running = this.#closing.get(treeId);
+    if (running) {
+      if (!force) return running;
+      // A non-forced close may refuse or finish; a forced shutdown close must still get its chance.
+      return running.then((closed) => (closed ? true : this.close(treeId, true)));
+    }
+    const run = this.#closeNow(treeId, force).finally(() => {
+      if (this.#closing.get(treeId) === run) this.#closing.delete(treeId);
+    });
+    this.#closing.set(treeId, run);
+    return run;
+  }
+
+  async #closeNow(treeId: string, force: boolean): Promise<boolean> {
     const tree = this.#ready.get(treeId);
     if (!tree) {
       await this.#open.get(treeId)?.catch(() => undefined);
       if (!this.#ready.has(treeId)) return true;
-      return this.close(treeId, force);
+      return this.#closeNow(treeId, force);
     }
-    if (!force && (this.#d.store.hasWork(treeId) || tree.harness.wake().active)) return false;
-    await tree.chain.catch(() => undefined);
+    const busy = () => this.#d.store.hasWork(treeId) || tree.harness.wake().active;
+    if (!force && busy()) return false;
+    // Work can join the chain while this waits for it, so wait until it stays empty.
+    for (let chain: Promise<unknown> | undefined; chain !== tree.chain; ) {
+      chain = tree.chain;
+      await chain.catch(() => undefined);
+    }
+    // That work may have started a run (an edit sends its message).
+    if (!force && busy()) return false;
+    // The teardown starts here, with no wait before the tree leaves the maps: from now on `open` waits for the close.
+    this.#closeGeneration.set(treeId, (this.#closeGeneration.get(treeId) ?? 0) + 1);
     this.#ready.delete(treeId);
     this.#open.delete(treeId);
     this.#d.mcp?.directory.forget(treeId);
+    this.#d.catalog.forgetTree(treeId);
     this.#connectorSlots.delete(treeId);
-    this.#codemodeSlots.delete(treeId);
     tree.commits?.detach();
     for (const ts of tree.sessions.values()) {
       this.#alignedCaps.delete(ts.sessionId);

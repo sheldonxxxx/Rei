@@ -1,17 +1,17 @@
 # Capability discovery
 
-A chat starts with its **core tools**. Everything else it can use (the browser, plugins and triggers tool groups, and every tool of the user's connectors) is **deferred**: registered with Pi, but offered to the model only after `search_capabilities` loads it. ADR 0005 covers plugins being optional.
+A chat starts with its **core tools**, including `codemode`. The browser, plugins and triggers tool groups are **deferred**: registered with Pi, but offered to the model only after `search_capabilities` loads them. Every tool of the user's connectors is also **deferred**, but normally stays out of the model's top-level tool list: the model calls it from a `codemode` script without loading it, so connector discovery does not invalidate the provider prompt cache. ADR 0005 covers plugins being optional.
 
 ## What the model sees
 
 - **The Capabilities index** is one prompt section. It lists the deferred groups, the connectors this agent may use (with their state when one needs sign-in or is failing), the browsers linked devices lend right now (`browser_open`'s `on`, see [chat permissions](chat-permissions.md#your-browser-on-a-linked-device)), and up to 30 of the agent's skills, most used first. The same capabilities always render the same text, so the prompt cache holds between changes. Its worst case is held under 1,200 tokens by `test/capabilities-index.test.ts`.
 - **`search_capabilities`** takes a short description of the task (`query`), exact names (`load`), or both:
   - A matching built-in tool loads its whole group.
-  - Connector tools load one by one: at most five per search, with the rest listed as "also relevant".
+  - Matching connector tools are suggested for calling from a `codemode` script (`tools.<name>(args)`) without loading them into the offered tools; up to `discovery.maxConnectorTools` matches are listed, with code-mode guidance.
   - A query that only names a connector ("GitHub") returns that connector's directory, one line per tool, and loads nothing.
   - A name in `load` that is not a tool or group is explained, not just reported as not found. A connector's name ("DeepWiki") returns its directory. A tool's own MCP name (`search_notes`) gives its full name. A connector tool that is no longer available says why: its connector was removed, needs sign-in, is not working, no longer lists the tool, or is not allowed for this agent. This works for names the server listed since it started.
   - Matching skills are suggested for `use_skill`.
-- **Connector tools** are named `<connector>__<tool>`. Each one is a Pi tool with its own schema and policy. Loading a tool grants nothing: every call still goes through approvals, the binding check and the gateway (for a connector a device lends, its [device link](device-link.md#mcp-servers)).
+- **Connector tools** are named `<connector>__<tool>`. Each one is a Pi tool with its own schema and policy, visible to scripts of agents allowed to use its connector. Calling or loading a tool grants nothing: every call still goes through approvals, the binding check and the gateway (for a connector a device lends, its [device link](device-link.md#mcp-servers)). An exact `load` of a connector tool still offers it directly for callers that need a direct top-level call; this changes the offered tools and can invalidate a provider prompt cache.
 - **An @-mentioned connector** adds its directory to the message (see `composer-context.md`). Nothing is loaded.
 - Loaded tools stay offered for the rest of the branch, including after compaction and in forks.
 

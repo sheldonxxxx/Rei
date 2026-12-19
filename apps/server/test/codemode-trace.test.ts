@@ -25,10 +25,6 @@ afterEach(async () => {
   exec = undefined;
 });
 
-const setCodeMode = async (s: TestServer) => {
-  const res = await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: true } } });
-  expect(res.status).toBe(200);
-};
 const script = (code: string) => directive("codemode", { code });
 const trace = async (s: TestServer, id: string, query = ""): Promise<SessionTraceResponse> =>
   (await s.client.get(`/api/sessions/${id}/trace${query}`)).body;
@@ -47,7 +43,6 @@ describe("code mode in the Trace", () => {
   it("records the script as one step and each nested call as a step under it", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
-    await setCodeMode(server);
     await say(server, id, script(CODE));
     const done = await settled(server, id, 1);
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
@@ -73,7 +68,6 @@ describe("code mode in the Trace", () => {
   it("keeps the code with its options line, Pi's output and the call list with the script's step", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
-    await setCodeMode(server);
     await say(server, id, script(CODE));
     await settled(server, id, 1);
     const [parent] = (await toolSteps(server, id)).filter((x) => x.toolName === "codemode");
@@ -95,7 +89,6 @@ describe("code mode in the Trace", () => {
   it("never lets a nested call's output reach the model: the script's result is the only result", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
-    await setCodeMode(server);
     // The marker is built at run time, so it is not in the script's text, which the model does see.
     await say(
       server,
@@ -121,7 +114,6 @@ describe("code mode in the Trace", () => {
   it("sets parentCallId on a running script's nested live slots", async () => {
     exec = await startExecServer();
     const id = homeChat(exec);
-    await setCodeMode(exec);
     await say(exec, id, script(`await tools.bash({ command: ${JSON.stringify(`sleep 3`)} }); console.log("done");`));
     const live = await until(
       async () => {

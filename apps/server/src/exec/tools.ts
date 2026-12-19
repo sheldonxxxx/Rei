@@ -21,6 +21,7 @@ import { policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.
 import { type AppStore, parseWorkspace, type RunRow, type SessionRow } from "../store/store.ts";
 import type { ExecBackend } from "./backend.ts";
 import { blockNote, type EgressService } from "./egress.ts";
+import { sandboxNetworkKey, sandboxNetworkSection } from "./sandbox-network.ts";
 
 export const SANDBOX_CONNECTOR = "sandbox";
 export const DEFAULT_TIMEOUT_S = 120;
@@ -235,16 +236,19 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       execute: (args, api, context) =>
         readTool.execute(args, { ...api, env: api.env && boundedReadEnv(api.env) }, context),
     }),
+    treeId,
   );
   const write = policyTool(
     catalog,
     execPolicy("write_internal", "write", (a: { path: string }, d) => `Write ${a.path}${where(d)}`),
     guarded({ ...(createWriteTool() as ToolRegistration), callers: MODEL_AND_SCRIPTS }, false),
+    treeId,
   );
   const edit = policyTool(
     catalog,
     execPolicy("write_internal", "edit", (a: { path: string }, d) => `Edit ${a.path}${where(d)}`),
     guarded({ ...(createEditTool() as ToolRegistration), callers: MODEL_AND_SCRIPTS }),
+    treeId,
   );
 
   const bashTool = createBashTool({
@@ -339,6 +343,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
         }
       },
     },
+    treeId,
   );
 
   return defineExtension({
@@ -351,10 +356,22 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     },
     tools: [read, write, edit, bash],
     sections: [
-      section("sandbox", () => {
-        if (!device) return sandboxNote(backend.cwd(treeId), store.networkModeOfTree(treeId));
+      section("sandbox", (input) => {
+        const shown = input.shown.sandbox;
+        const key = sandboxNetworkKey(treeId, String(input.conversationId));
+        if (!device) {
+          const mode = store.networkModeOfTree(treeId);
+          return sandboxNetworkSection(store, key, sandboxNote(backend.cwd(treeId), mode), mode, shown);
+        }
         const found = device.devices.resolve(device.stored, device.stored);
-        return deviceNote(device.stored, found.ok ? found : undefined);
+        const base = deviceNote(device.stored, found.ok ? found : undefined);
+        return sandboxNetworkSection(
+          store,
+          key,
+          base,
+          found.ok ? (found.offer.sandboxNetwork === true ? "device_enabled" : "device_disabled") : undefined,
+          shown,
+        );
       }),
     ],
   });

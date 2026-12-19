@@ -33,14 +33,7 @@ type RuntimeApi = Pick<
 > &
   Partial<Pick<Api, "getProviders">>;
 
-type Flag =
-  | "compactionEnabled"
-  | "injectProfile"
-  | "injectRecent"
-  | "nativeSearch"
-  | "codeMode"
-  | "delegationRouting"
-  | "steer";
+type Flag = "compactionEnabled" | "injectProfile" | "injectRecent" | "nativeSearch" | "delegationRouting" | "steer";
 type Flags = Record<Flag, boolean>;
 
 interface NumberField {
@@ -91,7 +84,6 @@ const DEFAULT_FLAGS: Flags = {
   injectProfile: true,
   injectRecent: true,
   nativeSearch: false,
-  codeMode: false,
   delegationRouting: false,
   steer: true,
 };
@@ -285,22 +277,14 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
     },
     {
       tab: "tools",
-      title: "Code mode",
-      blurb:
-        "Lets an agent write a short script that calls its tools in a sandbox, so multi-step work takes fewer replies. Every call the script makes follows the same approval rules.",
-      switches: [{ flag: "codeMode", label: "Let agents run scripts" }],
-      fields: [],
-    },
-    {
-      tab: "tools",
       title: "Capability search",
-      blurb: "How much the search_capabilities tool loads for an agent at once.",
+      blurb: "How many connector matches and skills search_capabilities suggests at once.",
       switches: [],
       fields: [
         {
           key: "discovery.maxConnectorTools",
-          label: "Connector tools per search",
-          help: "More tools make the model's list longer.",
+          label: "Connector matches per search",
+          help: "More matches make the search result longer.",
           defaultText: bDefault("discovery", "maxConnectorTools"),
           min: 1,
           max: 20,
@@ -356,7 +340,6 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         injectProfile: s.memory.injectProfile,
         injectRecent: s.memory.injectRecent,
         nativeSearch: s.search.useOpenAiNativeSearch,
-        codeMode: s.codeMode.enabled,
         delegationRouting: s.delegationRouting?.enabled ?? false,
         steer: (s.chat?.whenBusy ?? "steer") === "steer",
       };
@@ -479,7 +462,6 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
       discovery: group("discovery"),
       devices: group("devices"),
       search: { useOpenAiNativeSearch: flags.nativeSearch },
-      codeMode: { enabled: flags.codeMode },
       delegationRouting: { enabled: flags.delegationRouting, model: delegationModel || null },
       chat: { whenBusy: flags.steer ? "steer" : "queue" },
     };

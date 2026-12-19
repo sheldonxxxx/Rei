@@ -20,11 +20,15 @@ function fixture() {
 }
 
 describe("behavior settings", () => {
-  it("ignores the retired rendering switch in saved settings", () => {
+  it("ignores retired switches in saved settings", () => {
     const { store } = fixture();
-    store.metaSet("behavior_settings", JSON.stringify({ web: { jsRendering: "off" }, memory: { historyHits: 4 } }));
+    store.metaSet(
+      "behavior_settings",
+      JSON.stringify({ web: { jsRendering: "off" }, codeMode: { enabled: false }, memory: { historyHits: 4 } }),
+    );
     const settings = behaviorSettings(store, CONFIGLESS);
     expect(settings).not.toHaveProperty("web");
+    expect(settings).not.toHaveProperty("codeMode");
     expect(settings.memory.historyHits).toBe(4);
   });
 
@@ -61,16 +65,6 @@ describe("behavior settings", () => {
     updateBehavior(store, CONFIGLESS, { search: { useOpenAiNativeSearch: true } });
     expect(behaviorSettings(store, CONFIGLESS).search.useOpenAiNativeSearch).toBe(true);
     expect(() => updateBehavior(store, CONFIGLESS, { search: { useOpenAiNativeSearch: "yes" } })).toThrow(/on or off/);
-  });
-
-  it("saves the code mode switch, off by default, and rejects non-booleans", () => {
-    const { store } = fixture();
-    expect(behaviorSettings(store, CONFIGLESS).codeMode.enabled).toBe(false);
-    updateBehavior(store, CONFIGLESS, { codeMode: { enabled: true } });
-    expect(behaviorSettings(store, CONFIGLESS).codeMode.enabled).toBe(true);
-    expect(() => updateBehavior(store, CONFIGLESS, { codeMode: { enabled: 1 } })).toThrow(/on or off/);
-    updateBehavior(store, CONFIGLESS, null);
-    expect(behaviorSettings(store, CONFIGLESS).codeMode.enabled).toBe(false);
   });
 
   it("saves delegation routing settings, off by default, validates model format, and resets", () => {

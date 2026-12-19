@@ -21,7 +21,6 @@ const settings: BehaviorSettings = {
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   devices: { downloadLimitMiB: 100 },
   search: { useOpenAiNativeSearch: false },
-  codeMode: { enabled: false },
   delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
 };
@@ -154,16 +153,11 @@ describe("RuntimeSettingsPage", () => {
     expect(api.updateModelSettings).not.toHaveBeenCalled();
   });
 
-  it("shows the Code mode switch off and saves it on", async () => {
-    const api = setup();
+  it("does not offer a Code mode switch: code mode is always on", async () => {
+    setup();
     await roomForAnswer();
     openTab("Tools");
-    const toggle = screen.getByRole("switch", { name: "Let agents run scripts" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    fireEvent.click(save());
-    await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
-    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({ codeMode: { enabled: true } });
+    expect(screen.queryByRole("switch", { name: "Let agents run scripts" })).toBeNull();
   });
 
   it("shows the device download limit, rejects a value out of range and saves a new one", async () => {
