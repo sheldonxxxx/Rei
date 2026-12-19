@@ -485,7 +485,7 @@ private struct ChatMessageRow: View {
         Text("From").foregroundStyle(Ink.support)
         ChatLink(model: model, id: from["sessionId"].text, title: from["title"].text)
       }.font(.caption.weight(.medium))
-      Reading(text: message.text, model: model)
+      Reading(text: message.text, model: model, attachments: message.attachments ?? [])
     }
     .padding(14)
     .background(Ink.reply.opacity(0.5), in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
@@ -510,11 +510,11 @@ private struct ChatMessageRow: View {
           if let surface = parts[index].surface {
             SurfaceCard(surface: surface, model: model).id(surface["surfaceId"].text)
           } else if let text = parts[index].text, !text.isEmpty {
-            Reading(text: text, model: model, fits: true).replyBubble()
+            Reading(text: text, model: model, fits: true, attachments: message.attachments ?? []).replyBubble()
           }
         }
       } else if !message.text.isEmpty {
-        Reading(text: message.text, model: model, fits: true).replyBubble()
+        Reading(text: message.text, model: model, fits: true, attachments: message.attachments ?? []).replyBubble()
       } else if message.status == "streaming" && !waiting {
         ChatThinking().replyBubble(compact: true)
       }

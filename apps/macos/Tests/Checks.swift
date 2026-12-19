@@ -58,6 +58,7 @@ struct Checks {
       }
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
+    markdownEmbedChecks()
     try linkChecks()
     browserPairingChecks()
     statusMenuHoldChecks()
@@ -904,6 +905,42 @@ struct Checks {
     workspace.selection = "s2"
     precondition(workspace.historyError == nil && workspace.history.isEmpty && workspace.cursor == nil)
     print("PASS workspace pagination: beforeInsert ordering, stuck-cursor guard, and error recovery")
+  }
+
+  static func markdownEmbedChecks() {
+    // Valid Library file references (unpinned and pinned).
+    let plain = MarkdownBlock.segments("![計算された朝 - lyrics.txt](file:fl_123)")
+    precondition(
+      plain == [.embed(MarkdownEmbed(alt: "計算された朝 - lyrics.txt", url: "file:fl_123", fileID: "fl_123", versionID: nil))],
+      "Expected single Library file embed, got \(plain)")
+    let pinned = MarkdownBlock.segments("![Cut](file:fl_123@fv_456)")
+    precondition(
+      pinned == [.embed(MarkdownEmbed(alt: "Cut", url: "file:fl_123@fv_456", fileID: "fl_123", versionID: "fv_456"))],
+      "Expected pinned Library file embed, got \(pinned)")
+
+    // Preserves order across text, file embeds and web images.
+    let ordered = MarkdownBlock.segments("Intro\n![Video](file:fl_1)\nMiddle\n![Web](https://example.com/a.png)\nOutro")
+    precondition(
+      ordered == [
+        .text("Intro"),
+        .embed(MarkdownEmbed(alt: "Video", url: "file:fl_1", fileID: "fl_1", versionID: nil)),
+        .text("Middle"),
+        .embed(MarkdownEmbed(alt: "Web", url: "https://example.com/a.png", fileID: nil, versionID: nil)),
+        .text("Outro"),
+      ], "Expected ordered segments, got \(ordered)")
+
+    // Skips inline code spans (including multi-backtick fences) and backslash escapes.
+    let inCode = MarkdownBlock.segments("Use `![Video](file:fl_1)` or ``![Audio](file:fl_2)`` here.")
+    precondition(inCode == [.text("Use `![Video](file:fl_1)` or ``![Audio](file:fl_2)`` here.")], "Code span leaked: \(inCode)")
+    let escaped = MarkdownBlock.segments(#"Literal \![Video](file:fl_1) text"#)
+    precondition(escaped == [.text(#"Literal \![Video](file:fl_1) text"#)], "Escaped embed leaked: \(escaped)")
+
+    // Rejects invalid Library URIs (fragments, traversal, empty ids) so they never render broken media.
+    for invalid in ["![Bad](file:fl_1#x)", "![Bad](file:../etc)", "![Bad](file:)", "![Bad](javascript:alert(1))"] {
+      let parsed = MarkdownBlock.segments(invalid)
+      precondition(parsed == [.text(invalid)], "Invalid embed parsed: \(invalid) -> \(parsed)")
+    }
+    print("PASS Markdown inline file and image embed parsing")
   }
 
   @MainActor static func until(_ what: String = "", _ done: () -> Bool) async throws {

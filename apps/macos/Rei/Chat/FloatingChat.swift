@@ -255,7 +255,7 @@ struct FloatingChat: View {
     ForEach(approvalBlocks(approvals), id: \.id) { block in approval(block) }
     if let takeover { takeoverCard(takeover) }
     if let latest, !latest.text.isEmpty {
-      Reading(text: latest.text, model: model).font(.system(size: 14))
+      Reading(text: latest.text, model: model, attachments: latest.attachments ?? []).font(.system(size: 14))
     } else if latest?.status == "streaming" || running {
       ChatThinking()
     } else if waiting == 0 && runFailure == nil {
@@ -306,7 +306,7 @@ struct FloatingChat: View {
             .background(Ink.mineOnCard, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
         }
       } else {
-        Reading(text: message.text, model: model, fits: true).font(.system(size: 14))
+        Reading(text: message.text, model: model, fits: true, attachments: message.attachments ?? []).font(.system(size: 14))
           .padding(.horizontal, 14).padding(.vertical, 9)
           .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
       }
