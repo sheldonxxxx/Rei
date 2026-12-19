@@ -60,6 +60,8 @@ describe("nodeHttpFetch", () => {
     });
     expect(res.status).toBe(200);
     expect(res.statusText).toBe("OK");
+    expect(res.url).toBe(`${base}/echo?x=1`);
+    expect(res.redirected).toBe(false);
     expect(res.headers.get("x-fixture")).toBe("yes");
     expect(res.headers.getSetCookie()).toEqual(["a=1; Path=/", "b=2; Path=/"]);
     expect(await res.json()).toEqual({
@@ -131,6 +133,8 @@ describe("nodeHttpFetch", () => {
       headers: { authorization: "Bearer secret", cookie: "session=1", "proxy-authorization": "Basic x" },
     });
     expect(followed.status).toBe(200);
+    expect(followed.url).toBe(`${target}/final`);
+    expect(followed.redirected).toBe(true);
     expect(await followed.json()).toEqual({ authorization: null, cookie: null, proxy: null });
 
     const sameOrigin = await nodeHttpFetch(`${base}/temporary`, {
@@ -140,6 +144,8 @@ describe("nodeHttpFetch", () => {
 
     const manual = await nodeHttpFetch(`${base}/moved`, { redirect: "manual" });
     expect(manual.status).toBe(302);
+    expect(manual.url).toBe(`${base}/moved`);
+    expect(manual.redirected).toBe(false);
     expect(manual.headers.get("location")).toBe(`${target}/final`);
     expect(manual.body).toBeNull();
     await expect(nodeHttpFetch(`${base}/moved`, { redirect: "error" })).rejects.toThrow("Redirect blocked");

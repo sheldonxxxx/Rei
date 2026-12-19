@@ -607,6 +607,25 @@ export interface McpCallRequest {
 
 export const MCP_CONFIRMATION_OPERATION = "confirm_mcp_form";
 
+/** Gateway defaults for one MCP tool call: idle wait and total ceiling including progress. */
+export const DEFAULT_MCP_IDLE_TIMEOUT_MS = 300_000;
+export const DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS = 600_000;
+
+/** SDK call options shared by gateway and device MCP calls: progress resets idle time up to the total ceiling. */
+export interface McpToolCallOptions {
+  timeout: number;
+  resetTimeoutOnProgress: true;
+  maxTotalTimeout: number;
+  onprogress: () => void;
+}
+
+export const mcpToolCallOptions = (timeout: number, maxTotalTimeout: number): McpToolCallOptions => ({
+  timeout,
+  resetTimeoutOnProgress: true,
+  maxTotalTimeout,
+  onprogress: () => {},
+});
+
 /** Stable error codes the gateway and app server share for MCP connector failures. */
 export const MCP_ERROR_CODES = {
   timeout: "mcp_timeout",

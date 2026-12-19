@@ -256,7 +256,14 @@ export interface ControlPlaneDeps {
   /** The web tools' outside connections (the Node host builds the egress client from `exec.egressProxy`). */
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
-  mcp?: { gatewayUrl?: string; callTimeoutMs?: number; fetch?: typeof fetch };
+  mcp?: {
+    gatewayUrl?: string;
+    callTimeoutMs?: number;
+    fetch?: typeof fetch;
+    /** Device MCP call limits (gateway defaults apply; tests may shorten them). */
+    deviceCallTimeoutMs?: number;
+    deviceMaxTotalTimeoutMs?: number;
+  };
   /** Tests: override the decision model client or provider connections used for Home delegation routing. */
   delegationRouter?: {
     decisionClient?: DecisionClient;
@@ -481,6 +488,10 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     fetchImpl: deps.fetchImpl ?? deps.mcp?.fetch,
     devices: deviceLinks,
     callTimeoutMs: deps.mcp?.callTimeoutMs ?? config.mcpCallTimeoutMs,
+    ...(deps.mcp?.deviceCallTimeoutMs !== undefined ? { deviceCallTimeoutMs: deps.mcp.deviceCallTimeoutMs } : {}),
+    ...(deps.mcp?.deviceMaxTotalTimeoutMs !== undefined
+      ? { deviceMaxTotalTimeoutMs: deps.mcp.deviceMaxTotalTimeoutMs }
+      : {}),
   });
   const plugins = new PluginService(store, skillStore, mcp);
   const connectorTools = new ConnectorToolDirectory({ mcp, store, plugins });

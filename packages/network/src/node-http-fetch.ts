@@ -1,6 +1,6 @@
-// Node's built-in fetch (undici) gives up waiting for response headers after 300 seconds. Models, readers and MCP
-// clients keep some HTTP responses open much longer than that, so Node hosts inject this transport for those calls.
-// The core gateway and server modules accept it through their normal fetch seam and stay Web-API only.
+// Node's built-in fetch (undici) gives up waiting for response headers after 300 seconds. MCP clients keep some HTTP
+// responses open much longer than that, so Node hosts inject this transport for those connector calls. The core
+// gateway and server modules accept it through their normal fetch seam and stay Web-API only.
 
 import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -52,7 +52,7 @@ function openRequest(
     headers.forEach((value, name) => {
       outgoing[name] = value;
     });
-    const options: RequestOptions = { method, headers: outgoing, agent: false };
+    const options: RequestOptions = { method, headers: outgoing };
     const request = requestFn(url, options, (message) => {
       settled = true;
       response = message;
@@ -114,6 +114,12 @@ function sameOrigin(a: URL, b: URL): boolean {
   return a.protocol === b.protocol && a.host === b.host;
 }
 
+function responseMeta(response: Response, url: URL, redirected: boolean): Response {
+  Object.defineProperty(response, "url", { value: url.href });
+  Object.defineProperty(response, "redirected", { value: redirected });
+  return response;
+}
+
 /** `fetch()` over `node:http`/`node:https` for long-lived Node-only requests. */
 export async function nodeHttpFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
   const initial = new Request(input, init);
@@ -125,6 +131,7 @@ export async function nodeHttpFetch(input: string | URL | Request, init?: Reques
   let body = method === "GET" || method === "HEAD" ? undefined : Buffer.from(await initial.arrayBuffer());
   if (body && !headers.has("content-length")) headers.set("content-length", String(body.length));
   let redirects = 0;
+  let redirected = false;
 
   for (;;) {
     if (url.protocol !== "http:" && url.protocol !== "https:")
@@ -137,7 +144,11 @@ export async function nodeHttpFetch(input: string | URL | Request, init?: Reques
       if (redirect === "manual") {
         response.resume();
         cleanup();
-        return new Response(null, { status, statusText: response.statusMessage, headers: outHeaders });
+        return responseMeta(
+          new Response(null, { status, statusText: response.statusMessage, headers: outHeaders }),
+          url,
+          false,
+        );
       }
       if (redirect === "error") {
         response.resume();
@@ -167,17 +178,26 @@ export async function nodeHttpFetch(input: string | URL | Request, init?: Reques
       response.resume();
       cleanup();
       url = next;
+      redirected = true;
       continue;
     }
     if (method === "HEAD" || status === 204 || status === 205 || status === 304) {
       response.resume();
       cleanup();
-      return new Response(null, { status, statusText: response.statusMessage, headers: outHeaders });
+      return responseMeta(
+        new Response(null, { status, statusText: response.statusMessage, headers: outHeaders }),
+        url,
+        redirected,
+      );
     }
-    return new Response(bodyStream(response, signal, cleanup), {
-      status,
-      statusText: response.statusMessage,
-      headers: outHeaders,
-    });
+    return responseMeta(
+      new Response(bodyStream(response, signal, cleanup), {
+        status,
+        statusText: response.statusMessage,
+        headers: outHeaders,
+      }),
+      url,
+      redirected,
+    );
   }
 }

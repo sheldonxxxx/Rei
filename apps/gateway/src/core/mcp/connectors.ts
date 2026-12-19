@@ -28,7 +28,7 @@ import {
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { classifyError, type Logger } from "@rei/logging";
-import { isTimeoutError } from "@rei/network";
+import { errorCauses, isTimeoutError } from "@rei/network";
 import type {
   ConnectorAuth,
   ConnectorStatus,
@@ -37,19 +37,21 @@ import type {
   McpConnectorCallResult,
   McpToolInfo,
 } from "@rei/protocol";
-import { flattenResult, GMAIL_MCP_URL, MCP_ERROR_CODES, toToolInfo } from "@rei/protocol";
+import {
+  DEFAULT_MCP_IDLE_TIMEOUT_MS,
+  DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS,
+  flattenResult,
+  GMAIL_MCP_URL,
+  MCP_ERROR_CODES,
+  mcpToolCallOptions,
+  toToolInfo,
+} from "@rei/protocol";
 import { b64u, HttpError } from "../http.ts";
 import type { Redactor } from "../redact.ts";
 import type { SecretStore } from "../secrets.ts";
 import type { CallLog } from "../types.ts";
 import { canonical } from "./canonical.ts";
-import {
-  callWithConfirmation,
-  createConfirmationStore,
-  MAX_CONFIRMATION_ROUNDS,
-  type McpToolCallOptions,
-  withProgressKeepalive,
-} from "./confirmations.ts";
+import { callWithConfirmation, createConfirmationStore, MAX_CONFIRMATION_ROUNDS } from "./confirmations.ts";
 import { checkFetchableUrl, parseRedirectUri, requireFetchableUrl } from "./urls.ts";
 
 const STATE_KEY = "mcp";
@@ -59,8 +61,6 @@ const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_TOOLS_TTL_MS = 10 * 60_000;
 const CONNECT_TIMEOUT_MS = 20_000;
 const PROBE_TIMEOUT_MS = 15_000;
-const CALL_TIMEOUT_MS = 300_000;
-const MAX_TOTAL_TIMEOUT_MS = 600_000;
 const NAME_MAX = 80;
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
@@ -188,13 +188,9 @@ type ToolCatalog = { tools: McpToolInfo[]; fetchedAt: number };
 
 export function createConnectorService(deps: ConnectorServiceDeps) {
   const { redactor, now } = deps;
-  const callTimeout = deps.callTimeoutMs ?? CALL_TIMEOUT_MS;
-  const maxTotalTimeout = Math.max(callTimeout, deps.maxTotalTimeoutMs ?? MAX_TOTAL_TIMEOUT_MS);
-  const callOptions: McpToolCallOptions = {
-    timeout: callTimeout,
-    resetTimeoutOnProgress: true,
-    maxTotalTimeout,
-  };
+  const callTimeout = deps.callTimeoutMs ?? DEFAULT_MCP_IDLE_TIMEOUT_MS;
+  const maxTotalTimeout = Math.max(callTimeout, deps.maxTotalTimeoutMs ?? DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
+  const callOptions = mcpToolCallOptions(callTimeout, maxTotalTimeout);
   const toolCache = new Map<
     string,
     { authentication: TokenAuthentication; tools: McpToolInfo[]; fetchedAt: number; expiresAt: number }
@@ -661,20 +657,9 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     }
   }
 
-  /** An error and its cause chain, avoiding cycles. */
-  function* causes(cause: unknown): Generator<object> {
-    const seen = new Set<object>();
-    let current = cause;
-    while (current !== null && typeof current === "object" && !seen.has(current)) {
-      seen.add(current);
-      yield current;
-      current = "cause" in current ? (current as { cause?: unknown }).cause : undefined;
-    }
-  }
-
   /** Whether the upstream refused the request shape or arguments rather than failing as a service. */
   function isRejectedRequest(cause: unknown): boolean {
-    for (const item of causes(cause)) {
+    for (const item of errorCauses(cause)) {
       if (item instanceof ProtocolError) return true;
       if (item instanceof SdkHttpError && item.status >= 400 && item.status < 500 && item.status !== 401) return true;
     }
@@ -884,10 +869,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           if (input.formConfirmations !== true) {
             markToolCall();
             return {
-              result: await client.callTool(
-                { name: matches[0]!.name, arguments: callArgs },
-                withProgressKeepalive(callOptions),
-              ),
+              result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, callOptions),
             };
           }
 

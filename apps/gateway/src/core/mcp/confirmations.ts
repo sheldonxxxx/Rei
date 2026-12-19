@@ -1,6 +1,6 @@
 import type { CallToolResult, Client, InputRequiredResult, Tool } from "@modelcontextprotocol/client";
 import { isInputRequiredResult } from "@modelcontextprotocol/client";
-import { MCP_ERROR_CODES } from "@rei/protocol";
+import { MCP_ERROR_CODES, type McpToolCallOptions } from "@rei/protocol";
 import { HttpError } from "../http.ts";
 import type { SecretStore } from "../secrets.ts";
 import { outputValidator } from "./output-validator.ts";
@@ -114,19 +114,6 @@ function confirmationForm(result: InputRequiredResult): ConfirmationForm {
   };
 }
 
-/** Per-call limits shared by direct and confirmation-aware MCP tool calls. */
-export interface McpToolCallOptions {
-  timeout: number;
-  resetTimeoutOnProgress: true;
-  maxTotalTimeout: number;
-}
-
-/** The SDK needs a progress callback to request a token and reset the idle timer on progress notifications. */
-export const withProgressKeepalive = (options: McpToolCallOptions) => ({
-  ...options,
-  onprogress: () => {},
-});
-
 /** The SDK keeps its normal validation on legacy calls. A modern call may return input before it has tool output. */
 export async function callWithConfirmation(
   client: Client,
@@ -139,7 +126,7 @@ export async function callWithConfirmation(
     if (resume)
       throw new HttpError(409, "mcp_confirmation_stale", "The MCP server no longer supports this confirmation.");
     return {
-      result: await client.callTool({ name: tool.name, arguments: args }, withProgressKeepalive(options)),
+      result: await client.callTool({ name: tool.name, arguments: args }, options),
     };
   }
 
@@ -163,7 +150,7 @@ export async function callWithConfirmation(
       : {}),
   };
   const result = await client.callTool(params, {
-    ...withProgressKeepalive(options),
+    ...options,
     allowInputRequired: true,
     toolDefinition: definition,
   });

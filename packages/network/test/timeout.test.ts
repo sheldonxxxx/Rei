@@ -4,7 +4,6 @@ import { isTimeoutError } from "../src/timeout.ts";
 describe("isTimeoutError", () => {
   it.each([
     ["TimeoutError", Object.assign(new Error("timed out"), { name: "TimeoutError" })],
-    ["AbortError", Object.assign(new Error("aborted"), { name: "AbortError" })],
     ["HeadersTimeoutError", Object.assign(new Error("headers"), { name: "HeadersTimeoutError" })],
     ["BodyTimeoutError", Object.assign(new Error("body"), { name: "BodyTimeoutError" })],
     ["ConnectTimeoutError", Object.assign(new Error("connect"), { name: "ConnectTimeoutError" })],
@@ -28,6 +27,7 @@ describe("isTimeoutError", () => {
   });
 
   it.each([
+    ["a cancellation AbortError", Object.assign(new Error("cancelled"), { name: "AbortError" })],
     ["an ordinary error", new Error("connection refused")],
     ["a socket error code", Object.assign(new Error("refused"), { code: "ECONNREFUSED" })],
     ["a non-object", "timeout"],

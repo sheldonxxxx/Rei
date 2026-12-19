@@ -9,12 +9,15 @@ import {
   type ConnectorTool,
   type ConnectorToolClass,
   type ConnectorToolsResponse,
+  DEFAULT_MCP_IDLE_TIMEOUT_MS,
+  DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS,
   flattenResult,
   type GatewayConnector,
   MCP_ERROR_CODES,
   type McpConnectorCallResult,
   type McpProfile,
   type McpToolInfo,
+  mcpToolCallOptions,
   toToolInfo,
 } from "@rei/protocol";
 import type { DeviceLinks } from "../devices/links.ts";
@@ -63,6 +66,9 @@ export interface McpDeps {
   devices?: DeviceLinks | undefined;
   /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. */
   callTimeoutMs?: number | undefined;
+  /** Device MCP call limits; default to the gateway's 5-minute idle and 10-minute total ceilings. */
+  deviceCallTimeoutMs?: number | undefined;
+  deviceMaxTotalTimeoutMs?: number | undefined;
 }
 
 /** A local MCP server a device lends, as its offer names it. */
@@ -156,6 +162,12 @@ export class McpService {
 
   get #callTimeoutMs(): number {
     return this.#d.callTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
+  }
+
+  get #deviceCallOptions() {
+    const timeout = this.#d.deviceCallTimeoutMs ?? DEFAULT_MCP_IDLE_TIMEOUT_MS;
+    const maxTotalTimeout = Math.max(timeout, this.#d.deviceMaxTotalTimeoutMs ?? DEFAULT_MCP_MAX_TOTAL_TIMEOUT_MS);
+    return mcpToolCallOptions(timeout, maxTotalTimeout);
   }
 
   /** Whether an error from the gateway HTTP call was a timeout rather than an unreachable gateway. */
@@ -1061,10 +1073,7 @@ export class McpService {
       const result = await client.callTool(
         { name: tool, arguments: args },
         {
-          timeout: this.#callTimeoutMs,
-          resetTimeoutOnProgress: true,
-          maxTotalTimeout: this.#callTimeoutMs,
-          onprogress: () => {},
+          ...this.#deviceCallOptions,
           ...(guard.signal ? { signal: guard.signal } : {}),
         },
       );

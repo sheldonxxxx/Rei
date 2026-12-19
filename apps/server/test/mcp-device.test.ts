@@ -1,9 +1,8 @@
 // Connectors a linked device lends (ADR 0033, ticket 06): a local MCP server on the device, reached over the link's
 // `mcp:<key>` byte stream. The fake device here is in memory and runs a real MCP server behind the stream.
 import { type JSONRPCMessage, parseJSONRPCMessage, Server, type Transport } from "@modelcontextprotocol/server";
-import type { SessionTraceResponse } from "@rei/protocol";
 import { type DeviceOffers, decodeStreamFrame, encodeStreamFrame } from "@rei/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceLinks, LinkConnection } from "../src/devices/links.ts";
 import { DEVICE_OFFLINE, deviceConnectorId } from "../src/mcp/service.ts";
 import { approve, tool as directive, pending, waitPending } from "./helpers/approvals.ts";
@@ -59,8 +58,11 @@ class FakeDevice {
   readonly calls: string[] = [];
   /** The tool definitions the server lists (changing them is a changed definition). */
   description = "Read a file in the shared folder.";
-  /** Delay before answering a tools/call, to exercise call timeouts. */
-  callDelayMs = 0;
+  /** Called once when a tools/call arrives; `callGate` then holds the result until released. */
+  callStarted: (() => void) | undefined;
+  callGate: Promise<void> | undefined;
+  /** Stream progress notifications before answering a tools/call. */
+  progress: { everyMs: number; untilMs: number } | undefined;
   readonly #links: DeviceLinks;
   #conn: LinkConnection | undefined;
   readonly #streams = new Map<string, StreamTransport>();
@@ -134,10 +136,24 @@ class FakeDevice {
         },
       ],
     }));
-    server.setRequestHandler("tools/call", async (request) => {
+    server.setRequestHandler("tools/call", async (request, ctx) => {
       const path = String((request.params.arguments as { path?: unknown } | undefined)?.path ?? "");
       this.calls.push(`${request.params.name} ${path}`);
-      if (this.callDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.callDelayMs));
+      this.callStarted?.();
+      this.callStarted = undefined;
+      if (this.callGate) await this.callGate;
+      if (this.progress) {
+        const { everyMs, untilMs } = this.progress;
+        const progressToken = ctx.mcpReq._meta?.progressToken;
+        for (let elapsed = 0; elapsed < untilMs; elapsed += everyMs) {
+          await new Promise((resolve) => setTimeout(resolve, everyMs));
+          if (progressToken !== undefined)
+            await ctx.mcpReq.notify({
+              method: "notifications/progress",
+              params: { progressToken, progress: elapsed / everyMs + 1, total: 100 },
+            });
+        }
+      }
       if (request.params.name === "read_file") return { content: [{ type: "text", text: `contents of ${path}` }] };
       return { content: [{ type: "text", text: "deleted" }] };
     });
@@ -145,9 +161,9 @@ class FakeDevice {
   }
 }
 
-async function setup(options: { callTimeoutMs?: number } = {}) {
+async function setup(options: { deviceCallTimeoutMs?: number; deviceMaxTotalTimeoutMs?: number } = {}) {
   const s = await startSignedIn(
-    options.callTimeoutMs !== undefined ? { mcp: { callTimeoutMs: options.callTimeoutMs } } : {},
+    options.deviceCallTimeoutMs !== undefined || options.deviceMaxTotalTimeoutMs !== undefined ? { mcp: options } : {},
   );
   server = s;
   const device = new FakeDevice(s.host.plane.deviceLinks);
@@ -157,6 +173,36 @@ async function setup(options: { callTimeoutMs?: number } = {}) {
 }
 
 const READ = "files_on_mac__read_file";
+
+/** The device connector and its listed tool, resolved before controlled-timer sections. */
+async function deviceTarget(s: TestServer) {
+  const mcp = s.host.plane.mcp;
+  const connector = (await mcp.list()).find((c) => c.id === ID)!;
+  const listed = (await mcp.tools(ID, false)).tools.find((candidate) => candidate.name === "read_file")!;
+  const { name, title, description, inputSchema, outputSchema, annotations } = listed;
+  const tool = {
+    name,
+    title,
+    description,
+    inputSchema,
+    ...(outputSchema !== undefined ? { outputSchema } : {}),
+    annotations,
+  };
+  return { mcp, connector, tool };
+}
+
+/** Calls a device tool through the MCP service without going through a model run. */
+function callDevice(
+  target: Awaited<ReturnType<typeof deviceTarget>>,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
+  return target.mcp.call(target.connector, "read_file", args, undefined, {
+    definition: target.tool,
+    beforeDispatch: () => undefined,
+    ...(signal ? { signal } : {}),
+  });
+}
 
 describe("a connector a device lends", () => {
   it("lists it with its device, lists its tools, and calls one over the link", async () => {
@@ -198,28 +244,78 @@ describe("a connector a device lends", () => {
     expect(device.opened).toHaveLength(1);
   });
 
-  it("classifies a device MCP tool timeout as mcp_timeout without claiming the device is unreachable", async () => {
-    const { s, device } = await setup({ callTimeoutMs: 80 });
-    device.callDelayMs = 250;
-    const res = await s.client.get("/api/connectors");
-    const id = await chat(s);
-    await s.host.plane.mcp.setProfile(
-      ID,
-      "read_only",
-      res.body.connectors[0].providerIdentity,
-      res.body.connectors[0].mcpProfileRevision,
-    );
-    const slow = await callTool(s, id, READ, { path: "slow.txt" });
-    expect(slow.last!.isError).toBe(true);
-    expect(slow.last!.text).toMatch(/timed out after waiting/i);
-    expect(slow.last!.text).toMatch(/may still be running/i);
-    expect(slow.last!.text).not.toMatch(/could not be reached/i);
-    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
-    const step = traced.runs
-      .flatMap((run) => run.steps)
-      .filter((candidate) => candidate.type === "tool.call" && candidate.toolName === READ)
-      .at(-1);
-    expect(step).toMatchObject({ status: "error", errorCode: "mcp_timeout" });
+  it("uses gateway-parity timeouts: a silent device call times out at 5 minutes with mcp_timeout", async () => {
+    const { s, device } = await setup();
+    await s.client.get("/api/connectors");
+    const target = await deviceTarget(s);
+    let started!: () => void;
+    const callStarted = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    device.callStarted = started;
+    device.callGate = gate;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const pending = callDevice(target, { path: "slow.txt" });
+      await callStarted;
+      await vi.advanceTimersByTimeAsync(299_000);
+      // Still waiting just before the gateway's five-minute idle limit.
+      let settled = false;
+      void pending.then(
+        () => (settled = true),
+        () => (settled = true),
+      );
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const failure = await pending.catch((error: unknown) => error);
+      expect(failure).toMatchObject({ code: "mcp_timeout" });
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toMatch(/timed out after waiting/i);
+      expect((failure as Error).message).toMatch(/may still be running/i);
+      expect((failure as Error).message).not.toMatch(/could not be reached/i);
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets the device idle timeout on progress notifications up to the total ceiling", async () => {
+    for (const forever of [false, true]) {
+      const { s, device } = await setup({ deviceCallTimeoutMs: 80, deviceMaxTotalTimeoutMs: 250 });
+      await s.client.get("/api/connectors");
+      const target = await deviceTarget(s);
+      let started!: () => void;
+      const callStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      device.callStarted = started;
+      device.progress = forever ? { everyMs: 30, untilMs: Number.POSITIVE_INFINITY } : { everyMs: 30, untilMs: 150 };
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const pending = callDevice(target, { path: "progress.txt" });
+        if (forever) {
+          const outcome = pending.catch((error: unknown) => error);
+          await callStarted;
+          await vi.advanceTimersByTimeAsync(300);
+          expect(await outcome).toMatchObject({ code: "mcp_timeout" });
+        } else {
+          await callStarted;
+          for (let elapsed = 0; elapsed < 180; elapsed += 30) await vi.advanceTimersByTimeAsync(30);
+          const result = await pending;
+          if ("confirmation" in result) throw new Error("Unexpected confirmation result.");
+          expect(result).toMatchObject({ isError: false, text: expect.stringContaining("contents of progress.txt") });
+        }
+      } finally {
+        vi.useRealTimers();
+        await s.stop();
+        if (server === s) server = undefined;
+      }
+    }
   });
 
   it("asks under Always Ask, and Allow for this chat covers later calls", async () => {
