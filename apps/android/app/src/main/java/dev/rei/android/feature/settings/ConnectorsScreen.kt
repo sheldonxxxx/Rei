@@ -17,6 +17,7 @@ import dev.rei.android.R
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.obj
+import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
@@ -127,6 +128,9 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
     val loaded = rememberResource("connectors.detail", api to id) {
         connectorList(api.request("GET", listOf("api", "connectors"))).firstOrNull { it.id == id }
     }
+    val agents = rememberResource("connectors.agents", api) {
+        suspendRunCatching { connectorAgents(api.request("GET", listOf("api", "agents"))) }.getOrDefault(emptyList())
+    }
     var connector by remember(loaded.value) { mutableStateOf(loaded.value) }
     var tools by remember(api, id) { mutableStateOf<List<ConnectorTool>?>(null) }
     var toolsError by remember(api, id) { mutableStateOf<UiText?>(null) }
@@ -184,6 +188,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
         if (current == null) {
             if (!loaded.loading && loaded.error == null) EmptyState(ReiIcons.Branch, stringResource(R.string.settings_conn_missing))
         } else {
+            val loadedAgents = agents.value.orEmpty()
             SettingsGroup(title = stringResource(R.string.chat_inspect_status)) {
                 SettingsRow(
                     if (current.auth == "token" && current.status == "needs_auth") stringResource(R.string.settings_conn_token_rejected) else statusText(current).asString(),
@@ -193,7 +198,14 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                             stringResource(if (current.pluginEnabled) R.string.settings_conn_part_of_plugin else R.string.settings_conn_part_of_plugin_disabled, it)
                         } ?: stringResource(R.string.settings_conn_standalone),
                     ).joinToString("\n"),
+                    dividerBelow = loadedAgents.isNotEmpty(),
                 )
+                if (loadedAgents.isNotEmpty()) {
+                    SettingsRow(
+                        stringResource(R.string.settings_conn_agents_label),
+                        summary = agentsLine(connectorAgentIds(current.id, loadedAgents), loadedAgents.map { it.option }).asString(),
+                    )
+                }
                 if (current.canRefreshTools()) {
                     FormButton(
                         stringResource(if (refreshing) R.string.settings_conn_refreshing_tools else R.string.settings_conn_refresh_tools),

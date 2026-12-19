@@ -71,6 +71,7 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
     return (
       <ConnectorDetail
         api={api}
+        agents={agents}
         id={connection}
         rev={rev}
         navigate={(url) => window.location.assign(url)}
