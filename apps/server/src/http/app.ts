@@ -7,7 +7,6 @@ import type {
   DeviceWorkspace,
   ImageModel,
   ImageSettings,
-  SkillSummary,
   UpdateModelSettingsRequest,
 } from "@rei/protocol";
 import {
@@ -20,9 +19,6 @@ import {
   backgroundDetailRoute,
   backgroundListRoute,
   backgroundRetryRoute,
-  backupPasswordRoute,
-  backupRepositoryRoute,
-  backupSettingsRoute,
   behaviorSettingsRoute,
   CLIENT_HEADER,
   CLIENT_QUERY,
@@ -57,7 +53,6 @@ import {
   deleteAgentRoute,
   deleteConnectorRoute,
   deleteSessionRoute,
-  deleteSkillRoute,
   deleteTriggerRoute,
   deviceNotificationsRoute,
   editLogRoute,
@@ -65,11 +60,9 @@ import {
   embeddingSetupRoute,
   endTakeoverRoute,
   eventSourcesRoute,
-  exportSkillRoute,
   fetchSettingsRoute,
   filePreview,
   firstTimeSetupRoute,
-  forgetBackupRepositoryRoute,
   forkPreviewRoute,
   forkRoute,
   gatewayUsageRoute,
@@ -84,7 +77,6 @@ import {
   importFileRoute,
   importLookupRoute,
   importSessionRoute,
-  importSkillRoute,
   inlineAttachmentKind,
   legacyPresenceRoute,
   listAgentsRoute,
@@ -137,7 +129,6 @@ import {
   renamePasskeyRoute,
   revokeDeviceRoute,
   revokeGrantRoute,
-  runBackupRoute,
   runTriggerRoute,
   type SandboxNetworkSettings,
   SESSION_COOKIE,
@@ -165,8 +156,6 @@ import {
   setConnectorProfileRoute,
   setConnectorToolRoute,
   setupRoute,
-  skillRoute,
-  skillsRoute,
   startTakeoverRoute,
   stepImageRoute,
   stepRoute,
@@ -187,7 +176,6 @@ import {
   triggersRoute,
   undoMemoryChangeRoute,
   updateAgentRoute,
-  updateBackupSettingsRoute,
   updateBehaviorSettingsRoute,
   updateCompanionRoute,
   updateConnectorRoute,
@@ -201,7 +189,6 @@ import {
   updatePreviewRoute,
   updateSandboxNetworkRoute,
   updateSessionRoute,
-  updateSkillRoute,
   updateTimeZoneRoute,
   updateTitleSettingsRoute,
   updateTriggerRoute,
@@ -240,6 +227,7 @@ import { legacyAgentIdentity } from "./legacy-agent-identity.ts";
 
 const INSTRUCTIONS_MAX = 8_000;
 
+import { backupRoutes } from "../backup/routes.ts";
 import type { BackupService } from "../backup/service.ts";
 import { EVENT_LIMITS, type EventReceiver, readLimited } from "../events/receive.ts";
 import type { EventSources } from "../events/sources.ts";
@@ -256,8 +244,8 @@ import { pluginRoutes } from "../plugins/routes.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalProfile, PROFILE_LABEL } from "../policy/decision.ts";
 import type { ProviderService } from "../providers/service.ts";
+import { skillRoutes } from "../skills/routes.ts";
 import type { SkillStore } from "../skills/store.ts";
-import { exportZip, importZip } from "../skills/zip.ts";
 import type { SpaceFeedRunner } from "../spaces/feeds.ts";
 import { spaceRoutes } from "../spaces/routes.ts";
 import type { SpaceService } from "../spaces/service.ts";
@@ -1006,19 +994,7 @@ export function createApp(deps: AppDeps): Hono {
     return body;
   });
   mountRoute(app, timeZoneRoute, contract, () => ({ timeZone: savedTimeZone(store) }));
-  const backups = (): BackupService => {
-    if (!deps.backup) throw notFound("Backups are not available.");
-    return deps.backup;
-  };
-  mountRoute(app, backupSettingsRoute, contract, () => backups().settings());
-  mountRoute(app, updateBackupSettingsRoute, contract, (_c, { body }) => backups().update(body));
-  mountRoute(app, backupPasswordRoute, contract, async () => ({ password: await backups().generatePassword() }));
-  mountRoute(app, backupRepositoryRoute, contract, (_c, { body }) => backups().setRepository(body));
-  mountRoute(app, forgetBackupRepositoryRoute, contract, () => backups().forgetRepository());
-  mountRoute(app, runBackupRoute, contract, async () => {
-    await backups().start("manual");
-    return backups().settings();
-  });
+  backupRoutes(app, deps, contract);
   mountRoute(app, updateTimeZoneRoute, contract, (_c, { body }) => {
     const timeZone = knownTimeZone(body.timeZone);
     if (!timeZone) throw badRequest("bad_request", "timeZone must be an IANA time zone, such as Asia/Macau.");
@@ -1789,65 +1765,7 @@ export function createApp(deps: AppDeps): Hono {
     return { ok: true } as const;
   });
 
-  const SKILL_IMPORT_MAX_BYTES = 8_000_000;
-  /** A skill with the plugin that owns it (null: standalone); built-in skills have no owner. */
-  const owned = (s: SkillSummary): SkillSummary =>
-    s.builtIn ? s : { ...s, plugin: deps.plugins?.owner("skill", s.id) ?? null };
-  // The one route that takes a large body (a zip, as base64); the contract stops reading at the limit.
-  const skillImport = {
-    ...contract,
-    maxBodyBytes: SKILL_IMPORT_MAX_BYTES,
-    tooLargeMessage: "That skill is too large to import.",
-  };
-  mountRoute(app, skillsRoute, contract, () => ({ skills: skills().list().map(owned) }));
-  mountRoute(app, exportSkillRoute, contract, (c, { query }) => {
-    const found = skills().get(param(c, "id"), query.version);
-    if (!found) throw notFound("That skill does not exist.");
-    const zip = exportZip(found.skill.name, found.files, deps.clock.now());
-    return c.body(zip as Uint8Array<ArrayBuffer>, 200, {
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename="${found.skill.name}.zip"`,
-    });
-  });
-  mountRoute(app, skillRoute, contract, (c, { query }) => {
-    const found = skills().get(param(c, "id"), query.version);
-    if (!found) throw notFound("That skill does not exist.");
-    return { ...found, skill: owned(found.skill) };
-  });
-  mountRoute(app, importSkillRoute, skillImport, (_c, { body }) => {
-    let files: unknown;
-    if (typeof body.zip === "string") {
-      let bytes: Uint8Array;
-      try {
-        bytes = Uint8Array.from(atob(body.zip.replace(/\s+/g, "")), (ch) => ch.charCodeAt(0));
-      } catch {
-        throw badRequest("bad_request", "The zip must be base64.");
-      }
-      files = importZip(bytes);
-    } else files = body.files;
-    const saved = skills().save({ files, author: "user", note: "Imported", log: true });
-    return { skill: owned(saved.skill) };
-  });
-  mountRoute(app, updateSkillRoute, contract, (c, { body: b }) => {
-    const id = param(c, "id");
-    const store_ = skills();
-    if (!store_.get(id)) throw notFound("That skill does not exist.");
-    if (b.files !== undefined && b.restore !== undefined)
-      throw badRequest("bad_request", "Send either files or restore, not both.");
-    if (b.files !== undefined)
-      store_.save({ files: b.files, author: "user", note: "Edited on the Skills page", log: true, expectId: id });
-    if (b.restore !== undefined) {
-      store_.restore(id, b.restore);
-      deps.plugins?.syncSkill(id);
-    }
-    if (b.agents !== undefined) store_.setAgents(id, b.agents);
-    return { skill: owned(store_.get(id)!.skill) };
-  });
-  mountRoute(app, deleteSkillRoute, contract, (c) => {
-    if (!skills().remove(param(c, "id"))) throw notFound("That skill does not exist.");
-    deps.plugins?.removeComponent("skill", param(c, "id"));
-    return { ok: true } as const;
-  });
+  skillRoutes(app, deps, contract);
 
   // ---- notifications --------------------------------------------------------------------------------------------
   const notifications = (): NotificationService => {
