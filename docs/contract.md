@@ -13,7 +13,7 @@ A route is part of the contract only once it is converted. Unconverted routes st
 2. Add it to `CONTRACT_ROUTES` in `registry.ts`.
 3. Register it on the server with `mountRoute(app, route, contract, handler)` from `apps/server/src/http/contract.ts`. The handler receives the checked `body` and `query`, and returns the answer object (or a `Response` for files and streams).
 4. Run `npm run contract` and commit the regenerated files. `npm run verify` runs `npm run contract:check`, which fails when they are stale.
-5. Run `npm run models` and commit the regenerated native models (`apps/android/app/src/main/java/dev/rei/android/data/api/ApiModels.kt`). `npm run verify` runs `npm run models:check`, which fails when they are stale.
+5. Run `npm run models` and commit the regenerated native models (`apps/android/app/src/main/java/dev/rei/android/data/api/ApiModels.kt` and `apps/macos/Rei/Generated/APIModels.swift`, whose types sit inside `enum API`). `npm run verify` runs `npm run models:check`, which fails when they are stale.
 
 Objects are closed: a request with an unknown field is refused, and in tests a response with a field missing from its schema fails. Query parameters are coerced from their string form (`?limit=20` → `20`).
 
