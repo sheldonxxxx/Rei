@@ -2,13 +2,11 @@ import { DEFAULT_SANDBOX_WHITELIST } from "@rei/network";
 import {
   type Agent,
   type AgentCapabilities,
-  type AgentCapabilitiesPatch,
   type AgentSettingsPatch,
   type Approval,
   type Attachment,
   type ChatItem,
   type Companion,
-  DEFAULT_AGENT_CAPABILITIES,
   type DeviceWorkspace,
   type EditLogEntry,
   type MessageMemory,
@@ -20,7 +18,6 @@ import {
   type ReadMarker,
   type ReadMarkerResponse,
   type RunStatus,
-  resolveAgentCapabilities,
   type SandboxNetworkMode,
   type Session,
   type SessionOrigin,
@@ -53,6 +50,7 @@ import type { Clock } from "../util/clock.ts";
 import { fromBase64Url, fromUtf8, toBase64Url, utf8 } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
+import { type AgentRow, AgentStore } from "./agents.ts";
 import { type EventLog, GLOBAL_STREAM, sessionStream } from "./events.ts";
 import { ManualCompactionStore } from "./manual-compactions.ts";
 import { type TakeoverRow, toTakeover } from "./takeovers.ts";
@@ -145,24 +143,6 @@ export interface SessionRow {
   last_run_status: string | null;
   /** Agent entries after the read marker (`agent_entries`, `read_markers`). */
   unread: number;
-}
-interface AgentRow {
-  id: string;
-  name: string;
-  description: string;
-  avatar: string;
-  model: string | null;
-  thinking_level: ThinkingLevel;
-  network_mode: SandboxNetworkMode;
-  allowed_connector_ids: string | null;
-  allowed_knowledge_page_ids: string | null;
-  allowed_space_ids: string | null;
-  can_create_triggers_for_other_agents: number;
-  capabilities_json: string | null;
-  default_profile: string;
-  instructions: string;
-  home_session_id: string | null;
-  created_at: number;
 }
 export interface TreeRow {
   id: string;
@@ -294,38 +274,7 @@ export const workspaceView = (raw: string | null | undefined): { workspace?: Dev
       }
     : {};
 };
-const parseCapabilities = (raw: string | null): AgentCapabilitiesPatch | null => {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as AgentCapabilitiesPatch) : null;
-  } catch {
-    return null;
-  }
-};
 
-const toAgent = (r: AgentRow): Agent => {
-  const capabilities = resolveAgentCapabilities(
-    parseCapabilities(r.capabilities_json),
-    r.can_create_triggers_for_other_agents === 1,
-  );
-  return {
-    id: r.id,
-    name: r.name,
-    ...(r.description ? { description: r.description } : {}),
-    avatar: r.avatar,
-    model: r.model,
-    thinkingLevel: r.thinking_level,
-    networkMode: r.network_mode,
-    allowedConnectorIds: r.allowed_connector_ids === null ? null : JSON.parse(r.allowed_connector_ids),
-    allowedKnowledgePageIds: r.allowed_knowledge_page_ids === null ? null : JSON.parse(r.allowed_knowledge_page_ids),
-    allowedSpaceIds: r.allowed_space_ids === null ? null : JSON.parse(r.allowed_space_ids),
-    canCreateTriggersForOtherAgents: capabilities.triggers === "all",
-    capabilities,
-    defaultProfile: canonicalProfile(r.default_profile),
-    homeSessionId: r.home_session_id ?? "",
-  };
-};
 
 export { type RunRow, TERMINAL_RUN, toRun } from "../conversation/runs.ts";
 
@@ -346,6 +295,8 @@ export class AppStore {
   /** The runs of open trees (Pi submissions plus the Rei command ledger), kept current by the conversation layer. */
   readonly runs = new RunRegistry();
   readonly manualCompactions: ManualCompactionStore;
+  /** Agents, their settings and the companion pick (see `AgentStore`). */
+  readonly agents = new AgentStore(this);
   /**
    * Set by the adapter: writes a line into a session's Pi conversation (an app notice, a trigger line). Fire and forget;
    * a closed tree is opened for it.
@@ -425,36 +376,22 @@ export class AppStore {
   // ---- reads -------------------------------------------------------------------------------------------------------
 
   listAgents(): Agent[] {
-    return this.db.all<AgentRow>("SELECT * FROM agents ORDER BY created_at, id").map(toAgent);
+    return this.agents.listAgents();
   }
   getAgentRow(id: string): AgentRow | undefined {
-    return this.db.get<AgentRow>("SELECT * FROM agents WHERE id = ?", id);
+    return this.agents.getAgentRow(id);
   }
   getAgent(id: string): Agent | undefined {
-    const row = this.getAgentRow(id);
-    return row ? toAgent(row) : undefined;
+    return this.agents.getAgent(id);
   }
   defaultAgentId(): string | undefined {
-    return this.db.get<{ value: string }>("SELECT value FROM meta WHERE key = 'default_agent_id'")?.value;
+    return this.agents.defaultAgentId();
   }
-  /** The companion agent (GLOSSARY) and its home chat: the user's pick while that agent exists, else the default agent. */
   companion(): Companion {
-    const picked = this.db.get<{ value: string }>("SELECT value FROM meta WHERE key = 'companion_agent_id'")?.value;
-    const agent =
-      (picked !== undefined ? this.getAgentRow(picked) : undefined) ?? this.getAgentRow(this.defaultAgentId() ?? "");
-    return { agentId: agent?.id ?? "", homeSessionId: agent?.home_session_id ?? "" };
+    return this.agents.companion();
   }
-  /** Picks the companion agent and tells every client (`companion.changed`); 400 unknown_agent for no such agent. */
   setCompanionAgent(agentId: string): Companion {
-    return this.tx(() => {
-      if (!this.getAgentRow(agentId)) throw badRequest("unknown_agent", "That agent does not exist.");
-      const before = this.companion();
-      this.db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('companion_agent_id', ?)", agentId);
-      const companion = this.companion();
-      if (before.agentId !== companion.agentId || before.homeSessionId !== companion.homeSessionId)
-        this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion });
-      return companion;
-    });
+    return this.agents.setCompanionAgent(agentId);
   }
   listSessions(): Session[] {
     const open = new Map<string, Takeover>();
@@ -839,192 +776,32 @@ export class AppStore {
     });
   }
 
-  /** Changes how an agent looks and tells every open PWA; undefined when there is no such agent. */
   setAgentAvatar(agentId: string, avatar: string): Agent | undefined {
-    return this.tx(() => {
-      if (!this.getAgentRow(agentId)) return undefined;
-      this.db.run("UPDATE agents SET avatar = ? WHERE id = ?", avatar, agentId);
-      const agent = this.getAgent(agentId)!;
-      this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
-      return agent;
-    });
+    return this.agents.setAgentAvatar(agentId, avatar);
   }
 
-  /**
-   * Changes an agent's name, model or default profile (the caller has checked the values) and writes one edit log row
-   * per field that actually changed. A null model goes back to the default model. Undefined when there is no such agent.
-   */
   agentCanUseConnector(agentId: string, connectorId: string): boolean {
-    const agent = this.getAgent(agentId);
-    return !!agent && (agent.allowedConnectorIds == null || agent.allowedConnectorIds.includes(connectorId));
+    return this.agents.agentCanUseConnector(agentId, connectorId);
   }
 
   agentCapabilities(agentId: string): AgentCapabilities {
-    const row = this.getAgentRow(agentId);
-    if (!row) return { ...DEFAULT_AGENT_CAPABILITIES };
-    return resolveAgentCapabilities(
-      parseCapabilities(row.capabilities_json),
-      row.can_create_triggers_for_other_agents === 1,
-    );
+    return this.agents.agentCapabilities(agentId);
   }
 
   agentAllowedKnowledgePageIds(agentId: string): string[] | null {
-    const row = this.getAgentRow(agentId);
-    if (!row || row.allowed_knowledge_page_ids === null) return null;
-    try {
-      const parsed = JSON.parse(row.allowed_knowledge_page_ids);
-      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : null;
-    } catch {
-      return null;
-    }
+    return this.agents.agentAllowedKnowledgePageIds(agentId);
   }
 
   agentAllowedSpaceIds(agentId: string): string[] | null {
-    const row = this.getAgentRow(agentId);
-    if (!row || row.allowed_space_ids === null) return null;
-    try {
-      const parsed = JSON.parse(row.allowed_space_ids);
-      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : null;
-    } catch {
-      return null;
-    }
+    return this.agents.agentAllowedSpaceIds(agentId);
   }
 
   removeSpaceFromAgentAllowLists(spaceId: string): void {
-    this.tx(() => {
-      const rows = this.db.all<AgentRow>("SELECT * FROM agents WHERE allowed_space_ids IS NOT NULL");
-      for (const row of rows) {
-        let ids: string[];
-        try {
-          const parsed = JSON.parse(row.allowed_space_ids ?? "null");
-          if (!Array.isArray(parsed)) continue;
-          ids = parsed.filter((id): id is string => typeof id === "string");
-        } catch {
-          continue;
-        }
-        if (!ids.includes(spaceId)) continue;
-        const next = ids.filter((id) => id !== spaceId);
-        this.db.run("UPDATE agents SET allowed_space_ids = ? WHERE id = ?", JSON.stringify(next), row.id);
-        const agent = this.getAgent(row.id);
-        if (agent) this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
-      }
-    });
+    return this.agents.removeSpaceFromAgentAllowLists(spaceId);
   }
 
   updateAgentSettings(agentId: string, patch: AgentSettingsPatch): Agent | undefined {
-    return this.tx(() => {
-      const row = this.getAgentRow(agentId);
-      if (!row) return undefined;
-      const now = this.clock.now();
-      const currentCaps = resolveAgentCapabilities(
-        parseCapabilities(row.capabilities_json),
-        row.can_create_triggers_for_other_agents === 1,
-      );
-      const hasCapChange = patch.capabilities !== undefined || patch.canCreateTriggersForOtherAgents !== undefined;
-      let nextCaps = currentCaps;
-      if (hasCapChange) {
-        nextCaps = resolveAgentCapabilities(
-          {
-            ...currentCaps,
-            ...(patch.capabilities ?? {}),
-            ...(patch.capabilities?.triggers === undefined && patch.canCreateTriggersForOtherAgents !== undefined
-              ? {
-                  triggers: patch.canCreateTriggersForOtherAgents
-                    ? "all"
-                    : currentCaps.triggers === "all"
-                      ? "own"
-                      : currentCaps.triggers,
-                }
-              : {}),
-          },
-          false,
-        );
-      }
-      const nextCapsJson = hasCapChange ? JSON.stringify(nextCaps) : undefined;
-      const nextLegacyTrigger = hasCapChange ? Number(nextCaps.triggers === "all") : undefined;
-      const fields: [string, string, string | number | null, string | number | null | undefined][] = [
-        ["name", "name", row.name, patch.name],
-        ["description", "description", row.description, patch.description],
-        [
-          "allowedConnectorIds",
-          "allowed_connector_ids",
-          row.allowed_connector_ids,
-          patch.allowedConnectorIds === undefined
-            ? undefined
-            : patch.allowedConnectorIds === null
-              ? null
-              : JSON.stringify(patch.allowedConnectorIds),
-        ],
-        [
-          "allowedKnowledgePageIds",
-          "allowed_knowledge_page_ids",
-          row.allowed_knowledge_page_ids,
-          patch.allowedKnowledgePageIds === undefined
-            ? undefined
-            : patch.allowedKnowledgePageIds === null
-              ? null
-              : JSON.stringify(patch.allowedKnowledgePageIds),
-        ],
-        [
-          "allowedSpaceIds",
-          "allowed_space_ids",
-          row.allowed_space_ids,
-          patch.allowedSpaceIds === undefined
-            ? undefined
-            : patch.allowedSpaceIds === null
-              ? null
-              : JSON.stringify(patch.allowedSpaceIds),
-        ],
-        ["model", "model", row.model, patch.model],
-        ["thinkingLevel", "thinking_level", row.thinking_level, patch.thinkingLevel],
-        ["networkMode", "network_mode", row.network_mode, patch.networkMode],
-        [
-          "canCreateTriggersForOtherAgents",
-          "can_create_triggers_for_other_agents",
-          row.can_create_triggers_for_other_agents,
-          nextLegacyTrigger,
-        ],
-        [
-          "capabilities",
-          "capabilities_json",
-          row.capabilities_json,
-          nextCapsJson === undefined || nextCapsJson === JSON.stringify(currentCaps) ? undefined : nextCapsJson,
-        ],
-        [
-          "defaultProfile",
-          "default_profile",
-          row.default_profile,
-          patch.defaultProfile === undefined ? undefined : canonicalProfile(patch.defaultProfile),
-        ],
-        ["instructions", "instructions", row.instructions, patch.instructions],
-      ];
-      for (const [field, column, before, after] of fields) {
-        if (after === undefined || after === before) continue;
-        this.db.run(`UPDATE agents SET ${column} = ? WHERE id = ?`, after, agentId);
-        this.db.run(
-          "INSERT INTO edit_log (id, at, author, target_kind, target_id, field, before_text, after_text) VALUES (?, ?, 'user', 'agent', ?, ?, ?, ?)",
-          newId("edt", now),
-          now,
-          agentId,
-          field,
-          before === null ? null : String(before),
-          after === null ? null : String(after),
-        );
-        // The home chat carries the agent's name as its title.
-        if (field === "name" && row.home_session_id) {
-          this.db.run(
-            "UPDATE sessions SET title = ? WHERE id = ? AND origin = 'home' AND title = ?",
-            after,
-            row.home_session_id,
-            before,
-          );
-          this.#emitSession(row.home_session_id);
-        }
-      }
-      const agent = this.getAgent(agentId)!;
-      this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
-      return agent;
-    });
+    return this.agents.updateAgentSettings(agentId, patch);
   }
 
   /** The edit log, newest first. */
@@ -1114,7 +891,7 @@ export class AppStore {
         input.workspace ?? null,
         made.session.id,
       );
-      this.#emitSession(made.session.id);
+      this.emitSession(made.session.id);
       return { session: this.getSession(made.session.id)!, treeId: made.treeId };
     });
   }
@@ -1131,7 +908,7 @@ export class AppStore {
         hideInList ? 1 : 0,
         triggerId,
       );
-      for (const id of ids) this.#emitSession(id);
+      for (const id of ids) this.emitSession(id);
     });
   }
 
@@ -1544,7 +1321,7 @@ export class AppStore {
       const next = [...new Set([...have, ...labels])].sort() as TaintLabel[];
       if (next.length === have.length) return false;
       this.db.run("UPDATE sessions SET taint = ? WHERE id = ?", JSON.stringify(next), sessionId);
-      this.#emitSession(sessionId);
+      this.emitSession(sessionId);
       return true;
     });
   }
@@ -1552,7 +1329,7 @@ export class AppStore {
   setProfile(sessionId: string, profile: ProfileInput): void {
     this.tx(() => {
       this.db.run("UPDATE sessions SET profile = ? WHERE id = ?", canonicalProfile(profile), sessionId);
-      this.#emitSession(sessionId);
+      this.emitSession(sessionId);
     });
   }
 
@@ -1565,7 +1342,7 @@ export class AppStore {
           sessionId,
           title,
         ).changes > 0;
-      if (changed) this.#emitSession(sessionId);
+      if (changed) this.emitSession(sessionId);
     });
   }
 
@@ -1578,7 +1355,7 @@ export class AppStore {
           sessionId,
           pinned ? 1 : 0,
         ).changes > 0;
-      if (changed) this.#emitSession(sessionId);
+      if (changed) this.emitSession(sessionId);
     });
   }
 
@@ -1655,12 +1432,12 @@ export class AppStore {
         input.sessionId,
       );
       this.db.run("UPDATE session_imports SET status = 'complete' WHERE session_id = ?", input.sessionId);
-      this.#emitSession(input.sessionId);
+      this.emitSession(input.sessionId);
       return true;
     });
   }
 
-  #emitSession(sessionId: string): void {
+  emitSession(sessionId: string): void {
     const session = this.getSession(sessionId);
     if (!session) return;
     this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
@@ -1685,7 +1462,7 @@ export class AppStore {
       ).changes;
       if (added === 0 || at <= (this.readMarker(sessionId)?.at ?? Number.NEGATIVE_INFINITY)) return;
       this.db.run("UPDATE sessions SET unread = unread + 1 WHERE id = ?", sessionId);
-      if (emit) this.#emitSession(sessionId);
+      if (emit) this.emitSession(sessionId);
     });
   }
 
@@ -1722,7 +1499,7 @@ export class AppStore {
         )?.n ?? 0;
       if (unread !== row.unread) {
         this.db.run("UPDATE sessions SET unread = ? WHERE id = ?", unread, sessionId);
-        this.#emitSession(sessionId);
+        this.emitSession(sessionId);
       }
       return { marker, unread };
     });
@@ -1872,7 +1649,7 @@ export class AppStore {
         device,
         sessionId,
       );
-      this.#emitSession(sessionId);
+      this.emitSession(sessionId);
     });
   }
 
@@ -2139,7 +1916,7 @@ export class AppStore {
         workspace ? JSON.stringify(workspace) : null,
         treeId,
       );
-      for (const row of this.treeSessions(treeId)) this.#emitSession(row.id);
+      for (const row of this.treeSessions(treeId)) this.emitSession(row.id);
     });
   }
 
@@ -2197,7 +1974,7 @@ export class AppStore {
     return this.tx(() => {
       const changed =
         this.db.run("UPDATE sessions SET title = ? WHERE id = ? AND title = ?", to, sessionId, from).changes > 0;
-      if (changed) this.#emitSession(sessionId);
+      if (changed) this.emitSession(sessionId);
       return changed;
     });
   }
