@@ -39,11 +39,14 @@ export const treeOf = (s: TestServer, sessionId: string): string =>
 export const treeDir = (s: TestServer, treeId: string): string => join(s.dir, "trees", treeId);
 
 /** Stops the server and starts a new one on the same folder, signed in with the same cookie. */
-export async function restart(s: TestServer): Promise<TestServer> {
+export async function restart(
+  s: TestServer,
+  options: Pick<NonNullable<Parameters<typeof startTestServer>[0]>, "config"> = {},
+): Promise<TestServer> {
   const { dir } = s;
   const cookie = s.client.cookie;
   await s.stop();
-  const next = await startTestServer({ dir });
+  const next = await startTestServer({ ...options, dir });
   next.client.cookie = cookie;
   return next;
 }

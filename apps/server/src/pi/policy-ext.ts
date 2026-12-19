@@ -3,7 +3,14 @@
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { Tool, ToolCall } from "@earendil-works/pi-ai";
 import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
-import type { Extension, HookApi, JsonObject, SignalKey, ToolRegistration } from "@earendil-works/pi-durable";
+import type {
+  Extension,
+  HookApi,
+  JsonObject,
+  SignalKey,
+  ToolHooks,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
 import { defineExtension, defineTool, hook, section, ToolTask } from "@earendil-works/pi-durable";
 import { str } from "@earendil-works/pi-schema";
 import {
@@ -516,6 +523,8 @@ export interface PolicyDeps {
   recorder?: StepRecorder;
   /** The allow list of a trigger: what its runs may do without asking; undefined when the trigger is gone. */
   triggerAllow?: (triggerId: string) => TriggerAllow[] | undefined;
+  /** A script's nested call was decided or ended: whether it is parked until a person acts. */
+  onScriptCall?: (scriptTaskId: string, callId: string, parked: boolean) => void;
 }
 
 export const blockedText = (n: number): string =>
@@ -540,6 +549,20 @@ const clip = (text: string, max: number): string => (text.length > max ? `${text
  */
 export function createPolicyExtension(deps: PolicyDeps): Extension {
   const { store, approvals, catalog, log, recorder } = deps;
+
+  /** Every sleep of the policy hook waits for a person (an approval, or the browser the user controls). */
+  const reportScriptCall =
+    (decide: NonNullable<ToolHooks["beforeTool"]>): NonNullable<ToolHooks["beforeTool"]> =>
+    async (call, api, context) => {
+      let parked = false;
+      try {
+        const decision = await decide(call, api, context);
+        parked = decision?.sleep !== undefined;
+        return decision;
+      } finally {
+        if (call.parent) deps.onScriptCall?.(String(call.parent.taskId), call.id, parked);
+      }
+    };
 
   // An approval records a definition-bound hash. Older/unbound approvals cannot confer MCP authority.
   const authorizationFor = async (
@@ -801,7 +824,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
     sections: [section("approvals", () => APPROVALS_NOTE), section("tool_activity", () => ACTIVITY_NOTE)],
     hooks: [
       hook(ToolTask, {
-        beforeTool: async (call, api, context) => {
+        beforeTool: reportScriptCall(async (call, api, context) => {
           if (deps.internalExecution)
             return deps.internalExecution.authorize(String(api.conversationId), call.name)
               ? undefined
@@ -912,7 +935,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           const retryId =
             retryApproval?.consumed_by && retryApproval.consumed_by !== String(api.taskId) ? undefined : retryRequest;
           // A script's nested call (`call.parent`) that needs approval parks on the single-task path like a direct call,
-          // and its script waits on the promise, up to the script's deadline. Grouped reads stay direct-only: they read
+          // and its script waits on the promise; its deadline stands still meanwhile. Grouped reads stay direct-only: they read
           // the assistant entry, which holds no nested calls. A nested ask in a trigger session blocks at once with the
           // approval number and no checkpoint, so the script fails fast.
           const nestedBlocksAtOnce = call.parent !== undefined && isTriggerSession(session);
@@ -1173,11 +1196,12 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             return blocked(blockedText(made.number), "ask", actionClass, summary, made.approval.id);
           };
           return authorize(checkpointState);
-        },
+        }),
         // Every result the tool task writes: an executed call's ends its step as ok or error; one the Harness wrote itself
         // (not executed) ends it as not_executed with Pi's diagnostic code. A block keeps the step the hook ended. Steps
         // are keyed by the tool call, so a hook that runs again after a crash rewrites the same row.
         afterTool: async (call, harnessResult, api, context) => {
+          if (call.parent) deps.onScriptCall?.(String(call.parent.taskId), call.id, false);
           const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name, deps.treeId));
           const session = store.sessionByConversation(deps.treeId, String(api.conversationId));
           const code = harnessCode(result.diagnostics);

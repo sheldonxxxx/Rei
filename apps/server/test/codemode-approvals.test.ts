@@ -2,11 +2,14 @@
 // waits on the promise; approving runs it once, and earlier writes in the script are never repeated. In trigger sessions
 // a nested ask blocks at once. When the script ends first (deadline or Stop), the approval is withdrawn and says why.
 
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Trigger } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { type CodemodeLimits, DEFAULT_CODEMODE_LIMITS } from "../src/pi/codemode.ts";
 import type { TriggerFields } from "../src/triggers/spec.ts";
 import { decide, tool as directive, effects, pending, waitPending } from "./helpers/approvals.ts";
 import { until } from "./helpers/client.ts";
+import { startExecServer } from "./helpers/exec.ts";
 import { FakeMcpGateway, tool as mcpTool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, childrenOf, detail, homeChat, restart, say, settled, stepPayloads } from "./helpers/sessions.ts";
@@ -17,6 +20,7 @@ afterEach(async () => {
   server = undefined;
 });
 
+const limits = (over: Partial<CodemodeLimits>): CodemodeLimits => ({ ...DEFAULT_CODEMODE_LIMITS, ...over });
 const script = (code: string) => directive("codemode", { code });
 const effectTools = (s: TestServer) => effects(s).map((e) => e.tool);
 const lastAssistant = async (s: TestServer, id: string) =>
@@ -146,19 +150,63 @@ describe("approvals inside a script", () => {
     expect(server.host.plane.codemode.workers).toBe(0);
   });
 
-  it("withdraws the approval when the script's deadline passes while parked, and the result says why", async () => {
-    server = await startSignedIn({
-      config: { codemode: { timeoutMs: 4_000, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
-    });
+  it("does not count the wait toward the deadline, also after a restart, and counts the script's own time after it", async () => {
+    const config = { codemode: limits({ timeoutMs: 2_500 }) };
+    server = await startSignedIn({ config });
     const id = await chat(server);
     const approval = await parked(server, id);
+    await sleep(3_000);
+    expect(server.host.plane.approvals.row(approval.id)?.status).toBe("pending");
+    server = await restart(server, { config });
+    await sleep(3_000);
+    expect(server.host.plane.approvals.row(approval.id)?.status).toBe("pending");
+    expect((await decide(server, approval.id, { decision: "approve" })).status).toBe(200);
     await settled(server, id, 1);
-    await withdrawn(server, id, approval.id);
+    expect(await lastAssistant(server, id)).toContain("finished");
+    expect(effectTools(server)).toEqual(["demo_add_todo", "demo_send_message"]);
+
+    const second = await chat(server);
+    await say(server, second, script('await tools.demo_send_message({ to: "sam", text: "yo" }); while (true) {}'));
+    const [again] = await waitPending(server, second);
+    expect((await decide(server, again!.id, { decision: "approve" })).status).toBe(200);
+    await settled(server, second, 1);
+    expect(scriptOutput(server, second)).toContain("Execution timed out after 2500 ms");
+    await server.host.plane.codemode.idle();
+    expect(server.host.plane.codemode.workers).toBe(0);
+  });
+
+  it("withdraws the approval when the script runs out of time on another call, and the result says why", async () => {
+    server = await startExecServer({ config: { codemode: limits({ timeoutMs: 3_000 }) } });
+    const id = await chat(server);
+    await say(
+      server,
+      id,
+      script(
+        'await Promise.all([tools.demo_send_message({ to: "sam", text: "hi" }), tools.bash({ command: "sleep 20" })]);',
+      ),
+    );
+    const [approval] = await waitPending(server, id);
+    await settled(server, id, 1);
+    await withdrawn(server, id, approval!.id);
     expect(scriptOutput(server, id)).toMatch(/time(d)? ?out/i);
-    expect(effectTools(server)).toEqual(["demo_add_todo"]);
     // Approving a withdrawn card does nothing.
-    expect((await decide(server, approval.id, { decision: "approve" })).status).not.toBe(200);
-    expect(effectTools(server)).toEqual(["demo_add_todo"]);
+    expect((await decide(server, approval!.id, { decision: "approve" })).status).not.toBe(200);
+    expect(effectTools(server)).toEqual([]);
+    await server.host.plane.codemode.idle();
+    expect(server.host.plane.codemode.workers).toBe(0);
+  });
+
+  it("leaves its place to other scripts while it waits", async () => {
+    server = await startSignedIn({ config: { codemode: limits({ maxWorkers: 1 }) } });
+    const id = await chat(server);
+    const approval = await parked(server, id);
+    const other = await chat(server);
+    await say(server, other, script('console.log("other ran");'));
+    await settled(server, other, 1);
+    expect(scriptOutput(server, other)).toContain("other ran\\n</console_output>");
+    expect((await decide(server, approval.id, { decision: "approve" })).status).toBe(200);
+    await settled(server, id, 1);
+    expect(await lastAssistant(server, id)).toContain("finished");
     await server.host.plane.codemode.idle();
     expect(server.host.plane.codemode.workers).toBe(0);
   });

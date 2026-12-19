@@ -80,7 +80,8 @@ A nested call that needs approval takes the same path as a direct call: it gets 
 - **Deny:** the call rejects in the script with the denial text ("Approval #N was denied…"). The script can catch it or fail.
 - **No repeats:** calls the script already made, such as an earlier write, are never run again. This holds across a restart: the replaying script reattaches to the parked call, with one approval row.
 - **Restart while parked:** the approval is still pending after the restart, and approving it runs the call once.
-- **The deadline includes the wait.** When it passes, or the user presses Stop, the script ends, its parked calls are aborted, and their approvals are withdrawn with "the script that asked for this ended" (`cancelReason: "script_ended"`). The model is told, and can run the script again after the user decides.
+- **The wait does not use up the deadline.** The script's clock stands still while every call it waits for is parked on a person: an approval, or a browser the user controls. It runs while the script computes or also waits for another call. The card itself expires after a day, like any approval, and the call then rejects in the script.
+- **Script ends first:** when the deadline passes on other work, or the user presses Stop, the script ends, its parked calls are aborted, and their approvals are withdrawn with "the script that asked for this ended" (`cancelReason: "script_ended"`). The model is told, and can run the script again after the user decides.
 - **Trigger sessions.** A nested call that needs approval is blocked at once with the approval number. The script fails immediately.
 
 Not built: one card for several nested approvals of the same script. Each call has its own card and the usual grant lengths.
@@ -89,17 +90,17 @@ Not built: one card for several nested approvals of the same script. Each call h
 
 | What | Limit |
 | --- | --- |
-| Overall deadline (tool waits included) | 10 minutes; a script can lower it |
+| Deadline (tool waits included, waits for a person not) | 10 minutes; a script can lower it |
 | VM heap | 128 MiB |
-| Scripts at once, per server | 4 |
+| Scripts at once, per server (those waiting for a person not counted) | 4 |
 | Output | Pi's `max_output_tokens` handling; longer output is cut and saved to a temporary file |
 
 A script over a limit fails with a clear error and leaves no worker running: `Execution timed out` for the deadline, `out of memory` for the heap, `Too many scripts are running; try again shortly.` for the concurrency limit.
 
 Known limits:
 
-- A script waiting on a card keeps its VM and one of the four worker slots until the card is decided or the deadline passes (about 9 MiB per waiting script).
-- Pi's durable path takes a deadline only from the script's own `@options` line, so Rei clamps it. A restart gives the replaying attempt a fresh deadline: a script parked across a restart can wait the full limit again. Parking the `codemode` call itself while all its calls are parked would fix both; it is an upstream change.
+- A script waiting on a card keeps its VM until the card is decided (about 9 MiB per waiting script), but not its place among the four. It goes on as soon as the card is decided, so for a while more than four scripts can run. Parking the `codemode` call itself would free the VM too; it is an upstream change.
+- Pi's durable path takes a deadline only from the script's own `@options` line, and its timer cannot pause, so Rei keeps the script's time itself (`ScriptClock` in `apps/server/src/pi/codemode.ts`). A restart gives the replaying attempt a fresh deadline. The exception is a script that set its own `timeout_ms`: Pi stores that as a point in time, so after a restart the time spent waiting on a card counts.
 - Connector calls ask for approval even under YOLO, so a script that calls a connector parks on a card.
 
 ## Configuration
@@ -108,9 +109,9 @@ These are server environment variables. `REI_CODEMODE_TIMEOUT_MS`, `REI_CODEMODE
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `REI_CODEMODE_TIMEOUT_MS` | `600000` | Deadline for a whole script, tool waits included. |
+| `REI_CODEMODE_TIMEOUT_MS` | `600000` | Deadline for a whole script, tool waits included and waits for a person not. |
 | `REI_CODEMODE_MEMORY_BYTES` | `134217728` | Heap of the script's VM. |
-| `REI_CODEMODE_MAX_WORKERS` | `4` | Scripts running at once. |
+| `REI_CODEMODE_MAX_WORKERS` | `4` | Scripts running at once, those waiting for a person not counted. |
 | `REI_CODEMODE_INLINE_BUDGET` | `0` | Tokens the `codemode` section may spend on tool declarations. `0` lists none, and scripts find tools with `api()` or `searchTools()`. |
 
 Code mode is always on; its limits are server configuration. The control image must keep `quickjs-wasi` and the engine's worker file; its build checks both.

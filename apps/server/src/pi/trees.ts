@@ -799,7 +799,7 @@ export class TreeManager {
     // tools (and provider prompt prefix) stable as connectors change.
     if (d.codemode) {
       install(
-        d.codemode.extension(d.catalog, {
+        d.codemode.extension(treeId, d.catalog, {
           // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
           // search_capabilities does.
           visible: (conversationId, name) => {
@@ -831,6 +831,7 @@ export class TreeManager {
       approvalTtlMs: d.approvalTtlMs,
       recorder: d.recorder,
       ...(d.triggers ? { triggerAllow: (id) => d.triggers!.allowOf(id) } : {}),
+      onScriptCall: (scriptTaskId, callId, parked) => d.codemode?.setParked(treeId, scriptTaskId, callId, parked),
     });
     install(policy);
     const guard = createGuard(policy);

@@ -9,14 +9,24 @@ import {
   CodemodeSandbox,
   type CodemodeSandboxOptions,
 } from "@earendil-works/pi-codemode";
-import type { Agent, Extension, PromptSection, ToolNamespace, ToolRegistration } from "@earendil-works/pi-durable";
-import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import type {
+  Agent,
+  Extension,
+  PromptSection,
+  ToolExecutionApi,
+  ToolNamespace,
+  ToolRegistration,
+} from "@earendil-works/pi-durable";
+import { createCodemodeExtension, createCodemodeTool } from "@earendil-works/pi-durable/codemode";
 import type { Logger } from "../util/log.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "./policy-ext.ts";
 
 export const CODEMODE_TOOL = "codemode";
 
-/** What one server process allows scripts: the overall deadline (tool waits included), the VM heap, and scripts at once. */
+/**
+ * What one server process allows scripts: the deadline (tool waits included, waits for a person not), the VM heap, and
+ * scripts at once (those waiting for a person not counted).
+ */
 export interface CodemodeLimits {
   timeoutMs: number;
   memoryLimitBytes: number;
@@ -62,25 +72,170 @@ const CODEMODE_POLICY: ToolPolicy = {
 };
 
 /**
+ * One script's deadline. It stands still while the script can do nothing until a person acts: the script has worked
+ * through every result it got, and each call it still waits for is parked on an approval or on the user's browser
+ * control. A script that computes, or also waits for a call that runs, uses up its time.
+ */
+class ScriptClock {
+  #leftMs: number;
+  #runningSince: number | undefined;
+  #timer: NodeJS.Timeout | undefined;
+  #stopped = false;
+  #idle = false;
+  #lastResult = 0;
+  readonly #unanswered = new Set<number>();
+  readonly #parkedCalls: () => number;
+  readonly #expired: () => void;
+
+  constructor(limitMs: number, parkedCalls: () => number, expired: () => void) {
+    this.#leftMs = limitMs;
+    this.#parkedCalls = parkedCalls;
+    this.#expired = expired;
+    this.update();
+  }
+
+  /** Whether only a person can move the script on. */
+  get waiting(): boolean {
+    return !this.#stopped && this.#idle && this.#unanswered.size > 0 && this.#parkedCalls() >= this.#unanswered.size;
+  }
+
+  called(id: number): void {
+    this.#unanswered.add(id);
+    this.update();
+  }
+
+  answered(id: number, seq: number): void {
+    this.#unanswered.delete(id);
+    this.#lastResult = seq;
+    this.#idle = false;
+    this.update();
+  }
+
+  /** The script has worked through the results up to `seq` and waits. */
+  idle(seq: number): void {
+    this.#idle = seq === this.#lastResult;
+    this.update();
+  }
+
+  /** Starts or pauses the time, after anything `waiting` depends on changed. */
+  update(): void {
+    const run = !this.#stopped && !this.waiting;
+    if (run === (this.#runningSince !== undefined)) return;
+    if (run) {
+      this.#runningSince = performance.now();
+      this.#timer = setTimeout(this.#expired, this.#leftMs);
+    } else {
+      clearTimeout(this.#timer);
+      this.#leftMs = Math.max(0, this.#leftMs - (performance.now() - this.#runningSince!));
+      this.#runningSince = undefined;
+    }
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    this.update();
+  }
+}
+
+/**
  * The sandbox with Rei's deadline on every durable run. Pi's `codemode` tool starts scripts through `start()`, which
  * takes its deadline only from the script's own `// @options: {"timeout_ms": …}` line (none: no deadline at all, and the
  * model may write any value). The `timeoutMs` the sandbox is made with applies to `execute()` only. So the limit is
- * applied here: the model can lower the deadline, never raise or drop it. A restart starts the clock again for the
- * attempt that replays the script (Pi stores a deadline only when the script set one).
+ * applied here: the model can lower the deadline, never raise or drop it. Pi's own timer cannot pause, so a
+ * `ScriptClock` keeps the time and ends the run through its signal. A restart starts the clock again for the attempt
+ * that replays the script (Pi stores a deadline only when the script set one).
  */
 class BoundedSandbox extends CodemodeSandbox {
   readonly #limitMs: number;
+  readonly #clocks = new Map<ScriptClock, string | undefined>();
+  /** Nested calls parked on a person, by script. Kept apart from the clocks: after a restart a call can park first. */
+  readonly #parked = new Map<string, Set<string>>();
 
   constructor(options: CodemodeSandboxOptions & { timeoutMs: number }) {
     super(options);
     this.#limitMs = options.timeoutMs;
   }
 
-  override start(code: string, options: CodemodeRunOptions): CodemodeRun {
-    return super.start(code, {
-      ...options,
-      timeoutMs: Math.min(options.timeoutMs ?? Number.POSITIVE_INFINITY, this.#limitMs),
+  /** Scripts that only a person can move on. */
+  get waiting(): number {
+    return [...this.#clocks.keys()].filter((clock) => clock.waiting).length;
+  }
+
+  /** The sandbox for one `codemode` call, so that the script it starts is known as `script`: `start()` is not told. */
+  for(script: string): CodemodeSandbox {
+    const start = (code: string, options: CodemodeRunOptions) => this.#start(code, options, script);
+    return new Proxy<CodemodeSandbox>(this, {
+      get(target, property) {
+        if (property === "start") return start;
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
     });
+  }
+
+  setParked(script: string, callId: string, parked: boolean): void {
+    const calls = this.#parked.get(script) ?? new Set();
+    if (parked) calls.add(callId);
+    else calls.delete(callId);
+    if (calls.size > 0) this.#parked.set(script, calls);
+    else this.#parked.delete(script);
+    for (const [clock, owner] of this.#clocks) if (owner === script) clock.update();
+  }
+
+  override start(code: string, options: CodemodeRunOptions): CodemodeRun {
+    return this.#start(code, options);
+  }
+
+  #start(code: string, { timeoutMs, ...options }: CodemodeRunOptions, script?: string): CodemodeRun {
+    const limitMs = Math.min(timeoutMs ?? Number.POSITIVE_INFINITY, this.#limitMs);
+    const deadline = new AbortController();
+    let timedOut = false;
+    const clock = new ScriptClock(
+      limitMs,
+      () => (script === undefined ? 0 : (this.#parked.get(script)?.size ?? 0)),
+      () => {
+        timedOut = !run.finished;
+        deadline.abort();
+      },
+    );
+    this.#clocks.set(clock, script);
+    const ended = () => {
+      clock.stop();
+      this.#clocks.delete(clock);
+    };
+    let run: CodemodeRun;
+    try {
+      run = super.start(code, {
+        ...options,
+        signal: options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal,
+        onCall: (call) => {
+          clock.called(call.id);
+          options.onCall(call);
+        },
+        onIdle: (seq, issued) => {
+          clock.idle(seq);
+          options.onIdle?.(seq, issued);
+        },
+      });
+    } catch (error) {
+      ended();
+      throw error;
+    }
+    // Pi takes an abort that is not its own for a shutdown and would wait for a later attempt; this is the script's outcome.
+    const result = run.result.finally(ended).then((outcome): typeof outcome => {
+      if (!timedOut || outcome.ok) return outcome;
+      return { ...outcome, error: { kind: "timeout", message: `Execution timed out after ${limitMs} ms` } };
+    });
+    return {
+      result,
+      deliver: (seq, now, id, outcome) => {
+        run.deliver(seq, now, id, outcome);
+        clock.answered(id, seq);
+      },
+      get finished() {
+        return run.finished;
+      },
+    };
   }
 }
 
@@ -186,6 +341,9 @@ function scriptSection(base: PromptSection, scope: ScriptScope): PromptSection {
   };
 }
 
+/** Names one `codemode` call in the process: task ids are only unique in their tree. */
+const scriptKey = (treeId: string, taskId: string): string => `${treeId}:${taskId}`;
+
 /** The sandbox of one server process and the scripts it admits. */
 export class CodemodeRuntime {
   readonly #limits: CodemodeLimits;
@@ -210,13 +368,15 @@ export class CodemodeRuntime {
   }
 
   /** Made at first use, so a process that never runs a script never loads the engine. */
-  get sandbox(): CodemodeSandbox {
-    this.#sandbox ??= new BoundedSandbox({
+  get sandbox(): BoundedSandbox {
+    if (this.#sandbox) return this.#sandbox;
+    const sandbox = new BoundedSandbox({
       timeoutMs: this.#limits.timeoutMs,
       memoryLimitBytes: this.#limits.memoryLimitBytes,
       // Counted when a worker is about to start and released when it actually exits, which can be after the script ends.
+      // A script that waits for a person leaves its place to others, and goes on later even if that makes one too many.
       acquireWorker: () => {
-        if (this.#workers >= this.#limits.maxWorkers) throw new Error(TOO_MANY_SCRIPTS);
+        if (this.#workers - sandbox.waiting >= this.#limits.maxWorkers) throw new Error(TOO_MANY_SCRIPTS);
         this.#workers += 1;
         let released = false;
         return () => {
@@ -235,7 +395,13 @@ export class CodemodeRuntime {
         tracked.catch(() => undefined);
       },
     });
-    return this.#sandbox;
+    this.#sandbox = sandbox;
+    return sandbox;
+  }
+
+  /** A script's nested call started or stopped waiting for a person (`scriptTaskId`: the `codemode` call's task). */
+  setParked(treeId: string, scriptTaskId: string, callId: string, parked: boolean): void {
+    this.#sandbox?.setParked(scriptKey(treeId, scriptTaskId), callId, parked);
   }
 
   /**
@@ -245,17 +411,21 @@ export class CodemodeRuntime {
    * none can reach the policy hook undeclared. What a script sees of the other tools is `scope`'s view of the session's
    * agent: the same tools `search_capabilities` shows it, with no `_activity` in their declarations.
    */
-  extension(catalog: ToolCatalog, scope: ScriptScope): Extension {
-    const base = createCodemodeExtension({
-      sandbox: this.sandbox,
-      models: false,
-      inlineBudget: this.#limits.inlineBudget ?? CODEMODE_INLINE_BUDGET,
-    });
+  extension(treeId: string, catalog: ToolCatalog, scope: ScriptScope): Extension {
+    const options = { models: false, inlineBudget: this.#limits.inlineBudget ?? CODEMODE_INLINE_BUDGET };
+    const base = createCodemodeExtension({ ...options, sandbox: this.sandbox });
     const tools = (base.tools ?? []).map((tool) => {
       const scoped = {
         ...tool,
-        execute: (args: never, api: never, context: never) =>
-          (tool.execute as (args: never, api: never, context: never) => unknown)(args, scriptApi(api, scope), context),
+        execute: (args: never, api: ToolExecutionApi, context: never) => {
+          const sandbox = this.sandbox.for(scriptKey(treeId, String(api.taskId)));
+          const { execute } = createCodemodeTool({ ...options, sandbox });
+          return (execute as (args: never, api: ToolExecutionApi, context: never) => unknown)(
+            args,
+            scriptApi(api, scope),
+            context,
+          );
+        },
       };
       return policyTool(catalog, CODEMODE_POLICY, scoped as never) as ToolRegistration;
     });
