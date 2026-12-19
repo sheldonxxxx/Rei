@@ -18,9 +18,10 @@ import type {
   TriggerMessage,
 } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
+import { sameWorkspaceFolder, workspaceNoticeText } from "../devices/exec-backend.ts";
 import type { OpenTree, TreeManager, TreeSession } from "../pi/trees.ts";
 import type { SkillPreparer } from "../skills/prepare.ts";
-import { type AppStore, type SessionRow, USER_CHAT_ORIGINS } from "../store/store.ts";
+import { type AppStore, parseWorkspace, type SessionRow, USER_CHAT_ORIGINS } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import { HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
@@ -277,6 +278,23 @@ export class ConversationCommands {
       record.inputDigest = inputDigest(digestText);
       await trees.prepareCall(tree, ts);
       if (input.report && !store.isCurrentWorkerResult(input.report)) throw new AdmissionDeferred();
+      const latest = store.getSessionRow(row.id) ?? row;
+      const currentWorkspace = parseWorkspace(latest.workspace);
+      if (
+        (input.role === "user" || input.role === "trigger") &&
+        !sameWorkspaceFolder(currentWorkspace, parseWorkspace(latest.workspace_announced))
+      ) {
+        const notice: NoticeData = { text: workspaceNoticeText(currentWorkspace), at: now };
+        await ts.conv.submit(
+          {
+            type: "write",
+            requestId: `${runId}:workspace`,
+            entry: { kind: NOTICE_KIND, data: notice as unknown as JsonValue },
+          },
+          context,
+        );
+        store.setSessionWorkspaceAnnounced(row.id, currentWorkspace ?? null);
+      }
       const admitted = await ts.conv.commit(async (tx) => {
         const ledger = await tx.doc(CommandsDoc, ts.conv.id);
         const prior = ledger.byRequest[input.requestId];

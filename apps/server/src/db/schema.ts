@@ -1251,8 +1251,12 @@ function ensureSessionBrowserDevice(db: Db): void {
  * sandbox: additive.
  */
 function ensureDeviceWorkspaceColumns(db: Db): void {
-  if (!db.all<{ name: string }>("PRAGMA table_info(sessions)").some((c) => c.name === "workspace"))
-    db.exec("ALTER TABLE sessions ADD COLUMN workspace TEXT");
+  const sessionCols = db.all<{ name: string }>("PRAGMA table_info(sessions)");
+  if (!sessionCols.some((c) => c.name === "workspace")) db.exec("ALTER TABLE sessions ADD COLUMN workspace TEXT");
+  if (!sessionCols.some((c) => c.name === "workspace_announced")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN workspace_announced TEXT");
+    db.exec("UPDATE sessions SET workspace_announced = workspace");
+  }
   if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "workspace"))
     db.exec("ALTER TABLE triggers ADD COLUMN workspace TEXT");
 }
