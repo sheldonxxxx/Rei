@@ -319,8 +319,6 @@ export interface ControlPlane {
   connectorTools: ConnectorToolDirectory;
   /** The policy declarations of every tool (the same whatever connectors exist). */
   catalog: ToolCatalog;
-  /** Trace step recorder (LLM and tool steps, plus throttled active-session freshness). */
-  recorder: StepRecorder;
   /** Code mode's sandbox: the scripts running now (workers) and when every worker has exited. */
   codemode: CodemodeRuntime;
   start(): Promise<void>;
@@ -914,7 +912,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     mcp,
     connectorTools,
     catalog,
-    recorder,
     codemode,
     async start() {
       for (const pending of db.all<{ plugin_id: string }>(

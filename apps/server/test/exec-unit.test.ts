@@ -397,28 +397,52 @@ describe("the sandbox tools", () => {
       ready: async () => undefined,
       reset: () => undefined,
     };
-    const ext = createExecExtension({
-      treeId: "tr_1",
-      store: store as never,
-      backend: backend as never,
-      catalog,
-      images: { prepare: async () => undefined },
-    });
-    const render = (ext.sections![0] as unknown as { render: () => string }).render;
+    const make = () =>
+      createExecExtension({
+        treeId: "tr_1",
+        store: store as never,
+        backend: backend as never,
+        catalog,
+        images: { prepare: async () => undefined },
+      });
+    const section = (ext: ReturnType<typeof make>) => {
+      const render = (ext.sections![0] as unknown as { render: (input: { shown: Record<string, string> }) => string })
+        .render;
+      return (shown?: string) => render({ shown: shown === undefined ? {} : { sandbox: shown } });
+    };
+    const render = section(make());
     const initial = render();
     expect(initial).toBe(sandboxNote("/w/tr_1", "block"));
     expect(initial).not.toMatch(/supersedes earlier/);
     mode = "whitelist";
-    const enabled = render();
+    const enabled = render(initial);
     expect(enabled).toContain("sandbox network access is now enabled");
     expect(enabled).toContain("can now use the network");
     expect(enabled).toContain("supersedes earlier sandbox network instructions");
-    expect(render()).toBe(enabled);
+    expect(render(enabled)).toBe(enabled);
     mode = "block";
-    const disabled = render();
+    const disabled = render(enabled);
     expect(disabled).toContain("sandbox network access is now disabled");
     expect(disabled).toContain("can no longer use the network");
     expect(disabled).toContain("supersedes earlier sandbox network instructions");
+    expect(render(disabled)).toBe(disabled);
+    // The shown transcript section survives an idle close/reopen and restart: a fresh extension sees the delta,
+    // including when the network changed while the tree was closed. Pi replays it with its <sandbox> tags.
+    const shown = (text: string) => `<sandbox>\n${text}\n</sandbox>`;
+    mode = "whitelist";
+    expect(section(make())(shown(initial))).toContain("sandbox network access is now enabled");
+    mode = "block";
+    const reopened = section(make())(shown(enabled));
+    expect(reopened).toContain("sandbox network access is now disabled");
+    expect(reopened).toContain("supersedes earlier sandbox network instructions");
+    // An extension rendered repeatedly without transcript input also tracks its own last shown network.
+    const live = section(make());
+    expect(live()).toBe(sandboxNote("/w/tr_1", "block"));
+    mode = "whitelist";
+    expect(live()).toContain("sandbox network access is now enabled");
+    expect(live()).toBe(live());
+    mode = "block";
+    expect(live()).toContain("sandbox network access is now disabled");
   });
 
   it("makes a device offer's mid-session sandbox network toggle explicit too", () => {
@@ -450,31 +474,41 @@ describe("the sandbox tools", () => {
       sessionByConversation: () => ({ id: "ses_1" }),
     };
     const backend = { cwd: () => stored.path, ready: async () => undefined, reset: () => undefined };
-    const ext = createExecExtension({
-      treeId: "tr_1",
-      store: store as never,
-      backend: backend as never,
-      device: {
-        stored,
-        devices: { resolve: found },
-      } as never,
-      catalog,
-      images: { prepare: async () => undefined },
-    });
-    const render = (ext.sections![0] as unknown as { render: () => string }).render;
+    const make = () =>
+      createExecExtension({
+        treeId: "tr_1",
+        store: store as never,
+        backend: backend as never,
+        device: {
+          stored,
+          devices: { resolve: found },
+        } as never,
+        catalog,
+        images: { prepare: async () => undefined },
+      });
+    const section = (ext: ReturnType<typeof make>) => {
+      const render = (ext.sections![0] as unknown as { render: (input: { shown: Record<string, string> }) => string })
+        .render;
+      return (shown?: string) => render({ shown: shown === undefined ? {} : { sandbox: shown } });
+    };
+    const render = section(make());
     const initial = render();
     expect(initial).toBe(deviceNote(stored, found()));
     expect(initial).toContain("Sandboxed commands cannot use the network.");
     expect(initial).not.toMatch(/supersedes earlier/);
     network = true;
-    const enabled = render();
+    const enabled = render(initial);
     expect(enabled).toContain("Sandboxed commands can use the network.");
     expect(enabled).toContain("sandbox network access is now enabled");
     expect(enabled).toContain("supersedes earlier sandbox network instructions");
+    expect(render(enabled)).toBe(enabled);
     network = false;
-    const disabled = render();
+    const disabled = render(enabled);
     expect(disabled).toContain("sandbox network access is now disabled");
     expect(disabled).toContain("supersedes earlier sandbox network instructions");
+    // A reopened tree reads the shown section from the transcript and keeps the delta.
+    network = true;
+    expect(section(make())(initial)).toContain("sandbox network access is now enabled");
   });
 
   it("keeps device and sandbox bash field hints separate per tree", () => {

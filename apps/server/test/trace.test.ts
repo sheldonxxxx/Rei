@@ -6,9 +6,10 @@ import { approve, askApproval, pending, sayAndSettle, setProfile, todo, tool } f
 import { type BrowserServer, el, SCREENSHOT_JPEG, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { bash, startExecServer } from "./helpers/exec.ts";
+import { FakeMcpGateway, tool as mcpTool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, detail, filesContaining, say, settled } from "./helpers/sessions.ts";
-import { callTool } from "./helpers/web.ts";
+import { callTool, html, startWebServer } from "./helpers/web.ts";
 
 let server: (TestServer & { totpSecret: string }) | BrowserServer | undefined;
 afterEach(async () => {
@@ -30,7 +31,7 @@ const tools = async (id: string) => (await allSteps(id)).filter((x) => x.type ==
 const stepDetail = async (id: string): Promise<StepDetailResponse> => (await s().client.get(`/api/steps/${id}`)).body;
 
 describe("tool steps", () => {
-  it("records error_code for executed tool failures: exit_code, mcp codes and generic tool_error", async () => {
+  it("records error_code for executed tool failures: exit_code and generic tool_error", async () => {
     server = await startSignedIn();
     const id = await chat(s());
     await setProfile(s(), id, "yolo");
@@ -45,6 +46,49 @@ describe("tool steps", () => {
     await sayAndSettle(s(), execId, bash("echo failing; exit 7"));
     const failed = (await tools(execId)).at(-1)!;
     expect(failed).toMatchObject({ toolName: "bash", status: "error", errorCode: "exit_code" });
+  });
+
+  it("records classified MCP error codes on executed connector failures", async () => {
+    const gw = new FakeMcpGateway();
+    gw.add("con_notes", "Notes", [mcpTool("search_notes", "Search the user's notes by text.", { readOnlyHint: true })]);
+    let timeoutCall = true;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (timeoutCall && url.pathname === "/mcp/connectors/con_notes/call") {
+        timeoutCall = false;
+        throw Object.assign(new Error("headers timeout"), {
+          name: "HeadersTimeoutError",
+          code: "UND_ERR_HEADERS_TIMEOUT",
+        });
+      }
+      return gw.fetch(input, init);
+    };
+    server = await startSignedIn({ fetchImpl, mcp: { gatewayUrl: "http://gateway.test" } });
+    const connector = (await s().client.get("/api/connectors")).body.connectors.find(
+      (c: { id: string }) => c.id === "con_notes",
+    ) as { id: string; providerIdentity: string; mcpProfileRevision: string };
+    const profile = await s().client.call("PUT", `/api/connectors/${connector.id}/profile`, {
+      body: {
+        profile: "read_only",
+        providerIdentity: connector.providerIdentity,
+        expectedRevision: connector.mcpProfileRevision,
+      },
+    });
+    expect(profile.status).toBe(200);
+    const id = await chat(s());
+    await callTool(s(), id, "search_capabilities", { load: ["notes__search_notes"] });
+    const timedOut = await callTool(s(), id, "notes__search_notes", { q: "receipt" });
+    expect(timedOut.last!.isError).toBe(true);
+    expect(timedOut.last!.text).toMatch(/timed out after waiting/i);
+    expect(timedOut.last!.text).toMatch(/may still be running/i);
+    gw.callReply = () => ({ json: { isError: true, text: "Note not found", structured: null, truncated: false } });
+    const rejected = await callTool(s(), id, "notes__search_notes", { q: "receipt" });
+    expect(rejected.last!.isError).toBe(true);
+    const steps = (await tools(id)).filter((step) => step.toolName === "notes__search_notes");
+    expect(steps.map((step) => [step.status, step.errorCode])).toEqual([
+      ["error", "mcp_timeout"],
+      ["error", "mcp_tool_error"],
+    ]);
   });
 
   it("keeps the model's activity label separate from approval summaries and execution arguments", async () => {
@@ -438,5 +482,81 @@ describe("delete reaches the trace", () => {
     const blobs = new FolderBlobStore(join(b.dir, "blobs"));
     for (const ref of refs) expect(await blobs.has(ref), ref).toBe(false);
     expect(filesContaining(join(b.dir, "blobs"), marker)).toEqual([]);
+  });
+});
+
+describe("active session freshness", () => {
+  it("refreshes updated_at only when active-run steps pass the throttle window, with SSE notification", async () => {
+    const web = await startWebServer();
+    server = web;
+    const urls = ["https://a.example/1", "https://b.example/2", "https://c.example/3", "https://d.example/4"];
+    for (const [index, url] of urls.entries())
+      web.web.page(url, html(`<html><body><p>page ${index}</p></body></html>`));
+    const gates: (() => void)[] = [];
+    let next = 0;
+    web.web.hook = () => {
+      const index = next++;
+      return new Promise<void>((resolve) => {
+        gates[index] = resolve;
+      });
+    };
+    const id = await chat(web);
+    const stream = await web.sse("/api/stream");
+    await stream.waitFor((event) => event.event === "snapshot");
+    const directives = urls.map((url) => `[tool: web_fetch ${JSON.stringify({ url })}]`).join(" ");
+    await say(web, id, `[tool round] ${directives}`);
+    const waitForFetch = (count: number) =>
+      until(() => (web.web.calls.length >= count ? true : undefined), 10_000, `web fetch ${count}`);
+    const waitForToolSteps = (count: number) =>
+      until(
+        async () => {
+          const traced = (await web.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+          const done = traced.runs
+            .flatMap((run) => run.steps)
+            .filter((step) => step.type === "tool.call" && step.status === "ok").length;
+          return done >= count ? true : undefined;
+        },
+        10_000,
+        `${count} completed tool steps`,
+      );
+    const release = async (index: number) => {
+      await waitForFetch(index + 1);
+      gates[index]!();
+      await waitForToolSteps(index + 1);
+    };
+
+    await waitForFetch(1);
+    const before = (await detail(web, id)).session.updatedAt;
+    web.clock.advance(10_000);
+    await release(0);
+    // Inside the 20-second throttle window: the step finishes but does not write updated_at.
+    expect((await detail(web, id)).session.updatedAt).toBe(before);
+
+    web.clock.advance(15_000);
+    await release(1);
+    const updated = (await detail(web, id)).session.updatedAt;
+    expect(updated).toBeGreaterThanOrEqual(before + 25_000);
+    const upserted = await stream.waitFor(
+      (event) =>
+        event.event === "session.upserted" && event.data.session.id === id && event.data.session.updatedAt === updated,
+    );
+    expect(upserted.data.session.updatedAt).toBe(updated);
+
+    web.clock.advance(5_000);
+    await release(2);
+    // Inside the window again: no another write or notification.
+    expect((await detail(web, id)).session.updatedAt).toBe(updated);
+    expect(
+      stream.events.filter(
+        (event) =>
+          event.event === "session.upserted" &&
+          event.data.session.id === id &&
+          event.data.session.updatedAt === updated,
+      ),
+    ).toHaveLength(1);
+
+    await release(3);
+    await settled(web, id);
+    await stream.close();
   });
 });

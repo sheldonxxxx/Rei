@@ -345,25 +345,43 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     treeId,
   );
 
-  // The first rendered <sandbox> section stays byte-identical to before; a later render only changes when the
-  // workspace or network changed. When network access flips on or off mid-session, append a concise delta cue so the
-  // model sees that the new instruction supersedes the earlier one.
+  // The first rendered <sandbox> section stays byte-identical to before. Later renders compare the network state
+  // recorded in the section already shown in the transcript, so the delta cue survives idle close, reopen and restart.
+  const NETWORK_DELTA = /^Update: sandbox network access is now (enabled|disabled);.*$/m;
+  const shownNetwork = (shown: string | undefined): boolean | undefined => {
+    if (!shown) return undefined;
+    const delta = NETWORK_DELTA.exec(shown);
+    if (delta) return delta[1] === "enabled";
+    if (shown.includes("cannot access the network") || shown.includes("cannot use the network")) return false;
+    if (
+      shown.includes("can reach only whitelisted sites") ||
+      shown.includes("can reach any site") ||
+      shown.includes("can use the network")
+    )
+      return true;
+    return undefined;
+  };
   let lastNetwork: boolean | undefined;
   let networkDelta: string | undefined;
-  const withNetworkDelta = (base: string, network: boolean | undefined): string => {
+  const withNetworkDelta = (base: string, network: boolean | undefined, shown: string | undefined): string => {
     if (network === undefined) return base;
-    if (lastNetwork === undefined) {
+    const previous = shownNetwork(shown) ?? lastNetwork;
+    const existing = shown?.match(NETWORK_DELTA)?.[0] ?? networkDelta;
+    if (previous === undefined) {
       lastNetwork = network;
+      networkDelta = undefined;
       return base;
     }
-    if (lastNetwork !== network) {
-      const enabled = network;
+    if (previous === network) {
       lastNetwork = network;
-      networkDelta = `Update: sandbox network access is now ${enabled ? "enabled" : "disabled"}; sandboxed commands ${
-        enabled ? "can now use" : "can no longer use"
-      } the network. This supersedes earlier sandbox network instructions.`;
+      networkDelta = existing;
+      return networkDelta === undefined ? base : `${base}\n${networkDelta}`;
     }
-    return networkDelta === undefined ? base : `${base}\n${networkDelta}`;
+    lastNetwork = network;
+    networkDelta = `Update: sandbox network access is now ${network ? "enabled" : "disabled"}; sandboxed commands ${
+      network ? "can now use" : "can no longer use"
+    } the network. This supersedes earlier sandbox network instructions.`;
+    return `${base}\n${networkDelta}`;
   };
 
   return defineExtension({
@@ -376,14 +394,15 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     },
     tools: [read, write, edit, bash],
     sections: [
-      section("sandbox", () => {
+      section("sandbox", (input) => {
+        const shown = input.shown.sandbox;
         if (!device) {
           const mode = store.networkModeOfTree(treeId);
-          return withNetworkDelta(sandboxNote(backend.cwd(treeId), mode), mode !== "block");
+          return withNetworkDelta(sandboxNote(backend.cwd(treeId), mode), mode !== "block", shown);
         }
         const found = device.devices.resolve(device.stored, device.stored);
         const base = deviceNote(device.stored, found.ok ? found : undefined);
-        return withNetworkDelta(base, found.ok ? found.offer.sandboxNetwork === true : undefined);
+        return withNetworkDelta(base, found.ok ? found.offer.sandboxNetwork === true : undefined, shown);
       }),
     ],
   });
