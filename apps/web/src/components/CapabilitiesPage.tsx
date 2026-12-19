@@ -29,7 +29,7 @@ export function CapabilitiesPage({ api, agents, view, id, rev }: Props) {
     ) : view === "skills" ? (
       <SkillsPage api={api} agents={agents} id={id} rev={rev} />
     ) : (
-      <ConnectorsPage api={api} id={id} />
+      <ConnectorsPage api={api} agents={agents} id={id} />
     );
   if (id) return body;
   return (

@@ -6,6 +6,7 @@ import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -51,6 +52,23 @@ internal fun JsonObject.connector(): Connector {
 }
 
 internal fun connectorList(body: JsonObject): List<Connector> = body.objects("connectors").map { it.connector() }
+
+/** An agent's connector scope as read from `GET /api/agents`; null allows every connector. */
+internal data class ConnectorAgent(val id: String, val name: String, val allowedConnectorIds: Set<String>?) {
+    val option: AgentOption get() = AgentOption(id, name)
+}
+
+internal fun connectorAgents(body: JsonObject): List<ConnectorAgent> = body.objects("agents").map { agent ->
+    val allowed = (agent["allowedConnectorIds"] as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content }
+        ?.toSet()
+    ConnectorAgent(agent.string("id"), agent.string("name"), allowed)
+}
+
+/** The agents whose connector setting lets them use [connectorId]; null means every agent. */
+internal fun connectorAgentIds(connectorId: String, agents: List<ConnectorAgent>): List<String>? =
+    if (agents.all { it.allowedConnectorIds == null }) null
+    else agents.filter { it.allowedConnectorIds == null || connectorId in it.allowedConnectorIds }.map { it.id }
 
 internal fun addressHost(url: String): String = try {
     URI(url).host?.let { host -> URI(url).port.takeIf { it > 0 }?.let { "$host:$it" } ?: host } ?: url

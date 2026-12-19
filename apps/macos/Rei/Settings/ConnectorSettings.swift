@@ -550,6 +550,7 @@ private struct ConnectorDetail: View {
   @State private var removing: String?
   @State private var signIn: ConnectorSignInSheet.Start?
   @State private var agentsAllowed: [String]?
+  @State private var agentsLoaded = false
 
   var body: some View {
     CapabilityDetailPage(back: "Connectors", title: connector?.name ?? "Connector",
@@ -645,12 +646,22 @@ private struct ConnectorDetail: View {
           Text("Standalone: no plugin owns it").foregroundStyle(Ink.support)
         }
       }
-      if let agentsAllowed {
-        LabeledContent("Agents that may use it") {
-          HStack {
+      if agentsLoaded {
+        HStack(alignment: .center, spacing: 12) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Agents that may use it")
             Text(CapabilityText.agents(agentsAllowed, model.agents))
-            Button("Agent Settings…") { AppModel.shared.settings = .agents }.buttonStyle(.link)
+              .font(.callout)
+              .foregroundStyle(Ink.support)
+              .fixedSize(horizontal: false, vertical: true)
+              .textSelection(.enabled)
           }
+          Spacer(minLength: 12)
+          Button("Agent Settings…") {
+            AppModel.shared.settingsItem = nil
+            AppModel.shared.settings = .agents
+          }
+          .controlSize(.small)
         }
       }
       if let notice { CapabilityNotice(text: notice) }
@@ -780,6 +791,9 @@ private struct ConnectorDetail: View {
           : agents.filter {
             $0["allowedConnectorIds"] == .null || $0["allowedConnectorIds"].list.contains(.string(id))
           }.map { $0["id"].text }
+        agentsLoaded = !agents.isEmpty
+      } else {
+        agentsLoaded = false
       }
     } catch { loadError = error.localizedDescription }
   }

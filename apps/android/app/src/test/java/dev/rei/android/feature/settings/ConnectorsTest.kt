@@ -2,6 +2,7 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.R
 import dev.rei.android.ui.UiText
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -127,5 +128,52 @@ class ConnectorsTest {
         assertEquals("Docs", parsed.pluginName)
         assertFalse(parsed.pluginEnabled)
         assertTrue(parsed.holdsPrivate)
+    }
+
+    @Test fun `agents that may use a connector follow each agent's scope`() {
+        val body = buildJsonObject {
+            put(
+                "agents",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("id", "a1"); put("name", "Stock Trading")
+                            put("allowedConnectorIds", JsonArray(listOf(JsonPrimitive("c1"), JsonPrimitive(42))))
+                        },
+                        buildJsonObject {
+                            put("id", "a2"); put("name", "Assistant")
+                            put("allowedConnectorIds", JsonNull)
+                        },
+                        buildJsonObject {
+                            put("id", "a3"); put("name", "Reader")
+                            put("allowedConnectorIds", JsonArray(listOf(JsonPrimitive("c2"))))
+                        },
+                    ),
+                ),
+            )
+        }
+        val agents = connectorAgents(body)
+        assertEquals(setOf("c1"), agents[0].allowedConnectorIds)
+        assertNull(agents[1].allowedConnectorIds)
+        assertEquals(listOf("a1", "a2"), connectorAgentIds("c1", agents))
+        assertEquals(listOf("a2", "a3"), connectorAgentIds("c2", agents))
+        assertEquals(
+            UiText.Literal("Stock Trading, Assistant"),
+            agentsLine(connectorAgentIds("c1", agents), agents.map { it.option }),
+        )
+
+        val unrestricted = listOf(ConnectorAgent("a1", "Stock Trading", null), ConnectorAgent("a2", "Assistant", null))
+        assertNull(connectorAgentIds("c1", unrestricted))
+        assertEquals(
+            UiText.Resource(R.string.settings_skills_all_agents),
+            agentsLine(connectorAgentIds("c1", unrestricted), unrestricted.map { it.option }),
+        )
+
+        val none = listOf(ConnectorAgent("a1", "Reader", setOf("c2")))
+        assertEquals(emptyList<String>(), connectorAgentIds("c1", none))
+        assertEquals(
+            UiText.Resource(R.string.settings_skills_no_agents),
+            agentsLine(connectorAgentIds("c1", none), none.map { it.option }),
+        )
     }
 }

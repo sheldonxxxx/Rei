@@ -1,9 +1,10 @@
-import type { Connector, ConnectorTool } from "@rei/protocol";
+import type { Agent, Connector, ConnectorTool } from "@rei/protocol";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import { currentRoute, navigate } from "../lib/route.ts";
+import { agent } from "../test/fixtures.ts";
 import { ConnectorsPage, nameFromUrl } from "./ConnectorsPage.tsx";
 
 const conn = (over: Partial<Connector> = {}): Connector => ({
@@ -67,8 +68,13 @@ function makeApi(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
-const renderPage = (api: ReturnType<typeof makeApi>, id: string | null = null, navigate = vi.fn()) => {
-  render(<ConnectorsPage api={api as never} id={id} navigate={navigate} />);
+const renderPage = (
+  api: ReturnType<typeof makeApi>,
+  id: string | null = null,
+  navigate = vi.fn(),
+  agents?: readonly Agent[],
+) => {
+  render(<ConnectorsPage api={api as never} agents={agents} id={id} navigate={navigate} />);
   return navigate;
 };
 
@@ -145,6 +151,28 @@ describe("Connectors list", () => {
       "con_1",
     );
     expect(await screen.findByText("Standalone: no plugin owns it")).toBeTruthy();
+  });
+
+  it("shows which agents may use a connector in its detail", async () => {
+    const api = makeApi({ getConnectors: vi.fn().mockResolvedValue({ connectors: [conn({ id: "con_1" })] }) });
+    const trading = agent({ id: "a1", name: "Stock Trading", allowedConnectorIds: ["con_1"] });
+    const assistant = agent({ id: "a2", name: "Assistant", allowedConnectorIds: null });
+    const reader = agent({ id: "a3", name: "Reader", allowedConnectorIds: ["con_other"] });
+
+    renderPage(api, "con_1", vi.fn(), [
+      agent({ id: "a1", name: "Stock Trading", allowedConnectorIds: null }),
+      agent({ id: "a2", name: "Assistant", allowedConnectorIds: null }),
+    ]);
+    expect(await screen.findByText("Agents that may use it")).toBeTruthy();
+    expect(screen.getByText("All agents")).toBeTruthy();
+    cleanup();
+
+    renderPage(api, "con_1", vi.fn(), [trading, assistant, reader]);
+    expect(await screen.findByText("Stock Trading, Assistant")).toBeTruthy();
+    cleanup();
+
+    renderPage(api, "con_1", vi.fn(), [reader]);
+    expect(await screen.findByText("No agents")).toBeTruthy();
   });
 
   it("names a Notion account before starting provider sign-in", async () => {

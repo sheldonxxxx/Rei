@@ -1756,6 +1756,7 @@
     <string name="settings_conn_part_of_plugin">Part of the plugin %1$s</string>
     <string name="settings_conn_part_of_plugin_disabled">Part of the plugin %1$s (disabled)</string>
     <string name="settings_conn_standalone">Standalone: no plugin owns it</string>
+    <string name="settings_conn_agents_label">Agents that may use it</string>
     <string name="settings_conn_name_label">Connector name</string>
     <string name="settings_conn_save_name">Save name</string>
     <string name="settings_conn_signed_in_notice">Signed in to %1$s.</string>

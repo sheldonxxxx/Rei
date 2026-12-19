@@ -1,4 +1,4 @@
-import type { Connector, ConnectorTool, ConnectorToolClass, McpProfile } from "@rei/protocol";
+import type { Agent, Connector, ConnectorTool, ConnectorToolClass, McpProfile } from "@rei/protocol";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
@@ -11,6 +11,7 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
+import { agentsLine, connectorAgentIds } from "../lib/agents-line.ts";
 import {
   type CatalogConnector,
   GITHUB_CONNECTOR,
@@ -43,6 +44,7 @@ type ConnectorsApi = Pick<
 
 interface Props {
   api: ConnectorsApi;
+  agents?: readonly Agent[];
   /** The open connector; null shows the list. */
   id: string | null;
   /** Sends this tab to the provider's sign-in page (no popup: iOS Home Screen apps handle those badly). */
@@ -154,7 +156,7 @@ function TokenFields({
 }
 
 /** Settings → Capabilities → Connectors: the apps the assistant can use, added by address, with their tools and how careful to be with each. */
-export function ConnectorsPage({ api, id, navigate = goTo }: Props) {
+export function ConnectorsPage({ api, agents, id, navigate = goTo }: Props) {
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [rev, setRev] = useState(0);
 
@@ -184,7 +186,8 @@ export function ConnectorsPage({ api, id, navigate = goTo }: Props) {
     ) : (
       <InlineAlert>{notice.text}</InlineAlert>
     ));
-  if (id) return <ConnectorDetail key={id} api={api} id={id} rev={rev} navigate={navigate} banner={banner} />;
+  if (id)
+    return <ConnectorDetail key={id} api={api} agents={agents} id={id} rev={rev} navigate={navigate} banner={banner} />;
   return <ConnectorList api={api} rev={rev} navigate={navigate} banner={banner} />;
 }
 
@@ -676,6 +679,7 @@ function AddConnector({
 
 export function ConnectorDetail({
   api,
+  agents,
   id,
   rev,
   navigate,
@@ -683,6 +687,7 @@ export function ConnectorDetail({
   onBack,
 }: {
   api: ConnectorsApi;
+  agents?: readonly Agent[];
   id: string;
   rev: number;
   navigate: (url: string) => void;
@@ -962,6 +967,24 @@ export function ConnectorDetail({
           </Button>
         )}
       </Field>
+      {agents && agents.length > 0 && (
+        <Field
+          orientation="horizontal"
+          className="setting-row max-sm:flex-col max-sm:items-stretch min-w-0 justify-between gap-5 py-5 [&+[data-slot=field]]:border-t"
+        >
+          <FieldContent className="setting-text min-w-0">
+            <FieldTitle className="setting-label text-sm font-medium">
+              Agents that may use it
+              <InfoTip label="About agent access">
+                Choose which agents may use this connector in each agent's settings.
+              </InfoTip>
+            </FieldTitle>
+            <FieldDescription className="setting-help m-0 max-w-xl text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              {agentsLine(connectorAgentIds(connector.id, agents), agents)}
+            </FieldDescription>
+          </FieldContent>
+        </Field>
+      )}
       {!device && signIn.needsClient && (
         <Field
           orientation="vertical"
