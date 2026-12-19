@@ -29,6 +29,7 @@ import { ManualCompactions } from "../conversation/compaction.ts";
 import { ImportService } from "../conversation/imports.ts";
 import { CommandsDoc, prefixLedger } from "../conversation/ledger.ts";
 import { ViewService } from "../conversation/view.ts";
+import { sandboxNetworkPrefix } from "../exec/sandbox-network.ts";
 import type { WorkspaceManager } from "../exec/workspaces.ts";
 import type { SkillPreparer } from "../skills/prepare.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
@@ -485,9 +486,10 @@ export class PiAdapter implements SessionHost {
   /** The delete primitive for a whole tree: refuses while it has work, then closes, removes and records it. */
   async deleteTree(treeId: string): Promise<void> {
     if (this.#store.hasWork(treeId)) throw new Error(`tree ${treeId} has unfinished runs`);
-    await this.#trees.close(treeId);
+    if (!(await this.#trees.close(treeId))) throw new Error(`tree ${treeId} has unfinished runs`);
     this.#files.deleteTree(treeId);
     this.#store.markTreeDeleted(treeId);
+    this.#store.metaDeletePrefix(sandboxNetworkPrefix(treeId));
     this.#log.info("tree.deleted", { treeId });
   }
 
@@ -826,6 +828,7 @@ export class PiAdapter implements SessionHost {
     // 4. The tree's file, when no live session is left in it.
     if (job.removeTree) {
       if (this.#files.exists(job.tree_id)) this.#files.deleteTree(job.tree_id);
+      store.metaDeletePrefix(sandboxNetworkPrefix(job.tree_id));
       store.markTreeDeleted(job.tree_id);
       // Agent-owned files outlive individual chats and workers.
     }

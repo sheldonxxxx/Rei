@@ -19,9 +19,11 @@ const NETWORK_STATES: readonly SandboxNetworkState[] = [
 const isNetworkState = (value: unknown): value is SandboxNetworkState =>
   typeof value === "string" && (NETWORK_STATES as readonly string[]).includes(value);
 
+/** What the keys of one tree's conversations start with; they are deleted with the tree. */
+export const sandboxNetworkPrefix = (treeId: string): string => `sandbox-network:${treeId}:`;
 /** Per-conversation key for the sandbox network state already shown in its transcript. */
 export const sandboxNetworkKey = (treeId: string, conversationId: string): string =>
-  `sandbox-network:${treeId}:${conversationId}`;
+  `${sandboxNetworkPrefix(treeId)}${conversationId}`;
 
 const NETWORK_DELTA_PREFIX = "Update: sandbox network access is now ";
 const NETWORK_DELTA_SUFFIX = " This supersedes earlier sandbox network instructions.";
@@ -32,15 +34,11 @@ const NETWORK_DELTA_BODIES: Record<SandboxNetworkState, string> = {
   device_enabled: "enabled; sandboxed commands can now use the network.",
   device_disabled: "disabled; sandboxed commands can no longer use the network.",
 };
-const NETWORK_DELTAS: readonly [SandboxNetworkState, string][] = NETWORK_STATES.map((state) => [
-  state,
-  `${NETWORK_DELTA_PREFIX}${NETWORK_DELTA_BODIES[state]}${NETWORK_DELTA_SUFFIX}`,
-]);
 const networkDeltaText = (state: SandboxNetworkState): string =>
   `${NETWORK_DELTA_PREFIX}${NETWORK_DELTA_BODIES[state]}${NETWORK_DELTA_SUFFIX}`;
 
 const deltaState = (line: string): SandboxNetworkState | undefined =>
-  NETWORK_DELTAS.find(([, text]) => line.startsWith(text))?.[0];
+  NETWORK_STATES.find((state) => line.startsWith(networkDeltaText(state)));
 
 /** Recovers the state from a previous note when stored history is missing (pre-upgrade chats, lost meta, eviction). */
 const inferShownState = (text: string): SandboxNetworkState | undefined => {

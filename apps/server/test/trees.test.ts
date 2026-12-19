@@ -135,6 +135,52 @@ describe("open and close", () => {
     expect(catalog.fields("bash", treeId)?.names ?? []).not.toContain("stale_only");
   });
 
+  it("lets an edit finish when a close starts while the edit holds the tree", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    const treeId = treeOf(server, id);
+    await say(server, id, "first");
+    const d = await done(server, id);
+    const message = d.messages.find((m: { role: string }) => m.role === "user");
+    const { trees, views } = server.host.plane.adapter;
+    const tree = await trees.open(treeId);
+    let held = false;
+    const serial = tree.serial.bind(tree);
+    tree.serial = (fn) =>
+      serial(async () => {
+        held = true;
+        return fn();
+      });
+    // The edit looks its message up inside its turn on the tree, which opens the tree again: start the close just before.
+    let closing: Promise<boolean> | undefined;
+    const findItem = views.findItem.bind(views);
+    views.findItem = (...args) => {
+      if (held) closing ??= trees.close(treeId);
+      return findItem(...args);
+    };
+    const edited = await server.client.post(`/api/sessions/${id}/edit`, { messageId: message.id, text: "changed" });
+    expect(edited.status).toBe(200);
+    expect(closing).toBeDefined();
+    // The edit started a run, so the close gives way to it.
+    expect(await closing).toBe(false);
+    expect(trees.get(treeId)).toBe(tree);
+    await done(server, id);
+    expect(await until(async () => (await trees.close(treeId)) || undefined, 5_000, "the close")).toBe(true);
+    expect(await trees.open(treeId)).not.toBe(tree);
+  });
+
+  it("deletes a tree's sandbox network history with the tree", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    const treeId = treeOf(server, id);
+    const { store, adapter } = server.host.plane;
+    store.metaSet(`sandbox-network:${treeId}:1`, "{}");
+    store.metaSet(`sandbox-network:${treeId}0:1`, "{}");
+    await adapter.deleteTree(treeId);
+    expect(store.metaGet(`sandbox-network:${treeId}:1`)).toBeUndefined();
+    expect(store.metaGet(`sandbox-network:${treeId}0:1`)).toBe("{}");
+  });
+
   it("never closes a tree with a run in flight", async () => {
     server = await startSignedIn({ config: { idleCloseMs: 100, tickMs: 100 } });
     const id = await chat(server);

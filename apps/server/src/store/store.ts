@@ -2165,6 +2165,10 @@ export class AppStore {
     if (value === null) this.db.run("DELETE FROM meta WHERE key = ?", key);
     else this.db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", key, value);
   }
+  /** Deletes every setting whose key starts with `prefix`. */
+  metaDeletePrefix(prefix: string): void {
+    this.db.run("DELETE FROM meta WHERE substr(key, 1, length(?)) = ?", prefix, prefix);
+  }
   /** Whether the first-time setup dialog is switched off for this instance ("Don't show again"). Lives with the data, not the browser. */
   firstTimeSetupDismissed(): boolean {
     return this.metaGet("first_time_setup_dismissed") === "1";

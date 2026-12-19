@@ -453,7 +453,9 @@ export class TreeManager {
 
   open(treeId: string): Promise<OpenTree> {
     const closing = this.#closing.get(treeId);
-    if (closing) return closing.catch(() => undefined).then(() => this.open(treeId));
+    // Until its teardown starts, a closing tree is still open: the serialized work a close waits for (an edit, a version
+    // switch) opens the tree itself, so making it wait for that close would deadlock both.
+    if (closing && !this.#open.has(treeId)) return closing.catch(() => undefined).then(() => this.open(treeId));
     let pending = this.#open.get(treeId);
     if (!pending) {
       pending = this.#openNow(treeId).then(
@@ -1289,9 +1291,12 @@ export class TreeManager {
     }
   }
 
-  /** A tree's close generation, whether it is closing, and when an in-flight close settles. */
+  /**
+   * A tree's close generation, whether it is being torn down, and when that settles. A close that still waits for the
+   * tree's serialized work is not a teardown yet: that work may itself be waiting on a view.
+   */
   treeCloseState(treeId: string): { generation: number; closing: boolean; done: Promise<void> | undefined } {
-    const running = this.#closing.get(treeId);
+    const running = this.#open.has(treeId) ? undefined : this.#closing.get(treeId);
     return {
       generation: this.#closeGeneration.get(treeId) ?? 0,
       closing: running !== undefined,
@@ -1321,9 +1326,17 @@ export class TreeManager {
       if (!this.#ready.has(treeId)) return true;
       return this.#closeNow(treeId, force);
     }
-    if (!force && (this.#d.store.hasWork(treeId) || tree.harness.wake().active)) return false;
+    const busy = () => this.#d.store.hasWork(treeId) || tree.harness.wake().active;
+    if (!force && busy()) return false;
+    // Work can join the chain while this waits for it, so wait until it stays empty.
+    for (let chain: Promise<unknown> | undefined; chain !== tree.chain; ) {
+      chain = tree.chain;
+      await chain.catch(() => undefined);
+    }
+    // That work may have started a run (an edit sends its message).
+    if (!force && busy()) return false;
+    // The teardown starts here, with no wait before the tree leaves the maps: from now on `open` waits for the close.
     this.#closeGeneration.set(treeId, (this.#closeGeneration.get(treeId) ?? 0) + 1);
-    await tree.chain.catch(() => undefined);
     this.#ready.delete(treeId);
     this.#open.delete(treeId);
     this.#d.mcp?.directory.forget(treeId);
