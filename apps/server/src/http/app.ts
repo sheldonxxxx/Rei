@@ -1479,7 +1479,7 @@ export function createApp(deps: AppDeps): Hono {
     if (b.workspace !== undefined) {
       const row = store.getSessionRow(id)!;
       const stored = checkWorkspace(b.workspace, row.agent_id);
-      if (deps.workspaceBinding) await deps.workspaceBinding.setForTree(row.tree_id, stored, id);
+      if (deps.workspaceBinding) await deps.workspaceBinding.setForTree(row.tree_id, stored);
     }
     let title: string | undefined;
     if (b.title !== undefined) {
@@ -1770,7 +1770,7 @@ export function createApp(deps: AppDeps): Hono {
       const stored = checkWorkspace(body.workspace, row.agent_id);
       // An ongoing trigger's chat moves with it.
       const ongoing = row.ongoing_session_id ? store.getSessionRow(row.ongoing_session_id) : undefined;
-      if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored, ongoing.id);
+      if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored);
       t.store.setWorkspace(row.id, stored);
     }
     const trigger = patchTrigger(
