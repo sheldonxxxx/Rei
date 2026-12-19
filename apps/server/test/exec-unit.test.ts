@@ -95,7 +95,7 @@ describe("config", () => {
     expect(() => readConfig({ ...base, REI_RETRY_MAX: value })).toThrow(/REI_RETRY_MAX/);
   });
   it("reads REI_MCP_CALL_TIMEOUT_MS, defaulting above the gateway total timeout plus headroom", () => {
-    expect(readConfig(base).control.mcpCallTimeoutMs).toBe(635_000);
+    expect(readConfig(base).control.mcpCallTimeoutMs).toBe(655_000);
     expect(readConfig({ ...base, REI_MCP_CALL_TIMEOUT_MS: "900000" }).control.mcpCallTimeoutMs).toBe(900_000);
     for (const value of ["0", "-1", "1.5"]) {
       expect(() => readConfig({ ...base, REI_MCP_CALL_TIMEOUT_MS: value }), value).toThrow(/REI_MCP_CALL_TIMEOUT_MS/);

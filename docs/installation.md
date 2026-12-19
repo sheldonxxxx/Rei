@@ -329,13 +329,13 @@ Numeric control-plane environment settings must be non-negative safe integers; b
 
 ### MCP connector timeouts
 
-These settings bound remote MCP tool calls through the gateway. A silent server fails at the idle timeout; a server that emits MCP progress notifications keeps the call alive until the total ceiling. On a timeout the model is told the remote tool timed out and **may still be running**, so it does not blindly re-execute side effects.
+These settings bound remote MCP tool calls through the gateway. A silent server fails at the idle timeout; a server that emits MCP progress notifications keeps the call alive until the total ceiling. On a timeout the model is told the remote tool timed out and **may still be running**, so it does not blindly re-execute side effects. Node's built-in fetch stops waiting for response headers after 300 seconds, so the Node hosts use `node:http(s)` for connector calls and these waits are not capped by it.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `GATEWAY_MCP_CALL_TIMEOUT_MS` | `300000` (5 min); `15000`–`600000` | Gateway idle timeout for one MCP tool call; progress notifications reset it. |
 | `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` | `600000` (10 min); at least the call timeout | Gateway total ceiling for one MCP tool call, progress included. May be raised explicitly. |
-| `REI_MCP_CALL_TIMEOUT_MS` | `635000` (10 min 35 s) | Control-plane HTTP timeout for the gateway call. Must stay above the gateway's `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` plus its 20-second connect time and 15-second headroom; raise it whenever you raise `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS`. |
+| `REI_MCP_CALL_TIMEOUT_MS` | `655000` (10 min 55 s) | Control-plane HTTP timeout for the gateway call. Must stay above the gateway's `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` plus its 20-second connect time, 20-second tool listing and 15-second headroom; raise it whenever you raise `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS`. |
 
 ## Troubleshooting
 

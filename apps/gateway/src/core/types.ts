@@ -127,6 +127,8 @@ export interface GatewayDeps {
     devHosts?: readonly string[];
     callTimeoutMs?: number;
     maxTotalTimeoutMs?: number;
+    /** Node host injects a long-wait fetch; tests keep the Web fetch seam. */
+    fetch?: typeof fetch;
   };
   /** VAPID `sub` claim for Web Push (a mailto: or https: URL). */
   vapidSubject?: string;

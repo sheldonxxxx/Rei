@@ -15,7 +15,7 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import type { ActionClass, Connector, ConnectorToolClass, McpToolInfo, TaintLabel } from "@rei/protocol";
-import { MCP_CONFIRMATION_OPERATION } from "@rei/protocol";
+import { MCP_CONFIRMATION_OPERATION, MCP_ERROR_CODES } from "@rei/protocol";
 import type { AttachmentRow } from "../attachments/service.ts";
 import type { ConnectorIndexSource, IndexConnector } from "../capabilities/extension.ts";
 import { type ConnectorToolInfo, directoryLine } from "../capabilities/search.ts";
@@ -899,7 +899,10 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
         let text = result.text;
         if (text === "" && result.structured !== null) text = clip(JSON.stringify(result.structured), 100_000);
         if (result.isError)
-          return fail(`${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`, "mcp_tool_error");
+          return fail(
+            `${connector.name} → ${toolName} reported an error: ${text || "(no details)"}`,
+            MCP_ERROR_CODES.toolError,
+          );
         const note = result.truncated ? "\n(The output was cut because it was too long.)" : "";
         const retained =
           deps.library && result.media?.length ? await deps.library.retainMedia(ctx.session.id, result.media) : [];

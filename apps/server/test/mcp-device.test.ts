@@ -1,6 +1,7 @@
 // Connectors a linked device lends (ADR 0033, ticket 06): a local MCP server on the device, reached over the link's
 // `mcp:<key>` byte stream. The fake device here is in memory and runs a real MCP server behind the stream.
 import { type JSONRPCMessage, parseJSONRPCMessage, Server, type Transport } from "@modelcontextprotocol/server";
+import type { SessionTraceResponse } from "@rei/protocol";
 import { type DeviceOffers, decodeStreamFrame, encodeStreamFrame } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeviceLinks, LinkConnection } from "../src/devices/links.ts";
@@ -58,6 +59,8 @@ class FakeDevice {
   readonly calls: string[] = [];
   /** The tool definitions the server lists (changing them is a changed definition). */
   description = "Read a file in the shared folder.";
+  /** Delay before answering a tools/call, to exercise call timeouts. */
+  callDelayMs = 0;
   readonly #links: DeviceLinks;
   #conn: LinkConnection | undefined;
   readonly #streams = new Map<string, StreamTransport>();
@@ -134,6 +137,7 @@ class FakeDevice {
     server.setRequestHandler("tools/call", async (request) => {
       const path = String((request.params.arguments as { path?: unknown } | undefined)?.path ?? "");
       this.calls.push(`${request.params.name} ${path}`);
+      if (this.callDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.callDelayMs));
       if (request.params.name === "read_file") return { content: [{ type: "text", text: `contents of ${path}` }] };
       return { content: [{ type: "text", text: "deleted" }] };
     });
@@ -141,8 +145,10 @@ class FakeDevice {
   }
 }
 
-async function setup() {
-  const s = await startSignedIn({});
+async function setup(options: { callTimeoutMs?: number } = {}) {
+  const s = await startSignedIn(
+    options.callTimeoutMs !== undefined ? { mcp: { callTimeoutMs: options.callTimeoutMs } } : {},
+  );
   server = s;
   const device = new FakeDevice(s.host.plane.deviceLinks);
   device.link();
@@ -190,6 +196,30 @@ describe("a connector a device lends", () => {
     // One client while the device stays linked: a second call opens no new stream.
     await callTool(s, id, READ, { path: "b.txt" });
     expect(device.opened).toHaveLength(1);
+  });
+
+  it("classifies a device MCP tool timeout as mcp_timeout without claiming the device is unreachable", async () => {
+    const { s, device } = await setup({ callTimeoutMs: 80 });
+    device.callDelayMs = 250;
+    const res = await s.client.get("/api/connectors");
+    const id = await chat(s);
+    await s.host.plane.mcp.setProfile(
+      ID,
+      "read_only",
+      res.body.connectors[0].providerIdentity,
+      res.body.connectors[0].mcpProfileRevision,
+    );
+    const slow = await callTool(s, id, READ, { path: "slow.txt" });
+    expect(slow.last!.isError).toBe(true);
+    expect(slow.last!.text).toMatch(/timed out after waiting/i);
+    expect(slow.last!.text).toMatch(/may still be running/i);
+    expect(slow.last!.text).not.toMatch(/could not be reached/i);
+    const traced = (await s.client.get(`/api/sessions/${id}/trace`)).body as SessionTraceResponse;
+    const step = traced.runs
+      .flatMap((run) => run.steps)
+      .filter((candidate) => candidate.type === "tool.call" && candidate.toolName === READ)
+      .at(-1);
+    expect(step).toMatchObject({ status: "error", errorCode: "mcp_timeout" });
   });
 
   it("asks under Always Ask, and Allow for this chat covers later calls", async () => {

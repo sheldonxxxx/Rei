@@ -167,7 +167,7 @@ export interface ControlPlaneConfig {
   maxRunMs: number;
   /** Code mode's sandbox: script deadline, VM heap and scripts at once (the Runtime setting turns code mode on). */
   codemode: CodemodeLimits;
-  /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. Default 635 s. */
+  /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. Default 655 s. */
   mcpCallTimeoutMs: number;
   exec: ExecConfig;
   browser: BrowserConfig;
@@ -192,7 +192,7 @@ export const DEFAULT_CONFIG: ControlPlaneConfig = {
   maxModelCallsPerRun: 50,
   maxRunMs: 30 * 60_000,
   codemode: DEFAULT_CODEMODE_LIMITS,
-  mcpCallTimeoutMs: 635_000,
+  mcpCallTimeoutMs: 655_000,
   exec: { mode: "off" },
   browser: { mode: "off" },
 };
@@ -256,7 +256,7 @@ export interface ControlPlaneDeps {
   /** The web tools' outside connections (the Node host builds the egress client from `exec.egressProxy`). */
   webTools?: WebHostOptions;
   /** Tests: the gateway address MCP connectors use instead of `config.gatewayUrl` (faux mode has none). */
-  mcp?: { gatewayUrl?: string; callTimeoutMs?: number };
+  mcp?: { gatewayUrl?: string; callTimeoutMs?: number; fetch?: typeof fetch };
   /** Tests: override the decision model client or provider connections used for Home delegation routing. */
   delegationRouter?: {
     decisionClient?: DecisionClient;
@@ -480,7 +480,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     log,
     gatewayUrl: deps.mcp?.gatewayUrl ?? config.gatewayUrl,
     token: () => deps.standin.read(),
-    fetchImpl: deps.fetchImpl,
+    fetchImpl: deps.fetchImpl ?? deps.mcp?.fetch,
     devices: deviceLinks,
     callTimeoutMs: deps.mcp?.callTimeoutMs ?? config.mcpCallTimeoutMs,
   });

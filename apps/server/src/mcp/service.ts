@@ -3,6 +3,7 @@
 // the connector hold the user's data, which class a tool gets) and gives the agent and the Settings screen one view of
 // all of them. The agent's tools and the App API both go through here.
 import { Client, ProtocolError } from "@modelcontextprotocol/client";
+import { isTimeoutError } from "@rei/network";
 import {
   type Connector,
   type ConnectorTool,
@@ -10,6 +11,7 @@ import {
   type ConnectorToolsResponse,
   flattenResult,
   type GatewayConnector,
+  MCP_ERROR_CODES,
   type McpConnectorCallResult,
   type McpProfile,
   type McpToolInfo,
@@ -33,7 +35,7 @@ export const mcpDestination = (connectorId: string, tool: string): string => `${
 /** How long the agent reuses a connector's tool list (the gateway keeps its own cache). */
 export const TOOLS_TTL_MS = 60_000;
 const GATEWAY_TIMEOUT_MS = 15_000;
-export const DEFAULT_MCP_CALL_TIMEOUT_MS = 635_000;
+export const DEFAULT_MCP_CALL_TIMEOUT_MS = 655_000;
 
 export const TOOL_CLASSES: readonly ConnectorToolClass[] = ["read_external", "write_external", "send", "irreversible"];
 const isToolClass = (value: unknown): value is ConnectorToolClass =>
@@ -72,6 +74,13 @@ interface DeviceSource {
   /** SHA-256 of the server's command, arguments, environment names and folder: a changed definition is a new one. */
   fingerprint: string;
   online: boolean;
+}
+
+interface GatewayCallOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  beforeDispatch?: () => void;
+  toolCall?: boolean;
 }
 
 /** A device connector's record, shaped like the gateway's. */
@@ -150,12 +159,21 @@ export class McpService {
   }
 
   /** Whether an error from the gateway HTTP call was a timeout rather than an unreachable gateway. */
-  #isTimeout(cause: unknown, signal: AbortSignal | undefined, seen = new Set<unknown>()): boolean {
-    if (signal?.aborted || cause === null || typeof cause !== "object" || seen.has(cause)) return false;
-    seen.add(cause);
-    const record = cause as { name?: unknown; cause?: unknown };
-    if (record.name === "TimeoutError" || record.name === "AbortError") return true;
-    return record.cause !== undefined && this.#isTimeout(record.cause, signal, seen);
+  #isTimeout(cause: unknown, signal: AbortSignal | undefined): boolean {
+    return signal?.aborted !== true && isTimeoutError(cause);
+  }
+
+  /** A wrapped failure for the model, preserving the HttpError code for the Trace. */
+  #callFailure(connectorName: string, error: unknown): McpCallError {
+    return new McpCallError(this.#failure(connectorName, error), error instanceof HttpError ? error.code : undefined);
+  }
+
+  /** A connector-unreachable failure for the model, preserving its stable code. */
+  #unreachableFailure(connectorName: string, cause: unknown): McpCallError {
+    return new McpCallError(
+      this.#failure(connectorName, new HttpError(502, MCP_ERROR_CODES.connectorUnreachable, messageOf(cause))),
+      MCP_ERROR_CODES.connectorUnreachable,
+    );
   }
 
   // ---- devices -----------------------------------------------------------------------------------------------------
@@ -237,7 +255,7 @@ export class McpService {
     const links = this.#d.devices;
     const source = this.#sources.get(id);
     if (!links || !source?.online || !links.online(source.deviceId))
-      throw new HttpError(503, "device_offline", DEVICE_OFFLINE);
+      throw new HttpError(503, MCP_ERROR_CODES.deviceOffline, DEVICE_OFFLINE);
     const have = this.#clients.get(id);
     if (have && have.fingerprint === source.fingerprint) return have.ready;
     if (have) this.#dropClient(id);
@@ -258,7 +276,7 @@ export class McpService {
       void client.close().catch(() => undefined);
       throw new HttpError(
         502,
-        "connector_unreachable",
+        MCP_ERROR_CODES.connectorUnreachable,
         `The MCP server on ${source.label} did not start (${error instanceof Error ? error.message : "no answer"}).`,
       );
     }
@@ -278,7 +296,11 @@ export class McpService {
       return result.tools.map(toToolInfo);
     } catch (error) {
       this.#dropClient(id);
-      throw new HttpError(502, "connector_unreachable", error instanceof Error ? error.message : "No answer.");
+      throw new HttpError(
+        502,
+        MCP_ERROR_CODES.connectorUnreachable,
+        error instanceof Error ? error.message : "No answer.",
+      );
     }
   }
 
@@ -292,17 +314,20 @@ export class McpService {
     method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     body?: unknown,
-    timeoutMs = GATEWAY_TIMEOUT_MS,
-    signal?: AbortSignal,
-    beforeDispatch?: () => void,
-    toolCall = false,
+    options: GatewayCallOptions = {},
   ): Promise<T> {
     const base = this.#d.gatewayUrl;
     if (!base)
-      throw new HttpError(503, "gateway_unavailable", "Connectors need the gateway, which isn't running here.");
+      throw new HttpError(
+        503,
+        MCP_ERROR_CODES.gatewayUnavailable,
+        "Connectors need the gateway, which isn't running here.",
+      );
     const doFetch = this.#d.fetchImpl ?? globalThis.fetch.bind(globalThis);
     const token = await this.#d.token();
-    beforeDispatch?.();
+    const timeoutMs = options.timeoutMs ?? GATEWAY_TIMEOUT_MS;
+    const signal = options.signal;
+    options.beforeDispatch?.();
     let res: Response;
     try {
       res = await doFetch(`${base.replace(/\/+$/, "")}${path}`, {
@@ -316,14 +341,18 @@ export class McpService {
       });
     } catch (cause) {
       if (this.#isTimeout(cause, signal))
-        throw toolCall
+        throw options.toolCall
           ? new HttpError(
               504,
-              "mcp_timeout",
+              MCP_ERROR_CODES.timeout,
               "The gateway did not answer before the MCP call timeout; the remote tool may still be running.",
             )
-          : new HttpError(504, "gateway_timeout", "The gateway did not answer before the request timed out.");
-      throw new HttpError(502, "gateway_unavailable", "The gateway could not be reached.");
+          : new HttpError(
+              504,
+              MCP_ERROR_CODES.gatewayTimeout,
+              "The gateway did not answer before the request timed out.",
+            );
+      throw new HttpError(502, MCP_ERROR_CODES.gatewayUnavailable, "The gateway could not be reached.");
     }
     if (res.status === 204) return undefined as T;
     let parsed: unknown;
@@ -336,7 +365,7 @@ export class McpService {
       const info = (parsed as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
       throw new HttpError(
         res.status >= 400 && res.status < 600 ? res.status : 502,
-        typeof info?.code === "string" ? info.code : "connector_unreachable",
+        typeof info?.code === "string" ? info.code : MCP_ERROR_CODES.connectorUnreachable,
         typeof info?.message === "string" ? info.message : "The gateway could not answer that.",
       );
     }
@@ -716,7 +745,7 @@ export class McpService {
       try {
         resolved = await this.resolve(id, tool, true);
       } catch (error) {
-        if (error instanceof McpCallError) throw new HttpError(409, "tool_changed", error.message);
+        if (error instanceof McpCallError) throw new HttpError(409, MCP_ERROR_CODES.toolChanged, error.message);
         throw error;
       }
       if (resolved.connector.id !== id) throw notFound("That connector does not exist.");
@@ -724,7 +753,7 @@ export class McpService {
       if (expectedFingerprint !== undefined && expectedFingerprint !== fingerprint)
         throw new HttpError(
           409,
-          "tool_changed",
+          MCP_ERROR_CODES.toolChanged,
           "The tool definition changed. Refresh the tools and review it before trusting it again.",
         );
     }
@@ -831,21 +860,29 @@ export class McpService {
     const { id, name, status } = connector;
     let tools: McpToolInfo[];
     try {
-      if (status === "needs_auth") throw new HttpError(409, "needs_auth", "Sign in again.");
+      if (status === "needs_auth") throw new HttpError(409, MCP_ERROR_CODES.needsAuth, "Sign in again.");
       tools = (await this.#toolList(id, refresh || status === "error", connector)).tools;
       if (status === "error") {
         // The tool list can heal the connector. Bind the call to its current state before authorizing it.
         const recovered = (await this.list()).find((c) => c.id === id);
-        if (!recovered) throw new HttpError(404, "connector_not_found", "The connector was removed.");
-        if (recovered.status === "needs_auth") throw new HttpError(409, "needs_auth", "Sign in again.");
+        if (!recovered) throw new HttpError(404, MCP_ERROR_CODES.connectorNotFound, "The connector was removed.");
+        if (recovered.status === "needs_auth") throw new HttpError(409, MCP_ERROR_CODES.needsAuth, "Sign in again.");
         if (recovered.status !== "connected")
-          throw new HttpError(502, "connector_unreachable", recovered.error ?? "The connector is still unavailable.");
+          throw new HttpError(
+            502,
+            MCP_ERROR_CODES.connectorUnreachable,
+            recovered.error ?? "The connector is still unavailable.",
+          );
         if (recovered.providerIdentity !== connector.providerIdentity || recovered.name !== name)
-          throw new HttpError(409, "tool_changed", "The connector changed during recovery. Inspect it again.");
+          throw new HttpError(
+            409,
+            MCP_ERROR_CODES.toolChanged,
+            "The connector changed during recovery. Inspect it again.",
+          );
         connector = recovered;
       }
     } catch (error) {
-      throw new McpCallError(this.#failure(name, error), error instanceof HttpError ? error.code : undefined);
+      throw this.#callFailure(name, error);
     }
     const matches = tools.filter((t) => t.name === toolName);
     if (matches.length > 1)
@@ -879,16 +916,16 @@ export class McpService {
   /** One sentence for the model about a failed gateway answer. */
   #failure(connectorName: string, error: unknown): string {
     if (error instanceof HttpError) {
-      if (error.code === "needs_auth")
+      if (error.code === MCP_ERROR_CODES.needsAuth)
         return `${connectorName} needs the user to sign in again. Tell the user to open Settings → Capabilities → Connectors and sign in to ${connectorName}, then end your turn.`;
-      if (error.code === "connector_not_found") return `${connectorName} was removed. Tell the user.`;
-      if (error.code === "device_offline")
+      if (error.code === MCP_ERROR_CODES.connectorNotFound) return `${connectorName} was removed. Tell the user.`;
+      if (error.code === MCP_ERROR_CODES.deviceOffline)
         return `${connectorName} is not available: ${DEVICE_OFFLINE.toLowerCase()}. Tell the user; it works again once the device is back.`;
-      if (error.code === "mcp_timeout")
+      if (error.code === MCP_ERROR_CODES.timeout)
         return `${connectorName} timed out after waiting (${error.message}) The action may still be running on the remote service; do not blindly re-execute side-effecting calls.`;
-      if (error.code === "mcp_tool_error")
+      if (error.code === MCP_ERROR_CODES.toolError)
         return `${connectorName} rejected the request or arguments (${error.message}) Fix the request before retrying.`;
-      if (error.code === "connector_unreachable" || error.code === "gateway_unavailable")
+      if (error.code === MCP_ERROR_CODES.connectorUnreachable || error.code === MCP_ERROR_CODES.gatewayUnavailable)
         return `${connectorName} could not be reached right now (${error.message}) Do not retry more than once.`;
       return `${connectorName} failed: ${error.message}`;
     }
@@ -946,10 +983,12 @@ export class McpService {
           },
           ...(stepId ? { stepId } : {}),
         },
-        this.#callTimeoutMs,
-        guard.signal,
-        guard.beforeDispatch,
-        true,
+        {
+          timeoutMs: this.#callTimeoutMs,
+          ...(guard.signal ? { signal: guard.signal } : {}),
+          beforeDispatch: guard.beforeDispatch,
+          toolCall: true,
+        },
       );
       if (body.confirmation !== undefined) {
         const { id, question, message, expiresAt } = body.confirmation ?? {};
@@ -972,8 +1011,8 @@ export class McpService {
       };
     } catch (error) {
       if (error instanceof McpCallError) throw error;
-      if (error instanceof HttpError && error.code === "needs_auth") this.#cache.delete(connector.id);
-      throw new McpCallError(this.#failure(connector.name, error), error instanceof HttpError ? error.code : undefined);
+      if (error instanceof HttpError && error.code === MCP_ERROR_CODES.needsAuth) this.#cache.delete(connector.id);
+      throw this.#callFailure(connector.name, error);
     }
   }
 
@@ -988,17 +1027,23 @@ export class McpService {
     try {
       client = await this.#client(connector.id);
     } catch (error) {
-      throw new McpCallError(this.#failure(connector.name, error), error instanceof HttpError ? error.code : undefined);
+      throw this.#callFailure(connector.name, error);
     }
     let current: McpToolInfo[];
     try {
       current = (await client.listTools(undefined, { timeout: GATEWAY_TIMEOUT_MS })).tools.map(toToolInfo);
     } catch (error) {
       this.#dropClient(connector.id);
-      throw new McpCallError(
-        this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
-        "connector_unreachable",
-      );
+      if (this.#isTimeout(error, guard.signal))
+        throw this.#callFailure(
+          connector.name,
+          new HttpError(
+            504,
+            MCP_ERROR_CODES.requestTimeout,
+            "The device MCP server did not answer before listing its tools.",
+          ),
+        );
+      throw this.#unreachableFailure(connector.name, error);
     }
     const matches = current.filter((t) => t.name === tool);
     const listed = this.#deviceList().find((c) => c.id === connector.id);
@@ -1015,17 +1060,29 @@ export class McpService {
     try {
       const result = await client.callTool(
         { name: tool, arguments: args },
-        { timeout: this.#callTimeoutMs, ...(guard.signal ? { signal: guard.signal } : {}) },
+        {
+          timeout: this.#callTimeoutMs,
+          resetTimeoutOnProgress: true,
+          maxTotalTimeout: this.#callTimeoutMs,
+          onprogress: () => {},
+          ...(guard.signal ? { signal: guard.signal } : {}),
+        },
       );
       return flattenResult(result);
     } catch (error) {
       // A JSON-RPC error (unknown tool, bad arguments) is something the model can read and react to.
       if (error instanceof ProtocolError)
         return { isError: true, text: error.message, structured: null, truncated: false };
-      throw new McpCallError(
-        this.#failure(connector.name, new HttpError(502, "connector_unreachable", messageOf(error))),
-        "connector_unreachable",
-      );
+      if (this.#isTimeout(error, guard.signal))
+        throw this.#callFailure(
+          connector.name,
+          new HttpError(
+            504,
+            MCP_ERROR_CODES.timeout,
+            "The device MCP tool call timed out after waiting; it may still be running on the device.",
+          ),
+        );
+      throw this.#unreachableFailure(connector.name, error);
     }
   }
 }

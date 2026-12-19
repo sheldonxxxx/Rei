@@ -1102,7 +1102,7 @@ export function createGatewayApps(deps: GatewayDeps): {
   const connectors = deps.secrets
     ? createConnectorService({
         secrets: deps.secrets,
-        fetch: fetchFn,
+        fetch: deps.mcp?.fetch ?? fetchFn,
         now,
         redactor,
         log,

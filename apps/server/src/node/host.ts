@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, normalize, sep } from "node:path";
+import { nodeHttpFetch } from "@rei/network/node-http-fetch";
 import type { SetupCodeStore } from "../auth/service.ts";
 import type { BrowserDriver } from "../browser/driver.ts";
 import { type ControlPlane, type ControlPlaneDeps, createControlPlane, type WebHostOptions } from "../control-plane.ts";
@@ -268,7 +269,7 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
       : {}),
     media: new NodeMediaWorker({ spoolDir: join(config.dataDir, "media-spool") }),
     webTools: { ...options.web },
-    ...(options.mcp ? { mcp: options.mcp } : {}),
+    mcp: { fetch: nodeHttpFetch, ...options.mcp },
     ...(options.delegationRouter ? { delegationRouter: options.delegationRouter } : {}),
     memory: {
       ...(embedderKey

@@ -1,0 +1,183 @@
+// Node's built-in fetch (undici) gives up waiting for response headers after 300 seconds. Models, readers and MCP
+// clients keep some HTTP responses open much longer than that, so Node hosts inject this transport for those calls.
+// The core gateway and server modules accept it through their normal fetch seam and stay Web-API only.
+
+import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type RequestOptions } from "node:http";
+import { request as httpsRequest } from "node:https";
+
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECTS = 20;
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+function responseHeaders(message: IncomingMessage): Headers {
+  const headers = new Headers();
+  const raw = message.rawHeaders;
+  for (let i = 0; i + 1 < raw.length; i += 2) headers.append(raw[i]!, raw[i + 1]!);
+  return headers;
+}
+
+function openRequest(
+  url: URL,
+  method: string,
+  headers: Headers,
+  body: Buffer | undefined,
+  signal: AbortSignal,
+): Promise<{ response: IncomingMessage; cleanup: () => void }> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortReason(signal));
+      return;
+    }
+    const requestFn = url.protocol === "https:" ? httpsRequest : httpRequest;
+    let settled = false;
+    let response: IncomingMessage | undefined;
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      const reason = abortReason(signal);
+      if (!settled) {
+        settled = true;
+        cleanup();
+        request.destroy(reason instanceof Error ? reason : undefined);
+        reject(reason);
+        return;
+      }
+      response?.destroy(reason instanceof Error ? reason : undefined);
+    };
+    const outgoing: OutgoingHttpHeaders = {};
+    headers.forEach((value, name) => {
+      outgoing[name] = value;
+    });
+    const options: RequestOptions = { method, headers: outgoing, agent: false };
+    const request = requestFn(url, options, (message) => {
+      settled = true;
+      response = message;
+      resolve({ response: message, cleanup });
+    });
+    request.on("error", (cause) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(cause);
+    });
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (body) request.end(body);
+    else request.end();
+  });
+}
+
+function bodyStream(response: IncomingMessage, signal: AbortSignal, cleanup: () => void): ReadableStream<Uint8Array> {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+  };
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      response.on("data", (chunk: Buffer | string) => {
+        if (finished) return;
+        controller.enqueue(
+          typeof chunk === "string"
+            ? new TextEncoder().encode(chunk)
+            : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
+        );
+      });
+      response.on("end", () => {
+        if (finished) return;
+        finish();
+        controller.close();
+      });
+      response.on("error", (cause) => {
+        if (finished) return;
+        finish();
+        controller.error(signal.aborted ? abortReason(signal) : cause);
+      });
+      response.on("aborted", () => {
+        if (finished) return;
+        finish();
+        controller.error(abortReason(signal));
+      });
+    },
+    cancel(reason) {
+      finish();
+      response.destroy(reason instanceof Error ? reason : undefined);
+    },
+  });
+}
+
+function sameOrigin(a: URL, b: URL): boolean {
+  return a.protocol === b.protocol && a.host === b.host;
+}
+
+/** `fetch()` over `node:http`/`node:https` for long-lived Node-only requests. */
+export async function nodeHttpFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+  const initial = new Request(input, init);
+  const signal = initial.signal;
+  const redirect = initial.redirect;
+  let url = new URL(initial.url);
+  let method = initial.method;
+  const headers = new Headers(initial.headers);
+  let body = method === "GET" || method === "HEAD" ? undefined : Buffer.from(await initial.arrayBuffer());
+  if (body && !headers.has("content-length")) headers.set("content-length", String(body.length));
+  let redirects = 0;
+
+  for (;;) {
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      throw new TypeError(`nodeHttpFetch supports only http and https URLs: ${url.protocol}`);
+    const { response, cleanup } = await openRequest(url, method, headers, body, signal);
+    const status = response.statusCode ?? 502;
+    const outHeaders = responseHeaders(response);
+    if (REDIRECTS.has(status) && outHeaders.has("location")) {
+      const location = outHeaders.get("location")!;
+      if (redirect === "manual") {
+        response.resume();
+        cleanup();
+        return new Response(null, { status, statusText: response.statusMessage, headers: outHeaders });
+      }
+      if (redirect === "error") {
+        response.resume();
+        cleanup();
+        throw new TypeError("Redirect blocked");
+      }
+      if (++redirects > MAX_REDIRECTS) {
+        response.resume();
+        cleanup();
+        throw new TypeError("Too many redirects");
+      }
+      const next = new URL(location, url);
+      const switchToGet =
+        (status === 303 && method !== "GET" && method !== "HEAD") ||
+        ((status === 301 || status === 302) && method === "POST");
+      if (switchToGet) {
+        method = "GET";
+        body = undefined;
+        headers.delete("content-length");
+        headers.delete("content-type");
+      }
+      if (!sameOrigin(url, next)) {
+        headers.delete("authorization");
+        headers.delete("cookie");
+        headers.delete("proxy-authorization");
+      }
+      response.resume();
+      cleanup();
+      url = next;
+      continue;
+    }
+    if (method === "HEAD" || status === 204 || status === 205 || status === 304) {
+      response.resume();
+      cleanup();
+      return new Response(null, { status, statusText: response.statusMessage, headers: outHeaders });
+    }
+    return new Response(bodyStream(response, signal, cleanup), {
+      status,
+      statusText: response.statusMessage,
+      headers: outHeaders,
+    });
+  }
+}

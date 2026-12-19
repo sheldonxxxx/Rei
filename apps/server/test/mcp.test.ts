@@ -610,9 +610,10 @@ describe("calling a connector tool", () => {
 
   it("keeps non-call gateway timeouts from claiming a remote tool may still be running", async () => {
     const timedFetch: typeof fetch = async () => {
-      const error = new Error("gateway request timed out");
-      error.name = "TimeoutError";
-      throw error;
+      throw Object.assign(new Error("Headers Timeout Error"), {
+        name: "HeadersTimeoutError",
+        code: "UND_ERR_HEADERS_TIMEOUT",
+      });
     };
     server = await startSignedIn({ fetchImpl: timedFetch, mcp: { gatewayUrl: "http://gateway.test" } });
     const res = await server.client.get("/api/connectors");

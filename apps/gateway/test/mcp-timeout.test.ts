@@ -252,6 +252,35 @@ describe("MCP call timeouts and error classification", () => {
     expect(body.error.message).not.toMatch(/may still be running/i);
   });
 
+  it("classifies an Undici headers timeout as mcp_timeout, not an unreachable server", async () => {
+    rig = startMcpRig({
+      world: { require: null },
+      callTimeoutMs: 100,
+      maxTotalTimeoutMs: 300,
+      wrapFetch: (real) => async (input, init) => {
+        const req = new Request(input, init);
+        const text = req.method === "POST" ? await req.clone().text() : "";
+        let method: string | undefined;
+        try {
+          method = (JSON.parse(text) as { method?: string }).method;
+        } catch {
+          method = undefined;
+        }
+        if (method === "tools/call")
+          throw Object.assign(new Error("Headers Timeout Error"), {
+            name: "HeadersTimeoutError",
+            code: "UND_ERR_HEADERS_TIMEOUT",
+          });
+        return real(req);
+      },
+    });
+    const id = await create(rig);
+    const result = await call(rig, id, { tool: "echo", arguments: {} });
+    expect(result.response.status).toBe(504);
+    expect(result.error?.code).toBe("mcp_timeout");
+    expect(result.error?.message).toMatch(/may still be running/i);
+  });
+
   it("classifies an upstream 4xx rejection as mcp_tool_error, not mcp_error, and keeps 500 as mcp_error", async () => {
     rig = startMcpRig({
       world: { require: null },

@@ -607,6 +607,21 @@ export interface McpCallRequest {
 
 export const MCP_CONFIRMATION_OPERATION = "confirm_mcp_form";
 
+/** Stable error codes the gateway and app server share for MCP connector failures. */
+export const MCP_ERROR_CODES = {
+  timeout: "mcp_timeout",
+  requestTimeout: "mcp_request_timeout",
+  toolError: "mcp_tool_error",
+  connectorUnreachable: "connector_unreachable",
+  gatewayUnavailable: "gateway_unavailable",
+  gatewayTimeout: "gateway_timeout",
+  connectorNotFound: "connector_not_found",
+  toolChanged: "tool_changed",
+  deviceOffline: "device_offline",
+  mcpError: "mcp_error",
+  needsAuth: "needs_auth",
+} as const;
+
 export interface McpFormConfirmation {
   id: string;
   question: string;
