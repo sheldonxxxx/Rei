@@ -437,6 +437,33 @@ describe("the sandbox tools", () => {
     expect(sandboxNetworkSection(store, customKey, "reworded note", true, custom)).toBe(custom);
   });
 
+  it("does not lose a delta when a render never reaches the transcript, and follows rewound shown sections", () => {
+    const { store } = memoryMeta();
+    const block = sandboxNote("/w/tr_1", "block");
+    const whitelist = sandboxNote("/w/tr_1", "whitelist");
+
+    // A render that failed before the transcript committed it must not suppress the retry's update line.
+    const retryKey = sandboxNetworkKey("tr_1", "retry");
+    const initial = sandboxNetworkSection(store, retryKey, block, false, undefined);
+    const attempted = sandboxNetworkSection(store, retryKey, whitelist, true, initial);
+    expect(attempted).toContain("sandbox network access is now enabled");
+    expect(sandboxNetworkSection(store, retryKey, whitelist, true, initial)).toBe(attempted);
+
+    // Rewinding to an earlier shown section compares against that section's state, not a later branch's.
+    const rewindKey = sandboxNetworkKey("tr_1", "rewind");
+    const start = sandboxNetworkSection(store, rewindKey, block, false, undefined);
+    const enabled = sandboxNetworkSection(store, rewindKey, whitelist, true, start);
+    expect(enabled).toContain("sandbox network access is now enabled");
+    expect(sandboxNetworkSection(store, rewindKey, whitelist, true, start)).toContain(
+      "sandbox network access is now enabled",
+    );
+    const disabled = sandboxNetworkSection(store, rewindKey, block, false, enabled);
+    expect(disabled).toContain("sandbox network access is now disabled");
+    const rewound = sandboxNetworkSection(store, rewindKey, block, false, enabled);
+    expect(rewound).toContain("sandbox network access is now disabled");
+    expect(rewound).not.toContain("is now enabled");
+  });
+
   it("makes a device offer's mid-session sandbox network toggle explicit per conversation too", () => {
     const { store } = memoryMeta();
     const offer = {

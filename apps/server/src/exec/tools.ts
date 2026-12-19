@@ -194,10 +194,47 @@ const deltaState = (line: string): boolean | undefined =>
       ? false
       : undefined;
 
+const SECTION_OPEN = "<sandbox>\n";
+const SECTION_CLOSE = "\n</sandbox>";
+const sectionText = (shown: string): string =>
+  shown.startsWith(SECTION_OPEN) && shown.endsWith(SECTION_CLOSE)
+    ? shown.slice(SECTION_OPEN.length, -SECTION_CLOSE.length)
+    : shown;
+
+/** A compact deterministic 64-bit digest (two FNV-1a passes) of a rendered section. */
+const sectionDigest = (text: string): string => {
+  let first = 0x811c9dc5;
+  let second = 0x9747b28c;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `${first.toString(16).padStart(8, "0")}${second.toString(16).padStart(8, "0")}`;
+};
+
+const MAX_NETWORK_HISTORY = 64;
+type NetworkHistory = Record<string, "0" | "1">;
+const readNetworkHistory = (raw: string | undefined): NetworkHistory => {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const history: NetworkHistory = {};
+    for (const [digest, state] of Object.entries(parsed)) {
+      if (state === "0" || state === "1") history[digest] = state;
+    }
+    return history;
+  } catch {
+    return {};
+  }
+};
+
 /**
  * Renders the sandbox network section for one conversation. The initial section stays unchanged; after the section
- * was shown, a network change appends one explicit superseding update. The last shown state lives in the store per
- * conversation so another chat in the tree cannot leak a delta into a new chat, and a tree close or restart keeps it.
+ * was shown in the transcript, a network change appends one explicit superseding update. The network state is keyed
+ * by a digest of the exact rendered section it belongs to, so a render that never reached the transcript cannot
+ * affect a retry, and rewinding the transcript compares against the section actually shown on that branch.
  */
 export function sandboxNetworkSection(
   store: Pick<AppStore, "metaGet" | "metaSet">,
@@ -207,21 +244,36 @@ export function sandboxNetworkSection(
   shown: string | undefined,
 ): string {
   if (network === undefined) return base;
-  const state = network ? "1" : "0";
+  const state: "0" | "1" = network ? "1" : "0";
+  const history = readNetworkHistory(store.metaGet(key));
+  let dirty = false;
+  const remember = (text: string): void => {
+    const digest = sectionDigest(text);
+    if (history[digest] === state) return;
+    history[digest] = state;
+    const keys = Object.keys(history);
+    for (const old of keys.slice(0, Math.max(0, keys.length - MAX_NETWORK_HISTORY))) delete history[old];
+    dirty = true;
+  };
+  let rendered: string;
   if (shown === undefined) {
-    if (store.metaGet(key) !== state) store.metaSet(key, state);
-    return base;
+    rendered = base;
+  } else {
+    const text = sectionText(shown);
+    const existing = text.split("\n").find((line) => line.startsWith(NETWORK_DELTA_PREFIX));
+    const stored = history[sectionDigest(text)];
+    const previous =
+      stored === "1" ? true : stored === "0" ? false : existing === undefined ? undefined : deltaState(existing);
+    rendered =
+      previous === undefined || previous === network
+        ? existing === undefined
+          ? base
+          : `${base}\n${existing}`
+        : `${base}\n${networkDeltaText(network)}`;
   }
-  const existing = shown.split("\n").find((line) => line.startsWith(NETWORK_DELTA_PREFIX));
-  const stored = store.metaGet(key);
-  const previous =
-    stored === "1" ? true : stored === "0" ? false : existing === undefined ? undefined : deltaState(existing);
-  if (previous === undefined || previous === network) {
-    if (stored !== state) store.metaSet(key, state);
-    return existing === undefined ? base : `${base}\n${existing}`;
-  }
-  if (stored !== state) store.metaSet(key, state);
-  return `${base}\n${networkDeltaText(network)}`;
+  remember(rendered);
+  if (dirty) store.metaSet(key, JSON.stringify(history));
+  return rendered;
 }
 
 export function createExecExtension(deps: ExecToolsDeps): Extension {
