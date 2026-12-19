@@ -89,20 +89,28 @@ describe("connector tools in search_capabilities", () => {
     expect(payload).toContain("- Mail — needs sign-in");
   });
 
-  it("loads the best connector tools for a task, one by one, and lists the next best as also relevant", async () => {
+  it("suggests the best connector tools for code mode without loading them, keeping the offered tools stable", async () => {
     const s = await start(world());
     const id = await chat(s);
+    await search(s, id, { query: "zzqx" });
+    const before = offered(s, id);
     const r = await search(s, id, { query: "list calendar events" });
     expect(r.last!.isError).toBe(false);
-    expect(r.last!.text).toContain("- calendar__list_events (Calendar): Calendar connector, list_events");
     expect(r.last!.text).not.toContain("Loaded the");
+    expect(r.last!.text).toContain(
+      "Connector tools to call from a codemode script without loading them (use tools.<name>(args); approvals still apply):",
+    );
+    expect(r.last!.text).toContain("- calendar__list_events (Calendar): Calendar connector, list_events");
     const now = offered(s, id);
-    expect(now.has("calendar__list_events")).toBe(true);
+    // Code mode is offered and connector discovery is code-mode routed: the offered tool list does not change.
+    expect(now.has("codemode")).toBe(true);
+    expect([...now].sort()).toEqual([...before].sort());
+    expect(now.has("calendar__list_events")).toBe(false);
     expect(now.has("calendar__create_event")).toBe(false);
     expect(now.has("notes__search_notes")).toBe(false);
   });
 
-  it("loads at most five tools, at least half the top score, and the next eight best are listed, not loaded", async () => {
+  it("suggests at most five connector matches by default without loading any", async () => {
     const gw = new FakeMcpGateway();
     gw.add(
       "con_big",
@@ -112,12 +120,11 @@ describe("connector tools in search_capabilities", () => {
     const s = await start(gw);
     const id = await chat(s);
     const text = (await search(s, id, { query: "count widgets" })).last!.text;
-    expect(text).toContain("Loaded 5 tools:");
-    const loaded = [...offered(s, id)].filter((n) => n.startsWith("big__"));
-    expect(loaded).toHaveLength(5);
-    const also = text.slice(text.indexOf("Also relevant")).match(/^- big__thing_\d+/gm) ?? [];
-    expect(also).toHaveLength(8);
-    for (const line of also) expect(loaded).not.toContain(line.slice(2));
+    expect(text).toContain("Connector tools to call from a codemode script without loading them");
+    const suggested = text.match(/^- big__thing_\d+/gm) ?? [];
+    expect(suggested).toHaveLength(5);
+    const now = offered(s, id);
+    expect([...now].filter((n) => n.startsWith("big__"))).toEqual([]);
   });
 
   it("answers a connector's name alone with its directory and loads nothing; load then picks from it", async () => {
@@ -140,7 +147,9 @@ describe("connector tools in search_capabilities", () => {
     const text = r.last!.text;
     expect(text).toContain('"Notes" is a connector, not a tool. Notes has 4 tools; none was loaded.');
     expect(text).toContain("- notes__delete_note: Delete a note for good.");
-    expect(text).toContain("search_notes is a connector tool's own name; load it as notes__search_notes.");
+    expect(text).toContain(
+      "search_notes is a connector tool's own name; call notes__search_notes from a codemode script.",
+    );
     expect(text).toContain("Not found: search_notes, nothing_here.");
     expect(text).not.toContain("Not found: Notes");
     expect([...offered(s, id)].some((n) => n.startsWith("notes__"))).toBe(false);

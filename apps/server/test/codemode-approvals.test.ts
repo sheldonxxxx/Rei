@@ -17,10 +17,6 @@ afterEach(async () => {
   server = undefined;
 });
 
-const setCodeMode = async (s: TestServer) => {
-  const res = await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: true } } });
-  expect(res.status).toBe(200);
-};
 const script = (code: string) => directive("codemode", { code });
 const effectTools = (s: TestServer) => effects(s).map((e) => e.tool);
 const lastAssistant = async (s: TestServer, id: string) =>
@@ -46,7 +42,6 @@ try {
 console.log("finished");`;
 
 async function parked(s: TestServer, id: string) {
-  await setCodeMode(s);
   await say(s, id, script(WRITE_THEN_SEND));
   const [approval] = await waitPending(s, id);
   expect(approval).toMatchObject({ tool: "demo_send_message", status: "pending", resumesTool: true });
@@ -108,7 +103,6 @@ describe("approvals inside a script", () => {
 
   it("lets the parent approve a worker's nested call while the script waits", async () => {
     server = await startSignedIn();
-    await setCodeMode(server);
     const parent = homeChat(server);
     await say(server, parent, `[spawn: ${script(WRITE_THEN_SEND)}]`);
     const worker = await until(async () => (await childrenOf(server!, parent))[0], 10_000, "the worker session");
@@ -171,7 +165,6 @@ describe("approvals inside a script", () => {
 
   it("blocks a nested ask at once in a trigger run, without a checkpoint", async () => {
     server = await startSignedIn();
-    await setCodeMode(server);
     const triggers = server.host.plane.triggers;
     const fields: TriggerFields = {
       name: "Script trigger",
@@ -224,7 +217,6 @@ describe("approvals inside a script", () => {
     gw.add("con_notes", "Notes", [mcpTool("add_note", "Create a new note with a title and body.")]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
     const id = await chat(server);
-    await setCodeMode(server);
     await say(
       server,
       id,

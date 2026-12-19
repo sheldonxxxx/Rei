@@ -229,9 +229,6 @@ describe("raising a trigger's level", () => {
   it("an allow list cannot hold a trigger change, and a script cannot call one", async () => {
     const s = await start();
     const id = await chat(s);
-    expect(
-      (await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: true } } })).status,
-    ).toBe(200);
     const t = makeTrigger(s);
     await say(
       s,

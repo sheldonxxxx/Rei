@@ -290,11 +290,12 @@ describe("discovery eval", () => {
     expect(text).toContain("- github__get_file_contents:");
   });
 
-  it("a built-in hit loads its whole group, and a plugin's tool brings its skills", async () => {
+  it("a built-in hit loads its whole group, connector hits are suggested with their plugin skills, and none load", async () => {
     const browser = await search("take a screenshot of the page");
     expect(browser.details.loaded.map((l) => l.name).sort()).toEqual(groups.toolsOf("browser").sort());
     const issues = await search("list my open GitHub issues");
-    expect(issues.details.loaded.map((l) => l.name)).toContain("github__list_issues");
+    expect(issues.details.loaded).toEqual([]);
+    expect(issues.details.alsoRelevant).toContain("github__list_issues");
     expect(issues.details.skills).toContain("github/issue-review");
   });
 });

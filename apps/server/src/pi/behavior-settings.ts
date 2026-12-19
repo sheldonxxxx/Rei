@@ -36,7 +36,6 @@ export const defaultBehavior = (d: BehaviorDefaults): BehaviorSettings => ({
   generation: { maxOutputTokens: null },
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   search: { useOpenAiNativeSearch: false },
-  codeMode: { enabled: false },
   delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
   devices: { downloadLimitMiB: 100 },
@@ -83,7 +82,6 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
         "generation",
         "discovery",
         "search",
-        "codeMode",
         "delegationRouting",
         "chat",
         "devices",
@@ -108,12 +106,11 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
       ge.maxOutputTokens === null ? null : (num(ge, "maxOutputTokens", "Output tokens", 1, 10_000_000) ?? null);
   const di = part("discovery");
   next.discovery.maxConnectorTools =
-    num(di, "maxConnectorTools", "Connector tools per search", 1, 20) ?? next.discovery.maxConnectorTools;
+    num(di, "maxConnectorTools", "Connector matches per search", 1, 20) ?? next.discovery.maxConnectorTools;
   next.discovery.maxSkills = num(di, "maxSkills", "Skills per search", 0, 10) ?? next.discovery.maxSkills;
   const se = part("search");
   next.search.useOpenAiNativeSearch =
     flag(se, "useOpenAiNativeSearch", "OpenAI built-in search") ?? next.search.useOpenAiNativeSearch;
-  next.codeMode.enabled = flag(part("codeMode"), "enabled", "Code mode") ?? next.codeMode.enabled;
   const dr = part("delegationRouting");
   next.delegationRouting.enabled = flag(dr, "enabled", "Delegation routing") ?? next.delegationRouting.enabled;
   if (dr.model !== undefined) {

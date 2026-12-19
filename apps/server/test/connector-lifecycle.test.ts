@@ -77,7 +77,8 @@ describe("connector changes in an open conversation", () => {
     expect(await registered(s, id)).toContain("- Calendar (1 tool)");
     const r = await callTool(s, id, "search_capabilities", { query: "list calendar events" });
     expect(r.last!.text).toContain("calendar__list_events");
-    expect(offered(s, id).has("calendar__list_events")).toBe(true);
+    expect(r.last!.text).toContain("codemode script");
+    expect(offered(s, id).has("calendar__list_events")).toBe(false);
     expect(trees.get(treeId)).toBe(tree);
   });
 

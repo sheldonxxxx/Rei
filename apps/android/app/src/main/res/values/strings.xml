@@ -1662,9 +1662,9 @@
     <string name="settings_runtime_sec_search_blurb">OpenAI models can search with OpenAI\'s built-in tool instead of the web_search tool and the providers set up under Providers. Other models keep using web_search.</string>
     <string name="settings_runtime_sw_native_search">Use OpenAI\'s built-in search with OpenAI models</string>
     <string name="settings_runtime_sec_cap_title">Capability search</string>
-    <string name="settings_runtime_sec_cap_blurb">How much the search_capabilities tool loads for an agent at once.</string>
-    <string name="settings_runtime_f_tools_label">Connector tools per search</string>
-    <string name="settings_runtime_f_tools_help">More tools make the model\'s list longer.</string>
+    <string name="settings_runtime_sec_cap_blurb">How many connector matches and skills search_capabilities suggests at once.</string>
+    <string name="settings_runtime_f_tools_label">Connector matches per search</string>
+    <string name="settings_runtime_f_tools_help">More matches make the search result longer.</string>
     <string name="settings_runtime_f_skills_label">Skills per search</string>
     <string name="settings_runtime_f_skills_help">0 stops search from suggesting skills.</string>
     <string name="settings_runtime_field_help_default">%1$s Default: %2$s.</string>

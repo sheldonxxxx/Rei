@@ -20,11 +20,6 @@ afterEach(async () => {
   server = undefined;
 });
 
-const enable = async (s: TestServer) => {
-  const res = await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled: true } } });
-  expect(res.status).toBe(200);
-};
-
 /** The value a script returned: Pi frames it as "Script completed", the wall time and "Output:". */
 const outputOf = (text: string): string => {
   // A script that read outside content (web pages, connectors) has its output between page-content markers.
@@ -76,7 +71,6 @@ const undated = (text: string): string => steady(text).replace(/\b\d{4}-\d{2}-\d
 describe("memory and history tools in a script", () => {
   it("search_history and history_context return hits and messages as values", async () => {
     server = await startSignedIn();
-    await enable(server);
     const a = await chat(server);
     await talk(server, a, "The passphrase for the shed is MANGO-LANTERN");
     const b = await chat(server);
@@ -110,7 +104,6 @@ return JSON.stringify({ found, around });`,
 
   it("search_history with nothing found returns no hits and the note", async () => {
     server = await startSignedIn();
-    await enable(server);
     const id = await chat(server);
     const seen = await value(server, id, `return JSON.stringify(await tools.search_history({ query: "zzqxv" }));`);
     expect(seen.hits).toEqual([]);
@@ -119,7 +112,6 @@ return JSON.stringify({ found, around });`,
 
   it("an error result rejects with its text", async () => {
     server = await startSignedIn();
-    await enable(server);
     const id = await chat(server);
     const seen = await value(
       server,
@@ -132,7 +124,6 @@ catch (e) { return JSON.stringify(String(e.message ?? e)); }`,
 
   it("read_chat returns a page of messages, and one message by id, as values", async () => {
     server = await startSignedIn();
-    await enable(server);
     const a = await chat(server);
     await talk(server, a, "Remember the blue door.");
     const b = await chat(server);
@@ -156,7 +147,6 @@ return JSON.stringify({ page, one });`,
 describe("Knowledge tools in a script", () => {
   it("knowledge_search and knowledge_read return hits and the page as values", async () => {
     server = await startSignedIn();
-    await enable(server);
     const k = server.host.plane.knowledge;
     const inbox = k.ensureInbox();
     const page = k.create(
@@ -212,7 +202,6 @@ return JSON.stringify({ found, whole, part, cut, none });`,
 
   it("knowledge_read of a long page says it was cut, with the note", async () => {
     server = await startSignedIn();
-    await enable(server);
     const k = server.host.plane.knowledge;
     const body = Array.from({ length: 12 }, (_, i) => `## Part ${i + 1}\n${"word ".repeat(250)}`).join("\n\n");
     const page = k.create({ parentId: null, title: "Long page", body }, { actor: "user" });
@@ -228,7 +217,6 @@ return JSON.stringify({ found, whole, part, cut, none });`,
 
   it("an error result rejects with its text", async () => {
     server = await startSignedIn();
-    await enable(server);
     const id = await chat(server);
     const seen = await value(
       server,
@@ -247,7 +235,6 @@ describe("Library tools in a script", () => {
   it("search_library and read_library_file return the files and the text as values", async () => {
     const s = await startExecServer({ socket: false, proxy: false });
     server = s;
-    await enable(s);
     const id = await chat(s);
     const cwd = join(s.root, workspaceOf(s, id));
     mkdirSync(cwd, { recursive: true });
@@ -289,7 +276,6 @@ describe("web tools in a script", () => {
   it("web_search returns the results as values", async () => {
     const web = await startWebServer();
     server = web;
-    await enable(web);
     const id = await chat(web);
     const seen = await value(
       web,
@@ -310,7 +296,6 @@ describe("web tools in a script", () => {
   it("web_search with a cited answer returns the answer, its citations and sources", async () => {
     const web = await startWebServer();
     server = web;
-    await enable(web);
     web.search.reply = {
       status: 200,
       json: {
@@ -342,7 +327,6 @@ describe("web tools in a script", () => {
   it("web_fetch returns the url, title, text, truncation flag and page-content id", async () => {
     const web = await startWebServer();
     server = web;
-    await enable(web);
     web.web.page(
       "https://x.example/short",
       html("<html><head><title>Short</title></head><body><p>Tiny page.</p></body></html>"),
@@ -374,7 +358,6 @@ return JSON.stringify({ short, again });`,
   it("web_fetch of a long page is truncated (an outline), a section is not, and a query is partial", async () => {
     const web = await startWebServer();
     server = web;
-    await enable(web);
     web.web.page("https://x.example/long", html(LONG_PAGE));
     const id = await chat(web);
     const seen = await value(
@@ -396,7 +379,6 @@ return JSON.stringify({ overview, section, slice });`,
   it("an error result rejects with its text", async () => {
     const web = await startWebServer();
     server = web;
-    await enable(web);
     const id = await chat(web);
     const seen = await value(
       web,
@@ -425,7 +407,6 @@ describe("connector tools in a script", () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", tools);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    await enable(server);
     // The provider is trusted for reads, so a script's call of a read-only tool runs without an approval card.
     const c = (await server.host.plane.mcp.list()).find((x) => x.id === "con_notes")!;
     await server.host.plane.mcp.setProfile("con_notes", "read_only", c.providerIdentity!, c.mcpProfileRevision!, false);

@@ -69,7 +69,7 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
     const connectors = deps.connectors?.forAgent(agentId) ?? [];
     if (connectors.length > 0)
       parts.push(
-        "Connectors (their tools load one by one; prefer them over the browser for the same app):",
+        "Connectors (call their tools inside a codemode script as tools.<name>(args) without loading them; prefer them over the browser for the same app):",
         ...connectors.map(
           (c) => `- ${c.name}${c.state ? ` — ${c.state}` : ` (${c.tools} tool${c.tools === 1 ? "" : "s"})`}`,
         ),
@@ -103,7 +103,7 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
     if (parts.length === 0) return undefined;
     // Pi wraps a section in a tag of its name, so the text has none of its own.
     return [
-      'Not everything you can use is in your tool list. Use search_capabilities with a short description of the task (e.g. "read a file in a GitHub repo") to load what it needs, or load exact names. Loading grants nothing; approvals still apply.',
+      'Not everything you can use is in your tool list. Call connector tools from a codemode script as tools.<name>(args); they need no loading. Use search_capabilities with a short description of the task (e.g. "read a file in a GitHub repo") to find connector tools or load deferred built-in tool groups, or pass exact names to load. Loading or calling grants nothing; approvals still apply.',
       ...parts,
     ].join("\n");
   };

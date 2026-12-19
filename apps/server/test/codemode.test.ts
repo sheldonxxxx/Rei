@@ -1,4 +1,4 @@
-// Code mode (ticket 01): the `codemode` tool behind the Runtime setting, with the faux model and the real engine.
+// Code mode (ticket 01): the always-on `codemode` tool, with the faux model and the real engine.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,11 +19,6 @@ afterEach(async () => {
   server = undefined;
 });
 
-const setCodeMode = async (s: TestServer, enabled: boolean) => {
-  const res = await s.client.call("PUT", "/api/settings/behavior", { body: { codeMode: { enabled } } });
-  expect(res.status).toBe(200);
-  expect(res.body.settings.codeMode.enabled).toBe(enabled);
-};
 const treeOf = (s: TestServer, sessionId: string) =>
   s.host.plane.adapter.trees.get(s.host.plane.store.getSessionRow(sessionId)!.tree_id)!;
 const installed = (s: TestServer, sessionId: string): string[] =>
@@ -85,19 +80,18 @@ describe("code mode limits in the configuration", () => {
 });
 
 describe("code mode", () => {
-  it("is off by default: the tool is not installed, offered or declared in the prompt", async () => {
+  it("is on by default: the tool is installed, offered and declared in the prompt", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
-    expect(installed(server, id)).not.toContain("codemode");
-    expect(stepPayloads(server, id).join("\n")).not.toContain("codemode");
+    expect(installed(server, id)).toContain("codemode");
+    expect(stepPayloads(server, id).join("\n")).toContain("codemode");
   });
 
   it("runs the faux script end to end: the result reaches the model and the nested calls are traced", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
-    await setCodeMode(server, true);
     await say(server, id, "/demo codemode");
     const done = await settled(server, id, 1);
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
@@ -115,7 +109,6 @@ describe("code mode", () => {
     const id = homeChat(exec);
     const marker = join(exec.dir, "marker.txt");
     const go = join(exec.dir, "go.txt");
-    await setCodeMode(exec, true);
     try {
       await say(
         exec,
@@ -139,13 +132,15 @@ describe("code mode", () => {
     await exec.host.plane.codemode.idle();
   });
 
-  it("keeps the prompt prefix when the setting is turned on and off again between model calls", async () => {
+  it("keeps the prompt prefix when unrelated behavior settings change between model calls", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
     await say(server, id, "first");
     await settled(server, id, 1);
-    await setCodeMode(server, true);
-    await setCodeMode(server, false);
+    const changed = await server.client.call("PUT", "/api/settings/behavior", {
+      body: { memory: { historyHits: 4 } },
+    });
+    expect(changed.status).toBe(200);
     await say(server, id, "second");
     await settled(server, id, 2);
     const rows = server.host.plane.store.db.all<{ prefix_items: number | null; input_items: number }>(
@@ -155,28 +150,13 @@ describe("code mode", () => {
     expect(rows).toHaveLength(2);
     // Everything the first request sent, tools and sections included, is the start of the second: nothing changed.
     expect(rows[1]!.prefix_items).toBe(rows[0]!.input_items);
-    expect(installed(server, id)).not.toContain("codemode");
-    expect(stepPayloads(server, id).join("\n")).not.toContain("codemode");
-  });
-
-  it("installs and removes the tool in an open tree when the setting changes", async () => {
-    server = await startSignedIn();
-    const id = homeChat(server);
-    await say(server, id, "hello");
-    await settled(server, id, 1);
-    await setCodeMode(server, true);
     expect(installed(server, id)).toContain("codemode");
-    await say(server, id, "again");
-    await settled(server, id, 2);
-    expect(stepPayloads(server, id).at(-1)).toContain("codemode");
-    await setCodeMode(server, false);
-    expect(installed(server, id)).not.toContain("codemode");
+    expect(stepPayloads(server, id).join("\n")).toContain("codemode");
   });
 
   it("declares codemode as read_internal in the catalog, with the first line of the code as its summary", async () => {
     server = await startSignedIn();
     const id = homeChat(server);
-    await setCodeMode(server, true);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const policy = server.host.plane.catalog.get("codemode");
@@ -200,7 +180,6 @@ describe("code mode", () => {
     });
     const id = homeChat(exec);
     const marker = join(exec.dir, "marker.txt");
-    await setCodeMode(exec, true);
     // The script asks for a longer deadline; the server's limit holds.
     await say(
       exec,
@@ -222,7 +201,6 @@ describe("code mode", () => {
       config: { codemode: { timeoutMs: 60_000, memoryLimitBytes: 16 * 1024 * 1024, maxWorkers: 4 } },
     });
     const id = homeChat(server);
-    await setCodeMode(server, true);
     await say(server, id, script("const keep = []; while (true) keep.push(new Array(100000).fill(1));"));
     await settled(server, id, 1);
     const texts = (await detail(server, id)).messages.map((m) => m.text).join("\n");
@@ -239,7 +217,6 @@ describe("code mode", () => {
     const second = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
     const go = join(exec.dir, "go.txt");
-    await setCodeMode(exec, true);
     try {
       await say(exec, first, script(`await tools.bash({ command: ${JSON.stringify(gated(marker, go))} });`));
       await until(async () => (started(marker) > 0 ? true : undefined), 10_000, "the first script to be running");
@@ -259,7 +236,6 @@ describe("code mode", () => {
     exec = await startExecServer();
     const id = homeChat(exec);
     const marker = join(exec.dir, "marker.txt");
-    await setCodeMode(exec, true);
     await say(
       exec,
       id,

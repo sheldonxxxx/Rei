@@ -1,7 +1,8 @@
 // search_capabilities: one search over the deferred tools this conversation is not offered yet (built-in groups and
-// connector tools) and the skills its agent can read. Ranked tools are loaded with Pi's `control.addTools`, so the next
-// request offers them; there is no second way to activate a tool. A built-in hit loads its whole group; connector tools
-// load one by one. Searching or loading grants nothing: every call is still decided by the policy hook.
+// connector tools) and the skills its agent can read. Built-in matches are loaded with Pi's `control.addTools`, so the
+// next request offers them. Connector tools stay deferred and are called from codemode scripts instead of loading into
+// the top-level tool list, so connector discovery does not invalidate the provider prompt prefix. Searching, loading
+// or calling grants nothing: every call is still decided by the policy hook.
 
 import type { Agent, ToolRegistration } from "@earendil-works/pi-durable";
 import { arr, obj, opt, str } from "@earendil-works/pi-schema";
@@ -84,11 +85,11 @@ export function toolText(tool: ToolRegistration): string {
 }
 
 export const SEARCH_DESCRIPTION = [
-  "Find and load capabilities you are not offered yet: deferred built-in tool groups, tools of the user's connectors, and skills.",
+  "Find deferred capabilities and skills: built-in tool groups you can load, tools of the user's connectors (call them from a codemode script; they need no loading), and skills.",
   'Describe the task in a few words, in English where you can, e.g. "read a file in a GitHub repo" or "schedule a weekly reminder". A connector\'s name alone lists its tools without loading any.',
-  "Matching tools are loaded and you can call them from your next step; a built-in match loads its whole group. Matching skills are listed: read them with use_skill before you start.",
-  'To load exact tools or groups by name (from the Capabilities index, an "also relevant" list or a connector\'s directory), pass load instead of, or with, query.',
-  "Loading a tool grants nothing: its calls follow the usual approval rules.",
+  "Matching built-in tools are loaded and you can call them from your next step; a built-in match loads its whole group. Matching connector tools are suggested with how to call them in a codemode script. Matching skills are listed: read them with use_skill before you start.",
+  'To load exact built-in tools or groups by name (from the Capabilities index or an "also relevant" list), pass load instead of, or with, query.',
+  "Loading or calling a tool grants nothing: every call follows the usual approval rules.",
 ].join(" ");
 
 /** The search_capabilities tool's definition and execution, without its policy declaration. */
@@ -102,7 +103,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
       load: opt(
         arr(str(), {
           description:
-            'Exact tool or group names to load, e.g. a connector tool from its directory, or "browser". A connector\'s name lists its tools instead.',
+            'Exact built-in tool or group names to load, e.g. "browser" or "browser_wait". Connector tools are called from a codemode script instead.',
         }),
       ),
     }),
@@ -171,7 +172,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
         const tools = connectorTools.filter((t) => t.info.connectorId === c.connectorId);
         details.directory ??= { connectorId: c.connectorId, connectorName: c.connectorName, tools: tools.length };
         return [
-          `${intro}${c.connectorName} has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none was loaded. Load the ones the task needs with search_capabilities({ load: [names] }), or search again describing the task:`,
+          `${intro}${c.connectorName} has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none was loaded. Call the ones the task needs from a codemode script as tools.<name>(args), or search again describing the task:`,
           ...tools.map((t) => directoryLine(t.tool.name, t.info.description, offered.has(t.tool.name))),
         ];
       };
@@ -193,7 +194,8 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
         missing.push(name);
         const full = connectorTools.filter((t) => t.info.tool === name).map((t) => t.tool.name);
         const gone = deps.connectors?.unavailable?.(name, session.agent_id);
-        if (full.length > 0) explained.push(`${name} is a connector tool's own name; load it as ${full.join(" or ")}.`);
+        if (full.length > 0)
+          explained.push(`${name} is a connector tool's own name; call ${full.join(" or ")} from a codemode script.`);
         else if (gone)
           explained.push(`${name} is not available: ${gone}. Do not retry it; tell the user if the task needs it.`);
       }
@@ -231,21 +233,27 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
           if (!named.includes(directoryOf.connectorId)) lines.push(...directoryLines(directoryOf, ""));
         } else {
           const top = clearing(ranked, LOAD_RATIO, least);
-          let connectorLoads = 0;
           for (const hit of top) {
-            if (connectorInfo.has(hit.name)) {
-              if (connectorLoads >= discovery.maxConnectorTools) continue;
-              connectorLoads++;
-              add(hit.name, "ranked");
-            } else {
-              const group = groups.groupOf(hit.name);
-              if (group) addGroup(group, "group");
-              else add(hit.name, "ranked");
-            }
+            // Connector tools are called from codemode scripts and stay out of the offered top-level tool list.
+            if (connectorInfo.has(hit.name)) continue;
+            const group = groups.groupOf(hit.name);
+            if (group) addGroup(group, "group");
+            else add(hit.name, "ranked");
           }
           const loadedNames = new Set(toLoad.map((l) => l.name));
+          const connectorSuggestions = new Set(
+            ranked
+              .filter((r) => connectorInfo.has(r.name) && r.coverage >= least)
+              .slice(0, discovery.maxConnectorTools)
+              .map((r) => r.name),
+          );
           details.alsoRelevant = ranked
-            .filter((r) => !loadedNames.has(r.name) && r.coverage >= least)
+            .filter(
+              (r) =>
+                !loadedNames.has(r.name) &&
+                r.coverage >= least &&
+                (!connectorInfo.has(r.name) || connectorSuggestions.has(r.name)),
+            )
             .slice(0, ALSO_RELEVANT)
             .map((r) => r.name);
         }
@@ -268,9 +276,15 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
           details.candidates.push(...skillHits.map((r) => ({ name: r.name, kind: "skill" as const, ...scoreOf(r) })));
           details.skills = skillHits.map((r) => r.name);
           const describe = new Map(skills.map((s) => [s.name, s]));
-          // A loaded connector tool brings its plugin's skills along.
+          // A loaded or suggested connector tool brings its plugin's skills along.
           for (const l of toLoad) {
             for (const skill of deps.connectors?.info(l.name)?.skills ?? [])
+              if (!details.skills.includes(skill) && describe.has(skill)) details.skills.push(skill);
+          }
+          for (const name of details.alsoRelevant) {
+            const info = deps.connectors?.info(name);
+            if (!info) continue;
+            for (const skill of info.skills ?? [])
               if (!details.skills.includes(skill) && describe.has(skill)) details.skills.push(skill);
           }
           if (details.skills.length > 0)
@@ -296,13 +310,27 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
           : []),
         ...explained,
         ...lines,
-        ...(details.alsoRelevant.length > 0
+        ...(details.alsoRelevant.some((name) => deps.connectors?.info(name))
+          ? [
+              "Connector tools to call from a codemode script without loading them (use tools.<name>(args); approvals still apply):",
+              ...details.alsoRelevant
+                .filter((name) => deps.connectors?.info(name))
+                .map((name) => {
+                  const info = deps.connectors?.info(name);
+                  const tool = deferred.get(name);
+                  return `- ${name}${info ? ` (${info.connectorName})` : ""}: ${firstLine(tool?.description ?? "", 100)}`;
+                }),
+            ]
+          : []),
+        ...(details.alsoRelevant.some((name) => !deps.connectors?.info(name))
           ? [
               "Also relevant, not loaded (load with search_capabilities({ load: [names] })):",
-              ...details.alsoRelevant.map((name) => {
-                const tool = deferred.get(name);
-                return `- ${name}: ${firstLine(tool?.description ?? "", 100)}`;
-              }),
+              ...details.alsoRelevant
+                .filter((name) => !deps.connectors?.info(name))
+                .map((name) => {
+                  const tool = deferred.get(name);
+                  return `- ${name}: ${firstLine(tool?.description ?? "", 100)}`;
+                }),
             ]
           : []),
       ];

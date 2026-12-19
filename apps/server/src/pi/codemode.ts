@@ -1,7 +1,7 @@
 // Code mode: the agent writes a short JavaScript program that calls its tools in a QuickJS sandbox, so multi-step work
 // takes fewer model turns. Pi ships the engine (`pi-durable/codemode`, `pi-codemode`); this module wires it in: one
-// sandbox per server process with Rei's limits, and the `codemode` tool's policy entry. The setting that turns it on is
-// Settings > Runtime > Tools (`codeMode.enabled`); with it off, nothing here touches a tree.
+// sandbox per server process with Rei's limits, and the `codemode` tool's policy entry. Every tree installs it:
+// deferred connector tools are called from scripts without loading them into the model's top-level tool list.
 
 import {
   type CodemodeRun,
@@ -209,7 +209,7 @@ export class CodemodeRuntime {
     while (this.#exits.size > 0) await Promise.allSettled([...this.#exits]);
   }
 
-  /** Made at first use, so a server with code mode off never loads the engine. */
+  /** Made at first use, so a process that never runs a script never loads the engine. */
   get sandbox(): CodemodeSandbox {
     this.#sandbox ??= new BoundedSandbox({
       timeoutMs: this.#limits.timeoutMs,

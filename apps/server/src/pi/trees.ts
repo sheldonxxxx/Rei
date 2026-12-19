@@ -176,7 +176,7 @@ export interface TreeManagerDeps {
   plugins?: PluginService;
   /** MCP connectors: each tree registers its agents' connector tools as deferred tools, under the directory's names. */
   mcp?: { service: McpService; directory: ConnectorToolDirectory };
-  /** Code mode's sandbox. Each tree installs the `codemode` tool only while the Runtime setting is on. */
+  /** Code mode's sandbox; each tree installs the `codemode` tool and its prompt section. */
   codemode?: CodemodeRuntime;
   /** Home-chat delegation routing via connected decision model providers. */
   delegationRouter?: {
@@ -306,8 +306,6 @@ export class TreeManager {
   readonly #pins = new RunPins();
   /** Each open tree's connector tool registration, replaced in place when what its agents may use changes. */
   readonly #connectorSlots = new Map<string, () => void>();
-  /** Each open tree's code mode switch: installs or removes the `codemode` tool to match the setting. */
-  readonly #codemodeSlots = new Map<string, () => void>();
   /** Last aligned capabilities snapshot per open session, so live Agent Settings edits realign on the next call. */
   readonly #alignedCaps = new Map<string, string>();
   /** Prepares the images tools return (one Pi Images worker shared across trees; it exits when idle). Made at the first tree. */
@@ -441,11 +439,6 @@ export class TreeManager {
     if (!this.#connectorsIncomplete) return;
     this.#connectorsIncomplete = false;
     this.#d.log.info("connectors.recovered", this.#d.mcp?.directory.snapshot() ?? {});
-  }
-
-  /** Makes every open tree match the Code mode setting. Nothing changes in a tree whose state already matches. */
-  syncCodemode(): void {
-    for (const [treeId, sync] of this.#codemodeSlots) if (this.#ready.has(treeId)) sync();
   }
 
   openIds(): string[] {
@@ -799,45 +792,32 @@ export class TreeManager {
         spaces: Boolean(d.spaces),
       }),
     );
-    // Code mode, when its setting is on: the tool and its prompt section. Here so the policy declaration is in the
-    // catalog before the policy runs. Turning the setting on or off later installs or removes it in place (Pi's
-    // registry publishes between model requests); a tree whose state already matches is left alone, so the prompt
-    // cache holds. Off, the tree has no trace of it.
+    // Code mode is always on: the tool and its prompt section. Here so the policy declaration is in the catalog
+    // before the policy runs. Connector tools stay deferred and are called from scripts, keeping the model's offered
+    // tools (and provider prompt prefix) stable as connectors change.
     if (d.codemode) {
-      const codemode = d.codemode;
-      let extension: Extension | undefined;
-      let on = false;
-      const sync = () => {
-        const want = behaviorSettings(d.store, this.#defaults()).codeMode.enabled;
-        if (want === on) return;
-        if (want) {
-          extension ??= codemode.extension(d.catalog, {
-            // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
-            // search_capabilities does.
-            visible: (conversationId, name) => {
-              const session = d.store.sessionByConversation(treeId, String(conversationId));
-              if (session && !agentAllowsTool(d.store.agentCapabilities(session.agent_id), name)) return false;
-              const connectors = d.mcp?.directory;
-              if (!connectors?.info(name)) return true;
-              return !!session && connectors.visibleTo(name, session.agent_id);
-            },
-            namespaceVisible: (conversationId, namespace, extension) => {
-              // Only connector namespaces are per-agent; a connector named like a built-in (e.g. "Memory") must never
-              // hide the built-in namespace from an agent that cannot use that connector.
-              if (extension !== CONNECTOR_TOOLS) return true;
-              const connectors = d.mcp?.directory;
-              if (!connectors?.connectorForNamespace(namespace)) return true;
-              const session = d.store.sessionByConversation(treeId, String(conversationId));
-              return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
-            },
-          });
-          install(extension);
-        } else if (extension) registry.uninstall(extension);
-        on = want;
-        d.log.info("codemode.tree_synced", { treeId, enabled: want });
-      };
-      sync();
-      this.#codemodeSlots.set(treeId, sync);
+      install(
+        d.codemode.extension(d.catalog, {
+          // A tree registers the connector tools of every agent in it; a script sees only its own agent's, as
+          // search_capabilities does.
+          visible: (conversationId, name) => {
+            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            if (session && !agentAllowsTool(d.store.agentCapabilities(session.agent_id), name)) return false;
+            const connectors = d.mcp?.directory;
+            if (!connectors?.info(name)) return true;
+            return !!session && connectors.visibleTo(name, session.agent_id);
+          },
+          namespaceVisible: (conversationId, namespace, extension) => {
+            // Only connector namespaces are per-agent; a connector named like a built-in (e.g. "Memory") must never
+            // hide the built-in namespace from an agent that cannot use that connector.
+            if (extension !== CONNECTOR_TOOLS) return true;
+            const connectors = d.mcp?.directory;
+            if (!connectors?.connectorForNamespace(namespace)) return true;
+            const session = d.store.sessionByConversation(treeId, String(conversationId));
+            return !!session && connectors.namespaceVisibleTo(namespace, session.agent_id);
+          },
+        }),
+      );
     }
     // Last, so its hook sees the arguments every other hook settled on (and every conversation selects it by default).
     const policy = createPolicyExtension({
@@ -1199,8 +1179,6 @@ export class TreeManager {
     const d = this.#d;
     // A session of another agent may bring connectors the tree has not registered.
     this.#connectorSlots.get(tree.id)?.();
-    // A setting saved while the tree was opening.
-    this.#codemodeSlots.get(tree.id)?.();
     // Applies to existing conversations and forks too, before they resume. The store also refuses non-home spawns.
     await this.alignExtensions(tree, conv, session.origin, session.id, session.agent_id);
     this.#alignedCaps.set(session.id, JSON.stringify(d.store.agentCapabilities(session.agent_id)));
@@ -1351,7 +1329,6 @@ export class TreeManager {
     this.#d.mcp?.directory.forget(treeId);
     this.#d.catalog.forgetTree(treeId);
     this.#connectorSlots.delete(treeId);
-    this.#codemodeSlots.delete(treeId);
     tree.commits?.detach();
     for (const ts of tree.sessions.values()) {
       this.#alignedCaps.delete(ts.sessionId);

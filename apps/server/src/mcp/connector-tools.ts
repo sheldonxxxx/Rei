@@ -1,6 +1,7 @@
 // Connector tools as Pi tools. Every tool of every connected connector is registered in a tree as its own deferred Pi
-// tool, named `<connector slug>__<tool>`, with the tool's real input schema: search_capabilities loads the ones a task
-// needs (Pi's `control.addTools`), and the model then calls them like any other tool. There is no proxy tool.
+// tool, named `<connector slug>__<tool>`, with the tool's real input schema. With code mode always on they are called
+// from codemode scripts without loading them into the top-level tool list; search_capabilities finds and describes them.
+// An exact explicit load still offers one directly, at the cost of changing the model's tool list. There is no proxy tool.
 //
 // A call is decided by the usual policy as read_external / write_external / send / irreversible: the provider's claim
 // or an owner override, with a destructive classification floor. Execution is decided by the connector's MCP profile,
@@ -359,7 +360,7 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
       return `${intro}: it is not working right now, so its tools can't be used.`;
     if (tools.length === 0) return `${intro}: its tools could not be listed.`;
     return [
-      `${intro}. It has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none is loaded. Load the tools you need with search_capabilities({ load: [names] }):`,
+      `${intro}. It has ${tools.length} tool${tools.length === 1 ? "" : "s"}; none is loaded. Call the tools you need from a codemode script as tools.<name>(args):`,
       ...tools.map((e) => directoryLine(e.name, e.tool.description)),
     ].join("\n");
   }

@@ -1,5 +1,10 @@
 # Code mode eval: results
 
+> **Historical note:** this evaluation ran while Code mode was an opt-in setting (`codeMode.enabled`). Code mode is
+> now always on and that setting has been removed; the numbers below remain as the evidence for the inline-budget
+> choice and the limits.
+
+
 Does Code mode (the model writes a JavaScript script that calls tools in a sandbox) beat the model calling tools one
 turn at a time? The eval runs ten tasks with the setting off and on, grades the final answers with assertions (no LLM
 judge), and records turns, tokens, cache share, wall time, scripts and script failures. It also sweeps `inlineBudget`

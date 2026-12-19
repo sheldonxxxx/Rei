@@ -2,15 +2,9 @@
 
 Code mode lets the agent do multi-step work in one model turn. Instead of calling a tool, reading the result, and calling the next, the model writes a short JavaScript **script**. The script calls tools as `await tools.<name>(args)`, loops and filters in a sandbox, and prints only what the model needs. Only that output goes back into the conversation.
 
-It is **off by default**. The eval below found no drop in model turns or prompt tokens on the multi-step scenarios, so Rei leaves the choice to the owner.
+Code mode is **always on**. Every conversation is offered `codemode` as one more core tool next to its direct tools; it adds an option and removes none. There is no per-agent or installation switch to turn it off.
 
-## Turning it on
-
-**Settings → Runtime → Tools → Code mode** (`PUT /api/settings/behavior` with `{ "codeMode": { "enabled": true } }`). The setting is global, not per agent.
-
-- **On:** the model is offered `codemode` as one more core tool, next to its direct tools. It keeps every direct tool; code mode adds an option and removes none.
-- **Off:** the model is not offered `codemode`. The offered tools, the system-prompt sections and the recorded request prefix are exactly what they are without the feature, so provider prompt caches are not disturbed.
-- Switching installs or removes the tool in open conversations between model requests. No restart is needed.
+**Connector tools and prompt cache.** Connector tools stay deferred and are normally called from a `codemode` script as `tools.<name>(args)` without being loaded into the model's top-level tool list. `search_capabilities` finds and describes connector tools and returns them as code-mode suggestions instead of adding them to the offered tools; the advertised tool list and system-prompt prefix therefore stay stable as a task discovers more of a connector. This avoids invalidating the provider prompt cache when a multi-tool connector task loads one tool and then its siblings. An exact `load` of a connector tool still offers it directly for a caller that needs a direct top-level call, which changes the offered tools and can invalidate a provider prompt cache.
 
 Not part of code mode: a mode where the model is offered *only* `codemode`, `models.*` inside scripts, letting users write or run scripts by hand, and remote sandboxes.
 
@@ -119,7 +113,7 @@ These are server environment variables. `REI_CODEMODE_TIMEOUT_MS`, `REI_CODEMODE
 | `REI_CODEMODE_MAX_WORKERS` | `4` | Scripts running at once. |
 | `REI_CODEMODE_INLINE_BUDGET` | `0` | Tokens the `codemode` section may spend on tool declarations. `0` lists none, and scripts find tools with `api()` or `searchTools()`. |
 
-The setting itself (on or off) is stored in Rei, not in the environment. The control image must keep `quickjs-wasi` and the engine's worker file; its build checks both.
+Code mode is always on; its limits are server configuration. The control image must keep `quickjs-wasi` and the engine's worker file; its build checks both.
 
 ## Untrusted output
 
@@ -134,5 +128,5 @@ The temporary file Pi writes for long output holds the raw text, unwrapped. No m
 
 ## Evidence
 
-- Eval: `apps/server/eval/codemode/RESULTS.md`. Ten scenarios, real model through the local stack. Success was 10/10 with Code mode off and 10/10 on. On the multi-step scenarios turns went from 25 to 26 and prompt tokens rose 17%, because the model already issues parallel tool calls and a script saves no round trip; each model call carries about 2,150 more tokens with the section. Wall time fell 29% and output tokens about half. The budget sweep (0, 1500, 3000) passed 10/10 at each. Under Pi 1.10 the section is compact at every budget (435 estimated tokens in the faux harness) because offered tools get one summary line and namespaces are listed one line each; `REI_CODEMODE_INLINE_BUDGET` now defaults to Pi's `0`, with `api()` for lookups. The setting stays off by default.
+- Eval: `apps/server/eval/codemode/RESULTS.md`. Ten scenarios, real model through the local stack. Success was 10/10 with Code mode off and 10/10 on. On the multi-step scenarios turns went from 25 to 26 and prompt tokens rose 17%, because the model already issues parallel tool calls and a script saves no round trip; each model call carries about 2,150 more tokens with the section. Wall time fell 29% and output tokens about half. The budget sweep (0, 1500, 3000) passed 10/10 at each. Under Pi 1.10 the section is compact at every budget (435 estimated tokens in the faux harness) because offered tools get one summary line and namespaces are listed one line each; `REI_CODEMODE_INLINE_BUDGET` now defaults to Pi's `0`, with `api()` for lookups. This evaluation ran while code mode was an opt-in setting; code mode is now always on.
 - Scenario tests: `apps/server/test/codemode*.test.ts`, `apps/web/src/components/ToolActivity.script.test.tsx`, and `tests/e2e/code-mode.test.ts` (a real server process: a script, a nested approval, a restart while parked).

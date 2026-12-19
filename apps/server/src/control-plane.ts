@@ -165,7 +165,7 @@ export interface ControlPlaneConfig {
   maxModelCallsPerRun: number;
   /** Loop guard: wall-clock time one run may take (default 30 minutes). */
   maxRunMs: number;
-  /** Code mode's sandbox: script deadline, VM heap and scripts at once (the Runtime setting turns code mode on). */
+  /** Code mode's sandbox: script deadline, VM heap and scripts at once. Always available to agents. */
   codemode: CodemodeLimits;
   /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. Default 655 s. */
   mcpCallTimeoutMs: number;
@@ -865,8 +865,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       onChange: (s) => {
         runtime.setOutputCap(s.generation.maxOutputTokens);
         runtime.setNativeSearch(s.search.useOpenAiNativeSearch);
-        // Open trees install or drop the codemode tool between model requests.
-        trees.syncCodemode();
       },
     },
     modelCatalog,
