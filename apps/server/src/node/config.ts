@@ -427,6 +427,7 @@ function readStorage(
           ? { inlineBudget: int(env, "REI_CODEMODE_INLINE_BUDGET")! }
           : {}),
       },
+      mcpCallTimeoutMs: positive(env, "REI_MCP_CALL_TIMEOUT_MS") ?? DEFAULT_CONFIG.mcpCallTimeoutMs,
       exec: readExec(env, mode),
       browser: readBrowser(env),
       ...(embedder ? { embedder } : {}),

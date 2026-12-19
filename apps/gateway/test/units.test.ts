@@ -305,6 +305,28 @@ describe("configuration", () => {
     expect(r.status).not.toBe(0);
     expect(r.stderr).toContain("cannot read the stand-in file");
   });
+  it("reads MCP call timeouts with defaults and bounds", () => {
+    const base = { REI_STANDIN_FILE: "/x" };
+    const c = loadConfig(base);
+    expect(c.mcpCallTimeoutMs).toBe(300_000);
+    expect(c.mcpMaxTotalTimeoutMs).toBe(600_000);
+    expect(
+      loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: "15000", GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: "900000" }),
+    ).toMatchObject({ mcpCallTimeoutMs: 15_000, mcpMaxTotalTimeoutMs: 900_000 });
+    for (const value of ["0", "14999", "600001", "1.5", "NaN", "-1"]) {
+      expect(() => loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: value }), value).toThrow(
+        /GATEWAY_MCP_CALL_TIMEOUT_MS/,
+      );
+    }
+    expect(() =>
+      loadConfig({ ...base, GATEWAY_MCP_CALL_TIMEOUT_MS: "120000", GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: "119999" }),
+    ).toThrow(/GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS/);
+    for (const value of ["0", "-1", "1.5", "NaN"]) {
+      expect(() => loadConfig({ ...base, GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS: value }), value).toThrow(
+        /GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS/,
+      );
+    }
+  });
   it("the process starts, answers /healthz and shuts down on SIGTERM", async () => {
     writeFileSync(join(tmp, "standin"), "standin-0123456789abcdef\n");
     const port = await new Promise<number>((resolve) => {

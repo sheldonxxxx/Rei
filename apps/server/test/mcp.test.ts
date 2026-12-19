@@ -530,9 +530,83 @@ describe("calling a connector tool", () => {
     gw.down = true;
     expect((await callTool(s, id, "notes__search_notes", {})).last!.text).toMatch(/could not be reached right now/);
   });
-});
 
-describe("MCP permission profiles", () => {
+  it("maps an MCP timeout to a 504 mcp_timeout and tells the model remote work may still be running", async () => {
+    const gw = world();
+    const timedFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      if (url.pathname.endsWith("/call")) {
+        const error = new Error("socket timeout");
+        error.name = "TimeoutError";
+        throw error;
+      }
+      return gw.fetch(input, init);
+    };
+    const s = await startSignedIn({
+      fetchImpl: timedFetch,
+      mcp: { gatewayUrl: "http://gateway.test" },
+    });
+    server = s;
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes"] });
+    const result = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(result.last!.isError).toBe(true);
+    expect(result.last!.text).toMatch(/timed out/i);
+    expect(result.last!.text).toMatch(/may still be running/i);
+    expect(result.last!.text).not.toMatch(/could not be reached/i);
+  });
+
+  it("does not call a schema rejection unreachable, and keeps genuine gateway outages unreachable", async () => {
+    const gw = world();
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await setProfile(s, id, "relaxed");
+    gw.callReply = () => ({
+      status: 502,
+      json: {
+        error: {
+          code: "mcp_tool_error",
+          message:
+            'The MCP server rejected the request or arguments: Invalid JSON payload received. Unknown name "activity".',
+        },
+      },
+    });
+    const rejected = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(rejected.last!.isError).toBe(true);
+    expect(rejected.last!.text).toMatch(/rejected the request or arguments/i);
+    expect(rejected.last!.text).toContain('Unknown name "activity"');
+    expect(rejected.last!.text).not.toMatch(/could not be reached/i);
+    gw.callReply = () => ({
+      status: 502,
+      json: { error: { code: "gateway_unavailable", message: "The gateway could not be reached." } },
+    });
+    const unavailable = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(unavailable.last!.text).toMatch(/could not be reached right now/i);
+
+    gw.callReply = () => ({
+      status: 502,
+      json: { error: { code: "mcp_error", message: "The MCP server failed the request: upstream closed." } },
+    });
+    const failedServer = await callTool(s, id, "notes__search_notes", { q: "receipt" });
+    expect(failedServer.last!.text).toMatch(/failed:/i);
+    expect(failedServer.last!.text).not.toMatch(/could not be reached right now/i);
+  });
+
+  it("keeps non-call gateway timeouts from claiming a remote tool may still be running", async () => {
+    const timedFetch: typeof fetch = async () => {
+      const error = new Error("gateway request timed out");
+      error.name = "TimeoutError";
+      throw error;
+    };
+    server = await startSignedIn({ fetchImpl: timedFetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const res = await server.client.get("/api/connectors");
+    expect(res.status).toBe(504);
+    expect(res.body.error).toMatchObject({ code: "gateway_timeout" });
+    expect(res.body.error.message).not.toMatch(/may still be running/i);
+  });
+
   it("resumes a single read in place before processing a queued message", async () => {
     const gw = world();
     const s = await start(gw);

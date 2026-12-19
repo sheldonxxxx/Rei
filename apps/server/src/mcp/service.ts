@@ -33,7 +33,7 @@ export const mcpDestination = (connectorId: string, tool: string): string => `${
 /** How long the agent reuses a connector's tool list (the gateway keeps its own cache). */
 export const TOOLS_TTL_MS = 60_000;
 const GATEWAY_TIMEOUT_MS = 15_000;
-const CALL_TIMEOUT_MS = 90_000;
+export const DEFAULT_MCP_CALL_TIMEOUT_MS = 635_000;
 
 export const TOOL_CLASSES: readonly ConnectorToolClass[] = ["read_external", "write_external", "send", "irreversible"];
 const isToolClass = (value: unknown): value is ConnectorToolClass =>
@@ -59,6 +59,8 @@ export interface McpDeps {
   fetchImpl?: typeof fetch | undefined;
   /** Linked devices, whose offers name the local MCP servers they lend. */
   devices?: DeviceLinks | undefined;
+  /** REI_MCP_CALL_TIMEOUT_MS: the HTTP timeout for one MCP tool call through the gateway. */
+  callTimeoutMs?: number | undefined;
 }
 
 /** A local MCP server a device lends, as its offer names it. */
@@ -135,6 +137,19 @@ export class McpService {
   constructor(deps: McpDeps) {
     this.#d = deps;
     deps.devices?.onChange((deviceId) => this.#deviceChanged(deviceId));
+  }
+
+  get #callTimeoutMs(): number {
+    return this.#d.callTimeoutMs ?? DEFAULT_MCP_CALL_TIMEOUT_MS;
+  }
+
+  /** Whether an error from the gateway HTTP call was a timeout rather than an unreachable gateway. */
+  #isTimeout(cause: unknown, signal: AbortSignal | undefined, seen = new Set<unknown>()): boolean {
+    if (signal?.aborted || cause === null || typeof cause !== "object" || seen.has(cause)) return false;
+    seen.add(cause);
+    const record = cause as { name?: unknown; cause?: unknown };
+    if (record.name === "TimeoutError" || record.name === "AbortError") return true;
+    return record.cause !== undefined && this.#isTimeout(record.cause, signal, seen);
   }
 
   // ---- devices -----------------------------------------------------------------------------------------------------
@@ -267,14 +282,15 @@ export class McpService {
 
   // ---- the gateway -------------------------------------------------------------------------------------------------
 
-  async #gateway(
+  async #gateway<T = Record<string, unknown>>(
     method: "GET" | "POST" | "PATCH" | "DELETE",
     path: string,
     body?: unknown,
     timeoutMs = GATEWAY_TIMEOUT_MS,
     signal?: AbortSignal,
     beforeDispatch?: () => void,
-  ): Promise<any> {
+    toolCall = false,
+  ): Promise<T> {
     const base = this.#d.gatewayUrl;
     if (!base)
       throw new HttpError(503, "gateway_unavailable", "Connectors need the gateway, which isn't running here.");
@@ -292,25 +308,33 @@ export class McpService {
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
-    } catch {
+    } catch (cause) {
+      if (this.#isTimeout(cause, signal))
+        throw toolCall
+          ? new HttpError(
+              504,
+              "mcp_timeout",
+              "The gateway did not answer before the MCP call timeout; the remote tool may still be running.",
+            )
+          : new HttpError(504, "gateway_timeout", "The gateway did not answer before the request timed out.");
       throw new HttpError(502, "gateway_unavailable", "The gateway could not be reached.");
     }
-    if (res.status === 204) return undefined;
-    let parsed: any;
+    if (res.status === 204) return undefined as T;
+    let parsed: unknown;
     try {
       parsed = await res.json();
     } catch {
       parsed = undefined;
     }
     if (!res.ok) {
-      const info = parsed?.error;
+      const info = (parsed as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
       throw new HttpError(
         res.status >= 400 && res.status < 600 ? res.status : 502,
         typeof info?.code === "string" ? info.code : "connector_unreachable",
         typeof info?.message === "string" ? info.message : "The gateway could not answer that.",
       );
     }
-    return parsed;
+    return parsed as T;
   }
 
   // ---- policy rows -------------------------------------------------------------------------------------------------
@@ -487,7 +511,7 @@ export class McpService {
   /** Every connector: the gateway's (when there is a gateway; its failure throws), then the devices'. */
   async list(): Promise<Connector[]> {
     const gateway = this.#d.gatewayUrl
-      ? ((await this.#gateway("GET", "/mcp/connectors")).connectors as GatewayConnector[])
+      ? (await this.#gateway<{ connectors: GatewayConnector[] }>("GET", "/mcp/connectors")).connectors
       : [];
     return this.#mergeListed([...gateway, ...this.#deviceList()]);
   }
@@ -508,14 +532,14 @@ export class McpService {
     ownerKey?: string;
     auth?: "none" | "token" | "oauth";
   }): Promise<Connector> {
-    const body = await this.#gateway("POST", "/mcp/connectors", {
+    const body = await this.#gateway<{ connector: GatewayConnector }>("POST", "/mcp/connectors", {
       name: input.name,
       url: input.url,
       ...(input.ownerKey ? { ownerKey: input.ownerKey, auth: input.auth } : {}),
       ...(input.token !== undefined ? { token: input.token } : {}),
       ...(input.tokenHeader !== undefined ? { tokenHeader: input.tokenHeader } : {}),
     });
-    const connector = body.connector as GatewayConnector;
+    const connector = body.connector;
     this.#d.log.info("connector.created", {
       connectorId: connector.id,
       auth: connector.auth,
@@ -533,12 +557,16 @@ export class McpService {
     const authenticationChanged = input.token !== undefined || input.tokenHeader !== undefined;
     if (isDeviceId(id) && (input.name !== undefined || authenticationChanged)) throw deviceOnly();
     if (input.name !== undefined || authenticationChanged) {
-      const body = await this.#gateway("PATCH", `/mcp/connectors/${encodeURIComponent(id)}`, {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.token !== undefined ? { token: input.token } : {}),
-        ...(input.tokenHeader !== undefined ? { tokenHeader: input.tokenHeader } : {}),
-      });
-      connector = body.connector as GatewayConnector;
+      const body = await this.#gateway<{ connector: GatewayConnector }>(
+        "PATCH",
+        `/mcp/connectors/${encodeURIComponent(id)}`,
+        {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.token !== undefined ? { token: input.token } : {}),
+          ...(input.tokenHeader !== undefined ? { tokenHeader: input.tokenHeader } : {}),
+        },
+      );
+      connector = body.connector;
       this.#cache.delete(id);
       if (authenticationChanged) {
         this.#d.store.metaSet(
@@ -569,7 +597,7 @@ export class McpService {
 
   async remove(id: string): Promise<void> {
     if (isDeviceId(id)) throw deviceOnly();
-    await this.#gateway("DELETE", `/mcp/connectors/${encodeURIComponent(id)}`);
+    await this.#gateway<void>("DELETE", `/mcp/connectors/${encodeURIComponent(id)}`);
     this.#cache.delete(id);
     this.#d.store.tx(() => {
       this.#db.run("DELETE FROM connector_settings WHERE connector_id = ?", id);
@@ -588,23 +616,27 @@ export class McpService {
     input: { redirectUri: string; clientId?: string; clientSecret?: string },
   ): Promise<string> {
     if (isDeviceId(id)) throw deviceOnly();
-    const body = await this.#gateway("POST", `/mcp/connectors/${encodeURIComponent(id)}/oauth/start`, {
-      redirectUri: input.redirectUri,
-      ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
-      ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
-    });
+    const body = await this.#gateway<{ authorizationUrl?: unknown }>(
+      "POST",
+      `/mcp/connectors/${encodeURIComponent(id)}/oauth/start`,
+      {
+        redirectUri: input.redirectUri,
+        ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+        ...(input.clientSecret !== undefined ? { clientSecret: input.clientSecret } : {}),
+      },
+    );
     if (typeof body?.authorizationUrl !== "string")
       throw new HttpError(502, "oauth_failed", "The gateway gave no sign-in address.");
     return body.authorizationUrl;
   }
 
   async oauthFinish(input: { state: string; code: string; iss?: string }): Promise<Connector> {
-    const body = await this.#gateway("POST", "/mcp/oauth/callback", {
+    const body = await this.#gateway<{ connector: GatewayConnector }>("POST", "/mcp/oauth/callback", {
       state: input.state,
       code: input.code,
       ...(input.iss !== undefined ? { iss: input.iss } : {}),
     });
-    const connector = body.connector as GatewayConnector;
+    const connector = body.connector;
     this.#cache.delete(connector.id);
     this.#d.log.info("connector.signed_in", { connectorId: connector.id, status: connector.status });
     this.#changed(connector.id);
@@ -614,8 +646,8 @@ export class McpService {
   async #find(id: string): Promise<GatewayConnector | undefined> {
     if (isDeviceId(id)) return this.#deviceList().find((c) => c.id === id);
     if (!this.#d.gatewayUrl) return undefined;
-    const body = await this.#gateway("GET", "/mcp/connectors");
-    return (body.connectors as GatewayConnector[]).find((c) => c.id === id);
+    const body = await this.#gateway<{ connectors: GatewayConnector[] }>("GET", "/mcp/connectors");
+    return body.connectors.find((c) => c.id === id);
   }
 
   /** The tools of a connector, from the cache unless `refresh`. Throws the gateway's error (needs_auth, connector_not_found…). */
@@ -633,11 +665,11 @@ export class McpService {
     let entry: { at: number; tools: McpToolInfo[]; fetchedAt: number };
     if (isDeviceId(id)) entry = { at: now, tools: await this.#deviceTools(id), fetchedAt: now };
     else {
-      const body = await this.#gateway(
+      const body = await this.#gateway<{ tools?: McpToolInfo[]; fetchedAt?: number }>(
         "GET",
         `/mcp/connectors/${encodeURIComponent(id)}/tools${refresh ? "?refresh=1" : ""}`,
       );
-      entry = { at: now, tools: (body.tools ?? []) as McpToolInfo[], fetchedAt: Number(body.fetchedAt) || now };
+      entry = { at: now, tools: body.tools ?? [], fetchedAt: Number(body.fetchedAt) || now };
     }
     this.#cache.set(id, entry);
     await this.#invalidateReads(connector, entry.tools);
@@ -846,7 +878,11 @@ export class McpService {
       if (error.code === "connector_not_found") return `${connectorName} was removed. Tell the user.`;
       if (error.code === "device_offline")
         return `${connectorName} is not available: ${DEVICE_OFFLINE.toLowerCase()}. Tell the user; it works again once the device is back.`;
-      if (error.code === "connector_unreachable" || error.code === "mcp_error" || error.code === "gateway_unavailable")
+      if (error.code === "mcp_timeout")
+        return `${connectorName} timed out after waiting (${error.message}) The action may still be running on the remote service; do not blindly re-execute side-effecting calls.`;
+      if (error.code === "mcp_tool_error")
+        return `${connectorName} rejected the request or arguments (${error.message}) Fix the request before retrying.`;
+      if (error.code === "connector_unreachable" || error.code === "gateway_unavailable")
         return `${connectorName} could not be reached right now (${error.message}) Do not retry more than once.`;
       return `${connectorName} failed: ${error.message}`;
     }
@@ -855,7 +891,7 @@ export class McpService {
 
   async dismissConfirmation(connectorId: string, id: string): Promise<void> {
     if (isDeviceId(connectorId)) return;
-    await this.#gateway(
+    await this.#gateway<void>(
       "DELETE",
       `/mcp/connectors/${encodeURIComponent(connectorId)}/confirmations/${encodeURIComponent(id)}`,
     ).catch(() => {}); // The gateway also expires abandoned confirmations.
@@ -875,7 +911,14 @@ export class McpService {
   ): Promise<McpConnectorCallResult> {
     if (isDeviceId(connector.id)) return this.#deviceCall(connector, tool, args, guard);
     try {
-      const body = await this.#gateway(
+      const body = await this.#gateway<{
+        confirmation?: { id?: unknown; question?: unknown; message?: unknown; expiresAt?: unknown };
+        isError?: unknown;
+        text?: unknown;
+        structured?: unknown;
+        truncated?: unknown;
+        media?: unknown;
+      }>(
         "POST",
         `/mcp/connectors/${encodeURIComponent(connector.id)}/call`,
         {
@@ -897,9 +940,10 @@ export class McpService {
           },
           ...(stepId ? { stepId } : {}),
         },
-        CALL_TIMEOUT_MS,
+        this.#callTimeoutMs,
         guard.signal,
         guard.beforeDispatch,
+        true,
       );
       if (body.confirmation !== undefined) {
         const { id, question, message, expiresAt } = body.confirmation ?? {};
@@ -907,6 +951,7 @@ export class McpService {
           typeof id !== "string" ||
           typeof question !== "string" ||
           typeof message !== "string" ||
+          typeof expiresAt !== "number" ||
           !Number.isFinite(expiresAt)
         )
           throw new McpCallError("The gateway returned an invalid MCP confirmation.");
@@ -963,7 +1008,7 @@ export class McpService {
     try {
       const result = await client.callTool(
         { name: tool, arguments: args },
-        { timeout: CALL_TIMEOUT_MS, ...(guard.signal ? { signal: guard.signal } : {}) },
+        { timeout: this.#callTimeoutMs, ...(guard.signal ? { signal: guard.signal } : {}) },
       );
       return flattenResult(result);
     } catch (error) {

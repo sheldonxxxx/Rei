@@ -1110,6 +1110,7 @@ export function createGatewayApps(deps: GatewayDeps): {
         version: deps.version,
         devHosts: (deps.mcp?.devHosts ?? []).map((h) => h.toLowerCase()),
         ...(deps.mcp?.callTimeoutMs ? { callTimeoutMs: deps.mcp.callTimeoutMs } : {}),
+        ...(deps.mcp?.maxTotalTimeoutMs ? { maxTotalTimeoutMs: deps.mcp.maxTotalTimeoutMs } : {}),
       })
     : null;
 

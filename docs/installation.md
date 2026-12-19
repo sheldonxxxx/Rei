@@ -327,6 +327,16 @@ Check with `sudo nginx -t`, then `sudo systemctl reload nginx`. The `http2 on;` 
 
 Numeric control-plane environment settings must be non-negative safe integers; blank values use their defaults. `REI_PORT` accepts 0–65535 (0 selects an ephemeral port for tests), and `REI_EXEC_PORT` accepts 1–65535. Invalid values stop startup with the setting's name in the error. The guard restricting `REI_EXEC=local` to faux model mode still applies.
 
+### MCP connector timeouts
+
+These settings bound remote MCP tool calls through the gateway. A silent server fails at the idle timeout; a server that emits MCP progress notifications keeps the call alive until the total ceiling. On a timeout the model is told the remote tool timed out and **may still be running**, so it does not blindly re-execute side effects.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GATEWAY_MCP_CALL_TIMEOUT_MS` | `300000` (5 min); `15000`–`600000` | Gateway idle timeout for one MCP tool call; progress notifications reset it. |
+| `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` | `600000` (10 min); at least the call timeout | Gateway total ceiling for one MCP tool call, progress included. May be raised explicitly. |
+| `REI_MCP_CALL_TIMEOUT_MS` | `635000` (10 min 35 s) | Control-plane HTTP timeout for the gateway call. Must stay above the gateway's `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` plus its 20-second connect time and 15-second headroom; raise it whenever you raise `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS`. |
+
 ## Troubleshooting
 
 - **Port occupied:** choose another `REI_PUBLISH` port, then rerun setup.
