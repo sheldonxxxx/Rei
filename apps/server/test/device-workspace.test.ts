@@ -91,14 +91,52 @@ describe.skipIf(!enabled)("a chat in a folder on a linked device", () => {
       folderName: "Project",
       deviceLabel: "Mac",
     });
-    const d = await detail(s, id);
-    expect(JSON.stringify(d.messages)).toContain("This chat now works in Project on Mac.");
+    // Switching before sending does not spam the chat transcript with notices.
+    expect((await detail(s, id)).messages.filter((m) => m.role === "notice")).toEqual([]);
     // No tool can choose where a chat works: only the session PATCH sets it.
     expect([...s.host.plane.catalog.approvalTools.keys()].filter((name) => /workspace|folder/.test(name))).toEqual([]);
 
+    // Switching back and forth before sending emits nothing when the message is sent in the sandbox.
     const back = await bind(s, id, null);
     expect(back.status).toBe(200);
     expect(back.body.session.workspace).toBeUndefined();
+    await say(s, id, "hello sandbox");
+    await settled(s, id, 1);
+    expect((await detail(s, id)).messages.filter((m) => m.role === "notice")).toEqual([]);
+
+    // Switching several times then sending emits only one notice for the final folder, right before the message.
+    expect((await bind(s, id, "proj")).status).toBe(200);
+    expect((await bind(s, id, "ref")).status).toBe(200);
+    expect((await bind(s, id, "proj")).status).toBe(200);
+    expect((await detail(s, id)).messages.filter((m) => m.role === "notice")).toEqual([]);
+
+    await say(s, id, "hello project");
+    await settled(s, id, 2);
+    let d = await detail(s, id);
+    const noticesAfterProject = d.messages.filter((m) => m.role === "notice");
+    expect(noticesAfterProject.map((m) => m.text)).toEqual(["This chat now works in Project on Mac."]);
+    expect(d.messages.findIndex((m) => m.role === "notice")).toBeLessThan(
+      d.messages.findIndex((m) => m.role === "user" && m.text === "hello project"),
+    );
+
+    // Switching away and back to the already announced folder emits no duplicate notice on the next send.
+    expect((await bind(s, id, null)).status).toBe(200);
+    expect((await bind(s, id, "proj")).status).toBe(200);
+    await say(s, id, "still project");
+    await settled(s, id, 3);
+    expect((await detail(s, id)).messages.filter((m) => m.role === "notice").map((m) => m.text)).toEqual([
+      "This chat now works in Project on Mac.",
+    ]);
+
+    // Switching back to the sandbox and sending emits one sandbox notice.
+    expect((await bind(s, id, null)).status).toBe(200);
+    await say(s, id, "back to sandbox");
+    await settled(s, id, 4);
+    d = await detail(s, id);
+    expect(d.messages.filter((m) => m.role === "notice").map((m) => m.text)).toEqual([
+      "This chat now works in Project on Mac.",
+      "This chat now works in Rei's sandbox.",
+    ]);
   });
 
   it("reads, writes, edits and runs commands in the folder, and reads mark the chat as holding private data", async () => {
