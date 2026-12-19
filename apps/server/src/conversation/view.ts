@@ -20,7 +20,7 @@ import { sessionStream } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
 import { detailOf, SurfacesDoc, type SurfacesState } from "../surfaces/model.ts";
 import { badRequest, notFound } from "../util/errors.ts";
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 import { activeVersion, type BranchRow, chainOf, versionsByCut } from "./branches.ts";
 import { INPUT_KIND, type InputData, isInputData } from "./ledger.ts";
 import type { RunRow } from "./runs.ts";
@@ -506,7 +506,7 @@ export class ViewService {
     }, wait);
   }
 
-  async #recompute(hub: Hub): Promise<void> {
+  async #recompute(hub: Hub, retry = 0): Promise<void> {
     if (this.#hubs.get(hub.sessionId) !== hub) return;
     const store = this.#d.store;
     const row = store.getSessionRow(hub.sessionId);
@@ -515,6 +515,7 @@ export class ViewService {
     // conversation must start with rebind's snapshot, even if a recompute was already in progress.
     if (hub.last && hub.conversationId !== row.pi_conversation_id) return;
     let next: ReiConversationViewV2;
+    const closeGeneration = this.#d.trees.closeGeneration?.(row.tree_id) ?? 0;
     try {
       await this.#attach(hub);
       const reuse = hub.stale ? undefined : hub.piRead;
@@ -524,7 +525,20 @@ export class ViewService {
       });
     } catch (error) {
       if (store.getSessionRow(hub.sessionId)?.pi_conversation_id !== row.pi_conversation_id) return;
-      this.#d.log.warn("view.recompute_failed", { error: error instanceof Error ? error.name : "error" });
+      const closing =
+        this.#d.trees.isClosing?.(row.tree_id) === true ||
+        (this.#d.trees.closeGeneration?.(row.tree_id) ?? 0) !== closeGeneration;
+      hub.stale = true;
+      if (closing) {
+        // A workspace switch closes and reopens the tree while a view recompute is in flight. Wait for the close
+        // to settle and try once more; this is not a failure to report or resync for.
+        if (this.#hubs.get(hub.sessionId) !== hub) return;
+        await this.#d.trees.whenClosing?.(row.tree_id);
+        if (this.#hubs.get(hub.sessionId) !== hub) return;
+        if (retry === 0) return this.#recompute(hub, 1);
+        return;
+      }
+      this.#d.log.warn("view.recompute_failed", classifyError(error));
       if (hub.last) {
         // The view could not be read: clients start over with a fresh snapshot when they reconnect.
         hub.rev++;

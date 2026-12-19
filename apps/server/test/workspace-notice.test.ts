@@ -101,6 +101,23 @@ describe("workspace switch notices on send", () => {
     ]);
   });
 
+  it("serializes concurrent workspace bindings and never writes consecutive identical notices", async () => {
+    const s = await setup();
+    const id = await chat(s);
+    const before = s.logs.filter((line) => line.includes('"event":"session.workspace_changed"')).length;
+    const responses = await Promise.all([bind(s, id, "proj"), bind(s, id, "proj"), bind(s, id, "proj")]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200, 200]);
+    const after = s.logs.filter((line) => line.includes('"event":"session.workspace_changed"')).length;
+    expect(after).toBe(before + 1);
+    await say(s, id, "first in project");
+    await settled(s, id, 1);
+    expect(await noticesOf(s, id)).toEqual(["This chat now works in 3d_test on Rei for Mac."]);
+    // A second message in the same workspace writes no repeated notice.
+    await say(s, id, "second in project");
+    await settled(s, id, 2);
+    expect(await noticesOf(s, id)).toEqual(["This chat now works in 3d_test on Rei for Mac."]);
+  });
+
   it("re-emits the workspace notice when editing the first message of a chat", async () => {
     const s = await setup();
     const id = await chat(s);

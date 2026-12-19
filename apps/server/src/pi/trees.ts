@@ -299,6 +299,8 @@ export class OpenTree {
 export class TreeManager {
   readonly #d: TreeManagerDeps;
   readonly #open = new Map<string, Promise<OpenTree>>();
+  readonly #closing = new Map<string, Promise<boolean>>();
+  readonly #closeGeneration = new Map<string, number>();
   readonly #ready = new Map<string, OpenTree>();
   /** Keeps each run's model calls on one prefix (home window start, mid-run section updates). */
   readonly #pins = new RunPins();
@@ -457,6 +459,12 @@ export class TreeManager {
   }
 
   open(treeId: string): Promise<OpenTree> {
+    const closing = this.#closing.get(treeId);
+    if (closing)
+      return closing.then(
+        () => this.open(treeId),
+        () => this.open(treeId),
+      );
     let pending = this.#open.get(treeId);
     if (!pending) {
       pending = this.#openNow(treeId).then(
@@ -1306,15 +1314,51 @@ export class TreeManager {
     }
   }
 
+  /** Whether a tree is being closed or reopened right now. */
+  isClosing(treeId: string): boolean {
+    return this.#closing.has(treeId);
+  }
+
+  /** Increments when a close begins, so work that raced a close can tell from an ordinary error. */
+  closeGeneration(treeId: string): number {
+    return this.#closeGeneration.get(treeId) ?? 0;
+  }
+
+  /** Resolves once a close in flight has settled, or undefined when none is running. */
+  whenClosing(treeId: string): Promise<void> | undefined {
+    const running = this.#closing.get(treeId);
+    return running
+      ? running.then(
+          () => undefined,
+          () => undefined,
+        )
+      : undefined;
+  }
+
   /** Closes a tree. Refuses (returns false) while a run is unfinished, unless `force` (shutdown: Pi resumes it next start). */
-  async close(treeId: string, force = false): Promise<boolean> {
+  close(treeId: string, force = false): Promise<boolean> {
+    const running = this.#closing.get(treeId);
+    if (running) {
+      if (!force) return running;
+      // A non-forced close may refuse or finish; a forced shutdown close must still get its chance.
+      return running.then((closed) => (closed ? true : this.close(treeId, true)));
+    }
+    const run = this.#closeNow(treeId, force).finally(() => {
+      if (this.#closing.get(treeId) === run) this.#closing.delete(treeId);
+    });
+    this.#closing.set(treeId, run);
+    return run;
+  }
+
+  async #closeNow(treeId: string, force: boolean): Promise<boolean> {
     const tree = this.#ready.get(treeId);
     if (!tree) {
       await this.#open.get(treeId)?.catch(() => undefined);
       if (!this.#ready.has(treeId)) return true;
-      return this.close(treeId, force);
+      return this.#closeNow(treeId, force);
     }
     if (!force && (this.#d.store.hasWork(treeId) || tree.harness.wake().active)) return false;
+    this.#closeGeneration.set(treeId, this.closeGeneration(treeId) + 1);
     await tree.chain.catch(() => undefined);
     this.#ready.delete(treeId);
     this.#open.delete(treeId);
