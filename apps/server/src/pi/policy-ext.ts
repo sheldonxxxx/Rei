@@ -168,6 +168,11 @@ export class ToolCatalog {
   fields(name: string, treeId?: string): ToolFields | undefined {
     return (treeId !== undefined ? this.#treeFields.get(treeId)?.get(name) : undefined) ?? this.#fields.get(name);
   }
+  /** Drops a closed tree's overrides and execution guard so the catalog does not grow with every tree opened. */
+  forgetTree(treeId: string): void {
+    this.#treeFields.delete(treeId);
+    this.executionGuards.delete(treeId);
+  }
   names(): string[] {
     return [...this.#tools.keys()];
   }

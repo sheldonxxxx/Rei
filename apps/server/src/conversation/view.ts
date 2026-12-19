@@ -362,15 +362,31 @@ export class ViewService {
   /** Watches a session's view: a snapshot first, then patches; `session.removed` when it is deleted. */
   async subscribe(sessionId: string, listener: (event: SessionEvent) => void): Promise<() => void> {
     const hub = this.#hub(sessionId);
-    hub.listeners.add(listener);
+    let sent = false;
+    const deliver = (event: SessionEvent) => {
+      if (event.type === "snapshot") sent = true;
+      listener(event);
+    };
+    hub.listeners.add(deliver);
     const done = () => {
-      hub.listeners.delete(listener);
+      hub.listeners.delete(deliver);
       if (hub.listeners.size === 0) this.#dropHub(hub);
+    };
+    const sendInitial = () => {
+      const view = hub.last;
+      if (sent || !view) return;
+      sent = true;
+      listener({ type: "snapshot", epoch: hub.epoch, rev: hub.rev, view });
     };
     try {
       await hub.running;
-      if (!hub.last) await this.#recompute(hub);
-      if (hub.last) listener({ type: "snapshot", epoch: hub.epoch, rev: hub.rev, view: hub.last });
+      if (hub.last) sendInitial();
+      else {
+        const run = this.#recompute(hub);
+        hub.running = run.catch(() => undefined);
+        await run;
+        sendInitial();
+      }
     } catch (error) {
       done();
       throw error;
@@ -484,8 +500,6 @@ export class ViewService {
       hub.rev = 0;
       hub.last = undefined;
       await this.#recompute(hub);
-      if (hub.last)
-        for (const fn of [...hub.listeners]) fn({ type: "snapshot", epoch: hub.epoch, rev: 0, view: hub.last });
     };
     const next = hub.running.then(run);
     hub.running = next.catch(() => undefined);
@@ -515,7 +529,7 @@ export class ViewService {
     // conversation must start with rebind's snapshot, even if a recompute was already in progress.
     if (hub.last && hub.conversationId !== row.pi_conversation_id) return;
     let next: ReiConversationViewV2;
-    const closeGeneration = this.#d.trees.closeGeneration?.(row.tree_id) ?? 0;
+    const initialClose = this.#d.trees.treeCloseState(row.tree_id);
     try {
       await this.#attach(hub);
       const reuse = hub.stale ? undefined : hub.piRead;
@@ -525,17 +539,16 @@ export class ViewService {
       });
     } catch (error) {
       if (store.getSessionRow(hub.sessionId)?.pi_conversation_id !== row.pi_conversation_id) return;
-      const closing =
-        this.#d.trees.isClosing?.(row.tree_id) === true ||
-        (this.#d.trees.closeGeneration?.(row.tree_id) ?? 0) !== closeGeneration;
+      const close = this.#d.trees.treeCloseState(row.tree_id);
+      const closing = close.closing || close.generation !== initialClose.generation;
       hub.stale = true;
       if (closing) {
         // A workspace switch closes and reopens the tree while a view recompute is in flight. Wait for the close
-        // to settle and try once more; this is not a failure to report or resync for.
+        // to settle and retry; this is not a failure to report or resync for.
         if (this.#hubs.get(hub.sessionId) !== hub) return;
-        await this.#d.trees.whenClosing?.(row.tree_id);
+        await close.done;
         if (this.#hubs.get(hub.sessionId) !== hub) return;
-        if (retry === 0) return this.#recompute(hub, 1);
+        if (retry < 3) return this.#recompute(hub, retry + 1);
         return;
       }
       this.#d.log.warn("view.recompute_failed", classifyError(error));
@@ -552,7 +565,13 @@ export class ViewService {
     const previous = hub.last;
     hub.conversationId = current.pi_conversation_id;
     hub.last = next;
-    if (!previous) return;
+    if (!previous) {
+      if (hub.listeners.size > 0) {
+        const frame: SessionEvent = { type: "snapshot", epoch: hub.epoch, rev: hub.rev, view: next };
+        for (const fn of [...hub.listeners]) fn(frame);
+      }
+      return;
+    }
     const patch = diffViews(previous, next);
     if (!patch) return;
     hub.rev++;

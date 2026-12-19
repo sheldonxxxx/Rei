@@ -957,6 +957,7 @@ export class TreeManager {
       holder.tree?.commits?.detach();
       for (const ts of holderSessions(holder.tree)) ts.sync.dispose();
       d.store.runs.dropTree(treeId);
+      d.catalog.forgetTree(treeId);
       await harness.close(context).catch(() => undefined);
       throw error;
     }
@@ -1314,25 +1315,17 @@ export class TreeManager {
     }
   }
 
-  /** Whether a tree is being closed or reopened right now. */
-  isClosing(treeId: string): boolean {
-    return this.#closing.has(treeId);
-  }
-
-  /** Increments when a close begins, so work that raced a close can tell from an ordinary error. */
-  closeGeneration(treeId: string): number {
-    return this.#closeGeneration.get(treeId) ?? 0;
-  }
-
-  /** Resolves once a close in flight has settled, or undefined when none is running. */
-  whenClosing(treeId: string): Promise<void> | undefined {
+  /** A tree's close generation, whether it is closing, and when an in-flight close settles. */
+  treeCloseState(treeId: string): { generation: number; closing: boolean; done: Promise<void> | undefined } {
     const running = this.#closing.get(treeId);
-    return running
-      ? running.then(
-          () => undefined,
-          () => undefined,
-        )
-      : undefined;
+    return {
+      generation: this.#closeGeneration.get(treeId) ?? 0,
+      closing: running !== undefined,
+      done: running?.then(
+        () => undefined,
+        () => undefined,
+      ),
+    };
   }
 
   /** Closes a tree. Refuses (returns false) while a run is unfinished, unless `force` (shutdown: Pi resumes it next start). */
@@ -1358,11 +1351,12 @@ export class TreeManager {
       return this.#closeNow(treeId, force);
     }
     if (!force && (this.#d.store.hasWork(treeId) || tree.harness.wake().active)) return false;
-    this.#closeGeneration.set(treeId, this.closeGeneration(treeId) + 1);
+    this.#closeGeneration.set(treeId, (this.#closeGeneration.get(treeId) ?? 0) + 1);
     await tree.chain.catch(() => undefined);
     this.#ready.delete(treeId);
     this.#open.delete(treeId);
     this.#d.mcp?.directory.forget(treeId);
+    this.#d.catalog.forgetTree(treeId);
     this.#connectorSlots.delete(treeId);
     this.#codemodeSlots.delete(treeId);
     tree.commits?.detach();

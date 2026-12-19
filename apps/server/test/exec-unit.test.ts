@@ -520,6 +520,9 @@ describe("the sandbox tools", () => {
     expect(
       withConciseArgumentErrors(invalid, catalog.fields("bash", "tr_sandbox")).diagnostics[0]!.message,
     ).not.toContain("outside_sandbox");
+    catalog.forgetTree("tr_device");
+    expect(catalog.fields("bash", "tr_device")).toBeUndefined();
+    expect(catalog.fields("bash", "tr_sandbox")).toBeDefined();
   });
 
   it("caps and defaults the timeout", () => {

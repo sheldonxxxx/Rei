@@ -122,6 +122,19 @@ describe("open and close", () => {
     expect(d.messages.filter((m: { role: string }) => m.role === "assistant")).toHaveLength(2);
   });
 
+  it("forgets a closed tree's per-tree tool field overrides", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    const treeId = treeOf(server, id);
+    const trees = server.host.plane.adapter.trees;
+    await trees.open(treeId);
+    const catalog = server.host.plane.catalog;
+    catalog.setFields("bash", { names: ["stale_only"], required: new Set() }, treeId);
+    expect(catalog.fields("bash", treeId)?.names).toContain("stale_only");
+    expect(await trees.close(treeId)).toBe(true);
+    expect(catalog.fields("bash", treeId)?.names ?? []).not.toContain("stale_only");
+  });
+
   it("never closes a tree with a run in flight", async () => {
     server = await startSignedIn({ config: { idleCloseMs: 100, tickMs: 100 } });
     const id = await chat(server);
