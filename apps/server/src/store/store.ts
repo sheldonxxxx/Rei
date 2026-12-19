@@ -1,32 +1,32 @@
 import { DEFAULT_SANDBOX_WHITELIST } from "@rei/network";
-import {
-  type Agent,
-  type AgentCapabilities,
-  type AgentSettingsPatch,
-  type Approval,
-  type Attachment,
-  type ChatItem,
-  type Companion,
-  type DeviceWorkspace,
-  type EditLogEntry,
-  type MessageMemory,
-  type MessageMention,
-  type MessagePart,
-  type NotifyEvent,
-  type NotifyPayload,
-  type ProfileInput,
-  type ReadMarker,
-  type ReadMarkerResponse,
-  type RunStatus,
-  type SandboxNetworkMode,
-  type Session,
-  type SessionOrigin,
-  type SessionReport,
-  type SessionStatus,
-  type TaintLabel,
-  type Takeover,
-  type ThinkingLevel,
-  type TriggerMessage,
+import type {
+  Agent,
+  AgentCapabilities,
+  AgentSettingsPatch,
+  Approval,
+  Attachment,
+  ChatItem,
+  Companion,
+  DeviceWorkspace,
+  EditLogEntry,
+  MessageMemory,
+  MessageMention,
+  MessagePart,
+  NotifyEvent,
+  NotifyPayload,
+  ProfileInput,
+  ReadMarker,
+  ReadMarkerResponse,
+  RunStatus,
+  SandboxNetworkMode,
+  Session,
+  SessionOrigin,
+  SessionReport,
+  SessionStatus,
+  TaintLabel,
+  Takeover,
+  ThinkingLevel,
+  TriggerMessage,
 } from "@rei/protocol";
 import type { BranchEntryRef, BranchRow } from "../conversation/branches.ts";
 import type { InputRole } from "../conversation/ledger.ts";
@@ -796,7 +796,7 @@ export class AppStore {
   }
 
   removeSpaceFromAgentAllowLists(spaceId: string): void {
-    return this.agents.removeSpaceFromAgentAllowLists(spaceId);
+    this.agents.removeSpaceFromAgentAllowLists(spaceId);
   }
 
   updateAgentSettings(agentId: string, patch: AgentSettingsPatch): Agent | undefined {
