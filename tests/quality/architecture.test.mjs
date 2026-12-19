@@ -26,6 +26,12 @@ describe("architecture enforcement", () => {
       "apps/web/src/bad.ts": 'import "node:fs";',
       "packages/protocol/src/bad.ts": 'import "../../../apps/server/src/shared.ts";',
       "apps/cli/src/bad.ts": 'import "../../server/src/shared.ts";',
+      "apps/server/src/util/bad.ts": 'import "../memory/embedder.ts";',
+      "apps/server/src/db/bad.ts": 'import "../shared.ts"; import "../util/ok.ts";',
+      "apps/server/src/util/ok.ts": "export const ok = 1;",
+      "apps/server/src/memory/rows.ts": "export const rows = 1;",
+      "apps/server/src/store/bad.ts": 'import "../memory/embedder.ts";',
+      "apps/server/src/store/ok.ts": 'import "../memory/rows.ts"; import "../db/bad.ts"; import "../util/ok.ts";',
     };
     try {
       for (const [path, source] of Object.entries(files)) {
@@ -67,6 +73,10 @@ describe("architecture enforcement", () => {
       );
       expect(enforcement.status, enforcement.stderr).toBeGreaterThan(0);
       expect(violations.filter((v) => v.from === "apps/server/src/main.ts")).toEqual([]);
+      expect(violations.filter((v) => v.from === "apps/server/src/store/ok.ts")).toEqual([]);
+      expect(violations.filter((v) => v.from === "apps/server/src/db/bad.ts").map((v) => v.to)).toEqual([
+        "apps/server/src/shared.ts",
+      ]);
       expect(
         violations.some((v) => v.from === "apps/cli/src/embedding.ts" && v.rule.name === "cli-workspace-boundary"),
       ).toBe(true);
@@ -84,6 +94,9 @@ describe("architecture enforcement", () => {
         "web-does-not-import-node",
         "protocol-is-independent",
         "cli-workspace-boundary",
+        "server-util-is-a-leaf",
+        "server-db-depends-only-on-util",
+        "server-store-does-not-reach-further-into-domain",
       ]) {
         expect(rules).toContain(name);
       }

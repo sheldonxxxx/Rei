@@ -1,6 +1,6 @@
 # Local code quality
 
-Rei uses pinned tools from the root npm workspace. Node.js 26 or newer is required. Install with `npm ci`; the `prepare` script installs the local Husky hook. Environments without Git or development dependencies can use `HUSKY=0 npm ci` (container production installs already use `--ignore-scripts`).
+Rei uses pinned tools from the root npm workspace. Node.js 26 or newer is required. Install with `npm ci`; the `prepare` script installs the local Husky hooks. Environments without Git or development dependencies can use `HUSKY=0 npm ci` (container production installs already use `--ignore-scripts`).
 
 Run `npm run verify` before handing off a change. It checks formatting/imports, lint regressions, strict TypeScript, architecture, dependency declarations, secrets, every Vitest project with coverage floors, and the production web build. It makes no deployments or Git commits. It is `npm run check:static` (the checks that need no test run), then `npm run test:coverage`, then `npm run build`. GitHub Actions runs the same scripts; see [Continuous integration](#continuous-integration).
 
@@ -40,6 +40,8 @@ The lint baseline is tested to reject new/changed/duplicate findings and parser 
 
 Applications communicate through `@rei/protocol`; imports into another application's internals fail. The gateway core and server domain cannot import `src/node` adapters. Web code cannot import Node built-ins. Production source cannot import tests or evaluation helpers. Type-only dependencies are included in the checks. TypeScript remains the authority for detailed type/module resolution.
 
+Inside the server, most top-level folders still import each other freely. The first layer rules hold the bottom of the stack in place: `util/` imports nothing else in the server, `db/` only `util/`, and `store/` only `db/`, `util/` and the few domain files it already uses, listed in `.dependency-cruiser.cjs`. Shrink that list as those edges move; never add to it. Further layers (per-area stores, then domain services, the agent runtime and HTTP) are added the same way, as rules that pass on the day they land.
+
 The CLI has no grandfathered cross-workspace import: its former embedding setup, which imported `apps/server/src/memory/embedder.ts`, was removed. `vite/client` is a declaration-only TypeScript reference handled by the compiler.
 
 Knip's mandatory gate focuses on dependency declarations rather than pruning intentionally exported contracts or unused UI primitives. `npx knip` is available for a broader manual dead-code review. The Secretlint preset is loaded by `.secretlintrc.json`, so Knip explicitly allows that configuration dependency. An absolute import inside the deployed-image test's remote `node -e` script is resolved in its container, not on the host, and has an exact Knip exception.
@@ -47,6 +49,8 @@ Knip's mandatory gate focuses on dependency declarations rather than pruning int
 ## Hooks and secrets
 
 The pre-commit hook runs lint-staged serially: format/organize staged code, check lint regressions, then scan every staged file type for secrets. lint-staged handles partially staged files and restores its temporary changes on failure. It does not run the full test suite on every commit. Use `npm run verify` before review.
+
+The pre-push hook (`scripts/pre-push-macos.mjs`) stands in for the Mac CI job while GitHub-hosted macOS runners time out. When a push changes `apps/macos/**`, `packages/protocol/generated/**` or `packages/protocol/fixtures/**`, it runs `npm run check:macos` and stops the push if the check fails. Pushes that change none of those files pass silently. On a machine without Xcode it prints a notice and lets the push through, so the check still has to run on a Mac before merging. `REI_SKIP_MACOS_CHECK=1 git push` skips it for one push; say so in the pull request.
 
 Secretlint uses the recommended preset. Two exact synthetic fixture values used by security regression tests are allowed, with no blanket exclusion for test files or documentation. Local `.env`/backup files, deployment secrets, generated files and dependencies remain outside source scanning and Git. This scans current files, not historical commits. Never use `--no-maskSecrets` when collecting evidence.
 
@@ -59,13 +63,13 @@ Secretlint uses the recommended preset. Two exact synthetic fixture values used 
 | `static` | A pinned gitleaks scan of the tree, then `npm ci` and `npm run check:static`                                                                         |
 | `test`   | `npm run test:coverage`; `coverage/` is uploaded as an artifact                                                                                      |
 | `web`    | `npm run build`                                                                                                                                      |
-| `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `package-lock.json` or the workflow changed |
+| `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `packages/protocol/fixtures/**`, `package-lock.json` or the workflow changed |
 | `macos`  | `npm run check:macos` on `macos-26` with its default Xcode: the operation catalog matches the published OpenAPI document, the offline checks pass and the app builds ad hoc signed, only when `apps/macos/**`, `packages/protocol/generated/**`, `packages/protocol/fixtures/**`, `package.json` or the workflow changed |
 | `images` | `docker build` of `containers/{control,gateway,reader,egress,exec}` (repository root as context) and `containers/browser`, with the GitHub Actions layer cache and no push, only when `apps/**`, `packages/**`, `containers/**`, `package-lock.json` or the workflow changed |
 
 `android`, `macos` and `images` always run and report a result: a filter step (`dorny/paths-filter`, using git rather than the API, so no extra permission) decides whether the build steps run. A skipped build is a green check, so any of them can be a required status check.
 
-While GitHub-hosted macOS runners are unavailable, the `macos` job runs a Linux placeholder that reports success without running `check:macos`. Restore the commented job in `ci.yml` when the runner works again.
+While GitHub-hosted macOS runners are unavailable, the `macos` job runs a Linux placeholder that reports success without running `check:macos`. Until then the pre-push hook runs the check on the pusher's Mac ([Hooks and secrets](#hooks-and-secrets)). Restore the commented job in `ci.yml` when the runner works again.
 
 CI covers what `npm run verify` covers, plus the Android and image builds, on a clean checkout on Linux, and the Mac app on macOS. It does not run the opt-in suites (real Chromium, LibreOffice, the embedder evaluation, the runtime benchmark), `npm run check:security`, live-browser flows or any provider-specific check. A green run does not mean the app was deployed.
 
