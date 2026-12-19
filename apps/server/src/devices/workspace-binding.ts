@@ -8,7 +8,7 @@ import type { ApprovalStore } from "../store/approvals.ts";
 import type { AppStore } from "../store/store.ts";
 import { badRequest, HttpError } from "../util/errors.ts";
 import type { Logger } from "../util/log.ts";
-import type { DeviceWorkspaces, StoredWorkspace } from "./exec-backend.ts";
+import { type DeviceWorkspaces, type StoredWorkspace, sameWorkspaceFolder } from "./exec-backend.ts";
 
 export interface WorkspaceBindingDeps {
   store: AppStore;
@@ -42,10 +42,10 @@ export class WorkspaceBinding {
   }
 
   /** Binds the chat's tree; a no-op when nothing changes. Throws 409 "workspace_busy" while the tree works. */
-  async setForTree(treeId: string, stored: StoredWorkspace | null, noticeTo?: string): Promise<boolean> {
+  async setForTree(treeId: string, stored: StoredWorkspace | null): Promise<boolean> {
     const { store, approvals, log } = this.#d;
     const before = store.workspaceOfTree(treeId);
-    if (sameFolder(before, stored)) return false;
+    if (sameWorkspaceFolder(before, stored)) return false;
     const sessions = store.treeSessions(treeId);
     if (store.hasWork(treeId) || sessions.some((s) => approvals.pendingForSession(s.id).length > 0))
       throw new HttpError(409, "workspace_busy", BUSY);
@@ -55,17 +55,7 @@ export class WorkspaceBinding {
       store.setTreeWorkspace(treeId, before ?? null);
       throw new HttpError(409, "workspace_busy", BUSY);
     }
-    if (noticeTo)
-      store.addNotice(
-        noticeTo,
-        stored
-          ? `This chat now works in ${stored.folderName} on ${stored.deviceLabel}.`
-          : "This chat now works in Rei's sandbox.",
-      );
     log.info("session.workspace_changed", { treeId, device: stored ? "on" : "off" });
     return true;
   }
 }
-
-const sameFolder = (a: StoredWorkspace | undefined | null, b: StoredWorkspace | undefined | null): boolean =>
-  (a ?? null) === (b ?? null) || (!!a && !!b && a.deviceId === b.deviceId && a.folderKey === b.folderKey);

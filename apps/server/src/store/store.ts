@@ -136,6 +136,8 @@ export interface SessionRow {
   browser_device: string | null;
   /** The folder on a linked device the tree works in (ADR 0033), a StoredWorkspace as JSON; null for Rei's sandbox. */
   workspace: string | null;
+  /** The workspace last announced in this session's transcript, as JSON; null for Rei's sandbox. */
+  workspace_announced: string | null;
   trigger_id: string | null;
   hide_in_list: number;
   last_run_status: string | null;
@@ -1101,11 +1103,12 @@ export class AppStore {
     return this.tx(() => {
       const made = this.createSession(input.agentId, "trigger");
       this.db.run(
-        "UPDATE sessions SET title = ?, profile = ?, trigger_id = ?, hide_in_list = ?, workspace = ? WHERE id = ?",
+        "UPDATE sessions SET title = ?, profile = ?, trigger_id = ?, hide_in_list = ?, workspace = ?, workspace_announced = ? WHERE id = ?",
         input.title,
         canonicalProfile(input.profile),
         input.triggerId,
         input.hideInList ? 1 : 0,
+        input.workspace ?? null,
         input.workspace ?? null,
         made.session.id,
       );
@@ -1459,7 +1462,7 @@ export class AppStore {
         now,
       );
       this.db.run(
-        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, workspace, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, workspace, workspace_announced, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?, ?, ?)",
         sessionId,
         input.agentId,
         treeId,
@@ -1469,6 +1472,7 @@ export class AppStore {
         input.spawnKey,
         canonicalProfile(caller.profile),
         // A worker starts in its parent's workspace (ADR 0033): the owner chose it, the agent cannot.
+        caller.workspace ?? null,
         caller.workspace ?? null,
         now,
         now,
@@ -1493,8 +1497,8 @@ export class AppStore {
       const now = this.clock.now();
       const sessionId = newId("ses", now);
       this.db.run(
-        `INSERT INTO sessions (id, agent_id, tree_id, pi_conversation_id, origin, title, status, preview, forked_from_session_id, forked_from_message_id, forked_from_step_id, forked_from_edited, forked_from_retried, depth, profile, taint, workspace, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'fork', ?, 'idle', '', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+        `INSERT INTO sessions (id, agent_id, tree_id, pi_conversation_id, origin, title, status, preview, forked_from_session_id, forked_from_message_id, forked_from_step_id, forked_from_edited, forked_from_retried, depth, profile, taint, workspace, workspace_announced, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'fork', ?, 'idle', '', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`,
         sessionId,
         source.agent_id,
         source.tree_id,
@@ -1510,8 +1514,9 @@ export class AppStore {
         // A fork copies the permissions and the taint of what it was branched from (conservative).
         source.profile,
         source.taint,
-        // Same tree, same files: the workspace is the tree's.
+        // Same tree, same files: the workspace is the tree's; keep what the copied transcript announced.
         source.workspace ?? null,
+        source.workspace_announced ?? null,
         now,
         now,
       );
@@ -2134,6 +2139,15 @@ export class AppStore {
       );
       for (const row of this.treeSessions(treeId)) this.#emitSession(row.id);
     });
+  }
+
+  /** Records the workspace a session's transcript has announced (null for Rei's sandbox). */
+  setSessionWorkspaceAnnounced(sessionId: string, workspace: StoredWorkspace | null): void {
+    this.db.run(
+      "UPDATE sessions SET workspace_announced = ? WHERE id = ?",
+      workspace ? JSON.stringify(workspace) : null,
+      sessionId,
+    );
   }
 
   networkModeOfTree(treeId: string): SandboxNetworkMode {

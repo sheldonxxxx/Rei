@@ -28,6 +28,14 @@ export const offlineText = (w: Pick<StoredWorkspace, "folderName" | "deviceLabel
   `${w.deviceLabel} is offline; this chat works in ${w.folderName} on ${w.deviceLabel}. Nothing runs in Rei's sandbox instead: tell the user and end your turn.`;
 export const notLentText = (w: Pick<StoredWorkspace, "folderName" | "deviceLabel">): string =>
   `${w.deviceLabel} no longer lends ${w.folderName}; this chat works in that folder. Nothing runs in Rei's sandbox instead: tell the user and end your turn.`;
+export const sameWorkspaceFolder = (
+  a: StoredWorkspace | undefined | null,
+  b: StoredWorkspace | undefined | null,
+): boolean => (a ?? null) === (b ?? null) || (!!a && !!b && a.deviceId === b.deviceId && a.folderKey === b.folderKey);
+export const workspaceNoticeText = (workspace: StoredWorkspace | undefined | null): string =>
+  workspace
+    ? `This chat now works in ${workspace.folderName} on ${workspace.deviceLabel}.`
+    : "This chat now works in Rei's sandbox.";
 
 export class DeviceWorkspaces {
   readonly #links: DeviceLinks;

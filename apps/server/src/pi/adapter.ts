@@ -36,6 +36,7 @@ import {
   type AppStore,
   type DeletionJob,
   MAX_MESSAGE_CHARS,
+  parseWorkspace,
   reportInputText,
   reportLine,
   type SessionRow,
@@ -624,9 +625,11 @@ export class PiAdapter implements SessionHost {
       const mentions = editedMentions ?? original.mentions?.filter((m) => text.slice(m.start, m.end) === `@${m.label}`);
       // Retry keeps the skills, each at the version the message was sent with; Edit may drop them or keep a subset.
       const skills = editedSkills ?? original.selectedSkills?.map(({ id, version }) => ({ id, version }));
+      const previousAnnounced = row.workspace_announced;
       let sent: AdmitResult;
       try {
         await this.#swapIn(tree, sessionId, conv);
+        if (first) this.#store.setSessionWorkspaceAnnounced(sessionId, null);
         sent = await this.send(
           {
             sessionId,
@@ -642,6 +645,7 @@ export class PiAdapter implements SessionHost {
         );
       } catch (error) {
         if (this.#store.getSessionRow(sessionId) && !tree.session(sessionId)?.sync.ledger.byRequest[requestId]) {
+          if (first) this.#store.setSessionWorkspaceAnnounced(sessionId, parseWorkspace(previousAnnounced) ?? null);
           this.#store.undoBranch(sessionId, String(conv.id), active, rows.length > 0);
           await this.#swapIn(tree, sessionId, ts.conv);
         }
