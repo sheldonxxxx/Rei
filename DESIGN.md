@@ -69,6 +69,7 @@ The web chat is the reference. The Mac and Android apps draw the same conversati
 | Column | 760 wide at most, centered. 24 between rows (22 on phones), with 12 more above each of your messages after the first. |
 | Your message | Right, `secondary` fill, 18 corners on every side, 80% of the column and 576 at most (88% on phones). Plain text with links and mentions marked, and Show more for a long one. Skills and attachments sit inside it. |
 | Reply | Left, `muted` fill, the same corners, as wide as its text needs. No avatar or name: the header already says who is talking. Each text part has its own bubble and Surfaces sit between them, outside. |
+| Approval card | Waiting for an answer: always the last thing in the chat, below newer updates and messages. Once decided: where it was asked for, between the updates written before and after it. |
 | Waiting | Three dots in a small reply bubble, read aloud as “Thinking”. |
 | Under a message | Yours: version arrows, Edit, Copy. A reply: Finished time, then Copy and Branch (on their own row in the Android and Mac apps); Detail mode adds Fork and Inspect. Always visible on touch; on hover devices, shown on hover and on the latest reply. |
 | Waiting messages | “Queued”, “Steering” or “Cancelled before running” under the bubble. A cancelled one offers Use as draft. |

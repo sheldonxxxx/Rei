@@ -130,7 +130,7 @@ The temporary file Pi writes for long output holds the raw text, unwrapped. No m
 ## What the Trace and the chat show
 
 - **Trace.** The `codemode` step's input is the code; its output is what the model got. Nested steps carry `parentStepId`, are listed after their script, and share its run, so paging never splits them. The script's own step lists its calls (`tool.script.calls`). `RunTrace.totals.toolCalls` counts nested calls plus the script. The context breakdown shows one tool call and one result for a script, since nested outputs never enter the model's context.
-- **Chat.** One row per script, with the model's `_activity` or "Ran a script", and "· N calls". Full mode shows the calls under it; Simple mode shows only the row. A nested approval card sits under its script's row and says "Asked by a script". Inspect shows the code with line numbers, the output and the call list. See [tool-activity.md](tool-activity.md#scripts-code-mode).
+- **Chat.** One row per script, with the model's `_activity` or "Ran a script", and "· N calls". Full mode shows the calls under it; Simple mode shows only the row. A nested approval card waits at the end of the chat, sits under its script's row once decided, and says "Asked by a script". Inspect shows the code with line numbers, the output and the call list. See [tool-activity.md](tool-activity.md#scripts-code-mode).
 
 ## Evidence
 

@@ -2,7 +2,21 @@
 // (`message`, components, actions) is described here structurally; its exact shape is A2UI v1.0 with Rei's catalog,
 // published as JSON Schema in `packages/protocol/vendor/a2ui-v1_0/` and `packages/protocol/catalog/rei-catalog-1.json`,
 // and the server checks every stored message against them.
-import { arr, bool, int, lit, map, obj, oneOf, opt, type Static, str, union, unknown } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  int,
+  lit,
+  map,
+  num,
+  obj,
+  oneOf,
+  opt,
+  type Static,
+  str,
+  union,
+  unknown,
+} from "@earendil-works/pi-schema";
 import type {
   A2uiAction,
   A2uiComponent,
@@ -95,7 +109,10 @@ export const SurfaceSchema = named(
 
 export const MessagePartSchema = named(
   "MessagePart",
-  union([obj({ type: lit("text"), text: str() }), obj({ type: lit("surface"), surface: SurfaceSchema })]),
+  union([
+    obj({ type: lit("text"), text: str(), at: opt(num({ description: "When the agent began writing it." })) }),
+    obj({ type: lit("surface"), surface: SurfaceSchema }),
+  ]),
 );
 
 export const SurfaceActionRefSchema = named(

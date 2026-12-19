@@ -501,7 +501,7 @@ describe("ChatView: Simple mode stays simple", () => {
     }
   });
 
-  it("puts a run's approval card under its activity and above the reply", async () => {
+  it("puts a card waiting for an answer at the end, under the reply", async () => {
     const getTrace = vi.fn().mockResolvedValue({ session: session(), runs: [runTrace()], next: null });
     const { es } = setup({ getTrace });
     open(es, session({ status: "waiting_for_user", pendingApprovals: 1 }), [
@@ -516,8 +516,8 @@ describe("ChatView: Simple mode stays simple", () => {
     const card = document.querySelector(".msg-approval");
     const reply = screen.getByText("Options").closest("li");
     expect(at(summary)).toBeGreaterThan(-1);
-    expect(at(summary)).toBeLessThan(at(card));
-    expect(at(card)).toBeLessThan(at(reply));
+    expect(at(summary)).toBeLessThan(at(reply));
+    expect(at(reply)).toBeLessThan(at(card));
   });
 
   it("leaves out the follow-up about a memory save, and says Approved in green on the step that asked", async () => {
@@ -890,7 +890,7 @@ describe("ChatView: a script's row", () => {
   const running = [run({ status: "running", endedAt: null })];
 
   it.each([true, false])(
-    "puts a call's approval card under its script's row, not in the transcript (Full: %s)",
+    "keeps a script's card last while it waits, then puts it under its script's row (Full: %s)",
     async (full) => {
       const decideApproval = vi.fn().mockResolvedValue({
         approval: approval({ id: "apr9", status: "approved", grantLength: "once", decidedAt: 5 }),
@@ -898,17 +898,24 @@ describe("ChatView: a script's row", () => {
       const { es } = setup({ getTrace: vi.fn().mockResolvedValue(going()), decideApproval }, {}, full);
       open(es, session(), [userMsg(), ask()], running);
       live(es);
-      // The card first shows where it landed, until the trace brings the script's row for it to move under.
       await screen.findByLabelText(/Mail the invoices/);
       const card = await screen.findByText("Asked by a script", { selector: ".approval-script" });
-      await waitFor(() => expect(card.closest(".msg-tool-activity")).toBeTruthy());
-      const row = card.closest("ul")?.parentElement;
-      expect(row?.textContent).toContain("Mail the invoices");
-      expect(row?.closest(".msg-tool-activity")).toBeTruthy();
+      expect(card.closest(".msg-tool-activity")).toBeNull();
+      expect(document.querySelector(".msg-list > li:last-child")?.contains(card)).toBe(true);
       expect(within(screen.getByRole("log")).getAllByText("Approval needed")).toHaveLength(1);
       expect(screen.getByLabelText(/Mail the invoices.* — Waiting for approval/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Approve" }));
       await waitFor(() => expect(decideApproval).toHaveBeenCalledWith("apr9", { decision: "approve", length: "once" }));
+      act(() => {
+        es.emit({
+          type: "patch",
+          epoch: "test-epoch",
+          rev: 2,
+          upsert: [ask({ status: "approved", grantLength: "once", decidedAt: 5 })],
+        } as never);
+      });
+      await waitFor(() => expect(document.querySelector(".msg-tool-activity .msg-approval")).toBeTruthy());
+      expect(document.querySelector(".msg-list > .msg-approval")).toBeNull();
     },
   );
 

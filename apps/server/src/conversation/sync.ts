@@ -285,7 +285,7 @@ export class SessionSync {
       }, context);
       const text = run.status === "completed" && answer?.role === "assistant" ? textOf(answer) : "";
       // Surfaces the run made count by their fallback in notifications and the history index.
-      const parts = run.status === "completed" ? surfaceParts(surfaces, [run.id], sessionId, text) : undefined;
+      const parts = run.status === "completed" ? surfaceParts(surfaces, [run.id], sessionId, { text }) : undefined;
       const reply =
         run.status === "completed"
           ? { text, ...(parts ? { parts } : {}), ...(record.files?.length ? { attachments: record.files } : {}) }

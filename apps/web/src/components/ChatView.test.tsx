@@ -1134,7 +1134,7 @@ describe("ChatView: expanded browser and the floating assistant", () => {
     expect(panel().classList.contains("focus")).toBe(true);
   });
 
-  it("keeps approvals in transcript order and shares earlier pages with the main chat", async () => {
+  it("keeps a waiting approval last and shares earlier pages with the main chat", async () => {
     localStorage.setItem("rei:browser-expanded", "1");
     const getTranscript = vi.fn().mockResolvedValue({
       items: [message({ id: "older", role: "user", text: "Earlier question" })],
@@ -1161,7 +1161,7 @@ describe("ChatView: expanded browser and the floating assistant", () => {
     fireEvent.click(screen.getByRole("button", { name: "Browser" }));
     fireEvent.click(within(floating()!).getByRole("button", { name: "Expand conversation" }));
     const history = within(floating()!).getByRole("region", { name: "Conversation" });
-    const order = ["Here are the flights I found.", "Upload the file", "Approval needed", "I found the upload form."];
+    const order = ["Here are the flights I found.", "Upload the file", "I found the upload form.", "Approval needed"];
     const text = history.textContent ?? "";
     for (const [index, item] of order.entries()) {
       expect(text).toContain(item);

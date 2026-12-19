@@ -255,7 +255,7 @@ describe("the view model", () => {
     expect(legacy.generation?.retry).not.toHaveProperty("from");
   });
 
-  it("keeps the prose a reply wrote before a tool call with the answer after it", () => {
+  it("keeps each update a reply wrote before a tool call, apart from the answer after it", () => {
     const assistant = (id: number, text: string, stopReason: "toolUse" | "stop") =>
       ({
         id,
@@ -271,7 +271,9 @@ describe("the view model", () => {
         data: { runId: "run_a", role: "user", text: "Explain it", at: 1 },
       },
       assistant(2, "The first half.", "toolUse"),
-      assistant(3, "The answer.", "stop"),
+      assistant(3, "", "toolUse"),
+      assistant(4, "The second half.", "toolUse"),
+      assistant(5, "The answer.", "stop"),
     ] as unknown as EntryRecord[];
     const view = buildView({
       sessionId: "ses_1",
@@ -289,9 +291,15 @@ describe("the view model", () => {
     });
     expect(view.items.map((i) => [i.role, i.text])).toEqual([
       ["user", "Explain it"],
-      ["assistant", "The first half.\n\nThe answer."],
+      ["assistant", "The first half.\n\nThe second half.\n\nThe answer."],
     ]);
-    expect(view.items[1]).toMatchObject({ createdAt: 2, finishedAt: 13 });
+    // Each update is a part of its own, so clients give it its own bubble.
+    expect(view.items[1]!.parts).toEqual([
+      { type: "text", text: "The first half.", at: 2 },
+      { type: "text", text: "The second half.", at: 4 },
+      { type: "text", text: "The answer.", at: 5 },
+    ]);
+    expect(view.items[1]).toMatchObject({ createdAt: 2, finishedAt: 15 });
   });
 
   it("puts a surface between the prose written before it and the answer after it", () => {

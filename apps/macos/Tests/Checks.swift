@@ -46,6 +46,7 @@ struct Checks {
       } catch ClientError.resync {}
     }
     print("PASS address validation, snapshot, updates, order, removal, cursor and resync")
+    try approvalPlacementChecks()
     // Tests/check.sh runs from apps/macos, two folders below the repository root.
     let fixture = "../../packages/protocol/fixtures/rendering.json"
     let fixtures = try JSONDecoder().decode(Value.self, from: Data(contentsOf: URL(fileURLWithPath: fixture)))
@@ -235,6 +236,35 @@ struct Checks {
   }
 
   /// Rei Link's frames against packages/protocol/fixtures/device-link.json, which the server checks against its schemas.
+  /// A run's approval card is drawn between the updates written before and after it.
+  static func approvalPlacementChecks() throws {
+    func card(_ id: String, _ at: Int, _ status: String = "approved") -> String {
+      #"{"id":"\#(id)","role":"approval","status":"complete","text":"","runId":"r","approval":{"id":"\#(id)","status":"\#(status)","summary":"","tool":"","argsPreview":"","taint":[],"lengths":[],"createdAt":\#(at)}}"#
+    }
+    func place(_ status: String, _ parts: String, _ cards: [String]) throws -> [Message] {
+      let reply =
+        #"{"id":"a","role":"assistant","status":"\#(status)","text":"all","runId":"r","forkable":true,"parts":[\#(parts)]}"#
+      let items = "[" + ([reply] + cards).joined(separator: ",") + "]"
+      return Message.placingApprovalCards(try JSONDecoder().decode([Message].self, from: Data(items.utf8)))
+    }
+    let one = #"{"type":"text","text":"One","at":1}"#
+    let two = #"{"type":"text","text":"Two","at":3}"#
+    let asking = try place("streaming", one, [card("p", 2)])
+    precondition(asking.map(\.id) == ["a", "p", "a~1"])
+    precondition(asking[2].text.isEmpty && asking[2].parts == nil && asking[2].status == "streaming")
+    let done = try place("complete", one + "," + two, [card("p", 2)])
+    precondition(done.map(\.id) == ["a", "p", "a~1"])
+    precondition(done[0].parts?.map(\.text) == ["One"] && done[0].forkable == nil && done[0].runId == nil)
+    precondition(done[2].parts?.map(\.text) == ["Two"] && done[2].forkable == true)
+    precondition(done[2].replyID == "a" && done[2].text == "all")
+    let answer = try place("complete", "", [card("p", 2)])
+    precondition(answer.map(\.id) == ["p", "a"])
+    // One still waiting for an answer is last, whatever was written since.
+    let waiting = try place("complete", one + "," + two, [card("p", 2, "pending"), card("q", 2)])
+    precondition(waiting.map(\.id) == ["a", "q", "a~1", "p"])
+    print("PASS approval cards between a reply's updates")
+  }
+
   static func linkChecks() throws {
     let link = try JSONDecoder().decode(
       Value.self, from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/device-link.json")))
