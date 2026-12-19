@@ -258,7 +258,9 @@ export class LibraryService {
             0) + 1
         : 1;
       const now = this.store.clock.now();
-      const labels = a.session_id ? (this.store.getSessionRow(a.session_id)?.taint ?? '["private"]') : '["private"]';
+      const labels = a.session_id
+        ? (this.store.sessions.getSessionRow(a.session_id)?.taint ?? '["private"]')
+        : '["private"]';
       if (!previous)
         this.db.run(
           "INSERT INTO library_files(id,name,origin,creator,created_at,updated_at,current_version,taint) VALUES (?,?,?,?,?,?,?,?)",
@@ -372,7 +374,7 @@ export class LibraryService {
           kind,
         );
         const row = this.row(file.fileId);
-        this.store.addTaint(sessionId, JSON.parse(row.taint) as TaintLabel[]);
+        this.store.sessions.addTaint(sessionId, JSON.parse(row.taint) as TaintLabel[]);
       }
   }
   async retainMedia(
@@ -467,7 +469,7 @@ export class LibraryService {
   #conversions = 0;
   async compatibility(ref: FileReference, sessionId: string): Promise<Uint8Array<ArrayBuffer>> {
     const a = this.resolve(ref, false),
-      session = this.store.getSessionRow(sessionId);
+      session = this.store.sessions.getSessionRow(sessionId);
     // A preview converts with the sandbox's office tools, so it uses Rei's sandbox even for a chat on a device folder.
     if (!session || !this.attachments.workspaces?.sandbox)
       throw new HttpError(

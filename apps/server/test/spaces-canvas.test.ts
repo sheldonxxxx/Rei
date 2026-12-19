@@ -395,7 +395,7 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     await sayAndSettle(browserServer, scopedSes.body.session.id, tool("space_preview", { spaceId: canvasSpace.id }));
     const scopedOut = toolResults(browserServer, scopedSes.body.session.id).at(-1)?.text ?? "";
     expect(scopedOut).toContain(`Space ${canvasSpace.id} is not accessible or does not exist.`);
-    expect(JSON.parse(store.getSessionRow(scopedSes.body.session.id)!.taint)).toEqual([]);
+    expect(JSON.parse(store.sessions.getSessionRow(scopedSes.body.session.id)!.taint)).toEqual([]);
   });
 
   it("supports Library file: URIs in /api/files/:id/content, A2UI Image/Gallery/Links validation, Canvas space_preview, and HTML export", async () => {

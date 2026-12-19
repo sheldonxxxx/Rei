@@ -367,7 +367,7 @@ describe.skipIf(!enabled)("a chat in a folder on a linked device", () => {
 
     const upload = await readUploadSource(
       { type: "sandbox", path: "report.txt" },
-      plane.store.getSessionRow(id)!,
+      plane.store.sessions.getSessionRow(id)!,
       { store: plane.store, workspaces: plane.workspaces },
       BACKGROUND_CONTEXT,
     );

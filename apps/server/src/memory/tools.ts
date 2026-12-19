@@ -138,7 +138,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory } = deps;
   const memoryBehavior = () => behaviorSettings(store, CONFIGLESS).memory;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
 
   return defineExtension({
     name: "memory",
@@ -169,7 +169,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
 export function createMemoryWriteExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const runningRun = (sessionId: string): RunRow | undefined => store.runningRun(sessionId);
 
   /** The message that started the run (for an approval re-run, the message before it, which is what the user actually said). */
@@ -393,7 +393,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory, catalog } = deps;
   const memoryBehavior = () => behaviorSettings(store, CONFIGLESS).memory;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const runningRun = (sessionId: string): RunRow | undefined => store.runningRun(sessionId);
 
   const sourceOf = (session: SessionRow, run: RunRow | undefined): { sessionId: string; messageId: string } | null => {
@@ -480,7 +480,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
         // Reading what other chats held brings their labels along (the user's own words carry none).
         const labels = new Set<TaintLabel>();
         for (const h of hits) for (const l of h.taint) labels.add(l);
-        if (labels.size > 0) store.addTaint(session.id, [...labels]);
+        if (labels.size > 0) store.sessions.addTaint(session.id, [...labels]);
         const note = hits.every((h) => h.relevance === "related")
           ? "No sufficiently relevant matches. Possible leads follow; read history_context and verify the requested fact before answering. If absent, say you do not know."
           : "Search candidates follow, not verified answers. Read history_context to verify the requested fact; possible leads may not contain it.";
@@ -539,7 +539,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
           args.message_id,
           args.message_id,
         );
-        const owner = hit ? store.getSessionRow(hit.session_id) : undefined;
+        const owner = hit ? store.sessions.getSessionRow(hit.session_id) : undefined;
         if (!hit || !owner || !store.reader) return fail("No such message.");
         if (chatHistory === "own" && owner.agent_id !== session.agent_id) return fail("No such message.");
         const page = await store.reader.around(hit.session_id, args.message_id);
@@ -566,7 +566,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
           const who = m.role === "user" ? (m.from ? "from another session" : "you") : m.role;
           return `${m.id === target.id ? "> " : ""}[${m.id}] ${who} (${day(m.createdAt)}): ${contextText(m)}`;
         });
-        if (labels.size > 0) store.addTaint(session.id, [...labels]);
+        if (labels.size > 0) store.sessions.addTaint(session.id, [...labels]);
         return ok(`Chat "${clip(flat(owner.title), 60)}":\n${lines.join("\n")}`, {
           sessionId: hit.session_id,
           title: owner.title,
@@ -640,7 +640,7 @@ export function profileText(memory: MemoryService, agentId: string, now: number)
  */
 export function recentText(store: AppStore, caller: { id: string; agent_id: string }, now: number): string | undefined {
   const since = now - 7 * DAY_MS;
-  const all = store.listSessions();
+  const all = store.sessions.listSessions();
   // A fork sees its source only up to the fork point, so the sessions it was branched from stay out of the digest.
   const ancestors = new Set<string>();
   for (
@@ -649,7 +649,7 @@ export function recentText(store: AppStore, caller: { id: string; agent_id: stri
     at = all.find((s) => s.id === at)?.forkedFrom?.sessionId
   )
     ancestors.add(at);
-  const listed = new Set(shownChildren(store.childrenOf(caller.id)).shown.map((c) => c.id));
+  const listed = new Set(shownChildren(store.sessions.childrenOf(caller.id)).shown.map((c) => c.id));
   const sessions = all
     .filter(
       (s) =>

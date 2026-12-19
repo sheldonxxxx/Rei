@@ -11,7 +11,7 @@ export const chat = async (s: TestServer): Promise<string> =>
 export const homeChat = (s: TestServer): string =>
   s.host.plane.store.agents.getAgent(s.host.plane.store.agents.defaultAgentId()!)!.homeSessionId;
 export const workspaceOf = (s: TestServer, sessionId: string): string =>
-  s.host.plane.store.getSessionRowAny(sessionId)!.agent_id;
+  s.host.plane.store.sessions.getSessionRowAny(sessionId)!.agent_id;
 export const say = (s: TestServer, id: string, text: string, requestId: string = crypto.randomUUID()) =>
   s.client.post(`/api/sessions/${id}/messages`, { requestId, text });
 export const detail = async (s: TestServer, id: string): Promise<Detail> =>
@@ -35,7 +35,7 @@ export const settled = (s: TestServer, id: string, runs = 1) =>
 export const childrenOf = async (s: TestServer, parentId: string): Promise<Session[]> =>
   (await sessions(s)).filter((x) => x.parentSessionId === parentId);
 export const treeOf = (s: TestServer, sessionId: string): string =>
-  s.host.plane.store.getSessionRowAny(sessionId)!.tree_id;
+  s.host.plane.store.sessions.getSessionRowAny(sessionId)!.tree_id;
 export const treeDir = (s: TestServer, treeId: string): string => join(s.dir, "trees", treeId);
 
 /** Stops the server and starts a new one on the same folder, signed in with the same cookie. */

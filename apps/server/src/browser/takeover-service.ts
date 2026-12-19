@@ -121,7 +121,7 @@ export class TakeoverService {
   }
 
   state(sessionId: string): BrowserStateResponse {
-    if (!this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+    if (!this.#store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
     const open = this.#takeovers.openFor(sessionId);
     const page = this.#browser.page(sessionId);
     return {
@@ -171,7 +171,7 @@ export class TakeoverService {
 
   /** browser_takeover: a pending request on the session's current page. */
   request(sessionId: string, reason: string): Takeover {
-    const session = this.#store.getSessionRow(sessionId);
+    const session = this.#store.sessions.getSessionRow(sessionId);
     if (!session) throw notFound("That session does not exist.");
     const page = this.#browser.page(sessionId);
     const running = this.#store.runningRun(sessionId);
@@ -197,7 +197,7 @@ export class TakeoverService {
   // ---- you start, finish or cancel ------------------------------------------------------------------------------------
 
   async start(sessionId: string): Promise<Takeover> {
-    if (!this.#store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+    if (!this.#store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
     const open = this.#takeovers.openFor(sessionId);
     if (open?.status === "active") throw new HttpError(409, "already_active", "You are already in control.");
     if (!this.#browser.hasWindow(sessionId)) {
@@ -216,7 +216,7 @@ export class TakeoverService {
     if (open) {
       takeover = this.#takeovers.start(open.id);
     } else {
-      const session = this.#store.getSessionRow(sessionId)!;
+      const session = this.#store.sessions.getSessionRow(sessionId)!;
       const page = this.#browser.page(sessionId);
       takeover = this.#takeovers.create({
         session,
@@ -261,7 +261,7 @@ export class TakeoverService {
     this.#browser.setControl(row.session_id, false);
     this.#emitControl(row.session_id, false);
     // Whatever you opened is outside content for the session from now on.
-    this.#store.addTaint(row.session_id, ["external"]);
+    this.#store.sessions.addTaint(row.session_id, ["external"]);
     this.#browser.wake();
     await this.#wakeParked(row.id);
   }
@@ -425,7 +425,7 @@ export class TakeoverService {
    */
   #notify(row: TakeoverRow): Promise<void> {
     // An Edit can switch the session's current conversation while the write waits in this queue.
-    const session = this.#store.getSessionRow(row.session_id);
+    const session = this.#store.sessions.getSessionRow(row.session_id);
     const next = this.#notifying.then(async () => {
       if (!session || this.#stopped) {
         if (!session) this.#takeovers.markNotified(row.id);

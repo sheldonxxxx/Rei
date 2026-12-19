@@ -148,7 +148,7 @@ describe("you take over", () => {
     expect(s.fake.wins.get(id)!.dialogMode).toBe("auto");
     expect(s.fake.wins.get(id)!.guard).not.toBeNull();
     // What you opened is outside content from now on.
-    expect(JSON.parse(s.host.plane.store.getSessionRow(id)!.taint)).toContain("external");
+    expect(JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint)).toContain("external");
   });
 
   it("starts a run for the agent when you finish what it asked for, with your note", async () => {

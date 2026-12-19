@@ -10,7 +10,6 @@ import type {
   MessagePart,
   NotifyEvent,
   NotifyPayload,
-  ProfileInput,
   ReadMarker,
   ReadMarkerResponse,
   RunStatus,
@@ -303,13 +302,6 @@ export class AppStore {
 
   // ---- reads -------------------------------------------------------------------------------------------------------
 
-  listSessions(): Session[] {
-    return this.sessions.listSessions();
-  }
-  sessionSeed(): Session[] {
-    return this.sessions.sessionSeed();
-  }
-
   sessionPage(
     agentId: string | undefined,
     before: string | undefined,
@@ -319,34 +311,6 @@ export class AppStore {
     return this.sessions.sessionPage(agentId, before, limit, options);
   }
 
-  relatedSessions(id: string): Session[] {
-    return this.sessions.relatedSessions(id);
-  }
-
-  sessionsWithBrowser(): string[] {
-    return this.sessions.sessionsWithBrowser();
-  }
-  getSessionRow(id: string): SessionRow | undefined {
-    return this.sessions.getSessionRow(id);
-  }
-  getSession(id: string): Session | undefined {
-    return this.sessions.getSession(id);
-  }
-  getSessionRowAny(id: string): SessionRow | undefined {
-    return this.sessions.getSessionRowAny(id);
-  }
-  treeSessions(treeId: string, includeDeleted?: boolean): SessionRow[] {
-    return this.sessions.treeSessions(treeId, includeDeleted);
-  }
-  sessionByConversation(treeId: string, conversationId: string): SessionRow | undefined {
-    return this.sessions.sessionByConversation(treeId, conversationId);
-  }
-  childrenOf(sessionId: string): SessionRow[] {
-    return this.sessions.childrenOf(sessionId);
-  }
-  forkDescendants(sessionId: string): SessionRow[] {
-    return this.sessions.forkDescendants(sessionId);
-  }
   hasUnfinishedRun(sessionId: string): boolean {
     return this.runs.nonTerminal(sessionId).length > 0;
   }
@@ -418,13 +382,13 @@ export class AppStore {
   }
   /** The model of the agent a session belongs to (sessions have none of their own); null: the default model. */
   modelOf(sessionId: string): string | null {
-    const session = this.getSessionRow(sessionId);
+    const session = this.sessions.getSessionRow(sessionId);
     const agent = session ? this.agents.getAgentRow(session.agent_id) : undefined;
     return agent?.model ?? null;
   }
   /** The instructions of the session's agent; undefined when the agent is gone. */
   instructionsOf(sessionId: string): string | undefined {
-    const session = this.getSessionRow(sessionId);
+    const session = this.sessions.getSessionRow(sessionId);
     return session ? this.agents.getAgentRow(session.agent_id)?.instructions : undefined;
   }
   /** Earlier versions of an agent's instructions from the edit log, newest first. */
@@ -442,7 +406,7 @@ export class AppStore {
       }));
   }
   thinkingLevelOf(sessionId: string): ThinkingLevel {
-    const session = this.getSessionRow(sessionId);
+    const session = this.sessions.getSessionRow(sessionId);
     return (session ? this.agents.getAgentRow(session.agent_id)?.thinking_level : undefined) ?? "off";
   }
   /** Every model some agent is set to, for the model list. */
@@ -475,7 +439,7 @@ export class AppStore {
     const existing = this.agents.defaultAgentId();
     if (existing) {
       const agent = this.agents.getAgent(existing);
-      const session = agent ? this.getSession(agent.homeSessionId) : undefined;
+      const session = agent ? this.sessions.getSession(agent.homeSessionId) : undefined;
       if (agent && session) return { agent, session, created: false };
     }
     return this.tx(() => {
@@ -526,7 +490,7 @@ export class AppStore {
       now,
     );
     const agent = this.agents.getAgent(agentId)!;
-    const session = this.getSession(sessionId)!;
+    const session = this.sessions.getSession(sessionId)!;
     this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
     this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
     return { agent, session, treeId };
@@ -642,7 +606,7 @@ export class AppStore {
         now,
         now,
       );
-      const session = this.getSession(sessionId)!;
+      const session = this.sessions.getSession(sessionId)!;
       this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
       return { session, treeId };
     });
@@ -674,7 +638,7 @@ export class AppStore {
         made.session.id,
       );
       this.emitSession(made.session.id);
-      return { session: this.getSession(made.session.id)!, treeId: made.treeId };
+      return { session: this.sessions.getSession(made.session.id)!, treeId: made.treeId };
     });
   }
 
@@ -713,10 +677,13 @@ export class AppStore {
       this.db.run("UPDATE sessions SET title = ? WHERE id = ?", agent.name, made.session.id);
       this.db.run("UPDATE agents SET home_session_id = ? WHERE id = ?", made.session.id, agentId);
       this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.agents.getAgent(agentId)! });
-      this.events.append(GLOBAL_STREAM, { type: "session.upserted", session: this.getSession(made.session.id)! });
+      this.events.append(GLOBAL_STREAM, {
+        type: "session.upserted",
+        session: this.sessions.getSession(made.session.id)!,
+      });
       if (this.agents.companion().agentId === agentId)
         this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.agents.companion() });
-      return { session: this.getSession(made.session.id)!, treeId: made.treeId };
+      return { session: this.sessions.getSession(made.session.id)!, treeId: made.treeId };
     });
   }
 
@@ -744,7 +711,7 @@ export class AppStore {
     replacedMessageId: string;
   }): void {
     this.tx(() => {
-      const session = this.getSessionRow(input.sessionId);
+      const session = this.sessions.getSessionRow(input.sessionId);
       if (!session) return;
       const now = this.clock.now();
       if (session.pi_conversation_id !== null)
@@ -935,7 +902,7 @@ export class AppStore {
     firstUser: boolean;
   }): void {
     this.tx(() => {
-      const session = this.getSessionRow(input.sessionId);
+      const session = this.sessions.getSessionRow(input.sessionId);
       if (!session) return;
       this.referenceAttachments(session.id, input.runId, input.attachments ?? []);
       for (const file of input.attachments ?? [])
@@ -949,7 +916,7 @@ export class AppStore {
             "input",
           );
           const labels = this.db.get<{ taint: string }>("SELECT taint FROM library_files WHERE id = ?", file.fileId);
-          if (labels) this.addTaint(session.id, JSON.parse(labels.taint) as TaintLabel[]);
+          if (labels) this.sessions.addTaint(session.id, JSON.parse(labels.taint) as TaintLabel[]);
         }
       // Only a chat you started yourself is titled from its first message; the others have a title from the start.
       if (input.firstUser && session.origin === "user" && input.role === "user")
@@ -996,7 +963,7 @@ export class AppStore {
           created: false,
           deleted: prior.deleted_at !== null,
         };
-      const caller = this.getSessionRow(input.callerId);
+      const caller = this.sessions.getSessionRow(input.callerId);
       if (!caller) throw new SpawnRefused("The calling session no longer exists.");
       if (caller.origin !== "home")
         throw new SpawnRefused("Only an agent's home chat can start worker sessions. Complete the task here yourself.");
@@ -1006,7 +973,7 @@ export class AppStore {
         throw new SpawnRefused(
           `Sessions can only be nested ${input.maxDepth} deep; this session is already at the limit, so it cannot start another. Do the work here instead.`,
         );
-      const active = this.childrenOf(caller.id).filter((c) => this.hasUnfinishedRun(c.id)).length;
+      const active = this.sessions.childrenOf(caller.id).filter((c) => this.hasUnfinishedRun(c.id)).length;
       if (active >= input.maxActive)
         throw new SpawnRefused(
           `You already have ${active} sessions running (the limit is ${input.maxActive}). Wait for some to report back, or cancel one.`,
@@ -1038,7 +1005,7 @@ export class AppStore {
         now,
         now,
       );
-      return { session: this.getSession(sessionId)!, treeId, created: true, deleted: false };
+      return { session: this.sessions.getSession(sessionId)!, treeId, created: true, deleted: false };
     });
   }
 
@@ -1088,27 +1055,11 @@ export class AppStore {
         source.id,
       );
       this.touchSession(sessionId, input.preview);
-      return this.getSession(sessionId)!;
+      return this.sessions.getSession(sessionId)!;
     });
   }
 
   // ---- policy: profile, taint, notices and approval messages ---------------------------------------------------------
-
-  addTaint(sessionId: string, labels: readonly TaintLabel[]): boolean {
-    return this.sessions.addTaint(sessionId, labels);
-  }
-
-  setProfile(sessionId: string, profile: ProfileInput): void {
-    this.sessions.setProfile(sessionId, profile);
-  }
-
-  setSessionTitle(sessionId: string, title: string): void {
-    this.sessions.setSessionTitle(sessionId, title);
-  }
-
-  setSessionPinned(sessionId: string, pinned: boolean): void {
-    this.sessions.setSessionPinned(sessionId, pinned);
-  }
 
   // ---- imported chats (docs/importing.md) ----------------------------------------------------------------------------
 
@@ -1164,7 +1115,7 @@ export class AppStore {
     files: readonly { runId: string; attachment: Attachment }[];
   }): boolean {
     return this.tx(() => {
-      if (!this.getSessionRow(input.sessionId)) return false;
+      if (!this.sessions.getSessionRow(input.sessionId)) return false;
       for (const { runId, attachment } of input.files) {
         this.db.run(
           "UPDATE attachments SET session_id = ? WHERE id = ? AND session_id = ''",
@@ -1189,7 +1140,7 @@ export class AppStore {
   }
 
   emitSession(sessionId: string): void {
-    const session = this.getSession(sessionId);
+    const session = this.sessions.getSession(sessionId);
     if (!session) return;
     this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
     this.viewChanged(sessionId);
@@ -1204,7 +1155,7 @@ export class AppStore {
    */
   recordAgentEntry(sessionId: string, at: number, itemId: string | null, emit = true): void {
     this.tx(() => {
-      if (!this.getSessionRow(sessionId)) return;
+      if (!this.sessions.getSessionRow(sessionId)) return;
       const added = this.db.run(
         "INSERT OR IGNORE INTO agent_entries (session_id, item_id, at) VALUES (?, ?, ?)",
         sessionId,
@@ -1231,7 +1182,7 @@ export class AppStore {
    */
   markRead(sessionId: string, marker: ReadMarker): ReadMarkerResponse {
     return this.tx(() => {
-      const row = this.getSessionRow(sessionId);
+      const row = this.sessions.getSessionRow(sessionId);
       if (!row) throw notFound("That session does not exist.");
       const current = this.readMarker(sessionId);
       if (current && current.at >= marker.at) return { marker: current, unread: row.unread };
@@ -1263,13 +1214,13 @@ export class AppStore {
 
   /** A line from the app (not the agent) in a session's chat: written into its Pi conversation. */
   addNotice(sessionId: string, text: string, runId: string | null = null): void {
-    if (!this.getSessionRow(sessionId)) return;
+    if (!this.sessions.getSessionRow(sessionId)) return;
     this.transcript?.notice(sessionId, text, runId);
   }
 
   /** A trigger's line in a chat (the agent's home chat): a notify message, a report, a failure or a self-pause. It starts no run. */
   addTriggerMessage(sessionId: string, trigger: TriggerMessage): void {
-    if (!this.getSessionRow(sessionId)) return;
+    if (!this.sessions.getSessionRow(sessionId)) return;
     this.transcript?.triggerLine(sessionId, trigger);
     this.touchSession(sessionId, collapse(trigger.text));
   }
@@ -1286,7 +1237,7 @@ export class AppStore {
     text: string;
   }): string | undefined {
     return this.tx(() => {
-      if (!this.getSessionRow(input.sessionId)) return undefined;
+      if (!this.sessions.getSessionRow(input.sessionId)) return undefined;
       const id = newId("ovl", this.clock.now());
       this.db.run(
         "INSERT INTO overlays (id, session_id, kind, ref_id, run_id, task_id, entry_id, json, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -1326,7 +1277,7 @@ export class AppStore {
           textFor(row.session_id),
           row.id,
         );
-        if (this.getSessionRow(row.session_id)) this.viewChanged(row.session_id);
+        if (this.sessions.getSessionRow(row.session_id)) this.viewChanged(row.session_id);
       }
     });
   }
@@ -1384,7 +1335,7 @@ export class AppStore {
   /** The session's browser window as last seen (null: it has none). Announced as `session.upserted` when it changed. */
   setBrowser(sessionId: string, page: { url: string; title: string; device?: string } | null): void {
     this.tx(() => {
-      const row = this.getSessionRow(sessionId);
+      const row = this.sessions.getSessionRow(sessionId);
       if (!row) return;
       const device = page?.device ?? null;
       if (
@@ -1445,7 +1396,7 @@ export class AppStore {
       body: flat(input.bodyIsMarkdown ? replyPreview(input.body) : input.body, 200),
       path: input.sessionId ? `#/s/${input.sessionId}` : "#/",
     };
-    const session = this.getSessionRowAny(input.sessionId);
+    const session = this.sessions.getSessionRowAny(input.sessionId);
     this.db.run(
       "INSERT OR IGNORE INTO outbox (request_id, tree_id, session_id, kind, payload, state, created_at) VALUES (?, ?, ?, 'notify', ?, 'pending', ?)",
       `notify:${input.event}:${input.dedupe}`,
@@ -1459,7 +1410,7 @@ export class AppStore {
 
   /** Writes a line for an agent's home conversation to the outbox, once per `requestId`, in the caller's transaction (so it exists exactly when the thing it tells of does). */
   queueHomeNote(input: { sessionId: string; requestId: string; text: string; trigger?: TriggerMessage }): void {
-    const session = this.getSessionRowAny(input.sessionId);
+    const session = this.sessions.getSessionRowAny(input.sessionId);
     this.db.run(
       "INSERT OR IGNORE INTO outbox (request_id, tree_id, session_id, kind, payload, state, created_at) VALUES (?, ?, ?, 'home_note', ?, 'pending', ?)",
       input.requestId,
@@ -1487,7 +1438,7 @@ export class AppStore {
       const runId = (JSON.parse(existing.payload) as { runId?: string }).runId ?? "";
       return { runId, messageId: userItemId(runId) };
     }
-    const session = this.getSessionRow(input.sessionId);
+    const session = this.sessions.getSessionRow(input.sessionId);
     if (!session) throw notFound("That session does not exist.");
     const now = this.clock.now();
     const runId = newId("run", now);
@@ -1528,7 +1479,7 @@ export class AppStore {
   pendingAdmissions(): { row: OutboxRow; admission: QueuedAdmission & { runId: string } }[] {
     return this.pendingOutbox("admit").map((row) => {
       const admission = JSON.parse(row.payload) as QueuedAdmission & { runId: string };
-      const session = this.getSessionRow(admission.sessionId);
+      const session = this.sessions.getSessionRow(admission.sessionId);
       if (session) this.#registerQueued(session, admission, row.created_at);
       return { row, admission };
     });
@@ -1589,7 +1540,7 @@ export class AppStore {
       const fresh = this.db.get<OutboxRow>("SELECT * FROM outbox WHERE id = ?", row.id);
       if (fresh?.state !== "pending") return undefined;
       const payload = JSON.parse(fresh.payload) as { parentId?: string; report?: SessionReport };
-      const parent = payload.parentId ? this.getSessionRow(payload.parentId) : undefined;
+      const parent = payload.parentId ? this.sessions.getSessionRow(payload.parentId) : undefined;
       if (!parent || !payload.report) {
         this.db.run("UPDATE outbox SET state = 'dropped', payload = '{}' WHERE id = ?", fresh.id);
         return undefined;
@@ -1612,8 +1563,8 @@ export class AppStore {
   reportDelivered(row: OutboxRow, parentId: string, report: SessionReport, reportRunId?: string): void {
     this.tx(() => {
       // What the child read, the parent now knows: it gains the child's taint labels.
-      const child = this.getSessionRowAny(report.sessionId);
-      if (child) this.addTaint(parentId, JSON.parse(child.taint) as TaintLabel[]);
+      const child = this.sessions.getSessionRowAny(report.sessionId);
+      if (child) this.sessions.addTaint(parentId, JSON.parse(child.taint) as TaintLabel[]);
       if (reportRunId) {
         const moved = this.db.run(
           `UPDATE overlays SET run_id = ? WHERE session_id = ? AND kind = 'approval' AND run_id IS NULL
@@ -1667,7 +1618,7 @@ export class AppStore {
         workspace ? JSON.stringify(workspace) : null,
         treeId,
       );
-      for (const row of this.treeSessions(treeId)) this.emitSession(row.id);
+      for (const row of this.sessions.treeSessions(treeId)) this.emitSession(row.id);
     });
   }
 
@@ -1715,7 +1666,7 @@ export class AppStore {
   titleSource(runId: string): { sessionId: string; current: string; user: string; reply: string } | undefined {
     const source = this.#titleSources.get(runId);
     this.#titleSources.delete(runId);
-    const session = source ? this.getSessionRow(source.sessionId) : undefined;
+    const session = source ? this.sessions.getSessionRow(source.sessionId) : undefined;
     if (!source || !session || session.origin !== "user") return undefined;
     if (session.title !== (collapse(source.user).slice(0, 60) || NEW_CHAT_TITLE)) return undefined;
     return { sessionId: session.id, current: session.title, user: source.user, reply: source.reply };
@@ -1753,7 +1704,7 @@ export class AppStore {
       if (status !== "completed" && status !== "failed" && status !== "cancelled") return;
       const error = runError(run);
       const now = this.clock.now();
-      const session = this.getSessionRowAny(run.session_id);
+      const session = this.sessions.getSessionRowAny(run.session_id);
       if (!session) return;
       this.db.run("UPDATE sessions SET last_run_status = ? WHERE id = ?", status, session.id);
       // A tool call that never got a result (the run was cancelled or failed under it) is closed with the run.
@@ -1912,8 +1863,8 @@ export class AppStore {
     reply: { attachments?: Attachment[] } | undefined,
     body: string,
   ): void {
-    const child = this.getSessionRow(run.session_id); // a session being deleted no longer reports
-    const parent = this.getSessionRow(parentId);
+    const child = this.sessions.getSessionRow(run.session_id); // a session being deleted no longer reports
+    const parent = this.sessions.getSessionRow(parentId);
     if (!child || !parent) return;
     const summary = outcome === "cancelled" ? "" : body.slice(0, SESSION_REPORT_INLINE_MAX);
     // A continue's answer is shown as the reply to the input it went on with, so that is the message to read.
@@ -2001,7 +1952,7 @@ export class AppStore {
         this.events.append(sessionStream(id), { type: "session.removed", sessionId: id });
       }
       for (const id of ids) {
-        for (const child of this.childrenOf(id)) {
+        for (const child of this.sessions.childrenOf(id)) {
           this.db.run("UPDATE sessions SET parent_session_id = NULL WHERE id = ?", child.id);
           this.touchSession(child.id);
         }
@@ -2128,7 +2079,7 @@ export class AppStore {
           at - SESSION_ACTIVITY_TOUCH_MS,
         ).changes > 0;
       if (!changed) return;
-      const session = this.getSession(sessionId);
+      const session = this.sessions.getSession(sessionId);
       if (session) this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
     });
     return changed;
@@ -2136,7 +2087,7 @@ export class AppStore {
 
   /** Recomputes status, bumps updatedAt, optionally sets the preview, and emits `session.upserted` on both streams. */
   touchSession(sessionId: string, preview?: string): void {
-    const row = this.getSessionRow(sessionId);
+    const row = this.sessions.getSessionRow(sessionId);
     if (!row) return;
     const active = this.runs.nonTerminal(sessionId).length;
     const approvals = this.db.get<{ n: number; checkpoint: number | null }>(
@@ -2170,7 +2121,7 @@ export class AppStore {
       preview === undefined ? row.preview : preview.slice(0, 200),
       sessionId,
     );
-    const session = this.getSession(sessionId)!;
+    const session = this.sessions.getSession(sessionId)!;
     this.events.append(GLOBAL_STREAM, { type: "session.upserted", session });
     this.viewChanged(sessionId);
   }

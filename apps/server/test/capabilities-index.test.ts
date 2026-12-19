@@ -35,7 +35,7 @@ function render(world: World, agentId: string): string | undefined {
   const ext = createCapabilitiesExtension({
     treeId: "tree",
     catalog: new ToolCatalog(),
-    store: { sessionByConversation: (_t: string, c: string) => ({ agent_id: c }) } as unknown as AppStore,
+    store: { sessions: { sessionByConversation: (_t: string, c: string) => ({ agent_id: c }) } } as unknown as AppStore,
     groups: { deferredGroups: () => world.groups } as unknown as ToolGroups,
     skills: {
       list: (id: string) => world.skills[id] ?? [],

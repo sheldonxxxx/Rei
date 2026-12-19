@@ -69,7 +69,7 @@ describe("MCP contentEncoding: base64 file references", () => {
     const id = await chat(s);
     const { store, approvals, mcp, adapter } = s.host.plane;
     const attachments = adapter.attachments!;
-    const session = store.getSessionRow(id)!;
+    const session = store.sessions.getSessionRow(id)!;
     store.db.run("UPDATE sessions SET pi_conversation_id = ? WHERE id = ?", "conv-file-refs", id);
 
     const payloadBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);

@@ -29,7 +29,7 @@ async function setup() {
   // Opens the tree.
   await callTool(s, id, "search_capabilities", { load: ["notes__search_notes"] });
   const trees = s.host.plane.adapter.trees;
-  const treeId = s.host.plane.store.getSessionRow(id)!.tree_id;
+  const treeId = s.host.plane.store.sessions.getSessionRow(id)!.tree_id;
   const tree = trees.get(treeId)!;
   expect(tree).toBeDefined();
   const settle = () => trees.syncConnectors();
@@ -163,7 +163,7 @@ describe("connector changes in an open conversation", () => {
   it("follows the agent's connector access: revoked, its tools go; granted again, they come back", async () => {
     const { s, id, settle } = await setup();
     const { store } = s.host.plane;
-    const agentId = store.getSessionRow(id)!.agent_id;
+    const agentId = store.sessions.getSessionRow(id)!.agent_id;
     store.agents.updateAgentSettings(agentId, { allowedConnectorIds: [] });
     await settle();
     expect(await registered(s, id)).not.toContain("- Notes (");

@@ -246,7 +246,7 @@ export class BrowserService {
 
   /** The state the PWA starts from after a restart: no window survives it, so no session shows one (a takeover still waiting keeps its card). */
   start(): void {
-    for (const id of this.#store.sessionsWithBrowser())
+    for (const id of this.#store.sessions.sessionsWithBrowser())
       if (!this.#takeovers.openFor(id)) this.#store.setBrowser(id, null);
   }
 
@@ -671,7 +671,7 @@ export class BrowserService {
    * their signed-in accounts, so reading it marks the chat as holding private data (ADR 0033 decision 10).
    */
   pageRead(sessionId: string): void {
-    if (this.#wins.get(sessionId)?.device !== undefined) this.#store.addTaint(sessionId, ["private"]);
+    if (this.#wins.get(sessionId)?.device !== undefined) this.#store.sessions.addTaint(sessionId, ["private"]);
   }
 
   takeNotes(sessionId: string): string[] {
@@ -1098,7 +1098,7 @@ export class BrowserService {
   /** A private session's navigations stay inside the sites it opened with browser_open or was granted; others go anywhere. */
   #allowNavigation(sessionId: string, url: URL): boolean {
     if (url.protocol !== "http:" && url.protocol !== "https:") return true;
-    const row = this.#store.getSessionRow(sessionId);
+    const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) return false;
     if (!(JSON.parse(row.taint) as TaintLabel[]).includes("private")) return true;
     const host = url.hostname.toLowerCase();
@@ -1148,7 +1148,7 @@ export class BrowserService {
     this.driver.setNavigationGuard(sessionId, control ? null : (url) => this.#allowNavigation(sessionId, url));
     if (control) {
       const open = this.#takeovers.openFor(sessionId);
-      const session = this.#store.getSessionRow(sessionId);
+      const session = this.#store.sessions.getSessionRow(sessionId);
       const agent = session ? this.#store.agents.getAgent(session.agent_id)?.name : undefined;
       this.driver.setTakeover?.(sessionId, {
         active: true,

@@ -42,7 +42,7 @@ describe("home window start within a run", () => {
   it("keeps a home request's prefix byte-identical across a failed tool call that pushes it over budget", () => {
     const store = {
       metaGet: (key: string) => (key === "home_context" ? JSON.stringify({ maxTokens: 1_200 }) : undefined),
-      getSessionRow: () => ({ origin: "home" }),
+      sessions: { getSessionRow: () => ({ origin: "home" }) },
       getRun: () => ({ id: "run-5", created_at: 5 }),
       runs: { forSession: () => [], get: () => undefined },
     } as unknown as AppStore;

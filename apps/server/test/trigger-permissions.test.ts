@@ -59,7 +59,8 @@ const finished = (s: WebServer, t: Trigger) =>
     20_000,
     "the trigger run to finish",
   );
-const taintOf = (s: WebServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: WebServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 const approvalsOf = (s: WebServer, id: string) =>
   s.host.plane.store.db.all<{ id: string }>("SELECT id FROM approvals WHERE session_id = ?", id);
 
@@ -144,7 +145,7 @@ describe("a trigger's run uses the chat's table", () => {
     for (const profile of levels)
       for (const taint of taints) {
         const rowOf = (id: string) => ({
-          ...s.host.plane.store.getSessionRow(id)!,
+          ...s.host.plane.store.sessions.getSessionRow(id)!,
           profile,
           taint: JSON.stringify(taint),
         });

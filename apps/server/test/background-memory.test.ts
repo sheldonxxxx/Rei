@@ -46,7 +46,7 @@ it("uses one global threshold with independent session windows, native no-change
   expect(detail.body.sources).toHaveLength(2);
   expect(detail.body.attempts[0].model).toBeTruthy();
   expect(detail.body.changes).toEqual([]);
-  expect(plane.store.listSessions().some((s) => s.id.startsWith("bg_"))).toBe(false);
+  expect(plane.store.sessions.listSessions().some((s) => s.id.startsWith("bg_"))).toBe(false);
 });
 
 it("reconsiders each remainder when global N changes and starts fresh after disable", async () => {

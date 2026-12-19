@@ -72,7 +72,7 @@ function setupEnv(opts: { supportsAudio?: boolean; workspaces?: WorkspaceManager
   const clock: Clock = { now: () => 1_700_000_000_000 };
   const store = new AppStore(db, clock, new EventLog(clock));
   const { agent, session } = store.seedDefaultAgent();
-  const treeId = store.getSessionRow(session.id)!.tree_id;
+  const treeId = store.sessions.getSessionRow(session.id)!.tree_id;
   const objects = new FolderFileObjectStore(join(dir, "objects"));
   const registry = new ObjectRegistry(db, clock);
   const spool = new FolderUploadSpool(join(dir, "upload-spool"));

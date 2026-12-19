@@ -44,7 +44,7 @@ export function createPluginsExtension(deps: {
 }) {
   const { treeId, store, plugins, catalog } = deps;
   const caller = (conversation: unknown) => {
-    const s = store.sessionByConversation(treeId, String(conversation));
+    const s = store.sessions.sessionByConversation(treeId, String(conversation));
     if (!s) throw new Invalid("This session is unavailable.");
     return s;
   };

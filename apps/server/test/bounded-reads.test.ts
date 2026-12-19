@@ -75,7 +75,7 @@ describe("bounded reads of large files", () => {
     const id = await chat(s);
     const file: LibraryFile = (await post(s, "/api/files", "form.pdf", "%PDF-1.7")).file;
     const library = s.host.plane.adapter.attachments!.library!;
-    const session = s.host.plane.store.getSessionRow(id)!;
+    const session = s.host.plane.store.sessions.getSessionRow(id)!;
     const source = { type: "library" as const, fileId: file.id, versionId: file.current.versionId };
     const read = await readUploadSource(source, session, { library }, BACKGROUND_CONTEXT);
     expect(new TextDecoder().decode(read.bytes)).toBe("%PDF-1.7");

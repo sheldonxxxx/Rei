@@ -223,7 +223,7 @@ export class TriggerStore {
   }
 
   toRunSummary(r: TriggerRunRow): TriggerRunSummary {
-    const sessionLive = r.session_id !== null && this.app.getSessionRow(r.session_id) !== undefined;
+    const sessionLive = r.session_id !== null && this.app.sessions.getSessionRow(r.session_id) !== undefined;
     const status: TriggerRunStatus =
       r.status === "running" && sessionLive && this.app.isWaiting(r.session_id!)
         ? "waiting"

@@ -12,7 +12,7 @@ afterEach(async () => {
   server = undefined;
 });
 
-const agentOf = (s: WebServer, id: string): string => s.host.plane.store.getSessionRow(id)!.agent_id;
+const agentOf = (s: WebServer, id: string): string => s.host.plane.store.sessions.getSessionRow(id)!.agent_id;
 const setMode = (s: WebServer, id: string, networkMode: string) =>
   s.client.call("PATCH", `/api/agents/${agentOf(s, id)}`, { body: { networkMode } });
 const sent = (s: WebServer) => s.search.reads.map((r) => (r.body as { localNetworks?: unknown }).localNetworks);

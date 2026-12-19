@@ -213,7 +213,7 @@ describe("search result limits", () => {
       treeId: "tr_1",
       groups: new ToolGroups(),
       store: {
-        sessionByConversation: () => ({ id: "ses_1", agent_id: "ag_1" }),
+        sessions: { sessionByConversation: () => ({ id: "ses_1", agent_id: "ag_1" }) },
         metaGet: () => JSON.stringify({ discovery: { maxConnectorTools: 15 } }),
       },
       connectors: {

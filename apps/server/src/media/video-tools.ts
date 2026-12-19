@@ -176,7 +176,7 @@ export function createMediaExtension(deps: MediaExtensionDeps): Extension {
       execute: async (rawArgs, api, context) => {
         try {
           const args = rawArgs as VideoReadArgs;
-          const session = store.sessionByConversation(treeId, String(api.conversationId));
+          const session = store.sessions.sessionByConversation(treeId, String(api.conversationId));
           if (!session) throw new Error("No active chat session is available for video_read.");
 
           const source = validateSourceSelector(args);

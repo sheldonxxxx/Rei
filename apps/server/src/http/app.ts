@@ -706,7 +706,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, sessionUsageRoute, contract, (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return readSessionUsage(store.db, id, providerNames());
   });
   mountRoute(app, usageCallersRoute, contract, () => readUsageCallers(deps.providers));
@@ -741,8 +741,8 @@ export function createApp(deps: AppDeps): Hono {
   }));
   mountRoute(app, listSessionsRoute, contract, (_c, { query }) =>
     query.paged === "1"
-      ? store.sessionPage(query.agent, query.before, 30, { triggers: query.triggers === "1" })
-      : { sessions: store.listSessions() },
+      ? store.sessions.sessionPage(query.agent, query.before, 30, { triggers: query.triggers === "1" })
+      : { sessions: store.sessions.listSessions() },
   );
   mountRoute(app, createSessionRoute, contract, (_c, { body }) => {
     const target = body.agentId ?? store.agents.defaultAgentId();
@@ -917,7 +917,7 @@ export function createApp(deps: AppDeps): Hono {
         return {
           ...job,
           summary: {
-            sessionTitle: job.session_id ? (store.getSessionRow(job.session_id)?.title ?? null) : null,
+            sessionTitle: job.session_id ? (store.sessions.getSessionRow(job.session_id)?.title ?? null) : null,
             agentName: store.agents.getAgent(job.agent_id)?.name ?? null,
             provider: last?.provider ?? null,
             model: last?.model ?? null,
@@ -1152,7 +1152,7 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, editLogRoute, contract, (_c, { query }) => ({ entries: store.editLog(query.limit ?? 50) }));
   mountRoute(app, sessionContextRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     type ContextStep = {
       payload_blob: string | null;
       loaded_tools: string | null;
@@ -1194,22 +1194,24 @@ export function createApp(deps: AppDeps): Hono {
       updatedAt: row?.started_at ?? null,
       breakdown,
     };
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return body;
   });
   mountRoute(app, sessionSummaryRoute, contract, (c) => {
-    const session = store.getSession(param(c, "id"));
+    const session = store.sessions.getSession(param(c, "id"));
     if (!session) throw notFound("That session does not exist.");
     return { session };
   });
-  mountRoute(app, relatedSessionsRoute, contract, (c) => ({ sessions: store.relatedSessions(param(c, "id")) }));
+  mountRoute(app, relatedSessionsRoute, contract, (c) => ({
+    sessions: store.sessions.relatedSessions(param(c, "id")),
+  }));
   mountRoute(app, getSessionRoute, contract, async (c) => {
     const id = param(c, "id");
-    const session = store.getSession(id);
+    const session = store.sessions.getSession(id);
     if (!session) throw notFound("That session does not exist.");
     const view = await adapter.views.view(id);
     return {
-      session: await adapter.views.withForkSource(store.getSession(id) ?? session),
+      session: await adapter.views.withForkSource(store.sessions.getSession(id) ?? session),
       messages: view.items,
       runs: view.runs,
       before: view.before,
@@ -1218,7 +1220,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, transcriptRoute, contract, async (c, { query }) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const view = await adapter.views.view(id, {
       before: query.before,
       ...(query.limit !== undefined ? { limit: query.limit } : {}),
@@ -1227,13 +1229,13 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, continueRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return adapter.continueRun(id);
   });
   mountRoute(app, uploadAttachmentRoute, contract, async (c) => {
     if (!deps.attachments) throw new HttpError(503, "unavailable", "Uploads are unavailable.");
     const id = param(c, "id");
-    const session = store.getSessionRow(id);
+    const session = store.sessions.getSessionRow(id);
     if (!session) throw notFound("That session does not exist.");
     const attachments = deps.attachments;
     const sandbox = store.agents.agentCapabilities(session.agent_id).sandbox;
@@ -1303,7 +1305,7 @@ export function createApp(deps: AppDeps): Hono {
     if (b.selectedSkills !== undefined && !adapter.skillPreparer)
       throw new HttpError(503, "unavailable", "Skills are unavailable.");
     // An accepted retry remains idempotent even when its referenced chat/connector has since disappeared.
-    if (!store.getSessionRow(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(id)) throw notFound("That session does not exist.");
     const existing = await adapter.commands.knownRequest(id, requestId);
     if (existing) return { messageId: `u:${existing}`, runId: existing };
     if (!deps.attachments && (b.files !== undefined || b.mentions !== undefined))
@@ -1331,7 +1333,7 @@ export function createApp(deps: AppDeps): Hono {
         all.reduce((n, f) => n + f.size, 0) > MESSAGE_MAX_ATTACHMENT_BYTES
       )
         throw badRequest("bad_request", "Choose at most 10 distinct files totaling at most 2 GiB.");
-      const sessionRow = store.getSessionRow(id)!;
+      const sessionRow = store.sessions.getSessionRow(id)!;
       if (!store.agents.agentCapabilities(sessionRow.agent_id).sandbox) {
         for (const f of all) {
           if (inlineAttachmentKind(f) === null) {
@@ -1356,7 +1358,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   // The skills the composer's `/` list offers: what this session's agent can use now (not the global list).
   mountRoute(app, sessionSkillsRoute, contract, (c) => {
-    const row = store.getSessionRow(param(c, "id"));
+    const row = store.sessions.getSessionRow(param(c, "id"));
     if (!row) throw notFound("That session does not exist.");
     if (!adapter.skillPreparer) throw new HttpError(404, "not_found", "Skills are not available.");
     return { skills: adapter.skillPreparer.options(row.agent_id) };
@@ -1364,16 +1366,16 @@ export function createApp(deps: AppDeps): Hono {
   // Manual compaction (`/compact`): not a message, not a run. Answers with the request's status.
   mountRoute(app, compactRoute, contract, (c, { body: b }) => {
     const id = param(c, "id");
-    if (!store.getSessionRow(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(id)) throw notFound("That session does not exist.");
     return adapter.compactions.request(id, b.requestId, b.instructions);
   });
   mountRoute(app, compactStatusRoute, contract, (c) => {
-    if (!store.getSessionRow(param(c, "id"))) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(param(c, "id"))) throw notFound("That session does not exist.");
     return adapter.compactions.status(param(c, "id"), param(c, "requestId"));
   });
   mountRoute(app, cancelRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return adapter.cancel(id);
   });
 
@@ -1417,7 +1419,7 @@ export function createApp(deps: AppDeps): Hono {
   // ---- Full mode: the trace of a chat, a step in full, and what a fork would leave behind ------------------------
   mountRoute(app, sessionTraceRoute, contract, async (c, { query }) => {
     // The runs come from the session's open tree.
-    if (store.getSessionRow(param(c, "id"))) await adapter.views.ensureOpen(param(c, "id"));
+    if (store.sessions.getSessionRow(param(c, "id"))) await adapter.views.ensureOpen(param(c, "id"));
     return sessionTrace(store, param(c, "id"), query.before, providerNames());
   });
   mountRoute(app, forkPreviewRoute, contract, async (c, { query: { messageId } }) => {
@@ -1449,11 +1451,11 @@ export function createApp(deps: AppDeps): Hono {
   };
   mountRoute(app, updateSessionRoute, contract, async (c, { body: b }) => {
     const id = param(c, "id");
-    const session = store.getSession(id);
+    const session = store.sessions.getSession(id);
     if (!session) throw notFound("That session does not exist.");
     // First, so a refused folder or a busy chat changes nothing else.
     if (b.workspace !== undefined) {
-      const row = store.getSessionRow(id)!;
+      const row = store.sessions.getSessionRow(id)!;
       const stored = checkWorkspace(b.workspace, row.agent_id);
       if (deps.workspaceBinding) await deps.workspaceBinding.setForTree(row.tree_id, stored);
     }
@@ -1466,16 +1468,16 @@ export function createApp(deps: AppDeps): Hono {
     const pinned = b.pinned;
     // "relaxed" from an older client is Standard.
     const profile = b.profile === undefined ? undefined : canonicalProfile(b.profile);
-    if (title !== undefined) store.setSessionTitle(id, title);
-    if (pinned !== undefined) store.setSessionPinned(id, pinned);
+    if (title !== undefined) store.sessions.setSessionTitle(id, title);
+    if (pinned !== undefined) store.sessions.setSessionPinned(id, pinned);
     if (profile !== undefined && profile !== session.profile) {
       store.tx(() => {
-        store.setProfile(id, profile);
+        store.sessions.setProfile(id, profile);
         store.addNotice(id, `Permissions changed to ${PROFILE_LABEL[profile]}.`);
       });
       log.info("session.profile_changed", { sessionId: id, from: session.profile, to: profile });
     }
-    return { session: store.getSession(id)! };
+    return { session: store.sessions.getSession(id)! };
   });
   mountRoute(app, deleteSessionRoute, contract, async (c, { query }) => {
     const homeSessionId = await adapter.deleteSession(param(c, "id"), query.withForks === "1", query.clearHome === "1");
@@ -1638,7 +1640,7 @@ export function createApp(deps: AppDeps): Hono {
         agents: store.agents.listAgents(),
         defaultAgentId: store.agents.defaultAgentId() ?? "",
         companion: store.agents.companion(),
-        sessions: query.paged === "1" ? store.sessionSeed() : store.listSessions(),
+        sessions: query.paged === "1" ? store.sessions.sessionSeed() : store.sessions.listSessions(),
         approvals: adapter.approvals.list(),
         takeovers: deps.browser?.takeovers.list() ?? [],
       }),
@@ -1646,7 +1648,7 @@ export function createApp(deps: AppDeps): Hono {
   );
   mountRoute(app, sessionStreamRoute, contract, (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return viewSseResponse({
       subscribe: (listener) => adapter.views.subscribe(id, listener),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
@@ -1656,7 +1658,7 @@ export function createApp(deps: AppDeps): Hono {
   // ---- the browser window: state, takeover (the live view itself is a WebSocket, see node/browser-live.ts) ----------------
   mountRoute(app, sessionBrowserRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const browser = deps.browser;
     const body: BrowserStateResponse = browser
       ? browser.takeovers.state(id)
@@ -1666,7 +1668,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, startTakeoverRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const browser = deps.browser;
     if (!browser) throw new HttpError(409, "no_window", "The browser is not available.");
     try {
@@ -1745,7 +1747,7 @@ export function createApp(deps: AppDeps): Hono {
       if (!row) throw notFound("That trigger does not exist.");
       const stored = checkWorkspace(body.workspace, row.agent_id);
       // An ongoing trigger's chat moves with it.
-      const ongoing = row.ongoing_session_id ? store.getSessionRow(row.ongoing_session_id) : undefined;
+      const ongoing = row.ongoing_session_id ? store.sessions.getSessionRow(row.ongoing_session_id) : undefined;
       if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored);
       t.store.setWorkspace(row.id, stored);
     }

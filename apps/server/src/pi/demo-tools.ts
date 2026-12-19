@@ -88,7 +88,7 @@ export function createDemoExtension(
   catalog: ToolCatalog,
 ): Extension {
   const sessionOf = (conversationId: unknown): string | null =>
-    store.sessionByConversation(treeId, String(conversationId))?.id ?? null;
+    store.sessions.sessionByConversation(treeId, String(conversationId))?.id ?? null;
 
   const readWeb = policyTool(
     catalog,

@@ -112,7 +112,7 @@ export function browserLiveUpgrade(deps: BrowserLiveDeps): UpgradeHandler {
         }
         const device = await deps.auth.device(bearer ?? cookieValue(req.headers.cookie, SESSION_COOKIE));
         if (!device) return deny();
-        if (!deps.store.getSession(sessionId)) return deny();
+        if (!deps.store.sessions.getSession(sessionId)) return deny();
         if (ws.readyState !== ws.OPEN) return;
         unwatchRevocation = deps.auth.watchDeviceRevocation(device.id, deny);
         if (!unwatchRevocation) return deny();

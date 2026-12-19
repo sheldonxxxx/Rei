@@ -42,7 +42,7 @@ export interface SkillToolsDeps {
 export function createSkillsExtension(deps: SkillToolsDeps): Extension {
   const { treeId, store, skills, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const read = (operation: string, summary: ToolPolicy["summary"]): ToolPolicy => ({
     actionClass: "read_internal",
     connector: SKILLS_CONNECTOR,

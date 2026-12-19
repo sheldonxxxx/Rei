@@ -23,7 +23,7 @@ async function setup(annotations: Parameters<typeof tool>[2] = { readOnlyHint: t
   const s = server;
   const id = await chat(s);
   const { store, approvals, mcp } = s.host.plane;
-  const session = store.getSessionRow(id)!;
+  const session = store.sessions.getSessionRow(id)!;
   store.db.run("UPDATE sessions SET pi_conversation_id = ? WHERE id = ?", "fixture-conversation", id);
   const catalog = new ToolCatalog();
   const directory = new ConnectorToolDirectory({ mcp, store });
@@ -182,7 +182,7 @@ it("normalizes schema key order, preserves taint, and leaves calls unsafe to rep
   f.gw.tools.get("con_fixture")![0]!.inputSchema = { properties: { q: { type: "string" } }, type: "object" };
   expect((await f.execute()).isError).not.toBe(true);
   expect(f.gw.calls).toHaveLength(1);
-  expect(JSON.parse(f.store.getSessionRow(f.id)!.taint)).toEqual(["external", "private"]);
+  expect(JSON.parse(f.store.sessions.getSessionRow(f.id)!.taint)).toEqual(["external", "private"]);
   expect(f.call.replay).not.toBe("safe");
   // Inspection and execution each refresh the catalog, despite the warm cache from registration and trust().
   expect(f.gw.requests.filter((r) => r.path.endsWith("/tools"))).toHaveLength(4);
@@ -402,7 +402,7 @@ it("does not substitute another approval when the specifically resumed one-call 
     first.id,
   );
   const second = f.approvals.findOrCreate({
-    session: f.store.getSessionRow(f.id)!,
+    session: f.store.sessions.getSessionRow(f.id)!,
     runId: null,
     assignedBy: null,
     tool: row.tool,
@@ -434,7 +434,7 @@ it("rejects taint added after inspection before dispatch", async () => {
   f.store.db.run("INSERT INTO connector_settings (connector_id, holds_private) VALUES ('con_fixture', 0)");
   await f.trust();
   await f.before();
-  f.store.addTaint(f.id, ["private"]);
+  f.store.sessions.addTaint(f.id, ["private"]);
   await f.blocked();
 });
 
@@ -443,7 +443,7 @@ it("keeps the independent credential/takeover refusal even for an automatic MCP 
   expect(
     evaluateTool(
       f.approvals,
-      f.store.getSessionRow(f.id)!,
+      f.store.sessions.getSessionRow(f.id)!,
       {
         actionClass: "credentials",
         connector: "mcp",
