@@ -32,7 +32,12 @@ struct Sidebar: View {
       List(selection: selection) {
         Section {
           ForEach(Self.destinations, id: \.id) { item in
-            Label(item.name, systemImage: item.icon).tag(SidebarDestination.area(item.id))
+            Label {
+              Text(item.name)
+            } icon: {
+              Image(systemName: item.icon).foregroundStyle(Ink.support)
+            }
+            .tag(SidebarDestination.area(item.id))
           }
         }
         waitingSection
@@ -41,8 +46,6 @@ struct Sidebar: View {
         chatSections
       }
       .listStyle(.sidebar)
-      // Quiet icons in Rei's ink, not the system's blue.
-      .listItemTint(Ink.support)
       footer
     }
     .sheet(isPresented: $searching) { HistorySearchSheet(model: model) }
@@ -130,7 +133,7 @@ struct Sidebar: View {
     .keyboardShortcut("k")
     .help("Search your history (⌘K)")
     .accessibilityLabel("Search your history")
-    .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+    .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
   }
 
   // MARK: Waiting for you
@@ -195,11 +198,15 @@ struct Sidebar: View {
         }
       } header: {
         HStack(spacing: 6) {
-          Text("Waiting for you").foregroundStyle(Ink.attention)
+          Text("Waiting for you")
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Ink.attention)
           Text("\(rows.count)").font(.caption2.bold()).foregroundStyle(Ink.canvas)
             .padding(.horizontal, 5).background(Ink.attention, in: Capsule())
             .accessibilityLabel("\(rows.count) waiting")
         }
+        .frame(minHeight: 24)
+        .padding(.top, 4)
       }
     }
   }
@@ -221,11 +228,15 @@ struct Sidebar: View {
         agentRow(agent).tag(SidebarDestination.chat(agent.homeSessionId))
       }
     } header: {
-      HStack {
-        Text("Agents")
-        Spacer()
-        Button("New Agent", systemImage: "plus") { creatingAgent = true }
-          .labelStyle(.iconOnly).buttonStyle(.borderless).help("New agent")
+      SidebarSectionHeader("Agents") {
+        Button {
+          creatingAgent = true
+        } label: {
+          SidebarHeaderIcon(systemImage: "plus")
+        }
+        .buttonStyle(.plain)
+        .help("New agent")
+        .accessibilityLabel("New Agent")
       }
     }
   }
@@ -233,13 +244,14 @@ struct Sidebar: View {
   private func agentRow(_ agent: Agent) -> some View {
     let home = model.chats.first { $0.id == agent.homeSessionId }
     let current = agent.id == model.agentID
-    return HStack(spacing: 8) {
-      AgentAvatar(value: agent.avatar, size: 24)
+    return HStack(spacing: 9) {
+      AgentAvatar(value: agent.avatar, size: 26)
       Text(agent.name).fontWeight(current ? .semibold : .regular).lineLimit(1)
       Spacer(minLength: 4)
       if let home, (home.unread ?? 0) > 0, home.id != model.selection { SidebarUnread(count: home.unread ?? 0) }
       if let home { SidebarStatus(status: SidebarRules.status(home)) }
     }
+    .padding(.vertical, 1)
     .accessibilityElement(children: .combine)
     .accessibilityValue(current ? "Listed below" : "")
     .contextMenu {
@@ -290,11 +302,15 @@ struct Sidebar: View {
       ($0["status"] == .null || $0["status"] == "active") && SidebarRules.pinActive($0["pinScheduleJson"].text)
     }
     if !spaces.isEmpty {
-      Section("Pinned Spaces") {
+      Section {
         ForEach(spaces, id: \.self) { space in
           HStack(spacing: 8) {
-            Label(space["title"].text.isEmpty ? "Untitled Space" : space["title"].text, systemImage: "square.grid.2x2")
-              .lineLimit(1)
+            Label {
+              Text(space["title"].text.isEmpty ? "Untitled Space" : space["title"].text)
+                .lineLimit(1)
+            } icon: {
+              Image(systemName: "square.grid.2x2").foregroundStyle(Ink.support)
+            }
             Spacer(minLength: 4)
             if space["hasUnreadChanges"].flag {
               Circle().fill(Ink.accent).frame(width: 7, height: 7)
@@ -303,6 +319,8 @@ struct Sidebar: View {
           }
           .tag(SidebarDestination.space(space["id"].text))
         }
+      } header: {
+        SidebarSectionHeader("Pinned Spaces")
       }
     }
   }
@@ -322,38 +340,55 @@ struct Sidebar: View {
       if chats.isEmpty {
         Text(show == .all ? "No chats yet. Start a chat to begin." : "No chats match this filter.")
           .font(.callout).foregroundStyle(Ink.support).selectionDisabled()
+          .padding(.vertical, 4)
       }
     } header: {
-      HStack {
-        Text("Chats")
-        Spacer()
+      SidebarSectionHeader("Chats") {
         filterMenu
-        Button("New Chat", systemImage: "square.and.pencil") { Task { await model.create() } }
-          .labelStyle(.iconOnly).buttonStyle(.borderless).disabled(model.working)
-          .help("New chat with \(model.agent?.name ?? "this agent")")
+        Button {
+          Task { await model.create() }
+        } label: {
+          SidebarHeaderIcon(systemImage: "square.and.pencil", disabled: model.working)
+        }
+        .buttonStyle(.plain)
+        .disabled(model.working)
+        .help("New chat with \(model.agent?.name ?? "this agent")")
+        .accessibilityLabel("New Chat")
       }
     }
     if !pinned.isEmpty {
-      Section("Pinned") { ForEach(pinned) { chatRow($0) } }
+      Section {
+        ForEach(pinned) { chatRow($0) }
+      } header: {
+        SidebarSectionHeader("Pinned")
+      }
     }
     ForEach(SidebarRules.groups(chats.filter { $0.pinned != true }), id: \.label) { group in
-      Section(group.label) { ForEach(group.chats) { chatRow($0) } }
+      Section {
+        ForEach(group.chats) { chatRow($0) }
+      } header: {
+        SidebarSectionHeader(group.label)
+      }
     }
   }
 
   private var filterMenu: some View {
-    Menu {
+    let active = showTriggers || show != .all
+    return Menu {
       Toggle("Hidden trigger sessions", isOn: $showTriggers)
       Divider()
       Picker("Show", selection: $show) {
         ForEach(SidebarShow.allCases) { Text($0.title).tag($0) }
       }.pickerStyle(.inline)
     } label: {
-      Image(systemName: showTriggers || show != .all
-            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+      SidebarHeaderIcon(systemImage: "line.3.horizontal.decrease", active: active)
     }
-    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-    .help("Filter chats").accessibilityLabel("Filter chats")
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Filter chats")
+    .accessibilityLabel("Filter chats")
   }
 
   private func chatRow(_ chat: Chat) -> some View {
@@ -485,6 +520,72 @@ struct Sidebar: View {
   private var footerHelp: String {
     let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     return "Open Settings (⌘,)" + (version.map { " · Rei " + $0 } ?? "")
+  }
+}
+
+/// A quiet sidebar section heading with optional trailing icon actions aligned on a shared horizontal rhythm.
+private struct SidebarSectionHeader<Actions: View>: View {
+  let title: String
+  @ViewBuilder let actions: Actions
+
+  init(_ title: String, @ViewBuilder actions: () -> Actions) {
+    self.title = title
+    self.actions = actions()
+  }
+
+  init(_ title: String) where Actions == EmptyView {
+    self.title = title
+    self.actions = EmptyView()
+  }
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Text(title)
+        .font(.system(size: 11.5, weight: .semibold))
+        .foregroundStyle(Ink.support)
+        .lineLimit(1)
+      Spacer(minLength: 8)
+      if Actions.self != EmptyView.self {
+        HStack(spacing: 2) {
+          actions
+        }
+        .padding(.trailing, 2)
+      }
+    }
+    .frame(minHeight: 24)
+    .padding(.top, 4)
+  }
+}
+
+/// Uniform 24 x 24 icon button / menu label for sidebar section headers, with Engawa hover and active states.
+private struct SidebarHeaderIcon: View {
+  let systemImage: String
+  var active = false
+  var disabled = false
+  @State private var hovering = false
+
+  var body: some View {
+    ZStack(alignment: .topTrailing) {
+      Image(systemName: systemImage)
+        .font(.system(size: 12.5, weight: .medium))
+        .imageScale(.medium)
+        .foregroundStyle(active || hovering ? Ink.primary : Ink.support)
+        .frame(width: 24, height: 24)
+        .background(
+          RoundedRectangle(cornerRadius: 6, style: .continuous).fill(
+            active ? Ink.selected : hovering && !disabled ? Ink.selected.opacity(0.6) : .clear)
+        )
+      if active {
+        Circle()
+          .fill(Ink.accent)
+          .frame(width: 5, height: 5)
+          .padding(3)
+      }
+    }
+    .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    .opacity(disabled ? 0.4 : 1)
+    .onHover { hovering = $0 }
+    .animation(.easeOut(duration: 0.12), value: hovering)
   }
 }
 
