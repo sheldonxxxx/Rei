@@ -18,7 +18,7 @@ This repository is a public, MIT-licensed npm workspace monorepo using TypeScrip
 
 Use Node.js 26 or newer. Run commands from the repository root:
 
-- `npm ci`: install locked workspace dependencies and the local pre-commit hook.
+- `npm ci`: install locked workspace dependencies and the local pre-commit and pre-push hooks.
 - `npm run verify`: run local quality gates, all tests, and the production web build (no deployment). It is `npm run check:static && npm run test:coverage && npm run build`.
 - `npm run check:static`: run only the static checks (format, lint, contract, types, architecture, dependencies, secrets).
 - `npm run format`: format maintained source/configuration files with Biome.
@@ -66,7 +66,7 @@ Android verification is memory-heavy: `apps/android/gradle.properties` gives Gra
 
 ### The Mac app
 
-`apps/macos` is a native SwiftUI client with no npm or Swift package dependencies. `npm run check:macos` runs on a Mac with Xcode 26 or later: it checks that the bundled operation catalog (`apps/macos/Rei/Operations.json`) matches `packages/protocol/generated/openapi.json`, runs the offline checks against the protocol fixtures and builds the app ad hoc signed. When a change alters the published OpenAPI document, regenerate the catalog with `python3 apps/macos/Tests/catalog.py` (Python 3 only, any OS) in the same pull request, or the `macos` job fails. `npm run verify` does not include this check, because it needs Xcode.
+`apps/macos` is a native SwiftUI client with no npm or Swift package dependencies. `npm run check:macos` runs on a Mac with Xcode 26 or later: it checks that the bundled operation catalog (`apps/macos/Rei/Operations.json`) matches `packages/protocol/generated/openapi.json`, runs the offline checks against the protocol fixtures and builds the app ad hoc signed. When a change alters the published OpenAPI document, regenerate the catalog with `python3 apps/macos/Tests/catalog.py` (Python 3 only, any OS) in the same pull request, or the `macos` job fails. `npm run verify` does not include this check, because it needs Xcode. While the CI `macos` job is a placeholder, the Husky pre-push hook runs it when a push changes the Mac app or the protocol files it checks.
 
 ## Production Readiness Standard
 
