@@ -300,27 +300,6 @@ enum ChatRules {
     return out
   }
 
-  /// A run's approval card goes above that run's reply: decide before reading the answer that depended on it.
-  static func liftApprovalCards(_ messages: [Message]) -> [Message] {
-    var replyAt: [String: Int] = [:]
-    for (i, m) in messages.enumerated() where m.role == "assistant" { if let run = m.runId { replyAt[run] = i } }
-    guard !replyAt.isEmpty else { return messages }
-    var byRun: [String: [Message]] = [:]
-    var lifted = Set<String>()
-    for m in messages where m.role == "approval" {
-      guard let run = m.runId, replyAt[run] != nil else { continue }
-      lifted.insert(m.id)
-      byRun[run, default: []].append(m)
-    }
-    guard !lifted.isEmpty else { return messages }
-    var out: [Message] = []
-    for (i, m) in messages.enumerated() {
-      if m.role == "assistant", let run = m.runId, replyAt[run] == i { out += byRun[run] ?? [] }
-      if !lifted.contains(m.id) { out.append(m) }
-    }
-    return out
-  }
-
   /// Runs the assistant started by itself whose only work was saving memory: their reply repeats what was said.
   static func quietRuns(_ runs: [ChatRun], outcomes: [String: String], messages: [Message]) -> Set<String> {
     let yours = Set(messages.filter { $0.role == "user" }.map(\.id))

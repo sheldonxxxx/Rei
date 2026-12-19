@@ -1854,6 +1854,10 @@
             },
             "text": {
               "type": "string"
+            },
+            "at": {
+              "type": "number",
+              "description": "When the agent began writing it."
             }
           },
           "required": [

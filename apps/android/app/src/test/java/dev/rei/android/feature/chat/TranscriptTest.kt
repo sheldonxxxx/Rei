@@ -1,6 +1,7 @@
 package dev.rei.android.feature.chat
 
 import dev.rei.android.data.Message
+import dev.rei.android.data.MessagePart
 import dev.rei.android.data.ReiApproval
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.RunFailure
@@ -27,6 +28,9 @@ class TranscriptTest {
             listOf("once"), "pending", emptyList(), 0, null, null, false, null,
         ),
     )
+
+    private fun decided(id: String, run: String?, at: Long = 0) =
+        approval(id, run).let { it.copy(approval = it.approval!!.copy(status = "approved", createdAt = at)) }
 
     private fun run(id: String, trigger: String?, status: String = "completed") = RunTrace(
         id, status, trigger,
@@ -126,14 +130,44 @@ class TranscriptTest {
     }
 
     @Test
-    fun anApprovalIsLiftedToJustBeforeItsRunsReply() {
-        val messages = listOf(user("u1"), approval("p1", "r1"), reply("a1", "r1"))
+    fun anApprovalSitsAboveAReplyThatOnlyHasItsAnswer() {
+        val messages = listOf(user("u1"), decided("p1", "r1"), reply("a1", "r1"))
         val items = buildTranscript(messages, emptyList(), null, false)
         assertEquals(listOf("u1", "p1", "a1"), keys(items))
 
         // Decided after later chatter, it still sits right above its reply.
-        val later = listOf(user("u1"), approval("p1", "r1"), Message("n", "compaction", "", "complete"), reply("a1", "r1"))
+        val later = listOf(user("u1"), decided("p1", "r1"), Message("n", "compaction", "", "complete"), reply("a1", "r1"))
         assertEquals(listOf("u1", "notice:n", "p1", "a1"), keys(buildTranscript(later, emptyList(), null, false)))
+    }
+
+    @Test
+    fun anApprovalSitsBetweenTheUpdatesAroundIt() {
+        val one = MessagePart.Text("One", 1)
+        val two = MessagePart.Text("Two", 3)
+        val running = reply("a1", "r1", text = "One", status = "streaming").copy(parts = listOf(one))
+        // Just decided: the card is under what was written so far.
+        assertEquals(listOf("u1", "a1", "p1", "thinking"), keys(buildTranscript(listOf(user("u1"), running, decided("p1", "r1", 2)), emptyList(), null, true)))
+
+        val done = reply("a1", "r1", text = "One\n\nTwo").copy(parts = listOf(one, two), forkable = true, finishedAt = 9)
+        val items = buildTranscript(listOf(user("u1"), done, decided("p1", "r1", 2)), emptyList(), null, false)
+        assertEquals(listOf("u1", "a1", "p1", "a1~1"), keys(items))
+        val (head, tail) = items.filterIsInstance<TranscriptItem.Reply>()
+        assertEquals(listOf(one), head.message.parts)
+        assertTrue(head.continues && !head.message.forkable && !head.isLast)
+        assertEquals(listOf(two), tail.message.parts)
+        assertTrue(!tail.continues && tail.message.forkable && tail.isLast)
+        assertEquals(done, tail.whole)
+    }
+
+    @Test
+    fun anApprovalWaitingForAnAnswerIsAlwaysLast() {
+        val done = reply("a1", "r1", text = "One\n\nTwo").copy(parts = listOf(MessagePart.Text("One", 1), MessagePart.Text("Two", 3)))
+        val messages = listOf(user("u1"), done, approval("p1", "r1"), user("u2"))
+        assertEquals(listOf("u1", "a1", "u2", "p1"), keys(buildTranscript(messages, emptyList(), null, true)))
+
+        // Requests decided together stay there until every one is answered.
+        val group = listOf(decided("p1", "r1", 2), approval("p2", "r1")).map { it.copy(approval = it.approval!!.copy(groupId = "g")) }
+        assertEquals(listOf("u1", "a1", "p1", "p2"), keys(buildTranscript(listOf(user("u1"), done) + group, emptyList(), null, true)))
     }
 
     @Test

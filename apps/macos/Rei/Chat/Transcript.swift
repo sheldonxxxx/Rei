@@ -134,7 +134,7 @@ private struct Transcript: View {
     let outcomes = ChatRules.outcomes(all)
     let quiet = ChatRules.quietRuns(room.allRuns, outcomes: outcomes, messages: all)
     let anchors = Self.anchors(room.allRuns, messages: all)
-    let shown = ChatRules.liftApprovalCards(all).filter { m in
+    let shown = Message.placingApprovalCards(all).filter { m in
       if ChatRules.isNoise(m, quiet: quiet) || ChatRules.isApprovalEcho(m) { return false }
       // A trigger that started a reply is a Detail-mode line; its row stays only to hold the run's activity.
       return m.role != "trigger" || m.runId == nil || details
@@ -432,7 +432,7 @@ private struct ChatMessageRow: View {
     .onHover { hover = $0 }
     .sheet(isPresented: $forking) {
       if let id = model.selection {
-        ForkSheet(model: model, chatID: id, messageID: message.id)
+        ForkSheet(model: model, chatID: id, messageID: message.replyID ?? message.id)
       }
     }
   }
@@ -504,7 +504,8 @@ private struct ChatMessageRow: View {
           Label("Thinking", systemImage: "brain").font(.callout).foregroundStyle(Ink.support)
         }
       }
-      if let parts = message.parts, parts.contains(where: { $0.surface != nil }) {
+      // Each update the agent wrote between tool calls is a part, and so a bubble, of its own.
+      if let parts = message.parts, !parts.isEmpty {
         ForEach(parts.indices, id: \.self) { index in
           if let surface = parts[index].surface {
             SurfaceCard(surface: surface, model: model).id(surface["surfaceId"].text)
@@ -759,7 +760,7 @@ private struct ChatMessageRow: View {
     guard let id = model.selection, !branching else { return }
     branching = true
     Task {
-      do { try await model.fork(id, at: message.id) } catch { model.report(error) }
+      do { try await model.fork(id, at: message.replyID ?? message.id) } catch { model.report(error) }
       branching = false
     }
   }

@@ -16,16 +16,28 @@ export function partsText(parts: readonly MessagePart[]): string {
 export const replyText = (text: string, parts: readonly MessagePart[] | undefined): string =>
   parts ? partsText(parts) : text;
 
+/** One piece of a reply's prose, and when the agent began writing it. */
+export interface ReplyUpdate {
+  text: string;
+  at?: number | undefined;
+}
+
+const textPart = ({ text, at }: ReplyUpdate): MessagePart => ({
+  type: "text",
+  text,
+  ...(at === undefined ? {} : { at }),
+});
+
 /**
- * The parts of a reply: the prose written before its tool calls, the surfaces the given runs made in creation order,
- * then the answer text. Undefined when there is neither a lead nor a surface.
+ * The parts of a reply: the prose written before its tool calls (one part per update), the surfaces the given runs made
+ * in creation order, then the answer text. Undefined when there is neither a lead nor a surface.
  */
 export function surfaceParts(
   state: SurfacesState | undefined,
   runIds: readonly string[],
   viewerSessionId: string,
-  text: string,
-  lead = "",
+  answer: ReplyUpdate,
+  lead: readonly ReplyUpdate[] = [],
 ): MessagePart[] | undefined {
   const runs = new Set(runIds);
   const ids = state
@@ -34,11 +46,11 @@ export function surfaceParts(
         return record !== undefined && runs.has(record.runId);
       })
     : [];
-  const before = lead.trim() === "" ? "" : lead;
-  if (ids.length === 0 && before === "") return undefined;
+  const updates = lead.filter((update) => update.text.trim() !== "");
+  if (ids.length === 0 && updates.length === 0) return undefined;
   return [
-    ...(before !== "" ? [{ type: "text" as const, text: before }] : []),
+    ...updates.map(textPart),
     ...ids.map((id) => ({ type: "surface" as const, surface: toSurface(state!.surfaces[id]!, viewerSessionId) })),
-    ...(text !== "" ? [{ type: "text" as const, text }] : []),
+    ...(answer.text.trim() !== "" ? [textPart(answer)] : []),
   ];
 }

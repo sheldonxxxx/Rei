@@ -11,7 +11,6 @@ struct Composer: View {
   let view: Conversation
   let room: ChatRoom
   @State private var cursor = 0
-  @State private var height: CGFloat = 24
   @State private var picker: ComposerPicker?
   @State private var active = 0
   @State private var importing = false
@@ -94,6 +93,9 @@ struct Composer: View {
 
   // MARK: Pieces
 
+  /// Circular, because a continuous corner this close to half the one-line height draws stray ticks at the sides.
+  private static let boxShape = RoundedRectangle(cornerRadius: 24, style: .circular)
+
   /// One line by default: add, text, send. It grows with the text, and files and skills sit above it.
   private var box: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -117,10 +119,7 @@ struct Composer: View {
               .allowsHitTesting(false).accessibilityHidden(true)
           }
           ComposerTextView(
-            text: text, mentions: mentions, cursor: $cursor, height: $height, focusToken: focusToken,
-            changed: edited, key: key
-          )
-          .frame(height: min(max(height, 23), 220))
+            text: text, mentions: mentions, cursor: $cursor, focusToken: focusToken, changed: edited, key: key)
         }
         .padding(.vertical, 5.5)
         if view.busy { stopButton }
@@ -128,8 +127,8 @@ struct Composer: View {
       }
     }
     .padding(8)
-    .background(Ink.card, in: RoundedRectangle(cornerRadius: 24))
-    .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Ink.control).allowsHitTesting(false) }
+    .background(Ink.card, in: Self.boxShape)
+    .overlay { Self.boxShape.strokeBorder(Ink.control).allowsHitTesting(false) }
     .background {
       Button("Send With the Other Choice") { submit(flip: true) }
         .keyboardShortcut(.return, modifiers: .command).disabled(!canSend || room.edit != nil)
@@ -674,15 +673,24 @@ extension Composer {
 
 enum ComposerKey { case submit, up, down, escape, tab }
 
-/// A growing plain-text editor that reports the caret and hands list keys to the composer. Mentions are tinted.
+/// A plain-text editor as tall as its text, from one line up to `maxHeight`, that reports the caret and hands list keys
+/// to the composer. Mentions are tinted.
 struct ComposerTextView: NSViewRepresentable {
   let text: String
   let mentions: [Value]
   @Binding var cursor: Int
-  @Binding var height: CGFloat
   let focusToken: UUID
   let changed: (String, Int) -> Void
   let key: (ComposerKey) -> Bool
+  /// One line with its inset, centered beside the 34-point buttons.
+  private static let minHeight: CGFloat = 23
+  private static let maxHeight: CGFloat = 220
+
+  /// Measured for the width on offer each time, so the box shrinks when a message is sent and follows the window.
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+    return CGSize(width: width, height: min(max(context.coordinator.height(for: width), Self.minHeight), Self.maxHeight))
+  }
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -708,7 +716,6 @@ struct ComposerTextView: NSViewRepresentable {
     context.coordinator.view = view
     view.string = text
     context.coordinator.tint()
-    DispatchQueue.main.async { context.coordinator.measure() }
     return scroll
   }
 
@@ -720,7 +727,6 @@ struct ComposerTextView: NSViewRepresentable {
       view.string = text
       let length = (text as NSString).length
       view.setSelectedRange(NSRange(location: min(cursor, length), length: 0))
-      coordinator.measure()
     } else if view.selectedRange().location != cursor, view.selectedRange().length == 0,
       coordinator.lastReported != cursor
     {
@@ -747,7 +753,6 @@ struct ComposerTextView: NSViewRepresentable {
       let caret = view.selectedRange().location
       lastReported = caret
       parent.changed(view.string, caret)
-      measure()
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -773,11 +778,19 @@ struct ComposerTextView: NSViewRepresentable {
       }
     }
 
-    func measure() {
-      guard let view, let container = view.textContainer, let layout = view.layoutManager else { return }
+    /// The height the text needs at `width`. Laid out apart from the view, whose own width can lag behind.
+    func height(for width: CGFloat) -> CGFloat {
+      guard let view, let font = view.font else { return 0 }
+      let storage = NSTextStorage(string: view.string, attributes: [.font: font])
+      let layout = NSLayoutManager()
+      let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+      container.lineFragmentPadding = view.textContainer?.lineFragmentPadding ?? 0
+      layout.addTextContainer(container)
+      storage.addLayoutManager(layout)
       layout.ensureLayout(for: container)
-      let next = ceil(layout.usedRect(for: container).height + view.textContainerInset.height * 2)
-      if abs(next - parent.height) > 0.5 { parent.height = next }
+      // An empty text has no line of its own to measure.
+      let text = max(layout.usedRect(for: container).height, layout.defaultLineHeight(for: font))
+      return ceil(text + view.textContainerInset.height * 2)
     }
 
     /// Tints mention ranges so they read as one token.

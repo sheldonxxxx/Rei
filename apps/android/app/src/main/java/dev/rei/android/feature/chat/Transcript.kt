@@ -2,6 +2,7 @@ package dev.rei.android.feature.chat
 
 import dev.rei.android.R
 import dev.rei.android.data.Message
+import dev.rei.android.data.MessagePart
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.RunFailure
 import dev.rei.android.data.RunTrace
@@ -24,6 +25,10 @@ sealed interface TranscriptItem {
         val retryOf: Message?,
         val workerResult: WorkerReport? = null,
         val outputTokensPerSecond: Double? = null,
+        /** The reply [message] is a stretch of, when approval cards cut it: what Copy, Branch and Fork act on. */
+        val whole: Message = message,
+        /** More of the reply follows under a card, so this piece does not say how it ended. */
+        val continues: Boolean = false,
     ) : TranscriptItem {
         override val key get() = message.id
     }
@@ -71,8 +76,8 @@ sealed interface TranscriptItem {
  * Turns the chat's messages and the runs' traces into the items the transcript draws, oldest first.
  *
  * - A run's activity row sits right after the message that started it, above the reply.
- * - A run's approval card belongs under its activity and above its reply (you decide before reading an answer that depended
- *   on it), so it is lifted to just before that run's reply, as on web.
+ * - A card waiting for your answer is always the last thing in the chat, so you can't miss it. A decided one sits where it
+ *   was asked for, as on web: under the updates written before it and above what followed.
  * - The reply being written is the run's own assistant message, with status `streaming`; it is drawn once, in its place.
  * - Your unsent message comes after the messages.
  * - A run that failed and can be continued ends the list with Continue, once.
@@ -86,7 +91,8 @@ fun buildTranscript(
     showDetails: Boolean = false,
     home: Boolean = false,
 ): List<TranscriptItem> {
-    val ordered = liftApprovals(messages)
+    val pieces = placeApprovals(messages)
+    val ordered = pieces.map(Piece::message)
     val traceRuns = runs.filter { showDetails || !it.dismissed }
     val runsById = runs.associateBy(RunTrace::runId)
     val runsByTrigger = traceRuns.filter { it.triggerMessageId != null && it.steps.isNotEmpty() }.groupBy { it.triggerMessageId }
@@ -99,7 +105,8 @@ fun buildTranscript(
     val items = mutableListOf<TranscriptItem>()
     val lastReply = ordered.lastOrNull { it.role == "assistant" && it.isWorthShowing() }?.id
     var lastUser: Message? = null
-    for (message in ordered) {
+    for (piece in pieces) {
+        val message = piece.message
         when {
             message.approval != null -> items += TranscriptItem.Approval(message)
             message.takeover != null -> items += TranscriptItem.Takeover(message)
@@ -129,6 +136,7 @@ fun buildTranscript(
                     message, isLast = message.id == lastReply, retryOf = lastUser,
                     workerResult = message.runId?.let(reports::get),
                     outputTokensPerSecond = runsById[message.runId]?.outputTokensPerSecond,
+                    whole = piece.whole, continues = piece.continues,
                 )
             }
             message.role == "compaction" -> items += TranscriptItem.Notice(
@@ -166,24 +174,55 @@ fun buildTranscript(
 /** An empty reply is shown only when how it ended is the news. */
 private fun Message.isWorthShowing() = text.isNotBlank() || parts.isNotEmpty() || status == "error" || status == "aborted"
 
-private fun liftApprovals(messages: List<Message>): List<Message> {
+/** A message as drawn: itself, or the stretch of a reply ([whole]) between two approval cards. */
+private class Piece(val message: Message, val whole: Message = message, val continues: Boolean = false)
+
+/** The first part written after [card] was asked for. A part that does not say when it was written counts as after. */
+private fun Message.partAfter(card: Message): Int {
+    val asked = card.approval?.createdAt?.takeIf { it > 0 } ?: card.createdAt
+    val at = parts.indexOfFirst { it is MessagePart.Text && (it.at == null || it.at > asked) }
+    return if (at == -1) parts.size else at
+}
+
+/**
+ * Cards waiting for an answer go last; requests decided together wait until every one is answered. The server files a run's
+ * cards after its last item, so each run's reply is cut at its decided cards. The first piece keeps the reply's id; only
+ * the last one carries how the reply ended, its files and its actions. A decided card whose run has no reply in view stays
+ * where it is.
+ */
+private fun placeApprovals(messages: List<Message>): List<Piece> {
     val replyAt = HashMap<String, Int>()
     messages.forEachIndexed { index, message -> if (message.role == "assistant" && message.runId != null) replyAt[message.runId] = index }
-    if (replyAt.isEmpty()) return messages
-    val byRun = HashMap<String, MutableList<Message>>()
-    val lifted = HashSet<String>()
-    for (message in messages) {
-        val run = message.runId
-        if (message.approval == null || run == null || run !in replyAt) continue
-        lifted += message.id
-        byRun.getOrPut(run) { mutableListOf() } += message
-    }
-    if (lifted.isEmpty()) return messages
-    val out = mutableListOf<Message>()
+    val groups = messages.mapNotNull { it.approval?.takeIf { card -> card.status == "pending" }?.groupId }.toSet()
+    val waiting = messages.filter { it.approval?.status == "pending" || it.approval?.groupId?.let(groups::contains) == true }
+    val byRun = (messages - waiting.toSet()).filter { it.approval != null && it.runId != null && it.runId in replyAt }.groupBy { it.runId }
+    if (byRun.isEmpty() && waiting.isEmpty()) return messages.map { Piece(it) }
+    val placed = (waiting + byRun.values.flatten()).map(Message::id).toSet()
+    val out = mutableListOf<Piece>()
     messages.forEachIndexed { index, message ->
-        val run = message.runId
-        if (message.role == "assistant" && run != null && replyAt[run] == index) byRun[run]?.let(out::addAll)
-        if (message.id !in lifted) out += message
+        if (message.id in placed) return@forEachIndexed
+        val cards = byRun[message.runId].takeIf { message.role == "assistant" && replyAt[message.runId] == index }
+        if (cards == null) {
+            out += Piece(message)
+            return@forEachIndexed
+        }
+        var start = 0
+        fun id() = if (start == 0) message.id else "${message.id}~$start"
+        for (card in cards) {
+            val end = message.partAfter(card)
+            if (end > start) {
+                val head = message.copy(
+                    id = id(), text = "", parts = message.parts.subList(start, end), status = "complete", runId = null,
+                    forkable = false, finishedAt = null, attachments = emptyList(), fileReferences = emptyList(), error = null,
+                )
+                out += Piece(head, message, continues = true)
+                start = end
+            }
+            out += Piece(card)
+        }
+        val left = message.parts.drop(start)
+        out += if (start == 0) Piece(message)
+        else Piece(message.copy(id = id(), parts = left, text = if (left.isEmpty()) "" else message.text), message)
     }
-    return out
+    return out + waiting.map { Piece(it) }
 }

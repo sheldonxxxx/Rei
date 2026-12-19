@@ -43,7 +43,7 @@ A run's ID is the Pi request ID. `store.runs` is an in-memory `RunRegistry`. It 
 | Entries not tied to a run (notice, trigger line, compaction, reset) | `e:<entryId>`   |                                                                                          |
 | Overlays (approval, takeover, memory chip)                          | `o:<overlayId>` | Placed after their run's last item.                                                      |
 
-- The web draws a run's approval card just above that run's reply, under its activity row, so you decide before reading the answer that depended on the call.
+- A reply's `parts` hold each update the agent wrote between tool calls as a text part of its own, with the time it began (`at`). Every client draws a card that waits for an answer last in the chat, so you can't miss it, and a decided one between the updates around it (`placeApprovalCards` on the web). A decided card whose reply only has its answer sits above that answer.
 - Memory cards stay with their source turn, including on older transcript pages. A card from Continue follows the reply it continued.
 
 - Items carry `entryId`. Fork, edit and retry resolve an item to its Pi entry.

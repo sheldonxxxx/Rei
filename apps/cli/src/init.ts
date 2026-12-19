@@ -43,11 +43,17 @@ export const SECRET_VARS = [
 type SecretVar = (typeof SECRET_VARS)[number];
 
 const hex = (bytes: number): string => randomBytes(bytes).toString("hex");
+/** Exact-length alphanumeric token (rejection-sampling base64 characters without =, + or /). */
+const alnumToken = (length: number): string => {
+  let out = "";
+  while (out.length < length) out += randomBytes(length).toString("base64").replace(/[=+/]/g, "");
+  return out.slice(0, length);
+};
 
 /** Where the old layout kept each value (relative to .secrets/), and how a new one is made. */
 const SOURCES: Record<SecretVar, { legacy?: string; fresh: () => string }> = {
-  // Base64 of 32 random bytes without padding, + or /: letters and digits only, about 43 of them.
-  REI_STANDIN: { legacy: "standin", fresh: () => randomBytes(32).toString("base64").replace(/[=+/]/g, "") },
+  // Always 43 random letters and digits (same alphabet and length as unpadded base64 of 32 bytes).
+  REI_STANDIN: { legacy: "standin", fresh: () => alnumToken(43) },
   GARAGE_RPC_SECRET: { legacy: "garage/rpc-secret", fresh: () => hex(32) },
   GARAGE_ADMIN_TOKEN: { legacy: "garage/admin-token", fresh: () => hex(16) },
   GARAGE_DEFAULT_ACCESS_KEY: { legacy: "garage/access-key", fresh: () => `GK${hex(16)}` },

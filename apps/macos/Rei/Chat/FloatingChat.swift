@@ -265,7 +265,7 @@ struct FloatingChat: View {
   }
 
   @ViewBuilder private var history: some View {
-    let rows = messages.filter { $0.approval != nil || $0.takeover != nil || Self.isTurn($0) }
+    let rows = Message.waitingCardsLast(messages).filter { $0.approval != nil || $0.takeover != nil || Self.isTurn($0) }
     if feed.loadingEarlier {
       HStack(spacing: 8) {
         Spacer()

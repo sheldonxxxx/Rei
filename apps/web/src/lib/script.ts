@@ -82,12 +82,13 @@ export function scriptWait(
 
 /**
  * The approval cards a script's calls asked for, by the script's call id, for the scripts in the runs the chat draws.
+ * A card still waiting for an answer is left out, because it goes last in the chat (`placeApprovalCards`).
  * A card whose script row is not in view (another chat's mirror, a run not loaded yet) is left out and keeps its usual place.
  */
 export function scriptCards(messages: Message[], scripts: ReadonlySet<string>): Map<string, Message[]> {
   const byScript = new Map<string, Message[]>();
   for (const m of messages) {
-    const parent = m.role === "approval" ? m.approval?.parentCallId : undefined;
+    const parent = m.role === "approval" && m.approval?.status !== "pending" ? m.approval?.parentCallId : undefined;
     if (parent && scripts.has(parent)) byScript.set(parent, [...(byScript.get(parent) ?? []), m]);
   }
   return byScript;

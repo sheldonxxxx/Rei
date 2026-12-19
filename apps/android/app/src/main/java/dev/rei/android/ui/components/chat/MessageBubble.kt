@@ -429,6 +429,8 @@ fun AssistantBubble(
     actions: ReplyActions? = null,
     showDetails: Boolean = false,
     outputTokensPerSecond: Double? = null,
+    /** More of the reply follows under an approval card, so the finished line and actions wait for its last piece. */
+    continues: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val failed = message?.status == "error"
@@ -456,7 +458,7 @@ fun AssistantBubble(
         } else if (message?.status == "aborted") {
             Text(stringResource(R.string.chat_msg_stopped), Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
-        if (!streaming && message != null) ReplyFooter(message, actions?.takeIf { hasContent }, outputTokensPerSecond)
+        if (!streaming && !continues && message != null) ReplyFooter(message, actions?.takeIf { hasContent }, outputTokensPerSecond)
     }
 }
 

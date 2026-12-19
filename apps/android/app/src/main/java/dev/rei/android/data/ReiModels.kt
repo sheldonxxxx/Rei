@@ -124,7 +124,8 @@ data class MessageVersions(val index: Int, val count: Int)
 data class TakeoverInfo(val id: String, val status: String, val reason: String?, val title: String?, val url: String?)
 
 sealed interface MessagePart {
-    data class Text(val text: String) : MessagePart
+    /** [at] is when the agent began writing it, if the server says. */
+    data class Text(val text: String, val at: Long? = null) : MessagePart
     data class Surface(val value: JsonObject) : MessagePart
 }
 
@@ -281,7 +282,7 @@ internal fun JsonObject.message() = Message(
     approval = (get("approval") as? JsonObject)?.approval(),
     parts = objects("parts").mapNotNull { part ->
         when (part.string("type")) {
-            "text" -> MessagePart.Text(part.string("text"))
+            "text" -> MessagePart.Text(part.string("text"), part["at"]?.jsonPrimitive?.longOrNull)
             "surface" -> (part["surface"] as? JsonObject)?.let(MessagePart::Surface)
             else -> null
         }
