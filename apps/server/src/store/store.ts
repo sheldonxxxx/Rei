@@ -1,12 +1,9 @@
 import { DEFAULT_SANDBOX_WHITELIST } from "@rei/network";
 import type {
   Agent,
-  AgentCapabilities,
-  AgentSettingsPatch,
   Approval,
   Attachment,
   ChatItem,
-  Companion,
   DeviceWorkspace,
   EditLogEntry,
   MessageMemory,
@@ -50,7 +47,7 @@ import type { Clock } from "../util/clock.ts";
 import { fromBase64Url, fromUtf8, toBase64Url, utf8 } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
-import { type AgentRow, AgentStore } from "./agents.ts";
+import { AgentStore } from "./agents.ts";
 import { type EventLog, GLOBAL_STREAM, sessionStream } from "./events.ts";
 import { ManualCompactionStore } from "./manual-compactions.ts";
 import { type TakeoverRow, toTakeover } from "./takeovers.ts";

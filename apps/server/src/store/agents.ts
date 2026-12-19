@@ -17,7 +17,7 @@ import { newId } from "../util/ids.ts";
 import { GLOBAL_STREAM } from "./events.ts";
 import type { AppStore } from "./store.ts";
 
-export interface AgentRow {
+interface AgentRow {
   id: string;
   name: string;
   description: string;
