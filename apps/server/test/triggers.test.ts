@@ -897,7 +897,8 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: other } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     return { other, theirs: make({ name: "Their check", ...over }, other.id) };
   };
-  const permit = (on: boolean) => plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
+  const permit = (on: boolean) =>
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
 
   it("without the permission, another agent's trigger is neither listed nor changeable", async () => {
     server = await startSignedIn();

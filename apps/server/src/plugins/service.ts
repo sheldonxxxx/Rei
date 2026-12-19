@@ -409,7 +409,8 @@ export class PluginService {
     if (
       input.agents !== undefined &&
       input.agents !== null &&
-      (!Array.isArray(input.agents) || input.agents.some((id) => typeof id !== "string" || !this.app.agents.getAgent(id)))
+      (!Array.isArray(input.agents) ||
+        input.agents.some((id) => typeof id !== "string" || !this.app.agents.getAgent(id)))
     )
       throw new Invalid("agents must contain existing agent IDs.");
     this.app.tx(() => {

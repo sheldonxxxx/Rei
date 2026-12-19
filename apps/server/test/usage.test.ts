@@ -658,7 +658,10 @@ describe("Usage API and real Pi instrumentation", () => {
       requestId: "assigned",
       role: "user",
       text: "An agent message",
-      from: { sessionId: plane.store.agents.getAgent(plane.store.agents.defaultAgentId()!)!.homeSessionId, title: "Agent" },
+      from: {
+        sessionId: plane.store.agents.getAgent(plane.store.agents.defaultAgentId()!)!.homeSessionId,
+        title: "Agent",
+      },
     });
     await settled(server, id, 3);
     const child = plane.store.createSpawned({

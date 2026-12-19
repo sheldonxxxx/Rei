@@ -893,7 +893,10 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           if (saved !== undefined) {
             if (
               session &&
-              !agentAllowsTool(store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES, policyName)
+              !agentAllowsTool(
+                store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES,
+                policyName,
+              )
             ) {
               return blocked(
                 `Blocked: ${policyName} is disabled for this agent.`,

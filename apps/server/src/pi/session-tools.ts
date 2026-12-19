@@ -210,7 +210,9 @@ export function createSessionExtension(
       section("delegation", (input) => {
         const caller = callerOf(input.conversationId);
         if (caller?.origin !== "home") return undefined;
-        return store.agents.agentCapabilities(caller.agent_id).delegation === "own" ? DELEGATION_OWN_NOTE : DELEGATION_NOTE;
+        return store.agents.agentCapabilities(caller.agent_id).delegation === "own"
+          ? DELEGATION_OWN_NOTE
+          : DELEGATION_NOTE;
       }),
       // The sessions this one started, so "the hotel session" can be resolved without a tool call.
       section("sessions", (input) => {

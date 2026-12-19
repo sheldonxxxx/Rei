@@ -214,7 +214,8 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
     if (agentId === undefined || agentId === session.agent_id) return session.agent_id;
     if (access !== "all")
       throw new Invalid("Enable ‘Manage triggers for other agents’ in your agent settings to choose another agent.");
-    if (!store.agents.getAgent(agentId)) throw new Invalid("That agent does not exist. list_triggers shows eligible agents.");
+    if (!store.agents.getAgent(agentId))
+      throw new Invalid("That agent does not exist. list_triggers shows eligible agents.");
     return agentId;
   };
 
