@@ -677,7 +677,10 @@ export class AppStore {
       this.db.run("UPDATE sessions SET title = ? WHERE id = ?", agent.name, made.session.id);
       this.db.run("UPDATE agents SET home_session_id = ? WHERE id = ?", made.session.id, agentId);
       this.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.agents.getAgent(agentId)! });
-      this.events.append(GLOBAL_STREAM, { type: "session.upserted", session: this.sessions.getSession(made.session.id)! });
+      this.events.append(GLOBAL_STREAM, {
+        type: "session.upserted",
+        session: this.sessions.getSession(made.session.id)!,
+      });
       if (this.agents.companion().agentId === agentId)
         this.events.append(GLOBAL_STREAM, { type: "companion.changed", companion: this.agents.companion() });
       return { session: this.sessions.getSession(made.session.id)!, treeId: made.treeId };

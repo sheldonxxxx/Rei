@@ -1069,7 +1069,8 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             const letThrough = async (via: string) => {
               if (
                 tool.mcpPolicy &&
-                canonicalJson(JSON.parse(store.sessions.getSessionRow(session.id)?.taint ?? "null")) !== canonicalJson(taint)
+                canonicalJson(JSON.parse(store.sessions.getSessionRow(session.id)?.taint ?? "null")) !==
+                  canonicalJson(taint)
               )
                 return blocked(STALE, "deny", actionClass, summaryLine);
               // A read of outside content taints the session before the content can reach the model.

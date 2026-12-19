@@ -258,7 +258,9 @@ export class LibraryService {
             0) + 1
         : 1;
       const now = this.store.clock.now();
-      const labels = a.session_id ? (this.store.sessions.getSessionRow(a.session_id)?.taint ?? '["private"]') : '["private"]';
+      const labels = a.session_id
+        ? (this.store.sessions.getSessionRow(a.session_id)?.taint ?? '["private"]')
+        : '["private"]';
       if (!previous)
         this.db.run(
           "INSERT INTO library_files(id,name,origin,creator,created_at,updated_at,current_version,taint) VALUES (?,?,?,?,?,?,?,?)",

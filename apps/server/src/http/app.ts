@@ -1202,7 +1202,9 @@ export function createApp(deps: AppDeps): Hono {
     if (!session) throw notFound("That session does not exist.");
     return { session };
   });
-  mountRoute(app, relatedSessionsRoute, contract, (c) => ({ sessions: store.sessions.relatedSessions(param(c, "id")) }));
+  mountRoute(app, relatedSessionsRoute, contract, (c) => ({
+    sessions: store.sessions.relatedSessions(param(c, "id")),
+  }));
   mountRoute(app, getSessionRoute, contract, async (c) => {
     const id = param(c, "id");
     const session = store.sessions.getSession(id);

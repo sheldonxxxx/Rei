@@ -646,7 +646,10 @@ export class PiAdapter implements SessionHost {
           tree,
         );
       } catch (error) {
-        if (this.#store.sessions.getSessionRow(sessionId) && !tree.session(sessionId)?.sync.ledger.byRequest[requestId]) {
+        if (
+          this.#store.sessions.getSessionRow(sessionId) &&
+          !tree.session(sessionId)?.sync.ledger.byRequest[requestId]
+        ) {
           if (first) this.#store.setSessionWorkspaceAnnounced(sessionId, parseWorkspace(previousAnnounced) ?? null);
           this.#store.undoBranch(sessionId, String(conv.id), active, rows.length > 0);
           await this.#swapIn(tree, sessionId, ts.conv);

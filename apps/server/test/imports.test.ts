@@ -161,7 +161,11 @@ describe("importing a past conversation", () => {
     const res = await importChat(transcript());
     expect(res.body.created).toBe(true);
     expect(res.body.session.id).not.toBe(half.session.id);
-    await until(async () => (store().sessions.getSessionRowAny(half.session.id)?.deleted_at ? true : undefined), 5_000, "gone");
+    await until(
+      async () => (store().sessions.getSessionRowAny(half.session.id)?.deleted_at ? true : undefined),
+      5_000,
+      "gone",
+    );
     expect((await sessions(s())).filter((x) => x.origin === "import").map((x) => x.id)).toEqual([res.body.session.id]);
   });
 

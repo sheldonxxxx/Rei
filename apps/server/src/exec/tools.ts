@@ -198,7 +198,8 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       if (device) {
         // The user's own files (ADR 0033): what comes back is private data. The agent-wide sandbox labels do not apply.
         if (reads)
-          for (const session of caller ? [caller] : store.sessions.treeSessions(treeId)) store.sessions.addTaint(session.id, ["private"]);
+          for (const session of caller ? [caller] : store.sessions.treeSessions(treeId))
+            store.sessions.addTaint(session.id, ["private"]);
         return undefined;
       }
       // A sandbox read/bash can see another session's files. Carry its labels before returning data or issuing egress.

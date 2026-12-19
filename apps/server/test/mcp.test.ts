@@ -39,7 +39,8 @@ const world = (): FakeMcpGateway => {
   return gw;
 };
 const lastPayload = (s: TestServer, id: string): string => stepPayloads(s, id).at(-1) ?? "";
-const taintOf = (s: TestServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
+const taintOf = (s: TestServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 async function askMcp(s: TestServer, id: string, name: string, args: unknown = {}) {
   await say(s, id, directive(name, args));
   const [approval] = await waitPending(s, id);

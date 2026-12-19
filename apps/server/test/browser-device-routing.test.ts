@@ -121,7 +121,8 @@ async function boot() {
   };
 }
 
-const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
+const taintOf = (s: BrowserServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
 describe("a device's browser in a chat", () => {
   it("asks once per chat in Standard, routes each chat to its browser, and marks reads as private", async () => {

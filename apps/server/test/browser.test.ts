@@ -24,7 +24,8 @@ afterEach(async () => {
 const start = async (...args: Parameters<typeof startBrowserServer>): Promise<BrowserServer> =>
   (server = await startBrowserServer(...args));
 const BLOCKED = /Blocked: this needs the user's approval \(#\d+\)/;
-const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
+const taintOf = (s: BrowserServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 const SHOP = "https://shop.example/cart";
 
 const withShop = (fake: FakeBrowser) =>

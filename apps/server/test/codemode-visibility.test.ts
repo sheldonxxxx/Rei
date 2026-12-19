@@ -373,7 +373,9 @@ describe("connector tools in scripts", () => {
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
     const id = homeChat(server);
     const store = server.host.plane.store;
-    store.agents.updateAgentSettings(store.sessions.getSessionRow(id)!.agent_id, { allowedConnectorIds: ["con_other"] });
+    store.agents.updateAgentSettings(store.sessions.getSessionRow(id)!.agent_id, {
+      allowedConnectorIds: ["con_other"],
+    });
     await say(server, id, "hello");
     await settled(server, id, 1);
     const section = codemodeSection(server, id);

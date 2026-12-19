@@ -114,7 +114,8 @@ export function createChatContextExtension(treeId: string, store: AppStore, cata
               if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) return fail("Invalid offset.");
               const fragment = text.slice(offset, offset + MESSAGE_PAGE);
               const next = offset + fragment.length < text.length ? offset + fragment.length : null;
-              if (m.role !== "user" || m.from) store.sessions.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
+              if (m.role !== "user" || m.from)
+                store.sessions.addTaint(caller.id, JSON.parse(target.taint) as TaintLabel[]);
               return readChatResult({
                 sessionId: target.id,
                 title: target.title,

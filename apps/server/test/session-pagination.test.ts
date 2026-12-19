@@ -73,7 +73,9 @@ describe("progressive session history", () => {
     const defaultIds = store.sessions.sessionPage(agent, undefined).sessions.map((s) => s.id);
     expect(defaultIds).not.toContain(hiddenId);
     expect(defaultIds).toContain(visibleId);
-    expect(store.sessions.sessionPage(agent, undefined, 30, { triggers: true }).sessions.map((s) => s.id)).toContain(hiddenId);
+    expect(store.sessions.sessionPage(agent, undefined, 30, { triggers: true }).sessions.map((s) => s.id)).toContain(
+      hiddenId,
+    );
     const reply = await server.client.get(`/api/sessions?paged=1&agent=${agent}&triggers=1`);
     expect(reply.body.sessions.map((s: { id: string }) => s.id)).toContain(hiddenId);
   });

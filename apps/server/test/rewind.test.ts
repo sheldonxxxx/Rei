@@ -264,7 +264,11 @@ describe("Rewind in place: versions and records", () => {
       db.get<{ n: number }>("SELECT COUNT(*) AS n FROM history_entries WHERE session_id = ?", id)!.n,
     ).toBeGreaterThan(0);
     expect((await s().client.call("DELETE", `/api/sessions/${id}`)).status).toBe(200);
-    await until(() => !s().host.plane.store.sessions.getSessionRowAny(id) || branches(id).length === 0, 10_000, "the purge");
+    await until(
+      () => !s().host.plane.store.sessions.getSessionRowAny(id) || branches(id).length === 0,
+      10_000,
+      "the purge",
+    );
     expect(branches(id)).toHaveLength(0);
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM history_entries WHERE session_id = ?", id)!.n).toBe(0);
     expect(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM session_branches WHERE session_id = ?", id)!.n).toBe(0);

@@ -18,7 +18,8 @@ afterEach(async () => {
 });
 const start = async (...args: Parameters<typeof startWebServer>): Promise<WebServer> =>
   (server = await startWebServer(...args));
-const taintOf = (s: WebServer, id: string): string[] => JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
+const taintOf = (s: WebServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
 describe("web_search", () => {
   it("posts to the gateway with the stand-in token and the step id, and lists the results", async () => {
