@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import { brotliCompressSync, constants, createGzip, deflateSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeHttpFetch } from "../src/node-http-fetch.ts";
 
@@ -175,6 +176,66 @@ describe("nodeHttpFetch", () => {
     expect(new TextDecoder().decode(first.value)).toBe("first");
     controller.abort(new Error("cancelled"));
     await expect(reader.read()).rejects.toThrow("cancelled");
+  });
+
+  it("sends fetch's default headers and lets the caller override them", async () => {
+    const base = await listen((req, res) => {
+      res.end(JSON.stringify(req.headers));
+    });
+    const defaults = await (await nodeHttpFetch(base)).json();
+    expect(defaults).toMatchObject({ accept: "*/*", "accept-encoding": "gzip, br", "user-agent": "node" });
+    const own = await (await nodeHttpFetch(base, { headers: { "user-agent": "mine", accept: "text/plain" } })).json();
+    expect(own).toMatchObject({ accept: "text/plain", "user-agent": "mine" });
+  });
+
+  it("decodes compressed bodies, streams them as they arrive and passes unknown encodings through", async () => {
+    const plain = JSON.stringify({ ok: "x".repeat(200_000) });
+    const encode: Record<string, (text: string) => Buffer> = {
+      gzip: (text) => gzipSync(text),
+      br: (text) => brotliCompressSync(text),
+      deflate: (text) => deflateSync(text),
+      "gzip, br": (text) => brotliCompressSync(gzipSync(text)),
+      unknown: (text) => Buffer.from(text),
+    };
+    const base = await listen((req, res) => {
+      if (req.url === "/events") {
+        res.writeHead(200, { "content-type": "text/event-stream", "content-encoding": "gzip" });
+        const gzip = createGzip();
+        gzip.pipe(res);
+        gzip.write("data: 1\n\n");
+        gzip.flush(constants.Z_SYNC_FLUSH);
+        return;
+      }
+      const coding = decodeURIComponent((req.url ?? "/").slice(1));
+      res.writeHead(200, { "content-encoding": coding });
+      res.end(encode[coding]!(plain));
+    });
+    for (const coding of Object.keys(encode))
+      expect(await (await nodeHttpFetch(`${base}/${encodeURIComponent(coding)}`)).text(), coding).toBe(plain);
+    const events = await nodeHttpFetch(`${base}/events`);
+    const reader = events.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe("data: 1\n\n");
+    await reader.cancel();
+  });
+
+  it("reports a refused or dropped connection as a network failure, not as an abort", async () => {
+    const base = await listen((req, res) => {
+      const gzip = req.url === "/gzip";
+      res.writeHead(200, gzip ? { "content-encoding": "gzip" } : { "content-length": "100" });
+      res.write(gzip ? gzipSync("x".repeat(1000)).subarray(0, 15) : "partial");
+      setTimeout(() => req.socket.destroy(), 20);
+    });
+    for (const path of ["/plain", "/gzip"]) {
+      const res = await nodeHttpFetch(`${base}${path}`);
+      await expect(res.text(), path).rejects.toMatchObject({ name: "TypeError", message: "terminated" });
+    }
+    const gone = servers.pop()!;
+    gone.closeAllConnections();
+    await new Promise<void>((resolve) => gone.close(() => resolve()));
+    await expect(nodeHttpFetch(base)).rejects.toMatchObject({
+      name: "TypeError",
+      message: "fetch failed (ECONNREFUSED)",
+    });
   });
 
   it("cancels a response body and rejects unsupported URL schemes and connection failures", async () => {

@@ -4,6 +4,8 @@
 
 import { request as httpRequest, type IncomingMessage, type OutgoingHttpHeaders, type RequestOptions } from "node:http";
 import { request as httpsRequest } from "node:https";
+import { pipeline, type Readable } from "node:stream";
+import { constants, createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 20;
@@ -17,6 +19,37 @@ function responseHeaders(message: IncomingMessage): Headers {
   const raw = message.rawHeaders;
   for (let i = 0; i + 1 < raw.length; i += 2) headers.append(raw[i]!, raw[i + 1]!);
   return headers;
+}
+
+/** The headers fetch adds when the caller sets none; some servers refuse a request without a user agent. */
+const DEFAULT_HEADERS = { accept: "*/*", "accept-encoding": "gzip, br", "user-agent": "node" };
+
+/** A connection failure as fetch reports it. Node's own message can be empty (every address of a host refused). */
+function fetchFailed(cause: unknown): TypeError {
+  const code = (cause as { code?: unknown } | null)?.code;
+  return new TypeError(typeof code === "string" ? `fetch failed (${code})` : "fetch failed", { cause });
+}
+
+// Sync flushes: a compressed event stream arrives as it is sent, and a body cut short at a block boundary still ends.
+const ZLIB = { flush: constants.Z_SYNC_FLUSH, finishFlush: constants.Z_SYNC_FLUSH };
+const BROTLI = { flush: constants.BROTLI_OPERATION_FLUSH, finishFlush: constants.BROTLI_OPERATION_FLUSH };
+const DECODERS: Record<string, () => NodeJS.ReadWriteStream> = {
+  gzip: () => createGunzip(ZLIB),
+  "x-gzip": () => createGunzip(ZLIB),
+  deflate: () => createInflate(ZLIB),
+  br: () => createBrotliDecompress(BROTLI),
+};
+
+/** The body with its content encodings undone, as fetch does; an encoding this does not know is passed through. */
+function decoded(response: IncomingMessage): Readable {
+  const codings = (response.headers["content-encoding"] ?? "")
+    .split(",")
+    .map((c) => c.trim().toLowerCase())
+    .filter((c) => c !== "" && c !== "identity");
+  if (codings.length === 0 || codings.some((c) => !Object.hasOwn(DECODERS, c))) return response;
+  // The last stream reports every failure of the chain, so the callback has nothing left to do.
+  const streams = [response, ...codings.reverse().map((c) => DECODERS[c]!())];
+  return pipeline(streams, () => undefined) as unknown as Readable;
 }
 
 function openRequest(
@@ -62,7 +95,7 @@ function openRequest(
       if (settled) return;
       settled = true;
       cleanup();
-      reject(cause);
+      reject(fetchFailed(cause));
     });
     signal.addEventListener("abort", onAbort, { once: true });
     if (body) request.end(body);
@@ -71,6 +104,7 @@ function openRequest(
 }
 
 function bodyStream(response: IncomingMessage, signal: AbortSignal, cleanup: () => void): ReadableStream<Uint8Array> {
+  const source = decoded(response);
   let finished = false;
   const finish = () => {
     if (finished) return;
@@ -79,29 +113,30 @@ function bodyStream(response: IncomingMessage, signal: AbortSignal, cleanup: () 
   };
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      response.on("data", (chunk: Buffer | string) => {
+      const failed = (cause?: unknown) => {
+        if (finished) return;
+        finish();
+        controller.error(signal.aborted ? abortReason(signal) : new TypeError("terminated", { cause }));
+      };
+      source.on("data", (chunk: Buffer | string) => {
         if (finished) return;
         controller.enqueue(
           typeof chunk === "string"
             ? new TextEncoder().encode(chunk)
             : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength),
         );
+        if ((controller.desiredSize ?? 0) <= 0) source.pause();
       });
-      response.on("end", () => {
+      source.on("end", () => {
         if (finished) return;
         finish();
         controller.close();
       });
-      response.on("error", (cause) => {
-        if (finished) return;
-        finish();
-        controller.error(signal.aborted ? abortReason(signal) : cause);
-      });
-      response.on("aborted", () => {
-        if (finished) return;
-        finish();
-        controller.error(abortReason(signal));
-      });
+      source.on("error", failed);
+      source.on("close", () => failed());
+    },
+    pull() {
+      source.resume();
     },
     cancel(reason) {
       finish();
@@ -128,6 +163,7 @@ export async function nodeHttpFetch(input: string | URL | Request, init?: Reques
   let url = new URL(initial.url);
   let method = initial.method;
   const headers = new Headers(initial.headers);
+  for (const [name, value] of Object.entries(DEFAULT_HEADERS)) if (!headers.has(name)) headers.set(name, value);
   let body = method === "GET" || method === "HEAD" ? undefined : Buffer.from(await initial.arrayBuffer());
   if (body && !headers.has("content-length")) headers.set("content-length", String(body.length));
   let redirects = 0;
