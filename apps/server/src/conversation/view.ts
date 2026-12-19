@@ -380,13 +380,12 @@ export class ViewService {
     };
     try {
       await hub.running;
-      if (hub.last) sendInitial();
-      else {
-        const run = this.#recompute(hub);
-        hub.running = run.catch(() => undefined);
-        await run;
-        sendInitial();
+      if (!hub.last) {
+        const next = hub.running.then(() => (hub.last ? undefined : this.#recompute(hub)));
+        hub.running = next.catch(() => undefined);
+        await next;
       }
+      sendInitial();
     } catch (error) {
       done();
       throw error;
@@ -520,7 +519,7 @@ export class ViewService {
     }, wait);
   }
 
-  async #recompute(hub: Hub, retry = 0): Promise<void> {
+  async #recompute(hub: Hub): Promise<void> {
     if (this.#hubs.get(hub.sessionId) !== hub) return;
     const store = this.#d.store;
     const row = store.getSessionRow(hub.sessionId);
@@ -544,12 +543,11 @@ export class ViewService {
       hub.stale = true;
       if (closing) {
         // A workspace switch closes and reopens the tree while a view recompute is in flight. Wait for the close
-        // to settle and retry; this is not a failure to report or resync for.
+        // to settle and try again; this is not a failure to report or resync for.
         if (this.#hubs.get(hub.sessionId) !== hub) return;
         await close.done;
         if (this.#hubs.get(hub.sessionId) !== hub) return;
-        if (retry < 3) return this.#recompute(hub, retry + 1);
-        return;
+        return this.#recompute(hub);
       }
       this.#d.log.warn("view.recompute_failed", classifyError(error));
       if (hub.last) {
