@@ -217,7 +217,7 @@ private struct FolderRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .top, spacing: 10) {
+      HStack(alignment: .center, spacing: 10) {
         VStack(alignment: .leading, spacing: 3) {
           Text(folder.name).font(.body.weight(.medium)).lineLimit(1)
           Text(folder.path)
@@ -228,7 +228,14 @@ private struct FolderRow: View {
             .help(folder.path)
         }
         Spacer(minLength: 8)
-        Toggle("Read only", isOn: $readOnly).toggleStyle(.switch).controlSize(.small)
+        Picker("Access for \(folder.name)", selection: $readOnly) {
+          Text("Read & write").tag(false)
+          Text("Read-only").tag(true)
+        }
+        .pickerStyle(.menu)
+        .labelsHidden()
+        .fixedSize()
+        .help("Whether sandboxed commands can write to this folder")
         IconButton("Rename \(folder.name)", systemImage: "pencil", action: rename)
         IconButton("Remove \(folder.name)", systemImage: "trash", role: .destructive, action: remove)
       }
