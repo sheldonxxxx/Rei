@@ -59,7 +59,7 @@ Secretlint uses the recommended preset. Two exact synthetic fixture values used 
 | `static` | A pinned gitleaks scan of the tree, then `npm ci` and `npm run check:static`                                                                         |
 | `test`   | `npm run test:coverage`; `coverage/` is uploaded as an artifact                                                                                      |
 | `web`    | `npm run build`                                                                                                                                      |
-| `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `package-lock.json` or the workflow changed |
+| `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `packages/protocol/fixtures/**`, `package-lock.json` or the workflow changed |
 | `macos`  | `npm run check:macos` on `macos-26` with its default Xcode: the operation catalog matches the published OpenAPI document, the offline checks pass and the app builds ad hoc signed, only when `apps/macos/**`, `packages/protocol/generated/**`, `packages/protocol/fixtures/**`, `package.json` or the workflow changed |
 | `images` | `docker build` of `containers/{control,gateway,reader,egress,exec}` (repository root as context) and `containers/browser`, with the GitHub Actions layer cache and no push, only when `apps/**`, `packages/**`, `containers/**`, `package-lock.json` or the workflow changed |
 
