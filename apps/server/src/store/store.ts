@@ -2581,9 +2581,11 @@ export class AppStore {
 
   /**
    * Refreshes `updated_at` for an active session at most once per throttle window, without touching status or
-   * preview. Keeps long-running sessions near the top of lists without a write for every completed step.
+   * preview. Keeps long-running sessions near the top of lists without a write for every completed step. A session
+   * with no unfinished run is left alone: a late step from a settled run does not count as new activity.
    */
   touchSessionActivity(sessionId: string, at = this.clock.now(), throttleMs = SESSION_ACTIVITY_TOUCH_MS): boolean {
+    if (this.runs.nonTerminal(sessionId).length === 0) return false;
     let changed = false;
     this.tx(() => {
       changed =

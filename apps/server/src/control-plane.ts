@@ -433,9 +433,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const knowledge = new KnowledgeService(store);
   const knowledgeMcpTokens = new KnowledgeMcpTokenStore({ db, knowledge, clock, log });
   const spaces = new SpaceService(store);
-  const recorder = new StepRecorder(db, deps.traceBlobs, clock, log, (sessionId, at) => {
-    if (store.runs.nonTerminal(sessionId).length > 0) store.touchSessionActivity(sessionId, at);
-  });
+  const recorder = new StepRecorder(db, deps.traceBlobs, clock, log, (sessionId, at) =>
+    store.touchSessionActivity(sessionId, at),
+  );
   const sessionHost: SessionHostRef = { current: undefined };
   const browserRef: BrowserRef = { current: undefined };
   const takeoverStore = new TakeoverStore(store);

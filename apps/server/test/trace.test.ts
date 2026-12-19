@@ -559,4 +559,13 @@ describe("active session freshness", () => {
     await settled(web, id);
     await stream.close();
   });
+
+  it("leaves a session with no active run alone when a late step reports activity", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    await sayAndSettle(s(), id, "hello");
+    const before = (await detail(s(), id)).session.updatedAt;
+    expect(s().host.plane.store.touchSessionActivity(id, before + 60_000)).toBe(false);
+    expect((await detail(s(), id)).session.updatedAt).toBe(before);
+  });
 });
