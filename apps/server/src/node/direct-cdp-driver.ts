@@ -32,7 +32,7 @@ import { type HumanPoint, humanClickDelay, humanPointerPath, humanTypingDelays }
 import { InputMapper, virtualKeyCode } from "../browser/input.ts";
 import { ACTIONABLE, REF, snapshotRef } from "../browser/snapshot-view.ts";
 import { LENT_URL, type OpenedTab, type TabSize, type TabSource } from "../browser/tab-source.ts";
-import { classifyError, type Logger } from "../util/log.ts";
+import { classifyError, type Logger, tolerate } from "../util/log.ts";
 import {
   DOWNLOAD_BINDING_PREFIX,
   DOWNLOAD_HINT_TTL_MS,
@@ -541,6 +541,8 @@ function decodeKeySpec(spec: string): {
 
 export class DirectCdpDriver implements BrowserDriver {
   readonly #opts: Required<Pick<DirectCdpDriverOptions, "guardMs" | "pollMs">> & DirectCdpDriverOptions;
+  /** Logs a step that may fail without harm at debug level, then carries on (`tolerate` in util/log.ts). */
+  readonly #tolerated: (error: unknown) => undefined;
   readonly #listeners = new Set<(event: DriverEvent) => void>();
   readonly #wins = new Map<string, WindowState>();
   readonly #byTab = new Map<string, WindowState>();
@@ -552,6 +554,7 @@ export class DirectCdpDriver implements BrowserDriver {
 
   constructor(opts: DirectCdpDriverOptions) {
     this.#opts = { guardMs: 30_000, pollMs: 1_500, ...opts };
+    this.#tolerated = tolerate(this.#opts.log, "browser.step_tolerated", { driver: "direct" });
     this.#off = [
       this.#opts.source.onEvent((tabId, method, params, sessionId) =>
         this.#onTabEvent(tabId, method, params, sessionId),
@@ -648,11 +651,11 @@ export class DirectCdpDriver implements BrowserDriver {
             url: typeof info.url === "string" ? info.url : undefined,
             parentFrameId: typeof info.parentFrameId === "string" ? info.parentFrameId : undefined,
           });
-          void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }, childId).catch(() => undefined);
+          void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }, childId).catch(this.#tolerated);
           if (win.inspection.network) {
-            void this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, childId).catch(() => undefined);
+            void this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, childId).catch(this.#tolerated);
           }
-          if (win.inspection.console) void this.#send(win, "Log.enable", {}, childId).catch(() => undefined);
+          if (win.inspection.console) void this.#send(win, "Log.enable", {}, childId).catch(this.#tolerated);
           if (win.fetchKey || win.fetchKeys.size > 0) void this.#updateFetchSession(win, childId);
         }
         break;
@@ -691,7 +694,7 @@ export class DirectCdpDriver implements BrowserDriver {
           win.netQuietSeen = false;
           this.#wakeNetQuiet(win);
           // Runtime.addBinding lives per execution context: re-arm the download binding in the new document.
-          void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }).catch(() => undefined);
+          void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }).catch(this.#tolerated);
           if (win.inspection.console?.consoleBinding) {
             void this.#send(win, "Runtime.addBinding", { name: win.inspection.console.consoleBinding }).catch(
               () => undefined,
@@ -778,7 +781,7 @@ export class DirectCdpDriver implements BrowserDriver {
     if (!opener) return;
     await sleep(250);
     const url = tab.url === "about:blank" ? "" : tab.url;
-    await this.#opts.source.close(tab.tabId).catch(() => undefined);
+    await this.#opts.source.close(tab.tabId).catch(this.#tolerated);
     this.#emit({ type: "popup", key: opener.key, url });
   }
 
@@ -889,20 +892,20 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #setupWindow(win: WindowState): Promise<void> {
-    await this.#send(win, "Page.enable").catch(() => undefined);
-    await this.#send(win, "Page.setLifecycleEventsEnabled", { enabled: true }).catch(() => undefined);
-    await this.#send(win, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => undefined);
+    await this.#send(win, "Page.enable").catch(this.#tolerated);
+    await this.#send(win, "Page.setLifecycleEventsEnabled", { enabled: true }).catch(this.#tolerated);
+    await this.#send(win, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(this.#tolerated);
     await this.#send(win, "Target.setAutoAttach", {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
-    }).catch(() => undefined);
+    }).catch(this.#tolerated);
     await this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }).catch((error) =>
       this.#opts.log.warn("browser.download_binding_failed", classifyError(error)),
     );
     const bootstrap = this.#bootstrapSource(win);
-    await this.#addInitScript(win, bootstrap).catch(() => undefined);
-    await this.#evalMain(win, bootstrap).catch(() => undefined);
+    await this.#addInitScript(win, bootstrap).catch(this.#tolerated);
+    await this.#evalMain(win, bootstrap).catch(this.#tolerated);
     await this.#refreshDocs(win);
     await this.#updateFetch(win);
   }
@@ -1002,7 +1005,7 @@ export class DirectCdpDriver implements BrowserDriver {
         if (url && !lent) {
           await this.goto(key, url);
         } else {
-          const frame = (await this.#send(win, "Page.getFrameTree").catch(() => undefined)) as
+          const frame = (await this.#send(win, "Page.getFrameTree").catch(this.#tolerated)) as
             | { frameTree?: { frame?: { url?: string } } }
             | undefined;
           if (frame?.frameTree?.frame?.url) win.url = frame.frameTree.frame.url;
@@ -1011,7 +1014,7 @@ export class DirectCdpDriver implements BrowserDriver {
         return { url: win.url, title: win.title };
       } catch (error) {
         if (tab) {
-          await this.#opts.source.close(tab.tabId).catch(() => undefined);
+          await this.#opts.source.close(tab.tabId).catch(this.#tolerated);
         }
         this.#wins.delete(key);
         if (tab) this.#byTab.delete(tab.tabId);
@@ -1043,10 +1046,10 @@ export class DirectCdpDriver implements BrowserDriver {
     win.onDialog.clear();
     if (win.dialog) {
       await this.#guard("close window", () =>
-        this.#send(win, "Page.handleJavaScriptDialog", { accept: false }).catch(() => undefined),
-      ).catch(() => undefined);
+        this.#send(win, "Page.handleJavaScriptDialog", { accept: false }).catch(this.#tolerated),
+      ).catch(this.#tolerated);
     }
-    await this.#guard("close window", () => this.#opts.source.close(win.tabId).catch(() => undefined)).catch(
+    await this.#guard("close window", () => this.#opts.source.close(win.tabId).catch(this.#tolerated)).catch(
       () => undefined,
     );
   }
@@ -1080,17 +1083,15 @@ export class DirectCdpDriver implements BrowserDriver {
       }
       for (const child of frameTree.childFrames ?? []) visit(child, sessionId);
     };
-    const root = (await within(
-      this.#send(win, "Page.getFrameTree").catch(() => undefined),
-      this.#opts.guardMs,
-    )) as { frameTree?: unknown } | undefined;
+    const root = (await within(this.#send(win, "Page.getFrameTree").catch(this.#tolerated), this.#opts.guardMs)) as
+      | { frameTree?: unknown }
+      | undefined;
     if (root?.frameTree) visit(root.frameTree);
     for (const [sessionId, info] of [...win.childSessions]) {
       if (info.type && info.type !== "iframe") continue;
-      const tree = (await within(
-        this.#send(win, "Page.getFrameTree", {}, sessionId).catch(() => undefined),
-        5_000,
-      )) as { frameTree?: unknown } | undefined;
+      const tree = (await within(this.#send(win, "Page.getFrameTree", {}, sessionId).catch(this.#tolerated), 5_000)) as
+        | { frameTree?: unknown }
+        | undefined;
       if (tree?.frameTree) visit(tree.frameTree, sessionId);
     }
     return { mainFrameId, frames: [...frames.values()] };
@@ -1345,13 +1346,13 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #withFocus<T>(win: WindowState, fn: () => Promise<T>): Promise<T> {
-    await this.#send(win, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    await this.#send(win, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(this.#tolerated);
     try {
       return await fn();
     } finally {
       // Give the renderer a frame to process the input event (and its page handlers) before focus emulation is lifted.
       await this.#afterPaint(win);
-      await this.#send(win, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+      await this.#send(win, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(this.#tolerated);
     }
   }
 
@@ -1410,7 +1411,7 @@ export class DirectCdpDriver implements BrowserDriver {
     try {
       await this.#send(win, "Fetch.continueResponse", { requestId }, sessionId);
     } catch {
-      await this.#send(win, "Fetch.continueRequest", { requestId }, sessionId).catch(() => undefined);
+      await this.#send(win, "Fetch.continueRequest", { requestId }, sessionId).catch(this.#tolerated);
     }
   }
 
@@ -1421,7 +1422,7 @@ export class DirectCdpDriver implements BrowserDriver {
     }
     // Main-frame navigation guard; embedded subframe documents (same-process or OOPIF) continue.
     if (sessionId !== undefined || isSubframeRequest(e.frameId, win.mainFrameId)) {
-      await this.#send(win, "Fetch.continueRequest", { requestId: e.requestId }, sessionId).catch(() => undefined);
+      await this.#send(win, "Fetch.continueRequest", { requestId: e.requestId }, sessionId).catch(this.#tolerated);
       return;
     }
     let allowed = true;
@@ -1600,7 +1601,7 @@ export class DirectCdpDriver implements BrowserDriver {
     const message = typeof params.message === "string" ? params.message : "";
     if (win.dialogMode === "auto") {
       const accepted = kind === "alert";
-      await this.#send(win, "Page.handleJavaScriptDialog", { accept: accepted }).catch(() => undefined);
+      await this.#send(win, "Page.handleJavaScriptDialog", { accept: accepted }).catch(this.#tolerated);
       this.#emit({ type: "dialog", key: win.key, kind, message, defaultPrompt: null, handled: true, accepted });
       return;
     }
@@ -1640,7 +1641,7 @@ export class DirectCdpDriver implements BrowserDriver {
     const state = win.screencast;
     if (!state) return;
     if (typeof params.sessionId === "number") {
-      void this.#send(win, "Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => undefined);
+      void this.#send(win, "Page.screencastFrameAck", { sessionId: params.sessionId }).catch(this.#tolerated);
     }
     state.frames++;
     this.#noteViewport(win, state);
@@ -1665,7 +1666,7 @@ export class DirectCdpDriver implements BrowserDriver {
         state.viewport = { width, height };
       }),
       2_000,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   #stopScreencast(win: WindowState): void {
@@ -1927,7 +1928,7 @@ export class DirectCdpDriver implements BrowserDriver {
         }
       }
       if (fallback.length > 0) {
-        const world = await this.#openWorld(win, doc).catch(() => undefined);
+        const world = await this.#openWorld(win, doc).catch(this.#tolerated);
         if (world) {
           await this.#mapLimit(fallback, 8, async (backendNodeId) => {
             const meta = await this.#snapshotMeta(win, doc, world, backendNodeId, includeBoxes);
@@ -2193,7 +2194,7 @@ export class DirectCdpDriver implements BrowserDriver {
               {
                 awaitPromise: true,
               },
-            ).catch(() => undefined),
+            ).catch(this.#tolerated),
             remaining + 100,
           );
         }
@@ -2408,10 +2409,9 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #settle<T>(win: WindowState, action: () => Promise<T>): Promise<T> {
-    const tree = (await within(
-      this.#send(win, "Page.getFrameTree").catch(() => undefined),
-      NAV_START_MS,
-    )) as { frameTree?: { frame?: { id?: string; loaderId?: string } } } | undefined;
+    const tree = (await within(this.#send(win, "Page.getFrameTree").catch(this.#tolerated), NAV_START_MS)) as
+      | { frameTree?: { frame?: { id?: string; loaderId?: string } } }
+      | undefined;
     if (!tree?.frameTree?.frame?.id) return action();
     const { id, loaderId } = tree.frameTree.frame;
     const started = Promise.withResolvers<"page" | "same">();
@@ -2479,9 +2479,9 @@ export class DirectCdpDriver implements BrowserDriver {
         doc,
         `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))`,
         { awaitPromise: true },
-      ).catch(() => undefined),
+      ).catch(this.#tolerated),
       NAV_START_MS,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   async #movePointerHuman(win: WindowState, target: HumanPoint, signal: AbortSignal): Promise<void> {
@@ -2551,7 +2551,7 @@ export class DirectCdpDriver implements BrowserDriver {
             button: "left",
             buttons: 0,
             clickCount: 1,
-          }).catch(() => undefined);
+          }).catch(this.#tolerated);
       }
       this.#throwIfAborted(win, signal);
     } else {
@@ -2604,7 +2604,7 @@ export class DirectCdpDriver implements BrowserDriver {
     world: IsolatedWorld,
     backendNodeId: number,
   ): Promise<void> {
-    await this.#send(win, "DOM.focus", { backendNodeId }, doc.sessionId).catch(() => undefined);
+    await this.#send(win, "DOM.focus", { backendNodeId }, doc.sessionId).catch(this.#tolerated);
     await this.#callOn(win, doc, world, backendNodeId, this.#typeCharsFunction());
   }
 
@@ -3303,7 +3303,7 @@ export class DirectCdpDriver implements BrowserDriver {
         if (selection && typeof selection.cancel === "function") selection.cancel();
         delete window[${JSON.stringify(key)}];
       })()`,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   async upload(
@@ -3409,19 +3409,19 @@ export class DirectCdpDriver implements BrowserDriver {
     for (const win of this.#wins.values()) {
       const source = `if (window.__reiDownloadConfig) window.__reiDownloadConfig.maxBytes = ${maxBytes};`;
       void (async () => {
-        await this.#addInitScript(win, source).catch(() => undefined);
-        await this.#evalMain(win, source).catch(() => undefined);
+        await this.#addInitScript(win, source).catch(this.#tolerated);
+        await this.#evalMain(win, source).catch(this.#tolerated);
       })();
     }
   }
 
   #setSavePickerActive(win: WindowState, active: boolean): void {
-    void this.#evalMain(win, `window.__reiSaveFilePickerActive = ${active};`).catch(() => undefined);
+    void this.#evalMain(win, `window.__reiSaveFilePickerActive = ${active};`).catch(this.#tolerated);
     if (active) {
       if (!win.savePickerScriptId) return;
       const identifier = win.savePickerScriptId;
       win.savePickerScriptId = undefined;
-      void this.#send(win, "Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => undefined);
+      void this.#send(win, "Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(this.#tolerated);
       return;
     }
     if (win.savePickerScriptId || win.savePickerInstalling) return;
@@ -3434,7 +3434,7 @@ export class DirectCdpDriver implements BrowserDriver {
         const identifier = (result as { identifier?: string } | undefined)?.identifier;
         if (!identifier) return;
         if (win.dialogMode !== "ask" || win.closing || win.savePickerScriptId) {
-          void this.#send(win, "Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => undefined);
+          void this.#send(win, "Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(this.#tolerated);
           return;
         }
         win.savePickerScriptId = identifier;
@@ -3468,7 +3468,7 @@ export class DirectCdpDriver implements BrowserDriver {
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
       win.dialog = undefined;
-      void this.#send(win, "Page.handleJavaScriptDialog", { accept: dialog.kind === "alert" }).catch(() => undefined);
+      void this.#send(win, "Page.handleJavaScriptDialog", { accept: dialog.kind === "alert" }).catch(this.#tolerated);
     }
   }
 
@@ -3481,8 +3481,8 @@ export class DirectCdpDriver implements BrowserDriver {
       this.#send(win, "Page.handleJavaScriptDialog", {
         accept,
         ...(accept && dialog.kind === "prompt" && text !== undefined ? { promptText: text } : {}),
-      }).catch(() => undefined),
-    ).catch(() => undefined);
+      }).catch(this.#tolerated),
+    ).catch(this.#tolerated);
   }
 
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void {
@@ -3552,7 +3552,7 @@ export class DirectCdpDriver implements BrowserDriver {
       } finally {
         if (drawn) {
           const doc = this.#mainDoc(win);
-          if (doc) await this.#worldEval(win, doc, `(${UNOVERLAY})(${JSON.stringify(attr)})`).catch(() => undefined);
+          if (doc) await this.#worldEval(win, doc, `(${UNOVERLAY})(${JSON.stringify(attr)})`).catch(this.#tolerated);
         }
       }
     });
@@ -3590,7 +3590,7 @@ export class DirectCdpDriver implements BrowserDriver {
     return async () => {
       if (win.screencast === state) {
         this.#stopScreencast(win);
-        await this.#send(win, "Page.stopScreencast").catch(() => undefined);
+        await this.#send(win, "Page.stopScreencast").catch(this.#tolerated);
       }
     };
   }
@@ -3631,7 +3631,7 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #offerSelect(win: WindowState): Promise<void> {
-    await this.#refreshDocs(win).catch(() => undefined);
+    await this.#refreshDocs(win).catch(this.#tolerated);
     const doc = this.#mainDoc(win);
     if (!doc) return;
     const state = (await this.#worldEval<{ multiple: boolean; options: SelectOption[] } | null>(
@@ -3646,14 +3646,14 @@ export class DirectCdpDriver implements BrowserDriver {
       code: "Escape",
       windowsVirtualKeyCode: 27,
       nativeVirtualKeyCode: 27,
-    }).catch(() => undefined);
+    }).catch(this.#tolerated);
     await this.#send(win, "Input.dispatchKeyEvent", {
       type: "keyUp",
       key: "Escape",
       code: "Escape",
       windowsVirtualKeyCode: 27,
       nativeVirtualKeyCode: 27,
-    }).catch(() => undefined);
+    }).catch(this.#tolerated);
     this.#emit({ type: "select", key: win.key, options: state.options, multiple: state.multiple });
   }
 
@@ -3686,13 +3686,13 @@ export class DirectCdpDriver implements BrowserDriver {
         await this.#settle(win, () => this.#send(win, "Page.navigateToHistoryEntry", { entryId: entry.id }));
       },
       NAV_MS + 5_000,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   async elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null> {
     const win = this.#win(key);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    await this.#refreshDocs(win).catch(() => undefined);
+    await this.#refreshDocs(win).catch(this.#tolerated);
     const doc = this.#mainDoc(win);
     if (!doc) return null;
     const info = (await this.#worldEval<ElementInfo | null>(
@@ -3767,7 +3767,7 @@ export class DirectCdpDriver implements BrowserDriver {
         this.#emit({ type: "network", key: win.key, entry });
       },
       readBody: async (requestId, sessionId) =>
-        (await this.#send(win, "Network.getResponseBody", { requestId }, sessionId).catch(() => undefined)) as
+        (await this.#send(win, "Network.getResponseBody", { requestId }, sessionId).catch(this.#tolerated)) as
           | { body?: unknown; base64Encoded?: unknown }
           | undefined,
     });
@@ -3786,7 +3786,7 @@ export class DirectCdpDriver implements BrowserDriver {
     await this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS);
     await Promise.all(
       [...win.childSessions.keys()].map((sessionId) =>
-        this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, sessionId).catch(() => undefined),
+        this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, sessionId).catch(this.#tolerated),
       ),
     );
   }
@@ -3814,16 +3814,16 @@ export class DirectCdpDriver implements BrowserDriver {
           result && typeof result === "object" ? (result as { identifier?: unknown }).identifier : undefined;
         return typeof value === "string" ? value : undefined;
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     if (identifier !== undefined) state.consoleScriptId = identifier;
-    await this.#evalMain(win, script).catch(() => undefined);
+    await this.#evalMain(win, script).catch(this.#tolerated);
     await this.#send(win, "Log.enable");
     const childIds = [...win.childSessions.keys()];
     await Promise.all([
       ...childIds.map((sessionId) =>
-        this.#send(win, "Runtime.addBinding", { name: binding }, sessionId).catch(() => undefined),
+        this.#send(win, "Runtime.addBinding", { name: binding }, sessionId).catch(this.#tolerated),
       ),
-      ...childIds.map((sessionId) => this.#send(win, "Log.enable", {}, sessionId).catch(() => undefined)),
+      ...childIds.map((sessionId) => this.#send(win, "Log.enable", {}, sessionId).catch(this.#tolerated)),
     ]);
   }
 
@@ -3855,21 +3855,21 @@ export class DirectCdpDriver implements BrowserDriver {
       }
       const cleanup = consoleInspectionCleanupScript(binding);
       await Promise.all([
-        this.#evalMain(win, cleanup).catch(() => undefined),
+        this.#evalMain(win, cleanup).catch(this.#tolerated),
         ...[...win.childSessions.keys()].map((sessionId) =>
           this.#send(win, "Runtime.evaluate", { expression: cleanup, returnByValue: true }, sessionId).catch(
             () => undefined,
           ),
         ),
       ]);
-      await this.#send(win, "Runtime.removeBinding", { name: binding }).catch(() => undefined);
+      await this.#send(win, "Runtime.removeBinding", { name: binding }).catch(this.#tolerated);
       state.consoleBinding = undefined;
       state.consoleScriptId = undefined;
     }
     const method = kind === "network" ? "Network.disable" : "Log.disable";
-    await this.#send(win, method).catch(() => undefined);
+    await this.#send(win, method).catch(this.#tolerated);
     await Promise.all(
-      [...win.childSessions.keys()].map((sessionId) => this.#send(win, method, {}, sessionId).catch(() => undefined)),
+      [...win.childSessions.keys()].map((sessionId) => this.#send(win, method, {}, sessionId).catch(this.#tolerated)),
     );
   }
 
@@ -3906,6 +3906,6 @@ export class DirectCdpDriver implements BrowserDriver {
       win.downloadsFromPage.clear();
       win.downloadHints = [];
     }
-    await Promise.all(wins.map((win) => this.#opts.source.close(win.tabId).catch(() => undefined)));
+    await Promise.all(wins.map((win) => this.#opts.source.close(win.tabId).catch(this.#tolerated)));
   }
 }

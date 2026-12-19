@@ -83,6 +83,14 @@ classifyError(error, (e) => (e instanceof QuotaError ? "quota_exceeded" : undefi
 
 The message still belongs wherever the user needs it: in the Trace for agent work, or in the job's status record.
 
+A step that may fail without harm, such as closing a tab that is already gone, still gets a line, at `debug`. In the control plane, catch it with `tolerate` instead of `.catch(() => undefined)`:
+
+```ts
+await page.close().catch(tolerate(log, "browser.step_tolerated", { driver: "direct" }));
+```
+
+Both browser drivers do this for their CDP clean-up and best-effort steps, so a step that keeps failing shows up as `browser.step_tolerated` with its `errorCode` when `REI_LOG_LEVEL` is `debug`.
+
 ## Following one run
 
 `stepId` is the one id that crosses services. Each model call is a step. The control plane sends the step id to the gateway with the model request and to the egress proxy with its own web fetches. Each service logs it:
