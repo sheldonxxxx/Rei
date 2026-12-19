@@ -24,6 +24,8 @@
     "check": "npm run format:check && npm run lint",
     "contract": "node scripts/contract.mjs",
     "contract:check": "node scripts/contract.mjs --check",
+    "models": "node scripts/native-models.mjs",
+    "models:check": "node scripts/native-models.mjs --check",
     "check:architecture": "depcruise --config .dependency-cruiser.cjs apps/*/src packages/protocol/src packages/logging/src packages/network/src packages/forward-proxy/src",
     "check:dependencies": "knip --dependencies",
     "check:secrets": "secretlint \"**/*\"",
@@ -32,7 +34,7 @@
     "check:macos": "sh apps/macos/Tests/ci.sh",
     "check:security": "npm audit --audit-level=low",
     "test:coverage": "vitest run --coverage",
-    "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets && npm run check:ui",
+    "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run models:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets && npm run check:ui",
     "verify": "npm run check:static && npm run test:coverage && npm run build",
     "prepare": "husky"
   },

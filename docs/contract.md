@@ -1,6 +1,6 @@
 # Client contract
 
-Every Rei client — the web app today, native apps later — speaks one published contract. It is defined as runtime schemas in `packages/protocol/src/contract/` (ADR 0008) and published as generated documents in `packages/protocol/generated/`:
+Every Rei client (the web app, the Android app and the Mac app) speaks one published contract. It is defined as runtime schemas in `packages/protocol/src/contract/` (ADR 0008) and published as generated documents in `packages/protocol/generated/`:
 
 - `openapi.json`: OpenAPI 3.1 for the REST routes.
 - `stream.schema.json`: JSON Schema for the `data` of every server-sent event, by stream and event name.
@@ -13,6 +13,7 @@ A route is part of the contract only once it is converted. Unconverted routes st
 2. Add it to `CONTRACT_ROUTES` in `registry.ts`.
 3. Register it on the server with `mountRoute(app, route, contract, handler)` from `apps/server/src/http/contract.ts`. The handler receives the checked `body` and `query`, and returns the answer object (or a `Response` for files and streams).
 4. Run `npm run contract` and commit the regenerated files. `npm run verify` runs `npm run contract:check`, which fails when they are stale.
+5. Run `npm run models` and commit the regenerated native models (`apps/android/app/src/main/java/dev/rei/android/data/api/ApiModels.kt`). `npm run verify` runs `npm run models:check`, which fails when they are stale.
 
 Objects are closed: a request with an unknown field is refused, and in tests a response with a field missing from its schema fails. Query parameters are coerced from their string form (`?limit=20` → `20`).
 
