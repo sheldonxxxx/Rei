@@ -51,7 +51,7 @@ import { type HumanPoint, humanClickDelay, humanPointerPath, humanTypingDelays }
 import { InputMapper } from "../browser/input.ts";
 import { nativeSnapshotRefs, snapshotRef } from "../browser/snapshot-view.ts";
 import { LENT_URL } from "../browser/tab-source.ts";
-import { classifyError, type Logger } from "../util/log.ts";
+import { classifyError, type Logger, tolerate } from "../util/log.ts";
 import {
   DOWNLOAD_BINDING_PREFIX,
   DOWNLOAD_HINT_TTL_MS,
@@ -299,6 +299,8 @@ function actionFailure(error: unknown): ActionFailure | undefined {
 
 export class CdpBrowserDriver implements BrowserDriver {
   readonly #opts: Required<Pick<CdpDriverOptions, "guardMs" | "pollMs">> & CdpDriverOptions;
+  /** Logs a step that may fail without harm at debug level, then carries on (`tolerate` in util/log.ts). */
+  readonly #tolerated: (error: unknown) => undefined;
   readonly #listeners = new Set<(event: DriverEvent) => void>();
   readonly #wins = new Map<string, Win>();
   #browser: Browser | undefined;
@@ -322,6 +324,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   constructor(opts: CdpDriverOptions) {
     this.#opts = { guardMs: 30_000, pollMs: 1_500, ...opts };
+    this.#tolerated = tolerate(this.#opts.log, "browser.step_tolerated", { driver: "playwright" });
   }
 
   onEvent(listener: (event: DriverEvent) => void): () => void {
@@ -391,7 +394,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         return;
       } catch (error) {
         lastError = error;
-        this.#browser?.close().catch(() => undefined);
+        this.#browser?.close().catch(this.#tolerated);
         this.#browser = undefined;
       }
     }
@@ -460,7 +463,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (this.#opts.device) return;
     const pages = await this.#profilePages(context, bcdp);
     this.#keeper = pages[0];
-    for (const page of pages.slice(1)) await page.close().catch(() => undefined);
+    for (const page of pages.slice(1)) await page.close().catch(this.#tolerated);
     if (!this.#keeper) {
       const { targetId } = (await bcdp.send("Target.createTarget", { url: "about:blank", newWindow: true })) as {
         targetId: string;
@@ -498,18 +501,18 @@ export class CdpBrowserDriver implements BrowserDriver {
    * 0017) under the default context, so those are told apart by their browser context and left alone.
    */
   async #profilePages(context: BrowserContext, bcdp: CDPSession): Promise<Page[]> {
-    const listed = (await bcdp.send("Target.getBrowserContexts").catch(() => undefined)) as
+    const listed = (await bcdp.send("Target.getBrowserContexts").catch(this.#tolerated)) as
       | { browserContextIds?: string[] }
       | undefined;
     const others = new Set(listed?.browserContextIds ?? []);
     if (others.size === 0) return context.pages();
     const pages: Page[] = [];
     for (const page of context.pages()) {
-      const cdp = await context.newCDPSession(page).catch(() => undefined);
-      const info = (await cdp?.send("Target.getTargetInfo").catch(() => undefined)) as
+      const cdp = await context.newCDPSession(page).catch(this.#tolerated);
+      const info = (await cdp?.send("Target.getTargetInfo").catch(this.#tolerated)) as
         | { targetInfo: { browserContextId?: string } }
         | undefined;
-      await cdp?.detach().catch(() => undefined);
+      await cdp?.detach().catch(this.#tolerated);
       if (!others.has(info?.targetInfo.browserContextId ?? "")) pages.push(page);
     }
     return pages;
@@ -525,14 +528,14 @@ export class CdpBrowserDriver implements BrowserDriver {
     while (Date.now() < deadline) {
       for (const page of new Set([...seen, ...context.pages()])) {
         if (tried.has(page)) continue;
-        const cdp = await context.newCDPSession(page).catch(() => undefined);
+        const cdp = await context.newCDPSession(page).catch(this.#tolerated);
         if (!cdp) continue;
-        const info = (await cdp.send("Target.getTargetInfo").catch(() => undefined)) as
+        const info = (await cdp.send("Target.getTargetInfo").catch(this.#tolerated)) as
           | { targetInfo: { targetId: string } }
           | undefined;
         if (info?.targetInfo.targetId === targetId) return { page, cdp };
         tried.add(page);
-        await cdp.detach().catch(() => undefined);
+        await cdp.detach().catch(this.#tolerated);
       }
       await sleep(100);
     }
@@ -614,11 +617,11 @@ export class CdpBrowserDriver implements BrowserDriver {
   /** Device tabs get focus emulation only around actions that depend on focus; containers keep it enabled. */
   async #withFocus<T>(win: Win, fn: () => Promise<T>): Promise<T> {
     if (!win.device) return fn();
-    await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(this.#tolerated);
     try {
       return await fn();
     } finally {
-      await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
+      await win.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(this.#tolerated);
     }
   }
 
@@ -658,7 +661,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           }
           throw new BrowserActionError(failure, url);
         } finally {
-          await el.dispose().catch(() => undefined);
+          await el.dispose().catch(this.#tolerated);
         }
       },
       this.#opts.guardMs,
@@ -705,7 +708,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         if (url && !lent) await this.goto(key, url);
         return { url: win.page.url(), title: await win.page.title().catch(() => "") };
       } catch (error) {
-        if (targetId) await bcdp.send("Target.closeTarget", { targetId }).catch(() => undefined);
+        if (targetId) await bcdp.send("Target.closeTarget", { targetId }).catch(this.#tolerated);
         this.#wins.delete(key);
         throw new Error(`Could not open a browser window: ${first(error)}`);
       } finally {
@@ -729,17 +732,17 @@ export class CdpBrowserDriver implements BrowserDriver {
         windowId,
         bounds: { left: 0, top: 0, width: size.width, height: size.height, windowState: "normal" },
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     const device = this.#opts.device === true;
     // Container pages believe they are focused and visible even when another window is on top. On the owner's own
     // Chrome, focus emulation is enabled only around focus-dependent actions instead of held for the whole tab.
-    if (!device) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    if (!device) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(this.#tolerated);
     page.setDefaultTimeout(ACTION_MS);
     page.setDefaultNavigationTimeout(NAV_MS);
     const refs = new BrowserRefs(page, cdp);
     await cdp.send("Page.enable");
     await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
-    const frameTree = (await cdp.send("Page.getFrameTree").catch(() => undefined)) as
+    const frameTree = (await cdp.send("Page.getFrameTree").catch(this.#tolerated)) as
       | { frameTree?: { frame?: { id?: string } } }
       | undefined;
     let win!: Win;
@@ -812,7 +815,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       lastAgentActionAt: 0,
       inspection: {},
     };
-    await cdp.send("Runtime.enable").catch(() => undefined);
+    await cdp.send("Runtime.enable").catch(this.#tolerated);
     await cdp
       .send("Runtime.addBinding", { name: win.downloadBinding })
       .catch((error) => this.#opts.log.warn("browser.download_binding_failed", classifyError(error)));
@@ -825,22 +828,22 @@ export class CdpBrowserDriver implements BrowserDriver {
       .send("Page.addScriptToEvaluateOnNewDocument", {
         source: `window.__reiDownloadConfig = ${JSON.stringify(config)};`,
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     // A lent tab is already on its document (addInitScript only runs on later loads): install the hooks now.
     await within(
       page
         .evaluate((next) => {
           (window as unknown as { __reiDownloadConfig?: unknown }).__reiDownloadConfig = next;
         }, config)
-        .catch(() => undefined),
+        .catch(this.#tolerated),
       2_000,
     );
     await within(
-      page.evaluate(installDownloadIntercept).catch(() => undefined),
+      page.evaluate(installDownloadIntercept).catch(this.#tolerated),
       2_000,
     );
     await within(
-      page.evaluate(installSaveFilePicker).catch(() => undefined),
+      page.evaluate(installSaveFilePicker).catch(this.#tolerated),
       2_000,
     );
 
@@ -869,7 +872,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       void this.#dropInspection(win, false);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
-      void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(() => undefined);
+      void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(this.#tolerated);
       this.#emit({ type: "closed", key, reason: "crashed" });
     });
     page.on("framenavigated", (frame) => {
@@ -888,12 +891,12 @@ export class CdpBrowserDriver implements BrowserDriver {
       void chooser
         .element()
         .dispose()
-        .catch(() => undefined);
+        .catch(this.#tolerated);
     });
     page.on("download", (download) => {
       if (this.#opts.device) return;
       if (!isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
-        void download.cancel().catch(() => undefined);
+        void download.cancel().catch(this.#tolerated);
         this.#emit({
           type: "note",
           key,
@@ -935,10 +938,10 @@ export class CdpBrowserDriver implements BrowserDriver {
     await this.#dropInspection(win, true);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
-    if (win.dialog) await win.dialog.dismiss().catch(() => undefined);
+    if (win.dialog) await win.dialog.dismiss().catch(this.#tolerated);
     await this.#guard("close window", async () => {
-      await this.#bcdp?.send("Target.closeTarget", { targetId: win.targetId }).catch(() => undefined);
-    }).catch(() => undefined);
+      await this.#bcdp?.send("Target.closeTarget", { targetId: win.targetId }).catch(this.#tolerated);
+    }).catch(this.#tolerated);
   }
 
   #pageDownloadConfig(win: Win): DownloadInterceptConfig {
@@ -990,7 +993,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     try {
       await win.cdp.send("Fetch.continueResponse", { requestId });
     } catch {
-      await win.cdp.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+      await win.cdp.send("Fetch.continueRequest", { requestId }).catch(this.#tolerated);
     }
   }
 
@@ -1039,7 +1042,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!isDownloadableResponseStatus(status)) {
       await win.cdp
         .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
-        .catch(() => undefined);
+        .catch(this.#tolerated);
       this.#wakeInterceptedDownloads(win);
       this.#emit({ type: "download.started", key: win.key, name, totalBytes: 0 });
       this.#emit({
@@ -1072,7 +1075,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       if ("limit" in captured) {
         await win.cdp
           .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
-          .catch(() => undefined);
+          .catch(this.#tolerated);
         this.#wakeInterceptedDownloads(win);
         this.#emit({
           type: "download",
@@ -1089,7 +1092,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       } else if ("failure" in captured) {
         await win.cdp
           .send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" })
-          .catch(() => undefined);
+          .catch(this.#tolerated);
         this.#wakeInterceptedDownloads(win);
         this.#emit({
           type: "download",
@@ -1108,7 +1111,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       }
       return;
     }
-    await win.cdp.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" }).catch(() => undefined);
+    await win.cdp.send("Fetch.failRequest", { requestId: e.requestId, errorReason: "Aborted" }).catch(this.#tolerated);
     this.#wakeInterceptedDownloads(win);
     this.#emit({
       type: "download",
@@ -1226,7 +1229,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const message = dialog.message();
     if (win.dialogMode === "auto") {
       const accepted = kind === "alert";
-      await (accepted ? dialog.accept() : dialog.dismiss()).catch(() => undefined);
+      await (accepted ? dialog.accept() : dialog.dismiss()).catch(this.#tolerated);
       this.#emit({ type: "dialog", key: win.key, kind, message, defaultPrompt: null, handled: true, accepted });
       return;
     }
@@ -1260,12 +1263,12 @@ export class CdpBrowserDriver implements BrowserDriver {
           const config = (window as unknown as { __reiDownloadConfig?: { maxBytes?: number } }).__reiDownloadConfig;
           if (config) config.maxBytes = next;
         }, maxBytes)
-        .catch(() => undefined);
+        .catch(this.#tolerated);
       void win.cdp
         .send("Page.addScriptToEvaluateOnNewDocument", {
           source: `if (window.__reiDownloadConfig) window.__reiDownloadConfig.maxBytes = ${maxBytes};`,
         })
-        .catch(() => undefined);
+        .catch(this.#tolerated);
     }
   }
 
@@ -1290,12 +1293,12 @@ export class CdpBrowserDriver implements BrowserDriver {
       .evaluate((on) => {
         (window as { __reiSaveFilePickerActive?: boolean }).__reiSaveFilePickerActive = on;
       }, active)
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     if (active) {
       if (!win.savePickerScriptId) return;
       const identifier = win.savePickerScriptId;
       win.savePickerScriptId = undefined;
-      void win.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => undefined);
+      void win.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(this.#tolerated);
       return;
     }
     if (win.savePickerScriptId) return;
@@ -1307,7 +1310,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         const identifier = (result as { identifier?: string } | undefined)?.identifier;
         if (identifier) win.savePickerScriptId = identifier;
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
   }
 
   setDialogMode(key: string, mode: "auto" | "ask"): void {
@@ -1322,7 +1325,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
       win.dialog = undefined;
-      void (dialog.type() === "alert" ? dialog.accept() : dialog.dismiss()).catch(() => undefined);
+      void (dialog.type() === "alert" ? dialog.accept() : dialog.dismiss()).catch(this.#tolerated);
     }
   }
 
@@ -1331,13 +1334,13 @@ export class CdpBrowserDriver implements BrowserDriver {
     const dialog = win.dialog;
     if (!dialog) return;
     win.dialog = undefined;
-    await this.#guard("answer dialog", () => (accept ? dialog.accept(text) : dialog.dismiss())).catch(() => undefined);
+    await this.#guard("answer dialog", () => (accept ? dialog.accept(text) : dialog.dismiss())).catch(this.#tolerated);
   }
 
   async #onPopup(win: Win, popup: Page): Promise<void> {
     await sleep(250);
     const url = popup.url();
-    await popup.close().catch(() => undefined);
+    await popup.close().catch(this.#tolerated);
     this.#emit({ type: "popup", key: win.key, url: url === "about:blank" ? "" : url });
   }
 
@@ -1384,7 +1387,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       return;
     }
     if (isSubframeRequest(e.frameId, win.mainFrameId)) {
-      await win.cdp.send("Fetch.continueRequest", { requestId: e.requestId }).catch(() => undefined);
+      await win.cdp.send("Fetch.continueRequest", { requestId: e.requestId }).catch(this.#tolerated);
       return;
     }
     let allowed = true;
@@ -1415,12 +1418,12 @@ export class CdpBrowserDriver implements BrowserDriver {
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
       ),
       NAV_START_MS,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   /** Watch before the action so we see even a navigation that Playwright waits for during the action. */
   async #settle<T>(win: Win, action: () => Promise<T>): Promise<T> {
-    const tree = await within(win.cdp.send("Page.getFrameTree"), NAV_START_MS).catch(() => undefined);
+    const tree = await within(win.cdp.send("Page.getFrameTree"), NAV_START_MS).catch(this.#tolerated);
     if (!tree) return action();
     const { id, loaderId } = tree.frameTree.frame;
     const started = Promise.withResolvers<"page" | "same">();
@@ -1492,7 +1495,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         await sleep(300);
         await go();
       });
-      await win.page.waitForLoadState("load", { timeout: 5_000 }).catch(() => undefined);
+      await win.page.waitForLoadState("load", { timeout: 5_000 }).catch(this.#tolerated);
     } catch (error) {
       const text = first(error);
       if (
@@ -1554,7 +1557,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         await within(
           win.page.evaluate(`(${DOM_QUIET})(${JSON.stringify({ quietMs: DOM_QUIET_MS, maxMs: remaining })})`),
           remaining + 100,
-        ).catch(() => undefined);
+        ).catch(this.#tolerated);
       }
       if (win.docGeneration === generation) {
         win.docSettled = true;
@@ -1617,7 +1620,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           const visible = await el.isVisible();
           if (condition.gone ? !visible : visible && (await el.isEnabled())) return true;
         } finally {
-          await el.dispose().catch(() => undefined);
+          await el.dispose().catch(this.#tolerated);
         }
       } catch (error) {
         if (!(error instanceof BrowserActionError)) throw error;
@@ -1653,7 +1656,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           const info = await el.evaluate(describeFn);
           return info ? { ...info, frameUrl: (await el.ownerFrame())?.url() ?? null } : null;
         } finally {
-          await el.dispose().catch(() => undefined);
+          await el.dispose().catch(this.#tolerated);
         }
       },
       5_000,
@@ -1731,7 +1734,7 @@ export class CdpBrowserDriver implements BrowserDriver {
             buttons: 0,
             clickCount: 1,
           })
-          .catch(() => undefined);
+          .catch(this.#tolerated);
     }
     this.#throwIfAborted(win, signal);
   }
@@ -1879,12 +1882,12 @@ export class CdpBrowserDriver implements BrowserDriver {
         } finally {
           clearTimeout(timer);
           delete win.onFileChooser;
-          await picker.evaluate((selection) => selection?.cancel()).catch(() => undefined);
-          await picker.dispose().catch(() => undefined);
+          await picker.evaluate((selection) => selection?.cancel()).catch(this.#tolerated);
+          await picker.dispose().catch(this.#tolerated);
           await chooser
             ?.element()
             .dispose()
-            .catch(() => undefined);
+            .catch(this.#tolerated);
         }
       });
     } finally {
@@ -2088,7 +2091,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           };
         } finally {
           // Even a failed shot must not leave the layer on the user's page.
-          if (drawn) await win.page.evaluate(`(${UNOVERLAY})(${JSON.stringify(attr)})`).catch(() => undefined);
+          if (drawn) await win.page.evaluate(`(${UNOVERLAY})(${JSON.stringify(attr)})`).catch(this.#tolerated);
         }
       }),
     );
@@ -2111,7 +2114,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       (e: { data: string; sessionId: number; metadata: { deviceWidth?: number; deviceHeight?: number } }) => {
         if (win.screencast !== state) return;
         state.frames++;
-        void win.cdp.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(() => undefined);
+        void win.cdp.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(this.#tolerated);
         this.#noteViewport(win, state);
         state.onFrame(Buffer.from(e.data, "base64"));
       },
@@ -2136,7 +2139,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     return async () => {
       if (win.screencast === state) {
         this.#stopScreencast(win);
-        await win.cdp.send("Page.stopScreencast").catch(() => undefined);
+        await win.cdp.send("Page.stopScreencast").catch(this.#tolerated);
       }
     };
   }
@@ -2212,7 +2215,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         windowsVirtualKeyCode: 27,
         nativeVirtualKeyCode: 27,
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     await win.cdp
       .send("Input.dispatchKeyEvent", {
         type: "keyUp",
@@ -2221,7 +2224,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         windowsVirtualKeyCode: 27,
         nativeVirtualKeyCode: 27,
       })
-      .catch(() => undefined);
+      .catch(this.#tolerated);
     this.#emit({ type: "select", key: win.key, options: state.options, multiple: state.multiple });
   }
 
@@ -2241,7 +2244,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         else await win.page.reload(opts);
       },
       NAV_MS + 5_000,
-    ).catch(() => undefined);
+    ).catch(this.#tolerated);
   }
 
   async elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null> {
@@ -2317,7 +2320,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         this.#emit({ type: "network", key: win.key, entry });
       },
       readBody: async (requestId) =>
-        (await win.cdp.send("Network.getResponseBody", { requestId }).catch(() => undefined)) as
+        (await win.cdp.send("Network.getResponseBody", { requestId }).catch(this.#tolerated)) as
           | { body?: unknown; base64Encoded?: unknown }
           | undefined,
     });
@@ -2357,7 +2360,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     }
     state.capture?.clear();
     state.capture = undefined;
-    await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+    await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(this.#tolerated);
   }
 
   async #dropInspection(win: Win, disable: boolean): Promise<void> {
@@ -2373,7 +2376,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       }
       state.capture?.clear();
       state.capture = undefined;
-      if (disable) await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(() => undefined);
+      if (disable) await win.cdp.send(kind === "network" ? "Network.disable" : "Log.disable").catch(this.#tolerated);
     }
   }
 
@@ -2385,7 +2388,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       if (!browser || this.#wins.size > 0) return;
       this.#releasing = true;
       try {
-        await browser.close().catch(() => undefined);
+        await browser.close().catch(this.#tolerated);
         this.#lost(browser); // in case "disconnected" has not fired yet; a no-op once it has
       } finally {
         this.#releasing = false;
@@ -2459,7 +2462,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         .evaluate(
           "new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,150);});});})",
         )
-        .catch(() => undefined);
+        .catch(this.#tolerated);
 
       const metrics = (await page.evaluate(`(() => {
         const de = document.documentElement;
@@ -2515,7 +2518,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         failedRequests,
       };
     } finally {
-      await ctx.close().catch(() => undefined);
+      await ctx.close().catch(this.#tolerated);
       if (this.#wins.size === 0) void this.release();
     }
   }
@@ -2534,7 +2537,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const browser = this.#browser;
     this.#browser = undefined;
     // Disconnects without closing Chromium itself: connectOverCDP's close() only drops the connection.
-    await browser?.close().catch(() => undefined);
+    await browser?.close().catch(this.#tolerated);
     if (this.#ownDownloadDir && this.#downloadDir) {
       rmSync(this.#downloadDir, { recursive: true, force: true });
       this.#downloadDir = undefined;
