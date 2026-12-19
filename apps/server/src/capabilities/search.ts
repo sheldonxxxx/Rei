@@ -132,7 +132,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
       if (query !== "") details.query = query;
 
       const all = await api.agent(context as never);
-      const caps = store.agentCapabilities?.(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
+      const caps = store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
       // A tree registers the tools of every agent it has; this agent sees only its own connectors' tools and enabled built-ins.
       const visible = (t: { name: string }) =>
         (!deps.connectors?.info(t.name) || deps.connectors.visibleTo?.(t.name, session.agent_id) !== false) &&

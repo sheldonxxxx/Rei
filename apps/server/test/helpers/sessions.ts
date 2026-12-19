@@ -9,7 +9,7 @@ export type Detail = { session: Session; messages: Message[]; runs: Run[] };
 export const chat = async (s: TestServer): Promise<string> =>
   (await s.client.post("/api/sessions", {})).body.session.id as string;
 export const homeChat = (s: TestServer): string =>
-  s.host.plane.store.getAgent(s.host.plane.store.defaultAgentId()!)!.homeSessionId;
+  s.host.plane.store.agents.getAgent(s.host.plane.store.agents.defaultAgentId()!)!.homeSessionId;
 export const workspaceOf = (s: TestServer, sessionId: string): string =>
   s.host.plane.store.getSessionRowAny(sessionId)!.agent_id;
 export const say = (s: TestServer, id: string, text: string, requestId: string = crypto.randomUUID()) =>

@@ -1,6 +1,5 @@
 // Agents in the app store: their rows, settings, allow lists and the companion pick. Every change emits
-// `agent.upserted` (or `companion.changed`) in the same transaction. `AppStore` keeps one-line delegations, so callers
-// can move to `store.agents` one at a time.
+// `agent.upserted` (or `companion.changed`) in the same transaction. Callers reach it as `store.agents`.
 import {
   type Agent,
   type AgentCapabilities,

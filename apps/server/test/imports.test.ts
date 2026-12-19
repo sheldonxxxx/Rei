@@ -11,7 +11,7 @@ afterEach(async () => {
 });
 const s = (): TestServer => server!;
 const store = () => s().host.plane.store;
-const agentId = () => store().defaultAgentId()!;
+const agentId = () => store().agents.defaultAgentId()!;
 const day = 86_400_000;
 const T0 = Date.UTC(2024, 0, 15, 9, 0, 0);
 

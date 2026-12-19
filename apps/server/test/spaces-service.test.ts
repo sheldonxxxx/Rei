@@ -105,7 +105,7 @@ describe("SpaceService & JSON-Pointer mutations", () => {
     ).toThrow(SpaceConflictError);
 
     // Agent update with outside content taint sets unread changes & taint
-    const agent = store.listAgents()[0]!;
+    const agent = store.agents.listAgents()[0]!;
     const u1 = spaces.update(created.space.id, {
       baseRevision: 2,
       dataOps: [{ op: "set", path: "/summary", value: "April 10–19 (extended)" }],
@@ -162,12 +162,12 @@ describe("SpaceService & JSON-Pointer mutations", () => {
     expect(spaces.list().spaces).toHaveLength(1);
 
     // Purge cleans allowedSpaceIds on agents & removes expired trash
-    store.updateAgentSettings(agent.id, { allowedSpaceIds: [created.space.id] });
-    expect(store.agentAllowedSpaceIds(agent.id)).toEqual([created.space.id]);
+    store.agents.updateAgentSettings(agent.id, { allowedSpaceIds: [created.space.id] });
+    expect(store.agents.agentAllowedSpaceIds(agent.id)).toEqual([created.space.id]);
 
     spaces.trash(created.space.id);
     server.clock.advance(SPACE_TRASH_KEEP_MS + 1000);
     expect(spaces.purgeExpiredTrash()).toBe(1);
-    expect(store.agentAllowedSpaceIds(agent.id)).toEqual([]);
+    expect(store.agents.agentAllowedSpaceIds(agent.id)).toEqual([]);
   });
 });

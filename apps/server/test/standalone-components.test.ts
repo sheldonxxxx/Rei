@@ -184,9 +184,9 @@ describe("standalone connectors", () => {
     const id = await chat(s);
     const directory = s.host.plane.connectorTools;
     expect(directory.allowed(agentOf(s, id), "con_notes")).toBe(true);
-    s.host.plane.store.updateAgentSettings(agentOf(s, id), { allowedConnectorIds: [] });
+    s.host.plane.store.agents.updateAgentSettings(agentOf(s, id), { allowedConnectorIds: [] });
     expect(directory.allowed(agentOf(s, id), "con_notes")).toBe(false);
-    s.host.plane.store.updateAgentSettings(agentOf(s, id), { allowedConnectorIds: ["con_notes"] });
+    s.host.plane.store.agents.updateAgentSettings(agentOf(s, id), { allowedConnectorIds: ["con_notes"] });
     expect(directory.allowed(agentOf(s, id), "con_notes")).toBe(true);
   });
 

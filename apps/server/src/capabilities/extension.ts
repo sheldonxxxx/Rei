@@ -59,7 +59,7 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
   /** The index for one agent; undefined when there is nothing to load. */
   const index = (agentId: string): string | undefined => {
     const parts: string[] = [];
-    const caps = store.agentCapabilities?.(agentId) ?? DEFAULT_AGENT_CAPABILITIES;
+    const caps = store.agents?.agentCapabilities(agentId) ?? DEFAULT_AGENT_CAPABILITIES;
     const present = groups.deferredGroups().filter((g) => agentAllowsGroup(caps, g));
     if (present.length > 0)
       parts.push(

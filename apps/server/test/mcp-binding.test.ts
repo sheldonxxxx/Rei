@@ -460,7 +460,7 @@ it("rejects a previously authorized call when the agent connector limit changes"
   const f = await setup();
   await f.trust();
   expect(await f.before()).toBeUndefined();
-  f.store.updateAgentSettings(f.session.agent_id, { allowedConnectorIds: [] });
+  f.store.agents.updateAgentSettings(f.session.agent_id, { allowedConnectorIds: [] });
   await f.blocked();
 });
 

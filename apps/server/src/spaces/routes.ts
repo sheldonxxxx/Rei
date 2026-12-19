@@ -126,11 +126,11 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     const candidates = [
       preferredAgentId,
       detail.space.pairedAgentId,
-      deps.store.companion().agentId,
-      ...deps.store.listAgents().map((a) => a.id),
+      deps.store.agents.companion().agentId,
+      ...deps.store.agents.listAgents().map((a) => a.id),
     ].filter((x): x is string => typeof x === "string" && x.length > 0);
 
-    const chosenAgentId = candidates.find((aid) => Boolean(deps.store.getAgent(aid)) && canWriteSpace(aid, spaceId));
+    const chosenAgentId = candidates.find((aid) => Boolean(deps.store.agents.getAgent(aid)) && canWriteSpace(aid, spaceId));
     if (!chosenAgentId) {
       throw new HttpError(
         403,

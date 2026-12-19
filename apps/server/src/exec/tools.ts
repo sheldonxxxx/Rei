@@ -192,7 +192,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
     try {
       const caller =
         conversationId !== undefined ? store.sessionByConversation(treeId, String(conversationId)) : undefined;
-      if (caller && store.agentCapabilities?.(caller.agent_id)?.sandbox === false)
+      if (caller && store.agents?.agentCapabilities(caller.agent_id)?.sandbox === false)
         return fail("Sandbox access is disabled for this agent.");
       await backend.ready(treeId);
       if (device) {
@@ -207,7 +207,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
         treeId,
       );
       if (owner) {
-        if (!caller && store.agentCapabilities?.(owner.agent_id)?.sandbox === false)
+        if (!caller && store.agents?.agentCapabilities(owner.agent_id)?.sandbox === false)
           return fail("Sandbox access is disabled for this agent.");
         const labels = store.db
           .all<{ taint: string }>("SELECT taint FROM sessions WHERE agent_id = ?", owner.agent_id)

@@ -260,8 +260,8 @@ describe.skipIf(!enabled)("a chat in a folder on a linked device", () => {
     const fork = await plane.adapter.forkSession(id, reply.id);
     expect(fork.workspace).toMatchObject({ deviceId: DEVICE_ID, folderKey: "proj" });
 
-    const agentId = plane.store.defaultAgentId()!;
-    const home = plane.store.getAgent(agentId)!.homeSessionId;
+    const agentId = plane.store.agents.defaultAgentId()!;
+    const home = plane.store.agents.getAgent(agentId)!.homeSessionId;
     expect((await bind(s, home, "proj")).status).toBe(200);
     const child = plane.store.createSpawned({
       callerId: home,

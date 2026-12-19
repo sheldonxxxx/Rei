@@ -329,8 +329,8 @@ export class PiAdapter implements SessionHost {
    * their runs and purges them, then its triggers, grants and memory. Refuses the default agent (409) and an unknown one (404).
    */
   async deleteAgent(agentId: string): Promise<void> {
-    if (!this.#store.getAgentRow(agentId)) throw notFound("That agent does not exist.");
-    if (this.#store.defaultAgentId() === agentId)
+    if (!this.#store.agents.getAgentRow(agentId)) throw notFound("That agent does not exist.");
+    if (this.#store.agents.defaultAgentId() === agentId)
       throw new HttpError(409, "default_agent", "The default agent can't be deleted.");
     // Again until none is left: a trigger can start a run while the others are going.
     for (let ids = this.#store.agentSessionIds(agentId); ids.length > 0; ids = this.#store.agentSessionIds(agentId)) {
@@ -892,14 +892,14 @@ export class PiAdapter implements SessionHost {
     agent?: string;
   }): Promise<ToolText> {
     const { caller } = input;
-    const delegation = this.#store.agentCapabilities(caller.agent_id).delegation;
+    const delegation = this.#store.agents.agentCapabilities(caller.agent_id).delegation;
     if (delegation === "off") return fail("Worker delegation is disabled for this agent.");
     const brief = input.brief.trim();
     if (brief === "") return fail("The brief is empty. Say what the session should do.");
     let agentId = caller.agent_id;
     if (input.agent !== undefined && input.agent.trim() !== "") {
       const wanted = input.agent.trim().toLowerCase();
-      const agents = this.#store.listAgents();
+      const agents = this.#store.agents.listAgents();
       const found =
         agents.find((a) => a.id === input.agent!.trim()) ?? agents.find((a) => a.name.toLowerCase() === wanted);
       if (!found)

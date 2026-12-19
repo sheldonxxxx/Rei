@@ -365,7 +365,7 @@ describe("the skill store", () => {
     );
     expect(own(st.list("agt_two"))).toHaveLength(1);
     st.setAgents(saved.skill.id, ["agt_two"]);
-    const first = s.host.plane.store.defaultAgentId()!;
+    const first = s.host.plane.store.agents.defaultAgentId()!;
     expect(own(st.list(first))).toEqual([]);
     expect(own(st.list("agt_two"))).toHaveLength(1);
     expect(st.byName("weekly-report", first)).toBeUndefined();
@@ -457,7 +457,7 @@ describe("the Skills page's routes", () => {
       version: 3,
       fileCount: 1,
     });
-    const agent = s.host.plane.store.defaultAgentId()!;
+    const agent = s.host.plane.store.agents.defaultAgentId()!;
     expect(
       (await s.client.call("PATCH", `/api/skills/${id}`, { body: { agents: [agent] } })).body.skill.agents,
     ).toEqual([agent]);
