@@ -15,7 +15,7 @@ import { LocalExecBackend } from "../src/node/exec-local.ts";
 import { knownHostsLine, ReconnectingConnection, SshExecBackend } from "../src/node/exec-ssh.ts";
 import { createExecBackend } from "../src/node/host.ts";
 import { parseApprovalInput } from "../src/pi/faux.ts";
-import { ToolCatalog } from "../src/pi/policy-ext.ts";
+import { ToolCatalog, withConciseArgumentErrors } from "../src/pi/policy-ext.ts";
 import { approvedText } from "../src/store/approvals.ts";
 import { nullLogger } from "../src/util/log.ts";
 
@@ -375,6 +375,51 @@ describe("the sandbox tools", () => {
     expect(sandboxNote("/workspace/tr_1", "any")).toContain("without approval");
     for (const mode of ["block", "whitelist", "any"] as const)
       expect(sandboxNote("/workspace/tr_1", mode)).not.toMatch(/proxy/i);
+  });
+
+  it("keeps device and sandbox bash field hints separate per tree", () => {
+    const catalog = new ToolCatalog();
+    const store = {
+      db: { get: () => undefined },
+      sessionByConversation: () => undefined,
+      networkModeOfTree: () => "block",
+    };
+    const backend = { cwd: () => "/w", ready: async () => undefined, reset: () => undefined };
+    const images = { prepare: async () => undefined };
+    const base = { store: store as never, backend: backend as never, catalog, images };
+    createExecExtension({
+      ...base,
+      treeId: "tr_device",
+      device: {
+        stored: {
+          deviceId: "dev_mac",
+          folderKey: "proj",
+          folderName: "Project",
+          deviceLabel: "Mac",
+          path: "/Users/me/project",
+        },
+        devices: { resolve: () => undefined },
+      } as never,
+    });
+    createExecExtension({ ...base, treeId: "tr_sandbox" });
+    expect(catalog.fields("bash", "tr_device")!.names).toContain("outside_sandbox");
+    expect(catalog.fields("bash", "tr_sandbox")!.names).not.toContain("outside_sandbox");
+    const invalid = {
+      isError: true,
+      diagnostics: [
+        {
+          severity: "error",
+          code: "invalid_arguments",
+          message: 'Validation failed for tool "bash":\n  - bogus: unknown field\n\nReceived arguments:\n{}',
+        },
+      ],
+    };
+    expect(withConciseArgumentErrors(invalid, catalog.fields("bash", "tr_device")).diagnostics[0]!.message).toContain(
+      "outside_sandbox",
+    );
+    expect(
+      withConciseArgumentErrors(invalid, catalog.fields("bash", "tr_sandbox")).diagnostics[0]!.message,
+    ).not.toContain("outside_sandbox");
   });
 
   it("caps and defaults the timeout", () => {

@@ -121,6 +121,7 @@ export class ToolCatalog {
   readonly #tools = new Map<string, ToolPolicy>();
   readonly #descriptions = new Map<string, string>();
   readonly #fields = new Map<string, ToolFields>();
+  readonly #treeFields = new Map<string, Map<string, ToolFields>>();
   readonly approvalTools = new Map<string, Tool>();
   /** Installed by the central policy, used at the MCP execution boundary. */
   readonly executionGuards = new Map<string, ExecutionGuard>();
@@ -151,12 +152,21 @@ export class ToolCatalog {
   get(name: string): ToolPolicy | undefined {
     return this.#tools.get(name);
   }
-  /** The tool's declared top-level fields, for argument error hints. */
-  setFields(name: string, fields: ToolFields): void {
-    this.#fields.set(name, fields);
+  /** The tool's declared top-level fields, for argument error hints; with `treeId`, only that tree's view. */
+  setFields(name: string, fields: ToolFields, treeId?: string): void {
+    if (treeId === undefined) {
+      this.#fields.set(name, fields);
+      return;
+    }
+    let tree = this.#treeFields.get(treeId);
+    if (!tree) {
+      tree = new Map();
+      this.#treeFields.set(treeId, tree);
+    }
+    tree.set(name, fields);
   }
-  fields(name: string): ToolFields | undefined {
-    return this.#fields.get(name);
+  fields(name: string, treeId?: string): ToolFields | undefined {
+    return (treeId !== undefined ? this.#treeFields.get(treeId)?.get(name) : undefined) ?? this.#fields.get(name);
   }
   names(): string[] {
     return [...this.#tools.keys()];
@@ -211,10 +221,11 @@ export function policyTool<P extends object>(
   catalog: ToolCatalog,
   policy: ToolPolicy,
   tool: ToolRegistration<P>,
+  treeId?: string,
 ): ToolRegistration<P> {
   catalog.add(tool.name, policy, tool.description);
   const fields = toolFields(tool.parameters);
-  catalog.setFields(tool.name, fields);
+  catalog.setFields(tool.name, fields, treeId);
   const registered = defineTool({
     ...tool,
     parameters: {
@@ -1162,7 +1173,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         // (not executed) ends it as not_executed with Pi's diagnostic code. A block keeps the step the hook ended. Steps
         // are keyed by the tool call, so a hook that runs again after a crash rewrites the same row.
         afterTool: async (call, harnessResult, api, context) => {
-          const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name));
+          const result = withConciseArgumentErrors(harnessResult, catalog.fields(call.name, deps.treeId));
           const session = store.sessionByConversation(deps.treeId, String(api.conversationId));
           const code = harnessCode(result.diagnostics);
           if (session) {

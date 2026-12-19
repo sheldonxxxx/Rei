@@ -607,6 +607,39 @@ describe("calling a connector tool", () => {
     expect(res.body.error.message).not.toMatch(/may still be running/i);
   });
 
+  it("refuses stray activity locally before calling the gateway, unless the tool declares activity", async () => {
+    const gw = world();
+    gw.tools.set("con_notes", [
+      ...gw.tools.get("con_notes")!,
+      {
+        ...tool("labeled_note", "Add a labeled note.", { readOnlyHint: true }),
+        inputSchema: {
+          type: "object",
+          properties: { q: { type: "string" }, activity: { type: "string" } },
+        },
+      },
+    ]);
+    const s = await start(gw);
+    await trustProvider(s);
+    const id = await chat(s);
+    await search(s, id, { load: ["notes__search_notes", "notes__labeled_note"] });
+    const before = gw.requests.length;
+    const stray = await callTool(s, id, "notes__search_notes", { q: "receipt", activity: "Checking notes" });
+    expect(stray.last!.isError).toBe(true);
+    expect(stray.last!.text).toContain('Did you mean "_activity"');
+    expect(gw.requests.length).toBe(before);
+    expect(gw.calls).toEqual([]);
+    expect((await pending(s)).length).toBe(0);
+
+    const declared = await callTool(s, id, "notes__labeled_note", { q: "receipt", activity: "Checking labels" });
+    expect(declared.last!.isError).toBe(false);
+    expect(gw.calls.at(-1)).toMatchObject({
+      connector: "con_notes",
+      tool: "labeled_note",
+      args: { q: "receipt", activity: "Checking labels" },
+    });
+  });
+
   it("resumes a single read in place before processing a queued message", async () => {
     const gw = world();
     const s = await start(gw);

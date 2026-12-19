@@ -23,6 +23,7 @@ import type { LibraryService } from "../library/service.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
 import { approvalHash, POLICY_MEMO, policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
 import { ApprovalWake } from "../pi/signals.ts";
+import { ACTIVITY_TYPO_HINT, toolFields } from "../pi/tool-arguments.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import type { ApprovalStore } from "../store/approvals.ts";
@@ -41,6 +42,13 @@ type ToolText = {
   structuredOutput?: JsonValue;
 };
 const fail = (text: string) => ({ isError: true as const, output: [{ type: "text" as const, text }] });
+const hasStrayActivity = (args: unknown, schema: unknown): boolean =>
+  !!args &&
+  typeof args === "object" &&
+  !Array.isArray(args) &&
+  Object.hasOwn(args, "activity") &&
+  !toolFields(schema).names.includes("activity");
+const strayActivityText = (name: string): string => `${name} has no "activity" parameter. ${ACTIVITY_TYPO_HINT}`;
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const compact = (value: unknown, max: number): string => {
   try {
@@ -426,7 +434,9 @@ export function connectorToolPolicy(
     actionClass: "read_external",
     connector: MCP_GRANT_CONNECTOR,
     operation: MCP_GRANT_OPERATION,
-    inspect: async (_a: unknown, session: SessionRow): Promise<McpFacts> => {
+    inspect: async (args: unknown, session: SessionRow): Promise<McpFacts> => {
+      if (hasStrayActivity(args, entry.tool.inputSchema))
+        return { resolved: false, actionClass: "write_external", error: strayActivityText(entry.name) };
       try {
         const r = await mcp.resolve(entry.connectorId, toolName, true);
         if (!directory.allowed(session.agent_id, r.connector.id))
@@ -782,6 +792,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
       if (pending) await mcp.dismissConfirmation(entry.connectorId, pending.confirmationId);
     },
     execute: async (args, api, piContext): Promise<ToolText | ReturnType<typeof fail> | ToolPark> => {
+      if (hasStrayActivity(args, entry.tool.inputSchema)) return fail(strayActivityText(entry.name));
       const ctx = context(api.conversationId);
       if (!ctx) return fail("This session is no longer available.");
       let checked: Awaited<ReturnType<ToolCatalog["revalidate"]>>;

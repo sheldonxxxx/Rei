@@ -235,16 +235,19 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       execute: (args, api, context) =>
         readTool.execute(args, { ...api, env: api.env && boundedReadEnv(api.env) }, context),
     }),
+    treeId,
   );
   const write = policyTool(
     catalog,
     execPolicy("write_internal", "write", (a: { path: string }, d) => `Write ${a.path}${where(d)}`),
     guarded({ ...(createWriteTool() as ToolRegistration), callers: MODEL_AND_SCRIPTS }, false),
+    treeId,
   );
   const edit = policyTool(
     catalog,
     execPolicy("write_internal", "edit", (a: { path: string }, d) => `Edit ${a.path}${where(d)}`),
     guarded({ ...(createEditTool() as ToolRegistration), callers: MODEL_AND_SCRIPTS }),
+    treeId,
   );
 
   const bashTool = createBashTool({
@@ -339,6 +342,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
         }
       },
     },
+    treeId,
   );
 
   return defineExtension({
