@@ -476,7 +476,7 @@ export class TreeManager {
   async #openNow(treeId: string): Promise<OpenTree> {
     const d = this.#d;
     const row = d.store.treeRow(treeId);
-    if (!row || row.state !== "live") throw new Error(`tree ${treeId} is not a live tree`);
+    if (row?.state !== "live") throw new Error(`tree ${treeId} is not a live tree`);
     const rows = d.store.sessions.treeSessions(treeId);
     if (rows.length === 0) throw new Error(`tree ${treeId} has no live session`);
     await d.runtime.ensureProviders?.();

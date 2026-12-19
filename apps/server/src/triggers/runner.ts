@@ -246,7 +246,10 @@ export class TriggerRunner {
     if (!trigger) return;
     if (run.session_id === null) return;
     const session = app.sessions.getSessionRow(run.session_id);
-    if (!session) return this.#fail(run, trigger, "The chat of this run was deleted.", false);
+    if (!session) {
+      this.#fail(run, trigger, "The chat of this run was deleted.", false);
+      return;
+    }
     if (app.nonTerminalRuns(session.id).length > 0 || app.isWaiting(session.id)) return;
     const row = app.db.get<{
       id: string | null;
