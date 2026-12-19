@@ -2,9 +2,9 @@ import {
   deleteSkillRoute,
   exportSkillRoute,
   importSkillRoute,
+  type SkillSummary,
   skillRoute,
   skillsRoute,
-  type SkillSummary,
   updateSkillRoute,
 } from "@rei/protocol";
 import type { Context, Hono } from "hono";
