@@ -1083,17 +1083,15 @@ export class DirectCdpDriver implements BrowserDriver {
       }
       for (const child of frameTree.childFrames ?? []) visit(child, sessionId);
     };
-    const root = (await within(
-      this.#send(win, "Page.getFrameTree").catch(this.#tolerated),
-      this.#opts.guardMs,
-    )) as { frameTree?: unknown } | undefined;
+    const root = (await within(this.#send(win, "Page.getFrameTree").catch(this.#tolerated), this.#opts.guardMs)) as
+      | { frameTree?: unknown }
+      | undefined;
     if (root?.frameTree) visit(root.frameTree);
     for (const [sessionId, info] of [...win.childSessions]) {
       if (info.type && info.type !== "iframe") continue;
-      const tree = (await within(
-        this.#send(win, "Page.getFrameTree", {}, sessionId).catch(this.#tolerated),
-        5_000,
-      )) as { frameTree?: unknown } | undefined;
+      const tree = (await within(this.#send(win, "Page.getFrameTree", {}, sessionId).catch(this.#tolerated), 5_000)) as
+        | { frameTree?: unknown }
+        | undefined;
       if (tree?.frameTree) visit(tree.frameTree, sessionId);
     }
     return { mainFrameId, frames: [...frames.values()] };
@@ -2411,10 +2409,9 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #settle<T>(win: WindowState, action: () => Promise<T>): Promise<T> {
-    const tree = (await within(
-      this.#send(win, "Page.getFrameTree").catch(this.#tolerated),
-      NAV_START_MS,
-    )) as { frameTree?: { frame?: { id?: string; loaderId?: string } } } | undefined;
+    const tree = (await within(this.#send(win, "Page.getFrameTree").catch(this.#tolerated), NAV_START_MS)) as
+      | { frameTree?: { frame?: { id?: string; loaderId?: string } } }
+      | undefined;
     if (!tree?.frameTree?.frame?.id) return action();
     const { id, loaderId } = tree.frameTree.frame;
     const started = Promise.withResolvers<"page" | "same">();

@@ -838,14 +838,8 @@ export class CdpBrowserDriver implements BrowserDriver {
         .catch(this.#tolerated),
       2_000,
     );
-    await within(
-      page.evaluate(installDownloadIntercept).catch(this.#tolerated),
-      2_000,
-    );
-    await within(
-      page.evaluate(installSaveFilePicker).catch(this.#tolerated),
-      2_000,
-    );
+    await within(page.evaluate(installDownloadIntercept).catch(this.#tolerated), 2_000);
+    await within(page.evaluate(installSaveFilePicker).catch(this.#tolerated), 2_000);
 
     // A browser that dies closes its pages just before the connection drops. Wait a beat so that case is told apart:
     // #lost reports it as "restarted" (a waiting takeover survives that), and a window you closed is "closed".
@@ -888,10 +882,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         key,
         text: "The page asked for a file. Use browser_upload with the file input or upload button ref.",
       });
-      void chooser
-        .element()
-        .dispose()
-        .catch(this.#tolerated);
+      void chooser.element().dispose().catch(this.#tolerated);
     });
     page.on("download", (download) => {
       if (this.#opts.device) return;
@@ -1884,10 +1875,7 @@ export class CdpBrowserDriver implements BrowserDriver {
           delete win.onFileChooser;
           await picker.evaluate((selection) => selection?.cancel()).catch(this.#tolerated);
           await picker.dispose().catch(this.#tolerated);
-          await chooser
-            ?.element()
-            .dispose()
-            .catch(this.#tolerated);
+          await chooser?.element().dispose().catch(this.#tolerated);
         }
       });
     } finally {
