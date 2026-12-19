@@ -6,7 +6,7 @@ How a change gets from an idea to a release. It applies to everyone: the maintai
 
 ## 1. Develop
 
-- Set up as in [CONTRIBUTING.md](../CONTRIBUTING.md#setup) (`npm ci` installs the pre-commit hook).
+- Set up as in [CONTRIBUTING.md](../CONTRIBUTING.md#setup) (`npm ci` installs the pre-commit and pre-push hooks).
 - Start from an up-to-date `main` and keep each change to one topic. Open an issue first for a larger change.
 - Cover behavior changes and regressions with focused tests ([test expectations](code-quality.md#test-expectations)).
 - For substantial functionality or UI changes, also exercise the affected flows in a live browser against a local stack ([AGENTS.md](../AGENTS.md#local-stack-and-end-to-end-testing)).
@@ -35,7 +35,7 @@ Work on a short-lived branch named `type/topic`, with the same types as commits:
 
 A pull request merges only when every required check passes **(enforced)**: `pr-title`, `static`, `test`, `web`, `android`, `macos` and `images (control|gateway|reader|egress|exec|browser)`. The `android`, `macos` and `images` jobs report success without building when a change cannot affect them. A change to the published OpenAPI document needs a regenerated Mac catalog (`python3 apps/macos/Tests/catalog.py`).
 
-While GitHub-hosted macOS runners are unavailable, `macos` is temporarily a Linux placeholder that reports success without running `check:macos`.
+While GitHub-hosted macOS runners are unavailable, `macos` is temporarily a Linux placeholder that reports success without running `check:macos`. The pre-push hook runs `npm run check:macos` instead when a push changes the Mac app ([hooks](code-quality.md#hooks-and-secrets)); a Mac change pushed from a machine without Xcode still needs that check run on a Mac before merging.
 
 When a check fails, fix the cause. Do not lower coverage floors, add skips, loosen timeouts or weaken a check to make it pass. A flaky test is a bug: fix it or open an issue and say so in the pull request.
 

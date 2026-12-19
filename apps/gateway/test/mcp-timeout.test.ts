@@ -55,8 +55,14 @@ const flushIo = async () => {
   for (let i = 0; i < 4; i++) await new Promise<void>((resolve) => setImmediate(resolve));
 };
 
+/**
+ * Waits until the MCP client has armed its (fake) timeout timer. The request first makes a real loopback round trip to
+ * the fake upstream, which can take far more I/O turns on a busy machine, so the bound is real time (`performance` is
+ * not faked), a deadlock guard well inside the 30-second test limit, not a turn count.
+ */
 const waitForCallTimer = async () => {
-  for (let turn = 0; turn < 100 && vi.getTimerCount() === 0; turn++) await flushIo();
+  const deadline = performance.now() + 5_000;
+  while (vi.getTimerCount() === 0 && performance.now() < deadline) await flushIo();
   expect(vi.getTimerCount()).toBeGreaterThan(0);
 };
 
