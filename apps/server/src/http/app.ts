@@ -1490,6 +1490,11 @@ export function createApp(deps: AppDeps): Hono {
   notificationRoutes(app, deps, contract, currentDevice);
 
   // ---- MCP connectors -------------------------------------------------------------------------------------------
+  /** Also used by the send-message route to check connector mentions. */
+  const mcp = (): McpService => {
+    if (!deps.mcp) throw notFound("Connectors are not available.");
+    return deps.mcp;
+  };
   connectorRoutes(app, deps, contract);
 
   app.all("/api/*", () => {
