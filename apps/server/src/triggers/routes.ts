@@ -1,7 +1,7 @@
 import {
   createTriggerRoute,
-  deleteTriggerRoute,
   type DeviceWorkspace,
+  deleteTriggerRoute,
   eventSourcesRoute,
   receiveEventRoute,
   runTriggerRoute,
