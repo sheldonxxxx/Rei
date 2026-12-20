@@ -1,5 +1,6 @@
 package dev.rei.android.data
 
+import dev.rei.android.data.api.ModelCatalog as ApiModelCatalog
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -117,19 +118,15 @@ data class ModelCatalog(
     fun label(model: String?): String = (model ?: default).let { labels[it] ?: it.substringAfterLast('/') }
 }
 
-/** `GET /api/models`. */
-suspend fun ReiApi.models(): ModelCatalog {
-    val body = request("GET", listOf("api", "models"))
-    fun JsonObject?.strings() = this?.mapValues { it.value.jsonPrimitive.content }.orEmpty()
-    return ModelCatalog(
-        default = body.optionalString("default").orEmpty(),
-        models = (body["models"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content },
-        labels = (body["labels"] as? JsonObject).strings(),
-        thinkingLevels = ((body["thinkingLevels"] as? JsonObject) ?: JsonObject(emptyMap())).mapValues { (_, value) ->
-            (value as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
-        },
-    )
-}
+/** `GET /api/models`, read with the contract's ModelCatalog. */
+suspend fun ReiApi.models(): ModelCatalog = request("GET", listOf("api", "models")).decodeApi<ApiModelCatalog>().toCatalog()
+
+internal fun ApiModelCatalog.toCatalog() = ModelCatalog(
+    default = default,
+    models = models,
+    labels = labels.orEmpty(),
+    thinkingLevels = thinkingLevels.orEmpty(),
+)
 
 /** `PATCH /api/agents/:id`: change an agent's model (null: the default) or reasoning effort. */
 suspend fun ReiApi.updateAgentSettings(agentId: String, model: String? = null, clearModel: Boolean = false, thinkingLevel: String? = null): ChatAgent =

@@ -12,6 +12,7 @@ import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.api.Grant as ApiGrant
+import dev.rei.android.data.api.SandboxNetworkSettings
 import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.obj
@@ -30,9 +31,7 @@ import dev.rei.android.ui.icons.ReiIcons
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.add
@@ -209,8 +208,8 @@ private fun PermissionsMain(api: ReiApi, onBack: () -> Unit, onSandbox: () -> Un
 fun SandboxNetworkScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val settings = rememberResource("permissions.sandboxNetwork", api) {
-        val body = api.request("GET", listOf("api", "settings", "sandbox-network"))
-        body.stringList("whitelist") to body.stringList("defaults")
+        val body = api.request("GET", listOf("api", "settings", "sandbox-network")).decodeApi<SandboxNetworkSettings>()
+        body.whitelist to body.defaults
     }
     var entries by remember(settings.value) { mutableStateOf(settings.value?.first) }
     var draft by remember { mutableStateOf("") }
@@ -262,6 +261,3 @@ fun SandboxNetworkScreen(api: ReiApi, onBack: () -> Unit) {
         }
     }
 }
-
-internal fun JsonObject.stringList(key: String): List<String> =
-    (this[key] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
