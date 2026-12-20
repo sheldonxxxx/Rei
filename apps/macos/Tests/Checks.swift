@@ -59,6 +59,7 @@ struct Checks {
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try responseFixtureChecks()
+    try versionChecks()
     markdownEmbedChecks()
     try linkChecks()
     browserPairingChecks()
@@ -1166,5 +1167,18 @@ extension Checks {
       }
     }
     print("PASS \(older) answers from \(versions.count) older server(s) decode with the generated models")
+  }
+}
+
+/// The health answer decides whether this app and a server can work together (docs/contract.md#versions).
+extension Checks {
+  static func versionChecks() throws {
+    let current = APIModels.protocolVersion
+    guard case .serverOutdated? = API.problem(protocolVersion: nil, minClientProtocol: nil),
+      case .serverOutdated? = API.problem(protocolVersion: APIModels.minServerProtocol - 1, minClientProtocol: 1),
+      case .incompatible? = API.problem(protocolVersion: current, minClientProtocol: current + 1),
+      API.problem(protocolVersion: APIModels.minServerProtocol, minClientProtocol: current) == nil
+    else { throw ClientError.server("The server version check is wrong") }
+    print("PASS a server older than protocol \(APIModels.minServerProtocol) is asked to update")
   }
 }

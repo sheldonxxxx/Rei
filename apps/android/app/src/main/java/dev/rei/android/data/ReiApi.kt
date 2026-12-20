@@ -1,6 +1,7 @@
 package dev.rei.android.data
 
 import dev.rei.android.R
+import dev.rei.android.data.api.ApiProtocol
 import dev.rei.android.ui.HasUiText
 import dev.rei.android.ui.ReiInputException
 import dev.rei.android.ui.UiText
@@ -25,7 +26,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -75,14 +76,17 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         if (body.optionalString("ok") != "true") {
             throw ReiApiException(0, "invalid_response", "invalid_response", UiText.Resource(R.string.api_err_invalid_health))
         }
-        val health = Health(
-            body.getValue("protocolVersion").jsonPrimitive.int,
-            body.getValue("minClientProtocol").jsonPrimitive.int,
-        )
-        if (health.minClientProtocol > PROTOCOL) {
+        val protocolVersion = body["protocolVersion"]?.jsonPrimitive?.intOrNull
+        val minClientProtocol = body["minClientProtocol"]?.jsonPrimitive?.intOrNull
+        // A server older than the contract these models were generated from cannot be read reliably: ask to update it
+        // instead of showing empty or broken screens (docs/contract.md#versions).
+        if (protocolVersion == null || minClientProtocol == null || protocolVersion < ApiProtocol.MIN_SERVER) {
+            throw ReiApiException(200, "server_outdated", "server_outdated", UiText.Resource(R.string.api_err_server_outdated))
+        }
+        if (minClientProtocol > PROTOCOL) {
             throw ReiApiException(426, "client_outdated", "client_outdated", UiText.Resource(R.string.api_err_client_outdated))
         }
-        return health
+        return Health(protocolVersion, minClientProtocol)
     }
 
     suspend fun authState(): AuthState = request("GET", listOf("api", "auth", "state")).authState()
@@ -448,7 +452,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
     }
 
     internal companion object {
-        const val PROTOCOL = 1
+        const val PROTOCOL = ApiProtocol.VERSION
         val jsonMediaType = "application/json".toMediaType()
         val bodyMethods = setOf("POST", "PUT", "PATCH")
         val retryable = setOf(0, 502, 503, 504)

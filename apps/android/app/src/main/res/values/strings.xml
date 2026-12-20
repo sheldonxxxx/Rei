@@ -753,6 +753,7 @@
     <string name="api_err_address_invalid">Enter a valid Rei server address.</string>
     <string name="api_err_invalid_health">This address did not return a Rei health response.</string>
     <string name="api_err_client_outdated">Update the Rei Android app to connect to this server.</string>
+    <string name="api_err_server_outdated">This Rei server is older than this app supports. Update the server, then connect again.</string>
     <string name="api_err_invalid_response">The server returned an invalid response.</string>
     <string name="api_err_no_token">Rei did not return a credential for this device.</string>
     <string name="api_err_network">Could not reach the Rei server.</string>

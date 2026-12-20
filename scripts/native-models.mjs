@@ -5,7 +5,9 @@
 // Input: packages/protocol/generated/openapi.json (`npm run contract` writes it). Output: one Kotlin file of
 // @Serializable data classes and one Swift file of Decodable structs (inside `enum APIModels`, so they never clash with
 // the Mac app's own types), one per named schema in `components.schemas`. Enums are kept as strings, so a value a
-// newer server adds still decodes; inline objects and unions other than "T or null" are kept as raw JSON.
+// newer server adds still decodes; inline objects and unions other than "T or null" are kept as raw JSON. Both files
+// also carry the protocol they were generated for and the oldest server protocol they read (version.ts), which the
+// apps compare with a server's health answer.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,8 +78,15 @@ function kotlinProperty(name, schema, required) {
   return lines.join("\n");
 }
 
+/** The protocol numbers the apps compare with a server's health: `{ version, minServer }`. */
+const protocolOf = (openapi, protocol) => ({
+  version: protocol?.version ?? Number(openapi.info?.version ?? 1),
+  minServer: protocol?.minServer ?? 1,
+});
+
 /** The generated Kotlin source for every named schema. */
-export function kotlinModels(openapi) {
+export function kotlinModels(openapi, protocol) {
+  const { version, minServer } = protocolOf(openapi, protocol);
   const schemas = openapi.components?.schemas ?? {};
   const blocks = Object.keys(schemas)
     .sort()
@@ -100,6 +109,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+
+/** The contract these models were generated from (docs/contract.md#versions). */
+object ApiProtocol {
+    /** The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol. */
+    const val VERSION = ${version}
+    /** The oldest server protocolVersion these models read; an older server is asked to update. */
+    const val MIN_SERVER = ${minServer}
+}
 
 ${blocks.join("\n\n")}
 `;
@@ -155,7 +172,8 @@ function swiftProperty(name, schema, required) {
 }
 
 /** The generated Swift source for every named schema, inside `enum APIModels`. */
-export function swiftModels(openapi) {
+export function swiftModels(openapi, protocol) {
+  const { version, minServer } = protocolOf(openapi, protocol);
   const schemas = openapi.components?.schemas ?? {};
   const blocks = Object.keys(schemas)
     .sort()
@@ -175,6 +193,11 @@ import Foundation
 
 /// The published contract's shapes. Missing optional fields decode as nil; required ones must be present.
 enum APIModels {
+  /// The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol.
+  static let protocolVersion = ${version}
+  /// The oldest server protocolVersion these models read; an older server is asked to update.
+  static let minServerProtocol = ${minServer}
+
 ${blocks.join("\n\n")}
 }
 `;
@@ -182,10 +205,12 @@ ${blocks.join("\n\n")}
 
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
+  const { PROTOCOL_VERSION, MIN_SERVER_PROTOCOL } = await import("../packages/protocol/src/contract/version.ts");
   const openapi = JSON.parse(readFileSync(OPENAPI, "utf8"));
+  const protocol = { version: PROTOCOL_VERSION, minServer: MIN_SERVER_PROTOCOL };
   const outputs = [
-    [KOTLIN_OUT, kotlinModels(openapi)],
-    [SWIFT_OUT, swiftModels(openapi)],
+    [KOTLIN_OUT, kotlinModels(openapi, protocol)],
+    [SWIFT_OUT, swiftModels(openapi, protocol)],
   ];
   for (const [path, source] of outputs) {
     if (process.argv.includes("--check")) {
