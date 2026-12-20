@@ -63,9 +63,14 @@ chrome.stderr.on("data", (chunk) => {
   chromeLog = (chromeLog + chunk).slice(-8_000);
 });
 
-function cleanUp() {
-  chrome.kill("SIGKILL");
-  rmSync(profile, { recursive: true, force: true });
+async function cleanUp() {
+  if (chrome.exitCode === null && chrome.signalCode === null) {
+    const exited = new Promise((resolve) => chrome.once("exit", resolve));
+    chrome.kill("SIGKILL");
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+  }
+  // Chrome's helper processes can still be writing the profile for a moment after the main one exits.
+  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 async function devtoolsPort() {
@@ -94,6 +99,6 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
 } finally {
-  cleanUp();
+  await cleanUp().catch((error) => console.error(`Could not remove ${profile}: ${error.message}`));
 }
 process.exit(code);
