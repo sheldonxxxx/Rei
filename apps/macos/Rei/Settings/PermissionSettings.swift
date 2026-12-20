@@ -187,16 +187,16 @@ struct PermissionSandboxNetwork: View {
     .generalForm()
     .task {
       do {
-        accept(try await model.api.call("settings/sandbox-network"))
+        try accept(try await model.api.call("settings/sandbox-network"))
       } catch { self.error = model.generalMessage(error) }
     }
   }
 
-  private func accept(_ value: Value) {
-    let list = value["whitelist"].list.map(\.text)
-    entries = list
-    saved = list
-    defaults = value["defaults"].list.map(\.text)
+  private func accept(_ value: Value) throws {
+    let settings = try value.decoded(APIModels.SandboxNetworkSettings.self)
+    entries = settings.whitelist
+    saved = settings.whitelist
+    defaults = settings.defaults
   }
 
   private func add() {
@@ -224,7 +224,7 @@ struct PermissionSandboxNetwork: View {
     Task {
       defer { busy = false }
       do {
-        accept(try await model.api.call("settings/sandbox-network", method: "PUT", body: body))
+        try accept(try await model.api.call("settings/sandbox-network", method: "PUT", body: body))
         phase = .saved
       } catch {
         phase = .failed(model.generalMessage(error))

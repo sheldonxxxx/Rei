@@ -4,7 +4,7 @@ import SwiftUI
 struct TriggerSettings: View {
   let model: Workspace
   @State private var triggers: [APIModels.Trigger]?
-  @State private var sources: [Value] = []
+  @State private var sources: [APIModels.EventSource] = []
   @State private var error: String?
   @State private var query = ""
   @State private var status = "all"
@@ -87,7 +87,7 @@ struct TriggerSettings: View {
         }
       }
       if let source {
-        Button("Source: \(sources.first { $0["id"].text == source }?["name"].text ?? source)", systemImage: "xmark") {
+        Button("Source: \(sources.first { $0.id == source }?.name ?? source)", systemImage: "xmark") {
           self.source = nil
         }.controlSize(.small)
       }
@@ -146,28 +146,28 @@ struct TriggerSettings: View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Read-only here. Add or rotate sources with ./rei sources on the server.").font(.callout)
         .foregroundStyle(Ink.support)
-      ForEach(sources, key: "id") { s in
-        let count = (triggers ?? []).filter { $0.start["source"] == s["id"] }.count
+      ForEach(sources, id: \.id) { s in
+        let count = (triggers ?? []).filter { $0.start["source"].text == s.id }.count
         ObjectRow(
-          systemImage: "antenna.radiowaves.left.and.right", title: s["name"].text,
-          subtitle: (s["lastEventAt"] == .null ? "No events yet" : "Last event " + Format.relative(s["lastEventAt"].numeric))
-            + (s["types"].list.isEmpty ? "" : " · Types: " + s["types"].list.map(\.text).joined(separator: ", "))
+          systemImage: "antenna.radiowaves.left.and.right", title: s.name,
+          subtitle: (s.lastEventAt.map { "Last event " + Format.relative($0) } ?? "No events yet")
+            + (s.types.isEmpty ? "" : " · Types: " + s.types.joined(separator: ", "))
         ) {
           if count > 0 {
             Button("\(count) \(count == 1 ? "trigger" : "triggers")") {
-              source = s["id"].text
+              source = s.id
               status = "all"
               tab = "triggers"
             }.buttonStyle(.link)
           }
-          Badge(text: s["status"] == "active" ? "Active" : "Disabled", tone: s["status"] == "active" ? .accent : .neutral)
+          Badge(text: s.status == "active" ? "Active" : "Disabled", tone: s.status == "active" ? .accent : .neutral)
         }
       }
     }
   }
 
   private func load() async {
-    sources = (try? await model.api.call("event-sources"))?["sources"].list ?? []
+    sources = (try? await model.api.call("event-sources")["sources"].decoded([APIModels.EventSource].self)) ?? []
     do {
       triggers = try await model.api.call("triggers")["triggers"].decoded([APIModels.Trigger].self)
       error = nil
@@ -226,7 +226,7 @@ struct TriggerStatusBadge: View {
 private struct TriggerDetail: View {
   let id: String
   let model: Workspace
-  let sources: [Value]
+  let sources: [APIModels.EventSource]
   let close: () -> Void
   @State private var trigger: APIModels.Trigger?
   @State private var runs: [APIModels.TriggerRunSummary] = []
@@ -420,7 +420,7 @@ private struct TriggerDetail: View {
 private struct TriggerForm: View {
   let model: Workspace
   let trigger: APIModels.Trigger?
-  let sources: [Value]
+  let sources: [APIModels.EventSource]
   let saved: (APIModels.Trigger) -> Void
   @State private var name = ""
   @State private var agentID = ""
@@ -472,11 +472,11 @@ private struct TriggerForm: View {
           if startKind == "event" {
             Picker("Event source", selection: $source) {
               Text("Choose…").tag("")
-              ForEach(sources, key: "id") { Text($0["name"].text).tag($0["id"].text) }
+              ForEach(sources, id: \.id) { Text($0.name).tag($0.id) }
             }
             TextField("Event types", text: $types, prompt: Text("* for every type"))
-            if let chosen = sources.first(where: { $0["id"].text == source }), !chosen["types"].list.isEmpty {
-              Text("Seen so far: " + chosen["types"].list.map(\.text).joined(separator: ", ")).font(.caption)
+            if let chosen = sources.first(where: { $0.id == source }), !chosen.types.isEmpty {
+              Text("Seen so far: " + chosen.types.joined(separator: ", ")).font(.caption)
                 .foregroundStyle(Ink.support)
             }
           } else {

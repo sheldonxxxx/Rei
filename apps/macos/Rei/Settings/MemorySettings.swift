@@ -166,7 +166,7 @@ private struct MemorySearchIndex: View {
   @State private var confirming = false
   @State private var rebuilding = false
   @State private var poll = 0
-  @State private var setup: Value?
+  @State private var setup: APIModels.MemorySetupSettings?
   @State private var meaning = false
   @State private var setupBusy = false
   @State private var setupSaved = false
@@ -178,12 +178,12 @@ private struct MemorySearchIndex: View {
         if let setup {
           Picker(selection: $meaning) {
             Text("Keyword search").tag(false)
-            Text("Meaning + keyword search").tag(true).disabled(!setup["available"].flag)
+            Text("Meaning + keyword search").tag(true).disabled(!setup.available)
           } label: {
             GeneralLabel(
               "Search conversations",
-              help: setup["available"].flag
-                ? "Embedding model: \(setup["model"].text)"
+              help: setup.available
+                ? "Embedding model: \(setup.model ?? "")"
                 : "Keyword search is ready. No embedding service is installed.")
           }
           .onChange(of: meaning) { setupSaved = false }
@@ -191,7 +191,7 @@ private struct MemorySearchIndex: View {
             if setupSaved { Label("Saved", systemImage: "checkmark").foregroundStyle(Ink.support) }
             Spacer()
             Button(setupBusy ? "Saving…" : "Save") { saveSetup() }
-              .disabled(setupBusy || meaning == setup["enabled"].flag)
+              .disabled(setupBusy || meaning == setup.enabled)
           }
         } else if setupError == nil {
           ProgressView().controlSize(.small)
@@ -214,9 +214,9 @@ private struct MemorySearchIndex: View {
     .generalForm()
     .task {
       do {
-        let value = try await model.api.call("memory/setup")
+        let value = try await model.api.call("memory/setup").decoded(APIModels.MemorySetupSettings.self)
         setup = value
-        meaning = value["enabled"].flag
+        meaning = value.enabled
       } catch { setupError = model.generalMessage(error) }
     }
     .task(id: poll) { await loadIndex(repeating: true) }
@@ -314,8 +314,9 @@ private struct MemorySearchIndex: View {
       defer { setupBusy = false }
       do {
         let value = try await model.api.call("memory/setup", method: "POST", body: ["enabled": .bool(meaning)])
+          .decoded(APIModels.MemorySetupSettings.self)
         setup = value
-        meaning = value["enabled"].flag
+        meaning = value.enabled
         setupSaved = true
         await loadIndex(repeating: false)
       } catch { setupError = model.generalMessage(error) }

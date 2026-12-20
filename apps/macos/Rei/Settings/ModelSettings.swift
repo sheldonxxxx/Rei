@@ -61,7 +61,7 @@ final class ModelSettingsStore {
 
   let model: Workspace
   var settings: APIModels.ModelSettings?
-  var catalog: Value = .null
+  var catalog: APIModels.ModelCatalog?
   var loadError: String?
   var standard = ""
   var fast = ""
@@ -76,7 +76,7 @@ final class ModelSettingsStore {
 
   init(model: Workspace) { self.model = model }
 
-  var options: [String] { catalog["models"].list.map(\.text) }
+  var options: [String] { catalog?.models ?? [] }
   var dirty: Bool {
     guard let settings else { return false }
     return standard != settings.standard.model || fast != settings.fast.model
@@ -84,7 +84,10 @@ final class ModelSettingsStore {
   }
   var canSave: Bool { options.contains(standard) && options.contains(fast) }
 
-  func label(_ id: String) -> String { catalog["labels"][id].text.isEmpty ? id : catalog["labels"][id].text }
+  func label(_ id: String) -> String {
+    let text = catalog?.labels?[id] ?? ""
+    return text.isEmpty ? id : text
+  }
 
   func capability(_ id: String) -> APIModels.ModelCapability? {
     settings?.capabilities.first { $0.id == id }
@@ -99,7 +102,7 @@ final class ModelSettingsStore {
     {
       parts.append(limits)
     }
-    let levels = catalog["thinkingLevels"][id].list.map(\.text).filter { $0 != "off" }
+    let levels = (catalog?.thinkingLevels?[id] ?? []).filter { $0 != "off" }
     if !levels.isEmpty { parts.append("Thinking: " + levels.map(ModelSettingsStore.effort).joined(separator: ", ")) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
@@ -115,7 +118,7 @@ final class ModelSettingsStore {
       async let catalog = model.api.call("models")
       async let providers = model.providerConnections()
       let (next, models, connections) = try await (settings, catalog, providers)
-      self.catalog = models
+      self.catalog = try models.decoded(APIModels.ModelCatalog.self)
       scannable = Set(connections.filter { $0.kind == "openai-compatible" || $0.kind == "gemini" }.map(\.id))
       apply(try next.decoded(APIModels.ModelSettings.self))
       drafts = [:]

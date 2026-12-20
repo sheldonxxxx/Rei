@@ -175,7 +175,7 @@ private struct GeneralTitles: View {
   let model: Workspace
   @State private var settings: Value?
   @State private var models: [String] = []
-  @State private var labels: [String: Value] = [:]
+  @State private var labels: [String: String] = [:]
   @State private var busy = false
   @State private var error: String?
   private static let off = "\u{0}off"
@@ -203,15 +203,18 @@ private struct GeneralTitles: View {
     .task {
       do {
         async let titles = model.api.call("settings/titles")
-        let catalog = try? await model.api.call("models")
+        let catalog = try? await model.api.call("models").decoded(APIModels.ModelCatalog.self)
         settings = try await titles
-        models = catalog?["models"].list.map(\.text) ?? []
-        labels = catalog?["labels"].fields ?? [:]
+        models = catalog?.models ?? []
+        labels = catalog?.labels ?? [:]
       } catch { self.error = model.generalMessage(error) }
     }
   }
 
-  private func name(_ id: String) -> String { labels[id]?.text.isEmpty == false ? labels[id]!.text : id }
+  private func name(_ id: String) -> String {
+    let text = labels[id] ?? ""
+    return text.isEmpty ? id : text
+  }
 
   private func change(_ next: String) {
     guard !busy, settings != nil else { return }

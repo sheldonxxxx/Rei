@@ -56,17 +56,18 @@ struct AgentModelSection: View {
   let agentName: String
   @Binding var choice: String
   @Binding var thinking: String
-  @State private var catalog: Value?
+  @State private var catalog: APIModels.ModelCatalog?
   @State private var failed = false
 
-  private var options: [String] { catalog?["models"].list.map(\.text) ?? [] }
-  private var defaultID: String { catalog?["default"].text ?? "" }
+  private var options: [String] { catalog?.models ?? [] }
+  private var defaultID: String { catalog?.default ?? "" }
   private func label(_ id: String) -> String {
-    let text = catalog?["labels"][id].text ?? ""
+    let text = catalog?.labels?[id] ?? ""
     return text.isEmpty ? id : text
   }
   private var efforts: [String] {
-    let supported = catalog?["thinkingLevels"][choice.isEmpty ? defaultID : choice].list.map(\.text)
+    // Unknown until the catalog loads; a model the catalog lists no levels for supports none.
+    let supported = catalog.map { $0.thinkingLevels?[choice.isEmpty ? defaultID : choice] ?? [] }
     return AgentWords.efforts.filter {
       $0 == "off" || $0 == thinking || supported == nil || supported?.contains($0) == true
     }
@@ -113,7 +114,7 @@ struct AgentModelSection: View {
 
   private func load() async {
     failed = false
-    do { catalog = try await model.api.call("models") } catch { failed = true }
+    do { catalog = try await model.api.call("models").decoded(APIModels.ModelCatalog.self) } catch { failed = true }
   }
 }
 
