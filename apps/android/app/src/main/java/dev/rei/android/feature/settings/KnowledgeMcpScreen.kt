@@ -20,9 +20,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
-import dev.rei.android.data.obj
+import dev.rei.android.data.api.KnowledgeMcpToken as ApiKnowledgeMcpToken
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.feature.agents.KnowledgeScopePicker
 import dev.rei.android.ui.components.ConfirmDialog
@@ -52,15 +52,11 @@ private data class KnowledgeToken(
 )
 private data class KnowledgeTokens(val endpoint: String, val tokens: List<KnowledgeToken>)
 
-private fun JsonObject.knowledgeToken(): KnowledgeToken {
-    val id = string("id")
-    val granted = obj("permissions")
-    return KnowledgeToken(id, string("name"), string("tokenPrefix"), optionalString("enabled") == "true",
-        permissions.mapNotNull { (key, _) -> key.takeIf { granted.optionalString(key) == "true" } }.toSet(),
-        objects("allowedPages").map {
-            val page = it.string("pageId")
-            TokenFolder(page, it.optionalString("path") ?: it.optionalString("title") ?: page, it.optionalString("status") == "live")
-        })
+private fun JsonObject.knowledgeToken(): KnowledgeToken = decodeApi<ApiKnowledgeMcpToken>().let { token ->
+    val granted = mapOf("read" to token.permissions.read, "write" to token.permissions.write, "delete" to token.permissions.delete)
+    KnowledgeToken(token.id, token.name, token.tokenPrefix, token.enabled,
+        permissions.mapNotNull { (key, _) -> key.takeIf { granted[key] == true } }.toSet(),
+        token.allowedPages.map { TokenFolder(it.pageId, it.path ?: it.title ?: it.pageId, it.status == "live") })
 }
 
 internal fun knowledgeTokenBody(

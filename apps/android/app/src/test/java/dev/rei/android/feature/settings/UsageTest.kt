@@ -2,10 +2,12 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.R
 import dev.rei.android.ui.UiText
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,7 +27,7 @@ class UsageTest {
 
     @Test fun totalsMarkLowerBoundsWhereCallsDidNotReport() {
         val parsed = json(
-            """{"modelCalls":12,"callsUnreported":2,"cacheHitPercent":60,"tokens":{"inputTotal":3400,"outputTotal":900,"totalProcessed":4300},"unknown":{"inputTotal":2,"outputTotal":0}}""",
+            """{"modelCalls":12,"callsReported":10,"callsUnreported":2,"cacheHitPercent":60,"tokens":{"inputTotal":3400,"outputTotal":900,"totalProcessed":4300},"unknown":{"inputTotal":2,"outputTotal":0}}""",
         ).usageTotals()
         assertEquals(UiText.Literal("≥3.4K"), parsed.inputTotal.text)
         assertEquals(UiText.Literal("900"), parsed.outputTotal.text)
@@ -61,11 +63,11 @@ class UsageTest {
         val data = usageData(
             json(
                 """{"period":"30d","from":"2026-01-01","to":"2026-01-30","trackingSince":"2025-12-20T00:00:00Z",
-                "summary":{"modelCalls":3,"tokens":{"totalProcessed":4000}},
-                "byPurpose":[{"purpose":"agent_task","usage":{"modelCalls":1,"tokens":{"totalProcessed":10}}}],
-                "byModel":[{"providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990}},"outputThroughput":{"tokensPerSecond":84.3,"measuredCalls":1}}],
-                "byAgent":[{"agentId":null,"usage":{"modelCalls":1}},{"agentId":"a1","usage":{"modelCalls":1}},{"agentId":"gone","usage":{"modelCalls":1}}],
-                "daily":[{"day":"2026-01-02","usage":{"modelCalls":3,"tokens":{"totalProcessed":4000}}}]}""",
+                "summary":{"modelCalls":3,"tokens":{"totalProcessed":4000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null},
+                "byPurpose":[{"purpose":"agent_task","usage":{"modelCalls":1,"tokens":{"totalProcessed":10},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
+                "byModel":[{"providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null},"outputThroughput":{"tokensPerSecond":84.3,"measuredCalls":1}}],
+                "byAgent":[{"agentId":null,"usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}},{"agentId":"a1","usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}},{"agentId":"gone","usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
+                "daily":[{"day":"2026-01-02","usage":{"modelCalls":3,"tokens":{"totalProcessed":4000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}]}""",
             ),
             mapOf("a1" to "Scout"),
         )
@@ -84,7 +86,7 @@ class UsageTest {
     }
 
     @Test fun emptyAnswersNameTheirPeriod() {
-        val base = usageData(json("""{"period":"7d","from":"2026-01-01","to":"2026-01-07","trackingSince":"2025-12-20"}"""), emptyMap())
+        val base = usageData(json("""{"period":"7d","from":"2026-01-01","to":"2026-01-07","trackingSince":"2025-12-20","summary":$EmptyTotals}"""), emptyMap())
         assertEquals(UiText.Resource(R.string.settings_usage_empty_period), emptyUsageMessage(base))
         assertEquals(UiText.Resource(R.string.settings_usage_empty_all), emptyUsageMessage(base.copy(period = "all")))
         assertEquals(UiText.Resource(R.string.settings_usage_empty_all), emptyUsageMessage(base.copy(from = "2025-12-20")))
@@ -147,8 +149,8 @@ class UsageTest {
         val rows = topSessionsData(
             json(
                 """{"period":"30d","sessions":[
-                    {"sessionId":"s1","title":"Plan the trip","agentId":"main","usage":{"modelCalls":3,"callsUnreported":0,"cacheHitPercent":92.5,"tokens":{"inputTotal":9000,"inputCached":8000,"inputUncached":1000,"outputTotal":500,"totalProcessed":9500},"unknown":{}}},
-                    {"sessionId":"s2","title":"  ","agentId":"main","usage":{"modelCalls":1,"callsUnreported":0,"tokens":{"totalProcessed":10},"unknown":{}}}]}""",
+                    {"sessionId":"s1","title":"Plan the trip","agentId":"main","usage":{"modelCalls":3,"callsUnreported":0,"cacheHitPercent":92.5,"tokens":{"inputTotal":9000,"inputCached":8000,"inputUncached":1000,"outputTotal":500,"totalProcessed":9500},"unknown":{},"callsReported":0}},
+                    {"sessionId":"s2","title":"  ","agentId":"main","usage":{"modelCalls":1,"callsUnreported":0,"tokens":{"totalProcessed":10},"unknown":{},"callsReported":0,"cacheHitPercent":null}}]}""",
             ),
         )
         assertEquals(2, rows.size)
@@ -164,9 +166,9 @@ class UsageTest {
         val usage = sessionUsageData(
             json(
                 """{"sessionId":"s1",
-                    "summary":{"modelCalls":5,"callsUnreported":1,"cacheHitPercent":75,"tokens":{"inputTotal":78000,"inputCached":45000,"inputUncached":33000,"outputTotal":3200,"totalProcessed":81200},"unknown":{"inputTotal":1}},
-                    "byPurpose":[{"purpose":"chat","usage":{"modelCalls":4,"tokens":{"totalProcessed":80000},"unknown":{}}},{"purpose":"title","usage":{"modelCalls":1,"tokens":{"totalProcessed":1200},"unknown":{}}}],
-                    "byModel":[{"provider":"openai","providerName":"OpenAI","model":"gpt-5-mini","usage":{"modelCalls":5,"tokens":{"totalProcessed":81200},"unknown":{}}}]}""",
+                    "summary":{"modelCalls":5,"callsUnreported":1,"cacheHitPercent":75,"tokens":{"inputTotal":78000,"inputCached":45000,"inputUncached":33000,"outputTotal":3200,"totalProcessed":81200},"unknown":{"inputTotal":1},"callsReported":0},
+                    "byPurpose":[{"purpose":"chat","usage":{"modelCalls":4,"tokens":{"totalProcessed":80000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}},{"purpose":"title","usage":{"modelCalls":1,"tokens":{"totalProcessed":1200},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
+                    "byModel":[{"provider":"openai","providerName":"OpenAI","model":"gpt-5-mini","usage":{"modelCalls":5,"tokens":{"totalProcessed":81200},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}]}""",
             ),
         )
         assertEquals(UiText.Literal("≥78K"), usage.summary.inputTotal.text)
@@ -174,6 +176,11 @@ class UsageTest {
         assertEquals(1L, usage.summary.callsUnreported)
         assertEquals(listOf<UiText>(UiText.Resource(R.string.settings_usage_purpose_chat), UiText.Resource(R.string.settings_usage_purpose_title)), usage.byPurpose.map { it.label })
         assertEquals(UiText.Literal("OpenAI / gpt-5-mini"), usage.byModel.single().label)
-        assertEquals(0L, sessionUsageData(json("{}")).summary.calls)
+        // The contract requires the summary, so an answer without one is refused.
+        assertThrows(SerializationException::class.java) { sessionUsageData(json("""{"summary":{"modelCalls":1}}""")) }
+    }
+
+    private companion object {
+        const val EmptyTotals = """{"tokens":{},"unknown":{},"modelCalls":0,"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}"""
     }
 }

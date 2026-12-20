@@ -17,6 +17,9 @@ import dev.rei.android.R
 import dev.rei.android.data.GlobalEvent
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
+import dev.rei.android.data.api.Trigger as ApiTrigger
+import dev.rei.android.data.api.TriggerRunSummary as ApiTriggerRunSummary
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.obj
 import dev.rei.android.data.optionalString
@@ -89,31 +92,36 @@ internal data class RunItem(
 
 private data class TriggerDetails(val trigger: TriggerItem, val runs: List<RunItem>)
 
-internal fun JsonObject.triggerItem() = TriggerItem(
-    id = string("id"),
-    name = string("name"),
-    status = string("status"),
-    startText = optionalString("startText").orEmpty(),
-    nextRunAt = optionalString("nextRunAt")?.toLongOrNull(),
-    pausedReason = optionalString("pausedReason"),
-    failures = optionalString("failures")?.toIntOrNull() ?: 0,
-    agentId = optionalString("agentId"),
-    eventDriven = (get("start") as? JsonObject)?.optionalString("kind") == "event",
-    lastEventAt = optionalString("lastEventAt")?.toLongOrNull(),
-    reminder = (get("action") as? JsonObject)?.optionalString("kind") == "notify",
-    report = optionalString("report"),
-    hideInList = optionalString("hideInList") == "true",
-    spaceId = optionalString("spaceId")?.takeIf(String::isNotBlank),
-)
+internal fun JsonObject.triggerItem(): TriggerItem = decodeApi<ApiTrigger>().let {
+    TriggerItem(
+        id = it.id,
+        name = it.name,
+        status = it.status,
+        startText = it.startText,
+        nextRunAt = it.nextRunAt?.toLong(),
+        pausedReason = it.pausedReason,
+        failures = it.failures.toInt(),
+        agentId = it.agentId,
+        // The start and the action are unions the contract keeps as raw JSON.
+        eventDriven = (it.start as? JsonObject)?.optionalString("kind") == "event",
+        lastEventAt = it.lastEventAt?.toLong(),
+        reminder = (it.action as? JsonObject)?.optionalString("kind") == "notify",
+        report = it.report,
+        hideInList = it.hideInList,
+        spaceId = it.spaceId?.takeIf(String::isNotBlank),
+    )
+}
 
-internal fun JsonObject.triggerRunItem() = RunItem(
-    status = string("status"),
-    scheduledAt = optionalString("scheduledAt")?.toLongOrNull(),
-    report = optionalString("report"),
-    reason = optionalString("reason"),
-    sessionId = optionalString("sessionId")?.takeIf(String::isNotBlank),
-    manual = optionalString("manual") == "true",
-)
+internal fun JsonObject.triggerRunItem(): RunItem = decodeApi<ApiTriggerRunSummary>().let {
+    RunItem(
+        status = it.status,
+        scheduledAt = it.scheduledAt.toLong(),
+        report = it.report,
+        reason = it.reason,
+        sessionId = it.sessionId?.takeIf(String::isNotBlank),
+        manual = it.manual,
+    )
+}
 
 internal fun statusLabel(status: String): UiText = when (status) {
     "succeeded" -> UiText.Resource(R.string.settings_triggers_status_succeeded)

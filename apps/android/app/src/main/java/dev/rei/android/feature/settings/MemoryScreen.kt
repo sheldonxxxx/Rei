@@ -12,9 +12,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.MemoryChange as ApiMemoryChange
+import dev.rei.android.data.api.MemoryLine as ApiMemoryLine
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.ui.UiText
@@ -36,7 +38,7 @@ internal data class MemoryEntry(val id: String, val text: String, val confirmedA
 internal data class MemoryDoc(val agentId: String?, val entries: List<MemoryEntry>)
 
 private fun JsonObject.entries() = objects("lines")
-private fun List<JsonObject>.toEntries() = map { MemoryEntry(it.string("id"), it.string("text"), it.optionalString("confirmedAt")?.toLongOrNull()) }
+private fun List<JsonObject>.toEntries() = map { it.decodeApi<ApiMemoryLine>() }.map { MemoryEntry(it.id, it.text, it.confirmedAt.toLong()) }
 
 internal fun parseMemory(body: JsonObject): List<MemoryDoc> =
     listOf(MemoryDoc(null, body.objects("profile").toEntries())) +
@@ -187,11 +189,8 @@ private fun androidx.compose.ui.Modifier.androidAddLabel(label: String) =
 fun MemoryHistory(api: ReiApi, lineId: String, onBack: () -> Unit) {
     val writes = rememberWrites()
     val edits = rememberResource("memory.history", lineId) {
-        api.request("GET", listOf("api", "memory", "lines", lineId, "changes")).objects("changes").map {
-            MemoryEdit(
-                it.string("id"), it.string("op"), it.string("by"), it.optionalString("at")?.toLongOrNull(), it.optionalString("before"), it.optionalString("after"),
-                it.optionalString("undoable") == "true", it.optionalString("undoneAt") != null,
-            )
+        api.request("GET", listOf("api", "memory", "lines", lineId, "changes")).objects("changes").map { it.decodeApi<ApiMemoryChange>() }.map {
+            MemoryEdit(it.id, it.op, it.by, it.at.toLong(), it.before, it.after, it.undoable, it.undoneAt != null)
         }.asReversed()
     }
     SubScreen(stringResource(R.string.settings_memory_history_title), onBack, busy = writes.busy || edits.loading, error = writes.error ?: edits.error, onRetry = edits::reload) {

@@ -1,6 +1,8 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
+import dev.rei.android.data.api.UsageTotals as ApiUsageTotals
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
@@ -52,17 +54,16 @@ internal data class UsageTotals(
 /** A nested object, or an empty one when the server left it out. */
 private fun JsonObject.section(key: String): JsonObject = this[key] as? JsonObject ?: JsonObject(emptyMap())
 
+/** The token counts are an inline object in the contract, so they keep their own read. */
 internal fun JsonObject.usageTotals(): UsageTotals {
-    val tokens = section("tokens")
-    val unknown = section("unknown")
+    val totals = decodeApi<ApiUsageTotals>()
     fun metric(key: String): Metric {
-        val value = tokens.optionalString(key)?.toLongOrNull()
-        return Metric(value, value != null && (unknown.optionalString(key)?.toLongOrNull() ?: 0) > 0)
+        val value = totals.tokens.optionalString(key)?.toLongOrNull()
+        return Metric(value, value != null && (totals.unknown.optionalString(key)?.toLongOrNull() ?: 0) > 0)
     }
     return UsageTotals(
         metric("inputTotal"), metric("inputCached"), metric("inputUncached"), metric("outputTotal"), metric("totalProcessed"),
-        optionalString("modelCalls")?.toLongOrNull() ?: 0, optionalString("callsUnreported")?.toLongOrNull() ?: 0,
-        optionalString("cacheHitPercent")?.toDoubleOrNull(),
+        totals.modelCalls, totals.callsUnreported, totals.cacheHitPercent,
     )
 }
 
