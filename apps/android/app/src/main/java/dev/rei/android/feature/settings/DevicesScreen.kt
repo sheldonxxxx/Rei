@@ -13,8 +13,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.Device as ApiDevice
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
@@ -35,8 +36,8 @@ fun DevicesScreen(api: ReiApi, onCurrentRevoked: () -> Unit, onBack: () -> Unit)
     val path = listOf("api", "devices")
     val writes = rememberWrites()
     val devices = rememberResource("devices.list", api) {
-        api.request("GET", path).objects("devices").map {
-            DeviceItem(it.string("id"), it.string("label"), it.string("kind"), it.optionalString("current") == "true", it.optionalString("lastSeenAt")?.toLongOrNull())
+        api.request("GET", path).objects("devices").map { it.decodeApi<ApiDevice>() }.map {
+            DeviceItem(it.id, it.label, it.kind, it.current, it.lastSeenAt)
         }
     }
     var sheet by remember { mutableStateOf<DeviceItem?>(null) }

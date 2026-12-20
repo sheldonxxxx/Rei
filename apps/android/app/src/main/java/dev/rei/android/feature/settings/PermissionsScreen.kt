@@ -11,6 +11,8 @@ import dev.rei.android.R
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
+import dev.rei.android.data.api.Grant as ApiGrant
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.obj
 import dev.rei.android.data.optionalString
@@ -49,10 +51,9 @@ internal data class GrantItem(
     val createdAt: Long?,
 )
 
-internal fun JsonObject.grant() = GrantItem(
-    string("id"), string("connector"), string("operation"), optionalString("destination"), string("length"),
-    optionalString("sessionId"), optionalString("agentId"), optionalString("expiresAt")?.toLongOrNull(), optionalString("createdAt")?.toLongOrNull(),
-)
+internal fun JsonObject.grant(): GrantItem = decodeApi<ApiGrant>().let {
+    GrantItem(it.id, it.connector, it.operation, it.destination, it.length, it.sessionId, it.agentId, it.expiresAt?.toLong(), it.createdAt.toLong())
+}
 
 /** How long a grant lasts, in the web's words. [sessionTitle] and [agentName] are null when the chat or agent is not known. */
 internal fun describeGrant(grant: GrantItem, sessionTitle: String?, agentName: String?): UiText = when (grant.length) {

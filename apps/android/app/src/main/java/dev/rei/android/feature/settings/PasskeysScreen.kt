@@ -22,6 +22,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.Passkey as ApiPasskey
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.string
 import dev.rei.android.passkeyError
@@ -49,7 +51,7 @@ internal data class SavedPasskey(val id: String, val label: String)
 fun PasskeysScreen(api: ReiApi, onBack: () -> Unit) {
     val activity = LocalActivity.current
     val writes = rememberWrites()
-    val keys = rememberResource("passkeys.list", api) { api.request("GET", passkeyPath).objects("passkeys").map { SavedPasskey(it.string("id"), it.string("label")) } }
+    val keys = rememberResource("passkeys.list", api) { api.request("GET", passkeyPath).objects("passkeys").map { it.decodeApi<ApiPasskey>() }.map { SavedPasskey(it.id, it.label) } }
     val https = api.serverUrl.startsWith("https://")
     var adding by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<SavedPasskey?>(null) }

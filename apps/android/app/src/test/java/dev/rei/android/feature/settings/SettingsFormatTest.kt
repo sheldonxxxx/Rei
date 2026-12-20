@@ -11,7 +11,8 @@ class SettingsFormatTest {
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
 
     @Test fun parsesMemoryDocuments() {
-        val docs = parseMemory(json("""{"profile":[{"id":"l1","text":"Likes tea","confirmedAt":5}],"agents":[{"agentId":"a1","lines":[]}]}"""))
+        val docs = parseMemory(json("""{"profile":[{"id":"l1","doc":"profile","agentId":null,"text":"Likes tea","source":null,"sourceDeleted":false,
+            "addedAt":1,"confirmedAt":5,"updatedAt":5}],"agents":[{"agentId":"a1","lines":[]}]}"""))
         assertEquals(2, docs.size)
         assertEquals(MemoryEntry("l1", "Likes tea", 5L), docs[0].entries.single())
         assertEquals("a1", docs[1].agentId)

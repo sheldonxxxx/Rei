@@ -7,6 +7,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.stringResource
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.UsageCallerSummary as ApiUsageCallerSummary
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
@@ -30,7 +32,7 @@ private data class Callers(val available: Boolean, val entries: List<Caller>)
 private fun JsonObject.long(key: String) = optionalString(key)?.toLongOrNull()
 private fun JsonObject.countOf(key: String) = long(key) ?: 0
 private fun JsonObject.section(key: String) = this[key] as? JsonObject ?: JsonObject(emptyMap())
-private fun JsonObject.caller() = Caller(string("id"), optionalString("note").orEmpty(), long("revokedAt") != null, long("lastUsedAt"))
+private fun JsonObject.caller(): Caller = decodeApi<ApiUsageCallerSummary>().let { Caller(it.id, it.note, it.revokedAt != null, it.lastUsedAt?.toLong()) }
 
 internal fun JsonObject.gatewayUsageTotals(): UsageTotals =
     UsageTotals(Metric(long("inputTotal")), Metric(long("inputCached")), Metric(long("inputUncached")), Metric(long("outputTotal")),
