@@ -3,8 +3,8 @@ import SwiftUI
 /// Settings > Triggers: what agents do on their own, on a schedule or when an outside event arrives.
 struct TriggerSettings: View {
   let model: Workspace
-  @State private var triggers: [Value]?
-  @State private var sources: [Value] = []
+  @State private var triggers: [APIModels.Trigger]?
+  @State private var sources: [APIModels.EventSource] = []
   @State private var error: String?
   @State private var query = ""
   @State private var status = "all"
@@ -31,7 +31,7 @@ struct TriggerSettings: View {
     .sheet(isPresented: $creating) {
       TriggerForm(model: model, trigger: nil, sources: sources) { saved in
         reload += 1
-        open = saved["id"].text
+        open = saved.id
       }
     }
   }
@@ -62,7 +62,7 @@ struct TriggerSettings: View {
           EmptyState(title: "No triggers match", systemImage: "line.3.horizontal.decrease.circle")
         } else {
           VStack(spacing: 8) {
-            ForEach(shown, key: "id") { trigger in row(trigger) }
+            ForEach(shown, id: \.id) { trigger in row(trigger) }
           }
         }
       } else {
@@ -71,12 +71,12 @@ struct TriggerSettings: View {
     }
   }
 
-  @ViewBuilder private func filters(_ triggers: [Value]) -> some View {
+  @ViewBuilder private func filters(_ triggers: [APIModels.Trigger]) -> some View {
     let counts: [String: Int] = [
       "all": triggers.count, "attention": triggers.filter(TriggerText.needsAttention).count,
-      "active": triggers.filter { $0["status"] == "active" }.count,
-      "paused": triggers.filter { $0["status"] == "paused" }.count,
-      "done": triggers.filter { $0["status"] == "done" }.count,
+      "active": triggers.filter { $0.status == "active" }.count,
+      "paused": triggers.filter { $0.status == "paused" }.count,
+      "done": triggers.filter { $0.status == "done" }.count,
     ]
     HStack(spacing: 6) {
       ForEach([("all", "All"), ("attention", "Needs attention"), ("active", "Active"), ("paused", "Paused"), ("done", "Done")], id: \.0) { item in
@@ -87,89 +87,89 @@ struct TriggerSettings: View {
         }
       }
       if let source {
-        Button("Source: \(sources.first { $0["id"].text == source }?["name"].text ?? source)", systemImage: "xmark") {
+        Button("Source: \(sources.first { $0.id == source }?.name ?? source)", systemImage: "xmark") {
           self.source = nil
         }.controlSize(.small)
       }
     }
   }
 
-  private func filtered(_ triggers: [Value]) -> [Value] {
+  private func filtered(_ triggers: [APIModels.Trigger]) -> [APIModels.Trigger] {
     let q = query.lowercased()
     return triggers.filter { t in
-      (status == "all" || (status == "attention" ? TriggerText.needsAttention(t) : t["status"].text == status))
-        && (source == nil || t["start"]["source"].text == source)
-        && (q.isEmpty || (t["name"].text + " " + t["startText"].text + " " + TriggerText.action(t["action"])).lowercased().contains(q))
+      (status == "all" || (status == "attention" ? TriggerText.needsAttention(t) : t.status == status))
+        && (source == nil || t.start["source"].text == source)
+        && (q.isEmpty || (t.name + " " + t.startText + " " + TriggerText.action(t.action)).lowercased().contains(q))
     }
     .sorted { a, b in
-      let ra = TriggerText.needsAttention(a) ? 0 : a["status"] == "active" ? 1 : a["status"] == "paused" ? 2 : 3
-      let rb = TriggerText.needsAttention(b) ? 0 : b["status"] == "active" ? 1 : b["status"] == "paused" ? 2 : 3
+      let ra = TriggerText.needsAttention(a) ? 0 : a.status == "active" ? 1 : a.status == "paused" ? 2 : 3
+      let rb = TriggerText.needsAttention(b) ? 0 : b.status == "active" ? 1 : b.status == "paused" ? 2 : 3
       if ra != rb { return ra < rb }
-      return a["name"].text.localizedCaseInsensitiveCompare(b["name"].text) == .orderedAscending
+      return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
   }
 
-  private func row(_ t: Value) -> some View {
+  private func row(_ t: APIModels.Trigger) -> some View {
     let attention = TriggerText.needsAttention(t)
     return HStack(alignment: .top, spacing: 12) {
-      Image(systemName: t["start"]["kind"] == "event" ? "bolt" : "clock").foregroundStyle(attention ? Ink.attention : Ink.accent)
+      Image(systemName: t.start["kind"] == "event" ? "bolt" : "clock").foregroundStyle(attention ? Ink.attention : Ink.accent)
         .frame(width: 20)
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: 6) {
-          Text(t["name"].text).font(.headline).lineLimit(1)
-          if model.agents.count > 1, let agent = model.agents.first(where: { $0.id == t["agentId"].text }) {
+          Text(t.name).font(.headline).lineLimit(1)
+          if model.agents.count > 1, let agent = model.agents.first(where: { $0.id == t.agentId }) {
             Text(agent.name).font(.caption).foregroundStyle(Ink.support)
           }
         }
-        Text(t["startText"].text).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
-        Text(TriggerText.action(t["action"])).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
+        Text(t.startText).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
+        Text(TriggerText.action(t.action)).font(.caption).foregroundStyle(Ink.support).lineLimit(1)
       }
       Spacer(minLength: 8)
       VStack(alignment: .trailing, spacing: 4) {
         TriggerStatusBadge(trigger: t)
-        if t["status"] == "active" && t["nextRunAt"] != .null {
-          Text("Next " + Format.relative(t["nextRunAt"].numeric)).font(.caption).foregroundStyle(Ink.support)
-        } else if t["lastRun"] != .null {
-          Text("Last " + Format.relative(t["lastRun"]["scheduledAt"].numeric)).font(.caption).foregroundStyle(Ink.support)
+        if t.status == "active" && t.nextRunAt != nil {
+          Text("Next " + Format.relative(t.nextRunAt ?? 0)).font(.caption).foregroundStyle(Ink.support)
+        } else if t.lastRun != nil {
+          Text("Last " + Format.relative(t.lastRun?.scheduledAt ?? 0)).font(.caption).foregroundStyle(Ink.support)
         }
       }
     }
     .card(padding: 14)
     .overlay { if attention { RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.attention.opacity(0.4)) } }
     .contentShape(Rectangle())
-    .onTapGesture { open = t["id"].text }
+    .onTapGesture { open = t.id }
     .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-    .accessibilityAction { open = t["id"].text }
+    .accessibilityAction { open = t.id }
   }
 
   private var sourceList: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Read-only here. Add or rotate sources with ./rei sources on the server.").font(.callout)
         .foregroundStyle(Ink.support)
-      ForEach(sources, key: "id") { s in
-        let count = (triggers ?? []).filter { $0["start"]["source"] == s["id"] }.count
+      ForEach(sources, id: \.id) { s in
+        let count = (triggers ?? []).filter { $0.start["source"].text == s.id }.count
         ObjectRow(
-          systemImage: "antenna.radiowaves.left.and.right", title: s["name"].text,
-          subtitle: (s["lastEventAt"] == .null ? "No events yet" : "Last event " + Format.relative(s["lastEventAt"].numeric))
-            + (s["types"].list.isEmpty ? "" : " · Types: " + s["types"].list.map(\.text).joined(separator: ", "))
+          systemImage: "antenna.radiowaves.left.and.right", title: s.name,
+          subtitle: (s.lastEventAt.map { "Last event " + Format.relative($0) } ?? "No events yet")
+            + (s.types.isEmpty ? "" : " · Types: " + s.types.joined(separator: ", "))
         ) {
           if count > 0 {
             Button("\(count) \(count == 1 ? "trigger" : "triggers")") {
-              source = s["id"].text
+              source = s.id
               status = "all"
               tab = "triggers"
             }.buttonStyle(.link)
           }
-          Badge(text: s["status"] == "active" ? "Active" : "Disabled", tone: s["status"] == "active" ? .accent : .neutral)
+          Badge(text: s.status == "active" ? "Active" : "Disabled", tone: s.status == "active" ? .accent : .neutral)
         }
       }
     }
   }
 
   private func load() async {
-    sources = (try? await model.api.call("event-sources"))?["sources"].list ?? []
+    sources = (try? await model.api.call("event-sources")["sources"].decoded([APIModels.EventSource].self)) ?? []
     do {
-      triggers = try await model.api.call("triggers")["triggers"].list
+      triggers = try await model.api.call("triggers")["triggers"].decoded([APIModels.Trigger].self)
       error = nil
     } catch {
       if !Task.isCancelled { self.error = error.localizedDescription }
@@ -180,9 +180,9 @@ struct TriggerSettings: View {
 // MARK: - Words
 
 enum TriggerText {
-  static func needsAttention(_ t: Value) -> Bool {
-    (t["status"] == "paused" && t["pausedReason"] == "failures") || t["lastRun"]["status"] == "waiting"
-      || (t["status"] == "active" && t["lastRun"]["status"] == "failed")
+  static func needsAttention(_ t: APIModels.Trigger) -> Bool {
+    (t.status == "paused" && t.pausedReason == "failures") || t.lastRun?.status == "waiting"
+      || (t.status == "active" && t.lastRun?.status == "failed")
   }
 
   static func action(_ a: Value) -> String {
@@ -204,16 +204,16 @@ enum TriggerText {
 }
 
 struct TriggerStatusBadge: View {
-  let trigger: Value
+  let trigger: APIModels.Trigger
   var body: some View {
     if TriggerText.needsAttention(trigger) {
       Badge(
-        text: trigger["pausedReason"] == "failures"
-          ? "Paused after failures" : trigger["lastRun"]["status"] == "waiting" ? "Waiting for you" : "Last run failed",
+        text: trigger.pausedReason == "failures"
+          ? "Paused after failures" : trigger.lastRun?.status == "waiting" ? "Waiting for you" : "Last run failed",
         tone: .attention)
-    } else if trigger["status"] == "paused" {
+    } else if trigger.status == "paused" {
       Badge(text: "Paused")
-    } else if trigger["status"] == "done" {
+    } else if trigger.status == "done" {
       Badge(text: "Done")
     } else {
       Badge(text: "Active", tone: .accent)
@@ -226,10 +226,10 @@ struct TriggerStatusBadge: View {
 private struct TriggerDetail: View {
   let id: String
   let model: Workspace
-  let sources: [Value]
+  let sources: [APIModels.EventSource]
   let close: () -> Void
-  @State private var trigger: Value?
-  @State private var runs: [Value] = []
+  @State private var trigger: APIModels.Trigger?
+  @State private var runs: [APIModels.TriggerRunSummary] = []
   @State private var next: String?
   @State private var loadError: String?
   @State private var error: String?
@@ -246,16 +246,16 @@ private struct TriggerDetail: View {
         Scroller {
           VStack(alignment: .leading, spacing: 14) {
             InlineError(message: error)
-            if trigger["pausedReason"] == "failures" {
+            if trigger.pausedReason == "failures" {
               Label(
-                "Paused after \(Int(trigger["failures"].numeric)) failed runs in a row. Check the runs below, then resume it.",
+                "Paused after \(trigger.failures) failed runs in a row. Check the runs below, then resume it.",
                 systemImage: "exclamationmark.triangle"
               ).foregroundStyle(Ink.attention)
             }
             facts(trigger)
             Text("Runs").font(.headline)
             if runs.isEmpty { Text("No runs yet.").foregroundStyle(Ink.support) }
-            ForEach(runs, key: "id") { run in runRow(run) }
+            ForEach(runs, id: \.id) { run in runRow(run) }
             if let next {
               Button("Load More") { Task { await load(before: next) } }.buttonStyle(.link)
             }
@@ -269,8 +269,8 @@ private struct TriggerDetail: View {
       }
     }
     .task { await load() }
-    .task(id: runs.contains { ["queued", "running"].contains($0["status"].text) }) {
-      guard runs.contains(where: { ["queued", "running"].contains($0["status"].text) }) else { return }
+    .task(id: runs.contains { ["queued", "running"].contains($0.status) }) {
+      guard runs.contains(where: { ["queued", "running"].contains($0.status) }) else { return }
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(3))
         await load()
@@ -281,7 +281,7 @@ private struct TriggerDetail: View {
         TriggerForm(model: model, trigger: trigger, sources: sources) { saved in self.trigger = saved }
       }
     }
-    .alert("Delete “\(trigger?["name"].text ?? "")”?", isPresented: $deleting) {
+    .alert("Delete “\(trigger?.name ?? "")”?", isPresented: $deleting) {
       Button("Cancel", role: .cancel) {}
       Button("Delete Trigger Only", role: .destructive) { Task { await delete(withSessions: false) } }
       Button("Delete With Its Chats", role: .destructive) { Task { await delete(withSessions: true) } }
@@ -290,25 +290,25 @@ private struct TriggerDetail: View {
     }
   }
 
-  private func header(_ t: Value) -> some View {
+  private func header(_ t: APIModels.Trigger) -> some View {
     HStack(spacing: 10) {
       IconButton("All triggers", systemImage: "chevron.left", action: close)
       VStack(alignment: .leading, spacing: 2) {
-        Text(t["name"].text).font(.title2.bold()).lineLimit(1)
-        Text(t["startText"].text).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
+        Text(t.name).font(.title2.bold()).lineLimit(1)
+        Text(t.startText).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
       }
       TriggerStatusBadge(trigger: t)
       Spacer()
-      if t["status"] != "done" {
-        Button(t["status"] == "paused" ? "Resume" : "Pause") {
-          Task { await patch(["paused": .bool(t["status"] != "paused")]) }
+      if t.status != "done" {
+        Button(t.status == "paused" ? "Resume" : "Pause") {
+          Task { await patch(["paused": .bool(t.status != "paused")]) }
         }.disabled(busy)
       }
       Button("Run Now") { Task { await runNow() } }.disabled(busy)
       Button("Edit…") { editing = true }
       Menu {
-        if !t["ongoingSessionId"].text.isEmpty {
-          Button("Open Ongoing Chat") { model.openChat(t["ongoingSessionId"].text) }
+        if let ongoing = t.ongoingSessionId, !ongoing.isEmpty {
+          Button("Open Ongoing Chat") { model.openChat(ongoing) }
         }
         Button("Delete…", role: .destructive) { deleting = true }
       } label: {
@@ -318,52 +318,52 @@ private struct TriggerDetail: View {
     .padding(.horizontal, 20).padding(.vertical, 12)
   }
 
-  private func facts(_ t: Value) -> some View {
+  private func facts(_ t: APIModels.Trigger) -> some View {
     Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 7) {
-      ChatFact(label: "Agent", value: model.agents.first { $0.id == t["agentId"].text }?.name ?? t["agentId"].text)
-      ChatFact(label: "Does", value: TriggerText.action(t["action"]))
-      ChatFact(label: "Chat", value: TriggerText.landing[t["landing"].text] ?? t["landing"].text)
-      ChatFact(label: "Report", value: TriggerText.report[t["report"].text] ?? t["report"].text)
-      ChatFact(label: "Profile", value: t["profile"].text.displayName)
-      if t["start"]["kind"] == "schedule" {
-        ChatFact(label: "If late", value: "Up to \(Int(t["latenessMinutes"].numeric)) minutes late is fine")
-        ChatFact(label: "If missed", value: TriggerText.catchUp[t["catchUp"].text] ?? t["catchUp"].text)
-        ChatFact(label: "If still running", value: TriggerText.overlap[t["overlap"].text] ?? t["overlap"].text)
+      ChatFact(label: "Agent", value: model.agents.first { $0.id == t.agentId }?.name ?? t.agentId)
+      ChatFact(label: "Does", value: TriggerText.action(t.action))
+      ChatFact(label: "Chat", value: TriggerText.landing[t.landing] ?? t.landing)
+      ChatFact(label: "Report", value: TriggerText.report[t.report] ?? t.report)
+      ChatFact(label: "Profile", value: t.profile.displayName)
+      if t.start["kind"] == "schedule" {
+        ChatFact(label: "If late", value: "Up to \(t.latenessMinutes) minutes late is fine")
+        ChatFact(label: "If missed", value: TriggerText.catchUp[t.catchUp] ?? t.catchUp)
+        ChatFact(label: "If still running", value: TriggerText.overlap[t.overlap] ?? t.overlap)
       }
-      if t["status"] == "active" && t["nextRunAt"] != .null {
-        ChatFact(label: "Next run", value: Format.dateTime(t["nextRunAt"].numeric))
+      if t.status == "active" && t.nextRunAt != nil {
+        ChatFact(label: "Next run", value: Format.dateTime(t.nextRunAt ?? 0))
       }
-      if !t["allow"].list.isEmpty {
-        ChatFact(label: "Allowed without asking", value: t["allow"].list.map { $0["label"].text }.joined(separator: "\n"))
+      if !t.allow.isEmpty {
+        ChatFact(label: "Allowed without asking", value: t.allow.map { $0["label"].text }.joined(separator: "\n"))
       }
-      ChatFact(label: "Created", value: Format.dateTime(t["createdAt"].numeric))
+      ChatFact(label: "Created", value: Format.dateTime(t.createdAt))
     }
     .font(.callout).card(padding: 14)
   }
 
-  private func runRow(_ run: Value) -> some View {
+  private func runRow(_ run: APIModels.TriggerRunSummary) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
-        Text(Format.dateTime(run["scheduledAt"].numeric)).monospacedDigit()
+        Text(Format.dateTime(run.scheduledAt)).monospacedDigit()
         Badge(
-          text: TriggerText.runStatus[run["status"].text] ?? run["status"].text.displayName,
-          tone: run["status"] == "failed" ? .error : run["status"] == "waiting" ? .attention : .neutral)
-        if run["manual"].flag { Text("Started by you").font(.caption).foregroundStyle(Ink.support) }
-        if run["attempt"].numeric > 1 { Text("Attempt \(Int(run["attempt"].numeric))").font(.caption).foregroundStyle(Ink.support) }
+          text: TriggerText.runStatus[run.status] ?? run.status.displayName,
+          tone: run.status == "failed" ? .error : run.status == "waiting" ? .attention : .neutral)
+        if run.manual { Text("Started by you").font(.caption).foregroundStyle(Ink.support) }
+        if run.attempt > 1 { Text("Attempt \(run.attempt)").font(.caption).foregroundStyle(Ink.support) }
         Spacer()
-        if !run["sessionId"].text.isEmpty {
-          Button("Open Chat") { model.openChat(run["sessionId"].text) }.buttonStyle(.link)
+        if let session = run.sessionId, !session.isEmpty {
+          Button("Open Chat") { model.openChat(session) }.buttonStyle(.link)
         }
       }
-      if !run["reason"].text.isEmpty { Text(run["reason"].text).font(.caption).foregroundStyle(Ink.support) }
-      if !run["events"].list.isEmpty {
+      if let reason = run.reason, !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(Ink.support) }
+      if !run.events.isEmpty {
         Text(
-          "Events: " + run["events"].list.map { $0["type"].text }.joined(separator: ", ")
-            + (run["droppedEvents"].numeric > 0 ? " (+\(Int(run["droppedEvents"].numeric)) dropped)" : "")
+          "Events: " + run.events.map { $0["type"].text }.joined(separator: ", ")
+            + (run.droppedEvents > 0 ? " (+\(run.droppedEvents) dropped)" : "")
         ).font(.caption).foregroundStyle(Ink.support)
       }
-      if !run["report"].text.isEmpty {
-        DisclosureGroup("Report") { Text(run["report"].text).font(.callout).textSelection(.enabled) }
+      if let report = run.report, !report.isEmpty {
+        DisclosureGroup("Report") { Text(report).font(.callout).textSelection(.enabled) }
           .font(.callout)
       }
     }
@@ -374,8 +374,10 @@ private struct TriggerDetail: View {
   private func load(before: String? = nil) async {
     do {
       let result = try await model.api.call("triggers/\(id.segment)", query: before.map { ["before": $0] } ?? [:])
-      trigger = result["trigger"]
-      runs = before == nil ? result["runs"].list : runs + result["runs"].list
+      let loaded = try result["trigger"].decoded(APIModels.Trigger.self)
+      let page = try result["runs"].decoded([APIModels.TriggerRunSummary].self)
+      trigger = loaded
+      runs = before == nil ? page : runs + page
       next = result["next"] == .null ? nil : result["next"].text
       loadError = nil
     } catch {
@@ -388,6 +390,7 @@ private struct TriggerDetail: View {
     defer { busy = false }
     do {
       trigger = try await model.api.call("triggers/\(id.segment)", method: "PATCH", body: body)["trigger"]
+        .decoded(APIModels.Trigger.self)
       error = nil
     } catch { self.error = error.localizedDescription }
   }
@@ -397,7 +400,8 @@ private struct TriggerDetail: View {
     defer { busy = false }
     do {
       let result = try await model.api.call("triggers/\(id.segment)/run", method: "POST", body: [:])
-      runs.insert(result["run"], at: 0)
+      let run = try result["run"].decoded(APIModels.TriggerRunSummary.self)
+      runs.insert(run, at: 0)
       error = nil
     } catch { self.error = error.localizedDescription }
   }
@@ -415,9 +419,9 @@ private struct TriggerDetail: View {
 
 private struct TriggerForm: View {
   let model: Workspace
-  let trigger: Value?
-  let sources: [Value]
-  let saved: (Value) -> Void
+  let trigger: APIModels.Trigger?
+  let sources: [APIModels.EventSource]
+  let saved: (APIModels.Trigger) -> Void
   @State private var name = ""
   @State private var agentID = ""
   @State private var startKind = "schedule"
@@ -468,11 +472,11 @@ private struct TriggerForm: View {
           if startKind == "event" {
             Picker("Event source", selection: $source) {
               Text("Choose…").tag("")
-              ForEach(sources, key: "id") { Text($0["name"].text).tag($0["id"].text) }
+              ForEach(sources, id: \.id) { Text($0.name).tag($0.id) }
             }
             TextField("Event types", text: $types, prompt: Text("* for every type"))
-            if let chosen = sources.first(where: { $0["id"].text == source }), !chosen["types"].list.isEmpty {
-              Text("Seen so far: " + chosen["types"].list.map(\.text).joined(separator: ", ")).font(.caption)
+            if let chosen = sources.first(where: { $0.id == source }), !chosen.types.isEmpty {
+              Text("Seen so far: " + chosen.types.joined(separator: ", ")).font(.caption)
                 .foregroundStyle(Ink.support)
             }
           } else {
@@ -574,29 +578,29 @@ private struct TriggerForm: View {
   private func fill() {
     agentID = model.agentID
     guard let t = trigger else { return }
-    name = t["name"].text
-    agentID = t["agentId"].text
-    startKind = t["start"]["kind"].text
+    name = t.name
+    agentID = t.agentId
+    startKind = t.start["kind"].text
     if startKind == "event" {
-      source = t["start"]["source"].text
-      types = t["start"]["types"].list.map(\.text).joined(separator: " ")
+      source = t.start["source"].text
+      types = t.start["types"].list.map(\.text).joined(separator: " ")
     } else {
-      schedule = ScheduleDraft(t["start"]["schedule"])
+      schedule = ScheduleDraft(t.start["schedule"])
     }
-    let a = t["action"]
+    let a = t.action
     kind = a["kind"].text
     text = kind == "notify" ? a["message"].text : a["prompt"].text
     skill = a["skill"].text
     args = a["args"].text
-    landing = t["landing"].text
-    report = t["report"].text
-    hideInList = t["hideInList"].flag
-    lateness = t["latenessMinutes"].text
-    catchUp = t["catchUp"].text
-    overlap = t["overlap"].text
-    profile = t["profile"].text
-    spaceID = t["spaceId"].text
-    allow = t["allow"].list
+    landing = t.landing
+    report = t.report
+    hideInList = t.hideInList
+    lateness = String(t.latenessMinutes)
+    catchUp = t.catchUp
+    overlap = t.overlap
+    profile = t.profile
+    spaceID = t.spaceId ?? ""
+    allow = t.allow
   }
 
   private func submit() async {
@@ -651,12 +655,13 @@ private struct TriggerForm: View {
           if !entry["destination"].text.isEmpty { out["destination"] = entry["destination"] }
           return out
         })
-        result = try await model.api.call("triggers/\(trigger["id"].text.segment)", method: "PATCH", body: body)
+        result = try await model.api.call("triggers/\(trigger.id.segment)", method: "PATCH", body: body)
       } else {
         body["agentId"] = .string(agentID)
         result = try await model.api.call("triggers", method: "POST", body: body)
       }
-      saved(result["trigger"])
+      let next = try result["trigger"].decoded(APIModels.Trigger.self)
+      saved(next)
       dismiss()
     } catch { self.error = error.localizedDescription }
   }

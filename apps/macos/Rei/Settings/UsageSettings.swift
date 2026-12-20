@@ -5,14 +5,15 @@ import SwiftUI
 struct UsageSettings: View {
   let model: Workspace
   @State private var caller = "rei"
-  @State private var callers: [Value] = []
+  @State private var callers: [APIModels.UsageCallerSummary] = []
   @State private var gatewayAvailable = false
   @State private var period = "30d"
   @State private var from = Calendar.current.date(byAdding: .day, value: -29, to: Date()) ?? Date()
   @State private var to = Date()
-  @State private var data: Value?
+  @State private var report: APIModels.UsageReport?
+  @State private var gateway: APIModels.GatewayUsage?
   /// The busiest chats for the period: an extra beside the usage, so the page does not wait for it.
-  @State private var topSessions: Value?
+  @State private var topSessions: APIModels.TopSessionsUsage?
   @State private var error: String?
   @State private var attempt = 0
 
@@ -29,7 +30,7 @@ struct UsageSettings: View {
         if gatewayAvailable {
           Picker("Caller", selection: $caller) {
             Text("Rei").tag("rei")
-            ForEach(callers.filter { $0["revokedAt"] == .null }, key: "id") { Text($0["id"].text).tag($0["id"].text) }
+            ForEach(callers.filter { $0.revokedAt == nil }, id: \.id) { Text($0.id).tag($0.id) }
             Text("All callers").tag("all")
           }.fixedSize()
         }
@@ -48,10 +49,10 @@ struct UsageSettings: View {
         VStack(alignment: .leading, spacing: 18) {
           if let error {
             FailureState(message: error) { attempt += 1 }
-          } else if let data {
-            if caller == "rei" {
-              UsageRei(data: data, topSessions: topSessions) { model.openChat($0) }
-            } else { UsageGateway(data: data) { caller = $0 } }
+          } else if caller == "rei", let report {
+            UsageRei(data: report, topSessions: topSessions) { model.openChat($0) }
+          } else if caller != "rei", let gateway {
+            UsageGateway(data: gateway) { caller = $0 }
           } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
           }
@@ -63,7 +64,7 @@ struct UsageSettings: View {
     .task {
       if let result = try? await model.api.call("usage/callers") {
         gatewayAvailable = result["available"].flag
-        callers = result["callers"].list
+        callers = (try? result["callers"].decoded([APIModels.UsageCallerSummary].self)) ?? []
       }
     }
     .task(id: "\(caller)|\(period)|\(day(from))|\(day(to))|\(attempt)") { await load() }
@@ -77,7 +78,8 @@ struct UsageSettings: View {
   }
 
   private func load() async {
-    data = nil
+    report = nil
+    gateway = nil
     topSessions = nil
     error = nil
     var query = ["period": period]
@@ -87,11 +89,11 @@ struct UsageSettings: View {
     }
     do {
       if caller == "rei" {
-        data = try await model.api.call("usage", query: query)
-        topSessions = try? await model.api.call("usage/sessions", query: query)
+        report = try await model.api.call("usage", query: query).decoded(APIModels.UsageReport.self)
+        topSessions = try? await model.api.call("usage/sessions", query: query).decoded(APIModels.TopSessionsUsage.self)
       } else {
         if caller != "all" { query["caller"] = caller }
-        data = try await model.api.call("usage/gateway", query: query)
+        gateway = try await model.api.call("usage/gateway", query: query).decoded(APIModels.GatewayUsage.self)
       }
     } catch {
       if !Task.isCancelled { self.error = error.localizedDescription }
@@ -110,6 +112,10 @@ enum UsageText {
   }
   static func ms(_ v: Value) -> String { v == .null ? "–" : Format.duration(ms: v.numeric) }
   static func count(_ v: Value) -> String { Format.compact(v.numeric) }
+  static func tokens(_ v: Double?) -> String { v.map { Format.compact($0) } ?? "Unavailable" }
+  static func cacheHit(_ v: Double?) -> String { v.map { String(format: "%.1f%%", $0) } ?? "Unavailable" }
+  static func ms(_ v: Int?) -> String { v.map { Format.duration(ms: Double($0)) } ?? "–" }
+  static func count(_ v: Int) -> String { Format.compact(Double(v)) }
 
   static let purposes = [
     "chat": "Chat", "memory": "Memory maintenance", "title": "Titles", "agent_task": "Agent tasks", "other": "Other",
@@ -303,41 +309,41 @@ struct UsageTable: View {
 // MARK: - Rei
 
 private struct UsageRei: View {
-  let data: Value
-  let topSessions: Value?
+  let data: APIModels.UsageReport
+  let topSessions: APIModels.TopSessionsUsage?
   /// Opens a chat by id, for the rows of the top sessions.
   let openChat: (String) -> Void
 
   var body: some View {
-    let summary = data["summary"]
+    let summary = data.summary
     VStack(alignment: .leading, spacing: 24) {
-      Text("\(data["from"].text) to \(data["to"].text) · UTC · tracking since \(String(data["trackingSince"].text.prefix(10)))")
+      Text("\(data.from) to \(data.to) · UTC · tracking since \(String(data.trackingSince.prefix(10)))")
         .font(.caption).foregroundStyle(Ink.support)
-      if summary["modelCalls"].numeric == 0 {
+      if summary.modelCalls == 0 {
         EmptyState(title: "No usage recorded in this period", systemImage: "chart.bar")
       }
       VStack(alignment: .leading, spacing: 8) {
         UsageTiles {
           UsageTile(
-            label: "Total input", value: UsageText.tokens(summary["tokens"]["inputTotal"]),
+            label: "Total input", value: UsageText.tokens(summary.tokens["inputTotal"]),
             help: "All input tokens, including cached input. Memory injected into chat is counted once as chat input.")
           UsageTile(
-            label: "Cached input", value: UsageText.tokens(summary["tokens"]["inputCached"]),
+            label: "Cached input", value: UsageText.tokens(summary.tokens["inputCached"]),
             help: "Input tokens served from the provider’s prompt cache.")
           UsageTile(
-            label: "Uncached input", value: UsageText.tokens(summary["tokens"]["inputUncached"]),
+            label: "Uncached input", value: UsageText.tokens(summary.tokens["inputUncached"]),
             help: "Input tokens that were not served from the provider’s prompt cache.")
           UsageTile(
-            label: "Output", value: UsageText.tokens(summary["tokens"]["outputTotal"]),
+            label: "Output", value: UsageText.tokens(summary.tokens["outputTotal"]),
             help: "All output tokens, including reasoning tokens.")
           UsageTile(
-            label: "Total processed", value: UsageText.tokens(summary["tokens"]["totalProcessed"]),
+            label: "Total processed", value: UsageText.tokens(summary.tokens["totalProcessed"]),
             help: "Total input and output tokens processed by the model.")
-          UsageTile(label: "Cache hit", value: UsageText.cacheHit(summary["cacheHitPercent"]), help: UsageText.cacheHitHelp)
-          UsageTile(label: "Model calls", value: UsageText.count(summary["modelCalls"]))
+          UsageTile(label: "Cache hit", value: UsageText.cacheHit(summary.cacheHitPercent), help: UsageText.cacheHitHelp)
+          UsageTile(label: "Model calls", value: UsageText.count(summary.modelCalls))
         }
         HStack(spacing: 4) {
-          Text("\(UsageText.count(summary["callsUnreported"])) calls with missing or unreliable reports")
+          Text("\(UsageText.count(summary.callsUnreported)) calls with missing or unreliable reports")
           InfoTip(text: UsageText.unreliable, label: "About unreliable reports")
         }
         .font(.caption).foregroundStyle(Ink.support)
@@ -347,11 +353,11 @@ private struct UsageRei: View {
       UsageTable(
         title: "By purpose", header: "Purpose",
         columns: [UsageColumn(title: "Input"), UsageColumn(title: "Cached"), UsageColumn(title: "Output"), UsageColumn(title: "Calls")],
-        rows: data["byPurpose"].list.map { row in
+        rows: data.byPurpose.map { row in
           UsageRow(
-            UsageText.purposes[row["purpose"].text] ?? row["purpose"].text.displayName, tokenColumns(row["usage"], cacheHit: false))
+            UsageText.purposes[row.purpose] ?? row.purpose.displayName, tokenColumns(row.usage, cacheHit: false))
         })
-      if !data["byModel"].list.isEmpty {
+      if !data.byModel.isEmpty {
         UsageTable(
           title: "By model", header: "Model",
           columns: [
@@ -359,39 +365,39 @@ private struct UsageRei: View {
             UsageColumn(title: "Cache hit", help: UsageText.cacheHitHelp), UsageColumn(title: "Output"),
             UsageColumn(title: "Output tok/s", help: UsageText.throughputHelp), UsageColumn(title: "Calls"),
           ],
-          rows: data["byModel"].list.map { row in
-            var cells = tokenColumns(row["usage"], cacheHit: true).map { UsageCell(text: $0) }
-            let throughput = row["outputThroughput"]
-            let tps = throughput["tokensPerSecond"]
+          rows: data.byModel.map { row in
+            var cells = tokenColumns(row.usage, cacheHit: true).map { UsageCell(text: $0) }
+            let throughput = row.outputThroughput
+            let tps = throughput?.tokensPerSecond
             cells.insert(
               UsageCell(
-                text: tps == .null ? "Unavailable" : String(format: "%.1f", tps.numeric),
-                note: tps == .null
+                text: tps.map { String(format: "%.1f", $0) } ?? "Unavailable",
+                note: tps == nil
                   ? nil
-                  : "\(UsageText.count(throughput["measuredCalls"])) of \(UsageText.count(row["usage"]["modelCalls"])) measured"),
+                  : "\(UsageText.count(throughput?.measuredCalls ?? 0)) of \(UsageText.count(row.usage.modelCalls)) measured"),
               at: 4)
-            return UsageRow(row["model"].text, detail: row["providerName"].text, cells: cells)
+            return UsageRow(row.model, detail: row.providerName, cells: cells)
           })
       }
       search
       images
-      if data["embeddings"] != .null {
+      if let embeddings = data.embeddings {
         UsageTable(
           title: "Embeddings", header: "Service",
           columns: ["Calls", "OK", "Errors", "Input tokens", "Average"].map { UsageColumn(title: $0) },
           rows: [UsageRow("Embeddings", [
-            UsageText.count(data["embeddings"]["calls"]), UsageText.count(data["embeddings"]["ok"]),
-            UsageText.count(data["embeddings"]["errors"]), UsageText.tokens(data["embeddings"]["inputTokens"]),
-            UsageText.ms(data["embeddings"]["averageMs"]),
+            UsageText.count(embeddings.calls), UsageText.count(embeddings.ok),
+            UsageText.count(embeddings.errors), UsageText.tokens(embeddings.inputTokens),
+            UsageText.ms(embeddings.averageMs),
           ])])
       }
-      if data["reads"] != .null {
+      if let reads = data.reads {
         UsageTable(
           title: "Page reads", header: "Service",
           columns: ["Calls", "OK", "Errors", "Average"].map { UsageColumn(title: $0) },
           rows: [UsageRow("Web reader", [
-            UsageText.count(data["reads"]["calls"]), UsageText.count(data["reads"]["ok"]),
-            UsageText.count(data["reads"]["errors"]), UsageText.ms(data["reads"]["averageMs"]),
+            UsageText.count(reads.calls), UsageText.count(reads.ok),
+            UsageText.count(reads.errors), UsageText.ms(reads.averageMs),
           ])])
       }
     }
@@ -400,7 +406,7 @@ private struct UsageRei: View {
   /// The chats that processed the most tokens in the period, each opening the chat.
   @ViewBuilder private var topSessionsTable: some View {
     if let topSessions {
-      let sessions = topSessions["sessions"].list
+      let sessions = topSessions.sessions
       if sessions.isEmpty {
         UsageSection(title: "Top sessions") {
           Text("No chat usage recorded in this period.").font(.callout).foregroundStyle(Ink.support)
@@ -415,10 +421,10 @@ private struct UsageRei: View {
               UsageColumn(title: "Calls"),
             ],
             rows: sessions.map { row in
-              let title = row["title"].text.trimmingCharacters(in: .whitespacesAndNewlines)
+              let title = row.title.trimmingCharacters(in: .whitespacesAndNewlines)
               return UsageRow(
-                title.isEmpty ? "Untitled chat" : title, tokenColumns(row["usage"], cacheHit: true),
-                open: { openChat(row["sessionId"].text) }, openHelp: "Open this chat")
+                title.isEmpty ? "Untitled chat" : title, tokenColumns(row.usage, cacheHit: true),
+                open: { openChat(row.sessionId) }, openHelp: "Open this chat")
             })
           Text(
             "The ten chats with the most tokens processed, counted from their recorded model calls. Chats you have deleted are not listed, so these can add up to less than the totals above."
@@ -428,40 +434,40 @@ private struct UsageRei: View {
     }
   }
 
-  private func tokenColumns(_ usage: Value, cacheHit: Bool) -> [String] {
-    var out = [UsageText.tokens(usage["tokens"]["inputTotal"]), UsageText.tokens(usage["tokens"]["inputCached"])]
-    if cacheHit { out.append(UsageText.cacheHit(usage["cacheHitPercent"])) }
-    out += [UsageText.tokens(usage["tokens"]["outputTotal"]), UsageText.count(usage["modelCalls"])]
+  private func tokenColumns(_ usage: APIModels.UsageTotals, cacheHit: Bool) -> [String] {
+    var out = [UsageText.tokens(usage.tokens["inputTotal"]), UsageText.tokens(usage.tokens["inputCached"])]
+    if cacheHit { out.append(UsageText.cacheHit(usage.cacheHitPercent)) }
+    out += [UsageText.tokens(usage.tokens["outputTotal"]), UsageText.count(usage.modelCalls)]
     return out
   }
 
   @ViewBuilder private var daily: some View {
-    let days = data["daily"].list
+    let days = data.daily
     if days.count > 1 { UsageDailyChart(days: days) }
   }
 
   @ViewBuilder private var search: some View {
-    let s = data["search"]
-    if s["searches"].numeric > 0 {
+    let s = data.search
+    if s.searches > 0 {
       UsageSection(title: "Web search") {
         UsageTiles {
-          UsageTile(label: "Searches", value: UsageText.count(s["searches"]))
-          UsageTile(label: "Answered", value: UsageText.count(s["answered"]), help: "A provider returned results or a cited answer.")
-          UsageTile(label: "No results", value: UsageText.count(s["empty"]), help: "Providers answered but found nothing for the query.")
+          UsageTile(label: "Searches", value: UsageText.count(s.searches))
+          UsageTile(label: "Answered", value: UsageText.count(s.answered), help: "A provider returned results or a cited answer.")
+          UsageTile(label: "No results", value: UsageText.count(s.empty), help: "Providers answered but found nothing for the query.")
           UsageTile(
-            label: "Failed", value: UsageText.count(s["failed"]),
+            label: "Failed", value: UsageText.count(s.failed),
             help: "No provider answered: every provider failed, was rate limited or was not configured.")
           UsageTile(
-            label: "Used fallback", value: UsageText.count(s["searchesWithFallback"]),
+            label: "Used fallback", value: UsageText.count(s.searchesWithFallback),
             help: "Searches where a provider failed or came back empty, so a later provider was asked.")
         }
         UsageTable(
           header: "Provider",
           columns: ["Succeeded", "Empty", "Failed", "Skipped", "Fallback", "Average"].map { UsageColumn(title: $0) },
-          rows: s["byProvider"].list.map { p in
-            UsageRow(p["providerName"].text, [
-              UsageText.count(p["succeeded"]), UsageText.count(p["empty"]), UsageText.count(p["failed"]),
-              UsageText.count(p["skipped"]), UsageText.count(p["fallback"]), UsageText.ms(p["averageMs"]),
+          rows: s.byProvider.map { p in
+            UsageRow(p.providerName, [
+              UsageText.count(p.succeeded), UsageText.count(p.empty), UsageText.count(p.failed),
+              UsageText.count(p.skipped), UsageText.count(p.fallback), UsageText.ms(p.averageMs),
             ])
           })
       }
@@ -469,29 +475,29 @@ private struct UsageRei: View {
   }
 
   @ViewBuilder private var images: some View {
-    let i = data["images"]
-    if i["requests"].numeric > 0 {
+    let i = data.images
+    if i.requests > 0 {
       UsageSection(title: "Images") {
         UsageTiles {
-          UsageTile(label: "Requests", value: UsageText.count(i["requests"]))
-          UsageTile(label: "Succeeded", value: UsageText.count(i["succeeded"]))
-          UsageTile(label: "Failed", value: UsageText.count(i["failed"]))
-          UsageTile(label: "Generated", value: UsageText.count(i["generated"]))
-          UsageTile(label: "Edited", value: UsageText.count(i["edited"]), help: "Requests that sent reference images to edit.")
-          UsageTile(label: "Average time", value: UsageText.ms(i["averageMs"]), help: "Mean time of successful requests.")
+          UsageTile(label: "Requests", value: UsageText.count(i.requests))
+          UsageTile(label: "Succeeded", value: UsageText.count(i.succeeded))
+          UsageTile(label: "Failed", value: UsageText.count(i.failed))
+          UsageTile(label: "Generated", value: UsageText.count(i.generated))
+          UsageTile(label: "Edited", value: UsageText.count(i.edited), help: "Requests that sent reference images to edit.")
+          UsageTile(label: "Average time", value: UsageText.ms(i.averageMs), help: "Mean time of successful requests.")
         }
-        if !i["failures"].list.isEmpty {
+        if !i.failures.isEmpty {
           UsageTable(
             header: "Failure", columns: [UsageColumn(title: "Requests")],
-            rows: i["failures"].list.map { UsageRow($0["reason"].text.displayName, [UsageText.count($0["calls"])]) })
+            rows: i.failures.map { UsageRow($0.reason.displayName, [UsageText.count($0.calls)]) })
         }
         UsageTable(
           header: "Model",
           columns: ["Requests", "Succeeded", "Failed", "Input tokens", "Output tokens", "Average"].map { UsageColumn(title: $0) },
-          rows: i["byModel"].list.map { m in
-            UsageRow(m["model"].text, [
-              UsageText.count(m["requests"]), UsageText.count(m["succeeded"]), UsageText.count(m["failed"]),
-              UsageText.count(m["inputTokens"]), UsageText.count(m["outputTokens"]), UsageText.ms(m["averageMs"]),
+          rows: i.byModel.map { m in
+            UsageRow(m.model, [
+              UsageText.count(m.requests), UsageText.count(m.succeeded), UsageText.count(m.failed),
+              UsageText.count(m.inputTokens), UsageText.count(m.outputTokens), UsageText.ms(m.averageMs),
             ])
           })
       }
@@ -501,7 +507,7 @@ private struct UsageRei: View {
 
 /// Tokens by day as stacked bars, with the day's figures beside the pointer.
 private struct UsageDailyChart: View {
-  let days: [Value]
+  let days: [APIModels.UsageByDay]
   @State private var selected: String?
 
   private static let kinds: [(name: String, path: String)] = [
@@ -514,17 +520,16 @@ private struct UsageDailyChart: View {
   var body: some View {
     UsageSection(title: "Tokens by day") {
       Chart {
-        ForEach(KeyedValue.rows(days, key: "day")) { row in
-          let day = row.value
+        ForEach(days, id: \.day) { day in
           ForEach(Self.kinds, id: \.name) { kind in
             BarMark(
-              x: .value("Day", day["day"].text),
-              y: .value("Tokens", day["usage"]["tokens"][kind.path].numeric))
+              x: .value("Day", day.day),
+              y: .value("Tokens", day.usage.tokens[kind.path].numeric))
             .foregroundStyle(by: .value("Kind", kind.name))
-            .opacity(selected == nil || selected == day["day"].text ? 1 : 0.45)
+            .opacity(selected == nil || selected == day.day ? 1 : 0.45)
           }
         }
-        if let selected, let day = days.first(where: { $0["day"].text == selected }) {
+        if let selected, let day = days.first(where: { $0.day == selected }) {
           RuleMark(x: .value("Day", selected))
             .foregroundStyle(Ink.divider.opacity(0.0))
             .annotation(position: .top, spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
@@ -550,10 +555,10 @@ private struct UsageDailyChart: View {
     }
   }
 
-  private func readout(_ day: Value) -> some View {
-    let tokens = day["usage"]["tokens"]
+  private func readout(_ day: APIModels.UsageByDay) -> some View {
+    let tokens = day.usage.tokens
     return VStack(alignment: .leading, spacing: 4) {
-      Text(day["day"].text).font(.caption.weight(.semibold))
+      Text(day.day).font(.caption.weight(.semibold))
       ForEach(Self.kinds, id: \.name) { kind in
         HStack(spacing: 6) {
           Circle().fill(Self.colors.first { $0.key == kind.name }?.value ?? Ink.accent).frame(width: 7, height: 7)
@@ -566,7 +571,7 @@ private struct UsageDailyChart: View {
       HStack {
         Text("Calls").foregroundStyle(Ink.support)
         Spacer(minLength: 12)
-        Text(UsageText.count(day["usage"]["modelCalls"])).monospacedDigit()
+        Text(UsageText.count(day.usage.modelCalls)).monospacedDigit()
       }
     }
     .font(.caption).frame(width: 200)
@@ -580,52 +585,51 @@ private struct UsageDailyChart: View {
 // MARK: - Gateway callers
 
 private struct UsageGateway: View {
-  let data: Value
+  let data: APIModels.GatewayUsage
   let pick: (String) -> Void
 
   var body: some View {
-    let models = data["models"]["summary"]
+    let models = data.models.summary
     VStack(alignment: .leading, spacing: 24) {
-      Text("\(data["from"].text) to \(data["to"].text) · UTC · recorded by the gateway").font(.caption)
+      Text("\(data.from) to \(data.to) · UTC · recorded by the gateway").font(.caption)
         .foregroundStyle(Ink.support)
-      if data["caller"] != .null {
-        let caller = data["caller"]
+      if let caller = data.caller {
         VStack(alignment: .leading, spacing: 2) {
-          Text(caller["id"].text).font(.headline)
-          if !caller["note"].text.isEmpty { Text(caller["note"].text).foregroundStyle(Ink.support) }
+          Text(caller.id).font(.headline)
+          if !caller.note.isEmpty { Text(caller.note).foregroundStyle(Ink.support) }
           Text(
-            "Scopes: " + caller["scopes"].list.map(\.text).joined(separator: ", ")
-              + (caller["lastUsedAt"] == .null ? " · never used" : " · last used " + Format.relative(caller["lastUsedAt"].numeric))
+            "Scopes: " + caller.scopes.joined(separator: ", ")
+              + (caller.lastUsedAt.map { " · last used " + Format.relative($0) } ?? " · never used")
           ).font(.caption).foregroundStyle(Ink.support)
         }
       }
       UsageTiles {
-        UsageTile(label: "Total input", value: UsageText.tokens(models["inputTotal"]), help: "All input tokens, including cached input.")
-        UsageTile(label: "Cached input", value: UsageText.tokens(models["inputCached"]), help: "Input tokens served from the provider’s prompt cache.")
-        UsageTile(label: "Output", value: UsageText.tokens(models["outputTotal"]), help: "All output tokens, including reasoning tokens.")
-        UsageTile(label: "Cache hit", value: UsageText.cacheHit(models["cacheHitPercent"]), help: UsageText.cacheHitHelp)
-        UsageTile(label: "Model calls", value: UsageText.count(models["calls"]))
-        UsageTile(label: "Errors", value: UsageText.count(models["errors"]))
+        UsageTile(label: "Total input", value: UsageText.tokens(models.inputTotal), help: "All input tokens, including cached input.")
+        UsageTile(label: "Cached input", value: UsageText.tokens(models.inputCached), help: "Input tokens served from the provider’s prompt cache.")
+        UsageTile(label: "Output", value: UsageText.tokens(models.outputTotal), help: "All output tokens, including reasoning tokens.")
+        UsageTile(label: "Cache hit", value: UsageText.cacheHit(models.cacheHitPercent), help: UsageText.cacheHitHelp)
+        UsageTile(label: "Model calls", value: UsageText.count(models.calls))
+        UsageTile(label: "Errors", value: UsageText.count(models.errors))
         UsageTile(
-          label: "Upstream limited", value: UsageText.count(models["upstreamLimited"]),
+          label: "Upstream limited", value: UsageText.count(models.upstreamLimited),
           help: "Calls the model provider refused because of its own rate limits.")
       }
-      if !data["byCaller"].list.isEmpty {
+      if !data.byCaller.isEmpty {
         UsageTable(
           title: "By caller", header: "Caller",
           columns: ["Input", "Cached", "Output", "Model calls", "Searches", "Embeddings", "Reads", "Errors"].map {
             UsageColumn(title: $0)
           },
-          rows: data["byCaller"].list.map { c in
-            let id = c["caller"].text
+          rows: data.byCaller.map { c in
+            let id = c.caller
             return UsageRow(id, [
-              UsageText.tokens(c["inputTotal"]), UsageText.tokens(c["inputCached"]), UsageText.tokens(c["outputTotal"]),
-              UsageText.count(c["modelCalls"]), UsageText.count(c["searchCalls"]),
-              UsageText.count(c["embeddingCalls"]), UsageText.count(c["readCalls"]), UsageText.count(c["errors"]),
+              UsageText.tokens(c.inputTotal), UsageText.tokens(c.inputCached), UsageText.tokens(c.outputTotal),
+              UsageText.count(c.modelCalls), UsageText.count(c.searchCalls),
+              UsageText.count(c.embeddingCalls), UsageText.count(c.readCalls), UsageText.count(c.errors),
             ], open: { pick(id) })
           })
       }
-      if !data["models"]["byModel"].list.isEmpty {
+      if !data.models.byModel.isEmpty {
         UsageTable(
           title: "By model", header: "Model",
           columns: [
@@ -633,10 +637,10 @@ private struct UsageGateway: View {
             UsageColumn(title: "Cache hit", help: UsageText.cacheHitHelp), UsageColumn(title: "Output"),
             UsageColumn(title: "Calls"), UsageColumn(title: "Errors"),
           ],
-          rows: data["models"]["byModel"].list.map { m in
-            UsageRow(m["model"].text, detail: m["providerName"].text, [
-              UsageText.tokens(m["inputTotal"]), UsageText.tokens(m["inputCached"]), UsageText.cacheHit(m["cacheHitPercent"]),
-              UsageText.tokens(m["outputTotal"]), UsageText.count(m["calls"]), UsageText.count(m["errors"]),
+          rows: data.models.byModel.map { m in
+            UsageRow(m.model, detail: m.providerName, [
+              UsageText.tokens(m.inputTotal), UsageText.tokens(m.inputCached), UsageText.cacheHit(m.cacheHitPercent),
+              UsageText.tokens(m.outputTotal), UsageText.count(m.calls), UsageText.count(m.errors),
             ])
           })
       }
@@ -645,27 +649,27 @@ private struct UsageGateway: View {
         columns: ["Calls", "OK", "Errors", "Average"].map { UsageColumn(title: $0) },
         rows: [
           UsageRow("Web search", [
-            UsageText.count(data["search"]["calls"]), UsageText.count(data["search"]["ok"]),
-            UsageText.count(data["search"]["errors"]), UsageText.ms(data["search"]["averageMs"]),
+            UsageText.count(data.search.calls), UsageText.count(data.search.ok),
+            UsageText.count(data.search.errors), UsageText.ms(data.search.averageMs),
           ]),
           UsageRow("Embeddings", [
-            UsageText.count(data["embeddings"]["calls"]), UsageText.count(data["embeddings"]["ok"]),
-            UsageText.count(data["embeddings"]["errors"]), UsageText.ms(data["embeddings"]["averageMs"]),
+            UsageText.count(data.embeddings.calls), UsageText.count(data.embeddings.ok),
+            UsageText.count(data.embeddings.errors), UsageText.ms(data.embeddings.averageMs),
           ]),
           UsageRow("Page reads", [
-            UsageText.count(data["reads"]["calls"]), UsageText.count(data["reads"]["ok"]),
-            UsageText.count(data["reads"]["errors"]), UsageText.ms(data["reads"]["averageMs"]),
+            UsageText.count(data.reads.calls), UsageText.count(data.reads.ok),
+            UsageText.count(data.reads.errors), UsageText.ms(data.reads.averageMs),
           ]),
-        ] + data["search"]["byProvider"].list.map { p in
-          UsageRow(p["providerName"].text, detail: "Web search provider", [
-            UsageText.count(p["calls"]), UsageText.count(p["ok"]), UsageText.count(p["errors"]), UsageText.ms(p["averageMs"]),
+        ] + data.search.byProvider.map { p in
+          UsageRow(p.providerName, detail: "Web search provider", [
+            UsageText.count(p.calls), UsageText.count(p.ok), UsageText.count(p.errors), UsageText.ms(p.averageMs),
           ])
         })
-      if !data["refusals"].list.isEmpty || !data["errorBreakdown"].list.isEmpty {
+      if !data.refusals.isEmpty || !data.errorBreakdown.isEmpty {
         UsageTable(
           title: "Refusals and errors", header: "Reason", columns: [UsageColumn(title: "Count")],
-          rows: data["refusals"].list.map { UsageRow($0["code"].text.displayName, detail: "Refused", [UsageText.count($0["count"])]) }
-            + data["errorBreakdown"].list.map { UsageRow($0["code"].text.displayName, detail: "Error", [UsageText.count($0["count"])]) })
+          rows: data.refusals.map { UsageRow($0.code.displayName, detail: "Refused", [UsageText.count($0.count)]) }
+            + data.errorBreakdown.map { UsageRow($0.code.displayName, detail: "Error", [UsageText.count($0.count)]) })
       }
     }
   }

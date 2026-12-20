@@ -218,7 +218,10 @@ struct SpaceView: View {
   let model: Workspace
   let close: () -> Void
   let changed: () -> Void
-  @State private var detail: Value?
+  @State private var detail: SpaceDetailData?
+  /// The paired chat once the agent replies or a chat is paired here, until the next reload brings it from the server.
+  @State private var pairedSession: String?
+  @State private var pairedAgent: String?
   @State private var loadError: String?
   @State private var error: String?
   @State private var editing = false
@@ -237,10 +240,10 @@ struct SpaceView: View {
         Scroller {
           VStack(alignment: .leading, spacing: 14) {
             InlineError(message: error)
-            if !detail["space"]["description"].text.isEmpty {
-              Text(detail["space"]["description"].text).foregroundStyle(Ink.support)
+            if !detail.space.description.isEmpty {
+              Text(detail.space.description).foregroundStyle(Ink.support)
             }
-            if detail["space"]["status"] == "archived" {
+            if detail.space.status == "archived" {
               Label("Archived: read-only until you unarchive it.", systemImage: "archivebox")
                 .foregroundStyle(Ink.support)
             }
@@ -253,12 +256,12 @@ struct SpaceView: View {
         .overlay {
           FloatingChat(
             model: model,
-            sessionID: detail["space"]["pairedSessionId"].text.nilIfEmpty,
-            agentID: detail["space"]["pairedAgentId"].text.nilIfEmpty,
+            sessionID: (pairedSession ?? detail.space.pairedSessionId ?? "").nilIfEmpty,
+            agentID: (pairedAgent ?? detail.space.pairedAgentId ?? "").nilIfEmpty,
             spaceID: id,
             paired: { session, agent in
-              self.detail?["space"]["pairedSessionId"] = .string(session)
-              if !agent.isEmpty { self.detail?["space"]["pairedAgentId"] = .string(agent) }
+              pairedSession = session
+              if !agent.isEmpty { pairedAgent = agent }
               changed()
             })
         }
@@ -270,17 +273,17 @@ struct SpaceView: View {
     }
     .task { await load() }
     .sheet(isPresented: $editing) {
-      if let detail { SpaceEditSheet(space: detail["space"], model: model) { apply($0) } }
+      if let detail { SpaceEditSheet(space: detail.raw["space"], model: model) { apply($0) } }
     }
     .sheet(isPresented: $history) {
-      if let detail { SpaceHistorySheet(detail: detail, model: model) { apply($0) } }
+      if let detail { SpaceHistorySheet(detail: detail.raw, model: model) { apply($0) } }
     }
     .sheet(isPresented: $access) { SpaceAccessSheet(id: id, model: model) }
     .sheet(isPresented: $feeds) {
-      if let detail { SpaceFeedsSheet(id: id, initial: detail["feeds"].list, model: model) { Task { await load() } } }
+      if let detail { SpaceFeedsSheet(id: id, initial: detail.raw["feeds"].list, model: model) { Task { await load() } } }
     }
     .sheet(item: $link) { SurfaceLinkSheet(link: $0, model: model) }
-    .alert("Move “\(detail?["space"]["title"].text ?? "")” to Trash?", isPresented: $trashing) {
+    .alert("Move “\(detail?.space.title ?? "")” to Trash?", isPresented: $trashing) {
       Button("Cancel", role: .cancel) {}
       Button("Move to Trash", role: .destructive) {
         Task {
@@ -293,22 +296,24 @@ struct SpaceView: View {
   }
 
   private var header: some View {
-    let space = detail?["space"] ?? .null
-    let archived = space["status"] == "archived"
+    let space = detail?.space
+    let archived = space?.status == "archived"
+    let title = space?.title ?? ""
+    let pinned = space?.pinned ?? false
     return HStack(spacing: 10) {
       IconButton("All Spaces", systemImage: "chevron.left", action: close)
       VStack(alignment: .leading, spacing: 1) {
-        Text(space["title"].text.isEmpty ? "Space" : space["title"].text).font(.title2.bold()).lineLimit(1)
-        if detail != nil {
-          Text("Revision \(Int(space["revision"].numeric)) · updated \(Format.relative(space["updatedAt"].numeric))")
+        Text(title.isEmpty ? "Space" : title).font(.title2.bold()).lineLimit(1)
+        if let space {
+          Text("Revision \(space.revision) · updated \(Format.relative(space.updatedAt))")
             .font(.caption).foregroundStyle(Ink.support)
         }
       }
-      ForEach(space["tags"].list.prefix(3).map(\.text), id: \.self) { Badge(text: $0) }
+      ForEach(Array((space?.tags ?? []).prefix(3)), id: \.self) { Badge(text: $0) }
       Spacer(minLength: 8)
       if detail != nil {
-        IconButton(space["pinned"].flag ? "Unpin" : "Pin to sidebar", systemImage: space["pinned"].flag ? "pin.slash" : "pin") {
-          Task { await update(["pinned": .bool(!space["pinned"].flag)]) }
+        IconButton(pinned ? "Unpin" : "Pin to sidebar", systemImage: pinned ? "pin.slash" : "pin") {
+          Task { await update(["pinned": .bool(!pinned)]) }
         }
         IconButton("History", systemImage: "clock.arrow.circlepath") { history = true }
         Menu {
@@ -331,12 +336,12 @@ struct SpaceView: View {
     .padding(.horizontal, 20).padding(.vertical, 12)
   }
 
-  private func content(_ detail: Value) -> AnyView {
-    let space = detail["space"]
-    let archived = space["status"] == "archived"
-    if space["viewKind"] == "canvas" {
+  private func content(_ detail: SpaceDetailData) -> AnyView {
+    let space = detail.space
+    let archived = space.status == "archived"
+    if space.viewKind == "canvas" {
       return AnyView(SpaceCanvas(
-        detail: detail, model: model,
+        detail: detail.raw, model: model,
         mutate: { op in
           guard !archived else { throw ClientError.server("This Space is archived.") }
           return try await mutate(op)
@@ -349,10 +354,10 @@ struct SpaceView: View {
       ))
     } else {
       let surface: Value = [
-        "surfaceId": space["id"], "title": space["title"], "revision": space["revision"],
+        "surfaceId": .string(space.id), "title": .string(space.title), "revision": .number(Double(space.revision)),
         "state": archived ? "frozen" : "idle",
-        "message": ["createSurface": ["components": detail["components"], "dataModel": detail["dataModel"]]],
-        "fallback": detail["fallback"],
+        "message": ["createSurface": ["components": detail.raw["components"], "dataModel": detail.raw["dataModel"]]],
+        "fallback": .string(detail.detail.fallback),
       ]
       var host = SurfaceHost()
       if !archived {
@@ -361,7 +366,7 @@ struct SpaceView: View {
       }
       return AnyView(
         SurfaceCard(surface: surface, model: model, space: true, refresh: { Task { await load() } }, host: host, hideHeader: true)
-          .id(space["revision"].numeric))
+          .id(space.revision))
     }
   }
 
@@ -370,9 +375,10 @@ struct SpaceView: View {
   private func load() async {
     do {
       let result = try await model.api.call("spaces/\(id.segment)")
-      detail = result["space"]
+      let next = try SpaceDetailData(result["space"])
+      show(next)
       loadError = nil
-      if detail?["space"]["hasUnreadChanges"].flag == true {
+      if next.space.hasUnreadChanges {
         _ = try? await model.api.call("spaces/\(id.segment)/viewed", method: "POST", body: [:])
         changed()
       }
@@ -381,8 +387,14 @@ struct SpaceView: View {
     }
   }
 
-  private func apply(_ next: Value) {
+  private func show(_ next: SpaceDetailData) {
     detail = next
+    pairedSession = nil
+    pairedAgent = nil
+  }
+
+  private func apply(_ next: Value) {
+    do { show(try SpaceDetailData(next)) } catch { self.error = error.localizedDescription }
     changed()
   }
 
@@ -397,11 +409,12 @@ struct SpaceView: View {
   private func mutate(_ op: Value) async throws -> Double {
     var body = op
     body["requestId"] = .string(UUID().uuidString)
-    body["baseRevision"] = detail?["space"]["revision"] ?? .number(0)
+    body["baseRevision"] = .number(Double(detail?.space.revision ?? 0))
     do {
       let result = try await model.api.call("spaces/\(id.segment)/mutate", method: "POST", body: body)
-      detail = result["space"]
-      return result["space"]["space"]["revision"].numeric
+      let next = try SpaceDetailData(result["space"])
+      show(next)
+      return Double(next.space.revision)
     } catch {
       await load()
       throw ClientError.server(surfaceError(error))
@@ -410,7 +423,7 @@ struct SpaceView: View {
 
   private func surfaceAction(_ request: Value) async throws {
     var body = request
-    body["revision"] = detail?["space"]["revision"] ?? .number(0)
+    body["revision"] = .number(Double(detail?.space.revision ?? 0))
     let result = try await model.api.call("spaces/\(id.segment)/actions", method: "POST", body: body)
     acted(result)
   }
@@ -419,8 +432,8 @@ struct SpaceView: View {
     let result = try await model.api.call(
       "spaces/\(id.segment)/actions", method: "POST",
       body: [
-        "requestId": .string(UUID().uuidString), "revision": detail?["space"]["revision"] ?? .number(0),
-        "dataModel": detail?["dataModel"] ?? [:],
+        "requestId": .string(UUID().uuidString), "revision": .number(Double(detail?.space.revision ?? 0)),
+        "dataModel": detail?.raw["dataModel"] ?? [:],
         "action": [
           "version": "1.0",
           "action": [
@@ -434,11 +447,11 @@ struct SpaceView: View {
 
   private func acted(_ result: Value) {
     // The floating chat follows the paired chat, so the agent's reply shows there.
-    if !result["sessionId"].text.isEmpty { detail?["space"]["pairedSessionId"] = result["sessionId"] }
+    if !result["sessionId"].text.isEmpty { pairedSession = result["sessionId"].text }
   }
 
   private func export(_ format: String) {
-    let title = detail?["space"]["title"].text ?? "Space"
+    let title = detail?.space.title ?? "Space"
     saveFile(model, path: "spaces/\(id.segment)/export?format=\(format)", name: title + "." + format)
   }
 }

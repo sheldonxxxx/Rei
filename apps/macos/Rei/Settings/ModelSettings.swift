@@ -60,8 +60,8 @@ final class ModelSettingsStore {
   }
 
   let model: Workspace
-  var settings: Value?
-  var catalog: Value = .null
+  var settings: APIModels.ModelSettings?
+  var catalog: APIModels.ModelCatalog?
   var loadError: String?
   var standard = ""
   var fast = ""
@@ -76,18 +76,21 @@ final class ModelSettingsStore {
 
   init(model: Workspace) { self.model = model }
 
-  var options: [String] { catalog["models"].list.map(\.text) }
+  var options: [String] { catalog?.models ?? [] }
   var dirty: Bool {
     guard let settings else { return false }
-    return standard != settings["standard"]["model"].text || fast != settings["fast"]["model"].text
+    return standard != settings.standard.model || fast != settings.fast.model
       || drafts.values.contains { $0 != LimitDraft() }
   }
   var canSave: Bool { options.contains(standard) && options.contains(fast) }
 
-  func label(_ id: String) -> String { catalog["labels"][id].text.isEmpty ? id : catalog["labels"][id].text }
+  func label(_ id: String) -> String {
+    let text = catalog?.labels?[id] ?? ""
+    return text.isEmpty ? id : text
+  }
 
-  func capability(_ id: String) -> Value {
-    settings?["capabilities"].list.first { $0["id"].text == id } ?? .null
+  func capability(_ id: String) -> APIModels.ModelCapability? {
+    settings?.capabilities.first { $0.id == id }
   }
 
   /// "Context 128K · Output 16K · Thinking: low, medium, high"
@@ -95,11 +98,11 @@ final class ModelSettingsStore {
     let item = capability(id)
     var parts: [String] = []
     if let limits = ProviderFormat.limits(
-      context: item["contextWindow"]["value"].number, output: item["maxTokens"]["value"].number)
+      context: item?.contextWindow.value.map { Double($0) }, output: item?.maxTokens.value.map { Double($0) })
     {
       parts.append(limits)
     }
-    let levels = catalog["thinkingLevels"][id].list.map(\.text).filter { $0 != "off" }
+    let levels = (catalog?.thinkingLevels?[id] ?? []).filter { $0 != "off" }
     if !levels.isEmpty { parts.append("Thinking: " + levels.map(ModelSettingsStore.effort).joined(separator: ", ")) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
@@ -115,9 +118,9 @@ final class ModelSettingsStore {
       async let catalog = model.api.call("models")
       async let providers = model.providerConnections()
       let (next, models, connections) = try await (settings, catalog, providers)
-      self.catalog = models
+      self.catalog = try models.decoded(APIModels.ModelCatalog.self)
       scannable = Set(connections.filter { $0.kind == "openai-compatible" || $0.kind == "gemini" }.map(\.id))
-      apply(next)
+      apply(try next.decoded(APIModels.ModelSettings.self))
       drafts = [:]
     } catch {
       if case ClientError.expired = error { model.report(error) }
@@ -125,10 +128,10 @@ final class ModelSettingsStore {
     }
   }
 
-  private func apply(_ next: Value) {
+  private func apply(_ next: APIModels.ModelSettings) {
     settings = next
-    standard = next["standard"]["model"].text
-    fast = next["fast"]["model"].text
+    standard = next.standard.model
+    fast = next.fast.model
   }
 
   /// Parses a limit box: empty clears the override (null), a whole number above 0 sets it, anything else is invalid.
@@ -169,7 +172,7 @@ final class ModelSettingsStore {
   func clearLimits(_ id: String) async {
     guard let settings else { return }
     let body: Value = [
-      "fast": ["model": settings["fast"]["model"]], "standard": ["model": settings["standard"]["model"]],
+      "fast": ["model": .string(settings.fast.model)], "standard": ["model": .string(settings.standard.model)],
       "capabilities": .object([id: ["contextWindow": .null, "maxTokens": .null]]),
     ]
     let keepStandard = standard
@@ -186,7 +189,7 @@ final class ModelSettingsStore {
     phase = .saving
     defer { busy = false }
     do {
-      apply(try await model.api.call("settings/models", method: "PUT", body: body))
+      apply(try await model.api.call("settings/models", method: "PUT", body: body).decoded(APIModels.ModelSettings.self))
       after()
       phase = .saved
     } catch {
@@ -202,8 +205,8 @@ final class ModelSettingsStore {
     defer { scanning = false }
     do {
       let result = try await model.api.call("providers/\(connection.segment)/limits/scan", method: "POST", body: [:])
-      let next = try await model.api.call("settings/models")
-      settings?["capabilities"] = next["capabilities"]
+      // Only the saved settings refresh; unsaved default-model edits stay in standard and fast.
+      settings = try await model.api.call("settings/models").decoded(APIModels.ModelSettings.self)
       let reported = result["modelInfo"].fields.count
       scanStatus = reported > 0
         ? "The endpoint reported limits for \(reported) model\(reported == 1 ? "" : "s")."
@@ -276,23 +279,21 @@ private struct ModelLimitsTab: View {
   var body: some View {
     ProviderForm {
       if let settings = store.settings {
-        let current = store.limitModel ?? (settings["standard"]["model"].text.isEmpty
-          ? store.options.first ?? "" : settings["standard"]["model"].text)
+        let current = store.limitModel ?? (settings.standard.model.isEmpty
+          ? store.options.first ?? "" : settings.standard.model)
         let capability = store.capability(current)
         Section {
           Picker("Model", selection: Binding(get: { current }, set: { store.limitModel = $0 })) {
             if !store.options.contains(current) { Text(store.label(current)).tag(current) }
             ForEach(store.options, id: \.self) { id in Text(store.label(id)).tag(id) }
           }
-          if capability == .null {
-            Text("Limits for this model aren’t available yet. Save to refresh them.").foregroundStyle(Ink.support)
-          } else {
+          if let capability {
             limitField("Context window", key: "contextWindow", model: current, capability: capability)
             limitField("Max output tokens", key: "maxTokens", model: current, capability: capability)
             HStack {
               Button("Clear Entered Values") { Task { await store.clearLimits(current) } }
-                .disabled(store.busy || (capability["contextWindow"]["source"].text != "custom"
-                  && capability["maxTokens"]["source"].text != "custom"))
+                .disabled(store.busy || (capability.contextWindow.source != "custom"
+                  && capability.maxTokens.source != "custom"))
                 .help("Use the reported or built-in limits again. Saves now.")
               if let connection = connection(of: current), store.scannable.contains(connection) {
                 Button(store.scanning ? "Scanning…" : "Scan Endpoint") {
@@ -304,6 +305,8 @@ private struct ModelLimitsTab: View {
               Text(store.scanStatus ?? "Reads the limits this endpoint reports. Values you enter still take precedence.")
                 .font(.callout).foregroundStyle(Ink.support)
             }
+          } else {
+            Text("Limits for this model aren’t available yet. Save to refresh them.").foregroundStyle(Ink.support)
           }
         } header: {
           Text("Model limits").font(.headline)
@@ -326,9 +329,9 @@ private struct ModelLimitsTab: View {
     return String(id[..<slash])
   }
 
-  private func limitField(_ title: String, key: String, model: String, capability: Value) -> some View {
-    let entry = capability[key]
-    let saved = entry["source"].text == "custom" ? entry["value"].text : ""
+  private func limitField(_ title: String, key: String, model: String, capability: APIModels.ModelCapability) -> some View {
+    let entry = key == "contextWindow" ? capability.contextWindow : capability.maxTokens
+    let saved = entry.source == "custom" ? entry.value.map { String($0) } ?? "" : ""
     let text = Binding<String>(
       get: {
         let draft = store.drafts[model]
@@ -344,12 +347,12 @@ private struct ModelLimitsTab: View {
     return VStack(alignment: .leading, spacing: 4) {
       LabeledContent(title) {
         HStack {
-          TextField(title, text: text, prompt: Text(entry["value"] == .null ? "Unknown" : Format.number(entry["value"].numeric)))
+          TextField(title, text: text, prompt: Text(entry.value.map { Format.number(Double($0)) } ?? "Unknown"))
             .labelsHidden().multilineTextAlignment(.trailing).frame(width: 120)
           Text("tokens").foregroundStyle(Ink.support)
         }
       }
-      Text(Self.sources[entry["source"].text] ?? "").font(.callout).foregroundStyle(Ink.support)
+      Text(Self.sources[entry.source] ?? "").font(.callout).foregroundStyle(Ink.support)
     }
   }
 }

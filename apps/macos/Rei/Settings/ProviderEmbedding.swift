@@ -131,20 +131,24 @@ struct ProviderEmbeddingTab: View {
       })
   }
 
-  private func apply(_ value: Value) {
-    provider = value["provider"].text.isEmpty ? "off" : value["provider"].text
-    baseURL = value["baseUrl"].text
-    apiModel = value["apiModel"].text
+  /// Checks the reply against the contract's EmbeddingSetupSettings, and keeps the profile as sent, to send it back unchanged.
+  private func apply(_ value: Value) throws {
+    let setup = try value.decoded(APIModels.EmbeddingSetupSettings.self)
+    provider = setup.provider.isEmpty ? "off" : setup.provider
+    baseURL = setup.baseUrl
+    apiModel = setup.apiModel
     profile = value["profile"]
-    docTemplate = value["profile"]["docTemplate"].text.isEmpty ? "${t}" : value["profile"]["docTemplate"].text
-    queryTemplate = value["profile"]["queryTemplate"].text.isEmpty ? "${q}" : value["profile"]["queryTemplate"].text
-    contextTokens = value["profile"]["contextTokens"] == .null ? "512" : value["profile"]["contextTokens"].text
+    let doc = setup.profile?.docTemplate ?? ""
+    let query = setup.profile?.queryTemplate ?? ""
+    docTemplate = doc.isEmpty ? "${t}" : doc
+    queryTemplate = query.isEmpty ? "${q}" : query
+    contextTokens = setup.profile.map { String($0.contextTokens) } ?? "512"
   }
 
   private func load() async {
     loadError = nil
     do {
-      apply(try await model.api.call("embedding/setup"))
+      try apply(try await model.api.call("embedding/setup"))
       loaded = true
     } catch { loadError = error.localizedDescription }
   }
@@ -188,7 +192,7 @@ struct ProviderEmbeddingTab: View {
     defer { busy = false }
     do {
       let result = try await model.api.call("embedding/setup", method: "POST", body: try formValues())
-      apply(result)
+      try apply(result)
       key = ""
       verified = provider != "off"
       phase = .saved

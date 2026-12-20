@@ -7,7 +7,7 @@ struct MemoryDocSection: View {
   let lead: String
   let doc: String
   var agentID: String? = nil
-  let lines: [Value]
+  let lines: [APIModels.MemoryLine]
   let used: Double
   let limit: Double
   let changed: () -> Void
@@ -19,7 +19,7 @@ struct MemoryDocSection: View {
         Text(doc == "profile" ? "Nothing yet. Add a line, or tell an assistant something worth remembering." : "No notes yet.")
           .foregroundStyle(Ink.support)
       }
-      ForEach(lines, key: "id") { line in
+      ForEach(lines, id: \.id) { line in
         MemoryLineRow(model: model, line: line, changed: changed)
       }
       MemoryAddLine(model: model, doc: doc, agentID: agentID, label: title, added: changed)
@@ -144,7 +144,7 @@ private struct MemoryAddLine: View {
 /// One line: its text, when it was last confirmed, where it came from, and Still true, Edit, History and Delete.
 private struct MemoryLineRow: View {
   let model: Workspace
-  let line: Value
+  let line: APIModels.MemoryLine
   let changed: () -> Void
   @Environment(\.openWindow) private var openWindow
   @State private var editing = false
@@ -152,19 +152,19 @@ private struct MemoryLineRow: View {
   @State private var busy = false
   @State private var error: String?
   @State private var history = false
-  @State private var deleting: Value?
+  @State private var deleting: APIModels.MemoryLine?
 
   private static let staleDays = 180.0
 
   var body: some View {
-    let confirmed = line["confirmedAt"].numeric
+    let confirmed = line.confirmedAt
     let stale = Date.now.timeIntervalSince(Format.date(confirmed)) > Self.staleDays * 86_400
     VStack(alignment: .leading, spacing: 6) {
       if editing {
         MemoryEditor(
           label: "Edit line", text: $draft, busy: busy, error: error, save: "Save",
           canSave: !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && draft.trimmingCharacters(in: .whitespacesAndNewlines) != line["text"].text,
+            && draft.trimmingCharacters(in: .whitespacesAndNewlines) != line.text,
           onSave: { save(draft) },
           onCancel: {
             editing = false
@@ -172,14 +172,14 @@ private struct MemoryLineRow: View {
           })
       } else {
         HStack(alignment: .top, spacing: 8) {
-          Text(line["text"].text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+          Text(line.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
           if stale {
-            Button("Still True") { save(line["text"].text) }.controlSize(.small).disabled(busy)
+            Button("Still True") { save(line.text) }.controlSize(.small).disabled(busy)
               .help("Confirm this line is still right")
           }
           IconButton("Edit", systemImage: "pencil") {
-            draft = line["text"].text
+            draft = line.text
             error = nil
             editing = true
           }
@@ -207,13 +207,12 @@ private struct MemoryLineRow: View {
     .background(stale && !editing ? Ink.attention.opacity(0.06) : .clear)
     .confirmDestructive(
       $deleting, title: { _ in "Delete this line?" },
-      message: { "“\($0["text"].text)” is removed from memory, and assistants stop seeing it." }
+      message: { "“\($0.text)” is removed from memory, and assistants stop seeing it." }
     ) { _ in remove() }
   }
 
   @ViewBuilder private var source: some View {
-    let from = line["source"]
-    if from != .null {
+    if let from = line.source, from != .null {
       Button("From \(from["sessionTitle"].text)") {
         model.openChat(from["sessionId"].text, message: from["messageId"].text)
         model.panel = nil
@@ -221,7 +220,7 @@ private struct MemoryLineRow: View {
       }
       .buttonStyle(.link).help("Open the message this came from")
     } else {
-      Text(line["sourceDeleted"].flag ? "Chat deleted" : "Added by you")
+      Text(line.sourceDeleted ? "Chat deleted" : "Added by you")
     }
   }
 
@@ -237,7 +236,7 @@ private struct MemoryLineRow: View {
       defer { busy = false }
       do {
         _ = try await model.api.call(
-          "memory/lines/" + line["id"].text.segment, method: "PATCH",
+          "memory/lines/" + line.id.segment, method: "PATCH",
           body: ["text": .string(text.trimmingCharacters(in: .whitespacesAndNewlines))])
         editing = false
         changed()
@@ -251,7 +250,7 @@ private struct MemoryLineRow: View {
     Task {
       defer { busy = false }
       do {
-        _ = try await model.api.call("memory/lines/" + line["id"].text.segment, method: "DELETE")
+        _ = try await model.api.call("memory/lines/" + line.id.segment, method: "DELETE")
         changed()
       } catch { self.error = MemoryErrors.message(error, model: model) }
     }
@@ -261,9 +260,9 @@ private struct MemoryLineRow: View {
 /// A line's versions, newest first, each with Undo while nothing later touched the line.
 private struct MemoryVersions: View {
   let model: Workspace
-  let line: Value
+  let line: APIModels.MemoryLine
   let changed: () -> Void
-  @State private var changes: [Value]?
+  @State private var changes: [APIModels.MemoryChange]?
   @State private var busyID: String?
   @State private var error: String?
 
@@ -274,28 +273,28 @@ private struct MemoryVersions: View {
       Divider()
       if let changes {
         if changes.isEmpty { Text("No earlier versions.").foregroundStyle(Ink.support) }
-        ForEach(changes.reversed(), key: "id") { change in
+        ForEach(Array(changes.reversed()), id: \.id) { change in
           HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
               HStack(spacing: 6) {
-                Text(Self.verbs[change["op"].text] ?? change["op"].text.displayName).fontWeight(.medium)
+                Text(Self.verbs[change.op] ?? change.op.displayName).fontWeight(.medium)
                   .foregroundStyle(Ink.primary)
-                Text("by \(change["by"] == "user" ? "you" : "the assistant") · \(Format.dateTime(change["at"].numeric))")
-                if change["undoneAt"] != .null { Badge(text: "Undone") }
+                Text("by \(change.by == "user" ? "you" : "the assistant") · \(Format.dateTime(change.at))")
+                if change.undoneAt != nil { Badge(text: "Undone") }
               }
               .font(.caption).foregroundStyle(Ink.support)
-              if change["op"] == "confirm" {
+              if change.op == "confirm" {
                 Text("Confirmed again; the text did not change.").font(.callout).foregroundStyle(Ink.support)
               } else {
-                MemoryDiff(before: change["before"], after: change["after"])
-                  .opacity(change["undoneAt"] != .null ? 0.6 : 1)
+                MemoryDiff(before: change.before, after: change.after)
+                  .opacity(change.undoneAt != nil ? 0.6 : 1)
               }
             }
             Spacer()
-            if change["undoable"].flag {
+            if change.undoable {
               Button("Undo", systemImage: "arrow.uturn.backward") { undo(change) }
                 .controlSize(.small).disabled(busyID != nil)
-                .accessibilityLabel("Undo \((Self.verbs[change["op"].text] ?? "").lowercased())")
+                .accessibilityLabel("Undo \((Self.verbs[change.op] ?? "").lowercased())")
             }
           }
         }
@@ -304,23 +303,24 @@ private struct MemoryVersions: View {
       }
       InlineError(message: error)
     }
-    .task(id: line["updatedAt"]) { await load() }
+    .task(id: line.updatedAt) { await load() }
   }
 
   private func load() async {
     do {
-      changes = try await model.api.call("memory/lines/" + line["id"].text.segment + "/changes")["changes"].list
+      changes = try await model.api.call("memory/lines/" + line.id.segment + "/changes")["changes"]
+        .decoded([APIModels.MemoryChange].self)
       error = nil
     } catch { self.error = MemoryErrors.message(error, model: model) }
   }
 
-  private func undo(_ change: Value) {
-    busyID = change["id"].text
+  private func undo(_ change: APIModels.MemoryChange) {
+    busyID = change.id
     error = nil
     Task {
       defer { busyID = nil }
       do {
-        _ = try await model.api.call("memory/changes/" + change["id"].text.segment + "/undo", method: "POST", body: [:])
+        _ = try await model.api.call("memory/changes/" + change.id.segment + "/undo", method: "POST", body: [:])
         changed()
         await load()
       } catch { self.error = MemoryErrors.message(error, model: model) }
@@ -330,19 +330,19 @@ private struct MemoryVersions: View {
 
 /// Old text struck through, then the new: how an edit reads. Plain text only.
 struct MemoryDiff: View {
-  let before: Value
-  let after: Value
+  let before: String?
+  let after: String?
   var body: some View {
-    let old = before.text
-    let new = after.text
+    let old = before ?? ""
+    let new = after ?? ""
     Group {
-      if before != .null && after != .null && old != new {
+      if before != nil && after != nil && old != new {
         Text(old).strikethrough().foregroundStyle(Ink.support) + Text("  →  ").foregroundStyle(Ink.support)
           + Text(new)
-      } else if after == .null && before != .null {
+      } else if after == nil && before != nil {
         Text(old).strikethrough().foregroundStyle(Ink.support)
       } else {
-        Text(after == .null ? old : new)
+        Text(after == nil ? old : new)
       }
     }
     .font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

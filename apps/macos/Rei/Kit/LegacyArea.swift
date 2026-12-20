@@ -296,8 +296,8 @@ struct RecordRow: View {
       }
       if expanded {
         Divider()
-        if area.id == "spaces", let detail {
-          SpaceContent(detail: detail["space"], model: model) {
+        if area.id == "spaces", let detail, let space = try? SpaceDetailData(detail["space"]) {
+          SpaceContent(detail: space, model: model) {
             Task {
               do { self.detail = try await model.api.call("spaces/" + item["id"].text) } catch { model.report(error) }
             }
