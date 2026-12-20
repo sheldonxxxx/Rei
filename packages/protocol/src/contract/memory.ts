@@ -116,7 +116,10 @@ export const HistorySearchResponseSchema = obj({ hits: arr(HistoryHitSchema), in
 true satisfies Same<Static<typeof HistorySearchResponseSchema>, HistorySearchResponse>;
 export const IndexStatusResponseSchema = obj({ index: IndexStatusSchema });
 true satisfies Same<Static<typeof IndexStatusResponseSchema>, IndexStatusResponse>;
-export const MemorySetupSettingsSchema = obj({ enabled: bool(), available: bool(), model: nullable(str()) });
+export const MemorySetupSettingsSchema = named(
+  "MemorySetupSettings",
+  obj({ enabled: bool(), available: bool(), model: nullable(str()) }),
+);
 true satisfies Same<Static<typeof MemorySetupSettingsSchema>, MemorySetupSettings>;
 export const SaveMemorySetupRequestSchema = obj({ enabled: bool() });
 

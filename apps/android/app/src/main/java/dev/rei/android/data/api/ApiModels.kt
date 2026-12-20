@@ -468,6 +468,16 @@ data class ErrorInfo(
 )
 
 @Serializable
+data class EventSource(
+    val id: String,
+    val name: String,
+    /** One of: active, disabled. */
+    val status: String,
+    val lastEventAt: Double?,
+    val types: List<String>,
+)
+
+@Serializable
 data class FileReference(
     val fileId: String,
     val versionId: String,
@@ -904,6 +914,13 @@ data class MemoryOverview(
 )
 
 @Serializable
+data class MemorySetupSettings(
+    val enabled: Boolean,
+    val available: Boolean,
+    val model: String?,
+)
+
+@Serializable
 data class MemorySuggestion(
     val id: String,
     /** One of: profile, agent. */
@@ -982,6 +999,14 @@ data class ModelCapability(
     val id: String,
     val contextWindow: ModelLimitValue,
     val maxTokens: ModelLimitValue,
+)
+
+@Serializable
+data class ModelCatalog(
+    val default: String,
+    val models: List<String>,
+    val labels: Map<String, String>? = null,
+    val thinkingLevels: Map<String, List<String>>? = null,
 )
 
 @Serializable
@@ -1180,6 +1205,12 @@ data class RunTrace(
     val continued: JsonElement? = null,
     val steps: List<StepSummary>,
     val totals: JsonObject,
+)
+
+@Serializable
+data class SandboxNetworkSettings(
+    val whitelist: List<String>,
+    val defaults: List<String>,
 )
 
 typealias Schedule = JsonElement

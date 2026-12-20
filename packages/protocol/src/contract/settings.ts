@@ -165,12 +165,15 @@ export const agentInstructionsRoute = defineRoute({
 
 // ---- models ---------------------------------------------------------------------------------------------------------
 
-export const ModelsResponseSchema = obj({
-  default: str(),
-  models: arr(str()),
-  labels: opt(map(str())),
-  thinkingLevels: opt(map(arr(ThinkingLevelSchema))),
-});
+export const ModelsResponseSchema = named(
+  "ModelCatalog",
+  obj({
+    default: str(),
+    models: arr(str()),
+    labels: opt(map(str())),
+    thinkingLevels: opt(map(arr(ThinkingLevelSchema))),
+  }),
+);
 true satisfies Same<Static<typeof ModelsResponseSchema>, ModelsResponse>;
 
 const CapabilitySourceSchema = oneOf(["custom", "detected", "built_in", "unknown"]);
@@ -410,7 +413,10 @@ export const BackupRepositoryRequestSchema = union([
 ]);
 true satisfies Same<Static<typeof BackupRepositoryRequestSchema>, BackupRepositoryRequest>;
 
-export const SandboxNetworkSettingsSchema = obj({ whitelist: arr(str()), defaults: arr(str()) });
+export const SandboxNetworkSettingsSchema = named(
+  "SandboxNetworkSettings",
+  obj({ whitelist: arr(str()), defaults: arr(str()) }),
+);
 true satisfies Same<Static<typeof SandboxNetworkSettingsSchema>, SandboxNetworkSettings>;
 export const UpdateSandboxNetworkRequestSchema = union([
   obj({ whitelist: arr(str(), { maxItems: 200 }) }),

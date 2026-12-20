@@ -420,6 +420,15 @@ enum APIModels {
     let issues: [Value]?
   }
 
+  struct EventSource: Decodable, Sendable {
+    let id: String
+    let name: String
+    /// One of: active, disabled.
+    let status: String
+    let lastEventAt: Double?
+    let types: [String]
+  }
+
   struct FileReference: Decodable, Sendable {
     let fileId: String
     let versionId: String
@@ -819,6 +828,12 @@ enum APIModels {
     let usedTokens: Double
   }
 
+  struct MemorySetupSettings: Decodable, Sendable {
+    let enabled: Bool
+    let available: Bool
+    let model: String?
+  }
+
   struct MemorySuggestion: Decodable, Sendable {
     let id: String
     /// One of: profile, agent.
@@ -893,6 +908,13 @@ enum APIModels {
     let id: String
     let contextWindow: ModelLimitValue
     let maxTokens: ModelLimitValue
+  }
+
+  struct ModelCatalog: Decodable, Sendable {
+    let `default`: String
+    let models: [String]
+    let labels: [String: String]?
+    let thinkingLevels: [String: [String]]?
   }
 
   struct ModelLimitValue: Decodable, Sendable {
@@ -1070,6 +1092,11 @@ enum APIModels {
     let continued: Value?
     let steps: [StepSummary]
     let totals: Value
+  }
+
+  struct SandboxNetworkSettings: Decodable, Sendable {
+    let whitelist: [String]
+    let defaults: [String]
   }
 
   typealias Schedule = Value
