@@ -149,6 +149,48 @@ struct Message: Decodable, Identifiable {
   var replyID: String?
   var visible: Bool { self.internal != true }
 
+  private enum RawKeys: String, CodingKey {
+    case approval, parts, versions, takeover, mentions, selectedSkills, from, report, trigger, memory, surfaceAction
+  }
+
+  /// Read with the generated contract model (`APIModels.Message`), so a field the contract requires must be there and
+  /// every nested shape is checked. The parts and the extras the views read as raw values stay `Value`s.
+  init(from decoder: Decoder) throws {
+    let message = try APIModels.Message(from: decoder)
+    let raw = try decoder.container(keyedBy: RawKeys.self)
+    id = message.id
+    role = message.role
+    text = message.text
+    status = message.status
+    createdAt = message.createdAt
+    editable = message.editable
+    forkable = message.forkable
+    `internal` = message.internal
+    attachments = message.attachments?.map {
+      Attachment(
+        id: $0.id, name: $0.name, versionId: $0.versionId, fileId: $0.fileId, unavailable: $0.unavailable,
+        mediaType: $0.mediaType, size: Double($0.size))
+    }
+    approval = try message.approval.map { _ in try raw.decode(Approval.self, forKey: .approval) }
+    error = message.error.map { Failure(message: $0.message, code: $0.code) }
+    sessionId = message.sessionId
+    requestId = message.requestId
+    runId = message.runId
+    finishedAt = message.finishedAt
+    steer = message.steer
+    thinking = message.thinking
+    parts = try raw.decodeIfPresent([Part].self, forKey: .parts)
+    versions = try raw.decodeIfPresent(Value.self, forKey: .versions)
+    takeover = try raw.decodeIfPresent(Value.self, forKey: .takeover)
+    mentions = try raw.decodeIfPresent([Value].self, forKey: .mentions)
+    selectedSkills = try raw.decodeIfPresent([Value].self, forKey: .selectedSkills)
+    from = try raw.decodeIfPresent(Value.self, forKey: .from)
+    report = try raw.decodeIfPresent(Value.self, forKey: .report)
+    trigger = try raw.decodeIfPresent(Value.self, forKey: .trigger)
+    memory = try raw.decodeIfPresent(Value.self, forKey: .memory)
+    surfaceAction = try raw.decodeIfPresent(Value.self, forKey: .surfaceAction)
+  }
+
   /// The first part written after the card was asked for. A part that does not say when it was written counts as after.
   private func partAfter(_ card: Message) -> Int {
     let asked = card.approval?.createdAt ?? card.createdAt ?? 0
