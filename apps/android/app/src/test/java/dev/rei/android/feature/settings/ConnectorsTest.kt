@@ -2,6 +2,7 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.R
 import dev.rei.android.ui.UiText
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -120,7 +122,8 @@ class ConnectorsTest {
 
     @Test fun `a connector reads from the server's json`() {
         val json = buildJsonObject {
-            put("id", "c1"); put("name", "Notion"); put("url", "https://mcp.notion.com/mcp"); put("status", "connected")
+            put("id", "c1"); put("name", "Notion"); put("url", "https://mcp.notion.com/mcp"); put("auth", "none"); put("status", "connected")
+            put("error", JsonNull); put("toolCount", 4); put("createdAt", 1); put("holdsPrivate", true)
             put("plugin", buildJsonObject { put("id", "p1"); put("name", "Docs"); put("enabled", false) })
         }
         val parsed = json.connector()
@@ -128,6 +131,8 @@ class ConnectorsTest {
         assertEquals("Docs", parsed.pluginName)
         assertFalse(parsed.pluginEnabled)
         assertTrue(parsed.holdsPrivate)
+        assertEquals(4L, parsed.toolCount)
+        assertThrows(SerializationException::class.java) { buildJsonObject { put("id", "c1"); put("name", "Notion") }.connector() }
     }
 
     @Test fun `agents that may use a connector follow each agent's scope`() {

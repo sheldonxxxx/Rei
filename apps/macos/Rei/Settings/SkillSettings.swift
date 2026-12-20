@@ -19,6 +19,22 @@ struct SkillItem: Decodable, Identifiable, Hashable {
   let plugin: CapabilityOwner?
   let createdAt, updatedAt: Double
   var isBuiltIn: Bool { builtIn == true }
+
+  /// Read with the generated contract model (`APIModels.SkillSummary`).
+  init(from decoder: Decoder) throws {
+    let skill = try APIModels.SkillSummary(from: decoder)
+    id = skill.id
+    name = skill.name
+    description = skill.description
+    version = skill.version
+    agents = skill.agents
+    fileCount = skill.fileCount
+    author = skill.author
+    builtIn = skill.builtIn
+    plugin = skill.plugin.map { CapabilityOwner(id: $0.id, name: $0.name, enabled: $0.enabled) }
+    createdAt = skill.createdAt
+    updatedAt = skill.updatedAt
+  }
 }
 
 struct SkillVersionItem: Decodable, Hashable {

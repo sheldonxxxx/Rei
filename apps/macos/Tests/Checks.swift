@@ -30,9 +30,9 @@ struct Checks {
     print("PASS connector and provider return addresses")
     var state = StreamState()
     let snapshot =
-      #"{"epoch":"a","rev":1,"view":{"session":{"id":"s","agentId":"a","origin":"home","pinned":false,"title":"","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1},"items":[{"id":"1","role":"user","status":"complete","text":"hello"}],"before":"cursor","runs":[],"live":{}}}"#
+      #"{"epoch":"a","rev":1,"view":{"session":{"id":"s","agentId":"a","origin":"home","pinned":false,"title":"","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1},"items":[{"id":"1","sessionId":"s","role":"user","runId":null,"status":"complete","text":"hello","createdAt":1}],"before":"cursor","runs":[],"live":{}}}"#
     let patch =
-      #"{"epoch":"a","rev":2,"upsert":[{"id":"2","role":"assistant","status":"streaming","text":"hi"}],"order":["2","1"],"live":{"runId":"r"}}"#
+      #"{"epoch":"a","rev":2,"upsert":[{"id":"2","sessionId":"s","role":"assistant","runId":"r","status":"streaming","text":"hi","createdAt":2}],"order":["2","1"],"live":{"runId":"r"}}"#
     _ = try state.apply(Data(snapshot.utf8), event: "snapshot")
     let next = try state.apply(Data(patch.utf8), event: "patch")
     precondition(next.busy && next.before == "cursor" && next.items.map(\.id) == ["2", "1"])
@@ -240,11 +240,11 @@ struct Checks {
   /// A run's approval card is drawn between the updates written before and after it.
   static func approvalPlacementChecks() throws {
     func card(_ id: String, _ at: Int, _ status: String = "approved") -> String {
-      #"{"id":"\#(id)","role":"approval","status":"complete","text":"","runId":"r","approval":{"id":"\#(id)","number":1,"sessionId":"s","sessionTitle":"","agentId":"a","tool":"","connector":"","operation":"","actionClass":"send","destination":null,"summary":"","argsPreview":"","taint":[],"lengths":[],"status":"\#(status)","createdAt":\#(at),"expiresAt":\#(at),"decidedAt":null}}"#
+      #"{"id":"\#(id)","sessionId":"s","role":"approval","status":"complete","text":"","runId":"r","createdAt":\#(at),"approval":{"id":"\#(id)","number":1,"sessionId":"s","sessionTitle":"","agentId":"a","tool":"","connector":"","operation":"","actionClass":"send","destination":null,"summary":"","argsPreview":"","taint":[],"lengths":[],"status":"\#(status)","createdAt":\#(at),"expiresAt":\#(at),"decidedAt":null}}"#
     }
     func place(_ status: String, _ parts: String, _ cards: [String]) throws -> [Message] {
       let reply =
-        #"{"id":"a","role":"assistant","status":"\#(status)","text":"all","runId":"r","forkable":true,"parts":[\#(parts)]}"#
+        #"{"id":"a","sessionId":"s","role":"assistant","status":"\#(status)","text":"all","runId":"r","createdAt":1,"forkable":true,"parts":[\#(parts)]}"#
       let items = "[" + ([reply] + cards).joined(separator: ",") + "]"
       return Message.placingApprovalCards(try JSONDecoder().decode([Message].self, from: Data(items.utf8)))
     }
@@ -953,9 +953,9 @@ struct Checks {
         let firstLine = request.split(separator: "\r\n").first.map(String.init) ?? ""
         let (status, body): (String, String) =
           if firstLine.contains("before=c2") {
-            ("200 OK", #"{"items":[{"id":"m1","role":"user","status":"complete","text":"Earlier"}],"before":"c1"}"#)
+            ("200 OK", #"{"items":[{"id":"m1","sessionId":"s","role":"user","runId":null,"status":"complete","text":"Earlier","createdAt":1}],"before":"c1"}"#)
           } else if firstLine.contains("before=c1") {
-            ("200 OK", #"{"items":[{"id":"m0","role":"user","status":"complete","text":"Stuck"}],"before":"c1"}"#)
+            ("200 OK", #"{"items":[{"id":"m0","sessionId":"s","role":"user","runId":null,"status":"complete","text":"Stuck","createdAt":1}],"before":"c1"}"#)
           } else {
             ("500 Internal Server Error", #"{"error":{"message":"Transcript failed"}}"#)
           }

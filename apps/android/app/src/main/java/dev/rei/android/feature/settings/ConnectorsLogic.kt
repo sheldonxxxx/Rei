@@ -2,8 +2,10 @@ package dev.rei.android.feature.settings
 
 import androidx.annotation.StringRes
 import dev.rei.android.R
+import dev.rei.android.data.api.Connector as ApiConnector
+import dev.rei.android.data.api.ConnectorTool as ApiConnectorTool
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
 import kotlinx.serialization.json.JsonArray
@@ -38,16 +40,12 @@ internal data class Connector(
     val pluginEnabled: Boolean,
 )
 
-internal fun JsonObject.connector(): Connector {
-    val plugin = this["plugin"] as? JsonObject
-    return Connector(
-        id = string("id"), name = string("name"), url = string("url"), auth = optionalString("auth") ?: "none",
-        tokenHeader = optionalString("tokenHeader"), status = optionalString("status") ?: "error", error = optionalString("error"),
-        toolCount = optionalString("toolCount")?.toLongOrNull(), holdsPrivate = optionalString("holdsPrivate") != "false",
-        mcpProfile = optionalString("mcpProfile"), mcpProfileRevision = optionalString("mcpProfileRevision"),
-        providerIdentity = optionalString("providerIdentity"),
-        pluginId = plugin?.optionalString("id"), pluginName = plugin?.optionalString("name"),
-        pluginEnabled = plugin?.optionalString("enabled") != "false",
+internal fun JsonObject.connector(): Connector = decodeApi<ApiConnector>().let {
+    Connector(
+        id = it.id, name = it.name, url = it.url, auth = it.auth, tokenHeader = it.tokenHeader, status = it.status, error = it.error,
+        toolCount = it.toolCount, holdsPrivate = it.holdsPrivate, mcpProfile = it.mcpProfile, mcpProfileRevision = it.mcpProfileRevision,
+        providerIdentity = it.providerIdentity, pluginId = it.plugin?.id, pluginName = it.plugin?.name,
+        pluginEnabled = it.plugin?.enabled != false,
     )
 }
 
@@ -152,12 +150,10 @@ internal data class ConnectorTool(
     val locked: Boolean get() = defaultClass == ToolClass.Irreversible
 }
 
-internal fun toolList(body: JsonObject): List<ConnectorTool> = body.objects("tools").map {
-    val default = ToolClass.fromWire(it.optionalString("defaultClass")) ?: ToolClass.Write
+internal fun toolList(body: JsonObject): List<ConnectorTool> = body.objects("tools").map { it.decodeApi<ApiConnectorTool>() }.map {
     ConnectorTool(
-        it.string("name"), it.optionalString("description").orEmpty(), default,
-        ToolClass.fromWire(it.optionalString("override")), ToolClass.fromWire(it.optionalString("effectiveClass")),
-        it.optionalString("definitionFingerprint"),
+        it.name, it.description, ToolClass.fromWire(it.defaultClass) ?: ToolClass.Write,
+        ToolClass.fromWire(it.override), ToolClass.fromWire(it.effectiveClass), it.definitionFingerprint,
     )
 }
 

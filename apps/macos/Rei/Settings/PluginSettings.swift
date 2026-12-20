@@ -12,6 +12,20 @@ struct PluginItem: Decodable, Identifiable, Hashable {
   let builtIn: Bool
   let skillCount, connectionCount: Int
 
+  /// Read with the generated contract model (`APIModels.PluginSummary`); a plugin's detail carries the same fields.
+  init(from decoder: Decoder) throws {
+    let plugin = try APIModels.PluginSummary(from: decoder)
+    id = plugin.id
+    name = plugin.name
+    description = plugin.description
+    revision = plugin.revision
+    enabled = plugin.enabled
+    agents = plugin.agents
+    builtIn = plugin.builtIn
+    skillCount = plugin.skillCount
+    connectionCount = plugin.connectionCount
+  }
+
   var kind: String {
     skillCount > 0 && connectionCount > 0 ? "Skills + MCP" : skillCount > 0 ? "Skills" : "MCP"
   }

@@ -13,6 +13,7 @@ import dev.rei.android.ui.components.chat.messageMentionSpans
 import dev.rei.android.ui.components.chat.parseMentionQuery
 import java.util.Collections
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import okhttp3.mockwebserver.Dispatcher
@@ -22,6 +23,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -134,15 +136,13 @@ class ComposerContextTest {
     }
 
     @Test
-    fun messageJsonDecodesMentionsAndSkipsMalformedEntries() {
-        val payload = """{"id":"m1","role":"user","text":"Open @Trip and @Plan","status":"complete","createdAt":1,"mentions":[
+    fun messageJsonDecodesMentionsAndSkipsSpansThatDoNotFit() {
+        val payload = """{"id":"m1","sessionId":"s1","runId":null,"role":"user","text":"Open @Trip and @Plan","status":"complete","createdAt":1,"mentions":[
             {"kind":"space","id":"spc_1","label":"Trip","start":5,"end":10},
             {"kind":"page","id":"p1","label":"Plan","start":15,"end":20},
-            {"kind":"space","id":"missing-fields"},
-            {"kind":"page","id":7,"label":"Wrong","start":0,"end":1},
+            {"kind":"space","id":"","label":"Blank","start":0,"end":1},
             {"kind":"space","id":"spc_neg","label":"Neg","start":-1,"end":2},
-            {"kind":"space","id":"spc_back","label":"Back","start":4,"end":2},
-            "junk", null
+            {"kind":"space","id":"spc_back","label":"Back","start":4,"end":2}
         ]}"""
         val message = Json.parseToJsonElement(payload).jsonObject.message()
         assertEquals(
@@ -152,10 +152,12 @@ class ComposerContextTest {
             ),
             message.mentions,
         )
-        val plain = Json.parseToJsonElement("""{"id":"m2","role":"user","text":"Hi","status":"complete","createdAt":1}""").jsonObject.message()
+        val plain = Json.parseToJsonElement("""{"id":"m2","sessionId":"s1","runId":null,"role":"user","text":"Hi","status":"complete","createdAt":1}""").jsonObject.message()
         assertTrue(plain.mentions.isEmpty())
-        val broken = Json.parseToJsonElement("""{"id":"m3","role":"user","text":"Hi","status":"complete","createdAt":1,"mentions":"nope"}""").jsonObject.message()
-        assertTrue(broken.mentions.isEmpty())
+        // Mentions follow the contract: a list of mention objects, or the message is refused.
+        assertThrows(SerializationException::class.java) {
+            Json.parseToJsonElement("""{"id":"m3","sessionId":"s1","runId":null,"role":"user","text":"Hi","status":"complete","createdAt":1,"mentions":"nope"}""").jsonObject.message()
+        }
     }
 
     @Test
@@ -178,7 +180,9 @@ class ComposerContextTest {
         """{"id":"a1","name":"Rei","capabilities":{"knowledge":"off","chatHistory":"off","spaces":"$spaces"}${allowed?.let { ",\"allowedSpaceIds\":$it" }.orEmpty()}}"""
 
     private fun spaceJson(id: String, title: String, description: String): String =
-        """{"id":"$id","title":"$title","description":"$description"}"""
+        """{"id":"$id","title":"$title","description":"$description","tags":[],"status":"active","pinned":false,"pinScheduleJson":null,
+            "viewKind":"a2ui","canvasAllowCdn":false,"canvasCdnHosts":[],"revision":1,"lastViewedRevision":1,"hasUnreadChanges":false,
+            "taint":[],"pairedAgentId":null,"pairedSessionId":null,"createdAt":1,"updatedAt":1,"trashedAt":null}"""
 
     private fun space(id: String, title: String) = SpaceSummary(
         id = id, title = title, description = "$title description", tags = emptyList(), status = SpaceStatus.Active,
