@@ -1463,6 +1463,106 @@ CREATE INDEX IF NOT EXISTS spaces_pinned ON spaces (pinned, trashed_at, updated_
   }
 }
 
+/**
+ * The additive steps that releases 0.2.0 to 0.3.1 made at schema version 20, each checking what is already there. A
+ * database of any of those releases holds a different subset, so they stay presence-checked. Frozen: schema step 1.
+ */
+function applyVersion20Steps(db: Db): void {
+  db.exec(PASSKEY_SCHEMA);
+  db.exec(SEARCH_USAGE_SCHEMA);
+  ensureImageUsageModels(db);
+  db.exec(IMAGE_USAGE_SCHEMA);
+  renameImagesConnector(db);
+  db.exec(WEB_READING_SCHEMA);
+  ensureWebDocumentColumns(db);
+  ensureStepPrefixColumns(db);
+  ensureSessionBrowserDevice(db);
+  ensureDeviceWorkspaceColumns(db);
+  ensureEventsSchema(db);
+  ensureUsageCachePairColumns(db);
+  ensureUsageThroughputColumns(db);
+  db.exec(SESSION_BRANCHES_SCHEMA);
+  ensureHistoryBranchColumns(db);
+  ensureApprovalCheckpointColumns(db);
+  db.exec(SESSION_IMPORTS_SCHEMA);
+  db.exec(BACKUP_SCHEMA);
+  db.exec(NOTIFY_DEVICE_SCHEMA);
+  ensureOutboxSeenColumn(db);
+  db.exec(KNOWLEDGE_MCP_SCHEMA);
+  db.exec(WORKER_ASSIGNMENTS_SCHEMA);
+  db.exec(SPACES_SCHEMA);
+  const revCols = new Set(db.all<{ name: string }>("PRAGMA table_info(space_revisions)").map((c) => c.name));
+  if (!revCols.has("canvas_html")) {
+    db.exec("ALTER TABLE space_revisions ADD COLUMN canvas_html TEXT");
+  }
+  if (
+    !db
+      .all<{ name: string }>("PRAGMA table_info(agents)")
+      .some((c) => c.name === "can_create_triggers_for_other_agents")
+  )
+    db.exec(`ALTER TABLE agents ADD COLUMN can_create_triggers_for_other_agents INTEGER NOT NULL DEFAULT 0
+      CHECK (can_create_triggers_for_other_agents IN (0, 1))`);
+  if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "capabilities_json"))
+    db.exec("ALTER TABLE agents ADD COLUMN capabilities_json TEXT");
+  if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_knowledge_page_ids"))
+    db.exec("ALTER TABLE agents ADD COLUMN allowed_knowledge_page_ids TEXT");
+  if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_space_ids"))
+    db.exec("ALTER TABLE agents ADD COLUMN allowed_space_ids TEXT");
+  if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description"))
+    db.exec("ALTER TABLE agents ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+  if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "space_id"))
+    db.exec("ALTER TABLE triggers ADD COLUMN space_id TEXT");
+}
+
+/** One numbered schema step (docs/versioning.md#database-upgrades). */
+export interface Migration {
+  /** One more than the step before it. */
+  id: number;
+  /** What it changes, kept in `schema_migrations`. */
+  name: string;
+  up(db: Db): void;
+}
+
+/** Which numbered schema steps this database has had, and when. */
+const SCHEMA_MIGRATIONS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at INTEGER NOT NULL
+);
+`;
+
+/**
+ * Every schema change after the version 20 base (the fresh-install schema above, which stays as it is), in order. A
+ * fresh install and an upgrade both run each step once, inside the opening transaction, and record it in
+ * `schema_migrations`. Change the schema only by adding the next step: never edit, reorder or remove one that shipped.
+ * An additive step keeps SCHEMA_VERSION, so the previous release still opens the database; a step that release could
+ * not read past (a rename, a dropped column, a rebuilt table) also raises SCHEMA_VERSION.
+ */
+export const MIGRATIONS: readonly Migration[] = [
+  { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
+];
+
+/**
+ * Runs the steps this database has not had, in order, and returns their ids. Steps a newer release recorded are left
+ * alone: they are additive, or that release raised SCHEMA_VERSION and this one refused the database already.
+ */
+export function applyMigrations(db: Db, migrations: readonly Migration[], now: () => number): number[] {
+  migrations.forEach((step, index) => {
+    if (step.id !== index + 1) throw new Error(`Schema step "${step.name}" is numbered ${step.id}, not ${index + 1}.`);
+  });
+  db.exec(SCHEMA_MIGRATIONS_SCHEMA);
+  const done = new Set(db.all<{ id: number }>("SELECT id FROM schema_migrations").map((row) => row.id));
+  const applied: number[] = [];
+  for (const step of migrations) {
+    if (done.has(step.id)) continue;
+    step.up(db);
+    db.run("INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)", step.id, step.name, now());
+    applied.push(step.id);
+  }
+  return applied;
+}
+
 export function initializeDatabase(db: Db, now: () => number = () => Date.now()): boolean {
   ensureSpacesCanvasSchemaBeforeTx(db);
   return db.transaction(() => {
@@ -1473,7 +1573,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
         throw new Error(
           "This development database uses the earlier Knowledge schema. No automatic migration or reset is performed. Preserve this data directory and use a fresh one; see docs/knowledge-frontmatter.md.",
         );
-      if (version < SCHEMA_VERSION) {
+      if (version < 20) {
         renameNetworkModes(db);
         const at = now();
         db.run(
@@ -1481,52 +1581,9 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
           at,
           at,
         );
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       }
-      db.exec(PASSKEY_SCHEMA);
-      db.exec(SEARCH_USAGE_SCHEMA);
-      ensureImageUsageModels(db);
-      db.exec(IMAGE_USAGE_SCHEMA);
-      renameImagesConnector(db);
-      db.exec(WEB_READING_SCHEMA);
-      ensureWebDocumentColumns(db);
-      ensureStepPrefixColumns(db);
-      ensureSessionBrowserDevice(db);
-      ensureDeviceWorkspaceColumns(db);
-      ensureEventsSchema(db);
-      ensureUsageCachePairColumns(db);
-      ensureUsageThroughputColumns(db);
-      db.exec(SESSION_BRANCHES_SCHEMA);
-      ensureHistoryBranchColumns(db);
-      ensureApprovalCheckpointColumns(db);
-      db.exec(SESSION_IMPORTS_SCHEMA);
-      db.exec(BACKUP_SCHEMA);
-      db.exec(NOTIFY_DEVICE_SCHEMA);
-      ensureOutboxSeenColumn(db);
-      db.exec(KNOWLEDGE_MCP_SCHEMA);
-      db.exec(WORKER_ASSIGNMENTS_SCHEMA);
-      db.exec(SPACES_SCHEMA);
-      const revCols = new Set(db.all<{ name: string }>("PRAGMA table_info(space_revisions)").map((c) => c.name));
-      if (!revCols.has("canvas_html")) {
-        db.exec("ALTER TABLE space_revisions ADD COLUMN canvas_html TEXT");
-      }
-      if (
-        !db
-          .all<{ name: string }>("PRAGMA table_info(agents)")
-          .some((c) => c.name === "can_create_triggers_for_other_agents")
-      )
-        db.exec(`ALTER TABLE agents ADD COLUMN can_create_triggers_for_other_agents INTEGER NOT NULL DEFAULT 0
-          CHECK (can_create_triggers_for_other_agents IN (0, 1))`);
-      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "capabilities_json"))
-        db.exec("ALTER TABLE agents ADD COLUMN capabilities_json TEXT");
-      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_knowledge_page_ids"))
-        db.exec("ALTER TABLE agents ADD COLUMN allowed_knowledge_page_ids TEXT");
-      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "allowed_space_ids"))
-        db.exec("ALTER TABLE agents ADD COLUMN allowed_space_ids TEXT");
-      if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description"))
-        db.exec("ALTER TABLE agents ADD COLUMN description TEXT NOT NULL DEFAULT ''");
-      if (!db.all<{ name: string }>("PRAGMA table_info(triggers)").some((c) => c.name === "space_id"))
-        db.exec("ALTER TABLE triggers ADD COLUMN space_id TEXT");
+      applyMigrations(db, MIGRATIONS, now);
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       return false;
     }
     if (version !== 0) throw new Error(refusal(version));
@@ -1559,6 +1616,7 @@ export function initializeDatabase(db: Db, now: () => number = () => Date.now())
     db.exec(WORKER_ASSIGNMENTS_SCHEMA);
     db.exec(SPACES_SCHEMA);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    applyMigrations(db, MIGRATIONS, now);
     return true;
   });
 }

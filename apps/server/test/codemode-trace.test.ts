@@ -182,6 +182,8 @@ describe("code mode in the Trace", () => {
     // The path of an installation that has the older schema: drop both, start again, they come back.
     db.exec("DROP INDEX steps_parent");
     db.exec("ALTER TABLE steps DROP COLUMN parent_step_id");
+    // A database from a release before numbered schema steps has no step table.
+    db.exec("DROP TABLE schema_migrations");
     initializeDatabase(db);
     expect(db.all<{ name: string }>("PRAGMA table_info(steps)").map((c) => c.name)).toContain("parent_step_id");
     expect(db.all<{ name: string }>("PRAGMA index_list(steps)").map((i) => i.name)).toContain("steps_parent");

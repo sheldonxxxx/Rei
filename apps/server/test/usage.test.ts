@@ -162,6 +162,8 @@ describe("permanent daily usage", () => {
           "ALTER TABLE usage_daily DROP COLUMN throughput_ms; " +
           "ALTER TABLE usage_daily DROP COLUMN throughput_calls;",
       );
+      // A database from a release before numbered schema steps has no step table.
+      f.db.exec("DROP TABLE schema_migrations");
       expect(initializeDatabase(f.db)).toBe(false);
       const row = f.read().byModel[0]!;
       expect(row.usage.tokens.outputTotal).toBe(150);
@@ -360,6 +362,8 @@ describe("permanent daily usage", () => {
       f.db.exec(
         "ALTER TABLE usage_daily DROP COLUMN cache_pair_input; ALTER TABLE usage_daily DROP COLUMN cache_pair_cached;",
       );
+      // A database from a release before numbered schema steps has no step table.
+      f.db.exec("DROP TABLE schema_migrations");
       expect(initializeDatabase(f.db)).toBe(false);
       expect(f.read().summary.cacheHitPercent).toBe(60);
       expect(initializeDatabase(f.db)).toBe(false);
