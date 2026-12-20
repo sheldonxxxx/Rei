@@ -239,11 +239,11 @@ struct PermissionSandboxNetwork: View {
 private struct PermissionGrants: View {
   let model: Workspace
   @Binding var count: Int?
-  @State private var grants: [Value]?
+  @State private var grants: [APIModels.Grant]?
   @State private var connectors: [String: String] = [:]
   @State private var sessions: [String: (title: String, agent: String)] = [:]
   @State private var error: String?
-  @State private var revoking: Value?
+  @State private var revoking: APIModels.Grant?
   @State private var busy: String?
   @State private var rowErrors: [String: String] = [:]
 
@@ -258,7 +258,7 @@ private struct PermissionGrants: View {
           Form {
             ForEach(groups(grants), id: \.key) { group in
               Section(group.title) {
-                ForEach(group.grants, key: "id") { grant in row(grant) }
+                ForEach(group.grants, id: \.id) { grant in row(grant) }
               }
             }
             if let error { Section { InlineError(message: error) } }
@@ -279,8 +279,8 @@ private struct PermissionGrants: View {
     ) { grant in revoke(grant) }
   }
 
-  private func row(_ grant: Value) -> some View {
-    let id = grant["id"].text
+  private func row(_ grant: APIModels.Grant) -> some View {
+    let id = grant.id
     let mcp = mcpTarget(grant)
     return HStack(alignment: .top, spacing: 10) {
       Image(systemName: mcp != nil ? "point.3.connected.trianglepath.dotted" : "checkmark.shield")
@@ -288,9 +288,9 @@ private struct PermissionGrants: View {
       VStack(alignment: .leading, spacing: 3) {
         Text(name(grant)).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
         HStack(spacing: 10) {
-          if mcp == nil { Text(grant["destination"] == .null ? "Any destination" : grant["destination"].text) }
+          if mcp == nil { Text(grant.destination ?? "Any destination") }
           Text(scope(grant))
-          Text("Allowed \(Format.dateTime(grant["createdAt"].numeric))")
+          Text("Allowed \(Format.dateTime(grant.createdAt))")
         }
         .font(.callout).foregroundStyle(Ink.support)
         InlineError(message: rowErrors[id])
@@ -301,14 +301,14 @@ private struct PermissionGrants: View {
     }
   }
 
-  private struct GrantGroup: Hashable {
+  private struct GrantGroup {
     let key: String
     let title: String
-    let grants: [Value]
+    let grants: [APIModels.Grant]
   }
 
-  private func groups(_ grants: [Value]) -> [GrantGroup] {
-    var buckets: [String: [Value]] = [:]
+  private func groups(_ grants: [APIModels.Grant]) -> [GrantGroup] {
+    var buckets: [String: [APIModels.Grant]] = [:]
     for grant in grants { buckets[agentKey(grant), default: []].append(grant) }
     let order = [""] + model.agents.map(\.id)
     return buckets.keys.sorted { (order.firstIndex(of: $0) ?? .max, $0) < (order.firstIndex(of: $1) ?? .max, $1) }
@@ -322,52 +322,52 @@ private struct PermissionGrants: View {
   }
 
   /// The agent a grant applies to: the agent for an agent grant, the chat's agent for a chat grant, else every agent.
-  private func agentKey(_ grant: Value) -> String {
-    if grant["agentId"] != .null { return grant["agentId"].text }
-    let session = grant["sessionId"].text
+  private func agentKey(_ grant: APIModels.Grant) -> String {
+    if let agent = grant.agentId { return agent }
+    let session = grant.sessionId ?? ""
     if !session.isEmpty {
       return model.chats.first { $0.id == session }?.agentId ?? sessions[session]?.agent ?? ""
     }
     return ""
   }
 
-  private func mcpTarget(_ grant: Value) -> (app: String, tool: String)? {
-    guard grant["connector"] == "mcp" else { return nil }
-    let destination = grant["destination"].text
+  private func mcpTarget(_ grant: APIModels.Grant) -> (app: String, tool: String)? {
+    guard grant.connector == "mcp" else { return nil }
+    let destination = grant.destination ?? ""
     guard let dot = destination.firstIndex(of: "."), dot != destination.startIndex else { return nil }
     let id = String(destination[..<dot])
     return (connectors[id] ?? "A connected app", String(destination[destination.index(after: dot)...]))
   }
 
-  private func name(_ grant: Value) -> String {
+  private func name(_ grant: APIModels.Grant) -> String {
     if let mcp = mcpTarget(grant) { return "\(mcp.app) · \(mcp.tool)" }
-    return "\(grant["connector"].text) · \(grant["operation"].text)"
+    return "\(grant.connector) · \(grant.operation)"
   }
 
-  private func scope(_ grant: Value) -> String {
-    let session = grant["sessionId"].text
+  private func scope(_ grant: APIModels.Grant) -> String {
+    let session = grant.sessionId ?? ""
     let title = model.chats.first { $0.id == session }?.name ?? sessions[session]?.title
-    switch grant["length"].text {
+    switch grant.length {
     case "always": return "Always"
     case "web_session": return title.map { "All web in “\($0)”" } ?? "All web in one chat"
     case "session": return title.map { "For the chat “\($0)”" } ?? "For one chat"
     case "agent":
-      return model.agents.first { $0.id == grant["agentId"].text }.map { "For the agent \($0.name)" }
+      return model.agents.first { $0.id == grant.agentId }.map { "For the agent \($0.name)" }
         ?? "For one agent"
     case "hours":
-      return grant["expiresAt"].numeric > 0 ? "Until \(Format.dateTime(grant["expiresAt"].numeric))" : "For a set time"
-    default: return grant["length"].text.displayName
+      return (grant.expiresAt ?? 0) > 0 ? "Until \(Format.dateTime(grant.expiresAt ?? 0))" : "For a set time"
+    default: return grant.length.displayName
     }
   }
 
   private func load() async {
     do {
-      let list = try await model.api.call("grants")["grants"].list
+      let list = try await model.api.call("grants")["grants"].decoded([APIModels.Grant].self)
       if let reply = try? await model.api.call("connectors") {
         connectors = Dictionary(
           reply["connectors"].list.map { ($0["id"].text, $0["name"].text) }, uniquingKeysWith: { a, _ in a })
       }
-      let unknown = Set(list.map { $0["sessionId"].text }).filter { id in
+      let unknown = Set(list.map { $0.sessionId ?? "" }).filter { id in
         !id.isEmpty && !model.chats.contains { $0.id == id } && sessions[id] == nil
       }
       for id in unknown {
@@ -381,8 +381,8 @@ private struct PermissionGrants: View {
     } catch { self.error = model.generalMessage(error) }
   }
 
-  private func revoke(_ grant: Value) {
-    let id = grant["id"].text
+  private func revoke(_ grant: APIModels.Grant) {
+    let id = grant.id
     busy = id
     rowErrors[id] = nil
     Task {
@@ -393,10 +393,10 @@ private struct PermissionGrants: View {
         // Already gone is the same result as revoked: reload, and report only if it is still in force.
         let message = model.generalMessage(error)
         await load()
-        if grants?.contains(where: { $0["id"].text == id }) == true { rowErrors[id] = message }
+        if grants?.contains(where: { $0.id == id }) == true { rowErrors[id] = message }
         return
       }
-      grants?.removeAll { $0["id"].text == id }
+      grants?.removeAll { $0.id == id }
       count = grants?.count
     }
   }
