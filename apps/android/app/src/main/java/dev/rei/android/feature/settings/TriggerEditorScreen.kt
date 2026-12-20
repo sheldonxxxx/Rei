@@ -27,9 +27,10 @@ import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
+import dev.rei.android.data.api.EventSource
+import dev.rei.android.data.decodeApiValue
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.spaces
 import dev.rei.android.data.string
 import dev.rei.android.feature.agents.AgentAccess
@@ -298,13 +299,12 @@ private fun TriggerEventFields(
     enabled: Boolean,
 ) {
     val sources = rememberResource("trigger.editor.sources", api) {
-        api.request("GET", listOf("api", "event-sources")).objects("sources")
+        api.request("GET", listOf("api", "event-sources")).getValue("sources").decodeApiValue<List<EventSource>>()
     }
     val items = sources.value.orEmpty()
     val choices = items.map { source ->
-        val id = source.string("id")
-        Choice(id, source.optionalString("name") ?: id, enabled = source.optionalString("status") != "disabled")
-    } + unavailableChoice(draft.source, items.map { it.string("id") })
+        Choice(source.id, source.name.ifEmpty { source.id }, enabled = source.status != "disabled")
+    } + unavailableChoice(draft.source, items.map { it.id })
     ChoiceRow(
         stringResource(R.string.trigger_event_source), draft.source, choices,
         { update(draft.copy(source = it)) },

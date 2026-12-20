@@ -159,17 +159,17 @@ export const TriggerSchema = named(
 );
 true satisfies Same<Static<typeof TriggerSchema>, Trigger>;
 
-export const EventSourcesResponseSchema = obj({
-  sources: arr(
-    obj({
-      id: str(),
-      name: str(),
-      status: oneOf(["active", "disabled"]),
-      lastEventAt: nullable(num()),
-      types: arr(str()),
-    }),
-  ),
-});
+export const EventSourceSchema = named(
+  "EventSource",
+  obj({
+    id: str(),
+    name: str(),
+    status: oneOf(["active", "disabled"]),
+    lastEventAt: nullable(num()),
+    types: arr(str()),
+  }),
+);
+export const EventSourcesResponseSchema = obj({ sources: arr(EventSourceSchema) });
 true satisfies Same<Static<typeof EventSourcesResponseSchema>, EventSourcesResponse>;
 export const TriggersResponseSchema = obj({ triggers: arr(TriggerSchema) });
 true satisfies Same<Static<typeof TriggersResponseSchema>, TriggersResponse>;

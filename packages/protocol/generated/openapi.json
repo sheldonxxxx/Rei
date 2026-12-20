@@ -2359,6 +2359,48 @@
         "additionalProperties": false,
         "title": "ErrorInfo"
       },
+      "EventSource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "disabled"
+            ]
+          },
+          "lastEventAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "lastEventAt",
+          "types"
+        ],
+        "additionalProperties": false,
+        "title": "EventSource"
+      },
       "FileReference": {
         "type": "object",
         "properties": {
@@ -4494,6 +4536,34 @@
         "additionalProperties": false,
         "title": "MemoryOverview"
       },
+      "MemorySetupSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "available",
+          "model"
+        ],
+        "additionalProperties": false,
+        "title": "MemorySetupSettings"
+      },
       "MemorySuggestion": {
         "type": "object",
         "properties": {
@@ -4909,6 +4979,49 @@
         ],
         "additionalProperties": false,
         "title": "ModelCapability"
+      },
+      "ModelCatalog": {
+        "type": "object",
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "thinkingLevels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "off",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "default",
+          "models"
+        ],
+        "additionalProperties": false,
+        "title": "ModelCatalog"
       },
       "ModelLimits": {
         "type": "object",
@@ -5675,6 +5788,29 @@
         ],
         "additionalProperties": false,
         "title": "RunTrace"
+      },
+      "SandboxNetworkSettings": {
+        "type": "object",
+        "properties": {
+          "whitelist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "defaults": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "whitelist",
+          "defaults"
+        ],
+        "additionalProperties": false,
+        "title": "SandboxNetworkSettings"
       },
       "Schedule": {
         "anyOf": [
@@ -15675,45 +15811,7 @@
                     "sources": {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "status": {
-                            "enum": [
-                              "active",
-                              "disabled"
-                            ]
-                          },
-                          "lastEventAt": {
-                            "anyOf": [
-                              {
-                                "type": "number"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "types": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            }
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "name",
-                          "status",
-                          "lastEventAt",
-                          "types"
-                        ],
-                        "additionalProperties": false
+                        "$ref": "#/components/schemas/EventSource"
                       }
                     }
                   },
@@ -22993,31 +23091,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "available": {
-                      "type": "boolean"
-                    },
-                    "model": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "enabled",
-                    "available",
-                    "model"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/MemorySetupSettings"
                 }
               }
             }
@@ -23106,31 +23180,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "enabled": {
-                      "type": "boolean"
-                    },
-                    "available": {
-                      "type": "boolean"
-                    },
-                    "model": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    }
-                  },
-                  "required": [
-                    "enabled",
-                    "available",
-                    "model"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/MemorySetupSettings"
                 }
               }
             }
@@ -23240,46 +23290,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "default": {
-                      "type": "string"
-                    },
-                    "models": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "labels": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "string"
-                      }
-                    },
-                    "thinkingLevels": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "array",
-                        "items": {
-                          "enum": [
-                            "off",
-                            "minimal",
-                            "low",
-                            "medium",
-                            "high",
-                            "xhigh",
-                            "max"
-                          ]
-                        }
-                      }
-                    }
-                  },
-                  "required": [
-                    "default",
-                    "models"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/ModelCatalog"
                 }
               }
             }
@@ -34656,26 +34667,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "whitelist": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "defaults": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "whitelist",
-                    "defaults"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/SandboxNetworkSettings"
                 }
               }
             }
@@ -34765,26 +34757,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "whitelist": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "defaults": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "whitelist",
-                    "defaults"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/components/schemas/SandboxNetworkSettings"
                 }
               }
             }
