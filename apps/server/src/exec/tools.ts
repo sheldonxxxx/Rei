@@ -173,6 +173,11 @@ export function deviceNote(
       ? `Other folders the user added, which you can also use by absolute path: ${others.map((f) => `${f.path} (${f.name}${f.readOnly ? ", read only" : ""})`).join("; ")}.`
       : "The user added no other folders.",
     `Commands run in a sandbox on the device: they can write only to the added folders that are not read only, the temp folder and build caches, and cannot read the user's credentials or app data. ${offer.sandboxNetwork ? "Sandboxed commands can use the network." : "Sandboxed commands cannot use the network."}`,
+    ...(offer.os === "macos"
+      ? [
+          "In the sandbox, git hooks and repository settings (.git/hooks, .git/config and the .git entry itself) are read only, and package managers use the sandbox's own caches: git init, git clone and git commands that change repository settings (git remote add, git push -u) need outside_sandbox: true.",
+        ]
+      : []),
     "When the sandbox blocks a command that the task needs (such as git push, or installing a tool globally), run it again with outside_sandbox: true. The user approves each one, so say in your message why it needs to run outside the sandbox.",
     `A bash command stops after ${DEFAULT_TIMEOUT_S} seconds unless you pass a timeout (at most ${MAX_TIMEOUT_S} seconds); each command is its own shell, so nothing but files carries over between commands.`,
   ].join("\n");

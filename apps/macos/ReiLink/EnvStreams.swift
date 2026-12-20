@@ -187,7 +187,7 @@ final class EnvStreams {
 
     let inherited = ProcessInfo.processInfo.environment
     let home = NSHomeDirectory()
-    let environment: [String: String] = [
+    var environment: [String: String] = [
       "HOME": home,
       "USER": NSUserName(),
       "LOGNAME": NSUserName(),
@@ -197,6 +197,12 @@ final class EnvStreams {
       "LANG": inherited["LANG"] ?? "en_US.UTF-8",
       "TERM": "dumb",
     ]
+    if channel == "env" {
+      // Sandboxed commands keep their own caches; the shared ones stay as the owner's tools left them.
+      let cacheRoot = SandboxProfile.cacheRoot()
+      try? FileManager.default.createDirectory(atPath: cacheRoot, withIntermediateDirectories: true)
+      environment.merge(SandboxProfile.cacheEnvironment(root: cacheRoot)) { _, cache in cache }
+    }
     let launch = McpLaunch(executable: executable, arguments: arguments, environment: environment, directory: home)
     let log = McpLog(url: logs.appending(path: "\(channel).log"))
     log.note("started \(ISO8601DateFormatter().string(from: Date())): \(channel)")

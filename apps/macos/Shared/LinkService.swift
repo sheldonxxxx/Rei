@@ -38,8 +38,10 @@ struct LinkSettings: Codable, Equatable, Sendable {
   var sandboxNetwork = false
   /// Extra paths readable (read-only) inside the device's Seatbelt sandbox.
   var extraReadable: [String] = []
-  /// Build caches writable inside the device's Seatbelt sandbox.
+  /// Shared build caches writable inside the device's Seatbelt sandbox (only the ones the owner adds).
   var buildCaches: [String] = FolderDefaults.buildCaches
+  /// Which build-cache defaults these settings were saved under (`FolderDefaults.cacheDefaultsVersion`).
+  var cacheDefaults = FolderDefaults.cacheDefaultsVersion
   /// Local MCP servers the owner lends; environment values are in the Keychain, not here.
   var mcpServers: [McpServerConfig] = []
   /// Sites the agent may never open in the owner's browser (origins).
@@ -64,6 +66,9 @@ struct LinkSettings: Codable, Equatable, Sendable {
     sandboxNetwork = try c.decodeIfPresent(Bool.self, forKey: .sandboxNetwork) ?? false
     extraReadable = try c.decodeIfPresent([String].self, forKey: .extraReadable) ?? []
     buildCaches = try c.decodeIfPresent([String].self, forKey: .buildCaches) ?? FolderDefaults.buildCaches
+    if (try c.decodeIfPresent(Int.self, forKey: .cacheDefaults) ?? 1) < FolderDefaults.cacheDefaultsVersion {
+      (buildCaches, extraReadable) = FolderDefaults.migrateLegacy(buildCaches: buildCaches, extraReadable: extraReadable)
+    }
     // One unreadable entry does not cost the others.
     mcpServers = (try c.decodeIfPresent([Value].self, forKey: .mcpServers) ?? []).compactMap { entry in
       (try? JSONEncoder().encode(entry)).flatMap { try? JSONDecoder().decode(McpServerConfig.self, from: $0) }
