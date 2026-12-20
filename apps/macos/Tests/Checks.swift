@@ -736,6 +736,17 @@ struct Checks {
     )
     precondition(
       legacy.folders.map(\.key) == ["ok"] && legacy.buildCaches == FolderDefaults.buildCaches && !legacy.quitWithApp)
+    // Settings saved before cache defaults version 2 drop the old shared defaults; ~/.rustup stays readable.
+    let beforeV2 = try JSONDecoder().decode(
+      LinkSettings.self,
+      from: Data(#"{"buildCaches":["~/.npm","~/.cache","~/Library/Caches","~/.cargo/registry","~/.rustup","~/.local/share/uv","~/go/pkg","~/custom"]}"#.utf8)
+    )
+    precondition(beforeV2.buildCaches == ["~/custom"] && beforeV2.extraReadable == ["~/.rustup"], "\(beforeV2)")
+    let savedV2 = try JSONDecoder().decode(LinkSettings.self, from: JSONEncoder().encode(beforeV2))
+    precondition(savedV2 == beforeV2)
+    let chosenV2 = try JSONDecoder().decode(
+      LinkSettings.self, from: Data(#"{"cacheDefaults":2,"buildCaches":["~/.npm"]}"#.utf8))
+    precondition(chosenV2.buildCaches == ["~/.npm"] && chosenV2.extraReadable.isEmpty)
     let oldStatus = LinkStatus.decode(Data(#"{"state":"off","settings":{}}"#.utf8))
     precondition(oldStatus?.folderStatuses == [] && oldStatus?.workspaceActivity == [])
 
@@ -765,6 +776,7 @@ struct Checks {
       buildCaches: FolderDefaults.buildCaches + ["~/.ssh"],
       sandboxNetwork: false,
       piEnvBinary: "/Applications/Rei.app/Contents/Library/LoginItems/Rei Link.app/Contents/Helpers/pi-env",
+      cacheRoot: home + "/Library/Caches/org.rei.link/sandbox",
       home: home,
       tempDir: tempRoot.path,
       user: "example"
@@ -777,6 +789,47 @@ struct Checks {
     precondition(profileOff.contains(#"weird\"quote\\slash"#))
     precondition(!profileOff.contains("\n(allow file-read* (subpath \"/\"))"))
     precondition(!profileOff.contains("(allow network-outbound)"))
+
+    // Shared caches hold code that runs later with no sandbox: none is writable by default, the private root is.
+    precondition(FolderDefaults.buildCaches.isEmpty)
+    precondition(
+      profileOff.contains(
+        "(allow file-read* file-write* file-map-executable (subpath \"/Users/example/Library/Caches/org.rei.link/sandbox\"))"))
+    for shared in ["/.npm", "/.cache\"", "/Library/Caches\"", "/.cargo", "/.rustup", "/.local/share/uv", "/go/pkg"] {
+      precondition(!profileOff.contains(home + shared), "shared cache writable in profile: \(shared)")
+    }
+    let cacheEnv = SandboxProfile.cacheEnvironment(root: "/c")
+    precondition(cacheEnv.values.allSatisfy { $0.hasPrefix("/c/") })
+    for name in ["npm_config_cache", "XDG_CACHE_HOME", "UV_TOOL_DIR", "CARGO_HOME", "GOMODCACHE", "GOCACHE"] {
+      precondition(cacheEnv[name] != nil, "missing cache variable \(name)")
+    }
+
+    // Git hooks, config and the .git entry stay read-only in writable folders (they run outside the sandbox later).
+    precondition(profileOff.contains(SandboxProfile.gitRule(writableFolder: resolvedReal)))
+    precondition(!profileOff.contains(SandboxProfile.gitRule(writableFolder: resolvedWeird)))
+    let gitRules = profileOff.components(separatedBy: "\n").firstIndex { $0.hasPrefix("(deny file-write* (regex") }
+    let lastAllow = profileOff.components(separatedBy: "\n").lastIndex { $0.contains("(subpath \"\(resolvedReal)\")") }
+    precondition(gitRules != nil && lastAllow != nil && gitRules! > lastAllow!, "git denials must follow the folder allows")
+    precondition(SandboxProfile.regexEscape("/a.b (c)+[d]") == #"/a\.b \(c\)\+\[d\]"#)
+    let gitPatterns = try SandboxProfile.gitPatterns(writableFolder: "/w/my.repo").map { try NSRegularExpression(pattern: $0) }
+    func gitDenied(_ path: String) -> Bool {
+      gitPatterns.contains { $0.firstMatch(in: path, range: NSRange(path.startIndex..., in: path)) != nil }
+    }
+    for path in [
+      ".git", ".GIT", "sub/dir/.git", ".git/hooks", ".git/hooks/pre-push", ".Git/Hooks/post-checkout", ".git/config",
+      ".git/config.lock", ".git/CONFIG", ".git/config.worktree", ".git/commondir", ".git/modules/lib/hooks/pre-commit",
+      ".git/modules/a/b/config", ".git/worktrees/w/config.worktree", ".git/worktrees/w/commondir",
+    ] {
+      precondition(gitDenied("/w/my.repo/" + path), "git path left writable: \(path)")
+    }
+    for path in [
+      ".git/HEAD", ".git/index", ".git/index.lock", ".git/objects/ab/cdef", ".git/refs/heads/main", ".git/FETCH_HEAD",
+      ".git/logs/HEAD", "src/config", "hooks/pre-push", ".gitignore", ".github/workflows/ci.yml", "a.git/x",
+    ] {
+      precondition(!gitDenied("/w/my.repo/" + path), "git path wrongly denied: \(path)")
+    }
+    precondition(!gitDenied("/w/myXrepo/.git") && !gitDenied("/other/.git/config"))
+    try sandboxRuntimeChecks(tempRoot: tempRoot)
     for forbidden in [
       ".ssh", ".gnupg", ".aws", "Keychains", "Library/Mail", "Library/Messages",
       "Library/Cookies", "Library/Containers", "Group Containers", "Application Support/Rei",
@@ -819,6 +872,75 @@ struct Checks {
     sniffer.feedStdout(frame(type: 2, id: 42, json: #"{"exitCode":0}"#))
     precondition(sniffer.activeCommand(folders: [testFolder]) == nil)
     print("PASS folders and Seatbelt sandbox: config, profile escaping/denials/network, and frame sniffer")
+  }
+
+  /// Runs `/bin/sh` under a generated profile: it loads, and Seatbelt enforces the git and shared-cache rules.
+  static func sandboxRuntimeChecks(tempRoot: URL) throws {
+    let files = FileManager.default
+    func run(_ arguments: [String], in directory: URL) throws -> Int32 {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+      process.arguments = arguments
+      process.currentDirectoryURL = directory
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+      process.waitUntilExit()
+      return process.terminationStatus
+    }
+    guard files.isExecutableFile(atPath: "/usr/bin/sandbox-exec"),
+      try run(["-p", "(version 1)(allow default)", "/usr/bin/true"], in: tempRoot) == 0
+    else {
+      print("SKIP Seatbelt runtime check: sandbox-exec cannot start a sandbox here (already inside one?)")
+      return
+    }
+    let lent = tempRoot.appending(path: "lent")
+    try files.createDirectory(at: lent.appending(path: ".git/hooks"), withIntermediateDirectories: true)
+    try Data("[core]\n".utf8).write(to: lent.appending(path: ".git/config"))
+    let cache = tempRoot.appending(path: "cache")
+    let shared = files.homeDirectoryForCurrentUser.appending(path: "Library/Caches/rei-sandbox-check-\(UUID().uuidString)")
+    defer { try? files.removeItem(at: shared) }
+    let profile = try SandboxProfile.writeTempFile(
+      SandboxProfile.generate(
+        folders: [FolderConfig(key: "lent", name: "Lent", path: lent.path)],
+        extraReadable: [],
+        buildCaches: [],
+        sandboxNetwork: false,
+        piEnvBinary: "/bin/sh",
+        cacheRoot: cache.path
+      ))
+    defer { try? files.removeItem(at: profile) }
+    func sandboxed(_ script: String) throws -> Bool {
+      try run(["-f", profile.path, "/bin/sh", "-c", script], in: lent) == 0
+    }
+    let loads = try sandboxed("true")
+    precondition(loads, "the generated Seatbelt profile does not load")
+    for script in [
+      "echo x > notes.txt",
+      "echo ref > .git/HEAD",
+      "mkdir -p .git/objects/ab && echo x > .git/objects/ab/cd",
+      "mkdir -p '\(cache.path)/npm' && echo x > '\(cache.path)/npm/x'",
+    ] {
+      let wrote = try sandboxed(script)
+      precondition(wrote, "the sandbox refused an allowed write: \(script)")
+    }
+    for script in [
+      "echo x > .git/hooks/pre-push",
+      "echo x >> .git/config",
+      "echo x > .git/c2 && mv .git/c2 .git/config",
+      "mkdir .git/h2 && echo x > .git/h2/pre-push && mv .git/h2 .git/hooks",
+      "echo x > .git/commondir",
+      "mkdir -p sub && mkdir sub/.GIT",
+      "mkdir -p sub && echo 'gitdir: /tmp' > sub/.git",
+      "echo x > '\(shared.path)'",
+    ] {
+      let wrote = try sandboxed(script)
+      precondition(!wrote, "the sandbox allowed a write it must refuse: \(script)")
+    }
+    precondition(!files.fileExists(atPath: lent.appending(path: ".git/hooks/pre-push").path))
+    let config = try String(contentsOf: lent.appending(path: ".git/config"), encoding: .utf8)
+    precondition(config == "[core]\n", "the sandbox changed .git/config")
+    print("PASS Seatbelt runtime: profile loads, git hooks and config stay read-only, shared caches stay closed")
   }
 
   @MainActor static func workspacePaginationChecks() async throws {

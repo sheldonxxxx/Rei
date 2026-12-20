@@ -2,7 +2,14 @@ import Foundation
 
 /// Defaults for the macOS device sandbox (ADR 0033 §4.4, ticket 09).
 enum FolderDefaults {
-  static let buildCaches = [
+  /// Shared caches the owner adds themselves; none by default. Sandboxed commands get private caches instead
+  /// (`SandboxProfile.cacheEnvironment`), because a shared cache holds code that later runs outside the sandbox.
+  static let buildCaches: [String] = []
+
+  /// The shared caches that were writable by default before version 2. They held code that runs later with no
+  /// sandbox (npx and uvx MCP servers, rustup toolchains, crate and Go module sources), so a sandboxed command could
+  /// plant it there. Settings saved before version 2 drop them.
+  static let legacyBuildCaches = [
     "~/.npm",
     "~/.cache",
     "~/Library/Caches",
@@ -11,6 +18,17 @@ enum FolderDefaults {
     "~/.local/share/uv",
     "~/go/pkg",
   ]
+
+  /// The `cacheDefaults` version that settings saved from now on carry.
+  static let cacheDefaultsVersion = 2
+
+  /// Removes the legacy defaults from a list saved before version 2; `~/.rustup` stays readable, not writable.
+  static func migrateLegacy(buildCaches: [String], extraReadable: [String]) -> (buildCaches: [String], extraReadable: [String]) {
+    let kept = buildCaches.filter { !legacyBuildCaches.contains($0) }
+    var readable = extraReadable
+    if buildCaches.contains("~/.rustup"), !readable.contains("~/.rustup") { readable.append("~/.rustup") }
+    return (kept, readable)
+  }
 }
 
 /// A folder on this Mac that a chat can work in (ADR 0033, ticket 09).
