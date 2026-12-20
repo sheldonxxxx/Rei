@@ -521,6 +521,7 @@ describe("the sandbox tools", () => {
     const initial = deviceNote(stored, found(false));
     expect(sandboxNetworkSection(store, key, initial, "device_disabled", undefined)).toBe(initial);
     expect(initial).toContain("Sandboxed commands cannot use the network.");
+    expect(initial).toContain("git hooks and repository settings (.git/hooks, .git/config and the .git entry itself)");
     expect(initial).not.toMatch(/supersedes earlier/);
 
     const enabled = sandboxNetworkSection(store, key, deviceNote(stored, found(true)), "device_enabled", initial);
