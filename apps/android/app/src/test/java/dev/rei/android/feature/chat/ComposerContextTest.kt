@@ -178,7 +178,9 @@ class ComposerContextTest {
         """{"id":"a1","name":"Rei","capabilities":{"knowledge":"off","chatHistory":"off","spaces":"$spaces"}${allowed?.let { ",\"allowedSpaceIds\":$it" }.orEmpty()}}"""
 
     private fun spaceJson(id: String, title: String, description: String): String =
-        """{"id":"$id","title":"$title","description":"$description"}"""
+        """{"id":"$id","title":"$title","description":"$description","tags":[],"status":"active","pinned":false,"pinScheduleJson":null,
+            "viewKind":"a2ui","canvasAllowCdn":false,"canvasCdnHosts":[],"revision":1,"lastViewedRevision":1,"hasUnreadChanges":false,
+            "taint":[],"pairedAgentId":null,"pairedSessionId":null,"createdAt":1,"updatedAt":1,"trashedAt":null}"""
 
     private fun space(id: String, title: String) = SpaceSummary(
         id = id, title = title, description = "$title description", tags = emptyList(), status = SpaceStatus.Active,
