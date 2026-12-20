@@ -30,20 +30,22 @@ struct ProviderConnection: Decodable, Identifiable, Hashable {
 
   /// Decodes the contract's ProviderConnection, so a response that breaks it fails here.
   init(from decoder: Decoder) throws {
-    let api = try APIModels.ProviderConnection(from: decoder)
-    id = api.id
-    name = api.name
-    kind = api.kind
-    auth = api.auth
-    connected = api.connected
-    baseUrl = api.baseUrl
-    self.api = api.api
-    decisionApi = api.decisionApi
-    audioInput = api.audioInput
-    models = api.models
-    imageModels = api.imageModels
-    modelInfo = api.modelInfo?.mapValues { Limits(contextWindow: $0.contextWindow.map(Double.init), maxTokens: $0.maxTokens.map(Double.init)) }
-    replacedModels = api.replacedModels?.map { Replaced(from: $0.from, to: $0.to) }
+    let wire = try APIModels.ProviderConnection(from: decoder)
+    id = wire.id
+    name = wire.name
+    kind = wire.kind
+    auth = wire.auth
+    connected = wire.connected
+    baseUrl = wire.baseUrl
+    api = wire.api
+    decisionApi = wire.decisionApi
+    audioInput = wire.audioInput
+    models = wire.models
+    imageModels = wire.imageModels
+    modelInfo = wire.modelInfo?.mapValues { limits in
+      Limits(contextWindow: limits.contextWindow.map { Double($0) }, maxTokens: limits.maxTokens.map { Double($0) })
+    }
+    replacedModels = wire.replacedModels?.map { Replaced(from: $0.from, to: $0.to) }
   }
 
   var isChat: Bool { ["openai", "openai-compatible", "gemini"].contains(kind) }

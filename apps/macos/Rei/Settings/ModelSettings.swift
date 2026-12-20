@@ -95,7 +95,7 @@ final class ModelSettingsStore {
     let item = capability(id)
     var parts: [String] = []
     if let limits = ProviderFormat.limits(
-      context: item?.contextWindow.value.map(Double.init), output: item?.maxTokens.value.map(Double.init))
+      context: item?.contextWindow.value.map { Double($0) }, output: item?.maxTokens.value.map { Double($0) })
     {
       parts.append(limits)
     }
@@ -328,7 +328,7 @@ private struct ModelLimitsTab: View {
 
   private func limitField(_ title: String, key: String, model: String, capability: APIModels.ModelCapability) -> some View {
     let entry = key == "contextWindow" ? capability.contextWindow : capability.maxTokens
-    let saved = entry.source == "custom" ? entry.value.map(String.init) ?? "" : ""
+    let saved = entry.source == "custom" ? entry.value.map { String($0) } ?? "" : ""
     let text = Binding<String>(
       get: {
         let draft = store.drafts[model]

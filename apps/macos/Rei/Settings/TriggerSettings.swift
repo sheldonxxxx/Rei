@@ -400,7 +400,8 @@ private struct TriggerDetail: View {
     defer { busy = false }
     do {
       let result = try await model.api.call("triggers/\(id.segment)/run", method: "POST", body: [:])
-      runs.insert(try result["run"].decoded(APIModels.TriggerRunSummary.self), at: 0)
+      let run = try result["run"].decoded(APIModels.TriggerRunSummary.self)
+      runs.insert(run, at: 0)
       error = nil
     } catch { self.error = error.localizedDescription }
   }
@@ -659,7 +660,8 @@ private struct TriggerForm: View {
         body["agentId"] = .string(agentID)
         result = try await model.api.call("triggers", method: "POST", body: body)
       }
-      saved(try result["trigger"].decoded(APIModels.Trigger.self))
+      let next = try result["trigger"].decoded(APIModels.Trigger.self)
+      saved(next)
       dismiss()
     } catch { self.error = error.localizedDescription }
   }

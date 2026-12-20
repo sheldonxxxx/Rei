@@ -112,7 +112,7 @@ enum UsageText {
   }
   static func ms(_ v: Value) -> String { v == .null ? "–" : Format.duration(ms: v.numeric) }
   static func count(_ v: Value) -> String { Format.compact(v.numeric) }
-  static func tokens(_ v: Double?) -> String { v.map(Format.compact) ?? "Unavailable" }
+  static func tokens(_ v: Double?) -> String { v.map { Format.compact($0) } ?? "Unavailable" }
   static func cacheHit(_ v: Double?) -> String { v.map { String(format: "%.1f%%", $0) } ?? "Unavailable" }
   static func ms(_ v: Int?) -> String { v.map { Format.duration(ms: Double($0)) } ?? "–" }
   static func count(_ v: Int) -> String { Format.compact(Double(v)) }
