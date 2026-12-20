@@ -18,24 +18,27 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
-import dev.rei.android.data.obj
+import dev.rei.android.data.api.BehaviorSettingsResponse
+import dev.rei.android.data.api.ContextSettings
+import dev.rei.android.data.api.ModelSetting
+import dev.rei.android.data.api.ModelSettings
+import dev.rei.android.data.decodeApi
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.SettingsSwitchRow
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** Everything the page loads: the three settings documents the draft is made from. */
-private data class RuntimeData(val context: JsonObject, val behavior: JsonObject, val standard: JsonObject) {
+private data class RuntimeData(val context: ContextSettings, val behavior: BehaviorSettingsResponse, val standard: ModelSetting) {
     val sections get() = runtimeSections(context, behavior)
     fun draft() = runtimeDraft(context, behavior, standard)
 }
 
 private suspend fun loadRuntime(api: ReiApi) = RuntimeData(
-    context = api.request("GET", listOf("api", "settings", "context")),
-    behavior = api.request("GET", listOf("api", "settings", "behavior")),
-    standard = api.request("GET", listOf("api", "settings", "models")).obj("standard"),
+    context = api.request("GET", listOf("api", "settings", "context")).decodeApi<ContextSettings>(),
+    behavior = api.request("GET", listOf("api", "settings", "behavior")).decodeApi<BehaviorSettingsResponse>(),
+    standard = api.request("GET", listOf("api", "settings", "models")).decodeApi<ModelSettings>().standard,
 )
 
 /**

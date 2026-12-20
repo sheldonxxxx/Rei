@@ -19,10 +19,15 @@ import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.ModelCatalog
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.Agent
+import dev.rei.android.data.api.Companion
+import dev.rei.android.data.api.MemoryExtractionSettings
+import dev.rei.android.data.api.TimeZoneSettings
+import dev.rei.android.data.api.TitleSettings
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.models
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.ui.UiText
@@ -88,20 +93,20 @@ private suspend fun loadGeneral(api: ReiApi): GeneralData = coroutineScope {
     val agentsJob = async { api.request("GET", listOf("api", "agents")) }
     val reviewJob = async { api.request("GET", listOf("api", "settings", "memory-extraction")) }
     val catalogJob = async { suspendRunCatching { api.models() }.getOrNull() }
-    val zone = zoneJob.await()
-    val titles = titlesJob.await()
+    val zone = zoneJob.await().decodeApi<TimeZoneSettings>()
+    val titles = titlesJob.await().decodeApi<TitleSettings>()
     val agents = agentsJob.await()
-    val review = reviewJob.await()
+    val review = reviewJob.await().decodeApi<MemoryExtractionSettings>()
     GeneralData(
-        timeZone = zone.optionalString("timeZone"),
-        titlesEnabled = titles.optionalString("enabled") == "true",
-        titleModel = titles.optionalString("model"),
-        titleDefault = titles.optionalString("default").orEmpty(),
+        timeZone = zone.timeZone,
+        titlesEnabled = titles.enabled,
+        titleModel = titles.model,
+        titleDefault = titles.default,
         catalog = catalogJob.await(),
-        agents = agents.objects("agents").map { it.string("id") to it.string("name") },
-        companionAgent = (agents["companion"] as? JsonObject)?.optionalString("agentId"),
-        reviewEnabled = review.optionalString("enabled") == "true",
-        reviewEvery = review.optionalString("everyNTurns")?.toIntOrNull() ?: 5,
+        agents = agents.objects("agents").map { it.decodeApi<Agent>() }.map { it.id to it.name },
+        companionAgent = agents.obj("companion").decodeApi<Companion>().agentId,
+        reviewEnabled = review.enabled,
+        reviewEvery = review.everyNTurns.toInt(),
     )
 }
 

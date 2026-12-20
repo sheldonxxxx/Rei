@@ -1,11 +1,10 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
+import dev.rei.android.data.api.SkillDetail
 import dev.rei.android.data.api.SkillSummary as ApiSkillSummary
 import dev.rei.android.data.decodeApi
 import dev.rei.android.data.obj
-import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
 import kotlinx.serialization.json.JsonArray
@@ -37,7 +36,9 @@ internal data class SkillSummary(
     val updatedAt: Long?,
 )
 
-internal fun JsonObject.skillSummary(): SkillSummary = decodeApi<ApiSkillSummary>().let {
+internal fun JsonObject.skillSummary(): SkillSummary = decodeApi<ApiSkillSummary>().toSummary()
+
+internal fun ApiSkillSummary.toSummary(): SkillSummary = let {
     SkillSummary(
         id = it.id, name = it.name, description = it.description, version = it.version, agents = it.agents, author = it.author,
         builtIn = it.builtIn == true, pluginId = it.plugin?.id, pluginName = it.plugin?.name,
@@ -52,7 +53,6 @@ internal data class SkillFile(val path: String, val encoding: String, val conten
     val isText get() = encoding == "text"
 }
 
-internal fun JsonObject.skillFile() = SkillFile(string("path"), optionalString("encoding") ?: "text", optionalString("content").orEmpty())
 
 internal fun SkillFile.toJson(): JsonObject = buildJsonObject {
     put("path", path)
@@ -69,17 +69,14 @@ internal data class SkillData(val skill: SkillSummary, val version: Long, val fi
     val others get() = files.filter { it.path != "SKILL.md" }
 }
 
-internal fun skillData(body: JsonObject) = SkillData(
-    body.obj("skill").skillSummary(),
-    body.optionalString("version")?.toLongOrNull() ?: 1,
-    body.objects("files").map { it.skillFile() },
-    body.objects("versions").map {
-        SkillVersion(
-            it.optionalString("version")?.toLongOrNull() ?: 0, it.optionalString("author") ?: "user", it.optionalString("sessionId"),
-            it.optionalString("note").orEmpty(), it.optionalString("createdAt")?.toLongOrNull(),
-        )
-    },
-)
+internal fun skillData(body: JsonObject): SkillData = body.decodeApi<SkillDetail>().let { detail ->
+    SkillData(
+        detail.skill.toSummary(),
+        detail.version,
+        detail.files.map { SkillFile(it.path, it.encoding, it.content) },
+        detail.versions.map { SkillVersion(it.version, it.author, it.sessionId, it.note, it.createdAt.toLong()) },
+    )
+}
 
 /** A SKILL.md split into its frontmatter fields and the instructions below. No YAML library: the server parses for real. */
 internal data class SkillMd(val fields: List<Pair<String, String>>, val body: String)

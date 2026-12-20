@@ -27,7 +27,8 @@ class ServerAdministrationTest {
     }
 
     @Test fun theGatewayTotalsDistinguishUnreportedTokensFromZero() {
-        val totals = Json.parseToJsonElement("""{"inputTotal":null,"outputTotal":0,"calls":6,"callsUnreported":6}""")
+        val totals = Json.parseToJsonElement("""{"inputTotal":null,"inputCached":null,"inputUncached":null,"outputTotal":0,"totalProcessed":null,"cacheHitPercent":null,
+            "calls":6,"callsReported":0,"callsUnreported":6,"ok":6,"errors":0,"upstreamLimited":0}""")
             .jsonObject.gatewayUsageTotals()
         assertNull(totals.inputTotal.value)
         assertEquals(0L, totals.outputTotal.value)

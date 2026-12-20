@@ -20,7 +20,8 @@ import dev.rei.android.R
 import dev.rei.android.ReiFirebase
 import dev.rei.android.ReiNotifications
 import dev.rei.android.data.ReiApi
-import dev.rei.android.data.optionalString
+import dev.rei.android.data.api.NotificationSettings
+import dev.rei.android.data.decodeApi
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.SettingsChevron
 import dev.rei.android.ui.components.SettingsGroup
@@ -63,7 +64,7 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(ReiNotifications.enabled(app)) }
     var permitted by remember(app) { mutableStateOf(ReiNotifications.hasPermission(app)) }
     var notice by remember { mutableStateOf<UiText?>(null) }
-    val preview = rememberResource("notifications.preview", api) { api.request("GET", path).optionalString("preview") == "true" }
+    val preview = rememberResource("notifications.preview", api) { api.request("GET", path).decodeApi<NotificationSettings>().preview }
     val categories = rememberResource("notifications.categories", api) { api.request("GET", categoriesPath).jsonObject.notificationCategories() }
 
     fun update(value: Boolean) {
@@ -108,7 +109,7 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
                 { value ->
                     writes.run {
                         val result = api.request("PUT", path + "preview", buildJsonObject { put("preview", value) })
-                        preview.set(result.optionalString("preview") == "true")
+                        preview.set(result.decodeApi<NotificationSettings>().preview)
                     }
                 },
                 icon = ReiIcons.Eye,

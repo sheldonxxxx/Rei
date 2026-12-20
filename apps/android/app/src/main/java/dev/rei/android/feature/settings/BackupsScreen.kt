@@ -17,9 +17,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
-import dev.rei.android.data.obj
-import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
+import dev.rei.android.data.api.BackupRun as ApiBackupRun
+import dev.rei.android.data.api.BackupSettings
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.string
 import dev.rei.android.feature.viewer.fileBytes
 import dev.rei.android.ui.components.ConfirmDialog
@@ -67,19 +67,14 @@ private data class Backups(
     val next: Long?, val lastGood: Long?, val snapshots: Long?, val bytes: Long?,
 )
 
-private fun JsonObject.backupRun() = BackupRun(string("status"), optionalString("trigger") == "manual",
-    optionalString("startedAt")?.toLongOrNull(), optionalString("bytesAdded")?.toLongOrNull(), optionalString("snapshotId"),
-    optionalString("maintenance"), optionalString("error"))
+private fun ApiBackupRun.toRun() = BackupRun(status, trigger == "manual", startedAt, bytesAdded, snapshotId, maintenance, error)
 
-private fun JsonObject.backups(): Backups {
-    val retention = obj("retention")
-    return Backups(
-        optionalString("available") == "true", string("repository"), string("path"), string("timeZone"),
-        BackupSchedule(optionalString("enabled") == "true", string("time"), retention.string("daily"),
-            retention.string("weekly"), retention.string("monthly")),
-        optionalString("running") == "true", optionalString("stale") == "true", (this["lastRun"] as? JsonObject)?.backupRun(),
-        objects("history").map { it.backupRun() }, optionalString("nextRunAt")?.toLongOrNull(),
-        optionalString("lastSuccessAt")?.toLongOrNull(), optionalString("snapshots")?.toLongOrNull(), optionalString("repositoryBytes")?.toLongOrNull(),
+private fun JsonObject.backups(): Backups = decodeApi<BackupSettings>().let {
+    Backups(
+        it.available, it.repository, it.path, it.timeZone,
+        BackupSchedule(it.enabled, it.time, it.retention.daily.toString(), it.retention.weekly.toString(), it.retention.monthly.toString()),
+        it.running, it.stale, it.lastRun?.toRun(), it.history.map { run -> run.toRun() }, it.nextRunAt, it.lastSuccessAt,
+        it.snapshots, it.repositoryBytes,
     )
 }
 

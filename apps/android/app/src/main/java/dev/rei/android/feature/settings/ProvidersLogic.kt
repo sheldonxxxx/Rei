@@ -1,6 +1,10 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
+import dev.rei.android.data.api.EmbeddingSetupSettings
+import dev.rei.android.data.api.OpenAiOAuthStatus
+import dev.rei.android.data.api.ProviderConnection
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
@@ -37,11 +41,10 @@ internal const val KindCustom = "openai-compatible"
 internal const val AuthOAuth = "oauth"
 internal const val AuthApiKey = "api_key"
 
-internal fun JsonObject.provider() = ProviderRow(
-    string("id"), string("name"), string("kind"), optionalString("auth") ?: AuthApiKey,
-    optionalString("connected") == "true", optionalString("baseUrl"), optionalString("api") ?: "chat",
-    (this["models"] as? JsonArray).orEmpty().map { (it as JsonPrimitive).content },
-)
+internal fun JsonObject.provider(): ProviderRow = decodeApi<ProviderConnection>().let {
+    // `api` is only sent for a custom endpoint; every other connection speaks chat completions.
+    ProviderRow(it.id, it.name, it.kind, it.auth, it.connected, it.baseUrl, it.api ?: "chat", it.models)
+}
 
 internal fun providerRows(body: JsonObject): List<ProviderRow> = body.objects("connections").map { it.provider() }
 
@@ -147,9 +150,8 @@ internal fun replacedNotice(saved: JsonObject): UiText? {
 /** `GET /api/providers/openai/oauth/status`. */
 internal data class OAuthStatus(val pending: Boolean, val authorizationUrl: String?, val error: String?)
 
-internal fun oauthStatus(body: JsonObject) = OAuthStatus(
-    body.optionalString("pending") == "true", body.optionalString("authorizationUrl"), body.optionalString("error"),
-)
+internal fun oauthStatus(body: JsonObject): OAuthStatus =
+    body.decodeApi<OpenAiOAuthStatus>().let { OAuthStatus(it.pending, it.authorizationUrl, it.error) }
 
 /** An address pasted as the redirect: trimmed and not empty; the gateway checks what it says. */
 internal fun redirectUrlOrNull(text: String): String? = text.trim().takeIf { it.isNotEmpty() }
@@ -193,15 +195,19 @@ internal data class EmbeddingForm(
 
 /** The form the server's setup makes; an empty or missing document is "off". */
 internal fun embeddingForm(setup: JsonObject): EmbeddingForm {
-    val profile = setup["profile"] as? JsonObject
+    // The server answers null before anything is set up.
+    if (setup.isEmpty()) return EmbeddingForm()
+    val saved = setup.decodeApi<EmbeddingSetupSettings>()
+    val profile = saved.profile
     return EmbeddingForm(
-        provider = setup.optionalString("provider") ?: EmbedOff,
-        baseUrl = setup.optionalString("baseUrl").orEmpty(),
-        apiModel = setup.optionalString("apiModel").orEmpty(),
-        profile = profile,
-        docTemplate = profile?.optionalString("docTemplate") ?: DefaultDocTemplate,
-        queryTemplate = profile?.optionalString("queryTemplate") ?: DefaultQueryTemplate,
-        contextTokens = profile?.optionalString("contextTokens") ?: DefaultContextTokens.toString(),
+        provider = saved.provider,
+        baseUrl = saved.baseUrl,
+        apiModel = saved.apiModel,
+        // Sent back as the server gave it, so a save keeps every profile field.
+        profile = setup["profile"] as? JsonObject,
+        docTemplate = profile?.docTemplate ?: DefaultDocTemplate,
+        queryTemplate = profile?.queryTemplate ?: DefaultQueryTemplate,
+        contextTokens = profile?.contextTokens?.toString() ?: DefaultContextTokens.toString(),
     )
 }
 
