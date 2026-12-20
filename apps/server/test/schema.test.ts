@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMigrations, initializeDatabase, type Migration, MIGRATIONS, SCHEMA_VERSION } from "../src/db/schema.ts";
+import { applyMigrations, initializeDatabase, MIGRATIONS, type Migration, SCHEMA_VERSION } from "../src/db/schema.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
 
 describe("fresh Rei database", () => {
