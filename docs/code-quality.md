@@ -18,6 +18,7 @@ Run `npm run verify` before handing off a change. It checks formatting/imports, 
 | `npm run check:secrets`      | Scan source, tests, scripts, and documentation for credentials                    |
 | `npm run check:security`     | Query npm advisories, including development dependencies; requires network access |
 | `npm run test:coverage`      | Run all tests with V8 coverage and write HTML/JSON reports under `coverage/`      |
+| `npm run test:browser-drivers` | Run the browser driver conformance suite against a headless Chrome or Chromium (`CHROME_PATH` picks one) |
 | `npm run build`              | Build the web workspace; Node services execute TypeScript directly                |
 
 `verify` is offline apart from dependencies already installed; the network advisory check is separate. Integration tests need permission to bind loopback ports/unix sockets and spawn processes. Run tests in a normal local shell when an agent sandbox prevents these operations. Do not turn failing tests into skipped tests to work around that sandbox.
@@ -63,15 +64,16 @@ Secretlint uses the recommended preset. Two exact synthetic fixture values used 
 | `static` | A pinned gitleaks scan of the tree, then `npm ci` and `npm run check:static`                                                                         |
 | `test`   | `npm run test:coverage`; `coverage/` is uploaded as an artifact                                                                                      |
 | `web`    | `npm run build`                                                                                                                                      |
+| `browser-drivers` | `npm run test:browser-drivers` on the runner's headless Chrome: both browser drivers pass the same conformance scenarios, only when the drivers, their fixtures, `package-lock.json` or the workflow changed |
 | `android`| `./gradlew assembleDebug testDebugUnitTest lintDebug` with JDK 21 and a Gradle cache, only when `apps/android/**`, `apps/web/src/**`, `packages/protocol/fixtures/**`, `package-lock.json` or the workflow changed |
 | `macos`  | `npm run check:macos` on `macos-26` with its default Xcode: the operation catalog matches the published OpenAPI document, the offline checks pass and the app builds ad hoc signed, only when `apps/macos/**`, `packages/protocol/generated/**`, `packages/protocol/fixtures/**`, `package.json` or the workflow changed |
 | `images` | `docker build` of `containers/{control,gateway,reader,egress,exec}` (repository root as context) and `containers/browser`, with the GitHub Actions layer cache and no push, only when `apps/**`, `packages/**`, `containers/**`, `package-lock.json` or the workflow changed |
 
-`android`, `macos` and `images` always run and report a result: a filter step (`dorny/paths-filter`, using git rather than the API, so no extra permission) decides whether the build steps run. A skipped build is a green check, so any of them can be a required status check.
+`android`, `macos`, `images` and `browser-drivers` always run and report a result: a filter step (`dorny/paths-filter`, using git rather than the API, so no extra permission) decides whether the build steps run. A skipped build is a green check, so any of them can be a required status check.
 
 While GitHub-hosted macOS runners are unavailable, the `macos` job runs a Linux placeholder that reports success without running `check:macos`. Until then the pre-push hook runs the check on the pusher's Mac ([Hooks and secrets](#hooks-and-secrets)). Restore the commented job in `ci.yml` when the runner works again.
 
-CI covers what `npm run verify` covers, plus the Android and image builds, on a clean checkout on Linux, and the Mac app on macOS. It does not run the opt-in suites (real Chromium, LibreOffice, the embedder evaluation, the runtime benchmark), `npm run check:security`, live-browser flows or any provider-specific check. A green run does not mean the app was deployed.
+CI covers what `npm run verify` covers, plus the Android and image builds, on a clean checkout on Linux, and the Mac app on macOS. It does not run the other opt-in suites (each driver's own real-Chromium tests, LibreOffice, the embedder evaluation, the runtime benchmark), `npm run check:security`, live-browser flows or any provider-specific check. A green run does not mean the app was deployed.
 
 `.github/workflows/nightly.yml` (every night, and by hand from **Actions → Nightly**) installs Rei the way a user does. It builds the six images from `main` into a registry on the runner, tagged like a release, builds `rei-ai` pinned to their digests with `scripts/cli-package.mjs`, packs and installs it into a temporary prefix, and runs `rei setup --non-interactive`, `rei status`, `rei doctor` and the packaged smoke scripts from a temporary `REI_HOME`. It then removes that stack, sets up the latest published `rei-ai` and runs `rei upgrade` to the night's package; until a release beyond the `0.0.0` placeholder is on npm it skips that part with a notice. It needs no secrets and publishes nothing. `npm run package:cli` builds the same package locally, into `apps/cli/dist/npm`.
 

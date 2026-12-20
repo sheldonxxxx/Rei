@@ -34,6 +34,7 @@
     "check:macos": "sh apps/macos/Tests/ci.sh",
     "check:security": "npm audit --audit-level=low",
     "test:coverage": "vitest run --coverage",
+    "test:browser-drivers": "node scripts/browser-drivers.mjs",
     "check:static": "npm run format:check && npm run lint && npm run contract:check && npm run models:check && npm run typecheck && npm run check:architecture && npm run check:dependencies && npm run check:secrets && npm run check:ui",
     "verify": "npm run check:static && npm run test:coverage && npm run build",
     "prepare": "husky"
