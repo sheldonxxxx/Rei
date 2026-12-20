@@ -77,13 +77,21 @@ export const IndexStatusSchema = named(
 );
 true satisfies Same<Static<typeof IndexStatusSchema>, IndexStatus>;
 
-export const MemoryResponseSchema = obj({
-  profile: arr(MemoryLineSchema),
-  agents: arr(obj({ agentId: str(), lines: arr(MemoryLineSchema), usedTokens: num(), tokenBudget: num() })),
-  userUsedTokens: num(),
-  userTokenBudget: num(),
-  usedTokens: num(),
-});
+export const MemoryResponseSchema = named(
+  "MemoryOverview",
+  obj({
+    profile: arr(MemoryLineSchema),
+    agents: arr(
+      named(
+        "AgentMemoryDoc",
+        obj({ agentId: str(), lines: arr(MemoryLineSchema), usedTokens: num(), tokenBudget: num() }),
+      ),
+    ),
+    userUsedTokens: num(),
+    userTokenBudget: num(),
+    usedTokens: num(),
+  }),
+);
 true satisfies Same<Static<typeof MemoryResponseSchema>, MemoryResponse>;
 export const AddMemoryLineRequestSchema = obj({ doc: MemoryDocSchema, agentId: opt(str()), text: str() });
 true satisfies Same<Static<typeof AddMemoryLineRequestSchema>, AddMemoryLineRequest>;

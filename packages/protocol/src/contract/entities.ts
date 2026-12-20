@@ -264,14 +264,25 @@ export const SkillPreviewSchema = named(
 );
 true satisfies Same<Static<typeof SkillPreviewSchema>, SkillPreview>;
 
-export const SkillFileSchema = obj({ path: str(), encoding: oneOf(["text", "base64"]), content: str() });
-export const PluginPackageSchema = obj({
-  formatVersion: lit(1),
-  name: str(),
-  description: str(),
-  skills: arr(obj({ name: str(), files: arr(SkillFileSchema) })),
-  mcp: arr(obj({ name: str(), url: str(), auth: oneOf(["none", "token", "oauth"]), skills: arr(str()) })),
-});
+export const SkillFileSchema = named(
+  "SkillFile",
+  obj({ path: str(), encoding: oneOf(["text", "base64"]), content: str() }),
+);
+export const PluginPackageSchema = named(
+  "PluginPackage",
+  obj({
+    formatVersion: lit(1),
+    name: str(),
+    description: str(),
+    skills: arr(named("PackageSkill", obj({ name: str(), files: arr(SkillFileSchema) }))),
+    mcp: arr(
+      named(
+        "PackageConnection",
+        obj({ name: str(), url: str(), auth: oneOf(["none", "token", "oauth"]), skills: arr(str()) }),
+      ),
+    ),
+  }),
+);
 export const PluginPreviewSchema = named(
   "PluginPreview",
   obj({

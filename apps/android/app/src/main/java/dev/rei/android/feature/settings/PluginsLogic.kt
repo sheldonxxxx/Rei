@@ -2,12 +2,10 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.R
 import dev.rei.android.data.api.PluginDetail as ApiPluginDetail
+import dev.rei.android.data.api.PluginPackage as ApiPluginPackage
 import dev.rei.android.data.api.PluginSummary as ApiPluginSummary
 import dev.rei.android.data.decodeApi
-import dev.rei.android.data.array
 import dev.rei.android.data.obj
-import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
 import kotlinx.serialization.json.Json
@@ -17,7 +15,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.Base64
 
@@ -58,11 +55,7 @@ internal data class PackageConnection(val name: String, val url: String, val aut
 
 internal data class PluginPackage(val name: String, val description: String, val skills: List<PackageSkill>, val mcp: List<PackageConnection>)
 
-internal fun JsonObject.pluginPackage() = PluginPackage(
-    string("name"), optionalString("description").orEmpty(),
-    objects("skills").map { skill -> PackageSkill(skill.string("name"), skill.objects("files").map { it.skillFile() }) },
-    objects("mcp").map { c -> PackageConnection(c.string("name"), c.string("url"), c.optionalString("auth") ?: "none", c.array("skills")?.map { it.jsonPrimitive.content }.orEmpty()) },
-)
+internal fun JsonObject.pluginPackage(): PluginPackage = decodeApi<ApiPluginPackage>().toPackage()
 
 internal fun PluginPackage.toJson(): JsonObject = buildJsonObject {
     put("formatVersion", 1)
@@ -90,16 +83,21 @@ internal data class PluginDetailData(
 
 internal data class PluginRevision(val revision: Long, val author: String, val createdAt: Long?)
 
-/** The package, revisions and connections are inline objects in the contract, so they keep their own read. */
 internal fun pluginDetail(body: JsonObject): PluginDetailData {
     val plugin = body.obj("plugin").decodeApi<ApiPluginDetail>()
     return PluginDetailData(
         PluginRow(plugin.id, plugin.name, plugin.description, plugin.revision, plugin.enabled, plugin.agents, plugin.builtIn, plugin.skillCount, plugin.connectionCount),
-        plugin.`package`.pluginPackage(), plugin.selectedRevision,
-        plugin.revisions.map { PluginRevision(it.optionalString("revision")?.toLongOrNull() ?: 0, it.optionalString("author") ?: "user", it.optionalString("createdAt")?.toLongOrNull()) },
-        plugin.connections.map { PluginConnection(it.string("name"), it.optionalString("connectorId"), it.optionalString("status") ?: "pending", it.optionalString("error")) },
+        plugin.`package`.toPackage(), plugin.selectedRevision,
+        plugin.revisions.map { PluginRevision(it.revision, it.author, it.createdAt.toLong()) },
+        plugin.connections.map { PluginConnection(it.name, it.connectorId, it.status, it.error) },
     )
 }
+
+internal fun ApiPluginPackage.toPackage() = PluginPackage(
+    name, description,
+    skills.map { skill -> PackageSkill(skill.name, skill.files.map { SkillFile(it.path, it.encoding, it.content) }) },
+    mcp.map { PackageConnection(it.name, it.url, it.auth, it.skills) },
+)
 
 internal fun connectionStatusWord(status: String?): UiText = UiText.Resource(
     when (status) {

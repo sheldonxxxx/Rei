@@ -65,6 +65,13 @@ enum APIModels {
     let delegation: String
   }
 
+  struct AgentMemoryDoc: Decodable, Sendable {
+    let agentId: String
+    let lines: [MemoryLine]
+    let usedTokens: Double
+    let tokenBudget: Double
+  }
+
   struct Approval: Decodable, Sendable {
     let id: String
     let number: Int
@@ -110,6 +117,127 @@ enum APIModels {
     let size: Int
     /// Only the name is known (an imported file the import did not carry): why.
     let unavailable: String?
+  }
+
+  struct BackupRetention: Decodable, Sendable {
+    let daily: Int
+    let weekly: Int
+    let monthly: Int
+  }
+
+  struct BackupRun: Decodable, Sendable {
+    let id: String
+    /// One of: schedule, manual.
+    let trigger: String
+    /// One of: running, ok, failed.
+    let status: String
+    let startedAt: Int
+    let finishedAt: Int?
+    let snapshotId: String?
+    let bytesAdded: Int?
+    let counts: [String: Int]?
+    let error: String?
+    let maintenance: String?
+  }
+
+  struct BackupSettings: Decodable, Sendable {
+    let available: Bool
+    let enabled: Bool
+    let time: String
+    let timeZone: String
+    let retention: BackupRetention
+    /// One of: none, pending, ready.
+    let repository: String
+    let path: String
+    let running: Bool
+    let lastRun: BackupRun?
+    let lastSuccessAt: Int?
+    let nextRunAt: Int?
+    let stale: Bool
+    let snapshots: Int?
+    let repositoryBytes: Int?
+    let history: [BackupRun]
+  }
+
+  struct BehaviorCeilings: Decodable, Sendable {
+    let maxModelCalls: Int
+    let maxRunMinutes: Int
+    let maxRetries: Int
+  }
+
+  struct BehaviorChat: Decodable, Sendable {
+    /// One of: steer, queue.
+    let whenBusy: String
+  }
+
+  struct BehaviorDelegationRouting: Decodable, Sendable {
+    let enabled: Bool
+    let model: String?
+  }
+
+  struct BehaviorDevices: Decodable, Sendable {
+    let downloadLimitMiB: Int
+  }
+
+  struct BehaviorDiscovery: Decodable, Sendable {
+    let maxConnectorTools: Int
+    let maxSkills: Int
+  }
+
+  struct BehaviorGeneration: Decodable, Sendable {
+    let maxOutputTokens: Int?
+  }
+
+  struct BehaviorMemory: Decodable, Sendable {
+    let injectProfile: Bool
+    let injectRecent: Bool
+    let historyHits: Int
+  }
+
+  struct BehaviorRetry: Decodable, Sendable {
+    let maxRetries: Int
+    let baseDelaySeconds: Int
+  }
+
+  struct BehaviorRunLimits: Decodable, Sendable {
+    let maxModelCalls: Int
+    let maxRunMinutes: Int
+  }
+
+  struct BehaviorSearch: Decodable, Sendable {
+    let useOpenAiNativeSearch: Bool
+  }
+
+  struct BehaviorSettings: Decodable, Sendable {
+    let runLimits: BehaviorRunLimits
+    let retry: BehaviorRetry
+    let memory: BehaviorMemory
+    let generation: BehaviorGeneration
+    let discovery: BehaviorDiscovery
+    let search: BehaviorSearch
+    let delegationRouting: BehaviorDelegationRouting
+    let chat: BehaviorChat
+    let devices: BehaviorDevices
+  }
+
+  struct BehaviorSettingsResponse: Decodable, Sendable {
+    let settings: BehaviorSettings
+    let defaults: BehaviorSettings
+    let ceilings: BehaviorCeilings
+  }
+
+  struct CompactionOverride: Decodable, Sendable {
+    let enabled: Bool?
+    let reserveTokens: Int?
+    let keepRecentTokens: Int?
+    let backgroundTokens: Int?
+  }
+
+  struct CompactionSettings: Decodable, Sendable {
+    let enabled: Bool
+    let reserveTokens: Int
+    let keepRecentTokens: Int
+    let backgroundTokens: Int
   }
 
   struct Companion: Decodable, Sendable {
@@ -161,6 +289,18 @@ enum APIModels {
     /// One of: read_external, write_external, send, irreversible.
     let effectiveClass: String?
     let definitionFingerprint: String?
+  }
+
+  struct ContextDefaults: Decodable, Sendable {
+    let compaction: CompactionSettings
+    let home: HomeContextSettings
+  }
+
+  struct ContextSettings: Decodable, Sendable {
+    let compaction: CompactionSettings
+    let modelOverrides: [String: CompactionOverride]
+    let home: HomeContextSettings
+    let defaults: ContextDefaults
   }
 
   struct ConversationLive: Decodable, Sendable {
@@ -250,6 +390,28 @@ enum APIModels {
     let after: String?
   }
 
+  struct EmbeddingProfile: Decodable, Sendable {
+    let id: String
+    let repository: String
+    let revision: String
+    let quant: String
+    let dims: Int
+    /// One of: mean, cls, last, provider.
+    let pooling: String
+    let docTemplate: String
+    let queryTemplate: String
+    let maxInputTokens: Int
+    let contextTokens: Int
+  }
+
+  struct EmbeddingSetupSettings: Decodable, Sendable {
+    /// One of: off, omlx, openai.
+    let provider: String
+    let baseUrl: String
+    let apiModel: String
+    let profile: EmbeddingProfile?
+  }
+
   struct ErrorInfo: Decodable, Sendable {
     /// Stable machine-readable code.
     let code: String
@@ -273,6 +435,33 @@ enum APIModels {
     let onAnotherVersion: Bool?
   }
 
+  struct GatewayCallerUsage: Decodable, Sendable {
+    let caller: String
+    let inputTotal: Double?
+    let inputCached: Double?
+    let outputTotal: Double?
+    let modelCalls: Int
+    let searchCalls: Int
+    let embeddingCalls: Int
+    let readCalls: Int
+    let errors: Int
+    let upstreamLimited: Int
+    let refusals: Int
+  }
+
+  struct GatewayCodeCount: Decodable, Sendable {
+    let code: String
+    let count: Int
+  }
+
+  struct GatewayEmbeddingsUsage: Decodable, Sendable {
+    let calls: Int
+    let ok: Int
+    let errors: Int
+    let inputTokens: Double?
+    let averageMs: Int?
+  }
+
   struct GatewayModelUsage: Decodable, Sendable {
     let inputTotal: Double?
     let inputCached: Double?
@@ -286,6 +475,70 @@ enum APIModels {
     let ok: Int
     let errors: Int
     let upstreamLimited: Int
+  }
+
+  struct GatewayModelUsageRow: Decodable, Sendable {
+    let provider: String
+    let providerName: String
+    let model: String
+    let inputTotal: Double?
+    let inputCached: Double?
+    let inputUncached: Double?
+    let outputTotal: Double?
+    let totalProcessed: Double?
+    let cacheHitPercent: Double?
+    let calls: Int
+    let callsReported: Int
+    let callsUnreported: Int
+    let ok: Int
+    let errors: Int
+    let upstreamLimited: Int
+  }
+
+  struct GatewayModels: Decodable, Sendable {
+    let summary: GatewayModelUsage
+    let byModel: [GatewayModelUsageRow]
+  }
+
+  struct GatewayReadsUsage: Decodable, Sendable {
+    let calls: Int
+    let ok: Int
+    let errors: Int
+    let averageMs: Int?
+  }
+
+  struct GatewaySearchProviderUsage: Decodable, Sendable {
+    let provider: String
+    let providerName: String
+    let calls: Int
+    let ok: Int
+    let errors: Int
+    let averageMs: Int?
+  }
+
+  struct GatewaySearchUsage: Decodable, Sendable {
+    let calls: Int
+    let ok: Int
+    let errors: Int
+    let averageMs: Int?
+    let byProvider: [GatewaySearchProviderUsage]
+  }
+
+  struct GatewayUsage: Decodable, Sendable {
+    /// One of: today, 7d, 30d, month, year, all, custom.
+    let period: String
+    let timezone: String
+    let trackingSince: String
+    let from: String
+    let to: String
+    let caller: UsageCallerSummary?
+    let models: GatewayModels
+    let byCaller: [GatewayCallerUsage]
+    let search: GatewaySearchUsage
+    let embeddings: GatewayEmbeddingsUsage
+    let reads: GatewayReadsUsage
+    let refusals: [GatewayCodeCount]
+    let errorBreakdown: [GatewayCodeCount]
   }
 
   struct Grant: Decodable, Sendable {
@@ -320,6 +573,39 @@ enum APIModels {
     let vectorRank: Int?
     let cosine: Double?
     let taint: [String]
+  }
+
+  struct HomeContextSettings: Decodable, Sendable {
+    let idleGapMinutes: Int
+    let recentMessages: Int
+    let maxTokens: Int
+  }
+
+  struct ImageModelUsage: Decodable, Sendable {
+    let model: String
+    let requests: Int
+    let succeeded: Int
+    let failed: Int
+    let averageMs: Int?
+    let inputTokens: Int
+    let outputTokens: Int
+  }
+
+  struct ImageUsage: Decodable, Sendable {
+    let requests: Int
+    let succeeded: Int
+    let failed: Int
+    let generated: Int
+    let edited: Int
+    let averageMs: Int?
+    let failures: [ImageUsageFailure]
+    let byModel: [ImageModelUsage]
+  }
+
+  struct ImageUsageFailure: Decodable, Sendable {
+    /// One of: rate_limited, busy, sign_in_required, blocked, error.
+    let reason: String
+    let calls: Int
   }
 
   struct IndexStatus: Decodable, Sendable {
@@ -507,6 +793,11 @@ enum APIModels {
     let undoable: Bool
   }
 
+  struct MemoryExtractionSettings: Decodable, Sendable {
+    let enabled: Bool
+    let everyNTurns: Int
+  }
+
   struct MemoryLine: Decodable, Sendable {
     let id: String
     /// One of: profile, agent.
@@ -518,6 +809,14 @@ enum APIModels {
     let addedAt: Double
     let confirmedAt: Double
     let updatedAt: Double
+  }
+
+  struct MemoryOverview: Decodable, Sendable {
+    let profile: [MemoryLine]
+    let agents: [AgentMemoryDoc]
+    let userUsedTokens: Double
+    let userTokenBudget: Double
+    let usedTokens: Double
   }
 
   struct MemorySuggestion: Decodable, Sendable {
@@ -590,6 +889,66 @@ enum APIModels {
     let name: String
   }
 
+  struct ModelCapability: Decodable, Sendable {
+    let id: String
+    let contextWindow: ModelLimitValue
+    let maxTokens: ModelLimitValue
+  }
+
+  struct ModelLimitValue: Decodable, Sendable {
+    let value: Int?
+    /// One of: custom, detected, built_in, unknown.
+    let source: String
+  }
+
+  struct ModelLimits: Decodable, Sendable {
+    let contextWindow: Int?
+    let maxTokens: Int?
+  }
+
+  struct ModelSetting: Decodable, Sendable {
+    let model: String
+    let firstEventMs: Int
+    let idleMs: Int
+    let totalMs: Int
+  }
+
+  struct ModelSettings: Decodable, Sendable {
+    let fast: ModelSetting
+    let standard: ModelSetting
+    let capabilities: [ModelCapability]
+  }
+
+  struct NotificationSettings: Decodable, Sendable {
+    /// Devices with a Web Push channel.
+    let devices: Int
+    let preview: Bool
+  }
+
+  struct OpenAiOAuthStatus: Decodable, Sendable {
+    let pending: Bool
+    let authorizationUrl: String?
+    let error: String?
+  }
+
+  struct OutputThroughput: Decodable, Sendable {
+    let tokensPerSecond: Double?
+    let measuredCalls: Int
+  }
+
+  struct PackageConnection: Decodable, Sendable {
+    let name: String
+    let url: String
+    /// One of: none, token, oauth.
+    let auth: String
+    let skills: [String]
+  }
+
+  struct PackageSkill: Decodable, Sendable {
+    let name: String
+    let files: [SkillFile]
+  }
+
   struct Passkey: Decodable, Sendable {
     /// The credential id (base64url).
     let id: String
@@ -597,6 +956,15 @@ enum APIModels {
     let createdAt: Int
     let lastUsedAt: Int?
     let synced: Bool
+  }
+
+  struct PluginConnection: Decodable, Sendable {
+    let name: String
+    let connectorId: String?
+    /// One of: pending, needs_auth, ready, error.
+    let status: String
+    let error: String?
+    let connector: Connector?
   }
 
   struct PluginDetail: Decodable, Sendable {
@@ -609,11 +977,19 @@ enum APIModels {
     let builtIn: Bool
     let skillCount: Int
     let connectionCount: Int
-    let package: Value
+    let package: PluginPackage
     let selectedRevision: Int
-    let revisions: [Value]
-    let skills: [Value]
-    let connections: [Value]
+    let revisions: [PluginRevision]
+    let skills: [PluginSkillRef]
+    let connections: [PluginConnection]
+  }
+
+  struct PluginPackage: Decodable, Sendable {
+    let formatVersion: Value
+    let name: String
+    let description: String
+    let skills: [PackageSkill]
+    let mcp: [PackageConnection]
   }
 
   struct PluginPreview: Decodable, Sendable {
@@ -621,9 +997,23 @@ enum APIModels {
     /// One of: create, update.
     let op: String
     let name: String
-    let package: Value
+    let package: PluginPackage
     let fromRevision: Int?
     let diff: String?
+  }
+
+  struct PluginRevision: Decodable, Sendable {
+    let revision: Int
+    /// One of: user, agent.
+    let author: String
+    let sessionId: String?
+    let createdAt: Double
+  }
+
+  struct PluginSkillRef: Decodable, Sendable {
+    let name: String
+    let id: String
+    let reference: String
   }
 
   struct PluginSummary: Decodable, Sendable {
@@ -636,6 +1026,31 @@ enum APIModels {
     let builtIn: Bool
     let skillCount: Int
     let connectionCount: Int
+  }
+
+  struct ProviderConnection: Decodable, Sendable {
+    let id: String
+    let name: String
+    /// One of: openai, openai-compatible, gemini, decision, transcription.
+    let kind: String
+    /// One of: oauth, api_key.
+    let auth: String
+    let connected: Bool
+    let baseUrl: String?
+    /// One of: chat, responses.
+    let api: String?
+    /// One of: systemone, cloudflare.
+    let decisionApi: String?
+    let audioInput: [String]?
+    let models: [String]
+    let imageModels: [String]?
+    let modelInfo: [String: ModelLimits]?
+    let replacedModels: [ReplacedModel]?
+  }
+
+  struct ReplacedModel: Decodable, Sendable {
+    let from: String
+    let to: String
   }
 
   struct Run: Decodable, Sendable {
@@ -667,6 +1082,36 @@ enum APIModels {
     let status: String
     let durationMs: Double?
     let error: String?
+  }
+
+  struct SearchProviderUsage: Decodable, Sendable {
+    let provider: String
+    let providerName: String
+    let succeeded: Int
+    let empty: Int
+    let failed: Int
+    let skipped: Int
+    let fallback: Int
+    let answeredAfterFallback: Int
+    let averageMs: Int?
+    let details: [SearchUsageDetail]
+  }
+
+  struct SearchUsage: Decodable, Sendable {
+    let searches: Int
+    let answered: Int
+    let empty: Int
+    let failed: Int
+    let searchesWithFallback: Int
+    let byProvider: [SearchProviderUsage]
+  }
+
+  struct SearchUsageDetail: Decodable, Sendable {
+    /// One of: succeeded, empty, failed, skipped.
+    let outcome: String
+    let reason: String?
+    let fallback: Bool
+    let calls: Int
   }
 
   struct SelectedSkill: Decodable, Sendable {
@@ -722,6 +1167,41 @@ enum APIModels {
     let memorySuggestions: [MemorySuggestion]?
   }
 
+  struct SessionUsage: Decodable, Sendable {
+    let sessionId: String
+    let summary: UsageTotals
+    let byPurpose: [UsageByPurpose]
+    let byModel: [SessionUsageByModel]
+  }
+
+  struct SessionUsageByModel: Decodable, Sendable {
+    let provider: String
+    let providerName: String
+    let model: String
+    let usage: UsageTotals
+  }
+
+  struct SessionUsageSummary: Decodable, Sendable {
+    let sessionId: String
+    let title: String
+    let agentId: String
+    let usage: UsageTotals
+  }
+
+  struct SkillDetail: Decodable, Sendable {
+    let skill: SkillSummary
+    let version: Int
+    let files: [SkillFile]
+    let versions: [SkillVersionSummary]
+  }
+
+  struct SkillFile: Decodable, Sendable {
+    let path: String
+    /// One of: text, base64.
+    let encoding: String
+    let content: String
+  }
+
   struct SkillPreview: Decodable, Sendable {
     let kind: String
     /// One of: create, update.
@@ -747,6 +1227,15 @@ enum APIModels {
     let plugin: ComponentOwner?
     let createdAt: Double
     let updatedAt: Double
+  }
+
+  struct SkillVersionSummary: Decodable, Sendable {
+    let version: Int
+    /// One of: user, agent.
+    let author: String
+    let sessionId: String?
+    let note: String
+    let createdAt: Double
   }
 
   struct SpaceAccessEntry: Decodable, Sendable {
@@ -929,6 +1418,25 @@ enum APIModels {
     let endedAt: Double?
   }
 
+  struct TimeZoneSettings: Decodable, Sendable {
+    let timeZone: String?
+  }
+
+  struct TitleSettings: Decodable, Sendable {
+    let enabled: Bool
+    let model: String?
+    let `default`: String
+  }
+
+  struct TopSessionsUsage: Decodable, Sendable {
+    /// One of: today, 7d, 30d, month, year, all, custom.
+    let period: String
+    let timezone: String
+    let from: String
+    let to: String
+    let sessions: [SessionUsageSummary]
+  }
+
   struct Trigger: Decodable, Sendable {
     let id: String
     let name: String
@@ -1022,12 +1530,54 @@ enum APIModels {
 
   typealias TriggerStart = Value
 
+  struct UsageByAgent: Decodable, Sendable {
+    let agentId: String?
+    let usage: UsageTotals
+  }
+
+  struct UsageByDay: Decodable, Sendable {
+    let day: String
+    let usage: UsageTotals
+  }
+
+  struct UsageByModel: Decodable, Sendable {
+    let provider: String
+    let providerName: String
+    let model: String
+    let usage: UsageTotals
+    let outputThroughput: OutputThroughput?
+  }
+
+  struct UsageByPurpose: Decodable, Sendable {
+    /// One of: chat, memory, title, agent_task, other.
+    let purpose: String
+    let usage: UsageTotals
+  }
+
   struct UsageCallerSummary: Decodable, Sendable {
     let id: String
     let note: String
     let scopes: [String]
     let revokedAt: Double?
     let lastUsedAt: Double?
+  }
+
+  struct UsageReport: Decodable, Sendable {
+    /// One of: today, 7d, 30d, month, year, all, custom.
+    let period: String
+    let timezone: String
+    let trackingSince: String
+    let from: String
+    let to: String
+    let summary: UsageTotals
+    let byPurpose: [UsageByPurpose]
+    let byModel: [UsageByModel]
+    let byAgent: [UsageByAgent]
+    let daily: [UsageByDay]
+    let search: SearchUsage
+    let images: ImageUsage
+    let embeddings: GatewayEmbeddingsUsage?
+    let reads: GatewayReadsUsage?
   }
 
   struct UsageTotals: Decodable, Sendable {

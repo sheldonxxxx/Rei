@@ -69,22 +69,28 @@ export const SkillSummarySchema = named(
   }),
 );
 true satisfies Same<Static<typeof SkillSummarySchema>, SkillSummary>;
-export const SkillVersionSummarySchema = obj({
-  version: int(),
-  author: oneOf(["user", "agent"]),
-  sessionId: nullable(str()),
-  note: str(),
-  createdAt: num(),
-});
+export const SkillVersionSummarySchema = named(
+  "SkillVersionSummary",
+  obj({
+    version: int(),
+    author: oneOf(["user", "agent"]),
+    sessionId: nullable(str()),
+    note: str(),
+    createdAt: num(),
+  }),
+);
 true satisfies Same<Static<typeof SkillVersionSummarySchema>, SkillVersionSummary>;
 export const SkillsResponseSchema = obj({ skills: arr(SkillSummarySchema) });
 true satisfies Same<Static<typeof SkillsResponseSchema>, SkillsResponse>;
-export const SkillResponseSchema = obj({
-  skill: SkillSummarySchema,
-  version: int(),
-  files: arr(SkillFileSchema),
-  versions: arr(SkillVersionSummarySchema),
-});
+export const SkillResponseSchema = named(
+  "SkillDetail",
+  obj({
+    skill: SkillSummarySchema,
+    version: int(),
+    files: arr(SkillFileSchema),
+    versions: arr(SkillVersionSummarySchema),
+  }),
+);
 true satisfies Same<Static<typeof SkillResponseSchema>, SkillResponse>;
 export const ImportSkillRequestSchema = obj({
   files: opt(arr(SkillFileSchema)),
@@ -169,12 +175,15 @@ const pluginSummaryFields = {
 };
 export const PluginSummarySchema = named("PluginSummary", obj(pluginSummaryFields));
 true satisfies Same<Static<typeof PluginSummarySchema>, PluginSummary>;
-export const PluginRevisionSchema = obj({
-  revision: int(),
-  author: oneOf(["user", "agent"]),
-  sessionId: nullable(str()),
-  createdAt: num(),
-});
+export const PluginRevisionSchema = named(
+  "PluginRevision",
+  obj({
+    revision: int(),
+    author: oneOf(["user", "agent"]),
+    sessionId: nullable(str()),
+    createdAt: num(),
+  }),
+);
 true satisfies Same<Static<typeof PluginRevisionSchema>, PluginRevision>;
 
 // ---- connectors (before plugins' detail, which embeds them) ---------------------------------------------------------
@@ -210,15 +219,18 @@ export const PluginDetailSchema = named(
     package: PluginPackageSchema,
     selectedRevision: int(),
     revisions: arr(PluginRevisionSchema),
-    skills: arr(obj({ name: str(), id: str(), reference: str() })),
+    skills: arr(named("PluginSkillRef", obj({ name: str(), id: str(), reference: str() }))),
     connections: arr(
-      obj({
-        name: str(),
-        connectorId: nullable(str()),
-        status: oneOf(["pending", "needs_auth", "ready", "error"]),
-        error: nullable(str()),
-        connector: opt(ConnectorSchema),
-      }),
+      named(
+        "PluginConnection",
+        obj({
+          name: str(),
+          connectorId: nullable(str()),
+          status: oneOf(["pending", "needs_auth", "ready", "error"]),
+          error: nullable(str()),
+          connector: opt(ConnectorSchema),
+        }),
+      ),
     ),
   }),
 );

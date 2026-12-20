@@ -77,7 +77,7 @@ import type { FetchSetupSettings, SaveFetchSetupSettings } from "../read.ts";
 import { FETCH_PROVIDER_IDS } from "../read.ts";
 import { THINKING_LEVELS } from "../thinking.ts";
 import { OkSchema } from "./auth.ts";
-import { defineRoute } from "./define.ts";
+import { defineRoute, named } from "./define.ts";
 import { AgentCapabilitiesPatchSchema, AgentSchema, ProfileInputSchema, SessionSchema } from "./entities.ts";
 import type { Same } from "./same.ts";
 
@@ -174,13 +174,21 @@ export const ModelsResponseSchema = obj({
 true satisfies Same<Static<typeof ModelsResponseSchema>, ModelsResponse>;
 
 const CapabilitySourceSchema = oneOf(["custom", "detected", "built_in", "unknown"]);
-const LimitValueSchema = obj({ value: nullable(int()), source: CapabilitySourceSchema });
-export const ModelSettingSchema = obj({ model: str(), firstEventMs: int(), idleMs: int(), totalMs: int() });
-export const ModelSettingsResponseSchema = obj({
-  fast: ModelSettingSchema,
-  standard: ModelSettingSchema,
-  capabilities: arr(obj({ id: str(), contextWindow: LimitValueSchema, maxTokens: LimitValueSchema })),
-});
+const LimitValueSchema = named("ModelLimitValue", obj({ value: nullable(int()), source: CapabilitySourceSchema }));
+export const ModelSettingSchema = named(
+  "ModelSetting",
+  obj({ model: str(), firstEventMs: int(), idleMs: int(), totalMs: int() }),
+);
+export const ModelSettingsResponseSchema = named(
+  "ModelSettings",
+  obj({
+    fast: ModelSettingSchema,
+    standard: ModelSettingSchema,
+    capabilities: arr(
+      named("ModelCapability", obj({ id: str(), contextWindow: LimitValueSchema, maxTokens: LimitValueSchema })),
+    ),
+  }),
+);
 true satisfies Same<Static<typeof ModelSettingsResponseSchema>, ModelSettingsResponse>;
 
 /** Chat call deadlines, in milliseconds. */
@@ -231,11 +239,17 @@ export const updateModelSettingsRoute = defineRoute({
 
 // ---- settings -------------------------------------------------------------------------------------------------------
 
-export const TitleSettingsSchema = obj({ enabled: bool(), model: nullable(str()), default: str() });
+export const TitleSettingsSchema = named(
+  "TitleSettings",
+  obj({ enabled: bool(), model: nullable(str()), default: str() }),
+);
 true satisfies Same<Static<typeof TitleSettingsSchema>, TitleSettings>;
 export const UpdateTitleSettingsRequestSchema = obj({ enabled: opt(bool()), model: opt(nullable(str())) });
 true satisfies Same<Static<typeof UpdateTitleSettingsRequestSchema>, UpdateTitleSettingsRequest>;
-export const MemoryExtractionSettingsSchema = obj({ enabled: bool(), everyNTurns: int({ minimum: 2, maximum: 100 }) });
+export const MemoryExtractionSettingsSchema = named(
+  "MemoryExtractionSettings",
+  obj({ enabled: bool(), everyNTurns: int({ minimum: 2, maximum: 100 }) }),
+);
 true satisfies Same<Static<typeof MemoryExtractionSettingsSchema>, MemoryExtractionSettings>;
 export const UpdateMemoryExtractionSchema = obj({
   enabled: opt(bool()),
@@ -247,30 +261,42 @@ true satisfies Same<Static<typeof FirstTimeSetupSettingsSchema>, FirstTimeSetupS
 export const UpdateFirstTimeSetupSchema = obj({ dismissed: bool() });
 true satisfies Same<Static<typeof UpdateFirstTimeSetupSchema>, UpdateFirstTimeSetupRequest>;
 
-const CompactionSchema = obj({
-  enabled: bool(),
-  reserveTokens: int(),
-  keepRecentTokens: int(),
-  backgroundTokens: int(),
-});
-const CompactionPatchSchema = obj({
-  enabled: opt(bool()),
-  reserveTokens: opt(int()),
-  keepRecentTokens: opt(int()),
-  backgroundTokens: opt(int()),
-});
-const HomeContextSchema = obj({ idleGapMinutes: int(), recentMessages: int(), maxTokens: int() });
+const CompactionSchema = named(
+  "CompactionSettings",
+  obj({
+    enabled: bool(),
+    reserveTokens: int(),
+    keepRecentTokens: int(),
+    backgroundTokens: int(),
+  }),
+);
+const CompactionPatchSchema = named(
+  "CompactionOverride",
+  obj({
+    enabled: opt(bool()),
+    reserveTokens: opt(int()),
+    keepRecentTokens: opt(int()),
+    backgroundTokens: opt(int()),
+  }),
+);
+const HomeContextSchema = named(
+  "HomeContextSettings",
+  obj({ idleGapMinutes: int(), recentMessages: int(), maxTokens: int() }),
+);
 const HomeContextPatchSchema = obj({
   idleGapMinutes: opt(int()),
   recentMessages: opt(int()),
   maxTokens: opt(int()),
 });
-export const ContextSettingsSchema = obj({
-  compaction: CompactionSchema,
-  modelOverrides: map(CompactionPatchSchema),
-  home: HomeContextSchema,
-  defaults: obj({ compaction: CompactionSchema, home: HomeContextSchema }),
-});
+export const ContextSettingsSchema = named(
+  "ContextSettings",
+  obj({
+    compaction: CompactionSchema,
+    modelOverrides: map(CompactionPatchSchema),
+    home: HomeContextSchema,
+    defaults: named("ContextDefaults", obj({ compaction: CompactionSchema, home: HomeContextSchema })),
+  }),
+);
 true satisfies Same<Static<typeof ContextSettingsSchema>, ContextSettings>;
 export const UpdateContextSettingsRequestSchema = obj({
   compaction: opt(nullable(CompactionPatchSchema)),
@@ -279,23 +305,29 @@ export const UpdateContextSettingsRequestSchema = obj({
 });
 true satisfies Same<Static<typeof UpdateContextSettingsRequestSchema>, UpdateContextSettingsRequest>;
 
-const BehaviorSettingsSchema = obj({
-  runLimits: obj({ maxModelCalls: int(), maxRunMinutes: int() }),
-  retry: obj({ maxRetries: int(), baseDelaySeconds: int() }),
-  memory: obj({ injectProfile: bool(), injectRecent: bool(), historyHits: int() }),
-  generation: obj({ maxOutputTokens: nullable(int()) }),
-  discovery: obj({ maxConnectorTools: int(), maxSkills: int() }),
-  search: obj({ useOpenAiNativeSearch: bool() }),
-  delegationRouting: obj({ enabled: bool(), model: nullable(str()) }),
-  chat: obj({ whenBusy: oneOf(["steer", "queue"]) }),
-  devices: obj({ downloadLimitMiB: int() }),
-});
+const BehaviorSettingsSchema = named(
+  "BehaviorSettings",
+  obj({
+    runLimits: named("BehaviorRunLimits", obj({ maxModelCalls: int(), maxRunMinutes: int() })),
+    retry: named("BehaviorRetry", obj({ maxRetries: int(), baseDelaySeconds: int() })),
+    memory: named("BehaviorMemory", obj({ injectProfile: bool(), injectRecent: bool(), historyHits: int() })),
+    generation: named("BehaviorGeneration", obj({ maxOutputTokens: nullable(int()) })),
+    discovery: named("BehaviorDiscovery", obj({ maxConnectorTools: int(), maxSkills: int() })),
+    search: named("BehaviorSearch", obj({ useOpenAiNativeSearch: bool() })),
+    delegationRouting: named("BehaviorDelegationRouting", obj({ enabled: bool(), model: nullable(str()) })),
+    chat: named("BehaviorChat", obj({ whenBusy: oneOf(["steer", "queue"]) })),
+    devices: named("BehaviorDevices", obj({ downloadLimitMiB: int() })),
+  }),
+);
 true satisfies Same<Static<typeof BehaviorSettingsSchema>, BehaviorSettings>;
-export const BehaviorSettingsResponseSchema = obj({
-  settings: BehaviorSettingsSchema,
-  defaults: BehaviorSettingsSchema,
-  ceilings: obj({ maxModelCalls: int(), maxRunMinutes: int(), maxRetries: int() }),
-});
+export const BehaviorSettingsResponseSchema = named(
+  "BehaviorSettingsResponse",
+  obj({
+    settings: BehaviorSettingsSchema,
+    defaults: BehaviorSettingsSchema,
+    ceilings: named("BehaviorCeilings", obj({ maxModelCalls: int(), maxRunMinutes: int(), maxRetries: int() })),
+  }),
+);
 true satisfies Same<Static<typeof BehaviorSettingsResponseSchema>, BehaviorSettingsResponse>;
 export const UpdateBehaviorSettingsRequestSchema = nullable(
   obj({
@@ -312,48 +344,57 @@ export const UpdateBehaviorSettingsRequestSchema = nullable(
 );
 true satisfies Same<Static<typeof UpdateBehaviorSettingsRequestSchema>, UpdateBehaviorSettingsRequest>;
 
-export const TimeZoneSettingsSchema = obj({ timeZone: nullable(str()) });
+export const TimeZoneSettingsSchema = named("TimeZoneSettings", obj({ timeZone: nullable(str()) }));
 true satisfies Same<Static<typeof TimeZoneSettingsSchema>, TimeZoneSettings>;
 export const UpdateTimeZoneRequestSchema = obj({
   timeZone: str({ description: "An IANA time zone, such as Asia/Macau." }),
 });
 true satisfies Same<Static<typeof UpdateTimeZoneRequestSchema>, UpdateTimeZoneRequest>;
 
-const BackupRetentionSchema = obj({
-  daily: int({ minimum: 0, maximum: 999 }),
-  weekly: int({ minimum: 0, maximum: 999 }),
-  monthly: int({ minimum: 0, maximum: 999 }),
-});
-export const BackupRunSchema = obj({
-  id: str(),
-  trigger: oneOf(["schedule", "manual"]),
-  status: oneOf(["running", "ok", "failed"]),
-  startedAt: int(),
-  finishedAt: nullable(int()),
-  snapshotId: nullable(str()),
-  bytesAdded: nullable(int()),
-  counts: nullable(map(int())),
-  error: nullable(str()),
-  maintenance: nullable(str()),
-});
+const BackupRetentionSchema = named(
+  "BackupRetention",
+  obj({
+    daily: int({ minimum: 0, maximum: 999 }),
+    weekly: int({ minimum: 0, maximum: 999 }),
+    monthly: int({ minimum: 0, maximum: 999 }),
+  }),
+);
+export const BackupRunSchema = named(
+  "BackupRun",
+  obj({
+    id: str(),
+    trigger: oneOf(["schedule", "manual"]),
+    status: oneOf(["running", "ok", "failed"]),
+    startedAt: int(),
+    finishedAt: nullable(int()),
+    snapshotId: nullable(str()),
+    bytesAdded: nullable(int()),
+    counts: nullable(map(int())),
+    error: nullable(str()),
+    maintenance: nullable(str()),
+  }),
+);
 true satisfies Same<Static<typeof BackupRunSchema>, BackupRun>;
-export const BackupSettingsSchema = obj({
-  available: bool(),
-  enabled: bool(),
-  time: str(),
-  timeZone: str(),
-  retention: BackupRetentionSchema,
-  repository: oneOf(["none", "pending", "ready"]),
-  path: str(),
-  running: bool(),
-  lastRun: nullable(BackupRunSchema),
-  lastSuccessAt: nullable(int()),
-  nextRunAt: nullable(int()),
-  stale: bool(),
-  snapshots: nullable(int()),
-  repositoryBytes: nullable(int()),
-  history: arr(BackupRunSchema),
-});
+export const BackupSettingsSchema = named(
+  "BackupSettings",
+  obj({
+    available: bool(),
+    enabled: bool(),
+    time: str(),
+    timeZone: str(),
+    retention: BackupRetentionSchema,
+    repository: oneOf(["none", "pending", "ready"]),
+    path: str(),
+    running: bool(),
+    lastRun: nullable(BackupRunSchema),
+    lastSuccessAt: nullable(int()),
+    nextRunAt: nullable(int()),
+    stale: bool(),
+    snapshots: nullable(int()),
+    repositoryBytes: nullable(int()),
+    history: arr(BackupRunSchema),
+  }),
+);
 true satisfies Same<Static<typeof BackupSettingsSchema>, BackupSettings>;
 export const UpdateBackupSettingsRequestSchema = obj({
   enabled: opt(bool()),
@@ -548,23 +589,26 @@ export const updateSandboxNetworkRoute = defineRoute({
 const ProviderKindSchema = oneOf(["openai", "openai-compatible", "gemini", "decision", "transcription"]);
 const CustomEndpointApiSchema = oneOf(["chat", "responses"]);
 const DecisionEndpointApiSchema = oneOf(["systemone", "cloudflare"]);
-export const ModelLimitsSchema = obj({ contextWindow: opt(int()), maxTokens: opt(int()) });
+export const ModelLimitsSchema = named("ModelLimits", obj({ contextWindow: opt(int()), maxTokens: opt(int()) }));
 true satisfies Same<Static<typeof ModelLimitsSchema>, ModelLimits>;
-export const ProviderConnectionSchema = obj({
-  id: str(),
-  name: str(),
-  kind: ProviderKindSchema,
-  auth: oneOf(["oauth", "api_key"]),
-  connected: bool(),
-  baseUrl: opt(str()),
-  api: opt(CustomEndpointApiSchema),
-  decisionApi: opt(DecisionEndpointApiSchema),
-  audioInput: opt(arr(str())),
-  models: arr(str()),
-  imageModels: opt(arr(str())),
-  modelInfo: opt(map(ModelLimitsSchema)),
-  replacedModels: opt(arr(obj({ from: str(), to: str() }))),
-});
+export const ProviderConnectionSchema = named(
+  "ProviderConnection",
+  obj({
+    id: str(),
+    name: str(),
+    kind: ProviderKindSchema,
+    auth: oneOf(["oauth", "api_key"]),
+    connected: bool(),
+    baseUrl: opt(str()),
+    api: opt(CustomEndpointApiSchema),
+    decisionApi: opt(DecisionEndpointApiSchema),
+    audioInput: opt(arr(str())),
+    models: arr(str()),
+    imageModels: opt(arr(str())),
+    modelInfo: opt(map(ModelLimitsSchema)),
+    replacedModels: opt(arr(named("ReplacedModel", obj({ from: str(), to: str() })))),
+  }),
+);
 true satisfies Same<Static<typeof ProviderConnectionSchema>, ProviderConnection>;
 export const ProviderConnectionsResponseSchema = obj({ connections: arr(ProviderConnectionSchema) });
 true satisfies Same<Static<typeof ProviderConnectionsResponseSchema>, ProviderConnectionsResponse>;
@@ -690,11 +734,14 @@ export const SaveSearchSetupSettingsSchema = obj({
 true satisfies Same<Static<typeof SaveSearchSetupSettingsSchema>, SaveSearchSetupSettings>;
 
 export const OpenAiOAuthStartResponseSchema = obj({ authorizationUrl: str() });
-export const OpenAiOAuthStatusSchema = obj({
-  pending: bool(),
-  authorizationUrl: opt(str()),
-  error: opt(str()),
-});
+export const OpenAiOAuthStatusSchema = named(
+  "OpenAiOAuthStatus",
+  obj({
+    pending: bool(),
+    authorizationUrl: opt(str()),
+    error: opt(str()),
+  }),
+);
 export type OpenAiOAuthStatus = Static<typeof OpenAiOAuthStatusSchema>;
 export const OpenAiOAuthCallbackRequestSchema = obj({
   url: str({ description: "The address the sign-in page ended on, pasted by the user." }),
@@ -904,24 +951,30 @@ export const codexImagesSignOutRoute = defineRoute({
 
 // ---- embedding ------------------------------------------------------------------------------------------------------
 
-const EmbeddingProfileSchema = obj({
-  id: str(),
-  repository: str(),
-  revision: str(),
-  quant: str(),
-  dims: int(),
-  pooling: oneOf(["mean", "cls", "last", "provider"]),
-  docTemplate: str(),
-  queryTemplate: str(),
-  maxInputTokens: int(),
-  contextTokens: int(),
-});
-export const EmbeddingSetupSettingsSchema = obj({
-  provider: oneOf(["off", "omlx", "openai"]),
-  baseUrl: str(),
-  apiModel: str(),
-  profile: nullable(EmbeddingProfileSchema),
-});
+const EmbeddingProfileSchema = named(
+  "EmbeddingProfile",
+  obj({
+    id: str(),
+    repository: str(),
+    revision: str(),
+    quant: str(),
+    dims: int(),
+    pooling: oneOf(["mean", "cls", "last", "provider"]),
+    docTemplate: str(),
+    queryTemplate: str(),
+    maxInputTokens: int(),
+    contextTokens: int(),
+  }),
+);
+export const EmbeddingSetupSettingsSchema = named(
+  "EmbeddingSetupSettings",
+  obj({
+    provider: oneOf(["off", "omlx", "openai"]),
+    baseUrl: str(),
+    apiModel: str(),
+    profile: nullable(EmbeddingProfileSchema),
+  }),
+);
 true satisfies Same<Static<typeof EmbeddingSetupSettingsSchema>, EmbeddingSetupSettings>;
 export const SaveEmbeddingSetupSettingsSchema = obj({
   provider: oneOf(["off", "omlx", "openai"]),

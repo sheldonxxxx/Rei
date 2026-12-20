@@ -314,106 +314,155 @@ export const UsageQuerySchema = obj({
   from: opt(UsageDaySchema("First UTC day (YYYY-MM-DD) of a custom period.")),
   to: opt(UsageDaySchema("Last UTC day (YYYY-MM-DD) of a custom period; later days count as today.")),
 });
-const GatewayEmbeddingsUsageSchema = obj({
-  calls: int(),
-  ok: int(),
-  errors: int(),
-  inputTokens: nullable(num()),
-  averageMs: nullable(int()),
-});
-const GatewayReadsUsageSchema = obj({
-  calls: int(),
-  ok: int(),
-  errors: int(),
-  averageMs: nullable(int()),
-});
-export const UsageResponseSchema = obj({
-  period: oneOf(USAGE_PERIODS),
-  timezone: lit("UTC"),
-  trackingSince: str(),
-  from: str(),
-  to: str(),
-  summary: UsageTotalsSchema,
-  byPurpose: arr(obj({ purpose: oneOf(USAGE_PURPOSES), usage: UsageTotalsSchema })),
-  byModel: arr(
-    obj({
-      provider: str(),
-      providerName: str(),
-      model: str(),
-      usage: UsageTotalsSchema,
-      outputThroughput: opt(obj({ tokensPerSecond: nullable(num()), measuredCalls: int() })),
-    }),
-  ),
-  byAgent: arr(obj({ agentId: nullable(str()), usage: UsageTotalsSchema })),
-  daily: arr(obj({ day: str(), usage: UsageTotalsSchema })),
-  search: obj({
-    searches: int(),
-    answered: int(),
-    empty: int(),
-    failed: int(),
-    searchesWithFallback: int(),
-    byProvider: arr(
+const GatewayEmbeddingsUsageSchema = named(
+  "GatewayEmbeddingsUsage",
+  obj({
+    calls: int(),
+    ok: int(),
+    errors: int(),
+    inputTokens: nullable(num()),
+    averageMs: nullable(int()),
+  }),
+);
+const GatewayReadsUsageSchema = named(
+  "GatewayReadsUsage",
+  obj({
+    calls: int(),
+    ok: int(),
+    errors: int(),
+    averageMs: nullable(int()),
+  }),
+);
+const UsageByPurposeSchema = named("UsageByPurpose", obj({ purpose: oneOf(USAGE_PURPOSES), usage: UsageTotalsSchema }));
+export const UsageResponseSchema = named(
+  "UsageReport",
+  obj({
+    period: oneOf(USAGE_PERIODS),
+    timezone: lit("UTC"),
+    trackingSince: str(),
+    from: str(),
+    to: str(),
+    summary: UsageTotalsSchema,
+    byPurpose: arr(UsageByPurposeSchema),
+    byModel: arr(
+      named(
+        "UsageByModel",
+        obj({
+          provider: str(),
+          providerName: str(),
+          model: str(),
+          usage: UsageTotalsSchema,
+          outputThroughput: opt(
+            named("OutputThroughput", obj({ tokensPerSecond: nullable(num()), measuredCalls: int() })),
+          ),
+        }),
+      ),
+    ),
+    byAgent: arr(named("UsageByAgent", obj({ agentId: nullable(str()), usage: UsageTotalsSchema }))),
+    daily: arr(named("UsageByDay", obj({ day: str(), usage: UsageTotalsSchema }))),
+    search: named(
+      "SearchUsage",
       obj({
-        provider: str(),
-        providerName: str(),
-        succeeded: int(),
+        searches: int(),
+        answered: int(),
         empty: int(),
         failed: int(),
-        skipped: int(),
-        fallback: int(),
-        answeredAfterFallback: int(),
-        averageMs: nullable(int()),
-        details: arr(
-          obj({
-            outcome: oneOf(["succeeded", "empty", "failed", "skipped"] as const),
-            reason: nullable(str()),
-            fallback: bool(),
-            calls: int(),
-          }),
+        searchesWithFallback: int(),
+        byProvider: arr(
+          named(
+            "SearchProviderUsage",
+            obj({
+              provider: str(),
+              providerName: str(),
+              succeeded: int(),
+              empty: int(),
+              failed: int(),
+              skipped: int(),
+              fallback: int(),
+              answeredAfterFallback: int(),
+              averageMs: nullable(int()),
+              details: arr(
+                named(
+                  "SearchUsageDetail",
+                  obj({
+                    outcome: oneOf(["succeeded", "empty", "failed", "skipped"] as const),
+                    reason: nullable(str()),
+                    fallback: bool(),
+                    calls: int(),
+                  }),
+                ),
+              ),
+            }),
+          ),
         ),
       }),
     ),
-  }),
-  images: obj({
-    requests: int(),
-    succeeded: int(),
-    failed: int(),
-    generated: int(),
-    edited: int(),
-    averageMs: nullable(int()),
-    failures: arr(
-      obj({ reason: oneOf(["rate_limited", "busy", "sign_in_required", "blocked", "error"] as const), calls: int() }),
-    ),
-    byModel: arr(
+    images: named(
+      "ImageUsage",
       obj({
-        model: str(),
         requests: int(),
         succeeded: int(),
         failed: int(),
+        generated: int(),
+        edited: int(),
         averageMs: nullable(int()),
-        inputTokens: int(),
-        outputTokens: int(),
+        failures: arr(
+          named(
+            "ImageUsageFailure",
+            obj({
+              reason: oneOf(["rate_limited", "busy", "sign_in_required", "blocked", "error"] as const),
+              calls: int(),
+            }),
+          ),
+        ),
+        byModel: arr(
+          named(
+            "ImageModelUsage",
+            obj({
+              model: str(),
+              requests: int(),
+              succeeded: int(),
+              failed: int(),
+              averageMs: nullable(int()),
+              inputTokens: int(),
+              outputTokens: int(),
+            }),
+          ),
+        ),
       }),
     ),
+    embeddings: opt(GatewayEmbeddingsUsageSchema),
+    reads: opt(GatewayReadsUsageSchema),
   }),
-  embeddings: opt(GatewayEmbeddingsUsageSchema),
-  reads: opt(GatewayReadsUsageSchema),
-});
+);
 true satisfies Same<Static<typeof UsageResponseSchema>, UsageResponse>;
-export const SessionUsageResponseSchema = obj({
-  sessionId: str(),
-  summary: UsageTotalsSchema,
-  byPurpose: arr(obj({ purpose: oneOf(USAGE_PURPOSES), usage: UsageTotalsSchema })),
-  byModel: arr(obj({ provider: str(), providerName: str(), model: str(), usage: UsageTotalsSchema })),
-});
+export const SessionUsageResponseSchema = named(
+  "SessionUsage",
+  obj({
+    sessionId: str(),
+    summary: UsageTotalsSchema,
+    byPurpose: arr(UsageByPurposeSchema),
+    byModel: arr(
+      named(
+        "SessionUsageByModel",
+        obj({ provider: str(), providerName: str(), model: str(), usage: UsageTotalsSchema }),
+      ),
+    ),
+  }),
+);
 true satisfies Same<Static<typeof SessionUsageResponseSchema>, SessionUsageResponse>;
-export const TopSessionsUsageResponseSchema = obj({
-  period: oneOf(USAGE_PERIODS),
-  timezone: lit("UTC"),
-  from: str(),
-  to: str(),
-  sessions: arr(obj({ sessionId: str(), title: str(), agentId: str(), usage: UsageTotalsSchema })),
-});
+export const TopSessionsUsageResponseSchema = named(
+  "TopSessionsUsage",
+  obj({
+    period: oneOf(USAGE_PERIODS),
+    timezone: lit("UTC"),
+    from: str(),
+    to: str(),
+    sessions: arr(
+      named("SessionUsageSummary", obj({ sessionId: str(), title: str(), agentId: str(), usage: UsageTotalsSchema })),
+    ),
+  }),
+);
 true satisfies Same<Static<typeof TopSessionsUsageResponseSchema>, TopSessionsUsageResponse>;
 export const StorageStatusResponseSchema = obj({
   files: obj({
@@ -480,53 +529,73 @@ export const GatewayUsageQuerySchema = obj({
   to: opt(UsageDaySchema("Last UTC day (YYYY-MM-DD) of a custom period; later days count as today.")),
 });
 
-export const CallerUsageResponseSchema = obj({
-  period: oneOf(USAGE_PERIODS),
-  timezone: lit("UTC"),
-  trackingSince: str(),
-  from: str(),
-  to: str(),
-  caller: nullable(UsageCallerSummarySchema),
-  models: obj({
-    summary: GatewayModelUsageSchema,
-    byModel: arr(obj({ provider: str(), providerName: str(), model: str(), ...gatewayModelUsageFields })),
-  }),
-  byCaller: arr(
-    obj({
-      caller: str(),
-      inputTotal: nullable(num()),
-      inputCached: nullable(num()),
-      outputTotal: nullable(num()),
-      modelCalls: int(),
-      searchCalls: int(),
-      embeddingCalls: int(),
-      readCalls: int(),
-      errors: int(),
-      upstreamLimited: int(),
-      refusals: int(),
-    }),
-  ),
-  search: obj({
-    calls: int(),
-    ok: int(),
-    errors: int(),
-    averageMs: nullable(int()),
-    byProvider: arr(
+export const CallerUsageResponseSchema = named(
+  "GatewayUsage",
+  obj({
+    period: oneOf(USAGE_PERIODS),
+    timezone: lit("UTC"),
+    trackingSince: str(),
+    from: str(),
+    to: str(),
+    caller: nullable(UsageCallerSummarySchema),
+    models: named(
+      "GatewayModels",
       obj({
-        provider: str(),
-        providerName: str(),
+        summary: GatewayModelUsageSchema,
+        byModel: arr(
+          named(
+            "GatewayModelUsageRow",
+            obj({ provider: str(), providerName: str(), model: str(), ...gatewayModelUsageFields }),
+          ),
+        ),
+      }),
+    ),
+    byCaller: arr(
+      named(
+        "GatewayCallerUsage",
+        obj({
+          caller: str(),
+          inputTotal: nullable(num()),
+          inputCached: nullable(num()),
+          outputTotal: nullable(num()),
+          modelCalls: int(),
+          searchCalls: int(),
+          embeddingCalls: int(),
+          readCalls: int(),
+          errors: int(),
+          upstreamLimited: int(),
+          refusals: int(),
+        }),
+      ),
+    ),
+    search: named(
+      "GatewaySearchUsage",
+      obj({
         calls: int(),
         ok: int(),
         errors: int(),
         averageMs: nullable(int()),
+        byProvider: arr(
+          named(
+            "GatewaySearchProviderUsage",
+            obj({
+              provider: str(),
+              providerName: str(),
+              calls: int(),
+              ok: int(),
+              errors: int(),
+              averageMs: nullable(int()),
+            }),
+          ),
+        ),
       }),
     ),
+    embeddings: GatewayEmbeddingsUsageSchema,
+    reads: GatewayReadsUsageSchema,
+    refusals: arr(named("GatewayCodeCount", obj({ code: str(), count: int() }))),
+    errorBreakdown: arr(named("GatewayCodeCount", obj({ code: str(), count: int() }))),
   }),
-  embeddings: GatewayEmbeddingsUsageSchema,
-  reads: GatewayReadsUsageSchema,
-  refusals: arr(obj({ code: str(), count: int() })),
-  errorBreakdown: arr(obj({ code: str(), count: int() })),
-});
+);
 true satisfies Same<Static<typeof CallerUsageResponseSchema>, CallerUsageResponse>;
 
 export const usageRoute = defineRoute({

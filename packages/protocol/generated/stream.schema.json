@@ -1906,6 +1906,93 @@
       "additionalProperties": false,
       "title": "MessageSkill"
     },
+    "PackageConnection": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "auth": {
+          "enum": [
+            "none",
+            "token",
+            "oauth"
+          ]
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "url",
+        "auth",
+        "skills"
+      ],
+      "additionalProperties": false,
+      "title": "PackageConnection"
+    },
+    "PackageSkill": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillFile"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "files"
+      ],
+      "additionalProperties": false,
+      "title": "PackageSkill"
+    },
+    "PluginPackage": {
+      "type": "object",
+      "properties": {
+        "formatVersion": {
+          "const": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageSkill"
+          }
+        },
+        "mcp": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PackageConnection"
+          }
+        }
+      },
+      "required": [
+        "formatVersion",
+        "name",
+        "description",
+        "skills",
+        "mcp"
+      ],
+      "additionalProperties": false,
+      "title": "PluginPackage"
+    },
     "PluginPreview": {
       "type": "object",
       "properties": {
@@ -1922,102 +2009,7 @@
           "type": "string"
         },
         "package": {
-          "type": "object",
-          "properties": {
-            "formatVersion": {
-              "const": 1
-            },
-            "name": {
-              "type": "string"
-            },
-            "description": {
-              "type": "string"
-            },
-            "skills": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "files": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "path": {
-                          "type": "string"
-                        },
-                        "encoding": {
-                          "enum": [
-                            "text",
-                            "base64"
-                          ]
-                        },
-                        "content": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "path",
-                        "encoding",
-                        "content"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "required": [
-                  "name",
-                  "files"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "mcp": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "url": {
-                    "type": "string"
-                  },
-                  "auth": {
-                    "enum": [
-                      "none",
-                      "token",
-                      "oauth"
-                    ]
-                  },
-                  "skills": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  }
-                },
-                "required": [
-                  "name",
-                  "url",
-                  "auth",
-                  "skills"
-                ],
-                "additionalProperties": false
-              }
-            }
-          },
-          "required": [
-            "formatVersion",
-            "name",
-            "description",
-            "skills",
-            "mcp"
-          ],
-          "additionalProperties": false
+          "$ref": "#/$defs/PluginPackage"
         },
         "fromRevision": {
           "type": "integer"
@@ -2313,6 +2305,30 @@
       ],
       "additionalProperties": false,
       "title": "SessionReport"
+    },
+    "SkillFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "encoding": {
+          "enum": [
+            "text",
+            "base64"
+          ]
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "encoding",
+        "content"
+      ],
+      "additionalProperties": false,
+      "title": "SkillFile"
     },
     "SkillPreview": {
       "type": "object",
