@@ -174,7 +174,7 @@ describe("database schema upgrade and PATCH /api/agents/:id", () => {
 
   it("updates partial capabilities, syncs canCreateTriggersForOtherAgents, and emits agent.upserted", async () => {
     server = await startSignedIn();
-    const id = server.host.plane.store.defaultAgentId()!;
+    const id = server.host.plane.store.agents.defaultAgentId()!;
     const sse = await server.sse("/api/stream");
     const res = await server.client.call("PATCH", `/api/agents/${id}`, {
       body: { capabilities: { sandbox: false, triggers: "all", knowledge: "read" } },
@@ -358,7 +358,7 @@ describe("per-agent capability enforcement", () => {
 
   it("enforces chatHistory='own', triggers='own'|'all', and delegation='own'", async () => {
     server = await startSignedIn();
-    const defaultId = server.host.plane.store.defaultAgentId()!;
+    const defaultId = server.host.plane.store.agents.defaultAgentId()!;
     const defaultChat = await chat(server);
     await say(server, defaultChat, "secret alpha project code");
     await settled(server, defaultChat);
@@ -455,7 +455,7 @@ describe("per-agent capability enforcement", () => {
     expect(parts.some((p) => p.type === "image" && p.mimeType === "image/png")).toBe(true);
 
     // browser_upload sandbox source & library off checks via readUploadSource.
-    const sessionRow = server.host.plane.store.getSessionRow(chatId)!;
+    const sessionRow = server.host.plane.store.sessions.getSessionRow(chatId)!;
     await expect(
       readUploadSource(
         { type: "sandbox", path: "file.txt" },
@@ -466,7 +466,7 @@ describe("per-agent capability enforcement", () => {
     ).rejects.toThrow("Sandbox access is disabled");
 
     const { chatId: noLibChat } = await createAgent(server, "NoLib", { library: "off" });
-    const noLibSession = server.host.plane.store.getSessionRow(noLibChat)!;
+    const noLibSession = server.host.plane.store.sessions.getSessionRow(noLibChat)!;
     await expect(
       readUploadSource(
         { type: "library", fileId: "f_1", versionId: "v_1" },

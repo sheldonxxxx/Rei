@@ -488,7 +488,7 @@ export class KnowledgeService {
   actorName(actor: string): string {
     if (actor === "user") return "you";
     if (actor.startsWith("mcp:")) return this.mcpActorLabel?.(actor.slice(4)) ?? "an MCP client";
-    return this.store.getAgent(actor)?.name ?? "an agent";
+    return this.store.agents.getAgent(actor)?.name ?? "an agent";
   }
   #actor(actor: string): KnowledgeActor {
     if (actor === "user") return { kind: "user", id: null, name: "You" };
@@ -496,7 +496,7 @@ export class KnowledgeService {
       const id = actor.slice(4);
       return { kind: "mcp", id, name: this.mcpActorLabel?.(id) ?? "Removed token" };
     }
-    return { kind: "agent", id: actor, name: this.store.getAgent(actor)?.name ?? "Removed agent" };
+    return { kind: "agent", id: actor, name: this.store.agents.getAgent(actor)?.name ?? "Removed agent" };
   }
 
   toPage(row: PageRow): KnowledgePage {
@@ -527,7 +527,7 @@ export class KnowledgeService {
       metadata: JSON.parse(r.metadata_json) as KnowledgeMetadata,
       actor: this.#actor(r.actor),
       sessionId: r.session_id,
-      sessionTitle: r.session_id ? (this.store.getSession(r.session_id)?.title ?? null) : null,
+      sessionTitle: r.session_id ? (this.store.sessions.getSession(r.session_id)?.title ?? null) : null,
       runId: r.run_id,
       external: r.external === 1,
       note: r.note,

@@ -106,7 +106,7 @@ export class ManualCompactions {
         "too_long",
         `Compaction guidance can be at most ${COMPACT_INSTRUCTIONS_MAX} characters.`,
       );
-    const row = store.getSessionRow(sessionId);
+    const row = store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await trees.open(row.tree_id);
     return tree.serial(async () => {
@@ -179,7 +179,7 @@ export class ManualCompactions {
         this.#end(row.session_id, row.request_id, "unknown_after_restart");
         continue;
       }
-      const session = this.#d.store.getSessionRow(row.session_id);
+      const session = this.#d.store.sessions.getSessionRow(row.session_id);
       if (!session) continue;
       try {
         const tree = await this.#d.trees.open(session.tree_id);
@@ -199,14 +199,14 @@ export class ManualCompactions {
       try {
         while (!this.#stopped) {
           const row = this.#rows.get(sessionId, requestId);
-          if (!row || isTerminalCompaction(row.status) || !this.#d.store.getSessionRow(sessionId)) return;
+          if (!row || isTerminalCompaction(row.status) || !this.#d.store.sessions.getSessionRow(sessionId)) return;
           const next = await this.#step(tree, sessionId, requestId, taskId, row);
           if (next === "done") return;
           await new Promise((resolve) => setTimeout(resolve, POLL_MS));
         }
       } catch (error) {
         this.#d.log.error("compaction.track_failed", { error: error instanceof Error ? error.name : "error" });
-        if (!this.#stopped && this.#d.store.getSessionRow(sessionId))
+        if (!this.#stopped && this.#d.store.sessions.getSessionRow(sessionId))
           this.#fail(sessionId, requestId, "compaction_failed", "Compaction could not be followed to its end.");
       } finally {
         this.#tracking.delete(key);

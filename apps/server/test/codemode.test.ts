@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 const treeOf = (s: TestServer, sessionId: string) =>
-  s.host.plane.adapter.trees.get(s.host.plane.store.getSessionRow(sessionId)!.tree_id)!;
+  s.host.plane.adapter.trees.get(s.host.plane.store.sessions.getSessionRow(sessionId)!.tree_id)!;
 const installed = (s: TestServer, sessionId: string): string[] =>
   treeOf(s, sessionId)
     .registry.snapshot()

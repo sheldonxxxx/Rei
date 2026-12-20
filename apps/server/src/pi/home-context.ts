@@ -142,7 +142,7 @@ export function homeMessages(
   pins?: RunPins,
   projection: HomeProjection = {},
 ): unknown {
-  if (!sessionId || !runId || !Array.isArray(messages) || store.getSessionRow(sessionId)?.origin !== "home")
+  if (!sessionId || !runId || !Array.isArray(messages) || store.sessions.getSessionRow(sessionId)?.origin !== "home")
     return messages;
   const run = store.getRun(runId);
   if (!run) return messages;

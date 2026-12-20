@@ -50,7 +50,7 @@ export async function readUploadSource(
   deps: { store?: AppStore; library?: LibraryService; workspaces?: WorkspaceManager },
   context: Context,
 ): Promise<BrowserUploadFile> {
-  const caps = deps.store?.agentCapabilities(session.agent_id);
+  const caps = deps.store?.agents.agentCapabilities(session.agent_id);
   if (source.type === "library") {
     if (caps && caps.library === "off") throw new Error("File Library access is disabled for this agent.");
     const library = deps.library;

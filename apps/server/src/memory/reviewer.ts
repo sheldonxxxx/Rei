@@ -71,7 +71,7 @@ export async function runMemoryReview(
   signal: AbortSignal,
 ): Promise<ReviewOutcome> {
   if (d.runtime.mode === "faux") return { status: "skipped", diagnostic: "FAUX_MODE" };
-  const agent = d.store.getAgentRow(job.agent_id);
+  const agent = d.store.agents.getAgentRow(job.agent_id);
   if (!agent) return { status: "failed", diagnostic: "UNKNOWN_AGENT" };
   const actual = d.store.db.get<{ provider: string; model: string }>(
     "SELECT provider, model FROM steps WHERE run_id = ? AND type = 'llm.call' AND provider IS NOT NULL AND model IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1",

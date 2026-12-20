@@ -259,7 +259,7 @@ describe("clearing a home chat", () => {
     await talk(before.homeSessionId, "HOME-SECRET-ALPHA lives here");
     await talk(before.homeSessionId, tool("memory_add", { text: "Keeps a kept fact" }));
     await memory().history.settle();
-    const oldTree = store().getSessionRowAny(before.homeSessionId)!.tree_id;
+    const oldTree = store().sessions.getSessionRowAny(before.homeSessionId)!.tree_id;
 
     const refused = await del(`/api/sessions/${before.homeSessionId}`);
     expect(refused.status).toBe(409);
@@ -275,7 +275,7 @@ describe("clearing a home chat", () => {
     const fresh = await detail(server, after.homeSessionId);
     expect(fresh.session).toMatchObject({ origin: "home", status: "idle" });
     expect(fresh.messages).toEqual([]);
-    expect(store().getSessionRowAny(after.homeSessionId)!.tree_id).not.toBe(oldTree);
+    expect(store().sessions.getSessionRowAny(after.homeSessionId)!.tree_id).not.toBe(oldTree);
     expect((await sessions(server)).map((s) => s.id)).not.toContain(before.homeSessionId);
     expect((await get(`/api/sessions/${before.homeSessionId}`)).status).toBe(404);
     // What the home chat taught stays (the line keeps its text; its source chat is gone), what it said does not.

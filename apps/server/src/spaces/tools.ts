@@ -109,7 +109,7 @@ export function buildSpacesPointer(spaces: SpaceService, scope: SpaceScope): str
 }
 
 function readIntoSession(store: AppStore, session: SessionRow, space: SpaceSummary): void {
-  if (space.taint.length > 0) store.addTaint(session.id, space.taint);
+  if (space.taint.length > 0) store.sessions.addTaint(session.id, space.taint);
 }
 
 function writeContextOf(store: AppStore, session: SessionRow, toolCallId: string | undefined): SpaceWriteContext {
@@ -148,7 +148,7 @@ function explainError(error: unknown): ToolText {
 export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
   const { treeId, store, spaces, catalog, library, previewHtml } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const guard = (run: () => ToolText): ToolText => {
     try {
       return run();
@@ -446,7 +446,7 @@ export function createSpaceExtension(deps: SpaceToolsDeps): Extension {
 export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
   const { treeId, store, spaces, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const guard = (run: () => ToolText): ToolText => {
     try {
       return run();

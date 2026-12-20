@@ -378,7 +378,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       const target = `${id}/${to}`;
       for (const old of from) {
         for (const agentId of store.agentIdsUsingModel(`${id}/${old}`))
-          store.updateAgentSettings(agentId, { model: target });
+          store.agents.updateAgentSettings(agentId, { model: target });
         if (swap(store.metaGet("title_model"), old)) store.metaSet("title_model", target);
         const currentRouting = behaviorSettings(store, behaviorDefaults).delegationRouting;
         if (swap(currentRouting.model ?? undefined, old)) {
@@ -607,8 +607,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       const existingSessionId = detail.space.pairedSessionId;
       let chosenAgentId: string | undefined;
       let sessionId: string | undefined;
-      if (existingSessionId && (!agentId || store.getSessionRow(existingSessionId)?.agent_id === agentId)) {
-        const existing = store.getSessionRow(existingSessionId);
+      if (existingSessionId && (!agentId || store.sessions.getSessionRow(existingSessionId)?.agent_id === agentId)) {
+        const existing = store.sessions.getSessionRow(existingSessionId);
         if (existing && existing.deleted_at === null && canWriteSpace(existing.agent_id)) {
           chosenAgentId = existing.agent_id;
           sessionId = existing.id;
@@ -618,15 +618,15 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
         const candidates = [
           agentId,
           detail.space.pairedAgentId,
-          store.companion().agentId,
-          ...store.listAgents().map((a) => a.id),
+          store.agents.companion().agentId,
+          ...store.agents.listAgents().map((a) => a.id),
         ].filter((x): x is string => typeof x === "string" && x.length > 0);
-        chosenAgentId = candidates.find((aid) => Boolean(store.getAgent(aid)) && canWriteSpace(aid));
+        chosenAgentId = candidates.find((aid) => Boolean(store.agents.getAgent(aid)) && canWriteSpace(aid));
         if (!chosenAgentId) {
           throw new Error("No agent has read & write access to run this Space worker feed.");
         }
         const created = adapter.createSession(chosenAgentId);
-        store.setSessionTitle(created.id, detail.space.title);
+        store.sessions.setSessionTitle(created.id, detail.space.title);
         spaces.setPairedSession(spaceId, chosenAgentId, created.id);
         sessionId = created.id;
       }
@@ -685,8 +685,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       driver,
       downloadLimitBytes,
       saveDownload: async (sessionId, download) => {
-        const session = store.getSessionRow(sessionId);
-        const creator = (session && store.getAgent(session.agent_id)?.name) || "Agent";
+        const session = store.sessions.getSessionRow(sessionId);
+        const creator = (session && store.agents.getAgent(session.agent_id)?.name) || "Agent";
         const source = download.staged
           ? { name: download.name, type: download.mediaType, chunks: chunksOf(download.staged.stream()) }
           : new File([download.file as Uint8Array<ArrayBuffer>], download.name, { type: download.mediaType });

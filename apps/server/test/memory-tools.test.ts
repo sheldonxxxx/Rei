@@ -145,7 +145,7 @@ describe("the memory tools in a chat you are in", () => {
     server = await startSignedIn();
     const id = await chat(server);
     await setProfile(server, id, "strict");
-    store().addTaint(id, ["external"]);
+    store().sessions.addTaint(id, ["external"]);
     await say(server, id, add("Reads the news at 7"));
     const [ap] = await waitPending(server, id);
     expect(ap).toMatchObject({

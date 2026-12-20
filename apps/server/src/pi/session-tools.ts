@@ -66,10 +66,10 @@ export function createSessionRoleExtension(treeId: string, store: AppStore): Ext
     name: "session_context",
     sections: [
       section("session_role", (input) => {
-        const caller = store.sessionByConversation(treeId, String(input.conversationId));
+        const caller = store.sessions.sessionByConversation(treeId, String(input.conversationId));
         if (!caller) return undefined;
         if (caller.origin === "home") {
-          const delegation = store.agentCapabilities(caller.agent_id).delegation;
+          const delegation = store.agents.agentCapabilities(caller.agent_id).delegation;
           return delegation === "off"
             ? "This is your home chat — the main conversation point with the user. Talk with the user and complete requests directly using your tools. When a trigger result ([Trigger result]) arrives, brief the user directly on what matters instead of assuming they will open and read every trigger session by themselves (or call dismiss_event if nothing warrants their attention). Worker delegation is disabled for this agent."
             : "This is your home chat — the main conversation point with the user. Worker sessions you spawn are your own background assistants, not separate chats the user is expected to monitor. When a worker result ([Session report]) or trigger result ([Trigger result]) arrives, brief the user directly with the key findings and outcomes instead of assuming they will read every session result by themselves (or call dismiss_event if nothing warrants their attention).";
@@ -109,7 +109,7 @@ export function createSessionExtension(
     summary: ToolPolicy["summary"],
   ): ToolPolicy => ({ actionClass, connector: "sessions", operation, summary });
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const withCaller = async (
     conversationId: unknown,
     run: (caller: SessionRow, host: SessionHost) => ToolText | Promise<ToolText>,
@@ -210,7 +210,9 @@ export function createSessionExtension(
       section("delegation", (input) => {
         const caller = callerOf(input.conversationId);
         if (caller?.origin !== "home") return undefined;
-        return store.agentCapabilities(caller.agent_id).delegation === "own" ? DELEGATION_OWN_NOTE : DELEGATION_NOTE;
+        return store.agents.agentCapabilities(caller.agent_id).delegation === "own"
+          ? DELEGATION_OWN_NOTE
+          : DELEGATION_NOTE;
       }),
       // The sessions this one started, so "the hotel session" can be resolved without a tool call.
       section("sessions", (input) => {
@@ -218,7 +220,7 @@ export function createSessionExtension(
           const caller = callerOf(input.conversationId);
           if (!caller) return undefined;
           return sessionsText(
-            store.childrenOf(caller.id).map((child) => ({
+            store.sessions.childrenOf(caller.id).map((child) => ({
               ...child,
               homeMessageId: store.workerAssignment(child.id)?.home_message_id ?? null,
             })),
@@ -235,7 +237,7 @@ export function createSessionExtension(
 /** Kept separate from `sessions` so a home chat with worker delegation off can still dismiss trigger events. */
 export function createHomeEventsExtension(treeId: string, store: AppStore, catalog: ToolCatalog): Extension {
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const dismissEvent = policyTool(
     catalog,
     {

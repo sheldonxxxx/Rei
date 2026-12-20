@@ -335,7 +335,7 @@ function actionMessage(error: BrowserActionError, action: string, element?: stri
 export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
   const { treeId, store, catalog, log, browser, takeovers } = deps;
   const sessionOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
 
   const inspect = async (args: unknown, session: SessionRow): Promise<BrowserFacts> => {
     const pageUrl = browser.page(session.id)?.url;

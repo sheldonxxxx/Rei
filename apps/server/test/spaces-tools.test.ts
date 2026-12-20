@@ -28,7 +28,7 @@ describe("Space agent tools, prompt pointer, skill, scoping, and @Space mentions
   it("supports /demo space creation, validation self-repair, dataOps updates, conflict errors, taint, and rei-spaces skill", async () => {
     server = await startSignedIn();
     const { store, spaces, skills } = server.host.plane;
-    const defaultAgent = store.listAgents()[0]!;
+    const defaultAgent = store.agents.listAgents()[0]!;
 
     // Built-in rei-spaces skill is registered and gated by capabilities.spaces === "read_write"
     expect(skills.list(defaultAgent.id).some((s) => s.id === SPACES_SKILL_ID && s.name === SPACES_SKILL_NAME)).toBe(
@@ -47,7 +47,7 @@ describe("Space agent tools, prompt pointer, skill, scoping, and @Space mentions
     expect(spc.pinned).toBe(true);
 
     // Tainted session updates propagate hadOutsideContent
-    store.addTaint(sessionId, ["external"]);
+    store.sessions.addTaint(sessionId, ["external"]);
     await sayAndSettle(
       server,
       sessionId,

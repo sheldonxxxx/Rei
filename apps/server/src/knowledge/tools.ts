@@ -113,14 +113,14 @@ const KnowledgeReadOutput = obj({
 export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
   const { treeId, store, knowledge, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const scopeOf = (session: SessionRow): KnowledgeScope | null => {
-    const roots = store.agentAllowedKnowledgePageIds(session.agent_id);
+    const roots = store.agents.agentAllowedKnowledgePageIds(session.agent_id);
     return roots === null ? null : knowledge.resolveScope(roots);
   };
   const readInto = (session: SessionRow, page: PageRow): void => {
     const labels = knowledge.taintOf(page);
-    if (labels.length > 0) store.addTaint(session.id, labels);
+    if (labels.length > 0) store.sessions.addTaint(session.id, labels);
   };
   const now = () => store.clock.now();
   const line = (p: PageRow, indent: number): string => formatKnowledgePageLine(p, indent, knowledge, now());
@@ -356,7 +356,7 @@ export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
     sections: [
       section("knowledge", (input) => {
         const session = callerOf(input.conversationId);
-        const mode = session ? store.agentCapabilities(session.agent_id).knowledge : "read_write";
+        const mode = session ? store.agents.agentCapabilities(session.agent_id).knowledge : "read_write";
         const scope = session ? scopeOf(session) : null;
         const baseNote = mode === "read" ? KNOWLEDGE_READ_ONLY_NOTE : KNOWLEDGE_NOTE;
         const note = scope
@@ -376,7 +376,7 @@ export function createKnowledgeExtension(deps: KnowledgeToolsDeps): Extension {
 export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extension {
   const { treeId, store, knowledge, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const writerOf = (session: SessionRow, callId: string | undefined): Writer => {
     const run = store.runningRun(session.id);
     let taint: TaintLabel[] = [];
@@ -394,7 +394,7 @@ export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extensi
     };
   };
   const scopeOf = (session: SessionRow): KnowledgeScope | null => {
-    const roots = store.agentAllowedKnowledgePageIds(session.agent_id);
+    const roots = store.agents.agentAllowedKnowledgePageIds(session.agent_id);
     return roots === null ? null : knowledge.resolveScope(roots);
   };
   /** Section links this write left pointing nowhere: other pages' links to removed headings, and this page's own. */

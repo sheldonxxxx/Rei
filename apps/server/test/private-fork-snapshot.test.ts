@@ -134,7 +134,7 @@ it("isolates a native fixed-cut fork from copied live and queued work", async ()
   expect(modelCalls).toBe(0);
   expect((await copy.inspect(context)).tasks).toHaveLength(0);
 
-  const sourceRow = server.host.plane.store.getSessionRowAny(session)!;
+  const sourceRow = server.host.plane.store.sessions.getSessionRowAny(session)!;
   const source = await copy.conversation(Number(sourceRow.pi_conversation_id) as ConversationId, context);
   const privateFork = await createGuard(policy).fork(
     source!,

@@ -150,7 +150,7 @@ export function fetchDestination(args: { url: string }): string | null {
 export function createWebExtension(deps: WebToolsDeps): Extension {
   const { treeId, store, approvals, catalog, egress, log, documents, networkDecisions } = deps;
   const context = (conversationId: unknown): { session: SessionRow; run: RunRow | undefined } | undefined => {
-    const session = store.sessionByConversation(treeId, String(conversationId));
+    const session = store.sessions.sessionByConversation(treeId, String(conversationId));
     if (!session) return undefined;
     return { session, run: store.runningRun(session.id) };
   };
@@ -368,7 +368,7 @@ export function createWebExtension(deps: WebToolsDeps): Extension {
               localNetworksFor: (hosts) => (publicOnly ? "none" : egress.localNetworksFor(session.agent_id, hosts)),
               checkRedirect: (next) => {
                 const policy = catalog.get("web_fetch");
-                const fresh = store.getSessionRow(session.id);
+                const fresh = store.sessions.getSessionRow(session.id);
                 if (!policy || !fresh) return "The page redirects to another site, which was not followed.";
                 const { decision, grant } = evaluateTool(approvals, fresh, policy, { url: `https://${next}/` });
                 if (decision.kind !== "allow")
@@ -384,7 +384,7 @@ export function createWebExtension(deps: WebToolsDeps): Extension {
             read = result.details;
             redirects = result.redirects;
             // Anything read from outside is outside content to the session.
-            store.addTaint(session.id, ["external"]);
+            store.sessions.addTaint(session.id, ["external"]);
             log.debug("web.fetch", {
               sessionId: session.id,
               runId: run.id,

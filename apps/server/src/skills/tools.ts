@@ -42,7 +42,7 @@ export interface SkillToolsDeps {
 export function createSkillsExtension(deps: SkillToolsDeps): Extension {
   const { treeId, store, skills, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const read = (operation: string, summary: ToolPolicy["summary"]): ToolPolicy => ({
     actionClass: "read_internal",
     connector: SKILLS_CONNECTOR,
@@ -157,7 +157,7 @@ export function createSkillsExtension(deps: SkillToolsDeps): Extension {
     env: ExecutionEnv | undefined,
     context: Context,
   ): Promise<string> {
-    if (!env || !store.agentCapabilities(session.agent_id).sandbox)
+    if (!env || !store.agents.agentCapabilities(session.agent_id).sandbox)
       return "There is no sandbox, so its scripts can't be run; read its other files with read_skill_file.";
     // Workers share the workspace, but loading/updating a skill must not remove another worker's running scripts.
     let root = env.cwd;

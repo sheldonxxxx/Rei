@@ -28,8 +28,10 @@ function fixture(snapshot: () => Promise<ReiConversationViewV2>, closeState: () 
   const logs: string[] = [];
   const row = { id: "ses_1", tree_id: "tr_1", pi_conversation_id: "c1" };
   const store = {
-    getSessionRow: (id: string) => (id === row.id ? row : undefined),
-    getSession: (id: string) => (id === row.id ? { id } : undefined),
+    sessions: {
+      getSessionRow: (id: string) => (id === row.id ? row : undefined),
+      getSession: (id: string) => (id === row.id ? { id } : undefined),
+    },
     events: { subscribe: () => () => undefined },
     runs: { forSession: () => [] },
     manualCompactions: { open: () => [] },

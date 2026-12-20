@@ -136,7 +136,7 @@ export class EgressService {
 
   #verdict(agentId: string, host: string): { via?: "any" | "whitelist"; localNetworks: LocalScope } {
     const { store } = this.#d;
-    const mode = store.getAgent(agentId)?.networkMode ?? "block";
+    const mode = store.agents.getAgent(agentId)?.networkMode ?? "block";
     if (mode === "any") return { via: "any", localNetworks: "all" };
     if (mode !== "whitelist") return { localNetworks: "none" };
     const whitelist = store.sandboxWhitelist();
@@ -151,7 +151,7 @@ export class EgressService {
     const { store, log } = this.#d;
     if ("source" in request) return this.#decideBrowser(request);
     const run = await this.verify(request.token);
-    const session = run ? store.getSessionRow(run.session_id) : undefined;
+    const session = run ? store.sessions.getSessionRow(run.session_id) : undefined;
     if (!run || !session) return { decision: "deny", message: NOT_A_RUN };
     const host = normalizeHost(request.host);
     const { port } = request;
@@ -161,13 +161,13 @@ export class EgressService {
     const verdict = this.#verdict(session.agent_id, host);
     if (!verdict.via) {
       const message =
-        store.getAgent(session.agent_id)?.networkMode === "whitelist"
+        store.agents.getAgent(session.agent_id)?.networkMode === "whitelist"
           ? "The destination is outside the sandbox whitelist."
           : "Sandbox network access is blocked.";
       return this.#deny(run.id, host, message);
     }
 
-    store.addTaint(session.id, ["external"]);
+    store.sessions.addTaint(session.id, ["external"]);
     log.debug("egress.allowed", { sessionId: session.id, runId: run.id, host, port, via: verdict.via });
     return { decision: "allow", localNetworks: verdict.localNetworks };
   }

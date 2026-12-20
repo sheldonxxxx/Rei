@@ -195,7 +195,7 @@ export class TriggerRunner {
           : trigger.landing === "ongoing"
             ? trigger.ongoing_session_id
             : null;
-      let session = earlier ? app.getSessionRow(earlier) : undefined;
+      let session = earlier ? app.sessions.getSessionRow(earlier) : undefined;
       if (!session) {
         const made = app.createTriggerSession({
           agentId: trigger.agent_id,
@@ -205,7 +205,7 @@ export class TriggerRunner {
           hideInList: trigger.hide_in_list === 1,
           workspace: trigger.workspace ?? null,
         });
-        session = app.getSessionRow(made.session.id)!;
+        session = app.sessions.getSessionRow(made.session.id)!;
         treeId = made.treeId;
         if (trigger.landing === "ongoing") store.setOngoingSession(trigger.id, session.id);
       }
@@ -245,8 +245,11 @@ export class TriggerRunner {
     const trigger = store.row(run.trigger_id);
     if (!trigger) return;
     if (run.session_id === null) return;
-    const session = app.getSessionRow(run.session_id);
-    if (!session) return this.#fail(run, trigger, "The chat of this run was deleted.", false);
+    const session = app.sessions.getSessionRow(run.session_id);
+    if (!session) {
+      this.#fail(run, trigger, "The chat of this run was deleted.", false);
+      return;
+    }
     if (app.nonTerminalRuns(session.id).length > 0 || app.isWaiting(session.id)) return;
     const row = app.db.get<{
       id: string | null;
@@ -349,7 +352,7 @@ export class TriggerRunner {
       else if (!denied) {
         // Not reported to the home chat, so it is told like any chat that ran into trouble: on the task's own session
         // (or the home chat when it failed before it had one).
-        const target = fresh.session_id ?? app.getAgent(trigger.agent_id)?.homeSessionId;
+        const target = fresh.session_id ?? app.agents.getAgent(trigger.agent_id)?.homeSessionId;
         if (target)
           app.queueNotify({
             event: "trigger_failed",
@@ -386,8 +389,8 @@ export class TriggerRunner {
     extra: string | null,
   ): void {
     const { app } = this.#d;
-    const home = app.getAgent(trigger.agent_id)?.homeSessionId;
-    if (!home || !app.getSessionRow(home)) return;
+    const home = app.agents.getAgent(trigger.agent_id)?.homeSessionId;
+    if (!home || !app.sessions.getSessionRow(home)) return;
     let result: TriggerMessage | undefined;
     if (text !== null) {
       const message: TriggerMessage = {
@@ -447,7 +450,7 @@ export class TriggerRunner {
         text?: string;
         trigger?: TriggerMessage;
       };
-      if (!note.sessionId || !note.requestId || note.text === undefined || !app.getSessionRow(note.sessionId))
+      if (!note.sessionId || !note.requestId || note.text === undefined || !app.sessions.getSessionRow(note.sessionId))
         return app.finishOutbox(row.id, "dropped");
       await host.noteInHome(note.sessionId, note.requestId, note.text, note.trigger);
       app.finishOutbox(row.id, "delivered");

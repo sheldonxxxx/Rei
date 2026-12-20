@@ -132,8 +132,8 @@ export class BackgroundMemoryReview {
       !event.run_id ||
       !event.input_entry_id ||
       !event.cut_entry_id ||
-      !store.getSessionRow(event.session_id) ||
-      store.agentCapabilities(event.agent_id).memory !== "read_write"
+      !store.sessions.getSessionRow(event.session_id) ||
+      store.agents.agentCapabilities(event.agent_id).memory !== "read_write"
     )
       return;
     store.db.run(
@@ -164,7 +164,7 @@ export class BackgroundMemoryReview {
   }
   #schedule(sessionId: string): void {
     const { store, background } = this.#d;
-    if (!store.getSessionRow(sessionId)) return;
+    if (!store.sessions.getSessionRow(sessionId)) return;
     for (;;) {
       const rows = store.db.all<SourceRow>(
         "SELECT * FROM memory_review_sources WHERE session_id=? AND job_id IS NULL ORDER BY seq LIMIT ?",
@@ -199,7 +199,7 @@ export class BackgroundMemoryReview {
       provider: string | null;
       model: string | null;
     };
-    const source = job.session_id ? store.getSessionRow(job.session_id) : undefined;
+    const source = job.session_id ? store.sessions.getSessionRow(job.session_id) : undefined;
     if (!source || !payload.provider || !payload.model) throw new Error("SOURCE_MODEL_UNAVAILABLE");
     if (!runtime.models.getModel(payload.provider, payload.model)) throw new Error("SOURCE_MODEL_UNAVAILABLE");
     await runtime.refreshCredential();
@@ -218,7 +218,7 @@ export class BackgroundMemoryReview {
       if (signal.aborted) return false;
       return (
         this.enabled() &&
-        store.agentCapabilities(job.agent_id).memory === "read_write" &&
+        store.agents.agentCapabilities(job.agent_id).memory === "read_write" &&
         rows.every(
           (row) =>
             store.db.get(

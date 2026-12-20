@@ -347,7 +347,7 @@ export class ApprovalStore {
       );
       const parent =
         input.session.origin === "spawned" && input.session.parent_session_id
-          ? this.app.getSessionRow(input.session.parent_session_id)
+          ? this.app.sessions.getSessionRow(input.session.parent_session_id)
           : undefined;
       if (parent) this.app.addApprovalMessage(parent.id, null, text, approval);
       this.app.events.append(GLOBAL_STREAM, { type: "approval.upserted", approval });
@@ -544,7 +544,7 @@ export class ApprovalStore {
       let grant: Grant | undefined;
       if (length === "trigger") {
         // Not a grant: the call joins the allow list of the trigger this session is a run of, then re-runs like "once".
-        const triggerId = this.app.getSessionRow(row.session_id)?.trigger_id;
+        const triggerId = this.app.sessions.getSessionRow(row.session_id)?.trigger_id;
         if (!triggerId || !this.onTriggerAllow)
           throw badRequest("bad_length", "That approval is not part of a trigger's run.");
         this.onTriggerAllow(triggerId, {
@@ -581,7 +581,7 @@ export class ApprovalStore {
       }
       if (resumesTool(row)) return { approval, runId: undefined, grant };
       const n = row.seq;
-      const accepted = this.app.getSessionRow(row.session_id)
+      const accepted = this.app.sessions.getSessionRow(row.session_id)
         ? this.app.queueAdmission({
             sessionId: row.session_id,
             requestId: `approval:${row.id}`,

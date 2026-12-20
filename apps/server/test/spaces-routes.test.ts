@@ -12,7 +12,7 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
   it("supports full Space lifecycle, zero-LLM mutate, paired-session actions, and access control", async () => {
     server = await startSignedIn();
     const { store } = server.host.plane;
-    const defaultAgent = store.listAgents()[0]!;
+    const defaultAgent = store.agents.listAgents()[0]!;
 
     // Create a second agent so we can test access toggles
     const secondRes = await server.client.post("/api/agents", { name: "Planner", avatar: "bot:default" });
@@ -117,8 +117,8 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     });
     expect(denyRes.status).toBe(200);
     expect(denyRes.body.agents.find((a: { agentId: string }) => a.agentId === secondId)?.hasAccess).toBe(false);
-    expect(store.agentAllowedSpaceIds(secondId)).toEqual([]);
-    expect(store.agentAllowedSpaceIds(defaultAgent.id)).toBeNull();
+    expect(store.agents.agentAllowedSpaceIds(secondId)).toEqual([]);
+    expect(store.agents.agentAllowedSpaceIds(defaultAgent.id)).toBeNull();
 
     // Restore revision 1
     const revRes = await server.client.post(`/api/spaces/${spaceId}/restore-revision`, { revision: 1 });

@@ -131,7 +131,7 @@ export class MemoryLines {
   usedTokens(agentId?: AgentId): number {
     const profile = this.tokens("profile", null);
     if (agentId !== undefined) return profile + this.tokens("agent", agentId);
-    return profile + Math.max(0, ...this.#store.listAgents().map((a) => this.tokens("agent", a.id)));
+    return profile + Math.max(0, ...this.#store.agents.listAgents().map((a) => this.tokens("agent", a.id)));
   }
 
   revision(): number {
@@ -141,7 +141,7 @@ export class MemoryLines {
   response(): MemoryResponse {
     return {
       profile: this.lines("profile", null),
-      agents: this.#store.listAgents().map((a) => ({
+      agents: this.#store.agents.listAgents().map((a) => ({
         agentId: a.id,
         lines: this.lines("agent", a.id),
         usedTokens: this.tokens("agent", a.id),
@@ -207,7 +207,7 @@ export class MemoryLines {
   }
   #agent(doc: MemoryDoc, agentId: AgentId | null | undefined): AgentId | null {
     if (doc === "profile") return null;
-    if (!agentId || !this.#store.getAgent(agentId)) throw bad("unknown_agent", "No such agent.");
+    if (!agentId || !this.#store.agents.getAgent(agentId)) throw bad("unknown_agent", "No such agent.");
     return agentId;
   }
   /** Shortening or removing oversized data remains possible. */
@@ -471,7 +471,7 @@ export class MemoryLines {
     try {
       return this.#store.tx(() => {
         if (authority.revision !== this.revision()) return fail("CAS_CONFLICT");
-        if (!this.#store.getAgent(authority.agentId)) return fail("UNKNOWN_AGENT");
+        if (!this.#store.agents.getAgent(authority.agentId)) return fail("UNKNOWN_AGENT");
         if (
           authority.jobId &&
           !authority.validateSources &&

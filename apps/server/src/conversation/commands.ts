@@ -134,7 +134,7 @@ export class ConversationCommands {
   }
 
   async #session(sessionId: string): Promise<{ row: SessionRow; tree: OpenTree }> {
-    const row = this.#d.store.getSessionRow(sessionId);
+    const row = this.#d.store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
     const tree = await this.#d.trees.open(row.tree_id);
     return { row, tree };
@@ -181,7 +181,7 @@ export class ConversationCommands {
         skillBlocks = await prep.prepare(resolved, {
           treeId: row.tree_id,
           runId,
-          sandbox: store.agentCapabilities(row.agent_id).sandbox,
+          sandbox: store.agents.agentCapabilities(row.agent_id).sandbox,
         });
         skills = resolved.map(({ id, version, name }) => ({ id, version, name }));
       }
@@ -278,7 +278,7 @@ export class ConversationCommands {
       record.inputDigest = inputDigest(digestText);
       await trees.prepareCall(tree, ts);
       if (input.report && !store.isCurrentWorkerResult(input.report)) throw new AdmissionDeferred();
-      const latest = store.getSessionRow(row.id) ?? row;
+      const latest = store.sessions.getSessionRow(row.id) ?? row;
       const currentWorkspace = parseWorkspace(latest.workspace);
       if (
         (input.role === "user" || input.role === "trigger") &&
@@ -387,7 +387,7 @@ export class ConversationCommands {
    */
   async cancel(sessionId: string, options: { withdrawAll?: boolean } = {}): Promise<{ cancelledRunId: string | null }> {
     const { store } = this.#d;
-    const row = store.getSessionRow(sessionId) ?? store.getSessionRowAny(sessionId);
+    const row = store.sessions.getSessionRow(sessionId) ?? store.sessions.getSessionRowAny(sessionId);
     if (!row) return { cancelledRunId: null };
     const runs = store.runs.nonTerminal(sessionId);
     const target = runs.find((r) => r.status === "running") ?? runs[0];

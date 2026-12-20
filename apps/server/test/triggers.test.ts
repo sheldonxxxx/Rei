@@ -27,8 +27,8 @@ afterEach(async () => {
 });
 const plane = () => server!.host.plane;
 const T = () => plane().triggers;
-const agent = () => plane().store.defaultAgentId()!;
-const home = () => plane().store.getAgent(agent())!.homeSessionId;
+const agent = () => plane().store.agents.defaultAgentId()!;
+const home = () => plane().store.agents.getAgent(agent())!.homeSessionId;
 let n = 0;
 const make = (over: Partial<TriggerFields> = {}, agentId = agent()): Trigger =>
   T().store.create({
@@ -406,14 +406,14 @@ describe("trigger runs", () => {
     T().runner.holdNotes = true;
     fireAt(t);
     const source = await finished(t.id);
-    plane().store.addTaint(source.session_id!, ["external"]);
+    plane().store.sessions.addTaint(source.session_id!, ["external"]);
     expect((await detail(server, home())).messages).toHaveLength(0);
     expect(plane().store.db.all("SELECT id FROM outbox WHERE kind = 'notify'")).toHaveLength(0);
-    const preview = plane().store.getSession(home())!.preview;
+    const preview = plane().store.sessions.getSession(home())!.preview;
     // Acceptance happens immediately, before the assistant's asynchronous reply can be streamed.
     T().runner.holdNotes = false;
     T().runner.deliverNotes();
-    expect(plane().store.getSession(home())!.preview).toBe(preview);
+    expect(plane().store.sessions.getSession(home())!.preview).toBe(preview);
     await T().runner.idle();
     const reaction = await settled(server, home());
     expect(reaction.runs).toHaveLength(1);
@@ -768,11 +768,11 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
   it("opts in the creator, previews the target, and runs the trigger as the target", async () => {
     server = await startSignedIn();
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
-    plane().store.updateAgentSettings(target.id, { defaultProfile: "strict" });
+    plane().store.agents.updateAgentSettings(target.id, { defaultProfile: "strict" });
     const id = await chat(server);
     await setProfile(server, id, "strict");
     const delegated = tool("create_trigger", { ...draft, agentId: target.id });
-    expect(plane().store.getAgent(agent())!.canCreateTriggersForOtherAgents).toBe(false);
+    expect(plane().store.agents.getAgent(agent())!.canCreateTriggersForOtherAgents).toBe(false);
     await say(server, id, delegated);
     await settled(server, id, 1);
     expect(toolResults(server, id).at(-1)!.text).toMatch(/Enable .*Manage triggers for other agents/);
@@ -801,7 +801,7 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     expect(created).toMatchObject({ agentId: target.id, profile: "strict" });
     const run = T().scheduler.runNow(created!.id);
     const runSessionId = await sessionOfRun(run.id);
-    expect(plane().store.getSessionRow(runSessionId)?.agent_id).toBe(target.id);
+    expect(plane().store.sessions.getSessionRow(runSessionId)?.agent_id).toBe(target.id);
     expect((await finished(created!.id)).status).toBe("succeeded");
   });
 
@@ -810,10 +810,10 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: target } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     const id = await chat(server);
     await setProfile(server, id, "strict");
-    plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: true });
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: true });
     await say(server, id, tool("create_trigger", { ...draft, agentId: target.id }));
     await waitPending(server, id, 1);
-    plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: false });
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: false });
     await approve(server, id);
     expect(T().store.list()).toEqual([]);
     expect(toolResults(server, id).at(-1)!.text).toMatch(/Enable .*Manage triggers for other agents/);
@@ -897,7 +897,8 @@ describe("create_trigger, update_trigger and delete_trigger in a chat", () => {
     const { agent: other } = plane().store.createAgent({ name: "Researcher", avatar: "R", instructions: "" });
     return { other, theirs: make({ name: "Their check", ...over }, other.id) };
   };
-  const permit = (on: boolean) => plane().store.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
+  const permit = (on: boolean) =>
+    plane().store.agents.updateAgentSettings(agent(), { canCreateTriggersForOtherAgents: on });
 
   it("without the permission, another agent's trigger is neither listed nor changeable", async () => {
     server = await startSignedIn();
@@ -1500,27 +1501,27 @@ describe("trigger visibility and home-chat guidance", () => {
     expect(stepPayloads(server, dailyRun.session_id!)[0]).toContain("reads your final reply directly in this chat");
 
     const defaultPage = plane()
-      .store.sessionPage(agent(), undefined)
+      .store.sessions.sessionPage(agent(), undefined)
       .sessions.map((s) => s.id);
     expect(defaultPage).toContain(dailyRun.session_id);
     expect(defaultPage).not.toContain(checkRun.session_id);
 
     const allPage = plane()
-      .store.sessionPage(agent(), undefined, 30, { triggers: true })
+      .store.sessions.sessionPage(agent(), undefined, 30, { triggers: true })
       .sessions.map((s) => s.id);
     expect(allPage).toContain(dailyRun.session_id);
     expect(allPage).toContain(checkRun.session_id);
 
     // Switching report updates default hideInList and syncs existing sessions without changing updated_at.
-    const beforeUpdatedAt = plane().store.getSessionRow(dailyRun.session_id!)!.updated_at;
+    const beforeUpdatedAt = plane().store.sessions.getSessionRow(dailyRun.session_id!)!.updated_at;
     const switched = await server.client.call("PATCH", `/api/triggers/${daily.id}`, { body: { report: "on_change" } });
     expect(switched.status).toBe(200);
     expect(switched.body.trigger).toMatchObject({ report: "on_change", hideInList: true });
-    expect(plane().store.getSession(dailyRun.session_id!)!.hideInList).toBe(true);
-    expect(plane().store.getSessionRow(dailyRun.session_id!)!.updated_at).toBe(beforeUpdatedAt);
+    expect(plane().store.sessions.getSession(dailyRun.session_id!)!.hideInList).toBe(true);
+    expect(plane().store.sessions.getSessionRow(dailyRun.session_id!)!.updated_at).toBe(beforeUpdatedAt);
     expect(
       plane()
-        .store.sessionPage(agent(), undefined)
+        .store.sessions.sessionPage(agent(), undefined)
         .sessions.map((s) => s.id),
     ).not.toContain(dailyRun.session_id);
 

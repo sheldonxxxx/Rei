@@ -133,12 +133,12 @@ describe("agent instructions", () => {
   it("edits are logged, readable per session, and restorable from history", () => {
     const { store, agent } = fixture();
     const id = agent.agent.id;
-    store.updateAgentSettings(id, { instructions: "Be brief." });
-    store.updateAgentSettings(id, { instructions: "Be formal." });
+    store.agents.updateAgentSettings(id, { instructions: "Be brief." });
+    store.agents.updateAgentSettings(id, { instructions: "Be formal." });
     expect(store.instructionsOf(agent.session.id)).toBe("Be formal.");
     const history = store.instructionHistory(id);
     expect(history.map((h) => h.text)).toEqual(["Be brief.", expect.any(String)]);
-    store.updateAgentSettings(id, { instructions: history[0]!.text });
+    store.agents.updateAgentSettings(id, { instructions: history[0]!.text });
     expect(store.instructionsOf(agent.session.id)).toBe("Be brief.");
   });
 });
