@@ -121,16 +121,17 @@ final class ProviderOpenAISignIn {
         guard let self, !Task.isCancelled, self.generation == mine else { return }
         do {
           let status = try await self.model.api.call("providers/openai/oauth/status")
+            .decoded(APIModels.OpenAiOAuthStatus.self)
           guard !Task.isCancelled, self.generation == mine else { return }
-          self.pending = status["pending"].flag
+          self.pending = status.pending
           if self.pending {
-            if !status["authorizationUrl"].text.isEmpty { self.authorizationURL = status["authorizationUrl"].text }
+            if let address = status.authorizationUrl, !address.isEmpty { self.authorizationURL = address }
             notifyNow = true
             continue
           }
           self.authorizationURL = ""
-          if !status["error"].text.isEmpty {
-            self.error = status["error"].text
+          if let failure = status.error, !failure.isEmpty {
+            self.error = failure
           } else if notifyNow {
             self.connected = true
           }
