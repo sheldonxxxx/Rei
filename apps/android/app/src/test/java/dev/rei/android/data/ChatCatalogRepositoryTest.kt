@@ -89,7 +89,7 @@ class ChatCatalogRepositoryTest {
     }
 
     private fun sessionJson(id: String, title: String, pinned: Boolean = false) =
-        """{"id":"$id","agentId":"a1","title":"$title","preview":"","origin":"user","status":"idle","unread":0,"pinned":$pinned,"updatedAt":2}"""
+        """{"id":"$id","agentId":"a1","origin":"user","pinned":$pinned,"title":"$title","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":2}"""
 
     @Test
     fun mutationsDoNotBlockBehindInFlightCatalogLoadAndDeleteClearsDrafts() = runBlocking {
@@ -189,7 +189,7 @@ class ChatCatalogRepositoryTest {
         val attempts = AtomicInteger()
         val old = sessionJson("home", "Old Home").replace("\"user\"", "\"home\"")
         val fresh = sessionJson("fresh", "Fresh Home").replace("\"user\"", "\"home\"")
-        val fork = sessionJson("fork", "Branch").dropLast(1) + ""","forkedFrom":{"sessionId":"home"}}"""
+        val fork = sessionJson("fork", "Branch").replace(""""forkedFrom":null""", """"forkedFrom":{"sessionId":"home","messageId":"m1"}""")
         val separate = sessionJson("separate", "Separate")
         fun agent(homeId: String) = """{"id":"a1","name":"Planner","homeSessionId":"$homeId"}"""
         fun snapshot(homeId: String, sessions: String) =
