@@ -58,6 +58,7 @@ struct Checks {
       }
     }
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
+    try responseFixtureChecks()
     markdownEmbedChecks()
     try linkChecks()
     browserPairingChecks()
@@ -1086,4 +1087,57 @@ final class Echo: @unchecked Sendable {
   var text: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
   var code: Int32? { lock.withLock { exitCode } }
   var line: String? { lock.withLock { lastLine } }
+}
+
+/// The sample answers in packages/protocol/fixtures/responses.json, which the server checks against the contract,
+/// decoded with the generated models the settings pages and Space detail read. Each name has a full and a minimal answer.
+extension Checks {
+  static func responseFixtureChecks() throws {
+    let fixtures = try JSONDecoder().decode(
+      Value.self, from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/responses.json")))
+    var decoded = 0
+    func check<T: Decodable>(_ name: String, _ type: T.Type) throws {
+      let examples = fixtures[name].list
+      guard examples.count == 2 else { throw ClientError.server("Response fixture \(name) needs a full and a minimal answer") }
+      for (index, example) in examples.enumerated() {
+        do { _ = try example.decoded(T.self) } catch {
+          throw ClientError.server("Response fixture \(name)[\(index)] does not decode: \(error)")
+        }
+      }
+      // An answer without a field the contract requires must not decode. A required field that may be null decodes
+      // as nil when missing, so the check drops a field the minimal answer gives a value.
+      if case .object(var fields) = examples[1], let required = fields.keys.sorted().first(where: { fields[$0] != .null }) {
+        fields[required] = nil
+        if (try? Value.object(fields).decoded(T.self)) != nil {
+          throw ClientError.server("Response fixture \(name) decodes without \(required)")
+        }
+      }
+      decoded += 1
+    }
+    try check("MemoryOverview", APIModels.MemoryOverview.self)
+    try check("MemoryChange", APIModels.MemoryChange.self)
+    try check("MemoryExtractionSettings", APIModels.MemoryExtractionSettings.self)
+    try check("IndexStatus", APIModels.IndexStatus.self)
+    try check("MemorySetupSettings", APIModels.MemorySetupSettings.self)
+    try check("Grant", APIModels.Grant.self)
+    try check("SandboxNetworkSettings", APIModels.SandboxNetworkSettings.self)
+    try check("Trigger", APIModels.Trigger.self)
+    try check("TriggerRunSummary", APIModels.TriggerRunSummary.self)
+    try check("EventSource", APIModels.EventSource.self)
+    try check("UsageReport", APIModels.UsageReport.self)
+    try check("TopSessionsUsage", APIModels.TopSessionsUsage.self)
+    try check("GatewayUsage", APIModels.GatewayUsage.self)
+    try check("UsageCallerSummary", APIModels.UsageCallerSummary.self)
+    try check("ModelSettings", APIModels.ModelSettings.self)
+    try check("ModelCatalog", APIModels.ModelCatalog.self)
+    try check("ProviderConnection", APIModels.ProviderConnection.self)
+    try check("EmbeddingSetupSettings", APIModels.EmbeddingSetupSettings.self)
+    try check("OpenAiOAuthStatus", APIModels.OpenAiOAuthStatus.self)
+    try check("SpaceDetail", APIModels.SpaceDetail.self)
+    let named = fixtures.fields.keys.filter { !$0.hasPrefix("_") }
+    guard decoded == named.count else {
+      throw ClientError.server("Response fixtures has \(named.count) answers but the Mac checks decode \(decoded)")
+    }
+    print("PASS \(decoded) response fixtures decode with the generated models")
+  }
 }
