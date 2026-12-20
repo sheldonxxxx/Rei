@@ -34,6 +34,7 @@ enum SandboxProfile {
     buildCaches: [String],
     sandboxNetwork: Bool,
     piEnvBinary: String,
+    cacheRoot: String = SandboxProfile.cacheRoot(),
     home: String = NSHomeDirectory(),
     tempDir: String = NSTemporaryDirectory(),
     user: String = NSUserName()
@@ -106,7 +107,13 @@ enum SandboxProfile {
       }
     }
 
-    // Build caches (read + write).
+    // The sandbox's own caches (read + write): only sandboxed commands use them, see `cacheEnvironment`.
+    let resolvedCacheRoot = resolve(cacheRoot, home: home)
+    if allowed(resolvedCacheRoot, denied: denied, home: home) {
+      lines.append("(allow file-read* file-write* file-map-executable (subpath \"\(escape(resolvedCacheRoot))\"))")
+    }
+
+    // Shared build caches the owner added (read + write).
     for raw in buildCaches {
       let resolved = resolve(raw, home: home)
       if allowed(resolved, denied: denied, home: home) {
@@ -136,6 +143,10 @@ enum SandboxProfile {
       let resolved = resolve(folder.path, home: home)
       lines.append("(deny file-write* (subpath \"\(escape(resolved))\"))")
     }
+    // Git files that run commands outside the sandbox (hooks, config) stay read-only in every writable folder.
+    for folder in validFolders where !folder.readOnly {
+      lines.append(gitRule(writableFolder: resolve(folder.path, home: home)))
+    }
 
     // Local sockets for build tools and dev servers.
     lines.append("(allow system-socket)")
@@ -153,6 +164,72 @@ enum SandboxProfile {
     }
 
     return lines.joined(separator: "\n") + "\n"
+  }
+
+  /// Where sandboxed commands keep their package and compiler caches: Rei Link's own cache folder, which no tool
+  /// outside the sandbox reads, so nothing a sandboxed command puts there runs later without the sandbox.
+  static func cacheRoot(home: String = NSHomeDirectory()) -> String {
+    home + "/Library/Caches/org.rei.link/sandbox"
+  }
+
+  /// Environment that points package managers and compilers at the sandbox's own caches instead of the owner's
+  /// shared ones (`~/.npm`, `~/.cache`, `~/.cargo`, `~/go`, `~/Library/Caches/...`), which hold code that runs later
+  /// with no sandbox: npx and uvx MCP servers, toolchains, crate and module sources, compiled build outputs.
+  static func cacheEnvironment(root: String) -> [String: String] {
+    [
+      "npm_config_cache": root + "/npm",
+      "YARN_CACHE_FOLDER": root + "/yarn",
+      "npm_config_store_dir": root + "/pnpm-store",
+      "BUN_INSTALL_CACHE_DIR": root + "/bun",
+      "XDG_CACHE_HOME": root + "/xdg",
+      "PIP_CACHE_DIR": root + "/pip",
+      "UV_CACHE_DIR": root + "/uv/cache",
+      "UV_TOOL_DIR": root + "/uv/tools",
+      "UV_PYTHON_INSTALL_DIR": root + "/uv/python",
+      "CARGO_HOME": root + "/cargo",
+      "GOPATH": root + "/go",
+      "GOMODCACHE": root + "/go/pkg/mod",
+      "GOCACHE": root + "/go/build",
+    ]
+  }
+
+  /// Denies writes to the git files that make git run a command, or read them from elsewhere, under a writable
+  /// folder: the `.git` entry itself (a new or swapped repository, or a `.git` file pointing elsewhere), hooks,
+  /// `config`, `config.worktree`, their lock files and `commondir`, including submodule and worktree git folders.
+  /// Names match in any letter case, because APFS ignores case.
+  static func gitRule(writableFolder resolved: String) -> String {
+    let regexes = gitPatterns(writableFolder: resolved).map { "(regex \"\(escape($0))\")" }
+    return "(deny file-write* \(regexes.joined(separator: " ")))"
+  }
+
+  /// The regular expressions of `gitRule`, as the sandbox reads them.
+  static func gitPatterns(writableFolder resolved: String) -> [String] {
+    let base = "^" + regexEscape(resolved) + "/(.*/)?\\." + anyCase("git")
+    let nested = "(" + anyCase("modules") + "/.+/|" + anyCase("worktrees") + "/[^/]+/)?"
+    let files = [
+      anyCase("hooks") + "(/.*)?",
+      anyCase("config") + "(\\." + anyCase("worktree") + ")?(\\." + anyCase("lock") + ")?",
+      anyCase("commondir"),
+    ].joined(separator: "|")
+    return [base + "$", base + "/" + nested + "(" + files + ")$"]
+  }
+
+  /// Escapes POSIX extended regular expression metacharacters so a path matches only itself.
+  static func regexEscape(_ path: String) -> String {
+    var out = ""
+    for character in path {
+      if ".[]()*+?{}|^$\\".contains(character) { out.append("\\") }
+      out.append(character)
+    }
+    return out
+  }
+
+  /// `[gG][iI][tT]` for `git`: letters match in either case, anything else as itself.
+  private static func anyCase(_ word: String) -> String {
+    word.map { character in
+      let lower = character.lowercased(), upper = character.uppercased()
+      return lower == upper ? String(character) : "[\(lower)\(upper)]"
+    }.joined()
   }
 
   /// Writes a profile to a `0600` temporary file for `sandbox-exec -f`.

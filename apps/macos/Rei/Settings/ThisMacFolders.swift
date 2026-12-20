@@ -129,7 +129,7 @@ struct ThisMacFolders: View {
       } header: {
         Text("Build caches")
       } footer: {
-        Text("Writable package and compiler caches used by sandboxed commands.")
+        Text("Sandboxed commands already keep their own caches. Add a shared cache only if nothing outside the sandbox runs code from it.")
           .foregroundStyle(Ink.support)
       }
       .disabled(!settings.lend)
