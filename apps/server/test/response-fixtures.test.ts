@@ -1,3 +1,4 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { compile } from "@earendil-works/pi-schema";
 import { openApiDocument, PROTOCOL_VERSION } from "@rei/protocol";
 import fixtures from "@rei/protocol/fixtures/responses.json" with { type: "json" };
@@ -32,5 +33,61 @@ describe("response fixtures", () => {
       const { [first]: _dropped, ...rest } = examples[1] as Record<string, unknown>;
       expect(check.check(rest), `${name} without ${first}`).toBe(false);
     }
+  });
+});
+
+/** The schemas with every object opened: an app ignores fields it does not know, so only missing or mistyped ones fail. */
+function opened(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(opened);
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, inner] of Object.entries(value))
+    if (!(key === "additionalProperties" && inner === false)) out[key] = opened(inner);
+  return out;
+}
+
+// packages/protocol/fixtures/servers/<version>/responses.json holds answers as each supported older server sends them
+// (scripts/freeze-server.mjs). The current contract must still describe them, apart from fields it added as optional.
+describe("older servers' answers", () => {
+  const { components } = openApiDocument(PROTOCOL_VERSION) as { components: { schemas: Record<string, unknown> } };
+  const lenient = opened(components) as typeof components;
+  const dir = new URL("../../../packages/protocol/fixtures/servers/", import.meta.url);
+  const versions = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && existsSync(new URL(`${entry.name}/responses.json`, dir)))
+    .map((entry) => entry.name);
+  const decoded = new Set(Object.keys(fixtures).filter((name) => !name.startsWith("_")));
+
+  it("exist for at least one older server", () => {
+    expect(versions.length).toBeGreaterThan(0);
+  });
+
+  it.each(versions)("from %s match the current contract", (version) => {
+    const answers = JSON.parse(readFileSync(new URL(`${version}/responses.json`, dir), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const named = Object.entries(answers).filter(([name]) => !name.startsWith("_")) as [string, unknown[]][];
+    expect(named.length).toBeGreaterThan(0);
+    for (const [name, examples] of named) {
+      expect(decoded.has(name), `${version} ${name} is a type the apps decode`).toBe(true);
+      expect(examples, `${version} ${name}`).toHaveLength(2);
+      const check = compile({ $ref: `#/components/schemas/${name}`, components: lenient });
+      for (const [i, example] of examples.entries())
+        expect(check.errors(example), `${version} ${name}[${i}]`).toEqual([]);
+    }
+  });
+
+  it("fail when the current contract requires a field an older server leaves out", () => {
+    const required = structuredClone(lenient) as {
+      schemas: Record<string, { properties?: object; required?: string[] }>;
+    };
+    const schema = required.schemas.Grant;
+    expect(schema).toBeDefined();
+    if (!schema) return;
+    schema.properties = { ...schema.properties, addedLater: { type: "string" } };
+    schema.required = [...(schema.required ?? []), "addedLater"];
+    const check = compile({ $ref: "#/components/schemas/Grant", components: required });
+    const answers = JSON.parse(readFileSync(new URL(`${versions[0]}/responses.json`, dir), "utf8"));
+    expect(check.check(answers.Grant[1])).toBe(false);
   });
 });

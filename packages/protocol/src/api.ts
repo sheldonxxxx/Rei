@@ -215,8 +215,12 @@ export interface BehaviorSettingsResponse {
   /** Hard ceilings the server enforces whatever is saved. */
   ceilings: { maxModelCalls: number; maxRunMinutes: number; maxRetries: number };
 }
-/** PUT /api/settings/behavior: any part of the settings; `null` resets the whole thing to defaults. */
-export type UpdateBehaviorSettingsRequest = { [K in keyof BehaviorSettings]?: Partial<BehaviorSettings[K]> } | null;
+/**
+ * PUT /api/settings/behavior: any part of the settings; `null` resets the whole thing to defaults. `codeMode` is
+ * deprecated and ignored (code mode is always on); it is accepted because 0.3.x apps still send it.
+ */
+export type UpdateBehaviorSettingsRequest =
+  ({ [K in keyof BehaviorSettings]?: Partial<BehaviorSettings[K]> } & { codeMode?: { enabled?: boolean } }) | null;
 /** GET /api/agents/:id/instructions: the current text and earlier versions, newest first. */
 export interface AgentInstructionsResponse {
   instructions: string;

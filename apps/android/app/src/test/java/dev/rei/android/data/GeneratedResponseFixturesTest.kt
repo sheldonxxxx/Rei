@@ -80,6 +80,26 @@ class GeneratedResponseFixturesTest {
         }
     }
 
+    /** Answers as each supported older server sends them (packages/protocol/fixtures/servers, docs/contract.md). */
+    @Test
+    fun olderServersAnswersDecode() {
+        val servers = File("../../../packages/protocol/fixtures/servers")
+            .listFiles { file -> File(file, "responses.json").isFile }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        assertTrue("no frozen servers", servers.isNotEmpty())
+        for (server in servers) {
+            val answers = Json.parseToJsonElement(File(server, "responses.json").readText()).jsonObject
+            for ((name, examples) in answers.filterKeys { !it.startsWith("_") }) {
+                val serializer = requireNotNull(models[name]) { "${server.name} answer $name has no model" }
+                (examples as JsonArray).forEachIndexed { index, example ->
+                    runCatching { ApiJson.decodeFromJsonElement(serializer, example) }
+                        .onFailure { fail("${server.name} $name[$index] does not decode: ${it.message}") }
+                }
+            }
+        }
+    }
+
     @Test
     fun anAnswerWithoutARequiredFieldFails() {
         for ((name, serializer) in models) {

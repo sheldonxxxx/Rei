@@ -33091,6 +33091,17 @@
                         },
                         "additionalProperties": false
                       },
+                      "codeMode": {
+                        "type": "object",
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "deprecated": true,
+                        "description": "Ignored: code mode is always on. Accepted because the 0.3.x apps still send it."
+                      },
                       "delegationRouting": {
                         "type": "object",
                         "properties": {

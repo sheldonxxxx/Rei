@@ -47,6 +47,12 @@ A release is a Git tag. Pushing a tag `vX.Y.Z` (or `vX.Y.Z-suffix`) starts [`.gi
    ```
 
    Every workspace must carry the same version as the root, or the release stops at the version gate.
+
+   Freeze the release's contract and sample answers, so later changes are checked against it ([Changing the contract](contract.md#changing-the-contract)), and commit `packages/protocol/fixtures/servers/v0.2.0/` with the version bump:
+
+   ```sh
+   npm run contract:freeze -- v0.2.0
+   ```
 3. Commit, push the branch and open a pull request titled `chore(release): v0.2.0`. Merge it (squash) once its checks pass, like any other pull request ([workflow](workflow.md#6-merge)):
 
    ```sh

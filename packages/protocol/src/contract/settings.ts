@@ -340,6 +340,15 @@ export const UpdateBehaviorSettingsRequestSchema = nullable(
     generation: opt(obj({ maxOutputTokens: opt(nullable(int())) })),
     discovery: opt(obj({ maxConnectorTools: opt(int()), maxSkills: opt(int()) })),
     search: opt(obj({ useOpenAiNativeSearch: opt(bool()) })),
+    codeMode: opt(
+      obj(
+        { enabled: opt(bool()) },
+        {
+          deprecated: true,
+          description: "Ignored: code mode is always on. Accepted because the 0.3.x apps still send it.",
+        },
+      ),
+    ),
     delegationRouting: opt(obj({ enabled: opt(bool()), model: opt(nullable(str())) })),
     chat: opt(obj({ whenBusy: opt(oneOf(["steer", "queue"])) })),
     devices: opt(obj({ downloadLimitMiB: opt(int()) })),

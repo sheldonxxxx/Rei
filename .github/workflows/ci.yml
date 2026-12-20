@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The parent commit is the base the contract compatibility check compares with (CONTRACT_BASE below): the
+          # base branch for a pull request's merge commit, the previous commit for a push.
+          fetch-depth: 2
       # Scan the tree before `npm ci`, so node_modules is not part of it.
       - name: Install gitleaks
         run: |
@@ -51,6 +54,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:static
+        env:
+          CONTRACT_BASE: HEAD^1
 
   test:
     name: test

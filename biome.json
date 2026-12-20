@@ -18,6 +18,8 @@
       "!!apps/server/src/skills/knowledge-files.generated.ts",
       "!!package-lock.json",
       "!!packages/protocol/generated",
+      "!!packages/protocol/fixtures/servers/*/openapi.json",
+      "!!packages/protocol/fixtures/servers/*/stream.schema.json",
       "!!apps/web/src/styles/vendor",
       "!!apps/macos/Rei/Operations.json",
       "!!apps/macos/Rei/Assets.xcassets",
