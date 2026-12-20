@@ -178,7 +178,7 @@ class ReiApiTest {
     @Test
     fun aFailedReplyAndAResumableRunAreReadFromTheStream() {
         val stream = ConversationStream()
-        val failed = """{"id":"a1","role":"assistant","text":"","status":"error","runId":"r1","createdAt":1,"error":{"code":"faulted","message":"It stopped."}}"""
+        val failed = """{"id":"a1","sessionId":"s1","role":"assistant","text":"","status":"error","runId":"r1","createdAt":1,"error":{"code":"faulted","message":"It stopped."}}"""
         fun failure(canContinue: Boolean) =
             """{"runId":null,"runFailure":{"runId":"r1","reason":"faulted","error":{"code":"faulted","message":"It stopped."},"canContinue":$canContinue}}"""
         fun detail(type: String, frame: String) = (stream.apply(type, Json.parseToJsonElement(frame).jsonObject) as SessionEvent.Updated).detail

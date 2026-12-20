@@ -1,9 +1,11 @@
 package dev.rei.android.data
 
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ConversationTest {
@@ -47,17 +49,20 @@ class ConversationTest {
     @Test
     fun unknownOrIncompleteTriggerMetadataDoesNotBreakTheTranscript() {
         assertNull(json(triggerItem("future", "unknown", "Ignore")).message().trigger)
-        assertNull(json("""{"id":"m","role":"trigger","text":"Raw input","status":"complete","createdAt":5,"trigger":{"kind":"report"}}""")
-            .message().trigger)
+        // The contract requires every trigger field, so an incomplete one is refused with the message.
+        assertThrows(SerializationException::class.java) {
+            json("""{"id":"m","sessionId":"s1","runId":null,"role":"trigger","text":"Raw input","status":"complete","createdAt":5,"trigger":{"kind":"report"}}""").message()
+        }
     }
 
     @Test
     fun workerReportPreservesDetailsAcrossHistoryAndStreamUpdates() {
-        val item = """{"id":"report","role":"report","text":"Worker status","status":"complete","createdAt":5,
+        val item = """{"id":"report","sessionId":"s1","runId":null,"role":"report","text":"Worker status","status":"complete","createdAt":5,
             "report":{"title":"Research flight options","outcome":"completed","summary":"Two routes","sessionId":"worker",
-                "resultChars":30,"files":[{"fileId":"file","versionId":"v2","name":"Routes.md","size":18},
-                {"name":"Old notes.md","unavailable":"Not in export"}],"memorySuggestions":[
-                    {"op":"replace","doc":"profile","current":"Morning flights","text":"Evening flights"}]}}"""
+                "resultChars":30,"files":[{"id":"f1","fileId":"file","versionId":"v2","name":"Routes.md","mediaType":"text/markdown","size":18},
+                {"id":"f2","name":"Old notes.md","mediaType":"text/markdown","size":0,"unavailable":"Not in export"}],"memorySuggestions":[
+                    {"id":"ms1","op":"replace","doc":"profile","agentId":null,"lineId":"l1","current":"Morning flights","text":"Evening flights",
+                    "sessionId":"worker","status":"reported","createdAt":4,"reportedAt":5}]}}"""
         val report = json(item).message().report!!
         assertEquals("worker", report.sessionId)
         assertEquals(30, report.resultChars)
@@ -75,18 +80,18 @@ class ConversationTest {
         val reconnect = stream.apply("snapshot", snapshot) as SessionEvent.Updated
         assertEquals(report, reconnect.detail.messages.single().report)
 
-        val minimal = json("""{"id":"m","role":"report","text":"","status":"complete","createdAt":5,"report":{"outcome":"cancelled","title":"Research"}}""").message()
+        val minimal = json("""{"id":"m","sessionId":"s1","runId":null,"role":"report","text":"","status":"complete","createdAt":5,"report":{"outcome":"cancelled","title":"Research","summary":"","sessionId":""}}""").message()
         assertEquals(WorkerReport("Research", WorkerReport.Outcome.Cancelled, ""), minimal.report)
     }
 
     private fun json(value: String) = Json.parseToJsonElement(value).jsonObject
 
     private fun item(id: String, text: String = id, finishedAt: Long? = null) =
-        """{"id":"$id","role":"assistant","text":"$text","status":"complete","createdAt":5,"finishedAt":$finishedAt}"""
+        """{"id":"$id","sessionId":"s1","runId":null,"role":"assistant","text":"$text","status":"complete","createdAt":5,"finishedAt":$finishedAt}"""
 
     private fun triggerItem(id: String, kind: String, text: String, source: String? = null): String {
         val sourceJson = source?.let { "\"$it\"" } ?: "null"
-        return """{"id":"$id","role":"trigger","text":"$text","status":"complete","createdAt":5,"trigger":{"kind":"$kind","triggerId":"t1","triggerName":"Weather check","sessionId":$sourceJson,"text":"$text"}}"""
+        return """{"id":"$id","sessionId":"s1","runId":null,"role":"trigger","text":"$text","status":"complete","createdAt":5,"trigger":{"kind":"$kind","triggerId":"t1","triggerName":"Weather check","triggerRunId":null,"sessionId":$sourceJson,"text":"$text"}}"""
     }
 
     private companion object {
