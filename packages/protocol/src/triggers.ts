@@ -28,8 +28,7 @@ export type Schedule =
  * into one waiting run.
  */
 export type TriggerStart =
-  | { kind: "schedule"; schedule: Schedule }
-  | { kind: "event"; source: string; types: string[] };
+  { kind: "schedule"; schedule: Schedule } | { kind: "event"; source: string; types: string[] };
 
 /** Limits the server checks. */
 export const TRIGGER_LIMITS = {
