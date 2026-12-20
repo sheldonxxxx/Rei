@@ -28,6 +28,24 @@ struct ProviderConnection: Decodable, Identifiable, Hashable {
   let modelInfo: [String: Limits]?
   let replacedModels: [Replaced]?
 
+  /// Decodes the contract's ProviderConnection, so a response that breaks it fails here.
+  init(from decoder: Decoder) throws {
+    let api = try APIModels.ProviderConnection(from: decoder)
+    id = api.id
+    name = api.name
+    kind = api.kind
+    auth = api.auth
+    connected = api.connected
+    baseUrl = api.baseUrl
+    self.api = api.api
+    decisionApi = api.decisionApi
+    audioInput = api.audioInput
+    models = api.models
+    imageModels = api.imageModels
+    modelInfo = api.modelInfo?.mapValues { Limits(contextWindow: $0.contextWindow.map(Double.init), maxTokens: $0.maxTokens.map(Double.init)) }
+    replacedModels = api.replacedModels?.map { Replaced(from: $0.from, to: $0.to) }
+  }
+
   var isChat: Bool { ["openai", "openai-compatible", "gemini"].contains(kind) }
   var isOpenCodeGo: Bool { kind == "openai-compatible" && baseUrl == ProviderPreset.openCodeGoURL }
   /// Any chat provider (OpenAI, Responses, Chat Completions, or Gemini): its models can be flagged for audio input.
