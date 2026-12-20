@@ -32,7 +32,7 @@ import type {
   UpdateSessionRequest,
   UpdateSessionResponse,
 } from "../api.ts";
-import { defineRoute } from "./define.ts";
+import { defineRoute, named } from "./define.ts";
 import {
   AgentSchema,
   ApprovalSchema,
@@ -175,10 +175,13 @@ true satisfies Same<Static<typeof PushUnsubscribeRequestSchema>, PushUnsubscribe
 export const PresenceRequestSchema = obj({ visible: bool() });
 true satisfies Same<Static<typeof PresenceRequestSchema>, PresenceRequest>;
 
-export const NotificationsResponseSchema = obj({
-  devices: int({ minimum: 0, description: "Devices with a Web Push channel." }),
-  preview: bool(),
-});
+export const NotificationsResponseSchema = named(
+  "NotificationSettings",
+  obj({
+    devices: int({ minimum: 0, description: "Devices with a Web Push channel." }),
+    preview: bool(),
+  }),
+);
 true satisfies Same<Static<typeof NotificationsResponseSchema>, NotificationsResponse>;
 export const UpdatePreviewRequestSchema = obj({ preview: bool() });
 true satisfies Same<Static<typeof UpdatePreviewRequestSchema>, UpdatePreviewRequest>;

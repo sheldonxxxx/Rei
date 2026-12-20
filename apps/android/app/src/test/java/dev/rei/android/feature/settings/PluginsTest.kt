@@ -101,8 +101,8 @@ class PluginsTest {
                 put("selectedRevision", 2)
                 put("skills", buildJsonArray {})
                 put("package", pkg().toJson())
-                put("revisions", buildJsonArray { add(buildJsonObject { put("revision", 3); put("author", "agent"); put("createdAt", 9) }) })
-                put("connections", buildJsonArray { add(buildJsonObject { put("name", "notes"); put("connectorId", "c1"); put("status", "needs_auth") }) })
+                put("revisions", buildJsonArray { add(buildJsonObject { put("revision", 3); put("author", "agent"); put("sessionId", JsonNull); put("createdAt", 9) }) })
+                put("connections", buildJsonArray { add(buildJsonObject { put("name", "notes"); put("connectorId", "c1"); put("status", "needs_auth"); put("error", JsonNull) }) })
             })
         }
         val detail = pluginDetail(body)

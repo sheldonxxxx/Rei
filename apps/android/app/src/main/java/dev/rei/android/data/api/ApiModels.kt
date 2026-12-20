@@ -75,6 +75,14 @@ data class AgentCapabilities(
 )
 
 @Serializable
+data class AgentMemoryDoc(
+    val agentId: String,
+    val lines: List<MemoryLine>,
+    val usedTokens: Double,
+    val tokenBudget: Double,
+)
+
+@Serializable
 data class Approval(
     val id: String,
     val number: Long,
@@ -121,6 +129,144 @@ data class Attachment(
     val size: Long,
     /** Only the name is known (an imported file the import did not carry): why. */
     val unavailable: String? = null,
+)
+
+@Serializable
+data class BackupRetention(
+    val daily: Long,
+    val weekly: Long,
+    val monthly: Long,
+)
+
+@Serializable
+data class BackupRun(
+    val id: String,
+    /** One of: schedule, manual. */
+    val trigger: String,
+    /** One of: running, ok, failed. */
+    val status: String,
+    val startedAt: Long,
+    val finishedAt: Long?,
+    val snapshotId: String?,
+    val bytesAdded: Long?,
+    val counts: Map<String, Long>?,
+    val error: String?,
+    val maintenance: String?,
+)
+
+@Serializable
+data class BackupSettings(
+    val available: Boolean,
+    val enabled: Boolean,
+    val time: String,
+    val timeZone: String,
+    val retention: BackupRetention,
+    /** One of: none, pending, ready. */
+    val repository: String,
+    val path: String,
+    val running: Boolean,
+    val lastRun: BackupRun?,
+    val lastSuccessAt: Long?,
+    val nextRunAt: Long?,
+    val stale: Boolean,
+    val snapshots: Long?,
+    val repositoryBytes: Long?,
+    val history: List<BackupRun>,
+)
+
+@Serializable
+data class BehaviorCeilings(
+    val maxModelCalls: Long,
+    val maxRunMinutes: Long,
+    val maxRetries: Long,
+)
+
+@Serializable
+data class BehaviorChat(
+    /** One of: steer, queue. */
+    val whenBusy: String,
+)
+
+@Serializable
+data class BehaviorDelegationRouting(
+    val enabled: Boolean,
+    val model: String?,
+)
+
+@Serializable
+data class BehaviorDevices(
+    val downloadLimitMiB: Long,
+)
+
+@Serializable
+data class BehaviorDiscovery(
+    val maxConnectorTools: Long,
+    val maxSkills: Long,
+)
+
+@Serializable
+data class BehaviorGeneration(
+    val maxOutputTokens: Long?,
+)
+
+@Serializable
+data class BehaviorMemory(
+    val injectProfile: Boolean,
+    val injectRecent: Boolean,
+    val historyHits: Long,
+)
+
+@Serializable
+data class BehaviorRetry(
+    val maxRetries: Long,
+    val baseDelaySeconds: Long,
+)
+
+@Serializable
+data class BehaviorRunLimits(
+    val maxModelCalls: Long,
+    val maxRunMinutes: Long,
+)
+
+@Serializable
+data class BehaviorSearch(
+    val useOpenAiNativeSearch: Boolean,
+)
+
+@Serializable
+data class BehaviorSettings(
+    val runLimits: BehaviorRunLimits,
+    val retry: BehaviorRetry,
+    val memory: BehaviorMemory,
+    val generation: BehaviorGeneration,
+    val discovery: BehaviorDiscovery,
+    val search: BehaviorSearch,
+    val delegationRouting: BehaviorDelegationRouting,
+    val chat: BehaviorChat,
+    val devices: BehaviorDevices,
+)
+
+@Serializable
+data class BehaviorSettingsResponse(
+    val settings: BehaviorSettings,
+    val defaults: BehaviorSettings,
+    val ceilings: BehaviorCeilings,
+)
+
+@Serializable
+data class CompactionOverride(
+    val enabled: Boolean? = null,
+    val reserveTokens: Long? = null,
+    val keepRecentTokens: Long? = null,
+    val backgroundTokens: Long? = null,
+)
+
+@Serializable
+data class CompactionSettings(
+    val enabled: Boolean,
+    val reserveTokens: Long,
+    val keepRecentTokens: Long,
+    val backgroundTokens: Long,
 )
 
 @Serializable
@@ -176,6 +322,20 @@ data class ConnectorTool(
     /** One of: read_external, write_external, send, irreversible. */
     val effectiveClass: String? = null,
     val definitionFingerprint: String? = null,
+)
+
+@Serializable
+data class ContextDefaults(
+    val compaction: CompactionSettings,
+    val home: HomeContextSettings,
+)
+
+@Serializable
+data class ContextSettings(
+    val compaction: CompactionSettings,
+    val modelOverrides: Map<String, CompactionOverride>,
+    val home: HomeContextSettings,
+    val defaults: ContextDefaults,
 )
 
 @Serializable
@@ -275,6 +435,30 @@ data class EditLogEntry(
 )
 
 @Serializable
+data class EmbeddingProfile(
+    val id: String,
+    val repository: String,
+    val revision: String,
+    val quant: String,
+    val dims: Long,
+    /** One of: mean, cls, last, provider. */
+    val pooling: String,
+    val docTemplate: String,
+    val queryTemplate: String,
+    val maxInputTokens: Long,
+    val contextTokens: Long,
+)
+
+@Serializable
+data class EmbeddingSetupSettings(
+    /** One of: off, omlx, openai. */
+    val provider: String,
+    val baseUrl: String,
+    val apiModel: String,
+    val profile: EmbeddingProfile?,
+)
+
+@Serializable
 data class ErrorInfo(
     /** Stable machine-readable code. */
     val code: String,
@@ -301,6 +485,36 @@ data class ForkPoint(
 )
 
 @Serializable
+data class GatewayCallerUsage(
+    val caller: String,
+    val inputTotal: Double?,
+    val inputCached: Double?,
+    val outputTotal: Double?,
+    val modelCalls: Long,
+    val searchCalls: Long,
+    val embeddingCalls: Long,
+    val readCalls: Long,
+    val errors: Long,
+    val upstreamLimited: Long,
+    val refusals: Long,
+)
+
+@Serializable
+data class GatewayCodeCount(
+    val code: String,
+    val count: Long,
+)
+
+@Serializable
+data class GatewayEmbeddingsUsage(
+    val calls: Long,
+    val ok: Long,
+    val errors: Long,
+    val inputTokens: Double?,
+    val averageMs: Long?,
+)
+
+@Serializable
 data class GatewayModelUsage(
     val inputTotal: Double?,
     val inputCached: Double?,
@@ -314,6 +528,76 @@ data class GatewayModelUsage(
     val ok: Long,
     val errors: Long,
     val upstreamLimited: Long,
+)
+
+@Serializable
+data class GatewayModelUsageRow(
+    val provider: String,
+    val providerName: String,
+    val model: String,
+    val inputTotal: Double?,
+    val inputCached: Double?,
+    val inputUncached: Double?,
+    val outputTotal: Double?,
+    val totalProcessed: Double?,
+    val cacheHitPercent: Double?,
+    val calls: Long,
+    val callsReported: Long,
+    val callsUnreported: Long,
+    val ok: Long,
+    val errors: Long,
+    val upstreamLimited: Long,
+)
+
+@Serializable
+data class GatewayModels(
+    val summary: GatewayModelUsage,
+    val byModel: List<GatewayModelUsageRow>,
+)
+
+@Serializable
+data class GatewayReadsUsage(
+    val calls: Long,
+    val ok: Long,
+    val errors: Long,
+    val averageMs: Long?,
+)
+
+@Serializable
+data class GatewaySearchProviderUsage(
+    val provider: String,
+    val providerName: String,
+    val calls: Long,
+    val ok: Long,
+    val errors: Long,
+    val averageMs: Long?,
+)
+
+@Serializable
+data class GatewaySearchUsage(
+    val calls: Long,
+    val ok: Long,
+    val errors: Long,
+    val averageMs: Long?,
+    val byProvider: List<GatewaySearchProviderUsage>,
+)
+
+@Serializable
+data class GatewayUsage(
+    /** One of: today, 7d, 30d, month, year, all, custom. */
+    val period: String,
+    val timezone: String,
+    val trackingSince: String,
+    val from: String,
+    val to: String,
+    val caller: UsageCallerSummary?,
+    val models: GatewayModels,
+    val byCaller: List<GatewayCallerUsage>,
+    val search: GatewaySearchUsage,
+    val embeddings: GatewayEmbeddingsUsage,
+    val reads: GatewayReadsUsage,
+    val refusals: List<GatewayCodeCount>,
+    val errorBreakdown: List<GatewayCodeCount>,
 )
 
 @Serializable
@@ -350,6 +634,43 @@ data class HistoryHit(
     val vectorRank: Long?,
     val cosine: Double?,
     val taint: List<String>,
+)
+
+@Serializable
+data class HomeContextSettings(
+    val idleGapMinutes: Long,
+    val recentMessages: Long,
+    val maxTokens: Long,
+)
+
+@Serializable
+data class ImageModelUsage(
+    val model: String,
+    val requests: Long,
+    val succeeded: Long,
+    val failed: Long,
+    val averageMs: Long?,
+    val inputTokens: Long,
+    val outputTokens: Long,
+)
+
+@Serializable
+data class ImageUsage(
+    val requests: Long,
+    val succeeded: Long,
+    val failed: Long,
+    val generated: Long,
+    val edited: Long,
+    val averageMs: Long?,
+    val failures: List<ImageUsageFailure>,
+    val byModel: List<ImageModelUsage>,
+)
+
+@Serializable
+data class ImageUsageFailure(
+    /** One of: rate_limited, busy, sign_in_required, blocked, error. */
+    val reason: String,
+    val calls: Long,
 )
 
 @Serializable
@@ -554,6 +875,12 @@ data class MemoryChange(
 )
 
 @Serializable
+data class MemoryExtractionSettings(
+    val enabled: Boolean,
+    val everyNTurns: Long,
+)
+
+@Serializable
 data class MemoryLine(
     val id: String,
     /** One of: profile, agent. */
@@ -565,6 +892,15 @@ data class MemoryLine(
     val addedAt: Double,
     val confirmedAt: Double,
     val updatedAt: Double,
+)
+
+@Serializable
+data class MemoryOverview(
+    val profile: List<MemoryLine>,
+    val agents: List<AgentMemoryDoc>,
+    val userUsedTokens: Double,
+    val userTokenBudget: Double,
+    val usedTokens: Double,
 )
 
 @Serializable
@@ -642,6 +978,76 @@ data class MessageSkill(
 )
 
 @Serializable
+data class ModelCapability(
+    val id: String,
+    val contextWindow: ModelLimitValue,
+    val maxTokens: ModelLimitValue,
+)
+
+@Serializable
+data class ModelLimitValue(
+    val value: Long?,
+    /** One of: custom, detected, built_in, unknown. */
+    val source: String,
+)
+
+@Serializable
+data class ModelLimits(
+    val contextWindow: Long? = null,
+    val maxTokens: Long? = null,
+)
+
+@Serializable
+data class ModelSetting(
+    val model: String,
+    val firstEventMs: Long,
+    val idleMs: Long,
+    val totalMs: Long,
+)
+
+@Serializable
+data class ModelSettings(
+    val fast: ModelSetting,
+    val standard: ModelSetting,
+    val capabilities: List<ModelCapability>,
+)
+
+@Serializable
+data class NotificationSettings(
+    /** Devices with a Web Push channel. */
+    val devices: Long,
+    val preview: Boolean,
+)
+
+@Serializable
+data class OpenAiOAuthStatus(
+    val pending: Boolean,
+    val authorizationUrl: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class OutputThroughput(
+    val tokensPerSecond: Double?,
+    val measuredCalls: Long,
+)
+
+@Serializable
+data class PackageConnection(
+    val name: String,
+    val url: String,
+    /** One of: none, token, oauth. */
+    val auth: String,
+    val skills: List<String>,
+)
+
+@Serializable
+data class PackageSkill(
+    val name: String,
+    val files: List<SkillFile>,
+)
+
+@Serializable
 data class Passkey(
     /** The credential id (base64url). */
     val id: String,
@@ -649,6 +1055,16 @@ data class Passkey(
     val createdAt: Long,
     val lastUsedAt: Long? = null,
     val synced: Boolean,
+)
+
+@Serializable
+data class PluginConnection(
+    val name: String,
+    val connectorId: String?,
+    /** One of: pending, needs_auth, ready, error. */
+    val status: String,
+    val error: String?,
+    val connector: Connector? = null,
 )
 
 @Serializable
@@ -662,11 +1078,20 @@ data class PluginDetail(
     val builtIn: Boolean,
     val skillCount: Long,
     val connectionCount: Long,
-    val `package`: JsonObject,
+    val `package`: PluginPackage,
     val selectedRevision: Long,
-    val revisions: List<JsonObject>,
-    val skills: List<JsonObject>,
-    val connections: List<JsonObject>,
+    val revisions: List<PluginRevision>,
+    val skills: List<PluginSkillRef>,
+    val connections: List<PluginConnection>,
+)
+
+@Serializable
+data class PluginPackage(
+    val formatVersion: JsonElement,
+    val name: String,
+    val description: String,
+    val skills: List<PackageSkill>,
+    val mcp: List<PackageConnection>,
 )
 
 @Serializable
@@ -675,9 +1100,25 @@ data class PluginPreview(
     /** One of: create, update. */
     val op: String,
     val name: String,
-    val `package`: JsonObject,
+    val `package`: PluginPackage,
     val fromRevision: Long? = null,
     val diff: String? = null,
+)
+
+@Serializable
+data class PluginRevision(
+    val revision: Long,
+    /** One of: user, agent. */
+    val author: String,
+    val sessionId: String?,
+    val createdAt: Double,
+)
+
+@Serializable
+data class PluginSkillRef(
+    val name: String,
+    val id: String,
+    val reference: String,
 )
 
 @Serializable
@@ -691,6 +1132,33 @@ data class PluginSummary(
     val builtIn: Boolean,
     val skillCount: Long,
     val connectionCount: Long,
+)
+
+@Serializable
+data class ProviderConnection(
+    val id: String,
+    val name: String,
+    /** One of: openai, openai-compatible, gemini, decision, transcription. */
+    val kind: String,
+    /** One of: oauth, api_key. */
+    val auth: String,
+    val connected: Boolean,
+    val baseUrl: String? = null,
+    /** One of: chat, responses. */
+    val api: String? = null,
+    /** One of: systemone, cloudflare. */
+    val decisionApi: String? = null,
+    val audioInput: List<String>? = null,
+    val models: List<String>,
+    val imageModels: List<String>? = null,
+    val modelInfo: Map<String, ModelLimits>? = null,
+    val replacedModels: List<ReplacedModel>? = null,
+)
+
+@Serializable
+data class ReplacedModel(
+    val from: String,
+    val to: String,
 )
 
 @Serializable
@@ -725,6 +1193,39 @@ data class ScriptCall(
     val status: String,
     val durationMs: Double? = null,
     val error: String? = null,
+)
+
+@Serializable
+data class SearchProviderUsage(
+    val provider: String,
+    val providerName: String,
+    val succeeded: Long,
+    val empty: Long,
+    val failed: Long,
+    val skipped: Long,
+    val fallback: Long,
+    val answeredAfterFallback: Long,
+    val averageMs: Long?,
+    val details: List<SearchUsageDetail>,
+)
+
+@Serializable
+data class SearchUsage(
+    val searches: Long,
+    val answered: Long,
+    val empty: Long,
+    val failed: Long,
+    val searchesWithFallback: Long,
+    val byProvider: List<SearchProviderUsage>,
+)
+
+@Serializable
+data class SearchUsageDetail(
+    /** One of: succeeded, empty, failed, skipped. */
+    val outcome: String,
+    val reason: String?,
+    val fallback: Boolean,
+    val calls: Long,
 )
 
 @Serializable
@@ -785,6 +1286,46 @@ data class SessionReport(
 )
 
 @Serializable
+data class SessionUsage(
+    val sessionId: String,
+    val summary: UsageTotals,
+    val byPurpose: List<UsageByPurpose>,
+    val byModel: List<SessionUsageByModel>,
+)
+
+@Serializable
+data class SessionUsageByModel(
+    val provider: String,
+    val providerName: String,
+    val model: String,
+    val usage: UsageTotals,
+)
+
+@Serializable
+data class SessionUsageSummary(
+    val sessionId: String,
+    val title: String,
+    val agentId: String,
+    val usage: UsageTotals,
+)
+
+@Serializable
+data class SkillDetail(
+    val skill: SkillSummary,
+    val version: Long,
+    val files: List<SkillFile>,
+    val versions: List<SkillVersionSummary>,
+)
+
+@Serializable
+data class SkillFile(
+    val path: String,
+    /** One of: text, base64. */
+    val encoding: String,
+    val content: String,
+)
+
+@Serializable
 data class SkillPreview(
     val kind: String,
     /** One of: create, update. */
@@ -811,6 +1352,16 @@ data class SkillSummary(
     val plugin: ComponentOwner? = null,
     val createdAt: Double,
     val updatedAt: Double,
+)
+
+@Serializable
+data class SkillVersionSummary(
+    val version: Long,
+    /** One of: user, agent. */
+    val author: String,
+    val sessionId: String?,
+    val note: String,
+    val createdAt: Double,
 )
 
 @Serializable
@@ -1006,6 +1557,28 @@ data class Takeover(
 )
 
 @Serializable
+data class TimeZoneSettings(
+    val timeZone: String?,
+)
+
+@Serializable
+data class TitleSettings(
+    val enabled: Boolean,
+    val model: String?,
+    val default: String,
+)
+
+@Serializable
+data class TopSessionsUsage(
+    /** One of: today, 7d, 30d, month, year, all, custom. */
+    val period: String,
+    val timezone: String,
+    val from: String,
+    val to: String,
+    val sessions: List<SessionUsageSummary>,
+)
+
+@Serializable
 data class Trigger(
     val id: String,
     val name: String,
@@ -1103,12 +1676,59 @@ data class TriggerRunSummary(
 typealias TriggerStart = JsonElement
 
 @Serializable
+data class UsageByAgent(
+    val agentId: String?,
+    val usage: UsageTotals,
+)
+
+@Serializable
+data class UsageByDay(
+    val day: String,
+    val usage: UsageTotals,
+)
+
+@Serializable
+data class UsageByModel(
+    val provider: String,
+    val providerName: String,
+    val model: String,
+    val usage: UsageTotals,
+    val outputThroughput: OutputThroughput? = null,
+)
+
+@Serializable
+data class UsageByPurpose(
+    /** One of: chat, memory, title, agent_task, other. */
+    val purpose: String,
+    val usage: UsageTotals,
+)
+
+@Serializable
 data class UsageCallerSummary(
     val id: String,
     val note: String,
     val scopes: List<String>,
     val revokedAt: Double?,
     val lastUsedAt: Double?,
+)
+
+@Serializable
+data class UsageReport(
+    /** One of: today, 7d, 30d, month, year, all, custom. */
+    val period: String,
+    val timezone: String,
+    val trackingSince: String,
+    val from: String,
+    val to: String,
+    val summary: UsageTotals,
+    val byPurpose: List<UsageByPurpose>,
+    val byModel: List<UsageByModel>,
+    val byAgent: List<UsageByAgent>,
+    val daily: List<UsageByDay>,
+    val search: SearchUsage,
+    val images: ImageUsage,
+    val embeddings: GatewayEmbeddingsUsage? = null,
+    val reads: GatewayReadsUsage? = null,
 )
 
 @Serializable
