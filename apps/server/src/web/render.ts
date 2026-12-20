@@ -24,8 +24,7 @@ export type RenderMode = "overview" | "whole" | "query" | "section" | "offset";
  * asked for: the whole page, a whole section, or the last slice. An outline or matching passages are partial.
  */
 export type Rendered =
-  | { text: string; mode: RenderMode; sections?: string[]; fenceId: string; truncated: boolean }
-  | { error: string };
+  { text: string; mode: RenderMode; sections?: string[]; fenceId: string; truncated: boolean } | { error: string };
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const when = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
