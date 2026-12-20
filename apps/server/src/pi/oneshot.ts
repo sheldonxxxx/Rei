@@ -18,8 +18,7 @@ export interface OneShotDeps {
 
 /** What a one-shot call came to: the reply text, or why there is none (so a background task can say what went wrong). */
 export type OneShotResult =
-  | { ok: true; text: string }
-  | { ok: false; reason: "unknown_model" | "aborted" | "error"; message: string };
+  { ok: true; text: string } | { ok: false; reason: "unknown_model" | "aborted" | "error"; message: string };
 
 /** Sends a system prompt and a single user message, with no tools or chat history. */
 export async function askModelResult(

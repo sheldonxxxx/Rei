@@ -45,6 +45,7 @@
   transition: opacity var(--motion-fast);
 }
 .md-h:hover .md-h-link,
+/* biome-ignore lint/style/noDescendingSpecificity: both selectors only set opacity to 1, so their order changes nothing. */
 .md-h-link:focus-within {
   opacity: 1;
 }
@@ -195,6 +196,7 @@ details[open] > summary.md-callout-title::after {
   min-width: 0;
   flex: 1;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: the earlier list-item rule it overlaps also sets the bottom margin to 0. */
 .md .md-task-body > p {
   margin: 0;
 }
@@ -283,6 +285,7 @@ details[open] > summary.md-callout-title::after {
   text-align: start;
   text-decoration: none;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: sets layout only; the earlier hover rule sets only the background. */
 .md-citation-source > .md-ref {
   flex-direction: row;
   align-items: center;
@@ -377,9 +380,11 @@ details[open] > summary.md-callout-title::after {
 .md-figure:is(:hover, :focus-within) .md-figure-download {
   opacity: 1;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: sets the background; the earlier reveal rule sets only opacity. */
 .md-figure-download:hover {
   background: var(--accent);
 }
+/* biome-ignore lint/style/noDescendingSpecificity: sets the outline; the earlier reveal rule sets only opacity. */
 .md-figure-download:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -1516,6 +1521,7 @@ details[open] > summary.md-callout-title::after {
   flex: 1;
   min-width: 0;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: toolbar outputs; the earlier rule targets cell-inspector outputs only. */
 .native-toolbar output {
   min-width: 3rem;
   font-size: 0.75rem;
@@ -1765,6 +1771,7 @@ details[open] > summary.md-callout-title::after {
   flex: 1;
   accent-color: var(--primary);
 }
+/* biome-ignore lint/style/noDescendingSpecificity: slider outputs; the earlier rule targets cell-inspector outputs only. */
 .srf-slider output {
   min-width: 3ch;
   text-align: right;
@@ -1790,6 +1797,7 @@ details[open] > summary.md-callout-title::after {
   background: var(--muted);
   overflow: hidden;
 }
+/* biome-ignore lint/style/noDescendingSpecificity: progress-bar fill; the earlier rule targets slide-rail button labels only. */
 .srf-bar > span {
   display: block;
   height: 100%;

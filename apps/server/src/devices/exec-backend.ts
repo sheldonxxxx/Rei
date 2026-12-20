@@ -21,8 +21,7 @@ export interface StoredWorkspace extends DeviceWorkspace {
 
 /** The device and folder a binding names, as the device offers them now; or why there is none. */
 export type ResolvedWorkspace =
-  | { ok: true; label: string; offer: WorkspaceOffer; folder: WorkspaceFolder }
-  | { ok: false; reason: string };
+  { ok: true; label: string; offer: WorkspaceOffer; folder: WorkspaceFolder } | { ok: false; reason: string };
 
 export const offlineText = (w: Pick<StoredWorkspace, "folderName" | "deviceLabel">): string =>
   `${w.deviceLabel} is offline; this chat works in ${w.folderName} on ${w.deviceLabel}. Nothing runs in Rei's sandbox instead: tell the user and end your turn.`;
