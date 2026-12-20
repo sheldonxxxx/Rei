@@ -1,0 +1,1080 @@
+{
+  "_note": "Sample answers for named contract schemas, a full and a minimal one each. apps/server/test/response-fixtures.test.ts checks them against the contract; the Mac checks (apps/macos/Tests/Checks.swift) and Android tests (GeneratedResponseFixturesTest) decode them with the generated models.",
+  "MemoryOverview": [
+    {
+      "profile": [
+        {
+          "id": "id-1",
+          "doc": "profile",
+          "agentId": "agentId-2",
+          "text": "text-3",
+          "source": {
+            "sessionId": "sessionId-4",
+            "messageId": "messageId-5",
+            "sessionTitle": "sessionTitle-6"
+          },
+          "sourceDeleted": true,
+          "addedAt": 1766217600000,
+          "confirmedAt": 1766217600000,
+          "updatedAt": 1766217600000
+        }
+      ],
+      "agents": [
+        {
+          "agentId": "agentId-7",
+          "lines": [
+            {
+              "id": "id-8",
+              "doc": "profile",
+              "agentId": "agentId-9",
+              "text": "text-10",
+              "source": {
+                "sessionId": "sessionId-11",
+                "messageId": "messageId-12",
+                "sessionTitle": "sessionTitle-13"
+              },
+              "sourceDeleted": true,
+              "addedAt": 1766217600000,
+              "confirmedAt": 1766217600000,
+              "updatedAt": 1766217600000
+            }
+          ],
+          "usedTokens": 1766217600000,
+          "tokenBudget": 1766217600000
+        }
+      ],
+      "userUsedTokens": 1766217600000,
+      "userTokenBudget": 1766217600000,
+      "usedTokens": 1766217600000
+    },
+    {
+      "profile": [],
+      "agents": [],
+      "userUsedTokens": 1766217600000,
+      "userTokenBudget": 1766217600000,
+      "usedTokens": 1766217600000
+    }
+  ],
+  "MemoryChange": [
+    {
+      "id": "id-14",
+      "lineId": "lineId-15",
+      "doc": "profile",
+      "agentId": "agentId-16",
+      "op": "add",
+      "before": "before-17",
+      "after": "after-18",
+      "by": "agent",
+      "sessionId": "sessionId-19",
+      "at": 1766217600000,
+      "undoneAt": 1766217600000,
+      "undoable": true
+    },
+    {
+      "id": "id-20",
+      "lineId": "lineId-21",
+      "doc": "agent",
+      "agentId": null,
+      "op": "confirm",
+      "before": null,
+      "after": null,
+      "by": "user",
+      "sessionId": null,
+      "at": 1766217600000,
+      "undoneAt": null,
+      "undoable": false
+    }
+  ],
+  "MemoryExtractionSettings": [
+    {
+      "enabled": true,
+      "everyNTurns": 3
+    },
+    {
+      "enabled": false,
+      "everyNTurns": 3
+    }
+  ],
+  "IndexStatus": [
+    {
+      "state": "ready",
+      "model": "model-22",
+      "dimensions": 3,
+      "entries": 3,
+      "embedded": 3,
+      "building": {
+        "model": "model-23",
+        "embedded": 3,
+        "total": 3
+      },
+      "lastError": "lastError-24",
+      "remote": true,
+      "indexing": {
+        "pending": 3,
+        "lastError": "lastError-25"
+      },
+      "failing": {
+        "since": 1766217600000,
+        "failures": 3,
+        "error": "error-26"
+      }
+    },
+    {
+      "state": "off",
+      "model": null,
+      "dimensions": null,
+      "entries": 3,
+      "embedded": 3,
+      "building": null,
+      "lastError": null,
+      "remote": false
+    }
+  ],
+  "MemorySetupSettings": [
+    {
+      "enabled": true,
+      "available": true,
+      "model": "model-27"
+    },
+    {
+      "enabled": false,
+      "available": false,
+      "model": null
+    }
+  ],
+  "Grant": [
+    {
+      "id": "id-28",
+      "connector": "connector-29",
+      "operation": "operation-30",
+      "destination": "destination-31",
+      "length": "session",
+      "sessionId": "sessionId-32",
+      "agentId": "agentId-33",
+      "expiresAt": 1766217600000,
+      "approvalId": "approvalId-34",
+      "createdAt": 1766217600000
+    },
+    {
+      "id": "id-35",
+      "connector": "connector-36",
+      "operation": "operation-37",
+      "destination": null,
+      "length": "always",
+      "sessionId": null,
+      "agentId": null,
+      "expiresAt": null,
+      "approvalId": "approvalId-38",
+      "createdAt": 1766217600000
+    }
+  ],
+  "SandboxNetworkSettings": [
+    {
+      "whitelist": ["whitelist-39"],
+      "defaults": ["defaults-40"]
+    },
+    {
+      "whitelist": [],
+      "defaults": []
+    }
+  ],
+  "Trigger": [
+    {
+      "id": "id-41",
+      "name": "name-42",
+      "agentId": "agentId-43",
+      "start": {
+        "kind": "schedule",
+        "schedule": {
+          "kind": "once",
+          "at": "at-44",
+          "timeZone": "timeZone-45"
+        }
+      },
+      "startText": "startText-46",
+      "action": {
+        "kind": "notify",
+        "message": "message-47"
+      },
+      "landing": "new",
+      "ongoingSessionId": "ongoingSessionId-48",
+      "report": "always",
+      "hideInList": true,
+      "latenessMinutes": 3,
+      "catchUp": "once",
+      "overlap": "skip",
+      "profile": "strict",
+      "allow": [
+        {
+          "tool": "tool-49",
+          "destination": "destination-50",
+          "actionClass": "read_internal",
+          "label": "label-51"
+        }
+      ],
+      "status": "active",
+      "pausedReason": "user",
+      "failures": 3,
+      "nextRunAt": 1766217600000,
+      "lastEventAt": 1766217600000,
+      "spaceId": "spaceId-52",
+      "workspace": {
+        "deviceId": "deviceId-53",
+        "folderKey": "projects",
+        "folderName": "folderName-55",
+        "deviceLabel": "deviceLabel-56"
+      },
+      "lastRun": {
+        "id": "id-57",
+        "triggerId": "triggerId-58",
+        "scheduledAt": 1766217600000,
+        "startedAt": 1766217600000,
+        "finishedAt": 1766217600000,
+        "status": "queued",
+        "reason": "reason-59",
+        "manual": true,
+        "sessionId": "sessionId-60",
+        "runId": "runId-61",
+        "skillVersion": 3,
+        "report": "report-62",
+        "attempt": 3,
+        "events": [
+          {
+            "id": "id-63",
+            "type": "type-64",
+            "ref": "ref-65",
+            "receivedAt": 1766217600000
+          }
+        ],
+        "droppedEvents": 3
+      },
+      "createdAt": 1766217600000,
+      "updatedAt": 1766217600000
+    },
+    {
+      "id": "id-66",
+      "name": "name-67",
+      "agentId": "agentId-68",
+      "start": {
+        "kind": "schedule",
+        "schedule": {
+          "kind": "once",
+          "at": "at-69",
+          "timeZone": "timeZone-70"
+        }
+      },
+      "startText": "startText-71",
+      "action": {
+        "kind": "notify",
+        "message": "message-72"
+      },
+      "landing": "ongoing",
+      "ongoingSessionId": null,
+      "report": "never",
+      "hideInList": false,
+      "latenessMinutes": 3,
+      "catchUp": "skip",
+      "overlap": "queue",
+      "profile": "yolo",
+      "allow": [],
+      "status": "done",
+      "pausedReason": null,
+      "failures": 3,
+      "nextRunAt": null,
+      "lastEventAt": null,
+      "lastRun": null,
+      "createdAt": 1766217600000,
+      "updatedAt": 1766217600000
+    }
+  ],
+  "TriggerRunSummary": [
+    {
+      "id": "id-73",
+      "triggerId": "triggerId-74",
+      "scheduledAt": 1766217600000,
+      "startedAt": 1766217600000,
+      "finishedAt": 1766217600000,
+      "status": "queued",
+      "reason": "reason-75",
+      "manual": true,
+      "sessionId": "sessionId-76",
+      "runId": "runId-77",
+      "skillVersion": 3,
+      "report": "report-78",
+      "attempt": 3,
+      "events": [
+        {
+          "id": "id-79",
+          "type": "type-80",
+          "ref": "ref-81",
+          "receivedAt": 1766217600000
+        }
+      ],
+      "droppedEvents": 3
+    },
+    {
+      "id": "id-82",
+      "triggerId": "triggerId-83",
+      "scheduledAt": 1766217600000,
+      "startedAt": null,
+      "finishedAt": null,
+      "status": "skipped",
+      "reason": null,
+      "manual": false,
+      "sessionId": null,
+      "runId": null,
+      "skillVersion": null,
+      "report": null,
+      "attempt": 3,
+      "events": [],
+      "droppedEvents": 3
+    }
+  ],
+  "EventSource": [
+    {
+      "id": "id-84",
+      "name": "name-85",
+      "status": "active",
+      "lastEventAt": 1766217600000,
+      "types": ["types-86"]
+    },
+    {
+      "id": "id-87",
+      "name": "name-88",
+      "status": "disabled",
+      "lastEventAt": null,
+      "types": []
+    }
+  ],
+  "UsageReport": [
+    {
+      "period": "today",
+      "timezone": "UTC",
+      "trackingSince": "trackingSince-89",
+      "from": "from-90",
+      "to": "to-91",
+      "summary": {
+        "tokens": {
+          "inputTotal": 1766217600000,
+          "inputCached": 1766217600000,
+          "inputUncached": 1766217600000,
+          "outputTotal": 1766217600000,
+          "totalProcessed": 1766217600000,
+          "reasoningOutput": 1766217600000
+        },
+        "unknown": {
+          "inputTotal": 1766217600000,
+          "inputCached": 1766217600000,
+          "inputUncached": 1766217600000,
+          "outputTotal": 1766217600000,
+          "totalProcessed": 1766217600000,
+          "reasoningOutput": 1766217600000
+        },
+        "modelCalls": 3,
+        "callsReported": 3,
+        "callsUnreported": 3,
+        "cacheHitPercent": 1766217600000
+      },
+      "byPurpose": [
+        {
+          "purpose": "chat",
+          "usage": {
+            "tokens": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "unknown": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "modelCalls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "cacheHitPercent": 1766217600000
+          }
+        }
+      ],
+      "byModel": [
+        {
+          "provider": "provider-92",
+          "providerName": "providerName-93",
+          "model": "model-94",
+          "usage": {
+            "tokens": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "unknown": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "modelCalls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "cacheHitPercent": 1766217600000
+          },
+          "outputThroughput": {
+            "tokensPerSecond": 1766217600000,
+            "measuredCalls": 3
+          }
+        }
+      ],
+      "byAgent": [
+        {
+          "agentId": "agentId-95",
+          "usage": {
+            "tokens": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "unknown": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "modelCalls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "cacheHitPercent": 1766217600000
+          }
+        }
+      ],
+      "daily": [
+        {
+          "day": "day-96",
+          "usage": {
+            "tokens": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "unknown": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "modelCalls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "cacheHitPercent": 1766217600000
+          }
+        }
+      ],
+      "search": {
+        "searches": 3,
+        "answered": 3,
+        "empty": 3,
+        "failed": 3,
+        "searchesWithFallback": 3,
+        "byProvider": [
+          {
+            "provider": "provider-97",
+            "providerName": "providerName-98",
+            "succeeded": 3,
+            "empty": 3,
+            "failed": 3,
+            "skipped": 3,
+            "fallback": 3,
+            "answeredAfterFallback": 3,
+            "averageMs": 3,
+            "details": [
+              {
+                "outcome": "succeeded",
+                "reason": "reason-99",
+                "fallback": true,
+                "calls": 3
+              }
+            ]
+          }
+        ]
+      },
+      "images": {
+        "requests": 3,
+        "succeeded": 3,
+        "failed": 3,
+        "generated": 3,
+        "edited": 3,
+        "averageMs": 3,
+        "failures": [
+          {
+            "reason": "rate_limited",
+            "calls": 3
+          }
+        ],
+        "byModel": [
+          {
+            "model": "model-100",
+            "requests": 3,
+            "succeeded": 3,
+            "failed": 3,
+            "averageMs": 3,
+            "inputTokens": 3,
+            "outputTokens": 3
+          }
+        ]
+      },
+      "embeddings": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "inputTokens": 1766217600000,
+        "averageMs": 3
+      },
+      "reads": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "averageMs": 3
+      }
+    },
+    {
+      "period": "custom",
+      "timezone": "UTC",
+      "trackingSince": "trackingSince-101",
+      "from": "from-102",
+      "to": "to-103",
+      "summary": {
+        "tokens": {
+          "inputTotal": null,
+          "inputCached": null,
+          "inputUncached": null,
+          "outputTotal": null,
+          "totalProcessed": null,
+          "reasoningOutput": null
+        },
+        "unknown": {
+          "inputTotal": 1766217600000,
+          "inputCached": 1766217600000,
+          "inputUncached": 1766217600000,
+          "outputTotal": 1766217600000,
+          "totalProcessed": 1766217600000,
+          "reasoningOutput": 1766217600000
+        },
+        "modelCalls": 3,
+        "callsReported": 3,
+        "callsUnreported": 3,
+        "cacheHitPercent": null
+      },
+      "byPurpose": [],
+      "byModel": [],
+      "byAgent": [],
+      "daily": [],
+      "search": {
+        "searches": 3,
+        "answered": 3,
+        "empty": 3,
+        "failed": 3,
+        "searchesWithFallback": 3,
+        "byProvider": []
+      },
+      "images": {
+        "requests": 3,
+        "succeeded": 3,
+        "failed": 3,
+        "generated": 3,
+        "edited": 3,
+        "averageMs": null,
+        "failures": [],
+        "byModel": []
+      }
+    }
+  ],
+  "TopSessionsUsage": [
+    {
+      "period": "today",
+      "timezone": "UTC",
+      "from": "from-104",
+      "to": "to-105",
+      "sessions": [
+        {
+          "sessionId": "sessionId-106",
+          "title": "title-107",
+          "agentId": "agentId-108",
+          "usage": {
+            "tokens": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "unknown": {
+              "inputTotal": 1766217600000,
+              "inputCached": 1766217600000,
+              "inputUncached": 1766217600000,
+              "outputTotal": 1766217600000,
+              "totalProcessed": 1766217600000,
+              "reasoningOutput": 1766217600000
+            },
+            "modelCalls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "cacheHitPercent": 1766217600000
+          }
+        }
+      ]
+    },
+    {
+      "period": "custom",
+      "timezone": "UTC",
+      "from": "from-109",
+      "to": "to-110",
+      "sessions": []
+    }
+  ],
+  "GatewayUsage": [
+    {
+      "period": "today",
+      "timezone": "UTC",
+      "trackingSince": "trackingSince-111",
+      "from": "from-112",
+      "to": "to-113",
+      "caller": {
+        "id": "id-114",
+        "note": "note-115",
+        "scopes": ["models"],
+        "revokedAt": 1766217600000,
+        "lastUsedAt": 1766217600000
+      },
+      "models": {
+        "summary": {
+          "inputTotal": 1766217600000,
+          "inputCached": 1766217600000,
+          "inputUncached": 1766217600000,
+          "outputTotal": 1766217600000,
+          "totalProcessed": 1766217600000,
+          "cacheHitPercent": 1766217600000,
+          "calls": 3,
+          "callsReported": 3,
+          "callsUnreported": 3,
+          "ok": 3,
+          "errors": 3,
+          "upstreamLimited": 3
+        },
+        "byModel": [
+          {
+            "provider": "provider-116",
+            "providerName": "providerName-117",
+            "model": "model-118",
+            "inputTotal": 1766217600000,
+            "inputCached": 1766217600000,
+            "inputUncached": 1766217600000,
+            "outputTotal": 1766217600000,
+            "totalProcessed": 1766217600000,
+            "cacheHitPercent": 1766217600000,
+            "calls": 3,
+            "callsReported": 3,
+            "callsUnreported": 3,
+            "ok": 3,
+            "errors": 3,
+            "upstreamLimited": 3
+          }
+        ]
+      },
+      "byCaller": [
+        {
+          "caller": "caller-119",
+          "inputTotal": 1766217600000,
+          "inputCached": 1766217600000,
+          "outputTotal": 1766217600000,
+          "modelCalls": 3,
+          "searchCalls": 3,
+          "embeddingCalls": 3,
+          "readCalls": 3,
+          "errors": 3,
+          "upstreamLimited": 3,
+          "refusals": 3
+        }
+      ],
+      "search": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "averageMs": 3,
+        "byProvider": [
+          {
+            "provider": "provider-120",
+            "providerName": "providerName-121",
+            "calls": 3,
+            "ok": 3,
+            "errors": 3,
+            "averageMs": 3
+          }
+        ]
+      },
+      "embeddings": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "inputTokens": 1766217600000,
+        "averageMs": 3
+      },
+      "reads": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "averageMs": 3
+      },
+      "refusals": [
+        {
+          "code": "code-122",
+          "count": 3
+        }
+      ],
+      "errorBreakdown": [
+        {
+          "code": "code-123",
+          "count": 3
+        }
+      ]
+    },
+    {
+      "period": "custom",
+      "timezone": "UTC",
+      "trackingSince": "trackingSince-124",
+      "from": "from-125",
+      "to": "to-126",
+      "caller": null,
+      "models": {
+        "summary": {
+          "inputTotal": null,
+          "inputCached": null,
+          "inputUncached": null,
+          "outputTotal": null,
+          "totalProcessed": null,
+          "cacheHitPercent": null,
+          "calls": 3,
+          "callsReported": 3,
+          "callsUnreported": 3,
+          "ok": 3,
+          "errors": 3,
+          "upstreamLimited": 3
+        },
+        "byModel": []
+      },
+      "byCaller": [],
+      "search": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "averageMs": null,
+        "byProvider": []
+      },
+      "embeddings": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "inputTokens": null,
+        "averageMs": null
+      },
+      "reads": {
+        "calls": 3,
+        "ok": 3,
+        "errors": 3,
+        "averageMs": null
+      },
+      "refusals": [],
+      "errorBreakdown": []
+    }
+  ],
+  "UsageCallerSummary": [
+    {
+      "id": "id-127",
+      "note": "note-128",
+      "scopes": ["models"],
+      "revokedAt": 1766217600000,
+      "lastUsedAt": 1766217600000
+    },
+    {
+      "id": "id-129",
+      "note": "note-130",
+      "scopes": [],
+      "revokedAt": null,
+      "lastUsedAt": null
+    }
+  ],
+  "ModelSettings": [
+    {
+      "fast": {
+        "model": "model-131",
+        "firstEventMs": 3,
+        "idleMs": 3,
+        "totalMs": 3
+      },
+      "standard": {
+        "model": "model-132",
+        "firstEventMs": 3,
+        "idleMs": 3,
+        "totalMs": 3
+      },
+      "capabilities": [
+        {
+          "id": "id-133",
+          "contextWindow": {
+            "value": 3,
+            "source": "custom"
+          },
+          "maxTokens": {
+            "value": 3,
+            "source": "custom"
+          }
+        }
+      ]
+    },
+    {
+      "fast": {
+        "model": "model-134",
+        "firstEventMs": 3,
+        "idleMs": 3,
+        "totalMs": 3
+      },
+      "standard": {
+        "model": "model-135",
+        "firstEventMs": 3,
+        "idleMs": 3,
+        "totalMs": 3
+      },
+      "capabilities": []
+    }
+  ],
+  "ModelCatalog": [
+    {
+      "default": "default-136",
+      "models": ["models-137"],
+      "labels": {
+        "labels1": "labels-138"
+      },
+      "thinkingLevels": {
+        "thinkingLevels1": ["off"]
+      }
+    },
+    {
+      "default": "default-139",
+      "models": []
+    }
+  ],
+  "ProviderConnection": [
+    {
+      "id": "id-140",
+      "name": "name-141",
+      "kind": "openai",
+      "auth": "oauth",
+      "connected": true,
+      "baseUrl": "baseUrl-142",
+      "api": "chat",
+      "decisionApi": "systemone",
+      "audioInput": ["audioInput-143"],
+      "models": ["models-144"],
+      "imageModels": ["imageModels-145"],
+      "modelInfo": {
+        "modelInfo1": {
+          "contextWindow": 3,
+          "maxTokens": 3
+        }
+      },
+      "replacedModels": [
+        {
+          "from": "from-146",
+          "to": "to-147"
+        }
+      ]
+    },
+    {
+      "id": "id-148",
+      "name": "name-149",
+      "kind": "transcription",
+      "auth": "api_key",
+      "connected": false,
+      "models": []
+    }
+  ],
+  "EmbeddingSetupSettings": [
+    {
+      "provider": "off",
+      "baseUrl": "baseUrl-150",
+      "apiModel": "apiModel-151",
+      "profile": {
+        "id": "id-152",
+        "repository": "repository-153",
+        "revision": "revision-154",
+        "quant": "quant-155",
+        "dims": 3,
+        "pooling": "mean",
+        "docTemplate": "docTemplate-156",
+        "queryTemplate": "queryTemplate-157",
+        "maxInputTokens": 3,
+        "contextTokens": 3
+      }
+    },
+    {
+      "provider": "openai",
+      "baseUrl": "baseUrl-158",
+      "apiModel": "apiModel-159",
+      "profile": null
+    }
+  ],
+  "OpenAiOAuthStatus": [
+    {
+      "pending": true,
+      "authorizationUrl": "authorizationUrl-160",
+      "error": "error-161"
+    },
+    {
+      "pending": false
+    }
+  ],
+  "SpaceDetail": [
+    {
+      "space": {
+        "id": "id-162",
+        "title": "title-163",
+        "description": "description-164",
+        "tags": ["tags-165"],
+        "status": "active",
+        "pinned": true,
+        "pinScheduleJson": "pinScheduleJson-166",
+        "viewKind": "a2ui",
+        "canvasAllowCdn": true,
+        "canvasCdnHosts": ["canvasCdnHosts-167"],
+        "revision": 3,
+        "lastViewedRevision": 3,
+        "hasUnreadChanges": true,
+        "taint": ["external"],
+        "pairedAgentId": "pairedAgentId-168",
+        "pairedSessionId": "pairedSessionId-169",
+        "createdAt": 1766217600000,
+        "updatedAt": 1766217600000,
+        "trashedAt": 1766217600000
+      },
+      "catalogId": "catalogId-170",
+      "protocolVersion": "protocolVersion-171",
+      "components": [
+        {
+          "id": "id-172",
+          "component": "component-173"
+        }
+      ],
+      "dataModel": {
+        "dataModel1": "any"
+      },
+      "canvasHtml": "canvasHtml-174",
+      "fallback": "fallback-175",
+      "revisions": [
+        {
+          "spaceId": "spaceId-176",
+          "revision": 3,
+          "actor": {
+            "kind": "user",
+            "id": "id-177",
+            "name": "name-178"
+          },
+          "sessionId": "sessionId-179",
+          "sessionTitle": "sessionTitle-180",
+          "runId": "runId-181",
+          "toolCallId": "toolCallId-182",
+          "hadOutsideContent": true,
+          "summary": "summary-183",
+          "changedPaths": ["changedPaths-184"],
+          "createdAt": 1766217600000,
+          "components": [
+            {
+              "id": "id-185",
+              "component": "component-186"
+            }
+          ],
+          "dataModel": {
+            "dataModel1": "any"
+          },
+          "canvasHtml": "canvasHtml-187"
+        }
+      ],
+      "feeds": [
+        {
+          "id": "id-188",
+          "spaceId": "spaceId-189",
+          "targetPath": "targetPath-190",
+          "sourceKind": "connector_tool",
+          "config": {
+            "connectorId": "connectorId-191",
+            "tool": "tool-192",
+            "args": {
+              "args1": "any"
+            },
+            "transformPath": "transformPath-193",
+            "agentId": "agentId-194",
+            "sessionId": "sessionId-195",
+            "prompt": "prompt-196"
+          },
+          "intervalSec": 3,
+          "status": "idle",
+          "lastSyncedAt": 1766217600000,
+          "lastError": "lastError-197",
+          "createdAt": 1766217600000,
+          "updatedAt": 1766217600000
+        }
+      ]
+    },
+    {
+      "space": {
+        "id": "id-198",
+        "title": "title-199",
+        "description": "description-200",
+        "tags": [],
+        "status": "archived",
+        "pinned": false,
+        "pinScheduleJson": null,
+        "viewKind": "canvas",
+        "canvasAllowCdn": false,
+        "canvasCdnHosts": [],
+        "revision": 3,
+        "lastViewedRevision": 3,
+        "hasUnreadChanges": false,
+        "taint": [],
+        "pairedAgentId": null,
+        "pairedSessionId": null,
+        "createdAt": 1766217600000,
+        "updatedAt": 1766217600000,
+        "trashedAt": null
+      },
+      "catalogId": "catalogId-201",
+      "protocolVersion": "protocolVersion-202",
+      "components": [],
+      "dataModel": {
+        "dataModel1": null
+      },
+      "fallback": "fallback-203",
+      "revisions": [],
+      "feeds": []
+    }
+  ]
+}
