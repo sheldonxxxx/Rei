@@ -7,8 +7,7 @@ import type { Logger } from "../util/log.ts";
  * The sandbox's question carries its run's token; the browser listener's has none: its source network is the identity.
  */
 export type EgressRequest =
-  | { token: string; host: string; port: number }
-  | { source: "browser"; host: string; port: number };
+  { token: string; host: string; port: number } | { source: "browser"; host: string; port: number };
 export interface EgressDecision {
   decision: "allow" | "deny";
   message?: string;
