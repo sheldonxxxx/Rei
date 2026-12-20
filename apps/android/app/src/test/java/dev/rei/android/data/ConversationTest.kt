@@ -90,6 +90,6 @@ class ConversationTest {
     }
 
     private companion object {
-        const val SessionJson = """{"id":"s1","agentId":"a","title":"Chat","preview":"","origin":"user","status":"idle","unread":0}"""
+        const val SessionJson = """{"id":"s1","agentId":"a","origin":"user","pinned":false,"title":"Chat","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1}"""
     }
 }

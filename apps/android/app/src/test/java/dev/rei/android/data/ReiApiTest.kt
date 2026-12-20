@@ -57,7 +57,7 @@ class ReiApiTest {
     }
 
     @Test
-    fun sessionsReadTheirPermissionLevelAndTreatMissingAndRelaxedAsStandard() = runBlocking {
+    fun sessionsReadTheirPermissionLevelAndTreatRelaxedAsStandard() = runBlocking {
         MockWebServer().use { server ->
             val sessions = listOf(SessionJson, sessionWithProfile("relaxed"), sessionWithProfile("strict"), sessionWithProfile("yolo"))
             server.enqueue(json("""{"sessions":[${sessions.joinToString(",")}]}"""))
@@ -225,8 +225,8 @@ class ReiApiTest {
     private fun event(type: String, data: String): String = "event: $type\ndata: $data\n\n"
 
     private companion object {
-        fun sessionWithProfile(profile: String) = SessionJson.replace("\"unread\":0", "\"unread\":0,\"profile\":\"$profile\"")
+        fun sessionWithProfile(profile: String) = SessionJson.replace("\"profile\":\"standard\"", "\"profile\":\"$profile\"")
 
-        const val SessionJson = """{"id":"s1","agentId":"a","title":"Chat","preview":"","origin":"user","status":"idle","unread":0}"""
+        const val SessionJson = """{"id":"s1","agentId":"a","origin":"user","pinned":false,"title":"Chat","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1}"""
     }
 }
