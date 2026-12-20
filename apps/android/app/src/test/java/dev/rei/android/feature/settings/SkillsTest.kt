@@ -89,7 +89,7 @@ class SkillsTest {
                 add(buildJsonObject { put("path", "a.bin"); put("encoding", "base64"); put("content", "AA==") })
             })
             put("versions", buildJsonArray {
-                add(buildJsonObject { put("version", 2); put("author", "agent"); put("note", "Saved from chat"); put("createdAt", 5) })
+                add(buildJsonObject { put("version", 2); put("author", "agent"); put("sessionId", JsonNull); put("note", "Saved from chat"); put("createdAt", 5) })
             })
         }
         val data = skillData(body)

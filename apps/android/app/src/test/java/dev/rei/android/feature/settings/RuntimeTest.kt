@@ -1,5 +1,9 @@
 package dev.rei.android.feature.settings
 
+import dev.rei.android.data.api.BehaviorSettingsResponse
+import dev.rei.android.data.api.ContextSettings
+import dev.rei.android.data.api.ModelSetting
+import dev.rei.android.data.decodeApi
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,14 +20,17 @@ class RuntimeTest {
         put("enabled", enabled); put("reserveTokens", 16384); put("keepRecentTokens", 20000); put("backgroundTokens", 4000)
     }
 
+    private fun home() = buildJsonObject { put("idleGapMinutes", 30); put("recentMessages", 20); put("maxTokens", 50000) }
+
     private val context = buildJsonObject {
         put("compaction", compaction())
-        put("home", buildJsonObject { put("idleGapMinutes", 30); put("maxTokens", 50000) })
+        put("modelOverrides", buildJsonObject {})
+        put("home", home())
         put("defaults", buildJsonObject {
             put("compaction", compaction())
-            put("home", buildJsonObject { put("idleGapMinutes", 30); put("maxTokens", 50000) })
+            put("home", home())
         })
-    }
+    }.decodeApi<ContextSettings>()
 
     private fun behaviorSettings(maxOutput: Int? = null) = buildJsonObject {
         put("runLimits", buildJsonObject { put("maxModelCalls", 200); put("maxRunMinutes", 60) })
@@ -32,15 +39,19 @@ class RuntimeTest {
         put("generation", buildJsonObject { if (maxOutput == null) put("maxOutputTokens", JsonNull) else put("maxOutputTokens", maxOutput) })
         put("discovery", buildJsonObject { put("maxConnectorTools", 8); put("maxSkills", 3) })
         put("search", buildJsonObject { put("useOpenAiNativeSearch", false) })
+        put("delegationRouting", buildJsonObject { put("enabled", false); put("model", JsonNull) })
+        put("chat", buildJsonObject { put("whenBusy", "steer") })
+        put("devices", buildJsonObject { put("downloadLimitMiB", 100) })
     }
 
-    private val behavior = buildJsonObject {
+    private val behaviorJson = buildJsonObject {
         put("settings", behaviorSettings())
         put("defaults", behaviorSettings())
         put("ceilings", buildJsonObject { put("maxModelCalls", 500); put("maxRunMinutes", 240); put("maxRetries", 10) })
     }
+    private val behavior = behaviorJson.decodeApi<BehaviorSettingsResponse>()
 
-    private val standard = buildJsonObject { put("model", "a/b"); put("firstEventMs", 120000); put("idleMs", 30000); put("totalMs", 600000) }
+    private val standard = ModelSetting("a/b", 120000, 30000, 600000)
 
     private val sections get() = runtimeSections(context, behavior)
 
@@ -123,7 +134,7 @@ class RuntimeTest {
 
     @Test
     fun resetUsesServerDefaultsAndStockDeadlines() {
-        assertEquals(behavior["defaults"], runtimeResetBehavior(behavior))
+        assertEquals(behaviorJson["defaults"], runtimeResetBehavior(behavior))
         assertEquals(JsonPrimitive(600000L), runtimeResetDeadlines()["totalMs"])
     }
 }
