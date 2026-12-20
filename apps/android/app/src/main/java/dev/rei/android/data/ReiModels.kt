@@ -1,10 +1,14 @@
 package dev.rei.android.data
 
+import dev.rei.android.data.api.Approval as ApiApproval
+import dev.rei.android.data.api.Session as ApiSession
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -243,28 +247,36 @@ internal fun JsonObject.string(key: String) = getValue(key).jsonPrimitive.conten
 internal fun JsonObject.optionalString(key: String) =
     this[key]?.takeUnless { it == JsonNull }?.jsonPrimitive?.content
 
-internal fun JsonObject.session() = Session(
-    id = string("id"),
-    agentId = string("agentId"),
-    title = string("title"),
-    preview = string("preview"),
-    origin = string("origin"),
-    status = string("status"),
-    unread = getValue("unread").jsonPrimitive.int,
-    pinned = this["pinned"]?.jsonPrimitive?.boolean == true,
-    parentId = (get("forkedFrom") as? JsonObject)?.optionalString("sessionId") ?: optionalString("parentSessionId"),
-    updatedAt = this["updatedAt"]?.jsonPrimitive?.long ?: 0,
-    pendingApprovals = this["pendingApprovals"]?.jsonPrimitive?.int ?: 0,
-    triggerId = optionalString("triggerId"),
-    hideInList = this["hideInList"]?.jsonPrimitive?.boolean == true,
-    hasBrowser = (this["browser"] as? JsonObject) != null,
-    takeoverPending = ((this["browser"] as? JsonObject)?.get("takeover") as? JsonObject)?.optionalString("status") == "pending",
-    profile = ChatProfile.fromWire(optionalString("profile")),
-    forkedFromSessionId = (get("forkedFrom") as? JsonObject)?.optionalString("sessionId"),
-    forkKind = (get("forkedFrom") as? JsonObject).let { from ->
+/**
+ * Reads the server's shapes with the generated models (`api/ApiModels.kt`, from the published contract). Fields a newer
+ * server adds are ignored; a field the contract requires must be there.
+ */
+internal val ApiJson = Json { ignoreUnknownKeys = true }
+
+internal fun JsonObject.session(): Session = ApiJson.decodeFromJsonElement<ApiSession>(this).toSession()
+
+internal fun ApiSession.toSession() = Session(
+    id = id,
+    agentId = agentId,
+    title = title,
+    preview = preview,
+    origin = origin,
+    status = status,
+    unread = unread.toInt(),
+    pinned = pinned,
+    parentId = forkedFrom?.sessionId ?: parentSessionId,
+    updatedAt = updatedAt.toLong(),
+    pendingApprovals = pendingApprovals.toInt(),
+    triggerId = triggerId,
+    hideInList = hideInList == true,
+    hasBrowser = browser != null,
+    takeoverPending = browser?.takeover?.status == "pending",
+    profile = ChatProfile.fromWire(profile),
+    forkedFromSessionId = forkedFrom?.sessionId,
+    forkKind = forkedFrom.let { from ->
         when {
-            from?.optionalString("edited") == "true" -> if (from.optionalString("retried") == "true") ForkKind.Retried else ForkKind.Edited
-            from?.optionalString("stepId") != null -> ForkKind.Forked
+            from?.edited == true -> if (from.retried == true) ForkKind.Retried else ForkKind.Edited
+            from?.stepId != null -> ForkKind.Forked
             else -> ForkKind.Branched
         }
     },
@@ -389,28 +401,30 @@ internal fun JsonObject.authState() = AuthState(
     passkeys = this["passkeys"]?.jsonPrimitive?.boolean == true,
 )
 
-internal fun JsonObject.approval() = ReiApproval(
-    id = string("id"),
-    number = getValue("number").jsonPrimitive.int,
-    sessionId = string("sessionId"),
-    sessionTitle = string("sessionTitle"),
-    tool = string("tool"),
-    connector = string("connector"),
-    operation = string("operation"),
-    actionClass = string("actionClass"),
-    destination = optionalString("destination"),
-    summary = string("summary"),
-    argsPreview = string("argsPreview"),
-    lengths = array("lengths").orEmpty().map { it.jsonPrimitive.content },
-    status = string("status"),
-    taint = array("taint").orEmpty().map { it.jsonPrimitive.content },
-    expiresAt = getValue("expiresAt").jsonPrimitive.long,
-    grantLength = optionalString("grantLength"),
-    grantExpiresAt = optionalString("grantExpiresAt")?.toLong(),
-    resumesTool = this["resumesTool"]?.jsonPrimitive?.boolean == true,
-    execution = optionalString("execution"),
-    agentId = optionalString("agentId").orEmpty(),
-    groupId = optionalString("groupId"),
-    createdAt = this["createdAt"]?.jsonPrimitive?.long ?: 0,
-    decidedAt = optionalString("decidedAt")?.toLongOrNull(),
+internal fun JsonObject.approval(): ReiApproval = ApiJson.decodeFromJsonElement<ApiApproval>(this).toApproval()
+
+internal fun ApiApproval.toApproval() = ReiApproval(
+    id = id,
+    number = number.toInt(),
+    sessionId = sessionId,
+    sessionTitle = sessionTitle,
+    tool = tool,
+    connector = connector,
+    operation = operation,
+    actionClass = actionClass,
+    destination = destination,
+    summary = summary,
+    argsPreview = argsPreview,
+    lengths = lengths,
+    status = status,
+    taint = taint,
+    expiresAt = expiresAt.toLong(),
+    grantLength = grantLength,
+    grantExpiresAt = grantExpiresAt?.toLong(),
+    resumesTool = resumesTool == true,
+    execution = execution,
+    agentId = agentId,
+    groupId = groupId,
+    createdAt = createdAt.toLong(),
+    decidedAt = decidedAt?.toLong(),
 )

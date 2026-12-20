@@ -89,7 +89,7 @@ class ChatCatalogRepositoryTest {
     }
 
     private fun sessionJson(id: String, title: String, pinned: Boolean = false) =
-        """{"id":"$id","agentId":"a1","title":"$title","preview":"","origin":"user","status":"idle","unread":0,"pinned":$pinned,"updatedAt":2}"""
+        """{"id":"$id","agentId":"a1","origin":"user","pinned":$pinned,"title":"$title","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":2}"""
 
     @Test
     fun mutationsDoNotBlockBehindInFlightCatalogLoadAndDeleteClearsDrafts() = runBlocking {
