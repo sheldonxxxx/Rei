@@ -30,7 +30,7 @@ struct Checks {
     print("PASS connector and provider return addresses")
     var state = StreamState()
     let snapshot =
-      #"{"epoch":"a","rev":1,"view":{"session":{"id":"s","agentId":"a","title":"","preview":"","origin":"home","status":"idle"},"items":[{"id":"1","role":"user","status":"complete","text":"hello"}],"before":"cursor","runs":[],"live":{}}}"#
+      #"{"epoch":"a","rev":1,"view":{"session":{"id":"s","agentId":"a","origin":"home","pinned":false,"title":"","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1},"items":[{"id":"1","role":"user","status":"complete","text":"hello"}],"before":"cursor","runs":[],"live":{}}}"#
     let patch =
       #"{"epoch":"a","rev":2,"upsert":[{"id":"2","role":"assistant","status":"streaming","text":"hi"}],"order":["2","1"],"live":{"runId":"r"}}"#
     _ = try state.apply(Data(snapshot.utf8), event: "snapshot")
@@ -240,7 +240,7 @@ struct Checks {
   /// A run's approval card is drawn between the updates written before and after it.
   static func approvalPlacementChecks() throws {
     func card(_ id: String, _ at: Int, _ status: String = "approved") -> String {
-      #"{"id":"\#(id)","role":"approval","status":"complete","text":"","runId":"r","approval":{"id":"\#(id)","status":"\#(status)","summary":"","tool":"","argsPreview":"","taint":[],"lengths":[],"createdAt":\#(at)}}"#
+      #"{"id":"\#(id)","role":"approval","status":"complete","text":"","runId":"r","approval":{"id":"\#(id)","number":1,"sessionId":"s","sessionTitle":"","agentId":"a","tool":"","connector":"","operation":"","actionClass":"send","destination":null,"summary":"","argsPreview":"","taint":[],"lengths":[],"status":"\#(status)","createdAt":\#(at),"expiresAt":\#(at),"decidedAt":null}}"#
     }
     func place(_ status: String, _ parts: String, _ cards: [String]) throws -> [Message] {
       let reply =
@@ -995,7 +995,7 @@ struct Checks {
     )
     let chat = try JSONDecoder().decode(
       Chat.self,
-      from: Data(#"{"id":"s1","agentId":"a1","title":"Chat","preview":"","origin":"chat","status":"idle"}"#.utf8)
+      from: Data(#"{"id":"s1","agentId":"a1","origin":"user","pinned":false,"title":"Chat","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1}"#.utf8)
     )
     let workspace = Workspace(api: api, directory: directory, chats: [chat])
     workspace.selection = "s1"
