@@ -208,7 +208,7 @@ describe("rendering through the reader", () => {
   it("checks a render navigation against the Strict destination grant", async () => {
     const { s, engine } = await start({});
     engine.hook = async (request) => {
-      s.host.plane.store.addTaint(sessionId, ["private"]);
+      s.host.plane.store.sessions.addTaint(sessionId, ["private"]);
       throw new RenderFailure("navigation_stopped", request.checkNavigation("https://another.example/") ?? "");
     };
     s.web.page("https://app.example/", SHELL);

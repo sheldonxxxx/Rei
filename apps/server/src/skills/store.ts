@@ -90,8 +90,8 @@ export class SkillStore {
     return (JSON.parse(r.agents_json) as string[]).includes(agentId);
   }
   #builtinVisible(id: string, agentId: string | undefined): boolean {
-    if (agentId === undefined || typeof this.app.agentCapabilities !== "function") return true;
-    const caps = this.app.agentCapabilities(agentId);
+    if (agentId === undefined || typeof this.app.agents?.agentCapabilities !== "function") return true;
+    const caps = this.app.agents.agentCapabilities(agentId);
     if (id === BROWSER_SKILL_ID) return caps.browser;
     if (id === KNOWLEDGE_SKILL_ID) return caps.knowledge === "read_write";
     if (id === SPACES_SKILL_ID) return caps.spaces === "read_write";
@@ -310,7 +310,7 @@ export class SkillStore {
       if (agents !== null) {
         if (!Array.isArray(agents) || !agents.every((a) => typeof a === "string"))
           throw new Invalid("agents must be a list of agent ids, or null for every agent.");
-        const known = new Set(this.app.listAgents().map((a) => a.id));
+        const known = new Set(this.app.agents.listAgents().map((a) => a.id));
         const unknown = agents.find((a) => !known.has(a));
         if (unknown !== undefined) throw new Invalid(`There is no agent with id ${unknown}.`);
         next = [...new Set(agents)];

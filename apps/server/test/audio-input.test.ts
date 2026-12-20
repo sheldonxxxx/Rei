@@ -98,7 +98,7 @@ describe("audio-input helpers and modelInput", () => {
 
   it("allows audio and video attachments in modelInput when Sandbox is disabled", async () => {
     const { db, store, agent, session, attachments } = setupHarness();
-    store.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
+    store.agents.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
 
     const wav = createWavBytes(1.5);
     const audioAtt = await attachments.upload(session.id, new File([wav], "voice.wav", { type: "audio/wav" }));
@@ -122,7 +122,7 @@ describe("audio-input helpers and modelInput", () => {
 
   it("omits inline marker and suggests video_read when audio exceeds 25 MiB", async () => {
     const { db, store, agent, session, attachments } = setupHarness();
-    store.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
+    store.agents.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
     const bigAtt = await attachments.upload(
       session.id,
       new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], "long.wav", { type: "audio/wav" }),
@@ -142,7 +142,7 @@ describe("audio-input helpers and modelInput", () => {
 describe("injectAudioInput and prompt cache hygiene", () => {
   it("injects deterministic input_audio on openai-responses across turns and ignores cross-session or forged markers", async () => {
     const { db, store, agent, session, attachments } = setupHarness();
-    store.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
+    store.agents.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
     const otherSession = store.createSession(agent.id).session;
 
     const wav = createWavBytes(1);

@@ -58,7 +58,7 @@ const fixture = (await import(join(import.meta.dirname, "fixture.json"), { with:
 };
 
 const AGENT = "agt_eval";
-const store = { sessionByConversation: () => ({ id: "ses_eval", agent_id: AGENT }) } as never;
+const store = { sessions: { sessionByConversation: () => ({ id: "ses_eval", agent_id: AGENT }) } } as never;
 const groups = new ToolGroups();
 const deferred: ToolRegistration[] = [];
 const connectorInfo = new Map<string, ConnectorToolInfo>();

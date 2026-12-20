@@ -124,7 +124,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
         notFound: [],
       };
       const fail = (text: string): ToolText => ({ isError: true, output: [{ type: "text", text }], details });
-      const session = store.sessionByConversation(treeId, String(api.conversationId));
+      const session = store.sessions.sessionByConversation(treeId, String(api.conversationId));
       if (!session) return fail("This session is no longer available.");
       const query = args.query?.trim() ?? "";
       const load = (args.load ?? []).map((n) => n.trim()).filter((n) => n !== "");
@@ -132,7 +132,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
       if (query !== "") details.query = query;
 
       const all = await api.agent(context as never);
-      const caps = store.agentCapabilities?.(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
+      const caps = store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
       // A tree registers the tools of every agent it has; this agent sees only its own connectors' tools and enabled built-ins.
       const visible = (t: { name: string }) =>
         (!deps.connectors?.info(t.name) || deps.connectors.visibleTo?.(t.name, session.agent_id) !== false) &&

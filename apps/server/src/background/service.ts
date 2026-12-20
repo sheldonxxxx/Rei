@@ -105,7 +105,7 @@ export class BackgroundTaskService {
         job.fence !== active.fence ||
         job.status === "cancelled" ||
         !job.session_id ||
-        !this.store.getSessionRow(job.session_id)
+        !this.store.sessions.getSessionRow(job.session_id)
       )
         active.abort.abort();
       else if (job.status === "running")
@@ -176,7 +176,7 @@ export class BackgroundTaskService {
       if (
         abort.signal.aborted ||
         !job.session_id ||
-        !this.store.getSessionRow(job.session_id) ||
+        !this.store.sessions.getSessionRow(job.session_id) ||
         !db.get("SELECT 1 FROM background_jobs WHERE id=? AND fence=? AND status='running'", job.id, job.fence)
       )
         throw new Error("CANCELLED");
@@ -222,7 +222,7 @@ export class BackgroundTaskService {
           );
           return;
         }
-        const cancelled = abort.signal.aborted || !job.session_id || !this.store.getSessionRow(job.session_id);
+        const cancelled = abort.signal.aborted || !job.session_id || !this.store.sessions.getSessionRow(job.session_id);
         const status = this.#stopped ? "queued" : cancelled ? "cancelled" : job.attempt < 3 ? "queued" : "failed";
         const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : "ATTEMPT_FAILED";
         const diagnostic =

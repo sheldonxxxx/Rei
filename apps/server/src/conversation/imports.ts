@@ -147,18 +147,18 @@ export class ImportService {
     const key = JSON.stringify([transcript.source, transcript.sourceId]);
     const prior = store.importRow(transcript.source, transcript.sourceId);
     if (prior?.status === "complete") {
-      const session = store.getSession(prior.session_id);
+      const session = store.sessions.getSession(prior.session_id);
       if (session) return { session, created: false };
     }
     if (this.#inFlight.has(key)) throw new HttpError(409, "import_in_progress", "This chat is being imported already.");
     this.#inFlight.add(key);
     try {
-      if (!store.getAgentRow(agentId)) throw badRequest("unknown_agent", "That agent does not exist.");
+      if (!store.agents.getAgentRow(agentId)) throw badRequest("unknown_agent", "That agent does not exist.");
       const files = this.#checkFiles(transcript.turns);
       // A pending import was cut off (a crash, a lost connection): its half-written chat goes, and it starts again.
       const stale = store.importRow(transcript.source, transcript.sourceId);
       if (stale) {
-        if (store.getSessionRow(stale.session_id)) await this.#d.deleteSession(stale.session_id);
+        if (store.sessions.getSessionRow(stale.session_id)) await this.#d.deleteSession(stale.session_id);
         store.db.run(
           "DELETE FROM session_imports WHERE source = ? AND source_id = ?",
           transcript.source,
@@ -220,7 +220,7 @@ export class ImportService {
     files: ReadonlyMap<string, Attachment>,
   ): Promise<ImportSessionResponse> {
     const { store, trees, clock } = this.#d;
-    const row = store.getSessionRow(sessionId);
+    const row = store.sessions.getSessionRow(sessionId);
     if (!row) throw new HttpError(409, "session_deleted", "The imported chat was deleted while it was written.");
     const tree = await trees.open(row.tree_id);
     const ts = tree.session(sessionId);
@@ -338,7 +338,7 @@ export class ImportService {
       preview,
       files: bound,
     });
-    const session = finished ? store.getSession(sessionId) : undefined;
+    const session = finished ? store.sessions.getSession(sessionId) : undefined;
     if (!session) throw new HttpError(409, "session_deleted", "The imported chat was deleted while it was written.");
     return { session, created: true };
   }

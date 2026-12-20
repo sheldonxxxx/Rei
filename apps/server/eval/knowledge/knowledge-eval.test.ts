@@ -79,7 +79,7 @@ beforeAll(async () => {
   server = await startSignedIn(
     withEmbedder(new FakeEmbedder(SYNONYMS), { memory: { knowledgeCosineFloor: FAKE_KNOWLEDGE_COSINE_FLOOR } }),
   );
-  const agent = server.host.plane.store.listAgents()[0]!.id;
+  const agent = server.host.plane.store.agents.listAgents()[0]!.id;
   const writer = { actor: agent, sessionId: "eval" };
   k().ensureInbox();
   for (const p of fixture.pages) {

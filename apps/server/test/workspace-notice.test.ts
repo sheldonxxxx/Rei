@@ -160,8 +160,8 @@ describe("workspace switch notices on send", () => {
   it("keeps existing worker sessions silent on their initial workspace", async () => {
     const s = await setup();
     const plane = s.host.plane;
-    const agentId = plane.store.defaultAgentId()!;
-    const home = plane.store.getAgent(agentId)!.homeSessionId;
+    const agentId = plane.store.agents.defaultAgentId()!;
+    const home = plane.store.agents.getAgent(agentId)!.homeSessionId;
     expect((await bind(s, home, "proj")).status).toBe(200);
     const child = plane.store.createSpawned({
       callerId: home,

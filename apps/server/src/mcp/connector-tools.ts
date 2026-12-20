@@ -299,7 +299,7 @@ export class ConnectorToolDirectory implements ConnectorIndexSource {
   /** The agent may use the connector: its connector setting, and the owning plugin enabled and allowed for it. */
   allowed(agentId: string, connectorId: string): boolean {
     return (
-      this.#d.store.agentCanUseConnector(agentId, connectorId) &&
+      this.#d.store.agents.agentCanUseConnector(agentId, connectorId) &&
       this.#d.plugins?.componentAvailable("plugin_connections", "connector_id", connectorId, agentId) !== false
     );
   }
@@ -667,7 +667,7 @@ export async function resolveMcpFileArgs(deps: {
     if (value.startsWith("file:")) {
       const match = FILE_REF_RE.exec(value);
       if (!match) throw new McpCallError(`Invalid Library file reference: ${value}`);
-      if (store.agentCapabilities(session.agent_id).library === "off") {
+      if (store.agents.agentCapabilities(session.agent_id).library === "off") {
         throw new McpCallError("File Library access is disabled for this agent.");
       }
       const [, fileId, versionId] = match;
@@ -760,7 +760,7 @@ function connectorTool(deps: ConnectorToolsDeps, entry: ConnectorToolEntry): Too
   const { treeId, store, mcp, catalog, directory } = deps;
   const toolName = entry.tool.name;
   const context = (conversationId: unknown): { session: SessionRow; run: RunRow | undefined } | undefined => {
-    const session = store.sessionByConversation(treeId, String(conversationId));
+    const session = store.sessions.sessionByConversation(treeId, String(conversationId));
     if (!session) return undefined;
     return { session, run: store.runningRun(session.id) };
   };

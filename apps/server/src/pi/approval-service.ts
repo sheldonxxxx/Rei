@@ -155,7 +155,7 @@ export class ApprovalService {
     const groups = new Set<string>();
     for (const row of rows) {
       try {
-        const session = this.#store.getSessionRowAny(row.session_id);
+        const session = this.#store.sessions.getSessionRowAny(row.session_id);
         if (!session) continue;
         const taskId = row.tool_task_id ?? row.provider_task_id;
         if (taskId !== null && row.status !== "pending") {
@@ -204,7 +204,7 @@ export class ApprovalService {
    */
   #notify(row: ApprovalRow): Promise<void> {
     const next = this.#notifying.then(async () => {
-      const session = this.#store.getSessionRow(row.session_id);
+      const session = this.#store.sessions.getSessionRow(row.session_id);
       if (!session || this.#stopped) {
         if (!session) this.#approvals.markNotified(row.id);
         return;

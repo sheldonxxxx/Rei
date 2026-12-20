@@ -92,7 +92,7 @@ describe("an @-mentioned connector", () => {
   it("says a connector this agent can't use isn't available, and lists none of its tools", async () => {
     const { s, id } = await setup();
     const { store } = s.host.plane;
-    store.updateAgentSettings(store.getSessionRow(id)!.agent_id, { allowedConnectorIds: [] });
+    store.agents.updateAgentSettings(store.sessions.getSessionRow(id)!.agent_id, { allowedConnectorIds: [] });
     await send(s, id, "@Notes what do I have?", mention);
     await settled(s, id);
     const text = userText(s, id);

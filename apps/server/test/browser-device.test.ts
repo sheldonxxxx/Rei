@@ -284,7 +284,8 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     return { s, device, deviceId, label, secureOrigin: "http://localhost" };
   }
 
-  const taintOf = (s: BrowserServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+  const taintOf = (s: BrowserServer, id: string): string[] =>
+    JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 
   it("opens on the device after one approval per chat, keeps chats apart, and marks reads as private", async () => {
     const { s, device, deviceId, label } = await boot();

@@ -183,7 +183,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
   const device = deps.device;
   const margin = deps.deadlineMarginS ?? DEADLINE_MARGIN_S;
   const runningRun = (conversationId: unknown): RunRow | undefined => {
-    const session = store.sessionByConversation(treeId, String(conversationId));
+    const session = store.sessions.sessionByConversation(treeId, String(conversationId));
     return session ? store.runningRun(session.id) : undefined;
   };
 
@@ -191,14 +191,15 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
   const ready = async (conversationId?: unknown, reads = true): Promise<ToolText | undefined> => {
     try {
       const caller =
-        conversationId !== undefined ? store.sessionByConversation(treeId, String(conversationId)) : undefined;
-      if (caller && store.agentCapabilities?.(caller.agent_id)?.sandbox === false)
+        conversationId !== undefined ? store.sessions.sessionByConversation(treeId, String(conversationId)) : undefined;
+      if (caller && store.agents?.agentCapabilities(caller.agent_id)?.sandbox === false)
         return fail("Sandbox access is disabled for this agent.");
       await backend.ready(treeId);
       if (device) {
         // The user's own files (ADR 0033): what comes back is private data. The agent-wide sandbox labels do not apply.
         if (reads)
-          for (const session of caller ? [caller] : store.treeSessions(treeId)) store.addTaint(session.id, ["private"]);
+          for (const session of caller ? [caller] : store.sessions.treeSessions(treeId))
+            store.sessions.addTaint(session.id, ["private"]);
         return undefined;
       }
       // A sandbox read/bash can see another session's files. Carry its labels before returning data or issuing egress.
@@ -207,12 +208,12 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
         treeId,
       );
       if (owner) {
-        if (!caller && store.agentCapabilities?.(owner.agent_id)?.sandbox === false)
+        if (!caller && store.agents?.agentCapabilities(owner.agent_id)?.sandbox === false)
           return fail("Sandbox access is disabled for this agent.");
         const labels = store.db
           .all<{ taint: string }>("SELECT taint FROM sessions WHERE agent_id = ?", owner.agent_id)
           .flatMap((r) => JSON.parse(r.taint));
-        for (const session of store.treeSessions(treeId)) store.addTaint(session.id, labels);
+        for (const session of store.sessions.treeSessions(treeId)) store.sessions.addTaint(session.id, labels);
       }
       return undefined;
     } catch (error) {

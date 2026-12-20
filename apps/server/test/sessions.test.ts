@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const store = () => server!.host.plane.store;
 const adapter = () => server!.host.plane.adapter;
-const row = (id: string) => store().getSessionRowAny(id)!;
+const row = (id: string) => store().sessions.getSessionRowAny(id)!;
 const reports = (d: { messages: Message[] }): Message[] => d.messages.filter((m) => m.role === "report");
 const text = (r: { output: { text: string }[] }) => r.output.map((o) => o.text).join("");
 
@@ -183,7 +183,7 @@ describe("start_session and the report back", () => {
     const bad = await adapter().startSession({ caller: row(parent), callId: "t3", brief: "anything", agent: "nobody" });
     expect(bad.isError).toBe(true);
     expect(text(bad)).toContain('Unknown agent "nobody"');
-    const agent = store().listAgents()[0]!;
+    const agent = store().agents.listAgents()[0]!;
     const named = await adapter().startSession({
       caller: row(parent),
       callId: "t4",

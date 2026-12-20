@@ -87,7 +87,7 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
   it("attaches triggers to Spaces, checks agent scope, and injects Space context into trigger runs", async () => {
     server = await startSignedIn();
     const { store, spaces } = server.host.plane;
-    const agent = store.listAgents()[0]!;
+    const agent = store.agents.listAgents()[0]!;
 
     const s = spaces.create({
       title: "Weekly Review",
@@ -128,7 +128,7 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
   it("supports agentic worker_session feeds, enforces >= 300s interval & access scope, and skips busy paired sessions", async () => {
     server = await startSignedIn();
     const { store, spaces } = server.host.plane;
-    const defaultAgent = store.listAgents()[0]!;
+    const defaultAgent = store.agents.listAgents()[0]!;
 
     const secondRes = await server.client.post("/api/agents", { name: "ReaderOnly", avatar: "bot:default" });
     expect(secondRes.status).toBe(200);

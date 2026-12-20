@@ -59,7 +59,7 @@ function fixture(_fresh = false, path = ":memory:") {
     } = {},
   ) => {
     const chat = opts.origin ? store.createSession(agent, opts.origin as "user").session.id : session;
-    const row = store.getSessionRow(chat)!;
+    const row = store.sessions.getSessionRow(chat)!;
     const runId = newId("run", clock.now());
     const role = (opts.role ?? "user") as InputRole;
     const status = opts.status ?? "completed";
@@ -733,7 +733,7 @@ describe("Additional source and lifecycle boundaries", () => {
       return assistant([]);
     });
     await runMemoryReview(deps(f, mock.runtime), jobFor(f, r), f.authority(r), new AbortController().signal);
-    const instructions = f.store.getAgentRow(f.agent)!.instructions;
+    const instructions = f.store.agents.getAgentRow(f.agent)!.instructions;
     expect(instructions).not.toBe("");
     expect(prompt.startsWith(`${instructions}\n\n`)).toBe(true);
     expect(prompt).toContain("never override these review rules");

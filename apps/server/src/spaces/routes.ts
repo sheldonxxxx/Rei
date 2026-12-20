@@ -117,7 +117,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     const detail = spaces().get(spaceId);
     const existingSessionId = detail.space.pairedSessionId;
     if (existingSessionId && !preferredAgentId) {
-      const row = deps.store.getSessionRow(existingSessionId);
+      const row = deps.store.sessions.getSessionRow(existingSessionId);
       if (row && row.deleted_at === null && canWriteSpace(row.agent_id, spaceId)) {
         return { sessionId: row.id, agentId: row.agent_id };
       }
@@ -126,11 +126,13 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     const candidates = [
       preferredAgentId,
       detail.space.pairedAgentId,
-      deps.store.companion().agentId,
-      ...deps.store.listAgents().map((a) => a.id),
+      deps.store.agents.companion().agentId,
+      ...deps.store.agents.listAgents().map((a) => a.id),
     ].filter((x): x is string => typeof x === "string" && x.length > 0);
 
-    const chosenAgentId = candidates.find((aid) => Boolean(deps.store.getAgent(aid)) && canWriteSpace(aid, spaceId));
+    const chosenAgentId = candidates.find(
+      (aid) => Boolean(deps.store.agents.getAgent(aid)) && canWriteSpace(aid, spaceId),
+    );
     if (!chosenAgentId) {
       throw new HttpError(
         403,
@@ -140,14 +142,14 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     }
 
     if (existingSessionId) {
-      const row = deps.store.getSessionRow(existingSessionId);
+      const row = deps.store.sessions.getSessionRow(existingSessionId);
       if (row && row.deleted_at === null && row.agent_id === chosenAgentId) {
         return { sessionId: row.id, agentId: row.agent_id };
       }
     }
 
     const session = deps.adapter.createSession(chosenAgentId);
-    deps.store.setSessionTitle(session.id, detail.space.title);
+    deps.store.sessions.setSessionTitle(session.id, detail.space.title);
     spaces().setPairedSession(spaceId, chosenAgentId, session.id);
     return { sessionId: session.id, agentId: chosenAgentId };
   };

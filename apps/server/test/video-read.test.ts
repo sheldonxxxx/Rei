@@ -72,7 +72,7 @@ function setupEnv(opts: { supportsAudio?: boolean; workspaces?: WorkspaceManager
   const clock: Clock = { now: () => 1_700_000_000_000 };
   const store = new AppStore(db, clock, new EventLog(clock));
   const { agent, session } = store.seedDefaultAgent();
-  const treeId = store.getSessionRow(session.id)!.tree_id;
+  const treeId = store.sessions.getSessionRow(session.id)!.tree_id;
   const objects = new FolderFileObjectStore(join(dir, "objects"));
   const registry = new ObjectRegistry(db, clock);
   const spool = new FolderUploadSpool(join(dir, "upload-spool"));
@@ -137,7 +137,7 @@ describe("video_read tool", () => {
     expect(crossSession.isError).toBe(true);
     expect((crossSession.output[0] as { text: string }).text).toContain("not available in this chat");
 
-    store.updateAgentSettings(agent.id, { capabilities: { library: "off", sandbox: false } });
+    store.agents.updateAgentSettings(agent.id, { capabilities: { library: "off", sandbox: false } });
     const libFile = await attachments.upload(
       session.id,
       new File([new Uint8Array([1, 2, 3])], "lib.mp4", { type: "video/mp4" }),

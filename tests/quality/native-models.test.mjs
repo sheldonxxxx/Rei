@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kotlinModels, kotlinType } from "../../scripts/native-models.mjs";
+import { kotlinModels, kotlinType, swiftModels, swiftType } from "../../scripts/native-models.mjs";
 
 describe("the native model generator", () => {
   it.each([
@@ -43,5 +43,33 @@ describe("the native model generator", () => {
     expect(source).toContain("    val note: String? = null,\n");
     expect(source).toContain("    val `package`: JsonObject,\n");
     expect(source).toContain("/** Ends * / here and opens / * there. */");
+  });
+
+  it.each([
+    [{ type: "integer" }, "Int"],
+    [{ type: "boolean" }, "Bool"],
+    [{ anyOf: [{ $ref: "#/components/schemas/ForkPoint" }, { type: "null" }] }, "ForkPoint"],
+    [{ type: "array", items: { type: "string" } }, "[String]"],
+    [{ type: "object", additionalProperties: { type: "number" } }, "[String: Double]"],
+    [{ anyOf: [{ type: "string" }, { type: "integer" }] }, "Value"],
+  ])("maps %j to Swift %s", (schema, type) => {
+    expect(swiftType(schema)).toBe(type);
+  });
+
+  it("puts the Swift models inside enum APIModels and escapes keywords", () => {
+    const source = swiftModels({
+      components: {
+        schemas: {
+          Thing: {
+            type: "object",
+            properties: { id: { type: "string" }, internal: { type: "boolean" } },
+            required: ["id"],
+          },
+        },
+      },
+    });
+    expect(source).toContain("enum APIModels {\n  struct Thing: Decodable, Sendable {\n");
+    expect(source).toContain("    let id: String\n");
+    expect(source).toContain("    let `internal`: Bool?\n");
   });
 });

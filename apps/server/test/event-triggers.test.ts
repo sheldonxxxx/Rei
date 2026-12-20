@@ -13,7 +13,7 @@ afterEach(async () => {
 });
 const plane = () => server!.host.plane;
 const T = () => plane().triggers;
-const agent = () => plane().store.defaultAgentId()!;
+const agent = () => plane().store.agents.defaultAgentId()!;
 const start = async () => {
   server = await startSignedIn();
   await plane().events!.sources.add("my-service", "My service");

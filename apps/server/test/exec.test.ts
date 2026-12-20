@@ -209,9 +209,9 @@ describe("workspace lifecycle", () => {
     const home = homeChat(s);
     const owner = workspaceOf(s, home);
     await run(s, home, tool("write", { path: "brief.txt", content: "shared brief" }));
-    const caller = s.host.plane.store.getSessionRow(home)!;
+    const caller = s.host.plane.store.sessions.getSessionRow(home)!;
     await s.host.plane.adapter.startSession({ caller, callId: "shared", brief: tool("read", { path: "brief.txt" }) });
-    const [child] = s.host.plane.store.childrenOf(home);
+    const [child] = s.host.plane.store.sessions.childrenOf(home);
     expect(lastAssistant(await settled(s, child!.id))).toContain("shared brief");
     await run(s, child!.id, tool("write", { path: "result.txt", content: "worker result" }));
     expect(lastAssistant(await run(s, home, tool("read", { path: "result.txt" })))).toContain("worker result");
@@ -230,12 +230,12 @@ describe("workspace lifecycle", () => {
     await run(s, home, tool("write", { path: "private.txt", content: "parent file" }));
     const other = s.host.plane.adapter.createAgent({ name: "Researcher", avatar: "R", instructions: "Research." });
     await s.host.plane.adapter.startSession({
-      caller: s.host.plane.store.getSessionRow(home)!,
+      caller: s.host.plane.store.sessions.getSessionRow(home)!,
       callId: "cross",
       agent: other.agent.id,
       brief: bash("pwd; ls"),
     });
-    const [child] = s.host.plane.store.childrenOf(home);
+    const [child] = s.host.plane.store.sessions.childrenOf(home);
     const d = await settled(s, child!.id);
     expect(lastAssistant(d)).toContain(join(s.root, other.agent.id));
     expect(lastAssistant(d)).not.toContain("private.txt");
@@ -245,10 +245,10 @@ describe("workspace lifecycle", () => {
     const s = await start();
     const a = await chat(s);
     const b = await chat(s);
-    s.host.plane.store.addTaint(a, ["private", "external"]);
+    s.host.plane.store.sessions.addTaint(a, ["private", "external"]);
     await run(s, a, tool("write", { path: "secret.txt", content: "secret" }));
     await run(s, b, tool("read", { path: "secret.txt" }));
-    expect(s.host.plane.store.getSession(b)!.taint.sort()).toEqual(["external", "private"]);
+    expect(s.host.plane.store.sessions.getSession(b)!.taint.sort()).toEqual(["external", "private"]);
   });
 
   it("purges shared files only when the agent is deleted", async () => {

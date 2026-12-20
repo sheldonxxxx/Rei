@@ -20,7 +20,7 @@ afterEach(async () => {
 const start = async (): Promise<WebServer> => (server = await startWebServer());
 
 const PAGE = "https://a.example/kyoto";
-const agentOf = (s: WebServer) => s.host.plane.store.defaultAgentId()!;
+const agentOf = (s: WebServer) => s.host.plane.store.agents.defaultAgentId()!;
 const triggers = (s: WebServer) => s.host.plane.triggers;
 const makeTrigger = (s: WebServer, over: Partial<TriggerFields> = {}): Trigger =>
   triggers(s).store.create({
@@ -59,7 +59,8 @@ const finished = (s: WebServer, t: Trigger) =>
     20_000,
     "the trigger run to finish",
   );
-const taintOf = (s: WebServer, id: string): string[] => JSON.parse(s.host.plane.store.getSessionRow(id)!.taint);
+const taintOf = (s: WebServer, id: string): string[] =>
+  JSON.parse(s.host.plane.store.sessions.getSessionRow(id)!.taint);
 const approvalsOf = (s: WebServer, id: string) =>
   s.host.plane.store.db.all<{ id: string }>("SELECT id FROM approvals WHERE session_id = ?", id);
 
@@ -144,7 +145,7 @@ describe("a trigger's run uses the chat's table", () => {
     for (const profile of levels)
       for (const taint of taints) {
         const rowOf = (id: string) => ({
-          ...s.host.plane.store.getSessionRow(id)!,
+          ...s.host.plane.store.sessions.getSessionRow(id)!,
           profile,
           taint: JSON.stringify(taint),
         });

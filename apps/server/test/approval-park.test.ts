@@ -37,7 +37,7 @@ const start = async (gw: FakeMcpGateway) => {
   return server;
 };
 const treeOf = (s: TestServer, id: string) =>
-  s.host.plane.adapter.trees.get(s.host.plane.store.getSessionRow(id)!.tree_id)!;
+  s.host.plane.adapter.trees.get(s.host.plane.store.sessions.getSessionRow(id)!.tree_id)!;
 /** Pi's view of the tree's work: inactive once every live call is parked. */
 const inactive = (s: TestServer, id: string) =>
   until(async () => (treeOf(s, id).harness.wake().active ? undefined : true), 10_000, "the tree to go inactive");
@@ -280,7 +280,7 @@ describe("a parked approval gate", () => {
     server.client.cookie = cookie;
     const reopened = server;
     expect((await waitPending(reopened, id)).map((a) => a.id)).toEqual([approval.id]);
-    await reopened.host.plane.adapter.trees.open(reopened.host.plane.store.getSessionRow(id)!.tree_id);
+    await reopened.host.plane.adapter.trees.open(reopened.host.plane.store.sessions.getSessionRow(id)!.tree_id);
     await inactive(reopened, id);
     expect(rowsOf(reopened, id)).toHaveLength(1);
     expect(gw.calls).toEqual([]);
@@ -301,7 +301,7 @@ describe("a parked approval gate", () => {
     const s = server;
     const id = await chat(s);
     const approval = await park(s, id, "notes__add_note", { q: "tea" });
-    const treeId = s.host.plane.store.getSessionRow(id)!.tree_id;
+    const treeId = s.host.plane.store.sessions.getSessionRow(id)!.tree_id;
     s.clock.advance(100);
     await s.host.plane.adapter.trees.closeIdle(50);
     expect(s.host.plane.adapter.trees.get(treeId)).toBeDefined();
@@ -351,7 +351,7 @@ describe("the approval gate on its own", () => {
     const s = await start(gw);
     const id = await chat(s);
     const { store, approvals, mcp } = s.host.plane;
-    const session = store.getSessionRow(id)!;
+    const session = store.sessions.getSessionRow(id)!;
     store.db.run("UPDATE sessions SET pi_conversation_id = ? WHERE id = ?", "fixture-conversation", id);
     const run = { id: "run_fixture", status: "running", request_id: "fixture", assigned_by: null } as unknown as RunRow;
     vi.spyOn(store, "nonTerminalRuns").mockImplementation((sid) => (sid === id ? [run] : []));

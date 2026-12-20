@@ -89,7 +89,7 @@ describe("glance", () => {
     server = await startSignedIn();
     const plane = s().host.plane;
     const trigger = plane.triggers.store.create({
-      agentId: plane.store.defaultAgentId()!,
+      agentId: plane.store.agents.defaultAgentId()!,
       createdBySessionId: null,
       fields: {
         name: "Morning brief",

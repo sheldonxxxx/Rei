@@ -138,7 +138,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory } = deps;
   const memoryBehavior = () => behaviorSettings(store, CONFIGLESS).memory;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
 
   return defineExtension({
     name: "memory",
@@ -146,7 +146,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
       section("memory", (input) => {
         try {
           const caller = callerOf(input.conversationId);
-          const mode = caller ? store.agentCapabilities(caller.agent_id).memory : "read_write";
+          const mode = caller ? store.agents.agentCapabilities(caller.agent_id).memory : "read_write";
           return mode === "read" ? MEMORY_READ_ONLY_NOTE : MEMORY_PROFILE_NOTE;
         } catch {
           return MEMORY_PROFILE_NOTE;
@@ -169,7 +169,7 @@ export function createMemoryExtension(deps: MemoryToolsDeps): Extension {
 export function createMemoryWriteExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory, catalog } = deps;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const runningRun = (sessionId: string): RunRow | undefined => store.runningRun(sessionId);
 
   /** The message that started the run (for an approval re-run, the message before it, which is what the user actually said). */
@@ -393,7 +393,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
   const { treeId, store, memory, catalog } = deps;
   const memoryBehavior = () => behaviorSettings(store, CONFIGLESS).memory;
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
-    store.sessionByConversation(treeId, String(conversationId));
+    store.sessions.sessionByConversation(treeId, String(conversationId));
   const runningRun = (sessionId: string): RunRow | undefined => store.runningRun(sessionId);
 
   const sourceOf = (session: SessionRow, run: RunRow | undefined): { sessionId: string; messageId: string } | null => {
@@ -432,13 +432,13 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
       execute: async (args, api) => {
         const session = callerOf(api.conversationId);
         if (!session) return fail("This session is no longer available.");
-        const chatHistory = store.agentCapabilities(session.agent_id).chatHistory;
+        const chatHistory = store.agents.agentCapabilities(session.agent_id).chatHistory;
         if (chatHistory === "off") return fail("Chat history is disabled for this agent.");
         const from = parseWhen(args.from, false);
         const to = parseWhen(args.to, true);
         if (from === "bad" || to === "bad") return fail("from and to must be ISO dates, like 2026-09-01.");
         if (args.query.trim() === "") return fail("Give something to search for.");
-        const agents = store.listAgents();
+        const agents = store.agents.listAgents();
         let agentId: string | undefined = chatHistory === "own" ? session.agent_id : undefined;
         if (args.agent !== undefined && args.agent.trim() !== "") {
           const wanted = args.agent.trim().toLowerCase();
@@ -480,7 +480,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
         // Reading what other chats held brings their labels along (the user's own words carry none).
         const labels = new Set<TaintLabel>();
         for (const h of hits) for (const l of h.taint) labels.add(l);
-        if (labels.size > 0) store.addTaint(session.id, [...labels]);
+        if (labels.size > 0) store.sessions.addTaint(session.id, [...labels]);
         const note = hits.every((h) => h.relevance === "related")
           ? "No sufficiently relevant matches. Possible leads follow; read history_context and verify the requested fact before answering. If absent, say you do not know."
           : "Search candidates follow, not verified answers. Read history_context to verify the requested fact; possible leads may not contain it.";
@@ -532,14 +532,14 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
       execute: async (args, api) => {
         const session = callerOf(api.conversationId);
         if (!session) return fail("This session is no longer available.");
-        const chatHistory = store.agentCapabilities(session.agent_id).chatHistory;
+        const chatHistory = store.agents.agentCapabilities(session.agent_id).chatHistory;
         if (chatHistory === "off") return fail("Chat history is disabled for this agent.");
         const hit = store.db.get<{ session_id: string }>(
           "SELECT session_id FROM history_entries WHERE message_id = ? OR (message_id IS NULL AND 'a:' || run_id = ?) LIMIT 1",
           args.message_id,
           args.message_id,
         );
-        const owner = hit ? store.getSessionRow(hit.session_id) : undefined;
+        const owner = hit ? store.sessions.getSessionRow(hit.session_id) : undefined;
         if (!hit || !owner || !store.reader) return fail("No such message.");
         if (chatHistory === "own" && owner.agent_id !== session.agent_id) return fail("No such message.");
         const page = await store.reader.around(hit.session_id, args.message_id);
@@ -566,7 +566,7 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
           const who = m.role === "user" ? (m.from ? "from another session" : "you") : m.role;
           return `${m.id === target.id ? "> " : ""}[${m.id}] ${who} (${day(m.createdAt)}): ${contextText(m)}`;
         });
-        if (labels.size > 0) store.addTaint(session.id, [...labels]);
+        if (labels.size > 0) store.sessions.addTaint(session.id, [...labels]);
         return ok(`Chat "${clip(flat(owner.title), 60)}":\n${lines.join("\n")}`, {
           sessionId: hit.session_id,
           title: owner.title,
@@ -617,9 +617,9 @@ export function createHistoryExtension(deps: MemoryToolsDeps): Extension {
  * renamed. search_history's error for an unknown agent lists the agents instead. Empty when the agent is unknown.
  */
 export function identityText(store: AppStore, agentId: string | undefined): string {
-  const me = agentId === undefined ? undefined : store.getAgent(agentId);
+  const me = agentId === undefined ? undefined : store.agents.getAgent(agentId);
   if (!me) return "";
-  if (store.agentCapabilities(me.id).chatHistory === "own") {
+  if (store.agents.agentCapabilities(me.id).chatHistory === "own") {
     return `\nYou are ${me.name} (agent id ${me.id}). search_history searches only your own chats.`;
   }
   return `\nYou are ${me.name} (agent id ${me.id}). search_history covers every agent's chats; pass agent (a name or id, e.g. agent: "${me.name}" for your own) to narrow it. An unknown name returns the list of agents.`;
@@ -640,7 +640,7 @@ export function profileText(memory: MemoryService, agentId: string, now: number)
  */
 export function recentText(store: AppStore, caller: { id: string; agent_id: string }, now: number): string | undefined {
   const since = now - 7 * DAY_MS;
-  const all = store.listSessions();
+  const all = store.sessions.listSessions();
   // A fork sees its source only up to the fork point, so the sessions it was branched from stay out of the digest.
   const ancestors = new Set<string>();
   for (
@@ -649,7 +649,7 @@ export function recentText(store: AppStore, caller: { id: string; agent_id: stri
     at = all.find((s) => s.id === at)?.forkedFrom?.sessionId
   )
     ancestors.add(at);
-  const listed = new Set(shownChildren(store.childrenOf(caller.id)).shown.map((c) => c.id));
+  const listed = new Set(shownChildren(store.sessions.childrenOf(caller.id)).shown.map((c) => c.id));
   const sessions = all
     .filter(
       (s) =>

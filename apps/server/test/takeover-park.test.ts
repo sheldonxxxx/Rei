@@ -28,7 +28,7 @@ const start = async (): Promise<BrowserServer> => {
 };
 const tk = (s: BrowserServer) => s.host.plane.browser!.takeovers;
 const treeOf = (s: BrowserServer, id: string) =>
-  s.host.plane.adapter.trees.get(s.host.plane.store.getSessionRow(id)!.tree_id)!;
+  s.host.plane.adapter.trees.get(s.host.plane.store.sessions.getSessionRow(id)!.tree_id)!;
 const inactive = (s: BrowserServer, id: string) =>
   until(async () => (treeOf(s, id).harness.wake().active ? undefined : true), 10_000, "the tree to go inactive");
 const liveTools = async (s: BrowserServer, id: string): Promise<LiveTool[]> =>
@@ -137,7 +137,7 @@ describe("a browser call made during a takeover", () => {
   it("stays parked across the gates running again, registers once, and asks for no approval first", async () => {
     const s = await start();
     const { id, takeover, before } = await parked(s);
-    const session = s.host.plane.store.getSessionRow(id)!;
+    const session = s.host.plane.store.sessions.getSessionRow(id)!;
     const calls = new Set((await liveTools(s, id)).map((t) => t.callId));
     const [task] = await callTasks(s.host.plane.adapter.trees, session.tree_id, id, calls, context);
     expect(task).toBeDefined();
@@ -156,7 +156,7 @@ describe("a browser call made during a takeover", () => {
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     s.fake.page(SHOP, {
       title: "Shop",
       snapshot: "textbox Code",
@@ -211,7 +211,7 @@ describe("with several trees open", () => {
     // A second tree opens afterwards and installs the browser tools again: the catalog entries are the last tree's.
     const second = await chat(s);
     await callTool(s, second, "browser_open", { url: SHOP });
-    const trees = [first, second].map((id) => s.host.plane.store.getSessionRow(id)!.tree_id);
+    const trees = [first, second].map((id) => s.host.plane.store.sessions.getSessionRow(id)!.tree_id);
     expect(new Set(trees).size).toBe(2);
     expect((await s.client.post(`/api/sessions/${first}/browser/takeover`, {})).status).toBe(200);
     const takeover = takeoverRow(s, first);
@@ -238,7 +238,7 @@ describe("when idle trees are closed", () => {
     const s = server;
     s.fake.page(SHOP, { title: "Shop", snapshot: "heading Shop" });
     const { id, takeover, before } = await parked(s);
-    const treeId = s.host.plane.store.getSessionRow(id)!.tree_id;
+    const treeId = s.host.plane.store.sessions.getSessionRow(id)!.tree_id;
     s.clock.advance(100);
     await s.host.plane.adapter.trees.closeIdle(50);
     expect(s.host.plane.adapter.trees.get(treeId)).toBeDefined();
@@ -301,7 +301,7 @@ describe("the run time limit", () => {
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
     await setProfile(s, id, "strict");
-    s.host.plane.store.addTaint(id, ["external", "private"]);
+    s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
     s.fake.page(SHOP, {
       title: "Shop",
       snapshot: "textbox Code",

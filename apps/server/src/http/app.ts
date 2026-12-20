@@ -7,22 +7,17 @@ import type {
   DeviceWorkspace,
   ImageModel,
   ImageSettings,
-  SkillSummary,
   UpdateModelSettingsRequest,
 } from "@rei/protocol";
 import {
   AGENT_DESCRIPTION_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
   type AgentSettingsPatch,
-  addMemoryLineRoute,
   agentInstructionsRoute,
   authStateRoute,
   backgroundDetailRoute,
   backgroundListRoute,
   backgroundRetryRoute,
-  backupPasswordRoute,
-  backupRepositoryRoute,
-  backupSettingsRoute,
   behaviorSettingsRoute,
   CLIENT_HEADER,
   CLIENT_QUERY,
@@ -33,7 +28,6 @@ import {
   CSRF_HEADER,
   cancelRoute,
   checkAudioInputRoute,
-  checkEmbeddingSetupRoute,
   checkImageModelRoute,
   codexImagesCancelRoute,
   codexImagesSignInRoute,
@@ -41,35 +35,21 @@ import {
   codexImagesStatusRoute,
   compactRoute,
   compactStatusRoute,
-  connectorOAuthFinishRoute,
-  connectorOAuthStartRoute,
-  connectorsRoute,
-  connectorToolsRoute,
   contextSettingsRoute,
   continueRoute,
   createAgentRoute,
-  createConnectorRoute,
   createSessionRoute,
-  createTriggerRoute,
   type Device,
   decideApprovalGroupRoute,
   decideApprovalRoute,
   deleteAgentRoute,
-  deleteConnectorRoute,
   deleteSessionRoute,
-  deleteSkillRoute,
-  deleteTriggerRoute,
-  deviceNotificationsRoute,
   editLogRoute,
   editMessageRoute,
-  embeddingSetupRoute,
   endTakeoverRoute,
-  eventSourcesRoute,
-  exportSkillRoute,
   fetchSettingsRoute,
   filePreview,
   firstTimeSetupRoute,
-  forgetBackupRepositoryRoute,
   forkPreviewRoute,
   forkRoute,
   gatewayUsageRoute,
@@ -79,14 +59,11 @@ import {
   globalStreamRoute,
   grantsRoute,
   healthRoute,
-  historySearchRoute,
   imageSettingsRoute,
   importFileRoute,
   importLookupRoute,
   importSessionRoute,
-  importSkillRoute,
   inlineAttachmentKind,
-  legacyPresenceRoute,
   listAgentsRoute,
   listApprovalsRoute,
   listDevicesRoute,
@@ -97,16 +74,10 @@ import {
   MESSAGE_MAX_ATTACHMENT_BYTES,
   type MessageMention,
   MIN_CLIENT_PROTOCOL,
-  mcpOAuthCallbackRoute,
   memoryExtractionRoute,
-  memoryIndexRoute,
-  memoryLineChangesRoute,
-  memoryRoute,
-  memorySetupRoute,
   modelSettingsRoute,
   modelsRoute,
   NATIVE_CLIENT_KINDS,
-  notificationsRoute,
   openAiOAuthCallbackRoute,
   openAiOAuthCancelRoute,
   openAiOAuthStartRoute,
@@ -117,36 +88,22 @@ import {
   passkeyLoginRoute,
   passkeyRegisterOptionsRoute,
   passkeyRegisterRoute,
-  presenceRoute,
   previewAttachmentRoute,
   providersRoute,
-  pushKeyRoute,
-  pushSubscribeRoute,
-  pushUnsubscribeRoute,
-  type ResponseOf,
   readMarkerRoute,
-  rebuildMemoryIndexRoute,
-  receiveEventRoute,
-  registerChannelRoute,
   relatedSessionsRoute,
-  removeChannelRoute,
-  removeMemoryLineRoute,
   removePasskeyRoute,
   removeProviderRoute,
   renameDeviceRoute,
   renamePasskeyRoute,
   revokeDeviceRoute,
   revokeGrantRoute,
-  runBackupRoute,
-  runTriggerRoute,
   type SandboxNetworkSettings,
   SESSION_COOKIE,
   type SelectedSkill,
   type SignedInResponse,
   sandboxNetworkRoute,
-  saveEmbeddingSetupRoute,
   saveFetchSettingsRoute,
-  saveMemorySetupRoute,
   saveProviderRoute,
   saveSearchSettingsRoute,
   scanProviderLimitsRoute,
@@ -162,20 +119,14 @@ import {
   sessionTraceRoute,
   sessionUsageRoute,
   setAudioInputRoute,
-  setConnectorProfileRoute,
-  setConnectorToolRoute,
   setupRoute,
-  skillRoute,
-  skillsRoute,
   startTakeoverRoute,
   stepImageRoute,
   stepRoute,
   stepWebDocumentRoute,
-  storageDiagnosticsRoute,
   surfaceActionRoute,
   surfaceDetailRoute,
   switchVersionRoute,
-  testNotificationsRoute,
   timeZoneRoute,
   titleSettingsRoute,
   topSessionsUsageRoute,
@@ -183,28 +134,18 @@ import {
   totpDisableRoute,
   totpStartRoute,
   transcriptRoute,
-  triggerRoute,
-  triggersRoute,
-  undoMemoryChangeRoute,
   updateAgentRoute,
-  updateBackupSettingsRoute,
   updateBehaviorSettingsRoute,
   updateCompanionRoute,
-  updateConnectorRoute,
   updateContextSettingsRoute,
-  updateDeviceNotificationsRoute,
   updateFirstTimeSetupRoute,
   updateImageSettingsRoute,
   updateMemoryExtractionRoute,
-  updateMemoryLineRoute,
   updateModelSettingsRoute,
-  updatePreviewRoute,
   updateSandboxNetworkRoute,
   updateSessionRoute,
-  updateSkillRoute,
   updateTimeZoneRoute,
   updateTitleSettingsRoute,
-  updateTriggerRoute,
   uploadAttachmentRoute,
   usageCallersRoute,
   usageRoute,
@@ -228,11 +169,12 @@ import { KNOWLEDGE_MCP_ENDPOINT_PATH, type KnowledgeMcpTokenStore } from "../kno
 import { knowledgeRoutes } from "../knowledge/routes.ts";
 import type { KnowledgeService } from "../knowledge/service.ts";
 import { libraryRoutes } from "../library/routes.ts";
+import { connectorRoutes } from "../mcp/routes.ts";
 import type { McpService } from "../mcp/service.ts";
 import type { BackgroundMemoryReview } from "../memory/background-review.ts";
-import { embeddingBase, validateProfile } from "../memory/embedder.ts";
-import { normaliseLine } from "../memory/lines.ts";
+import { memoryRoutes } from "../memory/routes.ts";
 import type { MemoryService } from "../memory/service.ts";
+import { notificationRoutes } from "../notify/routes.ts";
 import type { NotificationService } from "../notify/service.ts";
 import type { PiAdapter } from "../pi/adapter.ts";
 import { allowedHostNames, hostAllowed } from "./host-check.ts";
@@ -240,8 +182,9 @@ import { legacyAgentIdentity } from "./legacy-agent-identity.ts";
 
 const INSTRUCTIONS_MAX = 8_000;
 
+import { backupRoutes } from "../backup/routes.ts";
 import type { BackupService } from "../backup/service.ts";
-import { EVENT_LIMITS, type EventReceiver, readLimited } from "../events/receive.ts";
+import type { EventReceiver } from "../events/receive.ts";
 import type { EventSources } from "../events/sources.ts";
 import { isImageModelId, readImageSettings, writeImageSettings } from "../images/settings.ts";
 import type { ImageWorker } from "../images/worker.ts";
@@ -256,8 +199,8 @@ import { pluginRoutes } from "../plugins/routes.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { canonicalProfile, PROFILE_LABEL } from "../policy/decision.ts";
 import type { ProviderService } from "../providers/service.ts";
+import { skillRoutes } from "../skills/routes.ts";
 import type { SkillStore } from "../skills/store.ts";
-import { exportZip, importZip } from "../skills/zip.ts";
 import type { SpaceFeedRunner } from "../spaces/feeds.ts";
 import { spaceRoutes } from "../spaces/routes.ts";
 import type { SpaceService } from "../spaces/service.ts";
@@ -268,7 +211,7 @@ import { GLOBAL_STREAM } from "../store/events.ts";
 import { etagOf, glance, matchesEtag } from "../store/glance.ts";
 import type { AppStore } from "../store/store.ts";
 import { forkPreview, sessionTrace, stepDetail, stepImage, stepWebDocument } from "../trace.ts";
-import { createTrigger, patchTrigger } from "../triggers/api.ts";
+import { triggerRoutes } from "../triggers/routes.ts";
 import type { TriggerScheduler } from "../triggers/scheduler.ts";
 import type { TriggerStore } from "../triggers/store.ts";
 import { loadedNames, readContextBreakdown } from "../usage/context-breakdown.ts";
@@ -406,36 +349,6 @@ function modelLimitsInput(value: unknown): Record<string, import("@rei/protocol"
     if (Object.keys(limits).length > 0) out[id] = limits;
   }
   return out;
-}
-
-/** The Embeddings form, checked the same way by Test and Save. Anything the form got wrong is a 400. */
-function embeddingSetupInput(
-  input: import("@rei/protocol").SaveEmbeddingSetupSettings,
-): import("@rei/protocol").SaveEmbeddingSetupSettings {
-  if (input.provider !== "off") {
-    try {
-      if (input.profile || input.provider === "omlx")
-        input.profile = validateProfile(input.profile) as NonNullable<typeof input.profile>;
-      embeddingBase(input.baseUrl);
-    } catch {
-      throw badRequest("bad_request", "Enter a valid embedding URL and model settings.");
-    }
-    if (typeof input.apiModel !== "string" || !input.apiModel.trim())
-      throw badRequest("bad_request", "Enter an embedding model ID.");
-  }
-  if (input.provider === "openai") {
-    if (
-      input.advanced &&
-      (!Number.isInteger(input.advanced.contextTokens) ||
-        input.advanced.contextTokens! < 1 ||
-        typeof input.advanced.docTemplate !== "string" ||
-        input.advanced.docTemplate.split("$" + "{t}").length !== 2 ||
-        typeof input.advanced.queryTemplate !== "string" ||
-        input.advanced.queryTemplate.split("$" + "{q}").length !== 2)
-    )
-      throw badRequest("bad_request", "Enter a positive token limit and keep one placeholder in each template.");
-  }
-  return input;
 }
 
 /** The largest body a route open before sign-in reads. */
@@ -718,7 +631,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, sessionUsageRoute, contract, (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return readSessionUsage(store.db, id, providerNames());
   });
   mountRoute(app, usageCallersRoute, contract, () => readUsageCallers(deps.providers));
@@ -735,9 +648,9 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   mountRoute(app, listAgentsRoute, contract, () => ({
-    agents: store.listAgents(),
-    defaultAgentId: store.defaultAgentId() ?? "",
-    companion: store.companion(),
+    agents: store.agents.listAgents(),
+    defaultAgentId: store.agents.defaultAgentId() ?? "",
+    companion: store.agents.companion(),
   }));
   mountRoute(app, glanceRoute, contract, async (c) => {
     const body = glance(store, deps.notifications?.previewShown() ?? true);
@@ -749,16 +662,16 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, readMarkerRoute, contract, (c, { body }) => store.markRead(param(c, "id"), body));
   mountRoute(app, updateCompanionRoute, contract, (_c, { body }) => ({
-    companion: store.setCompanionAgent(body.agentId),
+    companion: store.agents.setCompanionAgent(body.agentId),
   }));
   mountRoute(app, listSessionsRoute, contract, (_c, { query }) =>
     query.paged === "1"
-      ? store.sessionPage(query.agent, query.before, 30, { triggers: query.triggers === "1" })
-      : { sessions: store.listSessions() },
+      ? store.sessions.sessionPage(query.agent, query.before, 30, { triggers: query.triggers === "1" })
+      : { sessions: store.sessions.listSessions() },
   );
   mountRoute(app, createSessionRoute, contract, (_c, { body }) => {
-    const target = body.agentId ?? store.defaultAgentId();
-    if (!target || !store.getAgent(target)) throw badRequest("unknown_agent", "That agent does not exist.");
+    const target = body.agentId ?? store.agents.defaultAgentId();
+    if (!target || !store.agents.getAgent(target)) throw badRequest("unknown_agent", "That agent does not exist.");
     return { session: adapter.createSession(target) };
   });
   mountRoute(app, createAgentRoute, contract, (_c, { body }) => {
@@ -778,7 +691,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, updateAgentRoute, contract, (c, { body: b }) => {
     const id = param(c, "id");
-    if (!store.getAgent(id)) throw notFound("That agent does not exist.");
+    if (!store.agents.getAgent(id)) throw notFound("That agent does not exist.");
     // Everything is checked before anything is changed.
     const avatar = b.avatar === undefined ? undefined : agentAvatar(b.avatar);
     const settings: AgentSettingsPatch = {};
@@ -821,7 +734,7 @@ export function createApp(deps: AppDeps): Hono {
         if (normalized.length > 100)
           throw badRequest("bad_request", "At most 100 allowed folders may be assigned per agent.");
         if (deps.knowledge) {
-          const existing = new Set(store.agentAllowedKnowledgePageIds(id) ?? []);
+          const existing = new Set(store.agents.agentAllowedKnowledgePageIds(id) ?? []);
           for (const pageId of normalized) {
             if (existing.has(pageId)) continue;
             const page = deps.knowledge.page(pageId);
@@ -848,7 +761,7 @@ export function createApp(deps: AppDeps): Hono {
         if (normalized.length > 200)
           throw badRequest("bad_request", "At most 200 allowed Spaces may be assigned per agent.");
         if (deps.spaces) {
-          const existing = new Set(store.agentAllowedSpaceIds(id) ?? []);
+          const existing = new Set(store.agents.agentAllowedSpaceIds(id) ?? []);
           for (const spaceId of normalized) {
             if (existing.has(spaceId)) continue;
             if (!deps.spaces.liveRow(spaceId)) throw badRequest("bad_request", `Space ${spaceId} is not a live Space.`);
@@ -864,14 +777,14 @@ export function createApp(deps: AppDeps): Hono {
     }
     if (b.defaultProfile !== undefined) settings.defaultProfile = b.defaultProfile;
     if (avatar !== undefined) {
-      store.setAgentAvatar(id, avatar);
+      store.agents.setAgentAvatar(id, avatar);
       log.info("agent.avatar_changed", { agentId: id });
     }
     if (Object.keys(settings).length > 0) {
-      store.updateAgentSettings(id, settings);
+      store.agents.updateAgentSettings(id, settings);
       log.info("agent.settings_changed", { agentId: id, fields: Object.keys(settings).join(",") });
     }
-    return { agent: store.getAgent(id)! };
+    return { agent: store.agents.getAgent(id)! };
   });
   mountRoute(app, titleSettingsRoute, contract, async () => {
     if (!deps.titles) throw notFound("Chat titles are not available.");
@@ -929,8 +842,8 @@ export function createApp(deps: AppDeps): Hono {
         return {
           ...job,
           summary: {
-            sessionTitle: job.session_id ? (store.getSessionRow(job.session_id)?.title ?? null) : null,
-            agentName: store.getAgent(job.agent_id)?.name ?? null,
+            sessionTitle: job.session_id ? (store.sessions.getSessionRow(job.session_id)?.title ?? null) : null,
+            agentName: store.agents.getAgent(job.agent_id)?.name ?? null,
             provider: last?.provider ?? null,
             model: last?.model ?? null,
             eligibleTurns: count,
@@ -990,7 +903,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, agentInstructionsRoute, contract, (c) => {
     const id = param(c, "id");
-    const row = store.getAgentRow(id);
+    const row = store.agents.getAgentRow(id);
     if (!row) throw notFound("That agent does not exist.");
     return { instructions: row.instructions, maxLength: INSTRUCTIONS_MAX, history: store.instructionHistory(id) };
   });
@@ -1006,19 +919,7 @@ export function createApp(deps: AppDeps): Hono {
     return body;
   });
   mountRoute(app, timeZoneRoute, contract, () => ({ timeZone: savedTimeZone(store) }));
-  const backups = (): BackupService => {
-    if (!deps.backup) throw notFound("Backups are not available.");
-    return deps.backup;
-  };
-  mountRoute(app, backupSettingsRoute, contract, () => backups().settings());
-  mountRoute(app, updateBackupSettingsRoute, contract, (_c, { body }) => backups().update(body));
-  mountRoute(app, backupPasswordRoute, contract, async () => ({ password: await backups().generatePassword() }));
-  mountRoute(app, backupRepositoryRoute, contract, (_c, { body }) => backups().setRepository(body));
-  mountRoute(app, forgetBackupRepositoryRoute, contract, () => backups().forgetRepository());
-  mountRoute(app, runBackupRoute, contract, async () => {
-    await backups().start("manual");
-    return backups().settings();
-  });
+  backupRoutes(app, deps, contract);
   mountRoute(app, updateTimeZoneRoute, contract, (_c, { body }) => {
     const timeZone = knownTimeZone(body.timeZone);
     if (!timeZone) throw badRequest("bad_request", "timeZone must be an IANA time zone, such as Asia/Macau.");
@@ -1176,7 +1077,7 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, editLogRoute, contract, (_c, { query }) => ({ entries: store.editLog(query.limit ?? 50) }));
   mountRoute(app, sessionContextRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     type ContextStep = {
       payload_blob: string | null;
       loaded_tools: string | null;
@@ -1218,22 +1119,24 @@ export function createApp(deps: AppDeps): Hono {
       updatedAt: row?.started_at ?? null,
       breakdown,
     };
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return body;
   });
   mountRoute(app, sessionSummaryRoute, contract, (c) => {
-    const session = store.getSession(param(c, "id"));
+    const session = store.sessions.getSession(param(c, "id"));
     if (!session) throw notFound("That session does not exist.");
     return { session };
   });
-  mountRoute(app, relatedSessionsRoute, contract, (c) => ({ sessions: store.relatedSessions(param(c, "id")) }));
+  mountRoute(app, relatedSessionsRoute, contract, (c) => ({
+    sessions: store.sessions.relatedSessions(param(c, "id")),
+  }));
   mountRoute(app, getSessionRoute, contract, async (c) => {
     const id = param(c, "id");
-    const session = store.getSession(id);
+    const session = store.sessions.getSession(id);
     if (!session) throw notFound("That session does not exist.");
     const view = await adapter.views.view(id);
     return {
-      session: await adapter.views.withForkSource(store.getSession(id) ?? session),
+      session: await adapter.views.withForkSource(store.sessions.getSession(id) ?? session),
       messages: view.items,
       runs: view.runs,
       before: view.before,
@@ -1242,7 +1145,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, transcriptRoute, contract, async (c, { query }) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const view = await adapter.views.view(id, {
       before: query.before,
       ...(query.limit !== undefined ? { limit: query.limit } : {}),
@@ -1251,16 +1154,16 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, continueRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return adapter.continueRun(id);
   });
   mountRoute(app, uploadAttachmentRoute, contract, async (c) => {
     if (!deps.attachments) throw new HttpError(503, "unavailable", "Uploads are unavailable.");
     const id = param(c, "id");
-    const session = store.getSessionRow(id);
+    const session = store.sessions.getSessionRow(id);
     if (!session) throw notFound("That session does not exist.");
     const attachments = deps.attachments;
-    const sandbox = store.agentCapabilities(session.agent_id).sandbox;
+    const sandbox = store.agents.agentCapabilities(session.agent_id).sandbox;
     return {
       attachment: await withUpload(c, (file) => {
         if (!sandbox && inlineAttachmentKind({ name: file.name, mediaType: file.type }) === null) {
@@ -1327,7 +1230,7 @@ export function createApp(deps: AppDeps): Hono {
     if (b.selectedSkills !== undefined && !adapter.skillPreparer)
       throw new HttpError(503, "unavailable", "Skills are unavailable.");
     // An accepted retry remains idempotent even when its referenced chat/connector has since disappeared.
-    if (!store.getSessionRow(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(id)) throw notFound("That session does not exist.");
     const existing = await adapter.commands.knownRequest(id, requestId);
     if (existing) return { messageId: `u:${existing}`, runId: existing };
     if (!deps.attachments && (b.files !== undefined || b.mentions !== undefined))
@@ -1355,8 +1258,8 @@ export function createApp(deps: AppDeps): Hono {
         all.reduce((n, f) => n + f.size, 0) > MESSAGE_MAX_ATTACHMENT_BYTES
       )
         throw badRequest("bad_request", "Choose at most 10 distinct files totaling at most 2 GiB.");
-      const sessionRow = store.getSessionRow(id)!;
-      if (!store.agentCapabilities(sessionRow.agent_id).sandbox) {
+      const sessionRow = store.sessions.getSessionRow(id)!;
+      if (!store.agents.agentCapabilities(sessionRow.agent_id).sandbox) {
         for (const f of all) {
           if (inlineAttachmentKind(f) === null) {
             throw badRequest(
@@ -1380,7 +1283,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   // The skills the composer's `/` list offers: what this session's agent can use now (not the global list).
   mountRoute(app, sessionSkillsRoute, contract, (c) => {
-    const row = store.getSessionRow(param(c, "id"));
+    const row = store.sessions.getSessionRow(param(c, "id"));
     if (!row) throw notFound("That session does not exist.");
     if (!adapter.skillPreparer) throw new HttpError(404, "not_found", "Skills are not available.");
     return { skills: adapter.skillPreparer.options(row.agent_id) };
@@ -1388,16 +1291,16 @@ export function createApp(deps: AppDeps): Hono {
   // Manual compaction (`/compact`): not a message, not a run. Answers with the request's status.
   mountRoute(app, compactRoute, contract, (c, { body: b }) => {
     const id = param(c, "id");
-    if (!store.getSessionRow(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(id)) throw notFound("That session does not exist.");
     return adapter.compactions.request(id, b.requestId, b.instructions);
   });
   mountRoute(app, compactStatusRoute, contract, (c) => {
-    if (!store.getSessionRow(param(c, "id"))) throw notFound("That session does not exist.");
+    if (!store.sessions.getSessionRow(param(c, "id"))) throw notFound("That session does not exist.");
     return adapter.compactions.status(param(c, "id"), param(c, "requestId"));
   });
   mountRoute(app, cancelRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return adapter.cancel(id);
   });
 
@@ -1441,7 +1344,7 @@ export function createApp(deps: AppDeps): Hono {
   // ---- Full mode: the trace of a chat, a step in full, and what a fork would leave behind ------------------------
   mountRoute(app, sessionTraceRoute, contract, async (c, { query }) => {
     // The runs come from the session's open tree.
-    if (store.getSessionRow(param(c, "id"))) await adapter.views.ensureOpen(param(c, "id"));
+    if (store.sessions.getSessionRow(param(c, "id"))) await adapter.views.ensureOpen(param(c, "id"));
     return sessionTrace(store, param(c, "id"), query.before, providerNames());
   });
   mountRoute(app, forkPreviewRoute, contract, async (c, { query: { messageId } }) => {
@@ -1473,11 +1376,11 @@ export function createApp(deps: AppDeps): Hono {
   };
   mountRoute(app, updateSessionRoute, contract, async (c, { body: b }) => {
     const id = param(c, "id");
-    const session = store.getSession(id);
+    const session = store.sessions.getSession(id);
     if (!session) throw notFound("That session does not exist.");
     // First, so a refused folder or a busy chat changes nothing else.
     if (b.workspace !== undefined) {
-      const row = store.getSessionRow(id)!;
+      const row = store.sessions.getSessionRow(id)!;
       const stored = checkWorkspace(b.workspace, row.agent_id);
       if (deps.workspaceBinding) await deps.workspaceBinding.setForTree(row.tree_id, stored);
     }
@@ -1490,16 +1393,16 @@ export function createApp(deps: AppDeps): Hono {
     const pinned = b.pinned;
     // "relaxed" from an older client is Standard.
     const profile = b.profile === undefined ? undefined : canonicalProfile(b.profile);
-    if (title !== undefined) store.setSessionTitle(id, title);
-    if (pinned !== undefined) store.setSessionPinned(id, pinned);
+    if (title !== undefined) store.sessions.setSessionTitle(id, title);
+    if (pinned !== undefined) store.sessions.setSessionPinned(id, pinned);
     if (profile !== undefined && profile !== session.profile) {
       store.tx(() => {
-        store.setProfile(id, profile);
+        store.sessions.setProfile(id, profile);
         store.addNotice(id, `Permissions changed to ${PROFILE_LABEL[profile]}.`);
       });
       log.info("session.profile_changed", { sessionId: id, from: session.profile, to: profile });
     }
-    return { session: store.getSession(id)! };
+    return { session: store.sessions.getSession(id)! };
   });
   mountRoute(app, deleteSessionRoute, contract, async (c, { query }) => {
     const homeSessionId = await adapter.deleteSession(param(c, "id"), query.withForks === "1", query.clearHome === "1");
@@ -1520,136 +1423,7 @@ export function createApp(deps: AppDeps): Hono {
     return { ok: true } as const;
   });
 
-  // ---- memory ---------------------------------------------------------------------------------------------------
-  const memory = (): MemoryService => {
-    if (!deps.memory) throw new HttpError(404, "not_found", "Memory is not available.");
-    return deps.memory;
-  };
-  const you = { by: "user", sessionId: null } as const;
-  mountRoute(app, memoryRoute, contract, () => memory().lines.response());
-  mountRoute(app, addMemoryLineRoute, contract, (_c, { body }) =>
-    memory().lines.add(
-      { doc: body.doc, text: body.text, ...(body.agentId !== undefined ? { agentId: body.agentId } : {}) },
-      you,
-    ),
-  );
-  mountRoute(app, updateMemoryLineRoute, contract, (c, { body }) => {
-    const { lines } = memory();
-    const id = param(c, "id");
-    const line = lines.line(id);
-    if (!line) throw notFound("No such line.");
-    // The same text is "still true": it moves the date and changes nothing else.
-    return normaliseLine(body.text) === line.text ? lines.confirm(id, you) : lines.replace(id, body.text, you);
-  });
-  mountRoute(app, removeMemoryLineRoute, contract, (c) => memory().lines.remove(param(c, "id"), you));
-  mountRoute(app, memoryLineChangesRoute, contract, (c) => ({ changes: memory().lines.changesOf(param(c, "id")) }));
-  mountRoute(app, undoMemoryChangeRoute, contract, (c) => memory().lines.undo(param(c, "id")));
-  mountRoute(app, historySearchRoute, contract, async (_c, { query }) => {
-    const svc = memory();
-    const { q, from, to, agent: agentId, limit } = query;
-    if (from !== undefined && !Number.isFinite(from))
-      throw badRequest("bad_query", "from must be a time in epoch milliseconds.");
-    if (to !== undefined && !Number.isFinite(to))
-      throw badRequest("bad_query", "to must be a time in epoch milliseconds.");
-    if (agentId !== undefined && !svc.store.getAgent(agentId))
-      throw badRequest("unknown_agent", "That agent does not exist.");
-    const hits = await svc.search({
-      query: q ?? "",
-      ...(from !== undefined ? { from } : {}),
-      ...(to !== undefined ? { to } : {}),
-      ...(agentId ? { agentId } : {}),
-      ...(limit !== undefined ? { limit } : {}),
-    });
-    return { hits, index: svc.history.status() };
-  });
-  mountRoute(app, memoryIndexRoute, contract, () => ({ index: memory().history.status() }));
-  mountRoute(app, storageDiagnosticsRoute, contract, async () => {
-    const service = memory();
-    const files = deps.storage.registry.counts();
-    return {
-      files: {
-        bucket: deps.storage.objects.bucket,
-        pending: files.pending,
-        ready: files.ready,
-        deletePending: files.deletePending,
-        failed: files.failed,
-        readyBytes: files.readyBytes,
-        lastError: files.lastError,
-      },
-      search: await service.history.diagnostics(),
-    };
-  });
-  // Tests the connection exactly as the form has it, without saving anything; Save is enabled only after this passes.
-  mountRoute(app, checkEmbeddingSetupRoute, contract, async (_c, { body }) => {
-    if (!deps.providers) throw badRequest("unavailable", "Embedding settings need the gateway.");
-    const input = embeddingSetupInput(body);
-    if (input.provider === "off") throw badRequest("bad_request", "Choose oMLX or an OpenAI-compatible API to test.");
-    const { dims } = await deps.providers.detectEmbedding(input);
-    if (input.profile && input.profile.dims !== dims)
-      throw badRequest(
-        "embedding_failed",
-        `The model returned ${dims} dimensions, but this profile expects ${input.profile.dims}.`,
-      );
-    return { ok: true as const, dims };
-  });
-  mountRoute(app, embeddingSetupRoute, contract, async () => {
-    if (!deps.providers) throw badRequest("unavailable", "Embedding settings need the gateway.");
-    const settings = await deps.providers.embeddingSettings();
-    const existing = memory().history.embeddingInfo();
-    return settings && !settings.profile && existing
-      ? {
-          ...settings,
-          provider: existing.provider,
-          profile: existing.profile as import("@rei/protocol").EmbeddingSetupSettings["profile"],
-        }
-      : settings;
-  });
-  let savingEmbedding = false;
-  mountRoute(app, saveEmbeddingSetupRoute, contract, async (_c, { body }) => {
-    if (savingEmbedding) throw badRequest("setup_busy", "Embedding settings are being saved. Try again.");
-    savingEmbedding = true;
-    try {
-      if (!deps.providers) throw badRequest("unavailable", "Embedding settings need the gateway.");
-      const input = embeddingSetupInput(body);
-      if (input.provider === "openai") {
-        const { dims } = await deps.providers.detectEmbedding(input);
-        const model = input.apiModel.trim();
-        input.profile = validateProfile(
-          input.profile
-            ? { ...input.profile, dims }
-            : {
-                id: model,
-                repository: `${embeddingBase(input.baseUrl)}/${model}`,
-                revision: "api-managed",
-                quant: "provider-managed",
-                pooling: "provider",
-                dims,
-                docTemplate: input.advanced?.docTemplate ?? "$" + "{t}",
-                queryTemplate: input.advanced?.queryTemplate ?? "$" + "{q}",
-                maxInputTokens: input.advanced?.contextTokens ?? 512,
-                contextTokens: input.advanced?.contextTokens ?? 512,
-              },
-        ) as NonNullable<typeof input.profile>;
-      }
-      try {
-        deps.providers.embeddingClient(input);
-      } catch {
-        throw badRequest("bad_request", "Invalid embedding model or vector profile.");
-      }
-      const saved = await deps.providers.saveEmbeddingSettings(input);
-      await memory().history.configureEnabled(saved.provider !== "off", deps.providers.embeddingClient(saved));
-      memory().store.db.run(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('embedding_setup', ?)",
-        JSON.stringify(saved),
-      );
-      return saved;
-    } finally {
-      savingEmbedding = false;
-    }
-  });
-  mountRoute(app, memorySetupRoute, contract, () => memory().history.setupSettings());
-  mountRoute(app, saveMemorySetupRoute, contract, (_c, { body }) => memory().history.configureEnabled(body.enabled));
-  mountRoute(app, rebuildMemoryIndexRoute, contract, () => ({ index: memory().history.rebuild() }));
+  memoryRoutes(app, deps, contract);
 
   // ---- streams -------------------------------------------------------------------------------------------------------
   mountRoute(app, globalStreamRoute, contract, (c, { query }) =>
@@ -1659,10 +1433,10 @@ export function createApp(deps: AppDeps): Hono {
       lastEventId: c.req.header("last-event-id"),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
       snapshot: () => ({
-        agents: store.listAgents(),
-        defaultAgentId: store.defaultAgentId() ?? "",
-        companion: store.companion(),
-        sessions: query.paged === "1" ? store.sessionSeed() : store.listSessions(),
+        agents: store.agents.listAgents(),
+        defaultAgentId: store.agents.defaultAgentId() ?? "",
+        companion: store.agents.companion(),
+        sessions: query.paged === "1" ? store.sessions.sessionSeed() : store.sessions.listSessions(),
         approvals: adapter.approvals.list(),
         takeovers: deps.browser?.takeovers.list() ?? [],
       }),
@@ -1670,7 +1444,7 @@ export function createApp(deps: AppDeps): Hono {
   );
   mountRoute(app, sessionStreamRoute, contract, (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return viewSseResponse({
       subscribe: (listener) => adapter.views.subscribe(id, listener),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
@@ -1680,7 +1454,7 @@ export function createApp(deps: AppDeps): Hono {
   // ---- the browser window: state, takeover (the live view itself is a WebSocket, see node/browser-live.ts) ----------------
   mountRoute(app, sessionBrowserRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const browser = deps.browser;
     const body: BrowserStateResponse = browser
       ? browser.takeovers.state(id)
@@ -1690,7 +1464,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, startTakeoverRoute, contract, async (c) => {
     const id = param(c, "id");
-    if (!store.getSession(id)) throw notFound("That session does not exist.");
+    if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     const browser = deps.browser;
     if (!browser) throw new HttpError(409, "no_window", "The browser is not available.");
     try {
@@ -1710,338 +1484,18 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   // ---- triggers and skills ---------------------------------------------------------------------------------------
-  const triggers = () => {
-    if (!deps.triggers) throw new HttpError(404, "not_found", "Triggers are not available.");
-    return deps.triggers;
-  };
-  const skills = (): SkillStore => {
-    if (!deps.skills) throw new HttpError(404, "not_found", "Skills are not available.");
-    return deps.skills;
-  };
-  const triggerOr404 = (id: string) => {
-    const trigger = triggers().store.get(id);
-    if (!trigger) throw notFound("That trigger does not exist.");
-    return trigger;
-  };
-  mountRoute(app, receiveEventRoute, contract, async (c) => {
-    const receiver = deps.events;
-    const source = param(c, "source");
-    // The same answer for a server that takes no events as for a source it does not know.
-    const answer = receiver
-      ? await receiver.receive({
-          source,
-          webhookId: c.req.header("webhook-id") ?? null,
-          timestamp: c.req.header("webhook-timestamp") ?? null,
-          signature: c.req.header("webhook-signature") ?? null,
-          body: await readLimited(c.req.raw, EVENT_LIMITS.bodyBytes),
-        })
-      : { status: 404 as const, code: "unknown_source" as const };
-    if (answer.body) return c.json(answer.body, answer.status as 200);
-    if (answer.retryAfterSeconds) c.header("retry-after", String(answer.retryAfterSeconds));
-    return c.json(
-      { error: { code: answer.code ?? "bad_event", message: answer.code ?? "bad_event" } },
-      answer.status as 400,
-    );
-  });
-  mountRoute(app, eventSourcesRoute, contract, () => ({
-    sources: (deps.eventSources?.list() ?? []).map(({ id, name, status, lastEventAt, types }) => ({
-      id,
-      name,
-      status,
-      lastEventAt,
-      types,
-    })),
-  }));
-  mountRoute(app, triggersRoute, contract, () => ({ triggers: triggers().store.list() }));
-  mountRoute(app, createTriggerRoute, contract, (_c, { body }) => {
-    const t = triggers();
-    return { trigger: createTrigger({ app: store, triggers: t.store, catalog: t.catalog, skills: skills() }, body) };
-  });
-  mountRoute(app, triggerRoute, contract, (c, { query }) => {
-    const trigger = triggerOr404(param(c, "id"));
-    const page = triggers().store.runsPage(trigger.id, query.before);
-    return { trigger, runs: page.runs, next: page.next };
-  });
-  mountRoute(app, updateTriggerRoute, contract, async (c, { body }) => {
-    const t = triggers();
-    if (body.workspace !== undefined) {
-      const row = t.store.row(param(c, "id"));
-      if (!row) throw notFound("That trigger does not exist.");
-      const stored = checkWorkspace(body.workspace, row.agent_id);
-      // An ongoing trigger's chat moves with it.
-      const ongoing = row.ongoing_session_id ? store.getSessionRow(row.ongoing_session_id) : undefined;
-      if (ongoing && deps.workspaceBinding) await deps.workspaceBinding.setForTree(ongoing.tree_id, stored);
-      t.store.setWorkspace(row.id, stored);
-    }
-    const trigger = patchTrigger(
-      { app: store, triggers: t.store, catalog: t.catalog, skills: skills() },
-      param(c, "id"),
-      body as Record<string, unknown>,
-    );
-    return { trigger };
-  });
-  mountRoute(app, runTriggerRoute, contract, (c) => ({ run: triggers().scheduler.runNow(param(c, "id")) }));
-  mountRoute(app, deleteTriggerRoute, contract, async (c, { query }) => {
-    const removed = triggers().store.remove(param(c, "id"));
-    if (!removed) throw notFound("That trigger does not exist.");
-    if (query.withSessions === "1")
-      for (const id of removed.sessionIds) await adapter.deleteSession(id, false).catch(() => undefined);
-    return { ok: true } as const;
-  });
+  triggerRoutes(app, deps, contract);
+  skillRoutes(app, deps, contract);
 
-  const SKILL_IMPORT_MAX_BYTES = 8_000_000;
-  /** A skill with the plugin that owns it (null: standalone); built-in skills have no owner. */
-  const owned = (s: SkillSummary): SkillSummary =>
-    s.builtIn ? s : { ...s, plugin: deps.plugins?.owner("skill", s.id) ?? null };
-  // The one route that takes a large body (a zip, as base64); the contract stops reading at the limit.
-  const skillImport = {
-    ...contract,
-    maxBodyBytes: SKILL_IMPORT_MAX_BYTES,
-    tooLargeMessage: "That skill is too large to import.",
-  };
-  mountRoute(app, skillsRoute, contract, () => ({ skills: skills().list().map(owned) }));
-  mountRoute(app, exportSkillRoute, contract, (c, { query }) => {
-    const found = skills().get(param(c, "id"), query.version);
-    if (!found) throw notFound("That skill does not exist.");
-    const zip = exportZip(found.skill.name, found.files, deps.clock.now());
-    return c.body(zip as Uint8Array<ArrayBuffer>, 200, {
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename="${found.skill.name}.zip"`,
-    });
-  });
-  mountRoute(app, skillRoute, contract, (c, { query }) => {
-    const found = skills().get(param(c, "id"), query.version);
-    if (!found) throw notFound("That skill does not exist.");
-    return { ...found, skill: owned(found.skill) };
-  });
-  mountRoute(app, importSkillRoute, skillImport, (_c, { body }) => {
-    let files: unknown;
-    if (typeof body.zip === "string") {
-      let bytes: Uint8Array;
-      try {
-        bytes = Uint8Array.from(atob(body.zip.replace(/\s+/g, "")), (ch) => ch.charCodeAt(0));
-      } catch {
-        throw badRequest("bad_request", "The zip must be base64.");
-      }
-      files = importZip(bytes);
-    } else files = body.files;
-    const saved = skills().save({ files, author: "user", note: "Imported", log: true });
-    return { skill: owned(saved.skill) };
-  });
-  mountRoute(app, updateSkillRoute, contract, (c, { body: b }) => {
-    const id = param(c, "id");
-    const store_ = skills();
-    if (!store_.get(id)) throw notFound("That skill does not exist.");
-    if (b.files !== undefined && b.restore !== undefined)
-      throw badRequest("bad_request", "Send either files or restore, not both.");
-    if (b.files !== undefined)
-      store_.save({ files: b.files, author: "user", note: "Edited on the Skills page", log: true, expectId: id });
-    if (b.restore !== undefined) {
-      store_.restore(id, b.restore);
-      deps.plugins?.syncSkill(id);
-    }
-    if (b.agents !== undefined) store_.setAgents(id, b.agents);
-    return { skill: owned(store_.get(id)!.skill) };
-  });
-  mountRoute(app, deleteSkillRoute, contract, (c) => {
-    if (!skills().remove(param(c, "id"))) throw notFound("That skill does not exist.");
-    deps.plugins?.removeComponent("skill", param(c, "id"));
-    return { ok: true } as const;
-  });
-
-  // ---- notifications --------------------------------------------------------------------------------------------
-  const notifications = (): NotificationService => {
-    if (!deps.notifications) throw notFound("Notifications are not available.");
-    return deps.notifications;
-  };
-  /** The app's public origin for OAuth redirects and its stored fallback: use the browser Origin, then forwarded host. */
-  const appOrigin = (c: Context): string | undefined => {
-    const candidates = [
-      c.req.header("origin"),
-      c.req.header("x-forwarded-host")
-        ? `${c.req.header("x-forwarded-proto") ?? "https"}://${c.req.header("x-forwarded-host")}`
-        : undefined,
-    ];
-    for (const candidate of candidates) {
-      if (!candidate) continue;
-      try {
-        const url = new URL(candidate);
-        if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
-      } catch {
-        // try the next one
-      }
-    }
-    return undefined;
-  };
-  mountRoute(app, pushKeyRoute, contract, async () => ({ publicKey: await notifications().vapidKey() }));
-  /** Deprecated (docs/adr/0009): POST /api/devices/current/channels registers a Web Push channel. */
-  mountRoute(app, pushSubscribeRoute, contract, (c, { body }) => {
-    const label = body.label.replace(/\s+/g, " ").trim().slice(0, 60);
-    if (label === "") throw badRequest("bad_request", "Give the device a label.");
-    const { endpoint, keys } = body.subscription;
-    notifications().subscribe(
-      { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } },
-      label,
-      appOrigin(c),
-      currentDevice(c).id,
-    );
-    return undefined;
-  });
-  mountRoute(app, registerChannelRoute, contract, (c, { body }) => {
-    const device = currentDevice(c);
-    return { channel: notifications().registerChannel(device.id, device.label, body, appOrigin(c)) };
-  });
-  mountRoute(app, removeChannelRoute, contract, (c) => {
-    notifications().removeChannel(currentDevice(c).id, param(c, "channelId") ?? "");
-    return { ok: true };
-  });
-  mountRoute(app, presenceRoute, contract, (c, { body }) => {
-    notifications().presence(currentDevice(c).id, body.visible, body.idleMs ?? 0);
-    return { ok: true };
-  });
-  mountRoute(app, pushUnsubscribeRoute, contract, (_c, { body }) => {
-    notifications().unsubscribe(body.endpoint);
-    return undefined;
-  });
-  /** Deprecated (docs/adr/0009): POST /api/devices/current/presence reports idle time too. */
-  mountRoute(app, legacyPresenceRoute, contract, (c, { body }) => {
-    notifications().presence(currentDevice(c).id, body.visible);
-    return undefined;
-  });
-  mountRoute(app, notificationsRoute, contract, (c) => notifications().state(appOrigin(c)));
-  mountRoute(app, deviceNotificationsRoute, contract, (c) => notifications().deviceSettings(currentDevice(c).id));
-  mountRoute(app, updateDeviceNotificationsRoute, contract, (c, { body }) =>
-    notifications().updateDeviceSettings(currentDevice(c).id, body),
-  );
-  mountRoute(app, updatePreviewRoute, contract, (c, { body }) =>
-    notifications().setPreview(body.preview, appOrigin(c)),
-  );
-  mountRoute(app, testNotificationsRoute, contract, async () => {
-    await notifications().test();
-    return undefined;
-  });
+  notificationRoutes(app, deps, contract, currentDevice);
 
   // ---- MCP connectors -------------------------------------------------------------------------------------------
+  /** Also used by the send-message route to check connector mentions. */
   const mcp = (): McpService => {
     if (!deps.mcp) throw notFound("Connectors are not available.");
     return deps.mcp;
   };
-  const text = (value: unknown, what: string, max: number, required = true): string | undefined => {
-    if (value === undefined && !required) return undefined;
-    if (typeof value !== "string" || value.trim() === "" || value.length > max)
-      throw badRequest("bad_request", `${what} must be text of 1 to ${max} characters.`);
-    return value.trim();
-  };
-  mountRoute(app, connectorsRoute, contract, async () => ({
-    connectors: (await mcp().list()).map((c) => ({ ...c, plugin: deps.plugins?.owner("connection", c.id) ?? null })),
-  }));
-  mountRoute(app, createConnectorRoute, contract, async (_c, { body: b }) => {
-    const token = b.token === undefined || b.token === "" ? undefined : text(b.token, "token", 4_000);
-    const connector = await mcp().create({
-      name: text(b.name, "name", 80)!,
-      url: text(b.url, "url", 2_000)!,
-      ...(b.requestId !== undefined ? { ownerKey: `connector-create/${text(b.requestId, "request ID", 80)!}` } : {}),
-      ...(token !== undefined ? { token } : {}),
-      ...(b.tokenHeader !== undefined ? { tokenHeader: text(b.tokenHeader, "token header", 128)! } : {}),
-    });
-    return { connector };
-  });
-  mountRoute(app, updateConnectorRoute, contract, async (c, { body: b }) => {
-    if (b.token !== undefined && b.token !== null) text(b.token, "token", 4_000);
-    const name = text(b.name, "name", 80, false);
-    return {
-      connector: await mcp().update(param(c, "id"), {
-        ...(name !== undefined ? { name } : {}),
-        ...(b.token !== undefined ? { token: b.token } : {}),
-        ...(b.tokenHeader !== undefined
-          ? { tokenHeader: b.tokenHeader === null ? null : text(b.tokenHeader, "token header", 128)! }
-          : {}),
-        ...(b.holdsPrivate !== undefined ? { holdsPrivate: b.holdsPrivate } : {}),
-      }),
-    };
-  });
-  mountRoute(app, deleteConnectorRoute, contract, async (c) => {
-    await mcp().remove(param(c, "id"));
-    deps.plugins?.removeComponent("connection", param(c, "id"));
-    return undefined;
-  });
-  mountRoute(app, setConnectorProfileRoute, contract, async (c, { body: b }) => ({
-    connector: await mcp().setProfile(
-      param(c, "id"),
-      b.profile,
-      b.providerIdentity,
-      b.expectedRevision,
-      b.confirmYolo === true,
-    ),
-  }));
-  // A tool's JSON Schemas are objects the gateway passes through as they came.
-  mountRoute(
-    app,
-    connectorToolsRoute,
-    contract,
-    async (c, { query }) =>
-      (await mcp().tools(param(c, "id"), query.refresh === "1")) as ResponseOf<typeof connectorToolsRoute>,
-  );
-  mountRoute(app, setConnectorToolRoute, contract, async (c, { body: b }) => {
-    if (
-      b.actionClass === "read_external" &&
-      (typeof b.definitionFingerprint !== "string" || !/^[a-f0-9]{64}$/.test(b.definitionFingerprint))
-    )
-      throw badRequest(
-        "bad_request",
-        "Read trust requires the definitionFingerprint of the tool you inspected. Refresh the tools first.",
-      );
-    const id = param(c, "id");
-    const tool = param(c, "tool");
-    const { tools } = await mcp().tools(id, false);
-    if (!tools.some((t) => t.name === tool)) throw notFound("That connector has no such tool.");
-    await mcp().setOverride(id, tool, b.actionClass, b.definitionFingerprint);
-    return { ok: true } as const;
-  });
-  mountRoute(app, connectorOAuthStartRoute, contract, async (c, { body: b }) => {
-    const clientId = b.clientId === undefined || b.clientId === "" ? undefined : text(b.clientId, "clientId", 500);
-    const clientSecret =
-      b.clientSecret === undefined || b.clientSecret === "" ? undefined : text(b.clientSecret, "clientSecret", 2_000);
-    const origin =
-      appOrigin(c) ??
-      store.db.get<{ app_url: string | null }>("SELECT app_url FROM notification_settings WHERE id = 1")?.app_url ??
-      undefined;
-    if (!origin)
-      throw badRequest(
-        "no_app_origin",
-        "The app's address isn't known here. Open the app from its own address and try again.",
-      );
-    const authorizationUrl = await mcp().oauthStart(param(c, "id"), {
-      redirectUri: `${origin.replace(/\/+$/, "")}/api/mcp/oauth/callback`,
-      ...(clientId ? { clientId } : {}),
-      ...(clientSecret ? { clientSecret } : {}),
-    });
-    return { authorizationUrl };
-  });
-  // The provider sends the browser back here. The session cookie is SameSite=Strict, so this cross-site return carries
-  // none: the route needs no sign-in and does nothing but hand the parameters to the app, which finishes signed in.
-  mountRoute(app, mcpOAuthCallbackRoute, contract, (c, { query: q }) => {
-    const params = new URLSearchParams();
-    if (q.error) params.set("oauth_error", String(q.error_description ?? q.error).slice(0, 200));
-    else if (q.state && q.code) {
-      params.set("state", q.state.slice(0, 500));
-      params.set("code", q.code.slice(0, 4_000));
-      if (q.iss) params.set("iss", q.iss.slice(0, 500));
-    } else params.set("oauth_error", "The sign-in did not come back with a code.");
-    c.header("cache-control", "no-store");
-    c.header("referrer-policy", "no-referrer");
-    return c.redirect(`/settings/connectors?${params.toString()}`, 302);
-  });
-  mountRoute(app, connectorOAuthFinishRoute, contract, async (_c, { body: b }) => {
-    const iss = b.iss === undefined || b.iss === "" ? undefined : text(b.iss, "iss", 500);
-    return {
-      connector: await mcp().oauthFinish({
-        state: text(b.state, "state", 500)!,
-        code: text(b.code, "code", 4_000)!,
-        ...(iss ? { iss } : {}),
-      }),
-    };
-  });
+  connectorRoutes(app, deps, contract);
 
   app.all("/api/*", () => {
     throw notFound("No such endpoint.");

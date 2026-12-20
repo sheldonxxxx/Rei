@@ -189,7 +189,7 @@ export class AttachmentService {
         return prior;
       }
     }
-    if (sessionId && !this.store.getSessionRow(sessionId)) {
+    if (sessionId && !this.store.sessions.getSessionRow(sessionId)) {
       await discard();
       throw notFound("That session does not exist.");
     }
@@ -243,7 +243,7 @@ export class AttachmentService {
     },
   ): Promise<Attachment> {
     const { update, creator, publishKey, promote } = options;
-    if (sessionId && !this.store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+    if (sessionId && !this.store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
     const byteLength = headerLength + staged.size;
     const object = this.registry.begin({
       id: newId("obj", this.store.clock.now()),
@@ -269,7 +269,7 @@ export class AttachmentService {
         byteLength,
         stream: () => staged.stream(),
       });
-      if (sessionId && !this.store.getSessionRow(sessionId)) throw notFound("That session does not exist.");
+      if (sessionId && !this.store.sessions.getSessionRow(sessionId)) throw notFound("That session does not exist.");
       if (!promote) this.store.db.run("UPDATE attachments SET retained = 1 WHERE id = ?", id);
       if (promote && this.library) {
         const library = this.library;
@@ -317,7 +317,7 @@ export class AttachmentService {
 
   /** A fork can read inherited files even after the uploading chat has been deleted. */
   accessible(id: string, sessionId: string): AttachmentRow | undefined {
-    if (!this.store.getSessionRow(sessionId)) return undefined;
+    if (!this.store.sessions.getSessionRow(sessionId)) return undefined;
     const row = this.row(id);
     if (
       row &&
@@ -470,7 +470,7 @@ export class AttachmentService {
     if (pending) return pending;
     if (this.#previews.size >= 2)
       throw new HttpError(429, "preview_busy", "Other files are being previewed. Try again shortly.");
-    const session = this.store.getSessionRow(sessionId);
+    const session = this.store.sessions.getSessionRow(sessionId);
     // Office previews convert with the sandbox's tools: Rei's sandbox, even for a chat on a device folder.
     if (!session || !this.workspaces?.sandbox)
       throw new HttpError(
@@ -519,10 +519,10 @@ export class AttachmentService {
   validate(sessionId: string, text: string, mentions: unknown): MessageContext {
     if (mentions !== undefined && (!Array.isArray(mentions) || mentions.length > 100))
       throw badRequest("bad_request", "Invalid mentions.");
-    const session = this.store.getSessionRow(sessionId);
-    const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
-    const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
-    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
+    const session = this.store.sessions.getSessionRow(sessionId);
+    const caps = session ? this.store.agents.agentCapabilities(session.agent_id) : undefined;
+    const allowedKnowledgeRoots = session ? this.store.agents.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agents.agentAllowedSpaceIds(session.agent_id) : null;
     let end = 0;
     for (const value of (mentions ?? []) as unknown[]) {
       if (!value || typeof value !== "object") throw badRequest("bad_request", "Invalid mention.");
@@ -543,7 +543,7 @@ export class AttachmentService {
         throw badRequest("bad_request", "Invalid mention position or label.");
       if (m.kind === "chat") {
         if (caps?.chatHistory === "off") throw badRequest("bad_mention", "Chat history is disabled for this agent.");
-        const target = this.store.getSessionRow(m.id);
+        const target = this.store.sessions.getSessionRow(m.id);
         if (m.id === sessionId || !target || (caps?.chatHistory === "own" && target.agent_id !== session?.agent_id))
           throw badRequest("bad_mention", "The mentioned chat is unavailable.");
       }
@@ -579,7 +579,7 @@ export class AttachmentService {
   }
 
   #connectorMention(sessionId: string, connectorId: string, label: string): string {
-    const session = this.store.getSessionRow(sessionId);
+    const session = this.store.sessions.getSessionRow(sessionId);
     if (session && this.connectors)
       return this.connectors.mention(session.tree_id, session.agent_id, connectorId, label);
     return `The user mentioned the connector ${JSON.stringify(label)} (connector ID ${JSON.stringify(connectorId)}): it isn't available to this agent.`;
@@ -592,15 +592,15 @@ export class AttachmentService {
     },
     base: string,
   ): Promise<UserInput> {
-    const session = this.store.getSessionRow(message.sessionId);
-    const caps = session ? this.store.agentCapabilities(session.agent_id) : undefined;
-    const allowedKnowledgeRoots = session ? this.store.agentAllowedKnowledgePageIds(session.agent_id) : null;
-    const allowedSpaces = session ? this.store.agentAllowedSpaceIds(session.agent_id) : null;
+    const session = this.store.sessions.getSessionRow(message.sessionId);
+    const caps = session ? this.store.agents.agentCapabilities(session.agent_id) : undefined;
+    const allowedKnowledgeRoots = session ? this.store.agents.agentAllowedKnowledgePageIds(session.agent_id) : null;
+    const allowedSpaces = session ? this.store.agents.agentAllowedSpaceIds(session.agent_id) : null;
     const context: string[] = [];
     const imageBlocks: ImageContent[] = [];
     for (const m of message.mentions ?? []) {
       if (m.kind === "chat") {
-        const target = this.store.getSessionRow(m.id);
+        const target = this.store.sessions.getSessionRow(m.id);
         if (caps?.chatHistory === "off" || (caps?.chatHistory === "own" && target?.agent_id !== session?.agent_id)) {
           context.push(
             `Referenced chat ${JSON.stringify(m.label)} (session ID ${JSON.stringify(m.id)}): unavailable for this agent.`,
