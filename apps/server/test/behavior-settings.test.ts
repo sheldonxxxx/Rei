@@ -32,6 +32,14 @@ describe("behavior settings", () => {
     expect(settings.memory.historyHits).toBe(4);
   });
 
+  it("accepts and ignores the code mode switch the 0.3.x apps still send", () => {
+    const { store } = fixture();
+    const answer = updateBehavior(store, CONFIGLESS, { codeMode: { enabled: false }, memory: { historyHits: 5 } });
+    expect(answer.settings).not.toHaveProperty("codeMode");
+    expect(answer.settings.memory.historyHits).toBe(5);
+    expect(() => updateBehavior(store, CONFIGLESS, { codeMode: { enabled: "no" } })).toThrow(/on or off/);
+  });
+
   it("defaults come from server config", () => {
     const { store } = fixture();
     expect(behaviorSettings(store, CONFIGLESS)).toEqual(defaultBehavior(CONFIGLESS));

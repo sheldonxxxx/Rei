@@ -1091,16 +1091,42 @@ final class Echo: @unchecked Sendable {
 
 /// The sample answers in packages/protocol/fixtures/responses.json, which the server checks against the contract,
 /// decoded with the generated models the settings pages and Space detail read. Each name has a full and a minimal answer.
+/// Then the answers each supported older server sends (packages/protocol/fixtures/servers/<version>/responses.json),
+/// which must decode with the same models (docs/contract.md#changing-the-contract).
 extension Checks {
   static func responseFixtureChecks() throws {
+    func model<T: Decodable>(_ name: String, _ type: T.Type) -> (String, (Value) throws -> Void) {
+      (name, { _ = try $0.decoded(type) })
+    }
+    let models: [(String, (Value) throws -> Void)] = [
+      model("MemoryOverview", APIModels.MemoryOverview.self),
+      model("MemoryChange", APIModels.MemoryChange.self),
+      model("MemoryExtractionSettings", APIModels.MemoryExtractionSettings.self),
+      model("IndexStatus", APIModels.IndexStatus.self),
+      model("MemorySetupSettings", APIModels.MemorySetupSettings.self),
+      model("Grant", APIModels.Grant.self),
+      model("SandboxNetworkSettings", APIModels.SandboxNetworkSettings.self),
+      model("Trigger", APIModels.Trigger.self),
+      model("TriggerRunSummary", APIModels.TriggerRunSummary.self),
+      model("EventSource", APIModels.EventSource.self),
+      model("UsageReport", APIModels.UsageReport.self),
+      model("TopSessionsUsage", APIModels.TopSessionsUsage.self),
+      model("GatewayUsage", APIModels.GatewayUsage.self),
+      model("UsageCallerSummary", APIModels.UsageCallerSummary.self),
+      model("ModelSettings", APIModels.ModelSettings.self),
+      model("ModelCatalog", APIModels.ModelCatalog.self),
+      model("ProviderConnection", APIModels.ProviderConnection.self),
+      model("EmbeddingSetupSettings", APIModels.EmbeddingSetupSettings.self),
+      model("OpenAiOAuthStatus", APIModels.OpenAiOAuthStatus.self),
+      model("SpaceDetail", APIModels.SpaceDetail.self),
+    ]
     let fixtures = try JSONDecoder().decode(
       Value.self, from: Data(contentsOf: URL(fileURLWithPath: "../../packages/protocol/fixtures/responses.json")))
-    var decoded = 0
-    func check<T: Decodable>(_ name: String, _ type: T.Type) throws {
+    for (name, decode) in models {
       let examples = fixtures[name].list
       guard examples.count == 2 else { throw ClientError.server("Response fixture \(name) needs a full and a minimal answer") }
       for (index, example) in examples.enumerated() {
-        do { _ = try example.decoded(T.self) } catch {
+        do { try decode(example) } catch {
           throw ClientError.server("Response fixture \(name)[\(index)] does not decode: \(error)")
         }
       }
@@ -1108,36 +1134,37 @@ extension Checks {
       // as nil when missing, so the check drops a field the minimal answer gives a value.
       if case .object(var fields) = examples[1], let required = fields.keys.sorted().first(where: { fields[$0] != .null }) {
         fields[required] = nil
-        if (try? Value.object(fields).decoded(T.self)) != nil {
+        if (try? decode(.object(fields))) != nil {
           throw ClientError.server("Response fixture \(name) decodes without \(required)")
         }
       }
-      decoded += 1
     }
-    try check("MemoryOverview", APIModels.MemoryOverview.self)
-    try check("MemoryChange", APIModels.MemoryChange.self)
-    try check("MemoryExtractionSettings", APIModels.MemoryExtractionSettings.self)
-    try check("IndexStatus", APIModels.IndexStatus.self)
-    try check("MemorySetupSettings", APIModels.MemorySetupSettings.self)
-    try check("Grant", APIModels.Grant.self)
-    try check("SandboxNetworkSettings", APIModels.SandboxNetworkSettings.self)
-    try check("Trigger", APIModels.Trigger.self)
-    try check("TriggerRunSummary", APIModels.TriggerRunSummary.self)
-    try check("EventSource", APIModels.EventSource.self)
-    try check("UsageReport", APIModels.UsageReport.self)
-    try check("TopSessionsUsage", APIModels.TopSessionsUsage.self)
-    try check("GatewayUsage", APIModels.GatewayUsage.self)
-    try check("UsageCallerSummary", APIModels.UsageCallerSummary.self)
-    try check("ModelSettings", APIModels.ModelSettings.self)
-    try check("ModelCatalog", APIModels.ModelCatalog.self)
-    try check("ProviderConnection", APIModels.ProviderConnection.self)
-    try check("EmbeddingSetupSettings", APIModels.EmbeddingSetupSettings.self)
-    try check("OpenAiOAuthStatus", APIModels.OpenAiOAuthStatus.self)
-    try check("SpaceDetail", APIModels.SpaceDetail.self)
     let named = fixtures.fields.keys.filter { !$0.hasPrefix("_") }
-    guard decoded == named.count else {
-      throw ClientError.server("Response fixtures has \(named.count) answers but the Mac checks decode \(decoded)")
+    guard models.count == named.count else {
+      throw ClientError.server("Response fixtures has \(named.count) answers but the Mac checks decode \(models.count)")
     }
-    print("PASS \(decoded) response fixtures decode with the generated models")
+    print("PASS \(models.count) response fixtures decode with the generated models")
+
+    let decoders = Dictionary(uniqueKeysWithValues: models)
+    let servers = "../../packages/protocol/fixtures/servers"
+    let versions = try FileManager.default.contentsOfDirectory(atPath: servers).sorted().filter {
+      FileManager.default.fileExists(atPath: "\(servers)/\($0)/responses.json")
+    }
+    guard !versions.isEmpty else { throw ClientError.server("No older server answers in \(servers)") }
+    var older = 0
+    for version in versions {
+      let answers = try JSONDecoder().decode(
+        Value.self, from: Data(contentsOf: URL(fileURLWithPath: "\(servers)/\(version)/responses.json")))
+      for name in answers.fields.keys.sorted() where !name.hasPrefix("_") {
+        guard let decode = decoders[name] else { throw ClientError.server("Server \(version) answer \(name) has no model") }
+        for (index, example) in answers[name].list.enumerated() {
+          do { try decode(example) } catch {
+            throw ClientError.server("Server \(version) answer \(name)[\(index)] does not decode: \(error)")
+          }
+          older += 1
+        }
+      }
+    }
+    print("PASS \(older) answers from \(versions.count) older server(s) decode with the generated models")
   }
 }

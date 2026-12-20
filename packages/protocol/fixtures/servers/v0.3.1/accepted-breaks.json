@@ -1,0 +1,29 @@
+{
+  "_note": "Breaks against Rei v0.3.1 made before the contract check existed, each with its reason. scripts/contract-compat.mjs fails if one stops happening, so remove an entry once it does.",
+  "breaks": [
+    {
+      "side": "older clients",
+      "where": "GET /api/settings/behavior 200.settings.codeMode",
+      "message": "field removed",
+      "reason": "#162 made code mode always on. The 0.3.1 Mac app reads it leniently (its switch shows off and changes nothing) and still sends it, which the server accepts and ignores; the 0.3.1 Android app never uses it."
+    },
+    {
+      "side": "older clients",
+      "where": "GET /api/settings/behavior 200.defaults.codeMode",
+      "message": "field removed",
+      "reason": "As above."
+    },
+    {
+      "side": "older clients",
+      "where": "PUT /api/settings/behavior 200.settings.codeMode",
+      "message": "field removed",
+      "reason": "As above."
+    },
+    {
+      "side": "older clients",
+      "where": "PUT /api/settings/behavior 200.defaults.codeMode",
+      "message": "field removed",
+      "reason": "As above."
+    }
+  ]
+}

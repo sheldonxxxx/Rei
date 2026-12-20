@@ -11,7 +11,7 @@ This repository is a public, MIT-licensed npm workspace monorepo using TypeScrip
 - `apps/server`: Hono control plane, SQLite persistence, agent runtime, memory, and file library; backend tests live in `test/` and `eval/`.
 - `apps/web`: React/Vite frontend; components, state, and colocated tests live in `src/`, and static assets in `public/`.
 - `apps/gateway`, `apps/egress`, and `apps/cli`: model gateway, network proxy, and onboarding CLI.
-- `packages/protocol`: shared API contracts and entity types. Update these alongside producers and consumers.
+- `packages/protocol`: shared API contracts and entity types. Update these alongside producers and consumers, and change the published contract only in ways older apps and older servers can live with ([Changing the contract](docs/contract.md#changing-the-contract)).
 - `tests/e2e`: integration scenarios and fixtures; `containers/`: deployment infrastructure; `docs/`: architecture and validation evidence.
 
 ## Build, Test, and Development Commands

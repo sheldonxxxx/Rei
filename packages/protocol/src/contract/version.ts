@@ -1,11 +1,16 @@
-// The protocol version handshake (ADR 0009). The contract only grows; PROTOCOL_VERSION goes up when it grows in a way
-// a client may want to detect, and MIN_CLIENT_PROTOCOL goes up only at the end of a breaking change's deprecation
-// window.
+// The protocol version handshake (ADR 0009, docs/contract.md#versions). The contract only grows; PROTOCOL_VERSION goes
+// up when it grows in a way a client may want to detect, MIN_CLIENT_PROTOCOL goes up only at the end of a breaking
+// change's deprecation window, and MIN_SERVER_PROTOCOL goes up when the apps start to need something older servers lack.
 
 /** The contract this server speaks. */
 export const PROTOCOL_VERSION = 1;
 /** The oldest client protocol this server still serves; older clients get `client_outdated`. */
 export const MIN_CLIENT_PROTOCOL = 1;
+/**
+ * The oldest server protocol the native apps built from this contract still read. They ask a server that reports less
+ * to be updated, instead of failing to read its answers. `npm run models` copies it into the generated Kotlin and Swift.
+ */
+export const MIN_SERVER_PROTOCOL = 1;
 
 /** Every client names itself and its protocol on every request: `x-rei-client: ios/1`. */
 export const CLIENT_HEADER = "x-rei-client";

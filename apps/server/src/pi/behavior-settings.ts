@@ -82,6 +82,7 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
         "generation",
         "discovery",
         "search",
+        "codeMode",
         "delegationRouting",
         "chat",
         "devices",
@@ -111,6 +112,8 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
   const se = part("search");
   next.search.useOpenAiNativeSearch =
     flag(se, "useOpenAiNativeSearch", "OpenAI built-in search") ?? next.search.useOpenAiNativeSearch;
+  // Deprecated: code mode is always on, but 0.3.x apps still send this group. Check it, then ignore it.
+  flag(part("codeMode"), "enabled", "Code mode");
   const dr = part("delegationRouting");
   next.delegationRouting.enabled = flag(dr, "enabled", "Delegation routing") ?? next.delegationRouting.enabled;
   if (dr.model !== undefined) {

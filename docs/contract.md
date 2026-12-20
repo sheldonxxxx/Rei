@@ -14,8 +14,44 @@ A route is part of the contract only once it is converted. Unconverted routes st
 3. Register it on the server with `mountRoute(app, route, contract, handler)` from `apps/server/src/http/contract.ts`. The handler receives the checked `body` and `query`, and returns the answer object (or a `Response` for files and streams).
 4. Run `npm run contract` and commit the regenerated files. `npm run verify` runs `npm run contract:check`, which fails when they are stale.
 5. Run `npm run models` and commit the regenerated native models (`apps/android/app/src/main/java/dev/rei/android/data/api/ApiModels.kt` and `apps/macos/Rei/Generated/APIModels.swift`, whose types sit inside `enum APIModels`). `npm run verify` runs `npm run models:check`, which fails when they are stale.
+6. Keep the change compatible ([Changing the contract](#changing-the-contract)). `npm run verify` runs `npm run contract:compat`, which fails on a breaking change.
 
 Objects are closed: a request with an unknown field is refused, and in tests a response with a field missing from its schema fails. Query parameters are coerced from their string form (`?limit=20` → `20`).
+
+## Changing the contract
+
+The Android and Mac apps lag their server, and a server can lag its apps: someone updates one and not the other. So every change keeps both directions working:
+
+- **Add a field only as optional.** An app reads a missing optional field as null (or its default), so a new app still reads an older server, and an older app ignores a field it does not know. A new required field breaks every older server.
+- **Never remove or rename a field, and never make a required field optional.** An older app still expects it. To retire one, keep sending it (with a fixed value if it no longer means anything) and keep accepting it in requests. `PUT /api/settings/behavior` still takes `codeMode` this way.
+- **Never change a field's type,** and never let a field that could not be null become nullable, or the reverse.
+- **In requests, accept everything you accepted before:** no new required field, no removed field (objects are closed, so the server would refuse it), no removed enum value or union alternative. Remove a route or a stream event only through a deprecation window.
+
+A field the app needs from a newer server is optional all the same: the app checks for it, and asks for an update only when it truly cannot work without it ([Versions](#versions)).
+
+### The check
+
+`npm run contract:compat` (part of `check:static`, so of `npm run verify` and CI) compares the generated contract with older ones and names every break, e.g. `GET /api/agents 200.agents[].note: new field is required: add it as optional`:
+
+- **The base branch:** the contract at `CONTRACT_BASE` (CI sets it to the parent commit), or else at the merge base with `origin/main`. This catches a break before it merges, between releases.
+- **Every frozen server** in `packages/protocol/fixtures/servers/<version>/`: the contract a release published. This catches a break against a release people still run.
+
+It checks two sides: older apps talking to this server, while the older contract's protocol is at least `MIN_CLIENT_PROTOCOL`, and apps built from this contract talking to the older server, while its protocol is at least `MIN_SERVER_PROTOCOL`. Once a protocol falls below both, its frozen servers can go.
+
+A frozen server may list a break it accepts in its `accepted-breaks.json`, with the reason: only for changes made before this check existed, such as `codeMode` in 0.3.1's settings answer. The check fails when a listed break no longer happens.
+
+### Frozen servers
+
+Each frozen server also has `responses.json`: a full and a minimal answer, as that release sends them, for every type in `packages/protocol/fixtures/responses.json` (the types the apps decode with the generated models). The minimal answer leaves out every field that release did not require. The server test checks these answers against the current contract, and the Mac checks (`npm run check:macos`) and the Android tests decode them with the generated models, so a model that cannot read an older server's answer fails before it ships.
+
+Freeze each release in its release pull request ([Releasing](versioning.md#releasing)):
+
+```sh
+npm run contract:freeze -- v0.4.0                  # the contract in packages/protocol/generated
+npm run contract:freeze -- v0.3.1 --from v0.3.1    # a release that is already tagged
+```
+
+When you add a type to `responses.json` and the apps' fixture lists, freeze the supported servers again with `--from` so their answers include it.
 
 ## Errors
 
