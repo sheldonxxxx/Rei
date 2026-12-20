@@ -10,7 +10,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Sessions and approvals are read with the generated models and mapped to the app's own types. */
+/** Sessions, approvals and messages are read with the generated models and mapped to the app's own types. */
 class GeneratedModelMappingTest {
     private fun json(text: String): JsonObject = Json.parseToJsonElement(text).jsonObject
 
@@ -71,5 +71,48 @@ class GeneratedModelMappingTest {
         assertEquals(listOf("once", "session"), approval.lengths)
         assertFalse(approval.resumesTool)
         assertEquals(null, approval.decidedAt)
+    }
+
+    private fun message(extra: String = "") = json(
+        """{"id":"m1","sessionId":"s1","role":"assistant","runId":"r1","text":"Done","status":"complete",
+           "createdAt":1.5e12,"finishedAt":1.6e12$extra}""",
+    )
+
+    @Test
+    fun messageMapsTimesFlagsAttachmentsAndActions() {
+        val plain = message(""","forkable":true,"steer":false,"addedLater":1""").message()
+        assertEquals(1_500_000_000_000L, plain.createdAt)
+        assertEquals(1_600_000_000_000L, plain.finishedAt)
+        assertEquals("r1", plain.runId)
+        assertTrue(plain.forkable)
+        assertFalse(plain.editable || plain.internal)
+
+        val full = message(
+            ""","attachments":[{"id":"a1","fileId":"f1","versionId":"v1","name":"Plan.md","mediaType":"text/markdown","size":12},
+               {"id":"a2","name":"Gone.md","mediaType":"text/markdown","size":3,"unavailable":"Not in export"}],
+               "error":{"code":"faulted","message":"It stopped."},
+               "takeover":{"id":"t","sessionId":"s1","requestedBy":"agent","reason":"Sign in","status":"pending","url":null,
+                 "title":"Login","note":null,"createdAt":1,"endedAt":null},
+               "surfaceAction":{"surfaceId":"sf","revision":2,"componentId":"go","name":"submit"},
+               "selectedSkills":[{"id":"sk","version":3,"name":"Trip"}],
+               "versions":{"index":2,"count":3},
+               "parts":[{"type":"text","text":"Hi","at":5},{"type":"surface","surface":{"id":"x"}},{"type":"future"}]""",
+        ).message()
+        assertEquals(listOf("Plan.md", "Gone.md"), full.attachments)
+        assertEquals(listOf(AttachmentRef("f1", "v1", "Plan.md", 12)), full.fileReferences)
+        assertEquals(ReplyError("faulted", "It stopped."), full.error)
+        assertEquals(TakeoverInfo("t", "pending", "Sign in", "Login", null), full.takeover)
+        assertEquals("sf" to "go", full.surfaceAction)
+        assertEquals(listOf(SkillOption("sk", "Trip", "", 3)), full.skills)
+        assertEquals(MessageVersions(2, 3), full.versions)
+        assertEquals(2, full.parts.size)
+        assertEquals(MessagePart.Text("Hi", 5), full.parts.first())
+    }
+
+    @Test
+    fun aMessageMissingARequiredFieldIsRefused() {
+        assertThrows(SerializationException::class.java) {
+            json("""{"id":"m1","role":"assistant","runId":null,"text":"","status":"complete","createdAt":1}""").message()
+        }
     }
 }
