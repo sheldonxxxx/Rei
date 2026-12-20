@@ -1,9 +1,12 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
+import dev.rei.android.data.api.SearchUsage as ApiSearchUsage
+import dev.rei.android.data.api.SessionUsage as ApiSessionUsage
+import dev.rei.android.data.api.TopSessionsUsage
+import dev.rei.android.data.api.UsageReport
 import dev.rei.android.data.api.UsageTotals as ApiUsageTotals
 import dev.rei.android.data.decodeApi
-import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.ui.UiText
@@ -52,18 +55,18 @@ internal data class UsageTotals(
 )
 
 /** A nested object, or an empty one when the server left it out. */
-private fun JsonObject.section(key: String): JsonObject = this[key] as? JsonObject ?: JsonObject(emptyMap())
+
+internal fun JsonObject.usageTotals(): UsageTotals = decodeApi<ApiUsageTotals>().toTotals()
 
 /** The token counts are an inline object in the contract, so they keep their own read. */
-internal fun JsonObject.usageTotals(): UsageTotals {
-    val totals = decodeApi<ApiUsageTotals>()
+internal fun ApiUsageTotals.toTotals(): UsageTotals {
     fun metric(key: String): Metric {
-        val value = totals.tokens.optionalString(key)?.toLongOrNull()
-        return Metric(value, value != null && (totals.unknown.optionalString(key)?.toLongOrNull() ?: 0) > 0)
+        val value = tokens.optionalString(key)?.toLongOrNull()
+        return Metric(value, value != null && (unknown.optionalString(key)?.toLongOrNull() ?: 0) > 0)
     }
     return UsageTotals(
         metric("inputTotal"), metric("inputCached"), metric("inputUncached"), metric("outputTotal"), metric("totalProcessed"),
-        totals.modelCalls, totals.callsUnreported, totals.cacheHitPercent,
+        modelCalls, callsUnreported, cacheHitPercent,
     )
 }
 
@@ -112,50 +115,48 @@ internal data class UsageData(
 )
 
 /** The `GET /api/usage` answer. [agentNames] labels the per-agent rows. */
-internal fun usageData(body: JsonObject, agentNames: Map<String, String>): UsageData = UsageData(
-    from = body.optionalString("from").orEmpty(),
-    to = body.optionalString("to").orEmpty(),
-    trackingSince = body.optionalString("trackingSince").orEmpty().take(10),
-    period = body.optionalString("period").orEmpty(),
-    summary = body.section("summary").usageTotals(),
-    byPurpose = body.objects("byPurpose").map { UsageRow(purposeLabel(it.string("purpose")), it.section("usage").usageTotals()) },
-    byModel = body.objects("byModel").map {
-        val throughput = it.section("outputThroughput")
-        UsageRow(
-            UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")),
-            it.section("usage").usageTotals(),
-            outputTokensPerSecond = throughput.optionalString("tokensPerSecond")?.toDoubleOrNull(),
-            throughputMeasuredCalls = throughput.optionalString("measuredCalls")?.toLongOrNull() ?: 0,
-        )
-    },
-    byAgent = body.objects("byAgent").map {
-        val id = it.optionalString("agentId")
-        val label = if (id == null) UiText.Resource(R.string.settings_usage_unassigned) else UiText.Literal(agentNames[id] ?: id)
-        UsageRow(label, it.section("usage").usageTotals())
-    },
-    daily = body.objects("daily").map { UsageRow(UiText.Literal(it.string("day")), it.section("usage").usageTotals()) },
-    search = (body["search"] as? JsonObject)?.searchUsage(),
-)
+internal fun usageData(body: JsonObject, agentNames: Map<String, String>): UsageData = body.decodeApi<UsageReport>().let { report ->
+    UsageData(
+        from = report.from,
+        to = report.to,
+        trackingSince = report.trackingSince.take(10),
+        period = report.period,
+        summary = report.summary.toTotals(),
+        byPurpose = report.byPurpose.map { UsageRow(purposeLabel(it.purpose), it.usage.toTotals()) },
+        byModel = report.byModel.map {
+            UsageRow(
+                UiText.Literal("${it.providerName} / ${it.model}"),
+                it.usage.toTotals(),
+                outputTokensPerSecond = it.outputThroughput?.tokensPerSecond,
+                throughputMeasuredCalls = it.outputThroughput?.measuredCalls ?: 0,
+            )
+        },
+        byAgent = report.byAgent.map {
+            val id = it.agentId
+            val label = if (id == null) UiText.Resource(R.string.settings_usage_unassigned) else UiText.Literal(agentNames[id] ?: id)
+            UsageRow(label, it.usage.toTotals())
+        },
+        daily = report.daily.map { UsageRow(UiText.Literal(it.day), it.usage.toTotals()) },
+        search = report.search.toSearch(),
+    )
+}
 
 /** The `GET /api/usage/sessions` answer: the chats that processed the most tokens, largest first, as breakdown rows. */
-internal fun topSessionsData(body: JsonObject): List<UsageRow> = body.objects("sessions").map {
-    val title = it.optionalString("title")?.takeIf { t -> t.isNotBlank() }
-    UsageRow(if (title == null) UiText.Resource(R.string.settings_usage_untitled_chat) else UiText.Literal(title), it.section("usage").usageTotals())
+internal fun topSessionsData(body: JsonObject): List<UsageRow> = body.decodeApi<TopSessionsUsage>().sessions.map {
+    val title = it.title.takeIf { t -> t.isNotBlank() }
+    UsageRow(if (title == null) UiText.Resource(R.string.settings_usage_untitled_chat) else UiText.Literal(title), it.usage.toTotals())
 }
 
 /** One chat's token usage, the `GET /api/sessions/{id}/usage` answer: totals, then by purpose and by model. */
 internal data class SessionUsage(val summary: UsageTotals, val byPurpose: List<UsageRow>, val byModel: List<UsageRow>)
 
-internal fun sessionUsageData(body: JsonObject): SessionUsage = SessionUsage(
-    summary = body.section("summary").usageTotals(),
-    byPurpose = body.objects("byPurpose").map { UsageRow(purposeLabel(it.string("purpose")), it.section("usage").usageTotals()) },
-    byModel = body.objects("byModel").map {
-        UsageRow(
-            UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")),
-            it.section("usage").usageTotals(),
-        )
-    },
-)
+internal fun sessionUsageData(body: JsonObject): SessionUsage = body.decodeApi<ApiSessionUsage>().let { usage ->
+    SessionUsage(
+        summary = usage.summary.toTotals(),
+        byPurpose = usage.byPurpose.map { UsageRow(purposeLabel(it.purpose), it.usage.toTotals()) },
+        byModel = usage.byModel.map { UsageRow(UiText.Literal("${it.providerName} / ${it.model}"), it.usage.toTotals()) },
+    )
+}
 
 /** The web's wording for an empty answer: all-time, or the whole of tracking, versus a quiet period. */
 internal fun emptyUsageMessage(data: UsageData): UiText = UiText.Resource(
@@ -191,20 +192,17 @@ internal data class SearchUsage(
     val providers: List<SearchProvider>,
 )
 
-internal fun JsonObject.searchUsage(): SearchUsage {
-    fun n(key: String) = optionalString(key)?.toLongOrNull() ?: 0
-    return SearchUsage(
-        n("searches"), n("answered"), n("empty"), n("failed"), n("searchesWithFallback"),
-        objects("byProvider").map { p ->
-            fun c(key: String) = p.optionalString(key)?.toLongOrNull() ?: 0
-            SearchProvider(
-                p.optionalString("providerName") ?: p.optionalString("provider").orEmpty(), c("succeeded"), c("empty"), c("failed"), c("skipped"),
-                c("fallback"), c("answeredAfterFallback"), p.optionalString("averageMs")?.toDoubleOrNull(),
-                p.objects("details").map { d -> SearchDetail(d.optionalString("outcome").orEmpty(), d.optionalString("reason"), d.optionalString("fallback") == "true", d.optionalString("calls")?.toLongOrNull() ?: 0) },
-            )
-        },
-    )
-}
+internal fun JsonObject.searchUsage(): SearchUsage = decodeApi<ApiSearchUsage>().toSearch()
+
+internal fun ApiSearchUsage.toSearch() = SearchUsage(
+    searches, answered, empty, failed, searchesWithFallback,
+    byProvider.map { p ->
+        SearchProvider(
+            p.providerName.ifEmpty { p.provider }, p.succeeded, p.empty, p.failed, p.skipped, p.fallback, p.answeredAfterFallback,
+            p.averageMs?.toDouble(), p.details.map { SearchDetail(it.outcome, it.reason, it.fallback, it.calls) },
+        )
+    },
+)
 
 private val SearchOutcomeRes = mapOf(
     "succeeded" to R.string.settings_usage_outcome_succeeded,

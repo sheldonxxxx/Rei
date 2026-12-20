@@ -65,9 +65,10 @@ class UsageTest {
                 """{"period":"30d","from":"2026-01-01","to":"2026-01-30","trackingSince":"2025-12-20T00:00:00Z",
                 "summary":{"modelCalls":3,"tokens":{"totalProcessed":4000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null},
                 "byPurpose":[{"purpose":"agent_task","usage":{"modelCalls":1,"tokens":{"totalProcessed":10},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
-                "byModel":[{"providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null},"outputThroughput":{"tokensPerSecond":84.3,"measuredCalls":1}}],
+                "byModel":[{"provider":"acme","providerName":"Acme","model":"big-1","usage":{"modelCalls":2,"tokens":{"totalProcessed":3990},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null},"outputThroughput":{"tokensPerSecond":84.3,"measuredCalls":1}}],
                 "byAgent":[{"agentId":null,"usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}},{"agentId":"a1","usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}},{"agentId":"gone","usage":{"modelCalls":1,"tokens":{},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
-                "daily":[{"day":"2026-01-02","usage":{"modelCalls":3,"tokens":{"totalProcessed":4000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}]}""",
+                "daily":[{"day":"2026-01-02","usage":{"modelCalls":3,"tokens":{"totalProcessed":4000},"unknown":{},"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}}],
+                "timezone":"UTC","search":$EmptySearch,"images":$EmptyImages}""",
             ),
             mapOf("a1" to "Scout"),
         )
@@ -82,11 +83,17 @@ class UsageTest {
             data.byAgent.map { it.label },
         )
         assertEquals(UiText.Literal("2026-01-02"), data.daily.single().label)
-        assertNull(data.search)
+        assertEquals(0L, data.search?.searches)
     }
 
     @Test fun emptyAnswersNameTheirPeriod() {
-        val base = usageData(json("""{"period":"7d","from":"2026-01-01","to":"2026-01-07","trackingSince":"2025-12-20","summary":$EmptyTotals}"""), emptyMap())
+        val base = usageData(
+            json(
+                """{"period":"7d","timezone":"UTC","from":"2026-01-01","to":"2026-01-07","trackingSince":"2025-12-20","summary":$EmptyTotals,
+                "byPurpose":[],"byModel":[],"byAgent":[],"daily":[],"search":$EmptySearch,"images":$EmptyImages}""",
+            ),
+            emptyMap(),
+        )
         assertEquals(UiText.Resource(R.string.settings_usage_empty_period), emptyUsageMessage(base))
         assertEquals(UiText.Resource(R.string.settings_usage_empty_all), emptyUsageMessage(base.copy(period = "all")))
         assertEquals(UiText.Resource(R.string.settings_usage_empty_all), emptyUsageMessage(base.copy(from = "2025-12-20")))
@@ -95,8 +102,8 @@ class UsageTest {
     @Test fun searchUsageCountsAttemptsAndExplainsProblems() {
         val search = json(
             """{"searches":10,"answered":7,"empty":2,"failed":1,"searchesWithFallback":3,
-            "byProvider":[{"providerName":"Finder","succeeded":7,"empty":2,"failed":1,"skipped":4,"fallback":3,"answeredAfterFallback":2,"averageMs":1234.5,
-            "details":[{"outcome":"succeeded","calls":7},{"outcome":"failed","reason":"search_timeout","fallback":true,"calls":1},{"outcome":"skipped","reason":"not_configured","calls":4}]}]}""",
+            "byProvider":[{"provider":"finder","providerName":"Finder","succeeded":7,"empty":2,"failed":1,"skipped":4,"fallback":3,"answeredAfterFallback":2,"averageMs":1234,
+            "details":[{"outcome":"succeeded","reason":null,"fallback":false,"calls":7},{"outcome":"failed","reason":"search_timeout","fallback":true,"calls":1},{"outcome":"skipped","reason":"not_configured","fallback":false,"calls":4}]}]}""",
         ).searchUsage()
         assertEquals(10L, search.searches)
         assertEquals(3L, search.withFallback)
@@ -120,7 +127,7 @@ class UsageTest {
             ),
             provider.problems.map(::searchDetailLabel),
         )
-        assertEquals(UiText.Resource(R.string.settings_usage_avg_ms, "1,234.5"), averageText(provider.averageMs))
+        assertEquals(UiText.Resource(R.string.settings_usage_avg_ms, "1,234"), averageText(provider.averageMs))
         assertEquals(UiText.Literal("—"), averageText(null))
         assertEquals(UiText.Literal("some odd reason"), searchReason("some_odd_reason"))
     }
@@ -148,7 +155,7 @@ class UsageTest {
     @Test fun parsesTheTopSessionsAnswer() {
         val rows = topSessionsData(
             json(
-                """{"period":"30d","sessions":[
+                """{"period":"30d","timezone":"UTC","from":"2026-01-01","to":"2026-01-30","sessions":[
                     {"sessionId":"s1","title":"Plan the trip","agentId":"main","usage":{"modelCalls":3,"callsUnreported":0,"cacheHitPercent":92.5,"tokens":{"inputTotal":9000,"inputCached":8000,"inputUncached":1000,"outputTotal":500,"totalProcessed":9500},"unknown":{},"callsReported":0}},
                     {"sessionId":"s2","title":"  ","agentId":"main","usage":{"modelCalls":1,"callsUnreported":0,"tokens":{"totalProcessed":10},"unknown":{},"callsReported":0,"cacheHitPercent":null}}]}""",
             ),
@@ -158,8 +165,8 @@ class UsageTest {
         assertEquals(UiText.Literal("9.5K"), rows[0].totals.totalProcessed.text)
         assertEquals(3L, rows[0].totals.calls)
         assertEquals(UiText.Resource(R.string.settings_usage_untitled_chat), rows[1].label)
-        assertTrue(topSessionsData(json("""{"sessions":[]}""")).isEmpty())
-        assertTrue(topSessionsData(json("{}")).isEmpty())
+        assertTrue(topSessionsData(json("""{"period":"7d","timezone":"UTC","from":"a","to":"b","sessions":[]}""")).isEmpty())
+        assertThrows(SerializationException::class.java) { topSessionsData(json("{}")) }
     }
 
     @Test fun parsesOneChatsUsage() {
@@ -181,6 +188,8 @@ class UsageTest {
     }
 
     private companion object {
+        const val EmptySearch = """{"searches":0,"answered":0,"empty":0,"failed":0,"searchesWithFallback":0,"byProvider":[]}"""
+        const val EmptyImages = """{"requests":0,"succeeded":0,"failed":0,"generated":0,"edited":0,"averageMs":null,"failures":[],"byModel":[]}"""
         const val EmptyTotals = """{"tokens":{},"unknown":{},"modelCalls":0,"callsReported":0,"callsUnreported":0,"cacheHitPercent":null}"""
     }
 }

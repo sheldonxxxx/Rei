@@ -14,10 +14,10 @@ import androidx.compose.ui.res.stringResource
 import dev.rei.android.R
 import dev.rei.android.data.ModelCatalog
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.ModelLimitValue
+import dev.rei.android.data.api.ModelSettings
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.models
-import dev.rei.android.data.obj
-import dev.rei.android.data.objects
-import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.ui.UiText
@@ -46,11 +46,10 @@ private data class ModelsData(
     val customConnections: Set<String>,
 )
 
-internal fun JsonObject.limit(key: String): Limit =
-    (this[key] as? JsonObject)?.let { Limit(it.optionalString("value")?.toLongOrNull(), it.optionalString("source")) } ?: Limit(null, null)
+private fun ModelLimitValue.toLimit() = Limit(value, source)
 
-internal fun parseCapabilities(body: JsonObject): List<Capability> =
-    body.objects("capabilities").map { Capability(it.string("id"), it.limit("contextWindow"), it.limit("maxTokens")) }
+internal fun parseCapabilities(settings: ModelSettings): List<Capability> =
+    settings.capabilities.map { Capability(it.id, it.contextWindow.toLimit(), it.maxTokens.toLimit()) }
 
 /** The text a limit field starts with: only a value the user set is editable; anything else shows as the placeholder. */
 internal fun customLimitText(limit: Limit): String = if (limit.source == "custom" && limit.value != null) limit.value.toString() else ""
@@ -70,15 +69,15 @@ internal fun limitPatch(label: String, context: String, maxOutput: String): Pair
 }
 
 private suspend fun loadModels(api: ReiApi): ModelsData {
-    val settings = api.request("GET", listOf("api", "settings", "models"))
+    val settings = api.request("GET", listOf("api", "settings", "models")).decodeApi<ModelSettings>()
     val catalog = api.models()
-    val providers = suspendRunCatching { api.request("GET", listOf("api", "providers")).objects("connections") }.getOrDefault(emptyList())
+    val providers = suspendRunCatching { providerRows(api.request("GET", listOf("api", "providers"))) }.getOrDefault(emptyList())
     return ModelsData(
-        standard = settings.obj("standard").string("model"),
-        fast = settings.obj("fast").string("model"),
+        standard = settings.standard.model,
+        fast = settings.fast.model,
         capabilities = parseCapabilities(settings),
         catalog = catalog,
-        customConnections = providers.filter { it.optionalString("kind") == "openai-compatible" }.map { it.string("id") }.toSet(),
+        customConnections = providers.filter { it.kind == KindCustom }.map { it.id }.toSet(),
     )
 }
 

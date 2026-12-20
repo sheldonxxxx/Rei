@@ -1,5 +1,7 @@
 package dev.rei.android.feature.settings
 
+import dev.rei.android.data.api.ModelSettings
+import dev.rei.android.data.decodeApi
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -13,7 +15,10 @@ import org.junit.Test
 class ModelsTest {
     @Test
     fun readsCapabilitiesWithNullValues() {
+        val setting = buildJsonObject { put("model", "a/gpt"); put("firstEventMs", 1); put("idleMs", 1); put("totalMs", 1) }
         val body = buildJsonObject {
+            put("fast", setting)
+            put("standard", setting)
             put("capabilities", buildJsonArray {
                 add(buildJsonObject {
                     put("id", "a/gpt")
@@ -22,7 +27,7 @@ class ModelsTest {
                 })
             })
         }
-        val capability = parseCapabilities(body).single()
+        val capability = parseCapabilities(body.decodeApi<ModelSettings>()).single()
         assertEquals("a/gpt", capability.id)
         assertEquals(Limit(128000, "custom"), capability.contextWindow)
         assertEquals(Limit(null, "unknown"), capability.maxTokens)

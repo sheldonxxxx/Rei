@@ -2,12 +2,18 @@ package dev.rei.android.feature.settings
 
 import androidx.annotation.StringRes
 import dev.rei.android.R
+import dev.rei.android.data.ApiJson
+import dev.rei.android.data.api.BehaviorSettings
+import dev.rei.android.data.api.BehaviorSettingsResponse
+import dev.rei.android.data.api.ContextSettings
+import dev.rei.android.data.api.ModelSetting
 import dev.rei.android.ui.UiText
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 /**
@@ -53,22 +59,23 @@ private val TimeoutFields = listOf(
     Triple("totalMs", R.string.settings_runtime_timeout_total, R.string.settings_runtime_timeout_total_help),
 )
 
-private fun JsonObject.sub(key: String): JsonObject = this[key] as? JsonObject ?: JsonObject(emptyMap())
-private fun JsonObject.number(key: String): Long? = (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content?.toLongOrNull()
-private fun JsonObject.flag(key: String, fallback: Boolean): Boolean = (this[key] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content?.let { it == "true" } ?: fallback
+/** A stored deadline in milliseconds, by its field name. */
+private fun ModelSetting.deadline(field: String): Long = when (field) {
+    "firstEventMs" -> firstEventMs
+    "idleMs" -> idleMs
+    else -> totalMs
+}
 
 private fun whole(value: Long?): UiText = value?.let { UiText.Literal(grouped(it)) } ?: UiText.Resource(R.string.settings_runtime_none)
 
 /** Every section of the page, in order, with the defaults and ceilings the server reported. */
-internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<RuntimeSection> {
-    val compaction = context.sub("defaults").sub("compaction")
-    val home = context.sub("defaults").sub("home")
-    val defaults = behavior.sub("defaults")
-    val ceilings = behavior.sub("ceilings")
-    fun default(group: String, key: String) = whole(defaults.sub(group).number(key))
-    val maxCalls = ceilings.number("maxModelCalls") ?: 1_000L
-    val maxMinutes = ceilings.number("maxRunMinutes") ?: 1_000L
-    val maxRetries = ceilings.number("maxRetries") ?: 10L
+internal fun runtimeSections(context: ContextSettings, behavior: BehaviorSettingsResponse): List<RuntimeSection> {
+    val compaction = context.defaults.compaction
+    val home = context.defaults.home
+    val defaults = behavior.defaults
+    val maxCalls = behavior.ceilings.maxModelCalls
+    val maxMinutes = behavior.ceilings.maxRunMinutes
+    val maxRetries = behavior.ceilings.maxRetries
     return listOf(
         RuntimeSection(
             RuntimeTab.Context,
@@ -76,9 +83,9 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_auto_blurb),
             switches = listOf(Flag.CompactionEnabled to UiText.Resource(R.string.settings_runtime_sw_compaction)),
             fields = listOf(
-                RuntimeField("compaction.reserveTokens", UiText.Resource(R.string.settings_runtime_f_reserve_label), UiText.Resource(R.string.settings_runtime_f_reserve_help), whole(compaction.number("reserveTokens")), 1),
-                RuntimeField("compaction.keepRecentTokens", UiText.Resource(R.string.settings_runtime_f_recent_label), UiText.Resource(R.string.settings_runtime_f_recent_help), whole(compaction.number("keepRecentTokens")), 1),
-                RuntimeField("compaction.backgroundTokens", UiText.Resource(R.string.settings_runtime_f_bg_label), UiText.Resource(R.string.settings_runtime_f_bg_help), whole(compaction.number("backgroundTokens")), 0),
+                RuntimeField("compaction.reserveTokens", UiText.Resource(R.string.settings_runtime_f_reserve_label), UiText.Resource(R.string.settings_runtime_f_reserve_help), whole(compaction.reserveTokens), 1),
+                RuntimeField("compaction.keepRecentTokens", UiText.Resource(R.string.settings_runtime_f_recent_label), UiText.Resource(R.string.settings_runtime_f_recent_help), whole(compaction.keepRecentTokens), 1),
+                RuntimeField("compaction.backgroundTokens", UiText.Resource(R.string.settings_runtime_f_bg_label), UiText.Resource(R.string.settings_runtime_f_bg_help), whole(compaction.backgroundTokens), 0),
             ),
         ),
         RuntimeSection(
@@ -86,8 +93,8 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_home_title),
             UiText.Resource(R.string.settings_runtime_sec_home_blurb),
             fields = listOf(
-                RuntimeField("home.idleGapMinutes", UiText.Resource(R.string.settings_runtime_f_idle_label), UiText.Resource(R.string.settings_runtime_f_idle_help), whole(home.number("idleGapMinutes")), 1),
-                RuntimeField("home.maxTokens", UiText.Resource(R.string.settings_runtime_f_budget_label), UiText.Resource(R.string.settings_runtime_f_budget_help), whole(home.number("maxTokens")), 1),
+                RuntimeField("home.idleGapMinutes", UiText.Resource(R.string.settings_runtime_f_idle_label), UiText.Resource(R.string.settings_runtime_f_idle_help), whole(home.idleGapMinutes), 1),
+                RuntimeField("home.maxTokens", UiText.Resource(R.string.settings_runtime_f_budget_label), UiText.Resource(R.string.settings_runtime_f_budget_help), whole(home.maxTokens), 1),
             ),
         ),
         RuntimeSection(
@@ -95,8 +102,8 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_limits_title),
             UiText.Resource(R.string.settings_runtime_sec_limits_blurb, maxCalls, maxMinutes),
             fields = listOf(
-                RuntimeField("runLimits.maxModelCalls", UiText.Resource(R.string.settings_runtime_f_calls_label), UiText.Resource(R.string.settings_runtime_f_calls_help), default("runLimits", "maxModelCalls"), -1, maxCalls),
-                RuntimeField("runLimits.maxRunMinutes", UiText.Resource(R.string.settings_runtime_f_minutes_label), UiText.Resource(R.string.settings_runtime_f_minutes_help), default("runLimits", "maxRunMinutes"), -1, maxMinutes),
+                RuntimeField("runLimits.maxModelCalls", UiText.Resource(R.string.settings_runtime_f_calls_label), UiText.Resource(R.string.settings_runtime_f_calls_help), whole(defaults.runLimits.maxModelCalls), -1, maxCalls),
+                RuntimeField("runLimits.maxRunMinutes", UiText.Resource(R.string.settings_runtime_f_minutes_label), UiText.Resource(R.string.settings_runtime_f_minutes_help), whole(defaults.runLimits.maxRunMinutes), -1, maxMinutes),
             ),
         ),
         RuntimeSection(
@@ -119,8 +126,8 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_retries_title),
             UiText.Resource(R.string.settings_runtime_sec_retries_blurb),
             fields = listOf(
-                RuntimeField("retry.maxRetries", UiText.Resource(R.string.settings_runtime_f_retries_label), UiText.Resource(R.string.settings_runtime_f_retries_help), default("retry", "maxRetries"), 0, maxRetries),
-                RuntimeField("retry.baseDelaySeconds", UiText.Resource(R.string.settings_runtime_f_delay_label), UiText.Resource(R.string.settings_runtime_f_delay_help), default("retry", "baseDelaySeconds"), 1, 60),
+                RuntimeField("retry.maxRetries", UiText.Resource(R.string.settings_runtime_f_retries_label), UiText.Resource(R.string.settings_runtime_f_retries_help), whole(defaults.retry.maxRetries), 0, maxRetries),
+                RuntimeField("retry.baseDelaySeconds", UiText.Resource(R.string.settings_runtime_f_delay_label), UiText.Resource(R.string.settings_runtime_f_delay_help), whole(defaults.retry.baseDelaySeconds), 1, 60),
             ),
         ),
         RuntimeSection(
@@ -128,7 +135,7 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_output_title),
             UiText.Resource(R.string.settings_runtime_sec_output_blurb),
             fields = listOf(
-                RuntimeField("generation.maxOutputTokens", UiText.Resource(R.string.settings_runtime_f_output_label), UiText.Resource(R.string.settings_runtime_f_output_help), default("generation", "maxOutputTokens"), 1, 10_000_000, allowEmpty = true),
+                RuntimeField("generation.maxOutputTokens", UiText.Resource(R.string.settings_runtime_f_output_label), UiText.Resource(R.string.settings_runtime_f_output_help), whole(defaults.generation.maxOutputTokens), 1, 10_000_000, allowEmpty = true),
             ),
         ),
         RuntimeSection(
@@ -140,7 +147,7 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
                 Flag.InjectRecent to UiText.Resource(R.string.settings_runtime_sw_recent),
             ),
             fields = listOf(
-                RuntimeField("memory.historyHits", UiText.Resource(R.string.settings_runtime_f_hits_label), UiText.Resource(R.string.settings_runtime_f_hits_help), default("memory", "historyHits"), 1, 20),
+                RuntimeField("memory.historyHits", UiText.Resource(R.string.settings_runtime_f_hits_label), UiText.Resource(R.string.settings_runtime_f_hits_help), whole(defaults.memory.historyHits), 1, 20),
             ),
         ),
         RuntimeSection(
@@ -154,8 +161,8 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
             UiText.Resource(R.string.settings_runtime_sec_cap_title),
             UiText.Resource(R.string.settings_runtime_sec_cap_blurb),
             fields = listOf(
-                RuntimeField("discovery.maxConnectorTools", UiText.Resource(R.string.settings_runtime_f_tools_label), UiText.Resource(R.string.settings_runtime_f_tools_help), default("discovery", "maxConnectorTools"), 1, 20),
-                RuntimeField("discovery.maxSkills", UiText.Resource(R.string.settings_runtime_f_skills_label), UiText.Resource(R.string.settings_runtime_f_skills_help), default("discovery", "maxSkills"), 0, 10),
+                RuntimeField("discovery.maxConnectorTools", UiText.Resource(R.string.settings_runtime_f_tools_label), UiText.Resource(R.string.settings_runtime_f_tools_help), whole(defaults.discovery.maxConnectorTools), 1, 20),
+                RuntimeField("discovery.maxSkills", UiText.Resource(R.string.settings_runtime_f_skills_label), UiText.Resource(R.string.settings_runtime_f_skills_help), whole(defaults.discovery.maxSkills), 0, 10),
             ),
         ),
     )
@@ -165,32 +172,32 @@ internal fun runtimeSections(context: JsonObject, behavior: JsonObject): List<Ru
 internal data class RuntimeDraft(val texts: Map<String, String>, val flags: Map<Flag, Boolean>)
 
 /** The draft the server's current settings make. [standard] is the `standard` model setting (deadlines in milliseconds). */
-internal fun runtimeDraft(context: JsonObject, behavior: JsonObject, standard: JsonObject): RuntimeDraft {
-    val compaction = context.sub("compaction")
-    val home = context.sub("home")
-    val s = behavior.sub("settings")
+internal fun runtimeDraft(context: ContextSettings, behavior: BehaviorSettingsResponse, standard: ModelSetting): RuntimeDraft {
+    val compaction = context.compaction
+    val home = context.home
+    val s = behavior.settings
     fun text(value: Long?) = value?.toString() ?: ""
     val texts = buildMap {
-        put("compaction.reserveTokens", text(compaction.number("reserveTokens")))
-        put("compaction.keepRecentTokens", text(compaction.number("keepRecentTokens")))
-        put("compaction.backgroundTokens", text(compaction.number("backgroundTokens")))
-        put("home.idleGapMinutes", text(home.number("idleGapMinutes")))
-        put("home.maxTokens", text(home.number("maxTokens")))
-        put("runLimits.maxModelCalls", text(s.sub("runLimits").number("maxModelCalls")))
-        put("runLimits.maxRunMinutes", text(s.sub("runLimits").number("maxRunMinutes")))
-        put("retry.maxRetries", text(s.sub("retry").number("maxRetries")))
-        put("retry.baseDelaySeconds", text(s.sub("retry").number("baseDelaySeconds")))
-        put("memory.historyHits", text(s.sub("memory").number("historyHits")))
-        put("generation.maxOutputTokens", text(s.sub("generation").number("maxOutputTokens")))
-        put("discovery.maxConnectorTools", text(s.sub("discovery").number("maxConnectorTools")))
-        put("discovery.maxSkills", text(s.sub("discovery").number("maxSkills")))
-        for ((field, _, _) in TimeoutFields) put("timeout.$field", text(standard.number(field)?.let { (it + 500) / 1000 }))
+        put("compaction.reserveTokens", text(compaction.reserveTokens))
+        put("compaction.keepRecentTokens", text(compaction.keepRecentTokens))
+        put("compaction.backgroundTokens", text(compaction.backgroundTokens))
+        put("home.idleGapMinutes", text(home.idleGapMinutes))
+        put("home.maxTokens", text(home.maxTokens))
+        put("runLimits.maxModelCalls", text(s.runLimits.maxModelCalls))
+        put("runLimits.maxRunMinutes", text(s.runLimits.maxRunMinutes))
+        put("retry.maxRetries", text(s.retry.maxRetries))
+        put("retry.baseDelaySeconds", text(s.retry.baseDelaySeconds))
+        put("memory.historyHits", text(s.memory.historyHits))
+        put("generation.maxOutputTokens", text(s.generation.maxOutputTokens))
+        put("discovery.maxConnectorTools", text(s.discovery.maxConnectorTools))
+        put("discovery.maxSkills", text(s.discovery.maxSkills))
+        for ((field, _, _) in TimeoutFields) put("timeout.$field", text((standard.deadline(field) + 500) / 1000))
     }
     val flags = mapOf(
-        Flag.CompactionEnabled to context.sub("compaction").flag("enabled", true),
-        Flag.InjectProfile to s.sub("memory").flag("injectProfile", true),
-        Flag.InjectRecent to s.sub("memory").flag("injectRecent", true),
-        Flag.NativeSearch to s.sub("search").flag("useOpenAiNativeSearch", false),
+        Flag.CompactionEnabled to compaction.enabled,
+        Flag.InjectProfile to s.memory.injectProfile,
+        Flag.InjectRecent to s.memory.injectRecent,
+        Flag.NativeSearch to s.search.useOpenAiNativeSearch,
     )
     return RuntimeDraft(texts, flags)
 }
@@ -202,7 +209,7 @@ internal sealed interface RuntimeSave {
 }
 
 /** [standard] holds the deadlines now stored, in milliseconds; only a deadline that changed is sent. */
-internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, standard: JsonObject): RuntimeSave {
+internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, standard: ModelSetting): RuntimeSave {
     val values = LinkedHashMap<String, Long?>()
     for (section in sections) for (field in section.fields) {
         val text = draft.texts[field.key].orEmpty().trim()
@@ -230,13 +237,14 @@ internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, st
     }
     val changed = TimeoutFields.mapNotNull { (field, _, _) ->
         val seconds = values["timeout.$field"] ?: return@mapNotNull null
-        val stored = standard.number(field)?.let { (it + 500) / 1000 }
+        val stored = (standard.deadline(field) + 500) / 1000
         if (seconds != stored) field to JsonPrimitive(seconds * 1000) else null
     }
     return RuntimeSave.Ready(context, behavior, changed.takeIf { it.isNotEmpty() }?.let { JsonObject(it.toMap()) })
 }
 
 /** The request that restores every default: the server's own default behavior, no overrides for context and the stock deadlines. */
-internal fun runtimeResetBehavior(behavior: JsonObject): JsonObject = behavior.sub("defaults")
+internal fun runtimeResetBehavior(behavior: BehaviorSettingsResponse): JsonObject =
+    ApiJson.encodeToJsonElement(BehaviorSettings.serializer(), behavior.defaults).jsonObject
 
 internal fun runtimeResetDeadlines(): JsonObject = buildJsonObject { DefaultDeadlines.forEach { (key, value) -> put(key, value) } }

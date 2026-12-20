@@ -113,7 +113,11 @@ class ProvidersTest {
         assertEquals(EmbedOff, embeddingForm(JsonObject(emptyMap())).provider)
         val setup = buildJsonObject {
             put("provider", EmbedOpenAi); put("baseUrl", "https://x.test"); put("apiModel", "m")
-            put("profile", buildJsonObject { put("docTemplate", "d \${t}"); put("queryTemplate", "q \${q}"); put("contextTokens", 2048) })
+            put("profile", buildJsonObject {
+                put("id", "e"); put("repository", "org/e"); put("revision", "r"); put("quant", "q8"); put("dims", 768)
+                put("pooling", "mean"); put("docTemplate", "d \${t}"); put("queryTemplate", "q \${q}")
+                put("maxInputTokens", 512); put("contextTokens", 2048)
+            })
         }
         val form = embeddingForm(setup)
         assertEquals("2048", form.contextTokens)

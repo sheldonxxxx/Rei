@@ -7,6 +7,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.res.stringResource
 import dev.rei.android.R
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.api.GatewayModelUsage
+import dev.rei.android.data.api.GatewayModelUsageRow
+import dev.rei.android.data.api.GatewayUsage
 import dev.rei.android.data.api.UsageCallerSummary as ApiUsageCallerSummary
 import dev.rei.android.data.decodeApi
 import dev.rei.android.data.objects
@@ -19,9 +22,7 @@ import dev.rei.android.ui.components.SettingsRow
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.icons.ReiIcons
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlin.math.ceil
@@ -29,14 +30,27 @@ import kotlin.math.ceil
 private data class Caller(val id: String, val note: String, val revoked: Boolean, val lastUsed: Long?)
 private data class Callers(val available: Boolean, val entries: List<Caller>)
 
-private fun JsonObject.long(key: String) = optionalString(key)?.toLongOrNull()
-private fun JsonObject.countOf(key: String) = long(key) ?: 0
-private fun JsonObject.section(key: String) = this[key] as? JsonObject ?: JsonObject(emptyMap())
-private fun JsonObject.caller(): Caller = decodeApi<ApiUsageCallerSummary>().let { Caller(it.id, it.note, it.revokedAt != null, it.lastUsedAt?.toLong()) }
+private fun ApiUsageCallerSummary.toCaller() = Caller(id, note, revokedAt != null, lastUsedAt?.toLong())
+private fun JsonObject.caller(): Caller = decodeApi<ApiUsageCallerSummary>().toCaller()
 
-internal fun JsonObject.gatewayUsageTotals(): UsageTotals =
-    UsageTotals(Metric(long("inputTotal")), Metric(long("inputCached")), Metric(long("inputUncached")), Metric(long("outputTotal")),
-        Metric(long("totalProcessed")), countOf("calls"), countOf("callsUnreported"), optionalString("cacheHitPercent")?.toDoubleOrNull())
+private fun gatewayTotals(
+    inputTotal: Double?, inputCached: Double?, inputUncached: Double?, outputTotal: Double?, totalProcessed: Double?,
+    calls: Long, callsUnreported: Long, cacheHitPercent: Double?,
+) = UsageTotals(
+    Metric(inputTotal?.toLong()), Metric(inputCached?.toLong()), Metric(inputUncached?.toLong()), Metric(outputTotal?.toLong()),
+    Metric(totalProcessed?.toLong()), calls, callsUnreported, cacheHitPercent,
+)
+
+internal fun JsonObject.gatewayUsageTotals(): UsageTotals = decodeApi<GatewayModelUsage>().totals()
+
+private fun GatewayModelUsage.totals() =
+    gatewayTotals(inputTotal, inputCached, inputUncached, outputTotal, totalProcessed, calls, callsUnreported, cacheHitPercent)
+
+private fun GatewayModelUsageRow.totals() =
+    gatewayTotals(inputTotal, inputCached, inputUncached, outputTotal, totalProcessed, calls, callsUnreported, cacheHitPercent)
+
+/** What the search, embedding and read services have in common, for one section each. */
+private data class ServiceStats(val calls: Long, val ok: Long, val errors: Long, val averageMs: Long?, val inputTokens: Double? = null)
 
 @Composable
 internal fun CallerUsageScreen(api: ReiApi, caller: String, select: (String) -> Unit, query: Map<String, String>,
@@ -50,6 +64,7 @@ internal fun CallerUsageScreen(api: ReiApi, caller: String, select: (String) -> 
     LaunchedEffect(api) { if (callers.value != null && !callers.loading) callers.reload() }
     val report = if (valid && list?.available == true) rememberResource("usage.gateway", Triple(api, query, caller)) {
         api.request("GET", listOf("api", "usage", "gateway"), query = if (caller.isEmpty()) query else query + ("caller" to caller))
+            .decodeApi<GatewayUsage>()
     } else null
     val reportError = report?.error
     SubScreen(stringResource(R.string.settings_usage_outside_callers), onBack, busy = callers.loading || report?.loading == true,
@@ -74,28 +89,27 @@ internal fun CallerUsageScreen(api: ReiApi, caller: String, select: (String) -> 
 }
 
 @Composable
-private fun GatewayReport(data: JsonObject, callers: List<Caller>, select: (String) -> Unit) {
-    val models = data.section("models")
-    val summary = models.section("summary")
-    val totals = summary.gatewayUsageTotals()
-    val search = data.section("search")
-    val embeddings = data.section("embeddings")
-    val reads = data.section("reads")
-    val refusals = data.objects("refusals")
-    val errors = data.objects("errorBreakdown")
-    val refusalCount = refusals.sumOf { it.countOf("count") }
-    val totalErrors = listOf(summary, search, embeddings, reads).sumOf { it.countOf("errors") }
-    val upstreamLimits = summary.countOf("upstreamLimited")
-    val selected = data["caller"] as? JsonObject
-    val scopes = (selected?.get("scopes") as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
-    val since = data.optionalString("trackingSince").orEmpty().take(10)
-    val from = data.string("from")
-    val to = data.string("to")
+private fun GatewayReport(data: GatewayUsage, callers: List<Caller>, select: (String) -> Unit) {
+    val summary = data.models.summary
+    val totals = summary.totals()
+    val search = data.search.let { ServiceStats(it.calls, it.ok, it.errors, it.averageMs) }
+    val embeddings = data.embeddings.let { ServiceStats(it.calls, it.ok, it.errors, it.averageMs, it.inputTokens) }
+    val reads = data.reads.let { ServiceStats(it.calls, it.ok, it.errors, it.averageMs) }
+    val refusals = data.refusals
+    val errors = data.errorBreakdown
+    val refusalCount = refusals.sumOf { it.count }
+    val totalErrors = summary.errors + search.errors + embeddings.errors + reads.errors
+    val upstreamLimits = summary.upstreamLimited
+    val selected = data.caller
+    val scopes = selected?.scopes.orEmpty()
+    val since = data.trackingSince.take(10)
+    val from = data.from
+    val to = data.to
     Text(stringResource(R.string.settings_usage_range_utc, from, to) + if (since.isNotEmpty())
         stringResource(R.string.settings_usage_tracking_since, since) else "")
     if (selected == null) Text(stringResource(R.string.settings_usage_combined_note))
     else {
-        val info = selected.caller()
+        val info = selected.toCaller()
         val last = info.lastUsed?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC).toLocalDate().toString() }
             ?: stringResource(R.string.settings_usage_never)
         SettingsGroup {
@@ -105,8 +119,8 @@ private fun GatewayReport(data: JsonObject, callers: List<Caller>, select: (Stri
                     stringResource(R.string.settings_usage_caller_last, last)).joinToString("\n"))
         }
     }
-    if (totals.calls == 0L && listOf(search, embeddings, reads).all { it.countOf("calls") == 0L } && refusalCount == 0L) {
-        EmptyState(ReiIcons.Usage, stringResource(if (data.optionalString("period") == "all" || from == since)
+    if (totals.calls == 0L && listOf(search, embeddings, reads).all { it.calls == 0L } && refusalCount == 0L) {
+        EmptyState(ReiIcons.Usage, stringResource(if (data.period == "all" || from == since)
             R.string.settings_usage_empty_all else R.string.settings_usage_empty_period))
     }
     if (selected == null || "models" in scopes || totals.calls > 0) {
@@ -122,24 +136,24 @@ private fun GatewayReport(data: JsonObject, callers: List<Caller>, select: (Stri
         if (totals.callsUnreported > 0) StatusBanner(stringResource(R.string.settings_usage_unreported_calls, compactCount(totals.callsUnreported)))
     }
 
-    val byCaller = data.objects("byCaller")
+    val byCaller = data.byCaller
     if (byCaller.isNotEmpty()) SettingsGroup(title = stringResource(R.string.settings_usage_by_caller)) {
         byCaller.forEach { row ->
-            val id = row.string("caller")
+            val id = row.caller
             val caller = callers.firstOrNull { it.id == id }
             val name = if (id == "rei") stringResource(R.string.settings_usage_rei) else caller?.note?.ifBlank { id } ?: id
-            val amounts = stringResource(R.string.settings_usage_caller_tokens, metric(row, "inputTotal"), metric(row, "inputCached"), metric(row, "outputTotal"))
-            val activity = stringResource(R.string.settings_usage_caller_calls, row.countOf("modelCalls"), row.countOf("searchCalls"),
-                row.countOf("embeddingCalls"), row.countOf("readCalls"))
-            val issues = stringResource(R.string.settings_usage_caller_problems, row.countOf("errors"), row.countOf("upstreamLimited"), row.countOf("refusals"))
+            val amounts = stringResource(R.string.settings_usage_caller_tokens, metric(row.inputTotal), metric(row.inputCached), metric(row.outputTotal))
+            val activity = stringResource(R.string.settings_usage_caller_calls, row.modelCalls, row.searchCalls, row.embeddingCalls, row.readCalls)
+            val issues = stringResource(R.string.settings_usage_caller_problems, row.errors, row.upstreamLimited, row.refusals)
             SettingsRow(if (caller?.revoked == true) stringResource(R.string.settings_usage_revoked_caller, name) else name,
                 summary = listOf(amounts, activity, issues).joinToString("\n"), onClick = { select(id) }, tabularSummary = true)
         }
     }
-    Breakdown(stringResource(R.string.settings_usage_by_model), models.objects("byModel").map {
-        UsageRow(UiText.Literal(listOfNotNull(it.optionalString("providerName"), it.optionalString("model")).joinToString(" / ")), it.gatewayUsageTotals())
+    Breakdown(stringResource(R.string.settings_usage_by_model), data.models.byModel.map {
+        UsageRow(UiText.Literal("${it.providerName} / ${it.model}"), it.totals())
     }, cacheHit = true)
-    GatewayService(stringResource(R.string.settings_usage_gateway_search), search, "search" in scopes, providers = search.objects("byProvider"))
+    GatewayService(stringResource(R.string.settings_usage_gateway_search), search, "search" in scopes,
+        providers = data.search.byProvider.map { it.providerName.ifEmpty { it.provider } to ServiceStats(it.calls, it.ok, it.errors, it.averageMs) })
     GatewayService(stringResource(R.string.settings_usage_gateway_embeddings), embeddings, "embeddings" in scopes, tokens = true)
     GatewayService(stringResource(R.string.settings_usage_gateway_reads), reads, scopes.any { it == "read" || it == "read-local" })
 
@@ -147,37 +161,35 @@ private fun GatewayReport(data: JsonObject, callers: List<Caller>, select: (Stri
         if (totalErrors == 0L && upstreamLimits == 0L && refusalCount == 0L) SettingsRow(stringResource(R.string.settings_usage_gateway_no_errors))
         else {
             SettingsRow(stringResource(R.string.settings_usage_caller_problems, totalErrors, upstreamLimits, refusalCount), tabularSummary = true)
-            (errors + refusals).forEach { row -> SettingsRow(usageCodeLabel(row.string("code")), summary = count(row.countOf("count")), tabularSummary = true) }
+            (errors + refusals).forEach { row -> SettingsRow(usageCodeLabel(row.code), summary = count(row.count), tabularSummary = true) }
         }
     }
 }
 
 @Composable
-private fun metric(row: JsonObject, key: String) = Metric(row.long(key)).text.asString()
+private fun metric(value: Double?) = Metric(value?.toLong()).text.asString()
 
 @Composable
-private fun GatewayService(name: String, data: JsonObject, scoped: Boolean, providers: List<JsonObject> = emptyList(), tokens: Boolean = false) {
-    if (data.countOf("calls") == 0L && !scoped) return
+private fun GatewayService(name: String, data: ServiceStats, scoped: Boolean, providers: List<Pair<String, ServiceStats>> = emptyList(), tokens: Boolean = false) {
+    if (data.calls == 0L && !scoped) return
     SettingsGroup(title = name) {
-        if (data.countOf("calls") == 0L) SettingsRow(stringResource(R.string.settings_usage_empty_period))
+        if (data.calls == 0L) SettingsRow(stringResource(R.string.settings_usage_empty_period))
         else {
             SettingsRow(serviceCounts(data), summary = serviceTime(data))
-            if (tokens) SettingsRow(stringResource(R.string.settings_usage_total_input), summary = metric(data, "inputTokens"))
-            providers.forEach {
-                SettingsRow(it.optionalString("providerName") ?: it.string("provider"),
-                    summary = listOfNotNull(serviceCounts(it), serviceTime(it)).joinToString(" · "))
+            if (tokens) SettingsRow(stringResource(R.string.settings_usage_total_input), summary = metric(data.inputTokens))
+            providers.forEach { (provider, stats) ->
+                SettingsRow(provider, summary = listOfNotNull(serviceCounts(stats), serviceTime(stats)).joinToString(" · "))
             }
         }
     }
 }
 
 @Composable
-private fun serviceCounts(data: JsonObject) = stringResource(R.string.settings_usage_gateway_service_counts,
-    data.countOf("calls"), data.countOf("ok"), data.countOf("errors"))
+private fun serviceCounts(data: ServiceStats) = stringResource(R.string.settings_usage_gateway_service_counts, data.calls, data.ok, data.errors)
 
 @Composable
-private fun serviceTime(data: JsonObject): String? =
-    data.optionalString("averageMs")?.toDoubleOrNull()?.let {
+private fun serviceTime(data: ServiceStats): String? =
+    data.averageMs?.toDouble()?.let {
         if (it > 1000) stringResource(R.string.settings_usage_average_seconds, ceil(it / 1000).toLong())
         else stringResource(R.string.settings_usage_average_ms, it.toLong())
     }

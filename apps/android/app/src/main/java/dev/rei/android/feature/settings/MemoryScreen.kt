@@ -14,6 +14,7 @@ import dev.rei.android.R
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.api.MemoryChange as ApiMemoryChange
 import dev.rei.android.data.api.MemoryLine as ApiMemoryLine
+import dev.rei.android.data.api.MemoryOverview
 import dev.rei.android.data.decodeApi
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
@@ -37,12 +38,11 @@ internal data class MemoryEntry(val id: String, val text: String, val confirmedA
 /** One memory document: the profile (`agentId` null) or an agent's notes. */
 internal data class MemoryDoc(val agentId: String?, val entries: List<MemoryEntry>)
 
-private fun JsonObject.entries() = objects("lines")
-private fun List<JsonObject>.toEntries() = map { it.decodeApi<ApiMemoryLine>() }.map { MemoryEntry(it.id, it.text, it.confirmedAt.toLong()) }
+private fun List<ApiMemoryLine>.toEntries() = map { MemoryEntry(it.id, it.text, it.confirmedAt.toLong()) }
 
-internal fun parseMemory(body: JsonObject): List<MemoryDoc> =
-    listOf(MemoryDoc(null, body.objects("profile").toEntries())) +
-        body.objects("agents").map { MemoryDoc(it.string("agentId"), it.entries().toEntries()) }
+internal fun parseMemory(body: JsonObject): List<MemoryDoc> = body.decodeApi<MemoryOverview>().let { memory ->
+    listOf(MemoryDoc(null, memory.profile.toEntries())) + memory.agents.map { MemoryDoc(it.agentId, it.lines.toEntries()) }
+}
 
 /** One edit in an entry's history. */
 internal data class MemoryEdit(val id: String, val op: String, val by: String, val at: Long?, val before: String?, val after: String?, val undoable: Boolean, val undone: Boolean)
