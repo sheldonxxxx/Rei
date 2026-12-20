@@ -36,6 +36,33 @@ struct Chat: Decodable, Identifiable {
   let forkedFrom: Value?
   let createdAt: Double?
   var name: String { origin == "home" ? "Home" : title.isEmpty ? "New chat" : title }
+
+  private enum RawKeys: String, CodingKey { case browser, workspace, forkedFrom }
+
+  /// Read with the generated contract model (`APIModels.Session`), so a field the contract requires must be there; the
+  /// browser, workspace and fork point stay as raw values for the views that read them.
+  init(from decoder: Decoder) throws {
+    let session = try APIModels.Session(from: decoder)
+    let raw = try decoder.container(keyedBy: RawKeys.self)
+    id = session.id
+    agentId = session.agentId
+    title = session.title
+    preview = session.preview
+    origin = session.origin
+    status = session.status
+    updatedAt = session.updatedAt
+    pinned = session.pinned
+    hideInList = session.hideInList
+    pendingApprovals = session.pendingApprovals
+    unread = session.unread
+    profile = session.profile
+    browser = try raw.decodeIfPresent(Value.self, forKey: .browser)
+    workspace = try raw.decodeIfPresent(Value.self, forKey: .workspace)
+    parentSessionId = session.parentSessionId
+    triggerId = session.triggerId
+    forkedFrom = try raw.decodeIfPresent(Value.self, forKey: .forkedFrom)
+    createdAt = session.createdAt
+  }
 }
 
 struct Approval: Decodable, Identifiable {
@@ -48,6 +75,37 @@ struct Approval: Decodable, Identifiable {
   let sessionTitle, connector, actionClass, parentCallId, cancelReason, execution, grantLength: String?
   let resumesTool: Bool?
   let grantExpiresAt, createdAt, expiresAt, decidedAt: Double?
+
+  /// Read with the generated contract model (`APIModels.Approval`), so a field the contract requires must be there.
+  init(from decoder: Decoder) throws {
+    let approval = try APIModels.Approval(from: decoder)
+    id = approval.id
+    status = approval.status
+    summary = approval.summary
+    tool = approval.tool
+    argsPreview = approval.argsPreview
+    destination = approval.destination
+    operation = approval.operation
+    sessionId = approval.sessionId
+    agentId = approval.agentId
+    groupId = approval.groupId
+    preview = approval.preview
+    taint = approval.taint
+    lengths = approval.lengths
+    number = Double(approval.number)
+    sessionTitle = approval.sessionTitle
+    connector = approval.connector
+    actionClass = approval.actionClass
+    parentCallId = approval.parentCallId
+    cancelReason = approval.cancelReason
+    execution = approval.execution
+    grantLength = approval.grantLength
+    resumesTool = approval.resumesTool
+    grantExpiresAt = approval.grantExpiresAt
+    createdAt = approval.createdAt
+    expiresAt = approval.expiresAt
+    decidedAt = approval.decidedAt
+  }
 }
 
 struct Message: Decodable, Identifiable {
