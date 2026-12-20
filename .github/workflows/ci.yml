@@ -77,6 +77,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Both browser drivers against a real headless Chrome (the runner's own): the same conformance scenarios, so the
+  # container driver and the lent-browser driver keep behaving alike. Runs the real work only for browser changes.
+  browser-drivers:
+    name: browser-drivers
+    if: ${{ github.ref_type != 'tag' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Detect browser driver changes
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          token: ""
+          filters: |
+            browser:
+              - 'apps/server/src/browser/**'
+              - 'apps/server/src/node/browser-cdp.ts'
+              - 'apps/server/src/node/direct-cdp-driver.ts'
+              - 'apps/server/src/node/browser-download-intercept.ts'
+              - 'apps/server/test/browser-driver-conformance.test.ts'
+              - 'apps/server/test/fixtures/browser.ts'
+              - 'apps/server/test/fixtures/chromium-tab-source.ts'
+              - 'scripts/browser-drivers.mjs'
+              - 'package-lock.json'
+              - '.github/workflows/ci.yml'
+      - name: Skipped
+        if: steps.filter.outputs.browser != 'true'
+        run: echo "No browser driver changes; nothing to run."
+      - if: steps.filter.outputs.browser == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.filter.outputs.browser == 'true'
+        run: npm ci
+      - if: steps.filter.outputs.browser == 'true'
+        run: npm run test:browser-drivers
+
   web:
     name: web
     runs-on: ubuntu-latest
