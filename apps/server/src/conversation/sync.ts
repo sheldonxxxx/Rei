@@ -118,8 +118,7 @@ export class SessionSync {
   async writeLedger(change: (ledger: Ledger) => void, runIds?: readonly string[]): Promise<void> {
     const { conv } = this.#d;
     type Written =
-      | { whole: Ledger; records?: undefined }
-      | { whole?: undefined; records: Record<string, CommandRecord> };
+      { whole: Ledger; records?: undefined } | { whole?: undefined; records: Record<string, CommandRecord> };
     const next = await conv.commit(async (tx): Promise<Written> => {
       const draft = (await tx.doc(CommandsDoc, conv.id)) as unknown as Ledger;
       change(draft);

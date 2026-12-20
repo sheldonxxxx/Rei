@@ -1,16 +1,6 @@
 /** Preview classification uses known extensions first; uploads often arrive as octet-stream. */
 export type FilePreviewKind =
-  | "text"
-  | "markdown"
-  | "html"
-  | "csv"
-  | "tsv"
-  | "image"
-  | "pdf"
-  | "audio"
-  | "video"
-  | "office"
-  | "unsupported";
+  "text" | "markdown" | "html" | "csv" | "tsv" | "image" | "pdf" | "audio" | "video" | "office" | "unsupported";
 const extensions: Record<string, [FilePreviewKind, string]> = {};
 const add = (names: string, kind: FilePreviewKind, type: string) => {
   for (const name of names.split(" ")) extensions[name] = [kind, type];

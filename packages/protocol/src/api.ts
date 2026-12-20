@@ -423,14 +423,7 @@ export interface SendMessageResponse {
 
 /** Where a manual compaction stands. Only `applied` means a compaction entry is in the transcript. */
 export type ManualCompactionStatus =
-  | "accepted"
-  | "running"
-  | "pending_placement"
-  | "applied"
-  | "no_change"
-  | "stale"
-  | "failed"
-  | "unknown_after_restart";
+  "accepted" | "running" | "pending_placement" | "applied" | "no_change" | "stale" | "failed" | "unknown_after_restart";
 
 /** Statuses after which a manual compaction no longer changes. */
 export const MANUAL_COMPACTION_TERMINAL: readonly ManualCompactionStatus[] = [

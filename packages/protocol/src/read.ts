@@ -7,15 +7,7 @@ export type ReadQuality = "success" | "low_quality" | "requires_js" | "blocked" 
 
 /** What produced the text: Readability, the whole body, a text/JSON body, data the page embeds, or nothing. */
 export type ReadExtractor =
-  | "readability"
-  | "body"
-  | "text"
-  | "json"
-  | "json-ld"
-  | "next-data"
-  | "nuxt-data"
-  | "meta"
-  | "none";
+  "readability" | "body" | "text" | "json" | "json-ld" | "next-data" | "nuxt-data" | "meta" | "none";
 
 /** A section of the page's Markdown: character offsets into `text`, from its heading to the next heading. */
 export interface ReadSection {
