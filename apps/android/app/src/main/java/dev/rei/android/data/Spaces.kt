@@ -1,15 +1,23 @@
 package dev.rei.android.data
 
+import dev.rei.android.data.api.SpaceAccessEntry as ApiSpaceAccessEntry
+import dev.rei.android.data.api.SpaceActor as ApiSpaceActor
+import dev.rei.android.data.api.SpaceBlueprintSummary as ApiSpaceBlueprintSummary
+import dev.rei.android.data.api.SpaceDetail as ApiSpaceDetail
+import dev.rei.android.data.api.SpaceFeed as ApiSpaceFeed
+import dev.rei.android.data.api.SpaceFeedConfig as ApiSpaceFeedConfig
+import dev.rei.android.data.api.SpaceRevision as ApiSpaceRevision
+import dev.rei.android.data.api.SpaceSummary as ApiSpaceSummary
 import java.nio.charset.StandardCharsets
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 // ---- Spaces protocol models ----------------------------------------------------------------------------------------
@@ -244,126 +252,109 @@ data class CreateSpaceFeedRequest(
 
 // ---- Decoding ------------------------------------------------------------------------------------------------------
 
-private fun JsonObject.optionalLong(key: String): Long? =
-    (this[key] as? JsonPrimitive)?.takeUnless { it === JsonNull || it.isString }?.longOrNull
+// Spaces are read with the generated models (`api/ApiModels.kt`, from the published contract): a field the contract
+// requires must be there, and fields a newer server adds are ignored. A2UI components stay raw JSON, because the
+// contract only names a component's id and kind and the renderer reads every property.
 
-private fun JsonObject.optionalInt(key: String): Int? =
-    (this[key] as? JsonPrimitive)?.takeUnless { it === JsonNull || it.isString }?.intOrNull
+private fun JsonObject.rawObjects(key: String): List<JsonObject> =
+    (this[key] as? JsonArray).orEmpty().map { it.jsonObject }
 
-private fun JsonObject.optionalBool(key: String): Boolean? =
-    (this[key] as? JsonPrimitive)?.takeUnless { it === JsonNull }?.booleanOrNull
+private fun ApiSpaceActor.toActor() = SpaceActor(SpaceActorKind.fromWire(kind), id, name)
 
-private fun JsonObject.stringList(key: String): List<String> =
-    (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+internal fun JsonObject.spaceSummary(): SpaceSummary = ApiJson.decodeFromJsonElement<ApiSpaceSummary>(this).toSummary()
 
-private fun JsonObject.jsonObjects(key: String): List<JsonObject> =
-    (this[key] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-
-private fun JsonObject.spaceActor(): SpaceActor = SpaceActor(
-    kind = SpaceActorKind.fromWire(optionalString("kind")),
-    id = optionalString("id"),
-    name = optionalString("name").orEmpty(),
+internal fun ApiSpaceSummary.toSummary() = SpaceSummary(
+    id = id,
+    title = title,
+    description = description,
+    tags = tags,
+    status = SpaceStatus.fromWire(status),
+    pinned = pinned,
+    pinScheduleJson = pinScheduleJson,
+    viewKind = SpaceViewKind.fromWire(viewKind),
+    canvasAllowCdn = canvasAllowCdn,
+    canvasCdnHosts = canvasCdnHosts,
+    revision = revision.toInt(),
+    lastViewedRevision = lastViewedRevision.toInt(),
+    hasUnreadChanges = hasUnreadChanges,
+    taint = taint,
+    pairedAgentId = pairedAgentId,
+    pairedSessionId = pairedSessionId,
+    createdAt = createdAt.toLong(),
+    updatedAt = updatedAt.toLong(),
+    trashedAt = trashedAt?.toLong(),
 )
 
-internal fun JsonObject.spaceSummary(): SpaceSummary = SpaceSummary(
-    id = optionalString("id").orEmpty(),
-    title = optionalString("title").orEmpty(),
-    description = optionalString("description").orEmpty(),
-    tags = stringList("tags"),
-    status = SpaceStatus.fromWire(optionalString("status")),
-    pinned = optionalBool("pinned") == true,
-    pinScheduleJson = optionalString("pinScheduleJson"),
-    viewKind = SpaceViewKind.fromWire(optionalString("viewKind")),
-    canvasAllowCdn = optionalBool("canvasAllowCdn") == true,
-    canvasCdnHosts = stringList("canvasCdnHosts"),
-    revision = optionalInt("revision") ?: 1,
-    lastViewedRevision = optionalInt("lastViewedRevision") ?: 0,
-    hasUnreadChanges = optionalBool("hasUnreadChanges") == true,
-    taint = stringList("taint"),
-    pairedAgentId = optionalString("pairedAgentId"),
-    pairedSessionId = optionalString("pairedSessionId"),
-    createdAt = optionalLong("createdAt") ?: 0L,
-    updatedAt = optionalLong("updatedAt") ?: 0L,
-    trashedAt = optionalLong("trashedAt"),
+private fun ApiSpaceFeedConfig.toConfig() = SpaceFeedConfig(
+    connectorId = connectorId,
+    tool = tool,
+    args = args?.let(::JsonObject),
+    transformPath = transformPath,
+    agentId = agentId,
+    sessionId = sessionId,
+    prompt = prompt,
 )
 
-private fun JsonObject.feedConfig(): SpaceFeedConfig = SpaceFeedConfig(
-    connectorId = optionalString("connectorId"),
-    tool = optionalString("tool"),
-    args = this["args"] as? JsonObject,
-    transformPath = optionalString("transformPath"),
-    agentId = optionalString("agentId"),
-    sessionId = optionalString("sessionId"),
-    prompt = optionalString("prompt"),
+internal fun JsonObject.spaceFeed(): SpaceFeed = ApiJson.decodeFromJsonElement<ApiSpaceFeed>(this).toFeed()
+
+internal fun ApiSpaceFeed.toFeed() = SpaceFeed(
+    id = id,
+    spaceId = spaceId,
+    targetPath = targetPath,
+    sourceKind = SpaceFeedSourceKind.fromWire(sourceKind),
+    config = config.toConfig(),
+    intervalSec = intervalSec?.toInt(),
+    status = SpaceFeedStatus.fromWire(status),
+    lastSyncedAt = lastSyncedAt?.toLong(),
+    lastError = lastError,
+    createdAt = createdAt.toLong(),
+    updatedAt = updatedAt.toLong(),
 )
 
-internal fun JsonObject.spaceFeed(): SpaceFeed = SpaceFeed(
-    id = optionalString("id").orEmpty(),
-    spaceId = optionalString("spaceId").orEmpty(),
-    targetPath = optionalString("targetPath").orEmpty(),
-    sourceKind = SpaceFeedSourceKind.fromWire(optionalString("sourceKind")),
-    config = (this["config"] as? JsonObject)?.feedConfig() ?: SpaceFeedConfig(),
-    intervalSec = optionalInt("intervalSec"),
-    status = SpaceFeedStatus.fromWire(optionalString("status")),
-    lastSyncedAt = optionalLong("lastSyncedAt"),
-    lastError = optionalString("lastError"),
-    createdAt = optionalLong("createdAt") ?: 0L,
-    updatedAt = optionalLong("updatedAt") ?: 0L,
-)
+internal fun JsonObject.spaceRevision(): SpaceRevision {
+    val revision = ApiJson.decodeFromJsonElement<ApiSpaceRevision>(this)
+    return SpaceRevision(
+        spaceId = revision.spaceId,
+        revision = revision.revision.toInt(),
+        actor = revision.actor.toActor(),
+        sessionId = revision.sessionId,
+        sessionTitle = revision.sessionTitle,
+        runId = revision.runId,
+        toolCallId = revision.toolCallId,
+        hadOutsideContent = revision.hadOutsideContent,
+        summary = revision.summary,
+        changedPaths = revision.changedPaths,
+        createdAt = revision.createdAt.toLong(),
+        components = revision.components?.let { rawObjects("components") },
+        dataModel = revision.dataModel?.let(::JsonObject),
+        canvasHtml = revision.canvasHtml,
+    )
+}
 
-internal fun JsonObject.spaceRevision(): SpaceRevision = SpaceRevision(
-    spaceId = optionalString("spaceId").orEmpty(),
-    revision = optionalInt("revision") ?: 1,
-    actor = (this["actor"] as? JsonObject)?.spaceActor() ?: SpaceActor(SpaceActorKind.User, null, ""),
-    sessionId = optionalString("sessionId"),
-    sessionTitle = optionalString("sessionTitle"),
-    runId = optionalString("runId"),
-    toolCallId = optionalString("toolCallId"),
-    hadOutsideContent = optionalBool("hadOutsideContent") == true,
-    summary = optionalString("summary").orEmpty(),
-    changedPaths = stringList("changedPaths"),
-    createdAt = optionalLong("createdAt") ?: 0L,
-    components = (this["components"] as? JsonArray)?.mapNotNull { it as? JsonObject },
-    dataModel = this["dataModel"] as? JsonObject,
-    canvasHtml = optionalString("canvasHtml"),
-)
+internal fun JsonObject.spaceDetail(): SpaceDetail {
+    val detail = ApiJson.decodeFromJsonElement<ApiSpaceDetail>(this)
+    return SpaceDetail(
+        space = detail.space.toSummary(),
+        catalogId = detail.catalogId,
+        protocolVersion = detail.protocolVersion,
+        components = rawObjects("components"),
+        dataModel = JsonObject(detail.dataModel),
+        canvasHtml = detail.canvasHtml,
+        fallback = detail.fallback,
+        revisions = rawObjects("revisions").map { it.spaceRevision() },
+        feeds = detail.feeds.map { it.toFeed() },
+    )
+}
 
-internal fun JsonObject.spaceDetail(): SpaceDetail = SpaceDetail(
-    space = (this["space"] as? JsonObject)?.spaceSummary() ?: SpaceSummary(
-        id = "", title = "", description = "", tags = emptyList(), status = SpaceStatus.Active,
-        pinned = false, pinScheduleJson = null, viewKind = SpaceViewKind.A2ui, canvasAllowCdn = false,
-        canvasCdnHosts = emptyList(), revision = 1, lastViewedRevision = 0, hasUnreadChanges = false,
-        taint = emptyList(), pairedAgentId = null, pairedSessionId = null, createdAt = 0, updatedAt = 0,
-        trashedAt = null,
-    ),
-    catalogId = optionalString("catalogId") ?: "rei/catalog/1",
-    protocolVersion = optionalString("protocolVersion") ?: "1.0",
-    components = jsonObjects("components"),
-    dataModel = this["dataModel"] as? JsonObject ?: JsonObject(emptyMap()),
-    canvasHtml = optionalString("canvasHtml"),
-    fallback = optionalString("fallback").orEmpty(),
-    revisions = jsonObjects("revisions").map { it.spaceRevision() },
-    feeds = jsonObjects("feeds").map { it.spaceFeed() },
-)
+internal fun JsonObject.spaceBlueprint(): SpaceBlueprintSummary =
+    ApiJson.decodeFromJsonElement<ApiSpaceBlueprintSummary>(this).let {
+        SpaceBlueprintSummary(it.id, it.source, it.skillId, it.name, it.description, SpaceViewKind.fromWire(it.viewKind), it.tags)
+    }
 
-internal fun JsonObject.spaceBlueprint(): SpaceBlueprintSummary = SpaceBlueprintSummary(
-    id = optionalString("id").orEmpty(),
-    source = optionalString("source") ?: "builtin",
-    skillId = optionalString("skillId"),
-    name = optionalString("name").orEmpty(),
-    description = optionalString("description").orEmpty(),
-    viewKind = SpaceViewKind.fromWire(optionalString("viewKind")),
-    tags = stringList("tags"),
-)
-
-internal fun JsonObject.spaceAccessEntry(): SpaceAccessEntry = SpaceAccessEntry(
-    agentId = optionalString("agentId").orEmpty(),
-    agentName = optionalString("agentName").orEmpty(),
-    agentAvatar = optionalString("agentAvatar").orEmpty(),
-    capability = optionalString("capability") ?: "off",
-    scopeMode = optionalString("scopeMode") ?: "selected",
-    hasAccess = optionalBool("hasAccess") == true,
-)
+internal fun JsonObject.spaceAccessEntry(): SpaceAccessEntry =
+    ApiJson.decodeFromJsonElement<ApiSpaceAccessEntry>(this).let {
+        SpaceAccessEntry(it.agentId, it.agentName, it.agentAvatar, it.capability, it.scopeMode, it.hasAccess)
+    }
 
 internal fun JsonObject.spacePairedSession(): SpacePairedSessionResponse = SpacePairedSessionResponse(
     sessionId = optionalString("sessionId").orEmpty(),

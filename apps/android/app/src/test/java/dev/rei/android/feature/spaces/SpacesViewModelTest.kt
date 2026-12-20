@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -116,7 +117,7 @@ class SpacesViewModelTest {
         put("tags", JsonArray(tags.map(::JsonPrimitive)))
         put("status", status)
         put("pinned", pinned)
-        if (pinScheduleJson != null) put("pinScheduleJson", pinScheduleJson)
+        put("pinScheduleJson", pinScheduleJson)
         put("viewKind", viewKind)
         put("canvasAllowCdn", false)
         put("canvasCdnHosts", JsonArray(emptyList()))
@@ -124,9 +125,11 @@ class SpacesViewModelTest {
         put("lastViewedRevision", 1)
         put("hasUnreadChanges", hasUnreadChanges)
         put("taint", JsonArray(taint.map(::JsonPrimitive)))
+        put("pairedAgentId", JsonNull)
+        put("pairedSessionId", JsonNull)
         put("createdAt", updatedAt)
         put("updatedAt", updatedAt)
-        if (trashedAt != null) put("trashedAt", trashedAt)
+        put("trashedAt", trashedAt)
     }.toString()
 
     private fun detailJson(space: String): String =
