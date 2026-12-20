@@ -66,6 +66,8 @@ describe("database migration and PATCH /api/agents/:id allowedKnowledgePageIds",
       INSERT INTO agents_old (id, name, avatar, created_at) VALUES ('a1', 'Legacy', 'bot:default', 1000);
       DROP TABLE agents;
       ALTER TABLE agents_old RENAME TO agents;
+      -- A database from a release before numbered schema steps has no step table.
+      DROP TABLE schema_migrations;
     `);
     initializeDatabase(db, () => 2_000);
     const cols = db.all<{ name: string }>("PRAGMA table_info(agents)").map((c) => c.name);

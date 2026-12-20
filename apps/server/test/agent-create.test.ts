@@ -269,6 +269,8 @@ describe("agent description", () => {
       );
       DROP TABLE agents;
       ALTER TABLE agents_old RENAME TO agents;
+      -- A database from a release before numbered schema steps has no step table.
+      DROP TABLE schema_migrations;
     `);
     expect(db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "description")).toBe(false);
     initializeDatabase(db);

@@ -337,6 +337,8 @@ describe("upgrading a database from codex-images", () => {
     const db = openSqliteDb(":memory:");
     initializeDatabase(db);
     db.exec("DROP TABLE image_usage");
+    // A database from a release before numbered schema steps has no step table.
+    db.exec("DROP TABLE schema_migrations");
     db.exec(`CREATE TABLE image_usage (
         day TEXT NOT NULL,
         kind TEXT NOT NULL CHECK (kind IN ('generate', 'edit')),

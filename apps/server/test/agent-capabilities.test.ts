@@ -161,6 +161,8 @@ describe("database schema upgrade and PATCH /api/agents/:id", () => {
       INSERT INTO agents_old VALUES ('a1', 'Old', 'bot:default', '', NULL, 1000, 'standard', NULL, NULL, 'off', 'block', 1);
       DROP TABLE agents;
       ALTER TABLE agents_old RENAME TO agents;
+      -- A database from a release before numbered schema steps has no step table.
+      DROP TABLE schema_migrations;
     `);
     expect(initializeDatabase(db, () => 2_000)).toBe(false);
     const cols = db.all<{ name: string }>("PRAGMA table_info(agents)").map((c) => c.name);

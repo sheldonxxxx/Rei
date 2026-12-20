@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initializeDatabase } from "../src/db/schema.ts";
+import { applyMigrations, initializeDatabase, MIGRATIONS, type Migration, SCHEMA_VERSION } from "../src/db/schema.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
 
 describe("fresh Rei database", () => {
@@ -119,6 +119,8 @@ describe("trigger visibility column backfill", () => {
       initializeDatabase(db);
       db.exec("ALTER TABLE triggers DROP COLUMN hide_in_list");
       db.exec("ALTER TABLE sessions DROP COLUMN hide_in_list");
+      // A database from a release before numbered schema steps has no step table.
+      db.exec("DROP TABLE schema_migrations");
       db.run(
         `INSERT INTO triggers (id, agent_id, name, schedule_json, start_kind, action_json, landing, report, lateness_minutes, profile, status, created_at, updated_at)
          VALUES ('t_never', 'a1', 'Daily', '{}', 'schedule', '{}', 'new', 'never', 120, 'standard', 'active', 1, 1),
@@ -150,6 +152,72 @@ describe("trigger visibility column backfill", () => {
           { id: "s_user", hide_in_list: 0 },
         ],
       );
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("numbered schema steps", () => {
+  const step = (id: number, sql: string): Migration => ({ id, name: `step ${id}`, up: (db) => db.exec(sql) });
+
+  it("records every step on a fresh install and runs none again", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      initializeDatabase(db, () => 5);
+      expect(db.all("SELECT id, applied_at FROM schema_migrations ORDER BY id")).toEqual(
+        MIGRATIONS.map((m) => ({ id: m.id, applied_at: 5 })),
+      );
+      expect(applyMigrations(db, MIGRATIONS, () => 6)).toEqual([]);
+      expect(db.get("PRAGMA user_version")).toEqual({ user_version: SCHEMA_VERSION });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("gives a version 20 database without the step table step 1 once, keeping its version", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      initializeDatabase(db, () => 1);
+      db.exec("DROP TABLE schema_migrations");
+      expect(initializeDatabase(db, () => 2)).toBe(false);
+      expect(db.all("SELECT id, applied_at FROM schema_migrations ORDER BY id")).toEqual([{ id: 1, applied_at: 2 }]);
+      expect(db.get("PRAGMA user_version")).toEqual({ user_version: 20 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("runs only the steps a database has not had, in order, and leaves a newer release's steps alone", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      db.exec("CREATE TABLE t (a INTEGER)");
+      expect(applyMigrations(db, [step(1, "ALTER TABLE t ADD COLUMN b INTEGER")], () => 1)).toEqual([1]);
+      db.run("INSERT INTO schema_migrations (id, name, applied_at) VALUES (3, 'from a newer release', 1)");
+      const steps = [
+        step(1, "ALTER TABLE t ADD COLUMN b INTEGER"),
+        step(2, "ALTER TABLE t ADD COLUMN c INTEGER"),
+        step(3, "ALTER TABLE t ADD COLUMN d INTEGER"),
+      ];
+      expect(applyMigrations(db, steps, () => 2)).toEqual([2]);
+      expect(db.all<{ name: string }>("PRAGMA table_info(t)").map((c) => c.name)).toEqual(["a", "b", "c"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("refuses misnumbered steps and records nothing when a step fails", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      expect(() => applyMigrations(db, [step(2, "SELECT 1")], () => 1)).toThrow(/numbered 2, not 1/);
+      db.exec("CREATE TABLE t (a INTEGER)");
+      expect(() =>
+        db.transaction(() =>
+          applyMigrations(db, [step(1, "ALTER TABLE t ADD COLUMN b INTEGER"), step(2, "NOT SQL")], () => 1),
+        ),
+      ).toThrow();
+      expect(db.all<{ name: string }>("PRAGMA table_info(t)").map((c) => c.name)).toEqual(["a"]);
+      expect(db.get("SELECT name FROM sqlite_master WHERE name = 'schema_migrations'")).toBeUndefined();
     } finally {
       db.close();
     }
