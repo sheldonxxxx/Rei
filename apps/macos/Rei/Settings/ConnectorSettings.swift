@@ -23,6 +23,28 @@ struct ConnectorItem: Decodable, Identifiable, Hashable {
   let source: String?
   let device: ConnectorDevice?
 
+  private enum RawKeys: String, CodingKey { case device }
+
+  /// Read with the generated contract model (`APIModels.Connector`); the lending device is a raw object there.
+  init(from decoder: Decoder) throws {
+    let connector = try APIModels.Connector(from: decoder)
+    id = connector.id
+    name = connector.name
+    url = connector.url
+    auth = connector.auth
+    status = connector.status
+    tokenHeader = connector.tokenHeader
+    error = connector.error
+    toolCount = connector.toolCount
+    holdsPrivate = connector.holdsPrivate
+    mcpProfile = connector.mcpProfile
+    mcpProfileRevision = connector.mcpProfileRevision
+    providerIdentity = connector.providerIdentity
+    plugin = connector.plugin.map { CapabilityOwner(id: $0.id, name: $0.name, enabled: $0.enabled) }
+    source = connector.source
+    device = try decoder.container(keyedBy: RawKeys.self).decodeIfPresent(ConnectorDevice.self, forKey: .device)
+  }
+
   var isDevice: Bool { source == "device" }
   /// What the server reports while a lending device is not linked.
   var isOffline: Bool { isDevice && status == "error" && error == "The device is offline" }
@@ -55,6 +77,19 @@ struct ConnectorTool: Decodable, Identifiable, Hashable {
   let override: String?
   let effectiveClass: String?
   let definitionFingerprint: String?
+
+  /// Read with the generated contract model (`APIModels.ConnectorTool`).
+  init(from decoder: Decoder) throws {
+    let tool = try APIModels.ConnectorTool(from: decoder)
+    name = tool.name
+    title = tool.title
+    description = tool.description
+    defaultClass = tool.defaultClass
+    self.override = tool.override
+    effectiveClass = tool.effectiveClass
+    definitionFingerprint = tool.definitionFingerprint
+  }
+
   var id: String { name }
   var value: String { effectiveClass ?? override ?? defaultClass }
 }

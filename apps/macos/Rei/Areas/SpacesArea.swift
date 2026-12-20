@@ -20,6 +20,23 @@ struct SpaceSummary: Decodable, Identifiable, Hashable {
   let pairedSessionId: String?
   let updatedAt: Double
   let trashedAt: Double?
+
+  /// Read with the generated contract model (`APIModels.SpaceSummary`), so a field the contract requires must be there.
+  init(from decoder: Decoder) throws {
+    let space = try APIModels.SpaceSummary(from: decoder)
+    id = space.id
+    title = space.title
+    description = space.description
+    status = space.status
+    viewKind = space.viewKind
+    tags = space.tags
+    pinned = space.pinned
+    hasUnreadChanges = space.hasUnreadChanges
+    revision = Double(space.revision)
+    pairedSessionId = space.pairedSessionId
+    updatedAt = space.updatedAt
+    trashedAt = space.trashedAt
+  }
 }
 
 /// Spaces: a searchable list beside the open Space, plus Archived and Trash.
