@@ -119,6 +119,8 @@ describe("trigger visibility column backfill", () => {
       initializeDatabase(db);
       db.exec("ALTER TABLE triggers DROP COLUMN hide_in_list");
       db.exec("ALTER TABLE sessions DROP COLUMN hide_in_list");
+      // A database from a release before numbered schema steps has no step table.
+      db.exec("DROP TABLE schema_migrations");
       db.run(
         `INSERT INTO triggers (id, agent_id, name, schedule_json, start_kind, action_json, landing, report, lateness_minutes, profile, status, created_at, updated_at)
          VALUES ('t_never', 'a1', 'Daily', '{}', 'schedule', '{}', 'new', 'never', 120, 'standard', 'active', 1, 1),
