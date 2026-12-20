@@ -1,7 +1,12 @@
 package dev.rei.android.data
 
 import dev.rei.android.data.api.Approval as ApiApproval
+import dev.rei.android.data.api.Attachment as ApiAttachment
+import dev.rei.android.data.api.Message as ApiMessage
+import dev.rei.android.data.api.MessageMention as ApiMessageMention
 import dev.rei.android.data.api.Session as ApiSession
+import dev.rei.android.data.api.SessionReport
+import dev.rei.android.data.api.TriggerMessage as ApiTriggerMessage
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -11,7 +16,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -282,114 +286,95 @@ internal fun ApiSession.toSession() = Session(
     },
 )
 
-internal fun JsonObject.message() = Message(
-    id = string("id"),
-    role = string("role"),
-    text = string("text"),
-    status = string("status"),
-    requestId = optionalString("requestId"),
-    createdAt = getValue("createdAt").jsonPrimitive.long,
-    finishedAt = get("finishedAt")?.jsonPrimitive?.longOrNull,
-    attachments = objects("attachments").map { it.string("name") },
-    approval = (get("approval") as? JsonObject)?.approval(),
-    parts = objects("parts").mapNotNull { part ->
-        when (part.string("type")) {
-            "text" -> MessagePart.Text(part.string("text"), part["at"]?.jsonPrimitive?.longOrNull)
-            "surface" -> (part["surface"] as? JsonObject)?.let(MessagePart::Surface)
-            else -> null
-        }
+internal fun JsonObject.message(): Message = ApiJson.decodeFromJsonElement<ApiMessage>(this).toMessage()
+
+internal fun ApiMessage.toMessage() = Message(
+    id = id,
+    role = role,
+    text = text,
+    status = status,
+    requestId = requestId,
+    createdAt = createdAt.toLong(),
+    finishedAt = finishedAt?.toLong(),
+    attachments = attachments.orEmpty().map { it.name },
+    approval = approval?.toApproval(),
+    parts = parts.orEmpty().mapNotNull { (it as? JsonObject)?.messagePart() },
+    forkable = forkable == true,
+    editable = editable == true,
+    fileReferences = attachments.orEmpty().mapNotNull { it.reference() },
+    runId = runId,
+    versions = versions?.let { v ->
+        val count = (v["count"] as? JsonPrimitive)?.intOrNull ?: 0
+        if (count > 1) MessageVersions((v["index"] as? JsonPrimitive)?.intOrNull ?: 1, count) else null
     },
-    forkable = optionalString("forkable") == "true",
-    editable = optionalString("editable") == "true",
-    fileReferences = objects("attachments")
-        .filter { it.optionalString("fileId") != null && it.optionalString("versionId") != null }
-        .map(AttachmentRef::fromJson),
-    runId = optionalString("runId"),
-    versions = (get("versions") as? JsonObject)?.let { v ->
-        val count = v["count"]?.jsonPrimitive?.int ?: 0
-        if (count > 1) MessageVersions(v["index"]?.jsonPrimitive?.int ?: 1, count) else null
-    },
-    error = (get("error") as? JsonObject)?.replyError(),
-    internal = this["internal"]?.jsonPrimitive?.boolean == true,
-    takeover = (get("takeover") as? JsonObject)?.let { t ->
-        TakeoverInfo(t.string("id"), t.string("status"), t.optionalString("reason"), t.optionalString("title"), t.optionalString("url"))
-    },
-    trigger = (get("trigger") as? JsonObject)?.triggerMessage(),
-    report = (get("report") as? JsonObject)?.workerReport(),
-    surfaceAction = (get("surfaceAction") as? JsonObject)?.let { action ->
-        val surface = action.optionalString("surfaceId")
-        val component = action.optionalString("componentId")
-        if (surface != null && component != null) surface to component else null
-    },
-    mentions = array("mentions").orEmpty().mapNotNull { (it as? JsonObject)?.messageMention() },
-    skills = array("selectedSkills").orEmpty().mapNotNull { (it as? JsonObject)?.messageSkill() },
+    error = error?.let { ReplyError(it.code, it.message) },
+    internal = this.internal == true,
+    takeover = takeover?.let { TakeoverInfo(it.id, it.status, it.reason, it.title, it.url) },
+    trigger = trigger?.toTriggerMessage(),
+    report = report?.toWorkerReport(),
+    surfaceAction = surfaceAction?.let { it.surfaceId to it.componentId },
+    mentions = mentions.orEmpty().mapNotNull { it.toMention() },
+    skills = selectedSkills.orEmpty().map { SkillOption(it.id, it.name, "", it.version.toInt()) },
 )
 
-/** One skill on a message; like mentions, a malformed entry is skipped. */
-private fun JsonObject.messageSkill(): SkillOption? {
-    val id = (get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-    val name = (get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-    val version = (get("version") as? JsonPrimitive)?.intOrNull ?: return null
-    return SkillOption(id, name, "", version)
+/** A part is a union the contract keeps as raw JSON: text and surfaces are shown, other kinds are skipped. */
+private fun JsonObject.messagePart(): MessagePart? = when (optionalString("type")) {
+    "text" -> MessagePart.Text(optionalString("text").orEmpty(), (get("at") as? JsonPrimitive)?.longOrNull)
+    "surface" -> (get("surface") as? JsonObject)?.let(MessagePart::Surface)
+    else -> null
 }
 
-/** One mention on a message; malformed entries are skipped so an odd payload never hides the message. */
-private fun JsonObject.messageMention(): MessageMention? {
-    val kind = (get("kind") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-    val id = (get("id") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-    val label = (get("label") as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
-    val start = (get("start") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return null
-    val end = (get("end") as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull ?: return null
+/** The file behind an attachment, when the server still has it. */
+private fun ApiAttachment.reference(): AttachmentRef? {
+    if (unavailable != null) return null
+    return AttachmentRef(fileId ?: return null, versionId ?: return null, name, size)
+}
+
+/** A mention whose span does not fit is skipped, so the message still shows. */
+private fun ApiMessageMention.toMention(): MessageMention? {
     if (kind.isBlank() || id.isBlank() || label.isEmpty() || start < 0 || end < start) return null
-    return MessageMention(kind, id, label, start, end)
+    return MessageMention(kind, id, label, start.toInt(), end.toInt())
 }
 
-private fun JsonObject.workerReport(): WorkerReport? {
-    val outcome = when (optionalString("outcome")) {
+/** A report with an outcome this app does not know is not shown as a report. */
+private fun SessionReport.toWorkerReport(): WorkerReport? {
+    val result = when (this.outcome) {
         "completed" -> WorkerReport.Outcome.Completed
         "failed" -> WorkerReport.Outcome.Failed
         "cancelled" -> WorkerReport.Outcome.Cancelled
         else -> return null
     }
     return WorkerReport(
-        title = optionalString("title").orEmpty(),
-        outcome = outcome,
-        summary = optionalString("summary").orEmpty(),
-        sessionId = optionalString("sessionId")?.takeIf(String::isNotBlank),
-        resultChars = optionalString("resultChars")?.toIntOrNull(),
-        resultId = optionalString("resultId"),
-        files = objects("files").map { file ->
-            val name = file.string("name")
-            val unavailable = file.optionalString("unavailable")
-            val reference = if (unavailable == null && file.optionalString("fileId") != null && file.optionalString("versionId") != null) {
-                AttachmentRef.fromJson(file)
-            } else null
-            ReportFile(name, reference, unavailable)
-        },
-        memorySuggestions = objects("memorySuggestions").mapNotNull { suggestion ->
-            val operation = when (suggestion.optionalString("op")) {
+        title = title,
+        outcome = result,
+        summary = summary,
+        sessionId = sessionId.takeIf(String::isNotBlank),
+        resultChars = resultChars?.toInt(),
+        resultId = resultId,
+        files = files.orEmpty().map { file -> ReportFile(file.name, file.reference(), file.unavailable) },
+        memorySuggestions = memorySuggestions.orEmpty().mapNotNull { suggestion ->
+            val operation = when (suggestion.op) {
                 "add" -> ReportMemorySuggestion.Operation.Add
                 "replace" -> ReportMemorySuggestion.Operation.Replace
                 "remove" -> ReportMemorySuggestion.Operation.Remove
                 else -> return@mapNotNull null
             }
-            ReportMemorySuggestion(operation, suggestion.optionalString("doc") == "profile", suggestion.optionalString("current"), suggestion.optionalString("text"))
+            ReportMemorySuggestion(operation, suggestion.doc == "profile", suggestion.current, suggestion.text)
         },
     )
 }
 
-private fun JsonObject.triggerMessage(): TriggerMessage? {
-    val kind = when (optionalString("kind")) {
+/** A trigger message of a kind this app does not know is shown as a plain message. */
+private fun ApiTriggerMessage.toTriggerMessage(): TriggerMessage? {
+    val known = when (this.kind) {
         "notify" -> TriggerMessage.Kind.Notify
         "report" -> TriggerMessage.Kind.Report
         "failed" -> TriggerMessage.Kind.Failed
         "paused" -> TriggerMessage.Kind.Paused
         else -> return null
     }
-    val id = optionalString("triggerId")?.takeIf(String::isNotBlank) ?: return null
-    val name = optionalString("triggerName") ?: return null
-    val text = optionalString("text") ?: return null
-    return TriggerMessage(kind, id, name, optionalString("sessionId"), text)
+    if (triggerId.isBlank()) return null
+    return TriggerMessage(known, triggerId, triggerName, sessionId, text)
 }
 
 internal fun JsonObject.replyError() = ReplyError(optionalString("code"), optionalString("message").orEmpty())
