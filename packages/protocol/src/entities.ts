@@ -284,16 +284,7 @@ export interface Session {
  * carry no model text to the client.
  */
 export type MessageRole =
-  | "user"
-  | "assistant"
-  | "report"
-  | "approval"
-  | "notice"
-  | "takeover"
-  | "memory"
-  | "trigger"
-  | "compaction"
-  | "reset";
+  "user" | "assistant" | "report" | "approval" | "notice" | "takeover" | "memory" | "trigger" | "compaction" | "reset";
 
 /** Another session's agent, as the author of a user-role message. */
 export interface MessageSender {

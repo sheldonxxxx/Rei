@@ -48,8 +48,7 @@ export interface GarageConfig {
 
 /** A request body: bytes in memory, or a stream of known length and hash that can be opened again for a retry. */
 type RequestBody =
-  | Uint8Array<ArrayBuffer>
-  | { open: () => ReadableStream<Uint8Array>; byteLength: number; sha256: string };
+  Uint8Array<ArrayBuffer> | { open: () => ReadableStream<Uint8Array>; byteLength: number; sha256: string };
 
 interface SendOptions {
   /** This request's deadline instead of the configured one (a large put needs longer). */
