@@ -97,7 +97,9 @@ class PluginsTest {
             put("plugin", buildJsonObject {
                 put("id", "p"); put("name", "weekly"); put("description", "d"); put("revision", 3); put("enabled", false)
                 put("agents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("a")) })
+                put("builtIn", false); put("skillCount", 0); put("connectionCount", 1)
                 put("selectedRevision", 2)
+                put("skills", buildJsonArray {})
                 put("package", pkg().toJson())
                 put("revisions", buildJsonArray { add(buildJsonObject { put("revision", 3); put("author", "agent"); put("createdAt", 9) }) })
                 put("connections", buildJsonArray { add(buildJsonObject { put("name", "notes"); put("connectorId", "c1"); put("status", "needs_auth") }) })

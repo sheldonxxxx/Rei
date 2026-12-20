@@ -1,7 +1,8 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
-import dev.rei.android.data.array
+import dev.rei.android.data.api.SkillSummary as ApiSkillSummary
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
 import dev.rei.android.data.optionalString
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.Base64
 
@@ -37,14 +37,11 @@ internal data class SkillSummary(
     val updatedAt: Long?,
 )
 
-internal fun JsonObject.skillSummary(): SkillSummary {
-    val plugin = this["plugin"] as? JsonObject
-    return SkillSummary(
-        id = string("id"), name = string("name"), description = optionalString("description").orEmpty(),
-        version = optionalString("version")?.toLongOrNull() ?: 1, agents = (array("agents"))?.map { it.jsonPrimitive.content },
-        author = optionalString("author") ?: "user", builtIn = optionalString("builtIn") == "true",
-        pluginId = plugin?.optionalString("id"), pluginName = plugin?.optionalString("name"),
-        pluginEnabled = plugin?.optionalString("enabled") != "false", updatedAt = optionalString("updatedAt")?.toLongOrNull(),
+internal fun JsonObject.skillSummary(): SkillSummary = decodeApi<ApiSkillSummary>().let {
+    SkillSummary(
+        id = it.id, name = it.name, description = it.description, version = it.version, agents = it.agents, author = it.author,
+        builtIn = it.builtIn == true, pluginId = it.plugin?.id, pluginName = it.plugin?.name,
+        pluginEnabled = it.plugin?.enabled != false, updatedAt = it.updatedAt.toLong(),
     )
 }
 

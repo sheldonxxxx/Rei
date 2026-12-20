@@ -1,6 +1,9 @@
 package dev.rei.android.feature.settings
 
 import dev.rei.android.R
+import dev.rei.android.data.api.PluginDetail as ApiPluginDetail
+import dev.rei.android.data.api.PluginSummary as ApiPluginSummary
+import dev.rei.android.data.decodeApi
 import dev.rei.android.data.array
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
@@ -43,11 +46,9 @@ internal data class PluginRow(
     }
 }
 
-internal fun JsonObject.pluginRow() = PluginRow(
-    string("id"), string("name"), optionalString("description").orEmpty(), optionalString("revision")?.toLongOrNull() ?: 1,
-    optionalString("enabled") != "false", array("agents")?.map { it.jsonPrimitive.content }, optionalString("builtIn") == "true",
-    optionalString("skillCount")?.toLongOrNull() ?: 0, optionalString("connectionCount")?.toLongOrNull() ?: 0,
-)
+internal fun JsonObject.pluginRow(): PluginRow = decodeApi<ApiPluginSummary>().let {
+    PluginRow(it.id, it.name, it.description, it.revision, it.enabled, it.agents, it.builtIn, it.skillCount, it.connectionCount)
+}
 
 internal data class PackageSkill(val name: String, val files: List<SkillFile>) {
     val skillMd: String get() = files.firstOrNull { it.path == "SKILL.md" }?.content.orEmpty()
@@ -89,12 +90,14 @@ internal data class PluginDetailData(
 
 internal data class PluginRevision(val revision: Long, val author: String, val createdAt: Long?)
 
+/** The package, revisions and connections are inline objects in the contract, so they keep their own read. */
 internal fun pluginDetail(body: JsonObject): PluginDetailData {
-    val plugin = body.obj("plugin")
+    val plugin = body.obj("plugin").decodeApi<ApiPluginDetail>()
     return PluginDetailData(
-        plugin.pluginRow(), plugin.obj("package").pluginPackage(), plugin.optionalString("selectedRevision")?.toLongOrNull() ?: 1,
-        plugin.objects("revisions").map { PluginRevision(it.optionalString("revision")?.toLongOrNull() ?: 0, it.optionalString("author") ?: "user", it.optionalString("createdAt")?.toLongOrNull()) },
-        plugin.objects("connections").map { PluginConnection(it.string("name"), it.optionalString("connectorId"), it.optionalString("status") ?: "pending", it.optionalString("error")) },
+        PluginRow(plugin.id, plugin.name, plugin.description, plugin.revision, plugin.enabled, plugin.agents, plugin.builtIn, plugin.skillCount, plugin.connectionCount),
+        plugin.`package`.pluginPackage(), plugin.selectedRevision,
+        plugin.revisions.map { PluginRevision(it.optionalString("revision")?.toLongOrNull() ?: 0, it.optionalString("author") ?: "user", it.optionalString("createdAt")?.toLongOrNull()) },
+        plugin.connections.map { PluginConnection(it.string("name"), it.optionalString("connectorId"), it.optionalString("status") ?: "pending", it.optionalString("error")) },
     )
 }
 

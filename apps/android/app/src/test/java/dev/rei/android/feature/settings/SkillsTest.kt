@@ -80,7 +80,7 @@ class SkillsTest {
         val body = buildJsonObject {
             put("skill", buildJsonObject {
                 put("id", "s1"); put("name", "weekly"); put("description", "d"); put("version", 2)
-                put("agents", JsonNull); put("author", "agent")
+                put("agents", JsonNull); put("author", "agent"); put("fileCount", 2); put("createdAt", 1); put("updatedAt", 5)
                 put("plugin", buildJsonObject { put("id", "p"); put("name", "Docs"); put("enabled", true) })
             })
             put("version", 1)
