@@ -1,13 +1,15 @@
 import Foundation
 
 enum ClientError: LocalizedError {
-  case address, incompatible, resync, removed, expired
+  case address, incompatible, serverOutdated, resync, removed, expired
   case server(String)
 
   var errorDescription: String? {
     switch self {
     case .address: "Enter the HTTPS server address without a path. HTTP is allowed only on localhost."
     case .incompatible: "This server needs a different version of Rei for Mac."
+    case .serverOutdated:
+      "This Rei server is older than this version of Rei for Mac supports. Update the server, then connect again."
     case .resync: "The chat stream was interrupted."
     case .removed: "This chat is no longer available."
     case .expired: "Your session expired. Sign in again."
@@ -54,7 +56,7 @@ struct API: Sendable {
     var url = origin.appending(path: "api/" + path)
     if let before { url.append(queryItems: [.init(name: "before", value: before)]) }
     var request = URLRequest(url: url)
-    request.setValue("macos/1", forHTTPHeaderField: "x-rei-client")
+    request.setValue("macos/\(APIModels.protocolVersion)", forHTTPHeaderField: "x-rei-client")
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     return request
   }
@@ -88,10 +90,23 @@ struct API: Sendable {
   func verify() async throws {
     struct Health: Decodable {
       let ok: Bool
-      let minClientProtocol: Int
+      let protocolVersion: Int?
+      let minClientProtocol: Int?
     }
     let health: Health = try await load("health")
-    guard health.ok, health.minClientProtocol <= 1 else { throw ClientError.incompatible }
+    guard health.ok else { throw ClientError.incompatible }
+    let problem = Self.problem(protocolVersion: health.protocolVersion, minClientProtocol: health.minClientProtocol)
+    if let problem { throw problem }
+  }
+
+  /// Why this app and a server cannot work together, from the server's health answer, or nil when they can. A server
+  /// older than the contract the models were generated from is asked to update rather than read wrongly, and one that
+  /// no longer serves this app asks for an app update (docs/contract.md#versions).
+  static func problem(protocolVersion: Int?, minClientProtocol: Int?) -> ClientError? {
+    guard let protocolVersion, let minClientProtocol, protocolVersion >= APIModels.minServerProtocol else {
+      return .serverOutdated
+    }
+    return minClientProtocol > APIModels.protocolVersion ? .incompatible : nil
   }
 
   func login(password: String, code: String) async throws -> String {

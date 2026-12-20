@@ -1,5 +1,8 @@
 package dev.rei.android.data
 
+import dev.rei.android.R
+import dev.rei.android.data.api.ApiProtocol
+import dev.rei.android.ui.UiText
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -172,6 +175,25 @@ class ReiApiTest {
             assertTrue(result is ReiApiException)
             assertEquals(426, (result as ReiApiException).status)
             assertEquals("client_outdated", result.code)
+        }
+    }
+
+    @Test
+    fun healthAsksToUpdateAServerOlderThanTheModels() = runBlocking {
+        val tooOld = """{"ok":true,"protocolVersion":${ApiProtocol.MIN_SERVER - 1},"minClientProtocol":1}"""
+        // A server from before the version handshake reports no protocol at all.
+        for (answer in listOf(tooOld, """{"ok":true}""")) {
+            MockWebServer().use { server ->
+                server.enqueue(json(answer))
+                val result = runCatching { ReiApi(server.url("/").toString()).health() }.exceptionOrNull()
+                assertTrue(answer, result is ReiApiException)
+                assertEquals(answer, "server_outdated", (result as ReiApiException).code)
+                assertEquals(UiText.Resource(R.string.api_err_server_outdated), result.uiText)
+            }
+        }
+        MockWebServer().use { server ->
+            server.enqueue(json("""{"ok":true,"protocolVersion":${ApiProtocol.MIN_SERVER},"minClientProtocol":1}"""))
+            assertEquals(Health(ApiProtocol.MIN_SERVER, 1), ReiApi(server.url("/").toString()).health())
         }
     }
 

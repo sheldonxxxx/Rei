@@ -68,8 +68,23 @@ describe("the native model generator", () => {
         },
       },
     });
-    expect(source).toContain("enum APIModels {\n  struct Thing: Decodable, Sendable {\n");
+    expect(source).toContain("enum APIModels {\n");
+    expect(source).toContain("\n  struct Thing: Decodable, Sendable {\n");
     expect(source).toContain("    let id: String\n");
     expect(source).toContain("    let `internal`: Bool?\n");
+  });
+
+  it("carries the app's protocol and the oldest server protocol it reads into both languages", () => {
+    const openapi = { info: { version: "3" }, components: { schemas: {} } };
+    expect(kotlinModels(openapi, { version: 3, minServer: 2 })).toContain(
+      "object ApiProtocol {\n    /** The protocol this app speaks",
+    );
+    expect(kotlinModels(openapi, { version: 3, minServer: 2 })).toMatch(
+      /const val VERSION = 3\n[\s\S]*const val MIN_SERVER = 2\n/,
+    );
+    expect(swiftModels(openapi, { version: 3, minServer: 2 })).toMatch(
+      /static let protocolVersion = 3\n[\s\S]*static let minServerProtocol = 2\n/,
+    );
+    expect(swiftModels(openapi)).toContain("static let protocolVersion = 3\n");
   });
 });

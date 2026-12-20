@@ -8,6 +8,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
+/** The contract these models were generated from (docs/contract.md#versions). */
+object ApiProtocol {
+    /** The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol. */
+    const val VERSION = 1
+    /** The oldest server protocolVersion these models read; an older server is asked to update. */
+    const val MIN_SERVER = 1
+}
+
 @Serializable
 data class A2uiAction(
     val version: String,
