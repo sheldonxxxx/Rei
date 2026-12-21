@@ -884,6 +884,7 @@ struct Checks {
       process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
       process.arguments = arguments
       process.currentDirectoryURL = directory
+      process.standardInput = FileHandle.nullDevice
       process.standardOutput = FileHandle.nullDevice
       process.standardError = FileHandle.nullDevice
       try process.run()
