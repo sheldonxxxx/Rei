@@ -75,7 +75,7 @@ class KnowledgePageViewModelTest {
             var gets = 0
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when {
-                    request.path == "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    request.path == "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     request.path == "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     request.path == "/api/knowledge/pages/p1" && request.method == "GET" -> {
                         gets += 1
@@ -125,7 +125,7 @@ class KnowledgePageViewModelTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/knowledge/pages/p1" -> MockResponse().setBody(pageJson("p1", "Server Title", "Server Body"))
                     "/api/knowledge/pages/p1/trash" -> MockResponse().setBody("""{"ok":true}""")

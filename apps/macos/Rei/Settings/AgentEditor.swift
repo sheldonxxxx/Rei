@@ -26,8 +26,8 @@ struct AgentCapabilities: Equatable {
     chatHistory = word("chatHistory", "all")
     triggers = word("triggers", agent.canCreateTriggersForOtherAgents == true ? "all" : "own")
     // A stored "off" from before every home chat delegated reads as "own".
-    let stored = word("delegation", "all")
-    delegation = stored == "all" ? "all" : "own"
+    let workers = word("delegation", "all")
+    delegation = workers == "all" ? "all" : "own"
   }
 
   /// Only what differs from `base`.

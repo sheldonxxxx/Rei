@@ -61,7 +61,7 @@ class SessionRepositoryTest {
     @Test
     fun restoreWithSavedTokenEntersSignedInState() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
@@ -97,7 +97,7 @@ class SessionRepositoryTest {
     @Test
     fun connectAndSignInPersistsTokenAndReports401Reset() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}"""))
             server.enqueue(json("""{"ok":true,"token":"fresh-token","deviceId":"d1"}"""))
             val url = server.url("/").toString().removeSuffix("/")
@@ -134,7 +134,7 @@ class SessionRepositoryTest {
     @Test
     fun outdated426TriggersCallbackAndUpgradeRequired() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "tok"))
@@ -162,7 +162,7 @@ class SessionRepositoryTest {
     @Test
     fun backgroundCancelsGlobalSseJobAndForegroundRestartsIt() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
             server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": ping\n\n"))
             val url = server.url("/").toString().removeSuffix("/")

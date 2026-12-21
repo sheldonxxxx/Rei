@@ -24,11 +24,11 @@ class ReiApiTest {
     @Test
     fun nativeSignInAndAuthenticatedPaginatedRequest() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(json("""{"ok":true,"token":"fixture-device-token","deviceId":"device"}"""))
             server.enqueue(json("""{"sessions":[$SessionJson],"nextCursor":"next"}"""))
             val open = ReiApi(server.url("/").toString())
-            assertEquals(Health(2, 1), open.health())
+            assertEquals(Health(3, 3), open.health())
             val token = open.login("fixture password", "123456", "Pixel")
             val page = ReiApi(open.serverUrl, token).sessions("s + ?")
             assertEquals("next", page.nextCursor)

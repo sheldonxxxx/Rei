@@ -30,6 +30,7 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
@@ -87,7 +88,8 @@ class GeneratedResponseFixturesTest {
             .listFiles { file -> File(file, "responses.json").isFile }
             ?.sortedBy { it.name }
             .orEmpty()
-        assertTrue("no frozen servers", servers.isNotEmpty())
+        // None while no released server speaks a supported protocol (see packages/protocol/fixtures/servers).
+        assumeTrue("no supported older server", servers.isNotEmpty())
         for (server in servers) {
             val answers = Json.parseToJsonElement(File(server, "responses.json").readText()).jsonObject
             for ((name, examples) in answers.filterKeys { !it.startsWith("_") }) {
