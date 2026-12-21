@@ -2,7 +2,7 @@
 
 A signed-in native client can lend tools from its own machine to Rei's agents over one WebSocket it opens: folders a chat can work in, the owner's browser and local MCP servers. The decision and its reasons are in [ADR 0033](adr/0033-devices-lend-tools-over-a-link-they-open.md).
 
-This page starts with the link protocol for client authors, then documents how the owner turns on and configures each lent capability in Rei for Mac: [Your browser](#your-browser-rei-for-mac), [Your folders](#your-folders-rei-for-mac) and [Your MCP servers](#your-mcp-servers-rei-for-mac).
+This page starts with the link protocol for client authors, then documents how the owner turns on and configures each lent capability in Rei for Mac ([Your browser](#your-browser-rei-for-mac), [Your folders](#your-folders-rei-for-mac) and [Your MCP servers](#your-mcp-servers-rei-for-mac)) and on a Linux machine with `rei-link` ([Rei Link for Linux](#rei-link-for-linux), [ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)).
 
 ## Connecting
 
@@ -234,6 +234,25 @@ rei-link install-service
 `rei-link status` shows the link, what is lent and what is running. `rei-link stop` closes the link and stops every daemon and server at once; `rei-link start` opens it again. `rei-link doctor` checks each part and says how to fix what it finds. The service logs to the journal: `journalctl --user -u rei-link`.
 
 A machine reports itself as headless unless systemd's default target is `graphical.target`; `rei-link config headless on|off|auto` overrides that. Rei lists a headless machine as **Linux server**, and tells agents working there that GUI programs cannot open.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `rei-link login <server> [--name <label>] [--password]` | Sign in by a code you approve in Rei, or with your password. Signing in again replaces the old sign-in. |
+| `rei-link logout` | Sign this machine out of Rei and forget its credential. |
+| `rei-link install-service` / `uninstall-service` | Run Rei Link as a systemd user service now and at every boot, or stop doing so. |
+| `rei-link start` / `stop` | Open the link, or close it and stop everything it runs at once. |
+| `rei-link status [--json]` | The link, what is lent, and what Rei is running here. |
+| `rei-link doctor` | Check each part and say how to fix what is wrong. |
+| `rei-link config headless auto\|on\|off` | Whether Rei treats this machine as having no desktop. |
+| `rei-link folders …`, `rei-link sandbox …` | [Lend folders](#lend-folders) and set [the Linux sandbox](#the-linux-sandbox). |
+| `rei-link mcp …` | [Lend MCP servers](#lend-mcp-servers). |
+| `rei-link browser …` | [Lend the browser](#lend-the-browser). |
+| `rei-link serve` | The service itself; systemd runs it. |
+| `rei-link help`, `rei-link --version` | Usage and version. |
+
+Its files follow the XDG folders: settings, the credential, `secrets.json` and the browser pairing in `~/.config/rei-link` (mode `0600`; Rei Link does not link while the credential or `secrets.json` can be read by others), logs and state in `~/.local/state/rei-link`, sandbox caches in `~/.cache/rei-link`, and the control socket in `$XDG_RUNTIME_DIR/rei-link`.
 
 ### Lend folders
 

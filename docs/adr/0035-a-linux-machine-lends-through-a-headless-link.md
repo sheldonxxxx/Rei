@@ -1,6 +1,6 @@
 # A Linux machine lends through a headless link
 
-Status: proposed (2026-12-21). Extends [ADR 0033](0033-devices-lend-tools-over-a-link-they-open.md).
+Status: accepted (2026-12-21). Extends [ADR 0033](0033-devices-lend-tools-over-a-link-they-open.md).
 
 ADR 0033 lets a signed-in native device lend folders, a browser and local MCP servers over a link it opens, and the Mac does this through Rei Link. The owner also wants to add a Linux machine with no screen, such as a home server, as a device: agents work in its folders and use its MCP servers. If a desktop is added to it later, they should be able to use its browser too. The link protocol, the device kinds and the agent's workspace note already allow `linux`; what is missing is a client that runs without a window, a way to sign in without one, and a sandbox for Linux.
 
