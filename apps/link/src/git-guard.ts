@@ -5,7 +5,7 @@
 // It watches each writable folder with inotify (fs.watch, recursive). Any change rescans the part of the tree it
 // touched, and stopping rescans every folder in full, which also catches what a lost event would have missed.
 // Existing git entries, known when the sandbox started, are mounted read only and left alone.
-import { existsSync, type FSWatcher, lstatSync, renameSync, watch } from "node:fs";
+import { existsSync, type FSWatcher, lstatSync, readlinkSync, renameSync, watch } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { readJson, removeFile, writePrivateJson } from "./files.ts";
 import { scanGitEntries } from "./sandbox.ts";
@@ -50,13 +50,24 @@ export interface GitGuardOptions {
 
 interface GuardState {
   folders: string[];
-  known: [string, number][];
+  known: [string, string][];
+}
+
+/**
+ * What makes an entry the same one: device, inode, birth time and kind. An inode alone is not enough, because a
+ * file system reuses a freed inode at once (ext4 does), so a `.git` removed and made again can get the old number.
+ */
+function identity(path: string): string {
+  const stat = lstatSync(path);
+  // Where a file system keeps no birth time, a symlink made again in its place is told apart by where it points.
+  const kind = stat.isSymbolicLink() ? `l>${readlinkSync(path)}` : stat.isDirectory() ? "d" : "f";
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${kind}`;
 }
 
 export class GitGuard {
   readonly #options: GitGuardOptions;
-  /** Known entries by path, with the inode each had: a known path that now holds another entry is not known. */
-  readonly #known = new Map<string, number>();
+  /** Known entries by path, with the identity each had: a known path that now holds another entry is not known. */
+  readonly #known = new Map<string, string>();
   readonly #watchers: FSWatcher[] = [];
   readonly #pending = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
@@ -66,7 +77,7 @@ export class GitGuard {
     this.#options = options;
     for (const path of options.known) {
       try {
-        this.#known.set(path, lstatSync(path).ino);
+        this.#known.set(path, identity(path));
       } catch {
         // Gone already: not known.
       }
@@ -78,7 +89,7 @@ export class GitGuard {
     const state = readJson(stateFile) as Partial<GuardState> | undefined;
     if (!state) return [];
     const guard = new GitGuard({ folders: state.folders ?? [], known: [], onQuarantine, onFailure: () => {} });
-    for (const [path, ino] of state.known ?? []) guard.#known.set(path, ino);
+    for (const [path, id] of state.known ?? []) if (typeof id === "string") guard.#known.set(path, id);
     const moved = guard.#options.folders.flatMap((folder) => guard.check(folder));
     removeFile(stateFile);
     return moved;
@@ -135,10 +146,10 @@ export class GitGuard {
   }
 
   #isKnown(entry: string): boolean {
-    const ino = this.#known.get(entry);
-    if (ino === undefined) return false;
+    const id = this.#known.get(entry);
+    if (id === undefined) return false;
     try {
-      return lstatSync(entry).ino === ino;
+      return identity(entry) === id;
     } catch {
       return false;
     }

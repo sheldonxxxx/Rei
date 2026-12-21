@@ -1,5 +1,6 @@
 package dev.rei.android.data
 
+import dev.rei.android.data.api.ApiProtocol
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -38,7 +39,7 @@ class SpacesTest {
             assertEquals("roadmap", first.requestUrl?.queryParameter("q"))
             assertEquals("ops", first.requestUrl?.queryParameter("tag"))
             assertEquals("Bearer token", first.getHeader("Authorization"))
-            assertEquals("android/1", first.getHeader("x-rei-client"))
+            assertEquals("android/${ApiProtocol.VERSION}", first.getHeader("x-rei-client"))
 
             val defaults = api.spaces()
             assertRoadmapSummary(defaults.spaces.single())

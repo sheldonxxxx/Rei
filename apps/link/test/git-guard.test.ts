@@ -60,6 +60,19 @@ describe("the git guard", () => {
     expect(existsSync(join(app, "deep.git"))).toBe(true);
   });
 
+  it("does not know a known symlink made again to point elsewhere", () => {
+    const { paths, app } = repoFolder();
+    const first = join(paths.home, "first");
+    const second = join(paths.home, "second");
+    mkdirSync(first);
+    mkdirSync(second);
+    symlinkSync(first, join(app, "src/.git"));
+    const { guard } = guardFor(app, paths.home);
+    rmSync(join(app, "src/.git"));
+    symlinkSync(second, join(app, "src/.git"));
+    expect(guard.stop().map((m) => m.from)).toEqual([join(app, "src/.git")]);
+  });
+
   it("finishes after a crash from what it saved", () => {
     const { paths, app } = repoFolder();
     const stateFile = join(paths.state, "git-guard.json");
