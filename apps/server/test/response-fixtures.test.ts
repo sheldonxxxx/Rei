@@ -56,38 +56,45 @@ describe("older servers' answers", () => {
     .filter((entry) => entry.isDirectory() && existsSync(new URL(`${entry.name}/responses.json`, dir)))
     .map((entry) => entry.name);
   const decoded = new Set(Object.keys(fixtures).filter((name) => !name.startsWith("_")));
+  type Answers = Record<string, unknown>;
+  // Every frozen server, plus this build's own answers (the fixtures above) frozen as they are. While no released server
+  // speaks a supported protocol (fixtures/servers/README.md) the folder is empty, and the current answers keep this check
+  // and its negative case running, so a broken check shows before the next release is frozen.
+  const sources: [string, Answers][] = [
+    ...versions.map((version): [string, Answers] => [
+      version,
+      JSON.parse(readFileSync(new URL(`${version}/responses.json`, dir), "utf8")) as Answers,
+    ]),
+    ["this build", fixtures as Answers],
+  ];
 
-  // None while no released server speaks a supported protocol (fixtures/servers/README.md).
-  it.skipIf(versions.length === 0).each(versions.length > 0 ? versions : ["none"])(
-    "from %s match the current contract",
-    (version) => {
-      const answers = JSON.parse(readFileSync(new URL(`${version}/responses.json`, dir), "utf8")) as Record<
-        string,
-        unknown
-      >;
-      const named = Object.entries(answers).filter(([name]) => !name.startsWith("_")) as [string, unknown[]][];
-      expect(named.length).toBeGreaterThan(0);
-      for (const [name, examples] of named) {
-        expect(decoded.has(name), `${version} ${name} is a type the apps decode`).toBe(true);
-        expect(examples, `${version} ${name}`).toHaveLength(2);
-        const check = compile({ $ref: `#/components/schemas/${name}`, components: lenient });
-        for (const [i, example] of examples.entries())
-          expect(check.errors(example), `${version} ${name}[${i}]`).toEqual([]);
-      }
-    },
-  );
+  it.each(sources)("from %s match the current contract", (version, answers) => {
+    const named = Object.entries(answers).filter(([name]) => !name.startsWith("_")) as [string, unknown[]][];
+    expect(named.length).toBeGreaterThan(0);
+    for (const [name, examples] of named) {
+      expect(decoded.has(name), `${version} ${name} is a type the apps decode`).toBe(true);
+      expect(examples, `${version} ${name}`).toHaveLength(2);
+      const check = compile({ $ref: `#/components/schemas/${name}`, components: lenient });
+      for (const [i, example] of examples.entries())
+        expect(check.errors(example), `${version} ${name}[${i}]`).toEqual([]);
+    }
+  });
 
-  it.skipIf(versions.length === 0)("fail when the current contract requires a field an older server leaves out", () => {
+  it.each(sources)("from %s fail when the current contract requires a field they leave out", (_version, answers) => {
     const required = structuredClone(lenient) as {
       schemas: Record<string, { properties?: object; required?: string[] }>;
     };
     const schema = required.schemas.Grant;
     expect(schema).toBeDefined();
     if (!schema) return;
+    const minimal = (answers.Grant as unknown[] | undefined)?.[1];
+    expect(minimal).toBeDefined();
+    const check = (components: typeof required) =>
+      compile({ $ref: "#/components/schemas/Grant", components }).check(minimal);
+    // A positive control first, so the failure below comes from the added field and not from an unreadable answer.
+    expect(check(required)).toBe(true);
     schema.properties = { ...schema.properties, addedLater: { type: "string" } };
     schema.required = [...(schema.required ?? []), "addedLater"];
-    const check = compile({ $ref: "#/components/schemas/Grant", components: required });
-    const answers = JSON.parse(readFileSync(new URL(`${versions[0]}/responses.json`, dir), "utf8"));
-    expect(check.check(answers.Grant[1])).toBe(false);
+    expect(check(required)).toBe(false);
   });
 });

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// Runs the browser driver conformance suite (apps/server/test/browser-driver-conformance.test.ts) against a headless
-// Chrome or Chromium started here, with the flags the browser container's wake.sh relies on. CHROME_PATH picks the
-// browser; otherwise the first one found on PATH (or the usual macOS location) is used.
+// Runs every server suite that needs a real Chromium (the ones that read REI_BROWSER_CDP and skip without it) against a
+// headless Chrome or Chromium started here, with the flags the browser container's wake.sh relies on. CHROME_PATH picks
+// the browser; otherwise the first one found on PATH (or the usual macOS location) is used.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SUITES } from "./browser-suites.mjs";
 
-const SUITE = "apps/server/test/browser-driver-conformance.test.ts";
 const CANDIDATES = [
   "google-chrome",
   "google-chrome-stable",
@@ -90,8 +90,8 @@ async function devtoolsPort() {
 let code = 1;
 try {
   const endpoint = `http://127.0.0.1:${await devtoolsPort()}`;
-  console.log(`Running ${SUITE} against ${browser} at ${endpoint}`);
-  const run = spawnSync("npx", ["vitest", "run", "--project", "server", SUITE], {
+  console.log(`Running ${SUITES.length} suites against ${browser} at ${endpoint}`);
+  const run = spawnSync("npx", ["vitest", "run", "--project", "server", ...SUITES], {
     stdio: "inherit",
     env: { ...process.env, REI_BROWSER_CDP: endpoint },
   });

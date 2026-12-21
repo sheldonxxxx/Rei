@@ -1,7 +1,14 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { applyAccepted, contractBreaks, frozenServers } from "../../scripts/contract-compat.mjs";
-import { frozenAnswers, sampleValue } from "../../scripts/freeze-server.mjs";
+import {
+  MIN_CLIENT_PROTOCOL,
+  MIN_SERVER_PROTOCOL,
+  PROTOCOL_VERSION,
+} from "../../packages/protocol/src/contract/version.ts";
+import { applyAccepted, contractBreaks, frozenServers, protocolOf } from "../../scripts/contract-compat.mjs";
+import { frozenAnswers, sampleValue, writeFrozenServer } from "../../scripts/freeze-server.mjs";
 
 const root = new URL("../../", import.meta.url);
 
@@ -129,16 +136,58 @@ describe("the contract compatibility check", () => {
     expect(applyAccepted(found, listed)).toEqual({ breaks: [], stale: [listed[1]] });
   });
 
-  // No frozen server while no released server speaks a supported protocol (see packages/protocol/fixtures/servers).
-  it.skipIf(frozenServers().length === 0)("finds the current contract compatible with every frozen server", () => {
-    const current = {
-      openapi: JSON.parse(readFileSync(new URL("packages/protocol/generated/openapi.json", root), "utf8")),
-      stream: JSON.parse(readFileSync(new URL("packages/protocol/generated/stream.schema.json", root), "utf8")),
-    };
-    const servers = frozenServers();
-    for (const server of servers) {
+  const generated = () => ({
+    openapi: JSON.parse(readFileSync(new URL("packages/protocol/generated/openapi.json", root), "utf8")),
+    stream: JSON.parse(readFileSync(new URL("packages/protocol/generated/stream.schema.json", root), "utf8")),
+  });
+
+  // The folder is empty while no released server speaks a supported protocol (packages/protocol/fixtures/servers), so
+  // this loop can run over nothing; the next two tests keep the check itself and the folder honest meanwhile.
+  it("finds the current contract compatible with every frozen server", () => {
+    const current = generated();
+    for (const server of frozenServers()) {
       const { breaks, stale } = applyAccepted(contractBreaks(server.contract, current).breaks, server.accepted);
       expect([...breaks, ...stale], server.name).toEqual([]);
+    }
+  });
+
+  it("keeps a frozen server only for supported protocols, and one while an older protocol is supported", () => {
+    const oldest = Math.min(MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL);
+    const servers = frozenServers();
+    for (const server of servers)
+      expect(protocolOf(server.contract), `${server.name} speaks an unsupported protocol`).toBeGreaterThanOrEqual(
+        oldest,
+      );
+    // A supported protocol older than this build's has nothing to be compared with until a release is frozen.
+    if (oldest < PROTOCOL_VERSION)
+      expect(servers.length, "run npm run contract:freeze for the last release").toBeGreaterThan(0);
+  });
+
+  it("checks the real contract against a server frozen from it, and finds a break in it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rei-frozen-"));
+    try {
+      const current = generated();
+      const names = Object.keys(
+        JSON.parse(readFileSync(new URL("packages/protocol/fixtures/responses.json", root), "utf8")),
+      ).filter((name) => !name.startsWith("_"));
+      const { answers } = writeFrozenServer(join(dir, "v0.0.1"), "v0.0.1", current, current, names);
+      expect(Object.keys(answers).length).toBeGreaterThan(0);
+      const [server] = frozenServers(dir);
+      expect(server?.name).toBe("v0.0.1");
+      expect(contractBreaks(server.contract, current).breaks).toEqual([]);
+
+      // Take a required field out of one answer type the apps decode: the frozen server still sends it.
+      const changed = structuredClone(current);
+      const schemas = changed.openapi.components.schemas;
+      const name = names.find((candidate) => (schemas[candidate]?.required ?? []).length > 0);
+      expect(name).toBeDefined();
+      const [field] = schemas[name].required;
+      delete schemas[name].properties[field];
+      schemas[name].required = schemas[name].required.filter((entry) => entry !== field);
+      const found = contractBreaks(server.contract, changed).breaks;
+      expect(found.some((entry) => entry.side === "older clients" && entry.where.endsWith(`.${field}`))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

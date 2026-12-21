@@ -109,6 +109,24 @@ export function frozenAnswers(older, current, names) {
   return { answers, notSent };
 }
 
+/** Writes a frozen server to `dir`: the older contract and its answers for `names` (see the top of this file). */
+export function writeFrozenServer(dir, version, older, current, names) {
+  const { answers, notSent } = frozenAnswers(older, current, names);
+  mkdirSync(dir, { recursive: true });
+  const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+  writeFileSync(join(dir, "openapi.json"), json(older.openapi));
+  writeFileSync(join(dir, "stream.schema.json"), json(older.stream));
+  writeFileSync(
+    join(dir, "responses.json"),
+    json({
+      _note: `Answers as Rei ${version} sends them, built from its own contract by scripts/freeze-server.mjs: a full and a minimal one per type the apps decode. The server test checks them against the current contract; the Mac checks and the Android tests decode them with the generated models.`,
+      _notSent: notSent,
+      ...answers,
+    }),
+  );
+  return { answers, notSent };
+}
+
 const isMain = import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const version = process.argv[2];
@@ -132,19 +150,7 @@ if (isMain) {
     stream: JSON.parse(readFileSync(join(GENERATED, "stream.schema.json"), "utf8")),
   };
   const names = Object.keys(JSON.parse(readFileSync(RESPONSES, "utf8"))).filter((name) => !name.startsWith("_"));
-  const { answers, notSent } = frozenAnswers(older, current, names);
   const dir = join(SERVERS_DIR, version);
-  mkdirSync(dir, { recursive: true });
-  const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
-  writeFileSync(join(dir, "openapi.json"), json(older.openapi));
-  writeFileSync(join(dir, "stream.schema.json"), json(older.stream));
-  writeFileSync(
-    join(dir, "responses.json"),
-    json({
-      _note: `Answers as Rei ${version} sends them, built from its own contract by scripts/freeze-server.mjs: a full and a minimal one per type the apps decode. The server test checks them against the current contract; the Mac checks and the Android tests decode them with the generated models.`,
-      _notSent: notSent,
-      ...answers,
-    }),
-  );
+  const { answers, notSent } = writeFrozenServer(dir, version, older, current, names);
   console.log(`Froze ${version} in ${dir}: ${Object.keys(answers).length} answer types, ${notSent.length} not sent.`);
 }
