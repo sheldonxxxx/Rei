@@ -1,8 +1,12 @@
 # Agent chats, workers and workspaces
 
-Only an agent's **home chat** coordinates workers. It receives the delegation guidance and the four session-management tools. Ordinary chats, trigger sessions and forks do their own work. Worker sessions receive an explicit execution role and do not receive session-management tools; `createSpawned` also refuses non-home callers. A fork of a worker retains its worker role through its depth.
+Only an agent's **home chat** coordinates workers, and it does no work itself ([ADR 0036](adr/0036-the-home-chat-coordinates-workers-work.md)). It is the user's front desk: it talks, remembers, reads Knowledge, the Library and past chats, manages triggers, and hands everything else to workers through the four session-management tools. Its conversation drops the work extensions (`FRONT_DESK_DROPPED_EXTENSIONS` in `capabilities/agent-access.ts`: sandbox, web, browser, images, media, connectors, code mode, plugins, skills and the Knowledge, Library and Space writers), and `search_capabilities` there offers only the triggers group. Ordinary chats, trigger sessions and forks do their own work. Worker sessions receive an explicit execution role and do not receive session-management tools; `createSpawned` also refuses non-home callers. A fork of a worker retains its worker role through its depth.
 
-`start_session` still creates an independent conversation tree and receives a self-contained brief, rather than the parent's message history. Reports return to the home chat that started the work. Its optional `agent` parameter selects another agent; otherwise the worker uses the home chat's agent.
+Worker delegation cannot be turned off: an agent's **Workers** setting is `own` (workers use this agent) or `all` (any agent). A stored `off` reads as `own`.
+
+`start_session` still creates an independent conversation tree and receives a self-contained brief, rather than the parent's message history. Reports return to the home chat that started the work. Its optional `agent` parameter selects another agent; otherwise the worker uses the home chat's agent. A worker using the home chat's agent also gets the files attached to, and the skills picked on, the user's message that started the work. With `context: "recent"`, the brief is followed by the home chat's latest messages, verbatim and fenced, for a request that relies on earlier conversation.
+
+A worker's approval request or browser takeover request also shows as a card in the home chat that started it, with no model run there; the card leaves once it is decided.
 
 A report says the work completed or was cancelled. A run that **fails** (a model usage limit, say) sends none: the work is unfinished, the worker shows as failed, and the home chat is not started on it. **Continue** in the worker takes the assignment up again, so the Continue run reports when it completes. A message you type in the worker instead is your own turn and reports nothing.
 

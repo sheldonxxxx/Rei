@@ -253,8 +253,12 @@ _Avoid_: Extension, app, bundle
 ### Companion and devices
 
 **Home chat**:
-The one pinned session every agent has, where the user hands it ongoing work and where its worker and trigger reports come back.
+The one pinned session every agent has: the user's front desk, where the agent talks, remembers and hands every task to a worker, and where its worker and trigger reports come back. It has no tools for doing work itself.
 _Avoid_: Dot (UI word only), main chat, inbox chat
+
+**Home chat model**:
+The model an agent's home chat uses, set per agent; by default the agent's own model. Workers, New chat and triggers use the agent's model.
+_Avoid_: Fast model, standard model (both removed)
 
 **Companion agent**:
 The single agent whose home chat the always-available surfaces — widgets, quick send, share-in and notifications that open a chat — talk to. It is the default agent unless the user picks another.
