@@ -270,7 +270,7 @@ final class Workspace: Identifiable {
     }
   }
 
-  private func update(_ event: Value, notify: @MainActor @Sendable (String, String) -> Void) {
+  func update(_ event: Value, notify: @MainActor @Sendable (String, String) -> Void = { _, _ in }) {
     catalogVersion &+= 1
     switch event["type"].text {
     case "snapshot":
@@ -310,8 +310,11 @@ final class Workspace: Identifiable {
     case "spaces.changed": Task { await loadPins() }
     case "agent.upserted":
       if let agent = try? event["agent"].decoded(Agent.self) {
-        agents.removeAll { $0.id == agent.id }
-        agents.append(agent)
+        if let index = agents.firstIndex(where: { $0.id == agent.id }) {
+          agents[index] = agent
+        } else {
+          agents.append(agent)
+        }
       }
     case "agent.removed":
       agents.removeAll { $0.id == event["agentId"].text }

@@ -68,6 +68,7 @@ struct Checks {
     try await mcpServerChecks()
     try folderAndSandboxChecks()
     try await workspacePaginationChecks()
+    try workspaceAgentOrderChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -1030,6 +1031,38 @@ struct Checks {
     workspace.selection = "s2"
     precondition(workspace.historyError == nil && workspace.history.isEmpty && workspace.cursor == nil)
     print("PASS workspace pagination: beforeInsert ordering, stuck-cursor guard, and error recovery")
+  }
+
+  @MainActor static func workspaceAgentOrderChecks() throws {
+    let api = try API("http://127.0.0.1:8787")
+    let directory = try JSONDecoder().decode(
+      Directory.self,
+      from: Data(
+        #"{"agents":[{"id":"a1","name":"One","homeSessionId":"s1"},{"id":"a2","name":"Two","homeSessionId":"s2"},{"id":"a3","name":"Three","homeSessionId":"s3"}],"companion":{"agentId":"a1"}}"#
+          .utf8)
+    )
+    let workspace = Workspace(api: api, directory: directory, chats: [])
+
+    workspace.update([
+      "type": "agent.upserted",
+      "agent": ["id": "a1", "name": "One Renamed", "homeSessionId": "s1", "model": "gpt-test"],
+    ])
+    precondition(workspace.agents.map(\.id) == ["a1", "a2", "a3"])
+    precondition(workspace.agents[0].name == "One Renamed" && workspace.agents[0].model == "gpt-test")
+
+    workspace.update([
+      "type": "agent.upserted",
+      "agent": ["id": "a2", "name": "Two Updated", "homeSessionId": "s2"],
+    ])
+    precondition(workspace.agents.map(\.id) == ["a1", "a2", "a3"])
+    precondition(workspace.agents[1].name == "Two Updated")
+
+    workspace.update([
+      "type": "agent.upserted",
+      "agent": ["id": "a4", "name": "Four", "homeSessionId": "s4"],
+    ])
+    precondition(workspace.agents.map(\.id) == ["a1", "a2", "a3", "a4"])
+    print("PASS workspace agent upsert: updates keep order and new agents append")
   }
 
   static func markdownEmbedChecks() {
