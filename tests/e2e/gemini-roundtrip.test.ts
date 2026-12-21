@@ -119,11 +119,12 @@ async function start() {
 describe("end to end: Gemini provider through the gateway", () => {
   it("chats through Google's OpenAI-compatible path with the key, never the stand-in", async () => {
     const { rig, child, fake, provider } = await start();
-    const models = await child.client.call("PUT", "/api/settings/models", {
-      body: { standard: { model: `${provider}/gemini-3-flash` } },
+    // Each agent has its own model: set the default agent's.
+    const session = (await child.client.post("/api/sessions", {})).body.session as { id: string; agentId: string };
+    const models = await child.client.call("PATCH", `/api/agents/${session.agentId}`, {
+      body: { model: `${provider}/gemini-3-flash` },
     });
     expect(models.status).toBe(200);
-    const session = (await child.client.post("/api/sessions", {})).body.session as { id: string };
     const sent = await child.client.post(`/api/sessions/${session.id}/messages`, { requestId: "g-1", text: "hello" });
     expect(sent.status).toBe(200);
     const { d, run } = await until(

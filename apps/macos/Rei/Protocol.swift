@@ -6,8 +6,10 @@ struct Agent: Decodable, Identifiable {
   /// `bot:<id>`, a `data:image/...;base64,` picture, or an emoji or short text badge.
   let avatar: String?
   let description: String?
-  /// Null: the server's default model.
+  /// The agent's model; always set by the server (optional only so partial events still decode).
   let model: String?
+  /// The model of the agent's home chat; null means the same as `model`.
+  let homeModel: String?
   let thinkingLevel: String?
   let networkMode: String?
   let defaultProfile: String?

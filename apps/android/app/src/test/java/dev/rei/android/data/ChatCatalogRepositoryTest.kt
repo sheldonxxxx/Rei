@@ -98,7 +98,7 @@ class ChatCatalogRepositoryTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/sessions" -> when (request.method) {
                         "GET" -> {
@@ -156,7 +156,7 @@ class ChatCatalogRepositoryTest {
     @Test
     fun signOutClearsPreferencesAndResetsCatalog() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}"""))
+            server.enqueue(MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
             server.enqueue(MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             val url = server.url("/").toString().removeSuffix("/")
@@ -199,7 +199,7 @@ class ChatCatalogRepositoryTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/agents" -> MockResponse().setBody("""{"agents":[${agent("home")}]}""")
                     "/api/stream" -> {

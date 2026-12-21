@@ -48,13 +48,13 @@ const until = async (fn, what, ms = 60_000) => {
 // ---- signed-in calls -----------------------------------------------------------------------------------------------
 const session = await fetch(`${base}/api/auth/login`, {
   method: "POST",
-  headers: { "content-type": "application/json", "x-rei-client": "cli/1" },
+  headers: { "content-type": "application/json", "x-rei-client": "cli/3" },
   body: JSON.stringify({ password: login.password, deviceLabel: "events-live e2e" }),
 }).then((r) => r.json());
 assert(session.token, "sign-in failed");
 const api = async (path) =>
   (
-    await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${session.token}`, "x-rei-client": "cli/1" } })
+    await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${session.token}`, "x-rei-client": "cli/3" } })
   ).json();
 
 // ---- signed events -------------------------------------------------------------------------------------------------
@@ -200,7 +200,7 @@ await check("the sources list shows the source with its last event and types, an
 
 await fetch(`${base}/api/auth/logout`, {
   method: "POST",
-  headers: { authorization: `Bearer ${session.token}`, "x-rei-client": "cli/1" },
+  headers: { authorization: `Bearer ${session.token}`, "x-rei-client": "cli/3" },
 }).catch(() => {});
 const failed = results.filter(([, r]) => r !== "pass");
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

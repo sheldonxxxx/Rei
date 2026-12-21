@@ -157,14 +157,27 @@ describe("blob store", () => {
 });
 
 describe("models.json", () => {
-  it("falls back to defaults and accepts a model id or an object with deadlines", () => {
+  it("falls back to defaults and reads the default model and the deadlines", () => {
     const empty = parseModelsConfig(undefined);
-    expect(empty.fast.model).toBe("gpt-6-luna");
-    expect(empty.standard.deadlines).toEqual(DEFAULT_DEADLINES);
+    expect(empty.default).toBe("gpt-6.1-sol");
+    expect(empty.deadlines).toEqual(DEFAULT_DEADLINES);
+    const set = parseModelsConfig({ default: "m1", deadlines: { firstEventMs: 5, idleMs: -1 } });
+    expect(set.default).toBe("m1");
+    expect(set.deadlines).toEqual({
+      firstEventMs: 5,
+      idleMs: DEFAULT_DEADLINES.idleMs,
+      totalMs: DEFAULT_DEADLINES.totalMs,
+    });
+  });
+
+  it("reads a file from before per-agent models as its standard model and deadlines, ignoring fast", () => {
+    expect(parseModelsConfig({ fast: "m1", standard: "m2" })).toMatchObject({
+      default: "m2",
+      deadlines: DEFAULT_DEADLINES,
+    });
     const set = parseModelsConfig({ fast: "m1", standard: { model: "m2", firstEventMs: 5, idleMs: -1 } });
-    expect(set.fast).toEqual({ model: "m1", deadlines: DEFAULT_DEADLINES });
-    expect(set.standard.model).toBe("m2");
-    expect(set.standard.deadlines).toEqual({
+    expect(set.default).toBe("m2");
+    expect(set.deadlines).toEqual({
       firstEventMs: 5,
       idleMs: DEFAULT_DEADLINES.idleMs,
       totalMs: DEFAULT_DEADLINES.totalMs,

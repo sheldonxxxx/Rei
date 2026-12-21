@@ -94,7 +94,7 @@ struct ProviderEndpointTab: View {
 
   private var lead: String {
     kind == .decision
-      ? "Decision models answer short yes-or-no, choice and score questions for other services, and suggest delegation in Home chat when you turn it on in Runtime."
+      ? "Decision models answer short yes-or-no, choice and score questions for other services."
       : "Speech-to-text models with the OpenAI transcriptions API, for other services that call the gateway. For a chat model that takes audio, such as Gemini, turn on audio input in Settings → Models."
   }
 

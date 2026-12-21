@@ -6,7 +6,7 @@ import dev.rei.android.data.ApiJson
 import dev.rei.android.data.api.BehaviorSettings
 import dev.rei.android.data.api.BehaviorSettingsResponse
 import dev.rei.android.data.api.ContextSettings
-import dev.rei.android.data.api.ModelSetting
+import dev.rei.android.data.api.ModelDeadlines
 import dev.rei.android.ui.UiText
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -60,7 +60,7 @@ private val TimeoutFields = listOf(
 )
 
 /** A stored deadline in milliseconds, by its field name. */
-private fun ModelSetting.deadline(field: String): Long = when (field) {
+private fun ModelDeadlines.deadline(field: String): Long = when (field) {
     "firstEventMs" -> firstEventMs
     "idleMs" -> idleMs
     else -> totalMs
@@ -171,8 +171,8 @@ internal fun runtimeSections(context: ContextSettings, behavior: BehaviorSetting
 /** What the page edits: one text per number field and one boolean per switch. */
 internal data class RuntimeDraft(val texts: Map<String, String>, val flags: Map<Flag, Boolean>)
 
-/** The draft the server's current settings make. [standard] is the `standard` model setting (deadlines in milliseconds). */
-internal fun runtimeDraft(context: ContextSettings, behavior: BehaviorSettingsResponse, standard: ModelSetting): RuntimeDraft {
+/** The draft the server's current settings make. [deadlines] are the model call deadlines now stored, in milliseconds. */
+internal fun runtimeDraft(context: ContextSettings, behavior: BehaviorSettingsResponse, deadlines: ModelDeadlines): RuntimeDraft {
     val compaction = context.compaction
     val home = context.home
     val s = behavior.settings
@@ -191,7 +191,7 @@ internal fun runtimeDraft(context: ContextSettings, behavior: BehaviorSettingsRe
         put("generation.maxOutputTokens", text(s.generation.maxOutputTokens))
         put("discovery.maxConnectorTools", text(s.discovery.maxConnectorTools))
         put("discovery.maxSkills", text(s.discovery.maxSkills))
-        for ((field, _, _) in TimeoutFields) put("timeout.$field", text((standard.deadline(field) + 500) / 1000))
+        for ((field, _, _) in TimeoutFields) put("timeout.$field", text((deadlines.deadline(field) + 500) / 1000))
     }
     val flags = mapOf(
         Flag.CompactionEnabled to compaction.enabled,
@@ -208,8 +208,8 @@ internal sealed interface RuntimeSave {
     data class Ready(val context: JsonObject, val behavior: JsonObject, val timeouts: JsonObject?) : RuntimeSave
 }
 
-/** [standard] holds the deadlines now stored, in milliseconds; only a deadline that changed is sent. */
-internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, standard: ModelSetting): RuntimeSave {
+/** [deadlines] holds the deadlines now stored, in milliseconds; only a deadline that changed is sent. */
+internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, deadlines: ModelDeadlines): RuntimeSave {
     val values = LinkedHashMap<String, Long?>()
     for (section in sections) for (field in section.fields) {
         val text = draft.texts[field.key].orEmpty().trim()
@@ -237,7 +237,7 @@ internal fun runtimeSave(sections: List<RuntimeSection>, draft: RuntimeDraft, st
     }
     val changed = TimeoutFields.mapNotNull { (field, _, _) ->
         val seconds = values["timeout.$field"] ?: return@mapNotNull null
-        val stored = (standard.deadline(field) + 500) / 1000
+        val stored = (deadlines.deadline(field) + 500) / 1000
         if (seconds != stored) field to JsonPrimitive(seconds * 1000) else null
     }
     return RuntimeSave.Ready(context, behavior, changed.takeIf { it.isNotEmpty() }?.let { JsonObject(it.toMap()) })

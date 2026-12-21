@@ -169,7 +169,6 @@ struct ChatStep: Identifiable, Hashable {
       return tool == "show_surface" ? "A surface was refused and sent back to fix" : "A surface change was refused"
     }
     if type == "capabilities.changed" { return "Capabilities changed" }
-    if type == "delegation.routing" { return "Delegation routing" }
     let summary = value["summary"].text.trimmingCharacters(in: .whitespacesAndNewlines)
     if !activity.isEmpty { return activity }
     if !summary.isEmpty { return summary }
@@ -187,7 +186,6 @@ struct ChatStep: Identifiable, Hashable {
     if ["error", "blocked", "not_executed"].contains(status) { return "exclamationmark.triangle" }
     if type == "llm.call" { return "sparkles" }
     if type == "capabilities.changed" { return "puzzlepiece.extension" }
-    if type == "delegation.routing" { return "arrow.triangle.branch" }
     switch tool {
     case "codemode": return "curlybraces"
     case "bash": return "terminal"
@@ -339,6 +337,8 @@ struct ChatAgentInfo {
   var value: Value = .null
   var avatar: String { value["avatar"].text }
   var model: String? { value["model"] == .null ? nil : value["model"].text }
+  /// The model of the agent's home chat; nil means the same as `model`.
+  var homeModel: String? { value["homeModel"] == .null ? nil : value["homeModel"].text }
   var effort: String { value["thinkingLevel"].text.isEmpty ? "off" : value["thinkingLevel"].text }
   func capability(_ key: String) -> Value { value["capabilities"][key] }
   func allowed(_ key: String) -> [String]? {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Rei event streams",
   "description": "The JSON data of every server-sent event, by stream and event name. The SSE framing is described in docs/contract.md.",
-  "x-rei-protocol": 2,
+  "x-rei-protocol": 3,
   "streams": {
     "global": {
       "summary": "Agents, the session list, pending approvals and takeovers, and change notices.",
@@ -473,6 +473,9 @@
           "description": "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge."
         },
         "model": {
+          "type": "string"
+        },
+        "homeModel": {
           "anyOf": [
             {
               "type": "string"
@@ -562,6 +565,7 @@
         "name",
         "avatar",
         "model",
+        "homeModel",
         "thinkingLevel",
         "networkMode",
         "defaultProfile",
@@ -629,7 +633,6 @@
         },
         "delegation": {
           "enum": [
-            "off",
             "own",
             "all"
           ]

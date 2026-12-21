@@ -11,9 +11,9 @@ import kotlinx.serialization.json.JsonObject
 /** The contract these models were generated from (docs/contract.md#versions). */
 object ApiProtocol {
     /** The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol. */
-    const val VERSION = 2
+    const val VERSION = 3
     /** The oldest server protocolVersion these models read; an older server is asked to update. */
-    const val MIN_SERVER = 1
+    const val MIN_SERVER = 3
 }
 
 @Serializable
@@ -44,7 +44,8 @@ data class Agent(
     val description: String? = null,
     /** `bot:<id>`, a `data:image/...` picture, or an emoji or short badge. */
     val avatar: String,
-    val model: String?,
+    val model: String,
+    val homeModel: String?,
     /** One of: off, minimal, low, medium, high, xhigh, max. */
     val thinkingLevel: String,
     /** One of: block, whitelist, any. */
@@ -78,7 +79,7 @@ data class AgentCapabilities(
     val chatHistory: String,
     /** One of: off, own, all. */
     val triggers: String,
-    /** One of: off, own, all. */
+    /** One of: own, all. */
     val delegation: String,
 )
 
@@ -196,12 +197,6 @@ data class BehaviorChat(
 )
 
 @Serializable
-data class BehaviorDelegationRouting(
-    val enabled: Boolean,
-    val model: String?,
-)
-
-@Serializable
 data class BehaviorDevices(
     val downloadLimitMiB: Long,
 )
@@ -249,7 +244,6 @@ data class BehaviorSettings(
     val generation: BehaviorGeneration,
     val discovery: BehaviorDiscovery,
     val search: BehaviorSearch,
-    val delegationRouting: BehaviorDelegationRouting,
     val chat: BehaviorChat,
     val devices: BehaviorDevices,
 )
@@ -355,25 +349,6 @@ data class ConversationLive(
     val compaction: JsonObject? = null,
     val manualCompaction: JsonObject? = null,
     val runFailure: JsonObject? = null,
-)
-
-@Serializable
-data class DelegationRoutingDetails(
-    val provider: String,
-    val providerName: String? = null,
-    val model: String,
-    val request: JsonElement? = null,
-    val route: String?,
-    val confidence: Double?,
-    val probabilities: Map<String, Double>? = null,
-    val answers: JsonElement? = null,
-    val targetAgentId: String? = null,
-    val targetAgentName: String? = null,
-    val targetSessionId: String? = null,
-    val injected: Boolean,
-    val suggestion: String? = null,
-    val skippedReason: String? = null,
-    val error: String? = null,
 )
 
 @Serializable
@@ -1027,6 +1002,13 @@ data class ModelCatalog(
 )
 
 @Serializable
+data class ModelDeadlines(
+    val firstEventMs: Long,
+    val idleMs: Long,
+    val totalMs: Long,
+)
+
+@Serializable
 data class ModelLimitValue(
     val value: Long?,
     /** One of: custom, detected, built_in, unknown. */
@@ -1040,17 +1022,9 @@ data class ModelLimits(
 )
 
 @Serializable
-data class ModelSetting(
-    val model: String,
-    val firstEventMs: Long,
-    val idleMs: Long,
-    val totalMs: Long,
-)
-
-@Serializable
 data class ModelSettings(
-    val fast: ModelSetting,
-    val standard: ModelSetting,
+    val default: String,
+    val deadlines: ModelDeadlines,
     val capabilities: List<ModelCapability>,
 )
 
@@ -1534,7 +1508,7 @@ data class StepSummary(
     val id: String,
     val runId: String?,
     val sessionId: String,
-    /** One of: llm.call, tool.call, capabilities.changed, delegation.routing. */
+    /** One of: llm.call, tool.call, capabilities.changed. */
     val type: String,
     /** One of: running, ok, error, blocked, cancelled, not_executed. */
     val status: String,

@@ -25,7 +25,9 @@ struct AgentCapabilities: Equatable {
     memory = word("memory", "read_write")
     chatHistory = word("chatHistory", "all")
     triggers = word("triggers", agent.canCreateTriggersForOtherAgents == true ? "all" : "own")
-    delegation = word("delegation", "all")
+    // A stored "off" from before every home chat delegated reads as "own".
+    let workers = word("delegation", "all")
+    delegation = workers == "all" ? "all" : "own"
   }
 
   /// Only what differs from `base`.
@@ -142,19 +144,15 @@ enum AgentWords {
     default: "All agents"
     }
   }
+  /// Every home chat hands work to workers, so delegation has no "off".
+  static let delegationScope = ["own", "all"]
   static func delegation(_ value: String) -> String {
-    switch value {
-    case "off": "Disables starting or managing background worker sessions."
-    case "own": "Lets this agent start background worker sessions using itself only."
-    default: "Lets this agent start background worker sessions using any agent."
-    }
+    value == "all"
+      ? "Home hands every task to background workers using this agent or any other agent."
+      : "Home hands every task to background workers using this agent."
   }
   static func delegationLabel(_ value: String) -> String {
-    switch value {
-    case "off": "Off"
-    case "own": "Own workers"
-    default: "Any agent"
-    }
+    value == "all" ? "Any agent" : "Own workers"
   }
 }
 
@@ -170,6 +168,7 @@ struct AgentEditor: View {
   @State private var name: String
   @State private var details: String
   @State private var choice: String
+  @State private var homeChoice: String
   @State private var thinking: String
   @State private var network: String
   @State private var caps: AgentCapabilities
@@ -192,6 +191,7 @@ struct AgentEditor: View {
     _name = State(initialValue: agent.name)
     _details = State(initialValue: agent.description ?? "")
     _choice = State(initialValue: agent.model ?? "")
+    _homeChoice = State(initialValue: agent.homeModel ?? "")
     _thinking = State(initialValue: agent.thinkingLevel ?? "off")
     _network = State(initialValue: agent.networkMode ?? "whitelist")
     _caps = State(initialValue: AgentCapabilities(agent))
@@ -218,8 +218,9 @@ struct AgentEditor: View {
     if trimmedName != base.name { out["name"] = .string(trimmedName) }
     if trimmedDetails != (base.description ?? "") { out["description"] = .string(trimmedDetails) }
     if let saved, trimmedInstructions != saved["instructions"].text { out["instructions"] = .string(trimmedInstructions) }
-    let chosen: String? = choice.isEmpty ? nil : choice
-    if chosen != base.model { out["model"] = chosen.map(Value.string) ?? .null }
+    if !choice.isEmpty, choice != base.model { out["model"] = .string(choice) }
+    let chosenHome: String? = homeChoice.isEmpty ? nil : homeChoice
+    if chosenHome != base.homeModel { out["homeModel"] = chosenHome.map(Value.string) ?? .null }
     if thinking != (base.thinkingLevel ?? "off") { out["thinkingLevel"] = .string(thinking) }
     if network != (base.networkMode ?? "whitelist") { out["networkMode"] = .string(network) }
     let capPatch = caps.patch(from: AgentCapabilities(base))
@@ -307,7 +308,8 @@ struct AgentEditor: View {
   @ViewBuilder private func section(_ tab: AgentTab) -> some View {
     switch tab {
     case .general: general
-    case .model: AgentModelSection(model: model, agentName: base.name, choice: $choice, thinking: $thinking)
+    case .model: AgentModelSection(
+        model: model, agentName: base.name, choice: $choice, homeChoice: $homeChoice, thinking: $thinking)
     case .tools: tools
     case .context: context
     case .automation: automation
@@ -329,7 +331,7 @@ struct AgentEditor: View {
           .background(Ink.card, in: RoundedRectangle(cornerRadius: 6))
           .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(detailsBad ? Ink.error : Ink.divider) }
           .accessibilityLabel("Description")
-        Text("Short summary of what this agent specializes in. Used by delegation routing to decide when to hand work to this agent.")
+        Text("Short summary of what this agent specializes in. Home uses it to choose an agent for a worker when worker delegation allows any agent.")
           .font(.callout).foregroundStyle(Ink.support)
         if detailsBad { InlineError(message: "At most 500 characters (\(trimmedDetails.count) now).") }
       }
@@ -462,7 +464,7 @@ struct AgentEditor: View {
         label: "Triggers", help: AgentWords.triggers(caps.triggers), options: AgentWords.scope,
         title: AgentWords.triggersLabel, selection: $caps.triggers)
       AgentChoiceRow(
-        label: "Worker delegation", help: AgentWords.delegation(caps.delegation), options: AgentWords.scope,
+        label: "Worker delegation", help: AgentWords.delegation(caps.delegation), options: AgentWords.delegationScope,
         title: AgentWords.delegationLabel, selection: $caps.delegation)
     }
   }
@@ -484,6 +486,7 @@ struct AgentEditor: View {
     name = agent.name
     details = agent.description ?? ""
     choice = agent.model ?? ""
+    homeChoice = agent.homeModel ?? ""
     thinking = agent.thinkingLevel ?? "off"
     network = agent.networkMode ?? "whitelist"
     caps = AgentCapabilities(agent)

@@ -4,6 +4,13 @@ export type ReadWriteAccess = (typeof READ_WRITE_ACCESS)[number];
 export const SCOPE_ACCESS = ["off", "own", "all"] as const;
 export type ScopeAccess = (typeof SCOPE_ACCESS)[number];
 
+/**
+ * Whose agent a home chat's workers may use: its own, or any agent. There is no "off": every home chat is a front desk
+ * that hands work to workers.
+ */
+export const DELEGATION_ACCESS = ["own", "all"] as const;
+export type DelegationAccess = (typeof DELEGATION_ACCESS)[number];
+
 /** Per-agent switches controlling which tools, context layers, and side effects the agent may use. */
 export interface AgentCapabilities {
   sandbox: boolean;
@@ -16,7 +23,7 @@ export interface AgentCapabilities {
   memory: ReadWriteAccess;
   chatHistory: ScopeAccess;
   triggers: ScopeAccess;
-  delegation: ScopeAccess;
+  delegation: DelegationAccess;
 }
 
 export type AgentCapabilitiesPatch = Partial<AgentCapabilities>;
@@ -53,6 +60,12 @@ export function resolveAgentCapabilities(
     triggers:
       capabilities?.triggers ??
       (legacyCanCreateTriggersForOtherAgents === true ? "all" : DEFAULT_AGENT_CAPABILITIES.triggers),
-    delegation: capabilities?.delegation ?? DEFAULT_AGENT_CAPABILITIES.delegation,
+    delegation: delegationAccess(capabilities?.delegation),
   };
+}
+
+/** A stored delegation value; the retired "off" (and anything unknown) reads as "own". */
+function delegationAccess(value: unknown): DelegationAccess {
+  if (value === undefined || value === null) return DEFAULT_AGENT_CAPABILITIES.delegation;
+  return value === "all" ? "all" : "own";
 }

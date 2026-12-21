@@ -23,6 +23,7 @@ interface AgentRow {
   description: string;
   avatar: string;
   model: string | null;
+  home_model: string | null;
   thinking_level: ThinkingLevel;
   network_mode: SandboxNetworkMode;
   allowed_connector_ids: string | null;
@@ -46,7 +47,8 @@ const parseCapabilities = (raw: string | null): AgentCapabilitiesPatch | null =>
   }
 };
 
-const toAgent = (r: AgentRow): Agent => {
+/** `defaultModel`: a row written before the agent's model was set reads as the default model for new agents. */
+const toAgent = (r: AgentRow, defaultModel: string): Agent => {
   const capabilities = resolveAgentCapabilities(
     parseCapabilities(r.capabilities_json),
     r.can_create_triggers_for_other_agents === 1,
@@ -56,7 +58,8 @@ const toAgent = (r: AgentRow): Agent => {
     name: r.name,
     ...(r.description ? { description: r.description } : {}),
     avatar: r.avatar,
-    model: r.model,
+    model: r.model ?? defaultModel,
+    homeModel: r.home_model,
     thinkingLevel: r.thinking_level,
     networkMode: r.network_mode,
     allowedConnectorIds: r.allowed_connector_ids === null ? null : JSON.parse(r.allowed_connector_ids),
@@ -71,13 +74,20 @@ const toAgent = (r: AgentRow): Agent => {
 
 export class AgentStore {
   readonly app: AppStore;
+  /**
+   * The model a new agent starts with (models.json `default`). The control plane sets it when it starts and when the
+   * setting changes; empty until then.
+   */
+  defaultModel = "";
 
   constructor(app: AppStore) {
     this.app = app;
   }
 
   listAgents(): Agent[] {
-    return this.app.db.all<AgentRow>("SELECT * FROM agents ORDER BY created_at, id").map(toAgent);
+    return this.app.db
+      .all<AgentRow>("SELECT * FROM agents ORDER BY created_at, id")
+      .map((r) => toAgent(r, this.defaultModel));
   }
 
   getAgentRow(id: string): AgentRow | undefined {
@@ -86,7 +96,7 @@ export class AgentStore {
 
   getAgent(id: string): Agent | undefined {
     const row = this.getAgentRow(id);
-    return row ? toAgent(row) : undefined;
+    return row ? toAgent(row, this.defaultModel) : undefined;
   }
 
   defaultAgentId(): string | undefined {
@@ -122,6 +132,22 @@ export class AgentStore {
       const agent = this.getAgent(agentId)!;
       this.app.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent });
       return agent;
+    });
+  }
+
+  /**
+   * Sets the default model for new agents and gives it to every agent that has no model yet (rows from before each agent
+   * had one). Writes no edit log: nothing the agent used changes.
+   */
+  setDefaultModel(model: string): void {
+    this.defaultModel = model;
+    if (!model) return;
+    this.app.tx(() => {
+      const ids = this.app.db.all<{ id: string }>("SELECT id FROM agents WHERE model IS NULL").map((r) => r.id);
+      if (ids.length === 0) return;
+      this.app.db.run("UPDATE agents SET model = ? WHERE model IS NULL", model);
+      for (const id of ids)
+        this.app.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.getAgent(id)! });
     });
   }
 
@@ -184,7 +210,8 @@ export class AgentStore {
 
   /**
    * Changes an agent's name, model or default profile (the caller has checked the values) and writes one edit log row
-   * per field that actually changed. A null model goes back to the default model. Undefined when there is no such agent.
+   * per field that actually changed. A null home model goes back to the agent's model. Undefined when there is no such
+   * agent.
    */
   updateAgentSettings(agentId: string, patch: AgentSettingsPatch): Agent | undefined {
     return this.app.tx(() => {
@@ -251,6 +278,7 @@ export class AgentStore {
               : JSON.stringify(patch.allowedSpaceIds),
         ],
         ["model", "model", row.model, patch.model],
+        ["homeModel", "home_model", row.home_model, patch.homeModel],
         ["thinkingLevel", "thinking_level", row.thinking_level, patch.thinkingLevel],
         ["networkMode", "network_mode", row.network_mode, patch.networkMode],
         [

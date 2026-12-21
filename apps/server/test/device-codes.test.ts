@@ -15,7 +15,7 @@ afterEach(async () => {
 });
 
 const json = { "content-type": "application/json" };
-const linux = { ...json, "x-rei-client": "linux/2" };
+const linux = { ...json, "x-rei-client": "linux/3" };
 
 async function start(s: TestServer, label = "homeserver", headers: Record<string, string> = linux) {
   const res = await s.host.plane.app.request("/api/auth/device-codes", {
@@ -75,7 +75,7 @@ describe("sign-in by code", () => {
 
     // The credential works as a native bearer and names the device.
     const devices = await server.host.plane.app.request("/api/devices", {
-      headers: { authorization: `Bearer ${token}`, "x-rei-client": "linux/2" },
+      headers: { authorization: `Bearer ${token}`, "x-rei-client": "linux/3" },
     });
     const list = (
       (await devices.json()) as { devices: { id: string; label: string; kind: string; current: boolean }[] }

@@ -16,7 +16,7 @@ import {
   union,
 } from "@earendil-works/pi-schema";
 import type { SessionBrowser, Takeover } from "../browser.ts";
-import { READ_WRITE_ACCESS, SCOPE_ACCESS } from "../capabilities.ts";
+import { DELEGATION_ACCESS, READ_WRITE_ACCESS, SCOPE_ACCESS } from "../capabilities.ts";
 import type {
   Agent,
   Approval,
@@ -79,6 +79,7 @@ export const GrantLengthSchema = oneOf(["once", "session", "web_session", "agent
 
 export const ReadWriteAccessSchema = oneOf(READ_WRITE_ACCESS);
 export const ScopeAccessSchema = oneOf(SCOPE_ACCESS);
+export const DelegationAccessSchema = oneOf(DELEGATION_ACCESS);
 export const AgentCapabilitiesSchema = named(
   "AgentCapabilities",
   obj({
@@ -92,7 +93,7 @@ export const AgentCapabilitiesSchema = named(
     memory: ReadWriteAccessSchema,
     chatHistory: ScopeAccessSchema,
     triggers: ScopeAccessSchema,
-    delegation: ScopeAccessSchema,
+    delegation: DelegationAccessSchema,
   }),
 );
 export const AgentCapabilitiesPatchSchema = obj({
@@ -106,7 +107,7 @@ export const AgentCapabilitiesPatchSchema = obj({
   memory: opt(ReadWriteAccessSchema),
   chatHistory: opt(ScopeAccessSchema),
   triggers: opt(ScopeAccessSchema),
-  delegation: opt(ScopeAccessSchema),
+  delegation: opt(DelegationAccessSchema),
 });
 
 export const AgentSchema = named(
@@ -116,7 +117,8 @@ export const AgentSchema = named(
     name: str(),
     description: opt(str()),
     avatar: str({ description: "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge." }),
-    model: nullable(str()),
+    model: str(),
+    homeModel: nullable(str()),
     thinkingLevel: oneOf(THINKING_LEVELS),
     networkMode: oneOf(SANDBOX_NETWORK_MODES),
     defaultProfile: ProfileNameSchema,

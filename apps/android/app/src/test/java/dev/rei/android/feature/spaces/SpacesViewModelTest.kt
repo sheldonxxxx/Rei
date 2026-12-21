@@ -145,7 +145,7 @@ class SpacesViewModelTest {
         put("tags", JsonArray(tags.map(::JsonPrimitive)))
     }.toString()
 
-    private fun health() = MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+    private fun health() = MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
 
     private fun authState() = MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
 

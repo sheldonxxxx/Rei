@@ -37,7 +37,7 @@ private val triggerOptions = choices(
     "off" to R.string.agents_access_off, "own" to R.string.agents_triggers_own, "all" to R.string.agents_triggers_all,
 )
 private val delegationOptions = choices(
-    "off" to R.string.agents_access_off, "own" to R.string.agents_workers_own, "all" to R.string.agents_workers_all,
+    "own" to R.string.agents_workers_own, "all" to R.string.agents_workers_all,
 )
 private val historyOptions = choices(
     "off" to R.string.agents_access_off, "own" to R.string.agents_history_own, "all" to R.string.agents_history_all,
@@ -219,9 +219,8 @@ internal fun AgentAutomation(access: AgentAccess, enabled: Boolean, update: (Age
             }, access, enabled, update, dividerBelow = true)
         CapabilityChoice(AgentCapability.Delegation, R.string.agents_worker_access, delegationOptions,
             when (access[AgentCapability.Delegation]) {
-                "off" -> R.string.agents_workers_off_help
-                "own" -> R.string.agents_workers_own_help
-                else -> R.string.agents_workers_all_help
+                "all" -> R.string.agents_workers_all_help
+                else -> R.string.agents_workers_own_help
             }, access, enabled, update)
     }
     SettingsGroup {

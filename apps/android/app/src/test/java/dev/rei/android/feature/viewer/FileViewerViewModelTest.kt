@@ -90,7 +90,7 @@ class FileViewerViewModelTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> when (request.method) {
                         "GET" -> MockResponse().setBody(detailJson())
@@ -156,7 +156,7 @@ class FileViewerViewModelTest {
             val contentAuthorization = AtomicReference<String?>()
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> MockResponse().setBody(audioDetailJson())
                     "/api/files/f1/versions/v1/content" -> {
@@ -188,7 +188,7 @@ class FileViewerViewModelTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> MockResponse().setBody(audioDetailJson())
                     "/api/files/f1/versions/v1/content" -> MockResponse().setResponseCode(503)
@@ -235,7 +235,7 @@ class FileViewerViewModelTest {
             val contentAuthorization = AtomicReference<String?>()
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 13))
                     "/api/files/f1/versions/v2/content" -> {
@@ -274,7 +274,7 @@ class FileViewerViewModelTest {
             val contentRequests = java.util.concurrent.atomic.AtomicInteger()
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 100L * 1024 * 1024 + 1))
                     "/api/files/f1/versions/v2/content" -> {
@@ -304,7 +304,7 @@ class FileViewerViewModelTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
-                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/files/f1" -> MockResponse().setBody(videoDetailJson(videoSize = 13))
                     else -> MockResponse().setResponseCode(404)

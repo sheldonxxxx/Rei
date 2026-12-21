@@ -10,7 +10,7 @@ import { outsideSources, wrapUntrusted } from "../src/pi/untrusted-output.ts";
 import { decide, tool as directive, waitPending } from "./helpers/approvals.ts";
 import { unfence } from "./helpers/fence.ts";
 import type { TestServer } from "./helpers/server.ts";
-import { chat, detail, homeChat, say, settled } from "./helpers/sessions.ts";
+import { chat, detail, say, settled } from "./helpers/sessions.ts";
 import { startWebServer, toolResults, type WebServer } from "./helpers/web.ts";
 
 let server: WebServer | undefined;
@@ -94,15 +94,15 @@ describe("outsideSources", () => {
     summary: () => "",
   });
   catalog.add("web_fetch", policy("read_external"));
-  catalog.add("list_sessions", policy("read_internal"));
+  catalog.add("knowledge_browse", policy("read_internal"));
   catalog.add("demo_send_message", policy("send"));
 
   it("names the read_external tools once, in call order, and a nested codemode call; nothing without calls", () => {
     const calls = (...names: string[]) => ({
       calls: names.map((name, id) => ({ id, name, args: "{}", status: "ok" })),
     });
-    expect(outsideSources(calls("list_sessions", "demo_send_message"), catalog)).toEqual([]);
-    expect(outsideSources(calls("web_fetch", "list_sessions", "web_fetch", "codemode"), catalog)).toEqual([
+    expect(outsideSources(calls("knowledge_browse", "demo_send_message"), catalog)).toEqual([]);
+    expect(outsideSources(calls("web_fetch", "knowledge_browse", "web_fetch", "codemode"), catalog)).toEqual([
       "web_fetch",
       "codemode",
     ]);
@@ -156,8 +156,8 @@ describe("a script's output", () => {
 
   it("is left plain when the script read only internal tools", async () => {
     server = await startWebServer();
-    const id = homeChat(server);
-    await say(server, id, script(`await tools.list_sessions({}); console.log("internal only");`));
+    const id = await chat(server);
+    await say(server, id, script(`await tools.knowledge_browse({}); console.log("internal only");`));
     await settled(server, id, 1);
     const result = scriptResult(server, id);
     expect(result).toContain("internal only");

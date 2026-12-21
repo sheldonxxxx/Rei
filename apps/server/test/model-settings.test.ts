@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { startTestServer } from "./helpers/server.ts";
 
 describe("web model settings", () => {
-  it("reads and saves model defaults and agent chat deadlines", async () => {
+  it("reads an older models.json as its standard model, and saves the default model and the deadlines", async () => {
     const server = await startTestServer({
       modelsJson: {
         fast: { model: "local/fast-model", totalMs: 90_000 },
@@ -16,25 +16,28 @@ describe("web model settings", () => {
       const before = await server.client.get("/api/settings/models");
       expect(before.status).toBe(200);
       expect(before.body).toMatchObject({
-        fast: { model: "local/fast-model", totalMs: 90_000 },
-        standard: { model: "custom/steady", firstEventMs: 50_000, idleMs: 15_000, totalMs: 300_000 },
+        default: "custom/steady",
+        deadlines: { firstEventMs: 50_000, idleMs: 15_000, totalMs: 300_000 },
       });
+      expect(before.body).not.toHaveProperty("fast");
 
       const saved = await server.client.call("PUT", "/api/settings/models", {
-        body: {
-          fast: { model: "gpt-6-luna" },
-          standard: { model: "custom/steady", firstEventMs: 8_000, idleMs: 3_000, totalMs: 120_000 },
-        },
+        body: { default: "gpt-6-luna", deadlines: { firstEventMs: 8_000, idleMs: 3_000 } },
       });
       expect(saved.status).toBe(200);
       expect(saved.body).toMatchObject({
-        fast: { model: "gpt-6-luna", totalMs: 90_000 },
-        standard: { model: "custom/steady", firstEventMs: 8_000, idleMs: 3_000, totalMs: 120_000 },
+        default: "gpt-6-luna",
+        deadlines: { firstEventMs: 8_000, idleMs: 3_000, totalMs: 300_000 },
       });
-      expect(JSON.parse(readFileSync(join(server.dir, "models.json"), "utf8"))).toMatchObject({
-        fast: { model: "gpt-6-luna", totalMs: 90_000 },
-        standard: { model: "custom/steady", firstEventMs: 8_000, idleMs: 3_000, totalMs: 120_000 },
+      expect(JSON.parse(readFileSync(join(server.dir, "models.json"), "utf8"))).toEqual({
+        default: "gpt-6-luna",
+        deadlines: { firstEventMs: 8_000, idleMs: 3_000, totalMs: 300_000 },
       });
+      // A new agent starts with the new default; an existing one keeps its model.
+      const made = await server.client.post("/api/agents", { name: "Fresh", avatar: "bot:cat" });
+      expect(made.body.agent.model).toBe("gpt-6-luna");
+      const agents = (await server.client.get("/api/agents")).body.agents as { name: string; model: string }[];
+      expect(agents.find((a) => a.name !== "Fresh")!.model).toBe("custom/steady");
     } finally {
       await server.destroy();
     }

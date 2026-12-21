@@ -96,7 +96,7 @@ class SpacesRepositoryTest {
             val listCalls = AtomicInteger()
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/spaces" -> {
                         listCalls.incrementAndGet()
@@ -155,7 +155,7 @@ class SpacesRepositoryTest {
             val trashed = summaryJson("trashed", pinned = true, trashedAt = 1234, updatedAt = 1000)
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/spaces" -> json(listJson(always, monday, daytime, unpinned, archived, trashed))
                     else -> MockResponse().setResponseCode(404)
@@ -191,7 +191,7 @@ class SpacesRepositoryTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/spaces" -> {
                         val call = spacesRequests.incrementAndGet()
@@ -267,7 +267,7 @@ class SpacesRepositoryTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
-                    "/api/health" -> json("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                     "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                     "/api/spaces" -> json(
                         listJson(

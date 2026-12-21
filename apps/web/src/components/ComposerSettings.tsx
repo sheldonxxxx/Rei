@@ -21,28 +21,18 @@ export function ComposerSettings({
   onPermissions: () => void;
   permissionRef?: RefObject<HTMLButtonElement | null>;
 }) {
-  // Coming back from Settings (any route change) may have changed the default model.
+  // Coming back from Settings (any route change) may have renamed a provider connection, so the labels are refetched.
   const route = useLocation();
   const [modelOpen, setModelOpen] = useState(false);
-  const [defaultModel, setDefaultModel] = useState<string | null>(null);
   const [modelLabels, setModelLabels] = useState<Record<string, string>>({});
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `route` is the trigger: any route change refetches the default model.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `route` is the trigger: any route change refetches the model labels.
   useEffect(() => {
     let live = true;
     const refresh = () => {
       if (api.getModels)
         void api.getModels().then(
           (catalog) => {
-            if (live) {
-              setModelLabels(catalog.labels ?? {});
-              setDefaultModel(
-                catalog.models.includes(catalog.default)
-                  ? catalog.default
-                  : catalog.models.length
-                    ? "Default unavailable"
-                    : "No models available",
-              );
-            }
+            if (live) setModelLabels(catalog.labels ?? {});
           },
           () => {},
         );
@@ -68,9 +58,7 @@ export function ComposerSettings({
             aria-label="Model and thinking effort"
             onClick={() => setModelOpen(true)}
           >
-            <span className="truncate">
-              {modelLabels[agent.model ?? defaultModel ?? ""] ?? agent.model ?? defaultModel ?? "Default model"}
-            </span>
+            <span className="truncate">{modelLabels[agent.model] ?? agent.model}</span>
             <span className="shrink-0 text-muted-foreground">{effortLabel}</span>
           </Button>
         </Tip>

@@ -34,7 +34,7 @@ For ChatGPT sign-in, choose **Continue with ChatGPT** and complete the OpenAI fl
 
 Agents make and edit images through **Settings → Providers → Images**: sign in to Codex Images for OpenAI's `gpt-image-2`, or use a Gemini provider's image models. Choose the image model, the edit model and default options (aspect ratio, resolution, format, background) there. Ask an agent for an image, or attach one and ask for an edit; the result names any option the provider could not apply, and each image is saved to the Library. See [Images](images.md).
 
-Use **Settings → Models** to set the default model for agent chats, the fast model used for background tasks, and the maximum timeouts for chat model calls. An agent's own model selection overrides the default chat model. Change an agent or default model that uses a connection before removing it; Rei prevents removal while a model setting still refers to that connection.
+Each agent has its own model, chosen in its settings, and may give its home chat a different one (**Home chat model**; a fast model keeps the home chat quick, since it only talks and hands work to workers). Use **Settings → Models** to set the **Default model for new agents**, which chat titles also use unless **Titles** names another, and **Settings → Runtime** for the maximum timeouts of model calls. Change an agent or default model that uses a connection before removing it; Rei prevents removal while a model setting still refers to that connection.
 
 ## Create and configure agents
 

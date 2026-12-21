@@ -1185,7 +1185,11 @@ extension Checks {
     let versions = try FileManager.default.contentsOfDirectory(atPath: servers).sorted().filter {
       FileManager.default.fileExists(atPath: "\(servers)/\($0)/responses.json")
     }
-    guard !versions.isEmpty else { throw ClientError.server("No older server answers in \(servers)") }
+    // None while no released server speaks a supported protocol (fixtures/servers/README.md).
+    guard !versions.isEmpty else {
+      print("SKIP no supported older server answers in \(servers)")
+      return
+    }
     var older = 0
     for version in versions {
       let answers = try JSONDecoder().decode(

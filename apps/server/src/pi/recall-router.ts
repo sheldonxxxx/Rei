@@ -37,11 +37,13 @@ export function createRecallRouterExtension(layers: RecallLayers & { treeId?: st
         const session = layers.store.sessions.sessionByConversation(layers.treeId, String(input.conversationId));
         if (!session) return recallRouterText(layers);
         const caps = layers.store.agents.agentCapabilities(session.agent_id);
+        // The front desk (a home chat) writes only memory; Knowledge pages and Spaces are written by its workers.
+        const frontDesk = session.origin === "home";
         return recallRouterText({
           memory: layers.memory && caps.memory === "read_write",
           history: layers.memory && caps.chatHistory !== "off",
-          knowledge: layers.knowledge && caps.knowledge === "read_write",
-          spaces: Boolean(layers.spaces) && caps.spaces === "read_write",
+          knowledge: !frontDesk && layers.knowledge && caps.knowledge === "read_write",
+          spaces: !frontDesk && Boolean(layers.spaces) && caps.spaces === "read_write",
         });
       }),
     ],

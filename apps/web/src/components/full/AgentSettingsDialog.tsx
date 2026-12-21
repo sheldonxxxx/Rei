@@ -14,6 +14,8 @@ import type {
 import {
   AGENT_DESCRIPTION_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
+  DELEGATION_ACCESS,
+  type DelegationAccess,
   READ_WRITE_ACCESS,
   resolveAgentCapabilities,
   SANDBOX_NETWORK_MODES,
@@ -42,8 +44,10 @@ import { Modal } from "../Modal.tsx";
 import { PageShell } from "../PageShell.tsx";
 import { Tip } from "../Tip.tsx";
 
-/** The picker's value for "no choice, use the default model". */
-const DEFAULT_CHOICE = "";
+/** The Home chat model picker's value for "same as the agent's model" (the API's null). */
+const SAME_AS_AGENT = "";
+const HOME_MODEL_HELP =
+  "The model of this agent's home chat, which answers you and hands work to workers. A fast model keeps it quick.";
 const EFFORT_HELP =
   "Higher effort can improve complex answers but take longer. The model uses its nearest supported effort.";
 const NETWORK_LABEL: Record<SandboxNetworkMode, string> = { block: "Block", whitelist: "Whitelist", any: "Any" };
@@ -68,8 +72,7 @@ const TRIGGERS_LABEL: Record<ScopeAccess, string> = {
   own: "Own triggers",
   all: "All agents",
 };
-const DELEGATION_LABEL: Record<ScopeAccess, string> = {
-  off: "Off",
+const DELEGATION_LABEL: Record<DelegationAccess, string> = {
   own: "Own workers",
   all: "Any agent",
 };
@@ -103,10 +106,9 @@ const TRIGGERS_HELP: Record<ScopeAccess, string> = {
   own: "Lets this agent manage only its own scheduled and event-driven triggers.",
   all: "Lets this agent create, change, pause, and delete triggers for any agent.",
 };
-const DELEGATION_HELP: Record<ScopeAccess, string> = {
-  off: "Disables starting or managing background worker sessions.",
-  own: "Lets this agent start background worker sessions using itself only.",
-  all: "Lets this agent start background worker sessions using any agent.",
+const DELEGATION_HELP: Record<DelegationAccess, string> = {
+  own: "Home hands every task to background workers using this agent.",
+  all: "Home hands every task to background workers using this agent or any other agent.",
 };
 
 type AgentSection = "general" | "tools" | "context" | "automation" | "connectors";
@@ -241,13 +243,15 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   const nameId = useId();
   const descriptionId = useId();
   const modelId = useId();
+  const homeModelId = useId();
   const effortId = useId();
   const effortHelpId = useId();
   const [open, setOpen] = useState(true);
   const changingLook = useRef(false);
   const [name, setName] = useState(agent.name);
   const [description, setDescription] = useState(agent.description ?? "");
-  const [choice, setChoice] = useState(agent.model ?? DEFAULT_CHOICE);
+  const [choice, setChoice] = useState(agent.model);
+  const [homeChoice, setHomeChoice] = useState(agent.homeModel ?? SAME_AS_AGENT);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(agent.thinkingLevel);
   const [networkMode, setNetworkMode] = useState<SandboxNetworkMode>(agent.networkMode);
   const initialCapabilities = resolveAgentCapabilities(agent.capabilities, agent.canCreateTriggersForOtherAgents);
@@ -372,7 +376,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
 
   const trimmed = name.trim();
   const trimmedDescription = description.trim();
-  const chosen = choice === DEFAULT_CHOICE ? null : choice; // null is "the default model"
+  const chosenHome = homeChoice === SAME_AS_AGENT ? null : homeChoice;
   const patch: UpdateAgentRequest = {};
   if (mode === "agent" && trimmed !== agent.name) patch.name = trimmed;
   if (mode === "agent" && trimmedDescription !== (agent.description ?? "")) patch.description = trimmedDescription;
@@ -410,14 +414,14 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
     if (Object.keys(capPatch).length > 0) patch.capabilities = capPatch;
   }
   if (mode === "agent" && saved && instructions.trim() !== saved.instructions) patch.instructions = instructions.trim();
-  if (mode === "model" && chosen !== agent.model) patch.model = chosen;
+  if (mode === "model" && choice !== agent.model) patch.model = choice;
+  if (mode === "model" && chosenHome !== agent.homeModel) patch.homeModel = chosenHome;
   if (mode === "model" && thinkingLevel !== agent.thinkingLevel) patch.thinkingLevel = thinkingLevel;
   const changed = Object.keys(patch).length > 0;
   const nameBad = trimmed.length < 1 || trimmed.length > AGENT_NAME_MAX_CHARS;
   const descriptionBad = trimmedDescription.length > AGENT_DESCRIPTION_MAX_CHARS;
   const options = catalog?.models ?? [];
-  const defaultAvailable = !!catalog && options.includes(catalog.default);
-  const supported = catalog?.thinkingLevels?.[chosen ?? catalog.default];
+  const supported = catalog?.thinkingLevels?.[choice];
   const efforts = THINKING_LEVELS.filter(
     (level) => level === "off" || level === thinkingLevel || !supported || supported.includes(level),
   );
@@ -472,18 +476,9 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               disabled={busy || !options.length}
               onChange={(e) => setChoice(e.target.value)}
             >
-              <option value={DEFAULT_CHOICE} disabled={!defaultAvailable}>
-                {!catalog
-                  ? "Loading models…"
-                  : !options.length
-                    ? "No models available"
-                    : defaultAvailable
-                      ? `Default (${catalog.labels?.[catalog.default] ?? catalog.default})`
-                      : "Default unavailable"}
-              </option>
-              {choice && !options.includes(choice) && options.length > 0 && (
+              {!options.includes(choice) && (
                 <option value={choice} disabled>
-                  Current model unavailable
+                  {!catalog ? "Loading models…" : !options.length ? "No models available" : "Current model unavailable"}
                 </option>
               )}
               {options.map((m) => (
@@ -499,6 +494,29 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
                   ? "Configure a provider in Settings → Providers."
                   : "Applies from the next reply."}
             </FieldDescription>
+          </Field>
+          <Field className="gap-2">
+            <Label htmlFor={homeModelId}>Home chat model</Label>
+            <NativeSelect
+              id={homeModelId}
+              className="w-full"
+              value={homeChoice}
+              disabled={busy || !options.length}
+              onChange={(e) => setHomeChoice(e.target.value)}
+            >
+              <option value={SAME_AS_AGENT}>Same as agent model</option>
+              {homeChoice !== SAME_AS_AGENT && !options.includes(homeChoice) && options.length > 0 && (
+                <option value={homeChoice} disabled>
+                  Current model unavailable
+                </option>
+              )}
+              {options.map((m) => (
+                <option key={m} value={m}>
+                  {catalog?.labels?.[m] ?? m}
+                </option>
+              ))}
+            </NativeSelect>
+            <FieldDescription>{HOME_MODEL_HELP}</FieldDescription>
           </Field>
           <Field className="gap-2">
             <div className="flex items-center gap-1.5">
@@ -616,8 +634,8 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               onChange={(e) => setDescription(e.target.value)}
             />
             <FieldDescription id={`${descriptionId}-help`}>
-              Short summary of what this agent specializes in. Used by delegation routing to decide when to hand work to
-              this agent.
+              Short summary of what this agent specializes in. Home uses it to choose an agent for a worker when worker
+              delegation allows any agent.
             </FieldDescription>
           </Field>
           {/* The field is here from the first paint, disabled until its text arrives: a surface that fetches must reserve
@@ -893,7 +911,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
             help={DELEGATION_HELP[capabilities.delegation]}
             value={capabilities.delegation}
             disabled={busy}
-            options={SCOPE_ACCESS}
+            options={DELEGATION_ACCESS}
             optionLabel={(v) => DELEGATION_LABEL[v]}
             onChange={(delegation) => setCapabilities((c) => ({ ...c, delegation }))}
           />

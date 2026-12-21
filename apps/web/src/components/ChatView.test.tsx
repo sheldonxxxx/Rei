@@ -49,7 +49,8 @@ const agent: Agent = {
   id: "a1",
   name: "Dot",
   avatar: "D",
-  model: null,
+  model: "gpt-6.1-sol",
+  homeModel: null,
   thinkingLevel: "off",
   networkMode: "block",
   defaultProfile: "standard",
@@ -642,7 +643,7 @@ describe("ChatView: permissions and approvals", () => {
     await within(control).findByText("gpt-6.1-sol");
     fireEvent.click(control);
     const dialog = screen.getByRole("dialog", { name: "Model settings" });
-    await within(dialog).findByRole("option", { name: "gpt-6-luna" });
+    await within(dialog).findAllByRole("option", { name: "gpt-6-luna" });
     expect(within(dialog).queryByLabelText("Name")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Model"), { target: { value: "gpt-6-luna" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));

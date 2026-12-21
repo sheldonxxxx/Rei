@@ -26,7 +26,7 @@ struct AgentSettings: View {
                     if agent.id == companionID { Badge(text: "Companion", tone: .accent) }
                   }
                   let detail = agent.description ?? ""
-                  Text(detail.isEmpty ? (agent.model.map { "Model: " + $0 } ?? "Default model") : detail)
+                  Text(detail.isEmpty ? (agent.model.map { "Model: " + $0 } ?? "Model not set") : detail)
                     .font(.callout).foregroundStyle(Ink.support).lineLimit(2)
                 }
               }

@@ -9,7 +9,7 @@ import { until } from "./helpers/client.ts";
 import { startExecServer } from "./helpers/exec.ts";
 import { FakeMcpGateway, tool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
-import { homeChat, say, settled, stepPayloads } from "./helpers/sessions.ts";
+import { chat, say, settled, stepPayloads } from "./helpers/sessions.ts";
 import { toolResults } from "./helpers/web.ts";
 
 let server: TestServer | undefined;
@@ -81,7 +81,7 @@ const MODEL_ONLY = [
 describe("callers of built-in tools", () => {
   it("every built-in tool names its callers, and only the expected ones are model-only", async () => {
     server = await startExecServer({ browserDriver: new FakeBrowser() });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const tools = treeTools(server, id);
@@ -98,7 +98,7 @@ describe("callers of built-in tools", () => {
 
   it("gives scripts a caller error for a model-only tool of each group, and does not list them", async () => {
     server = await startExecServer({ browserDriver: new FakeBrowser() });
-    const id = homeChat(server);
+    const id = await chat(server);
     const probe = [
       "show_surface",
       "start_session",
@@ -124,25 +124,25 @@ return JSON.stringify(out);`,
     for (const name of probe) expect(seen[name], name).not.toBe("called");
     for (const name of probe) expect(seen.listed).not.toContain(name);
     // A tool both may call is still there.
-    expect(outputOf(await run(server, id, `return String(typeof tools.list_sessions)`, 2))).toBe("function");
+    expect(outputOf(await run(server, id, `return String(typeof tools.knowledge_browse)`, 2))).toBe("function");
   });
 });
 
 describe("what a script sees", () => {
   it("leaves _activity out of the declarations", async () => {
     server = await startExecServer({ browserDriver: new FakeBrowser() });
-    const id = homeChat(server);
+    const id = await chat(server);
     const out = await run(
       server,
       id,
-      `const names = ["list_sessions", "bash", "web_fetch", "memory_add"];
+      `const names = ["knowledge_browse", "bash", "web_fetch", "memory_add"];
 const described = await Promise.all(names.map((n) => describeTool(n)));
-const found = await searchTools("list sessions run command", { limit: 20 });
+const found = await searchTools("browse knowledge run command", { limit: 20 });
 return JSON.stringify({ described, found, all: JSON.stringify(ALL_TOOLS) });`,
       1,
     );
     expect(outputOf(out)).not.toContain("_activity");
-    expect(out).toContain("list_sessions");
+    expect(out).toContain("knowledge_browse");
     await say(server, id, "hello");
     await settled(server, id, 2);
     const section = codemodeSection(server, id);
@@ -152,33 +152,22 @@ return JSON.stringify({ described, found, all: JSON.stringify(ALL_TOOLS) });`,
 
   it("groups tools in namespaces", async () => {
     server = await startExecServer({ browserDriver: new FakeBrowser() });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const section = codemodeSection(server, id);
-    for (const name of [
-      "memory",
-      "knowledge",
-      "library",
-      "web",
-      "browser",
-      "sandbox",
-      "sessions",
-      "plugins",
-      "skills",
-      "triggers",
-    ])
+    for (const name of ["memory", "knowledge", "library", "web", "browser", "sandbox", "plugins", "skills", "triggers"])
       expect(section, name).toContain(`- ${name}:`);
   });
 
   it("supports api() discovery and case-insensitive tool access", async () => {
     server = await startExecServer({ browserDriver: new FakeBrowser() });
-    const id = homeChat(server);
+    const id = await chat(server);
     const out = await run(
       server,
       id,
       `const sandbox = String(await api("sandbox"));
-const sessions = await tools.List_Sessions({});
+const sessions = await tools.Knowledge_Browse({});
 return JSON.stringify({
   api: sandbox.includes("tools.bash"),
   bash: typeof tools.Bash,
@@ -197,7 +186,7 @@ describe("connector tools in scripts", () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", structuredClone(NOTES));
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const { store } = server.host.plane;
@@ -285,7 +274,7 @@ describe("connector tools in scripts", () => {
     gw.add("con_notes", "Notes", [tool("search_notes", "Search the user's notes by text.", { readOnlyHint: true })]);
     gw.toolsUnavailable.add("con_notes");
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     const c = (await server.host.plane.mcp.list()).find((x) => x.id === "con_notes")!;
     await server.host.plane.mcp.setProfile("con_notes", "read_only", c.providerIdentity!, c.mcpProfileRevision!, false);
     await say(
@@ -322,7 +311,7 @@ describe("connector tools in scripts", () => {
     gw.add("con_notes", "Notes", [tool("search_notes", "Search the user's notes by text.", { readOnlyHint: true })]);
     gw.toolsUnavailable.add("con_notes");
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, directive("codemode", { code: `await tools.notes.search_notes({ q: "hello" });` }));
     await until(
       async () =>
@@ -350,7 +339,7 @@ describe("connector tools in scripts", () => {
     gw.add("con_empty", "Empty", []);
     gw.add("con_broken", "Broken", [tool("act_broken", "Act.", { readOnlyHint: true })], "error");
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const treeId = server.host.plane.store.sessions.getSessionRow(id)!.tree_id;
@@ -371,7 +360,7 @@ describe("connector tools in scripts", () => {
     const gw = new FakeMcpGateway();
     gw.add("con_mem", "Memory", [tool("peek", "Peek.", { readOnlyHint: true })]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     const store = server.host.plane.store;
     store.agents.updateAgentSettings(store.sessions.getSessionRow(id)!.agent_id, {
       allowedConnectorIds: ["con_other"],
@@ -386,7 +375,7 @@ describe("connector tools in scripts", () => {
   it("updates open trees when a pending connector with no tools appears or disappears", async () => {
     const gw = new FakeMcpGateway();
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const treeId = server.host.plane.store.sessions.getSessionRow(id)!.tree_id;
@@ -415,7 +404,7 @@ describe("the codemode section", () => {
     gw.add("con_notes", "Notes", [tool("search_notes", "Search notes.", { readOnlyHint: true })]);
     gw.toolsUnavailable.add("con_notes");
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "one");
     await settled(server, id, 1);
     const before = codemodeSection(server, id);
@@ -441,7 +430,7 @@ describe("the codemode section", () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", [tool("search_notes", "Search notes.", { readOnlyHint: true })]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "one");
     await settled(server, id, 1);
     expect(codemodeSection(server, id)).toContain("- notes:");
@@ -463,7 +452,7 @@ describe("the codemode section", () => {
     gw.add("con_a", "Team Notes!", [tool("search_notes", "Search.", { readOnlyHint: true })]);
     gw.add("con_b", "team-notes", [tool("search_notes", "Search.", { readOnlyHint: true })]);
     server = await startSignedIn({ fetchImpl: gw.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const section = codemodeSection(server, id);

@@ -58,8 +58,8 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
   const [customConnections, setCustomConnections] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
-  // The default models and the typed limits; the limits section below only reads what the server reports.
-  const { dirty, markSaved } = useDirtyBaseline({ fast: settings?.fast, standard: settings?.standard, drafts });
+  // The default model for new agents and the typed limits; the limits section below only reads what the server reports.
+  const { dirty, markSaved } = useDirtyBaseline({ model: settings?.default, drafts });
   useReportUnsaved(dirty);
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
       .then(([next, models, providers]) => {
         if (!active) return;
         setSettings(next);
-        markSaved({ fast: next.fast, standard: next.standard, drafts: {} });
+        markSaved({ model: next.default, drafts: {} });
         setCatalog(models);
         setCustomConnections(
           new Set(
@@ -89,12 +89,12 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
   const modelOptions = catalog?.models ?? [];
   const labelFor = (model: string) => catalog?.labels?.[model] ?? model;
 
-  const updateModel = (tier: "fast" | "standard", model: string) => {
-    setSettings((current) => (current ? { ...current, [tier]: { ...current[tier], model } } : current));
+  const updateModel = (model: string) => {
+    setSettings((current) => (current ? { ...current, default: model } : current));
     setSaved(false);
   };
-  // The limits section works on one model at a time; it starts on the agent chat default.
-  const limitModel = limitChoice ?? settings?.standard.model ?? modelOptions[0] ?? "";
+  // The limits section works on one model at a time; it starts on the default model for new agents.
+  const limitModel = limitChoice ?? settings?.default ?? modelOptions[0] ?? "";
   const capability = settings?.capabilities.find((entry) => entry.id === limitModel);
   const draft: LimitDraft = drafts[limitModel] ?? {};
   const contextText =
@@ -114,15 +114,14 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
     setBusy(true);
     try {
       const next = await api.updateModelSettings({
-        fast: { model: settings.fast.model },
-        standard: { model: settings.standard.model },
+        default: settings.default,
         capabilities: { [model]: { contextWindow: null, maxTokens: null } },
       });
       const remaining = { ...drafts };
       delete remaining[model];
       setSettings(next);
       setDrafts(remaining);
-      markSaved({ fast: next.fast, standard: next.standard, drafts: remaining });
+      markSaved({ model: next.default, drafts: remaining });
       setSaved(true);
     } catch (reason) {
       setError(describeError(reason));
@@ -141,7 +140,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
     try {
       const connection = await api.scanModelLimits(connectionOf);
       const next = await api.getModelSettings();
-      // Only the limits change here, so unsaved edits to the default models are kept.
+      // Only the limits change here, so an unsaved default model is kept.
       setSettings((current) => (current ? { ...current, capabilities: next.capabilities } : current));
       const reported = Object.keys(connection.modelInfo ?? {}).length;
       setScanStatus(
@@ -193,13 +192,12 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
     setBusy(true);
     try {
       const next = await api.updateModelSettings({
-        fast: { model: settings.fast.model },
-        standard: { model: settings.standard.model },
+        default: settings.default,
         ...(limits.capabilities ? { capabilities: limits.capabilities } : {}),
       });
       setSettings(next);
       setDrafts({});
-      markSaved({ fast: next.fast, standard: next.standard, drafts: {} });
+      markSaved({ model: next.default, drafts: {} });
       setSaved(true);
     } catch (reason) {
       setError(describeError(reason));
@@ -210,9 +208,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
 
   const content = (
     <>
-      <p className="m-0 mb-5 text-sm text-muted-foreground">
-        Choose the defaults Rei uses for agent chats and background tasks.
-      </p>
+      <p className="m-0 mb-5 text-sm text-muted-foreground">Choose the model new agents start with.</p>
       {!settings && !error && <p className="m-0 text-sm text-muted-foreground">Loading model settings…</p>}
       {settings && (
         <form className="grid max-w-2xl gap-6" onSubmit={(event) => void save(event)}>
@@ -225,7 +221,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
             <TabsContent value="defaults">
               <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="model-defaults-heading">
                 <h2 id="model-defaults-heading" className="m-0 text-sm font-medium">
-                  Default models
+                  Default model
                 </h2>
                 {!modelOptions.length && (
                   <FieldDescription>
@@ -235,15 +231,15 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
                   </FieldDescription>
                 )}
                 <Field className="gap-2">
-                  <Label htmlFor="model-standard">Agent chats</Label>
+                  <Label htmlFor="model-default">Default model for new agents</Label>
                   <NativeSelect
-                    id="model-standard"
-                    value={settings.standard.model}
+                    id="model-default"
+                    value={settings.default}
                     disabled={busy || !modelOptions.length}
-                    onChange={(event) => updateModel("standard", event.target.value)}
+                    onChange={(event) => updateModel(event.target.value)}
                   >
-                    {!modelOptions.includes(settings.standard.model) && (
-                      <option value={settings.standard.model} disabled>
+                    {!modelOptions.includes(settings.default) && (
+                      <option value={settings.default} disabled>
                         {modelOptions.length ? "Current model unavailable" : "No models available"}
                       </option>
                     )}
@@ -253,28 +249,10 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
                       </option>
                     ))}
                   </NativeSelect>
-                  <FieldDescription>Default model for new agent</FieldDescription>
-                </Field>
-                <Field className="gap-2">
-                  <Label htmlFor="model-fast">Background tasks</Label>
-                  <NativeSelect
-                    id="model-fast"
-                    value={settings.fast.model}
-                    disabled={busy || !modelOptions.length}
-                    onChange={(event) => updateModel("fast", event.target.value)}
-                  >
-                    {!modelOptions.includes(settings.fast.model) && (
-                      <option value={settings.fast.model} disabled>
-                        {modelOptions.length ? "Current model unavailable" : "No models available"}
-                      </option>
-                    )}
-                    {modelOptions.map((model) => (
-                      <option key={model} value={model}>
-                        {labelFor(model)}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                  <FieldDescription>Used for agent design and as the default chat title model.</FieldDescription>
+                  <FieldDescription>
+                    New agents start with this model, and chat titles use it unless Titles names another. Each agent's
+                    own model is set in its settings.
+                  </FieldDescription>
                 </Field>
               </section>
             </TabsContent>
@@ -403,12 +381,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
             <Button
               type="submit"
               className="w-fit"
-              disabled={
-                busy ||
-                !settings ||
-                !modelOptions.includes(settings.standard.model) ||
-                !modelOptions.includes(settings.fast.model)
-              }
+              disabled={busy || !settings || !modelOptions.includes(settings.default)}
             >
               {busy ? "Saving…" : "Save settings"}
             </Button>

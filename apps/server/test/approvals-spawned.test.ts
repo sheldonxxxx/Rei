@@ -99,10 +99,7 @@ describe("approvals of spawned sessions", () => {
     expect((await sessionOf(server, child)).taint.sort()).toEqual(["external", "private"]);
     await settled(server, parent, 2);
     expect((await sessionOf(server, parent)).taint.sort()).toEqual(["external", "private"]);
-    // So now the parent cannot send freely.
-    await askApproval(server, parent, tool("demo_send_message", { to: "ana@example.test", text: "hi" }));
-    const [ap] = await waitPending(server, parent);
-    expect(ap!.lengths).toEqual(["once"]);
+    // The home chat is a front desk with no send tools of its own; the label stays for whatever later reads it.
   });
 
   it("deleting a session cancels its pending approvals", async () => {

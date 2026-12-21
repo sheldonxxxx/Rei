@@ -6,7 +6,6 @@ import {
   bool,
   int,
   lit,
-  map,
   nullable,
   num,
   obj,
@@ -22,14 +21,7 @@ import type { EndTakeoverRequest, EndTakeoverResponse } from "../browser.ts";
 import type { Grant } from "../entities.ts";
 import { GATEWAY_CALLER_SCOPES, type GatewayModelUsage } from "../gateway.ts";
 import type { StorageStatusResponse } from "../memory.ts";
-import type {
-  DelegationRoutingDetails,
-  ScriptCall,
-  StepSummary,
-  ToolOutputPart,
-  WebDocumentResponse,
-  WebFetchDetails,
-} from "../trace.ts";
+import type { ScriptCall, StepSummary, ToolOutputPart, WebDocumentResponse, WebFetchDetails } from "../trace.ts";
 import type {
   CreateTriggerRequest,
   EventSourcesResponse,
@@ -712,7 +704,7 @@ export const StepSummarySchema = named(
     id: str(),
     runId: nullable(str()),
     sessionId: str(),
-    type: oneOf(["llm.call", "tool.call", "capabilities.changed", "delegation.routing"]),
+    type: oneOf(["llm.call", "tool.call", "capabilities.changed"]),
     status: oneOf(["running", "ok", "error", "blocked", "cancelled", "not_executed"]),
     startedAt: num(),
     latencyMs: nullable(num()),
@@ -818,28 +810,6 @@ export const ToolOutputPartSchema = union([
 ]);
 true satisfies Same<Static<typeof ToolOutputPartSchema>, ToolOutputPart>;
 const LoadReasonSchema = oneOf(["group", "ranked", "load"]);
-const DelegationRouteSchema = oneOf(["direct", "delegate_worker", "delegate_agent", "steer_worker", "uncertain"]);
-export const DelegationRoutingDetailsSchema = named(
-  "DelegationRoutingDetails",
-  obj({
-    provider: str(),
-    providerName: opt(str()),
-    model: str(),
-    request: opt(unknown()),
-    route: nullable(DelegationRouteSchema),
-    confidence: nullable(num()),
-    probabilities: opt(map(num())),
-    answers: opt(unknown()),
-    targetAgentId: opt(nullable(str())),
-    targetAgentName: opt(nullable(str())),
-    targetSessionId: opt(nullable(str())),
-    injected: bool(),
-    suggestion: opt(str()),
-    skippedReason: opt(str()),
-    error: opt(str()),
-  }),
-);
-true satisfies Same<Static<typeof DelegationRoutingDetailsSchema>, DelegationRoutingDetails>;
 /** The recorded payloads (`request`, `response`, `input`) are whatever the provider or tool exchanged. */
 export const StepDetailResponseSchema = obj({
   step: StepSummarySchema,
@@ -880,7 +850,6 @@ export const StepDetailResponseSchema = obj({
     }),
   ),
   change: opt(obj({ connectors: arr(str()), added: arr(str()), removed: arr(str()), changed: arr(str()) })),
-  delegation: opt(DelegationRoutingDetailsSchema),
   payloadBytes: int(),
   truncated: bool(),
 });

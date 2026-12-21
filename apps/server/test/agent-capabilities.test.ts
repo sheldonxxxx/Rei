@@ -226,7 +226,6 @@ describe("per-agent capability enforcement", () => {
       memory: "off",
       chatHistory: "off",
       triggers: "off",
-      delegation: "off",
     });
 
     await say(server, homeId, "hi");
@@ -264,11 +263,11 @@ describe("per-agent capability enforcement", () => {
       "search_history",
       "history_context",
       "read_chat",
-      "start_session",
-      "list_sessions",
     ]) {
       expect(homeTools.has(removed), removed).toBe(false);
     }
+    // Delegation cannot be turned off: the home chat is a front desk that hands work to workers.
+    expect(homeTools.has("start_session")).toBe(true);
     expect(homeTools.has("dismiss_event")).toBe(true);
     expect(homeTools.has("search_capabilities")).toBe(true);
 
@@ -284,13 +283,11 @@ describe("per-agent capability enforcement", () => {
       "history",
       "recent",
       "triggers",
-      "delegation",
-      "sessions",
       "recall_router",
     ]) {
       expect(homeSections.has(removedSection), removedSection).toBe(false);
     }
-    expect(homeSections.get("session_role")).toContain("Worker delegation is disabled");
+    expect(homeSections.get("session_role")).toContain("front desk");
 
     // Capabilities index and search_capabilities hide disabled deferred groups (browser, triggers) and built-in skills.
     expect(homeSections.get("capabilities")).not.toContain("- browser:");

@@ -262,7 +262,8 @@ describe("web_fetch", () => {
     expect(s.web.calls).toHaveLength(1);
 
     const helper = s.host.plane.adapter.createAgent({ name: "Helper", avatar: "bot:round", instructions: "Help." });
-    const r = await callTool(s, helper.session.id, "web_fetch", { url });
+    const helperChat = (await s.client.post("/api/sessions", { agentId: helper.agent.id })).body.session.id as string;
+    const r = await callTool(s, helperChat, "web_fetch", { url });
     expect(r.last!.isError).toBe(false);
     expect(s.web.calls).toHaveLength(2);
     expect(rows()).toHaveLength(2);
@@ -879,10 +880,11 @@ describe("web_fetch stored copies and the policy", () => {
     expect(s.web.calls).toHaveLength(1);
 
     const helper = s.host.plane.adapter.createAgent({ name: "Helper", avatar: "bot:round", instructions: "Help." });
-    await setProfile(s, helper.session.id, "strict");
-    s.host.plane.store.sessions.addTaint(helper.session.id, ["private"]);
-    await askApproval(s, helper.session.id, tool("web_fetch", { url: GUIDE_URL }));
-    expect((await waitPending(s, helper.session.id, 1))[0]).toMatchObject({ actionClass: "send" });
+    const helperChat = (await s.client.post("/api/sessions", { agentId: helper.agent.id })).body.session.id as string;
+    await setProfile(s, helperChat, "strict");
+    s.host.plane.store.sessions.addTaint(helperChat, ["private"]);
+    await askApproval(s, helperChat, tool("web_fetch", { url: GUIDE_URL }));
+    expect((await waitPending(s, helperChat, 1))[0]).toMatchObject({ actionClass: "send" });
   });
 
   it("fails without fetching when the copy expires between the decision and the read", async () => {

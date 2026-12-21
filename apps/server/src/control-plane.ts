@@ -1,4 +1,4 @@
-import { type ProviderConnection, SURFACE_LIMITS } from "@rei/protocol";
+import { SURFACE_LIMITS } from "@rei/protocol";
 import type { Hono } from "hono";
 import { AttachmentService } from "./attachments/service.ts";
 import { AuthService, type SetupCodeStore } from "./auth/service.ts";
@@ -37,11 +37,10 @@ import { Embedder, type EmbedderConfig, type EmbedderDeps } from "./memory/embed
 import { MemoryService, type MemoryServiceDeps } from "./memory/service.ts";
 import { NotificationService } from "./notify/service.ts";
 import { PiAdapter } from "./pi/adapter.ts";
-import { type BehaviorDefaults, behaviorSettings, updateBehavior } from "./pi/behavior-settings.ts";
+import { type BehaviorDefaults, behaviorSettings } from "./pi/behavior-settings.ts";
 import { ModelCatalog } from "./pi/catalog.ts";
 import { savedTimeZone } from "./pi/clock-context.ts";
 import { type CodemodeLimits, CodemodeRuntime, DEFAULT_CODEMODE_LIMITS } from "./pi/codemode.ts";
-import { createGatewayDecisionClient, type DecisionClient } from "./pi/delegation-router.ts";
 import { type ModelsConfigSource, parseModelsConfig } from "./pi/model-config.ts";
 import { createModelRuntime, type StandinSource } from "./pi/models.ts";
 import { createPolicyExtension, ToolCatalog } from "./pi/policy-ext.ts";
@@ -264,11 +263,6 @@ export interface ControlPlaneDeps {
     deviceCallTimeoutMs?: number;
     deviceMaxTotalTimeoutMs?: number;
   };
-  /** Tests: override the decision model client or provider connections used for Home delegation routing. */
-  delegationRouter?: {
-    decisionClient?: DecisionClient;
-    listConnections?: () => Promise<ProviderConnection[]>;
-  };
   /**
    * The embedder's outside pieces (the Node host reads its key file; tests pass a fake fetch) and, for tests, the
    * indexer's timers and batch sizes, and the cosine floor Knowledge meaning search uses with a fake embedder (whose
@@ -349,14 +343,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   };
   const usedModels = async (id: string): Promise<string[]> => {
     const modelConfig = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
-    const routing = behaviorSettings(store, behaviorDefaults).delegationRouting;
-    const choices = [
-      ...store.modelsInUse(),
-      modelConfig.fast.model,
-      modelConfig.standard.model,
-      store.metaGet("title_model"),
-      routing.enabled ? routing.model : null,
-    ].filter((value): value is string => !!value);
+    const choices = [...store.modelsInUse(), modelConfig.default, store.metaGet("title_model")].filter(
+      (value): value is string => !!value,
+    );
     return [
       ...new Set(
         choices.flatMap((choice) => {
@@ -379,20 +368,16 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       for (const old of from) {
         for (const agentId of store.agentIdsUsingModel(`${id}/${old}`))
           store.agents.updateAgentSettings(agentId, { model: target });
+        for (const agentId of store.agentIdsUsingHomeModel(`${id}/${old}`))
+          store.agents.updateAgentSettings(agentId, { homeModel: target });
         if (swap(store.metaGet("title_model"), old)) store.metaSet("title_model", target);
-        const currentRouting = behaviorSettings(store, behaviorDefaults).delegationRouting;
-        if (swap(currentRouting.model ?? undefined, old)) {
-          updateBehavior(store, behaviorDefaults, { delegationRouting: { model: target } });
-        }
       }
       const current = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
-      let touched = false;
-      for (const tier of ["fast", "standard"] as const)
-        if (from.some((old) => swap(current[tier].model, old))) {
-          current[tier] = { ...current[tier], model: target };
-          touched = true;
-        }
-      if (touched) await deps.modelsConfig.write?.(current);
+      if (from.some((old) => swap(current.default, old))) {
+        current.default = target;
+        await deps.modelsConfig.write?.(current);
+        store.agents.setDefaultModel(target);
+      }
     },
   });
   const runtime = await createModelRuntime({
@@ -409,7 +394,10 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   providers.onChanged = async (connections) => runtime.configureProviders(connections);
   runtime.setOutputCap(behaviorSettings(store, behaviorDefaults).generation.maxOutputTokens);
   runtime.setNativeSearch(behaviorSettings(store, behaviorDefaults).search.useOpenAiNativeSearch);
-  runtime.setModelOverrides(parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined)).overrides);
+  const startupModels = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
+  runtime.setModelOverrides(startupModels.overrides);
+  // Every agent has a model: new ones start with the default, and older rows without one get it now.
+  store.agents.setDefaultModel(startupModels.default);
   const egress = new EgressService({ store, log });
   // Linked devices (ADR 0033): they lend MCP servers to the connectors, their browser to the browser tools and their
   // folders to the file and command tools of the chats bound to one.
@@ -548,19 +536,6 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     mcp: { service: mcp, directory: connectorTools },
     limits: { maxModelCallsPerRun: config.maxModelCallsPerRun, maxRunMs: config.maxRunMs },
     codemode,
-    delegationRouter: {
-      maxActiveChildren: config.maxActiveChildren,
-      listConnections: deps.delegationRouter?.listConnections ?? (() => providers.read().then((r) => r.connections)),
-      decisionClient:
-        deps.delegationRouter?.decisionClient ??
-        (config.gatewayUrl
-          ? createGatewayDecisionClient({
-              gatewayUrl: config.gatewayUrl,
-              token: () => deps.standin.read(),
-              ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
-            })
-          : undefined),
-    },
     web: {
       egress,
       documents: webDocuments,
@@ -798,7 +773,12 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     gatewayUrl: config.gatewayUrl,
     fetchImpl: deps.fetchImpl,
   });
-  const modelCatalog = new ModelCatalog({ store, modelsConfig: deps.modelsConfig, runtime });
+  const modelCatalog = new ModelCatalog({
+    store,
+    modelsConfig: deps.modelsConfig,
+    runtime,
+    onDefaultModel: (model) => store.agents.setDefaultModel(model),
+  });
   let knowledgeSweep: ReturnType<typeof setInterval> | undefined;
   const eventReceiver = eventSources
     ? new EventReceiver({

@@ -2,6 +2,7 @@
 // tool groups natively (Pi's control.addTools), by query or by exact name, plus the skills it suggests.
 
 import { afterEach, describe, expect, it } from "vitest";
+import { FRONT_DESK_DROPPED_EXTENSIONS } from "../src/capabilities/agent-access.ts";
 import { ToolGroups } from "../src/capabilities/groups.ts";
 import { ALSO_RELEVANT, searchCapabilitiesTool } from "../src/capabilities/search.ts";
 import { droppedExtensions } from "../src/pi/trees.ts";
@@ -49,6 +50,15 @@ const CORE_WORKER = [
   "save_skill",
   "search_capabilities",
 ];
+// What the front desk keeps of the core groups.
+const FRONT_DESK = [
+  "memory_add",
+  "search_history",
+  "search_library",
+  "read_library_file",
+  "knowledge_search",
+  "search_capabilities",
+];
 const DEFERRED = ["list_triggers", "create_trigger", "update_trigger", "delete_trigger", "list_plugins", "read_plugin"];
 
 describe("tool groups", () => {
@@ -67,10 +77,10 @@ describe("tool groups", () => {
     expect(groups.deferredGroups()).toEqual(["triggers"]);
   });
 
-  it("drops the session tools outside the home chat and report() outside trigger runs", () => {
-    expect(droppedExtensions("home")).toEqual(["trigger_run"]);
-    expect(droppedExtensions("trigger")).toEqual(["sessions", "home_events", "delegation_router"]);
-    expect(droppedExtensions("user")).toEqual(["sessions", "home_events", "delegation_router", "trigger_run"]);
+  it("drops the work tools in the home chat, the session tools outside it and report() outside trigger runs", () => {
+    expect(droppedExtensions("home")).toEqual([...FRONT_DESK_DROPPED_EXTENSIONS, "trigger_run"]);
+    expect(droppedExtensions("trigger")).toEqual(["sessions", "home_events"]);
+    expect(droppedExtensions("user")).toEqual(["sessions", "home_events", "trigger_run"]);
   });
 });
 
@@ -86,10 +96,11 @@ describe("the tools each chat is offered", () => {
 
     const atHome = lastOffered(s, home);
     const inWorker = lastOffered(s, worker);
-    for (const name of CORE_WORKER) {
-      expect(atHome.has(name), `home: ${name}`).toBe(true);
-      expect(inWorker.has(name), `worker: ${name}`).toBe(true);
-    }
+    for (const name of CORE_WORKER) expect(inWorker.has(name), `worker: ${name}`).toBe(true);
+    // The home chat is a front desk: it talks, remembers, reads and coordinates, and does no work itself.
+    for (const name of FRONT_DESK) expect(atHome.has(name), `home: ${name}`).toBe(true);
+    for (const name of CORE_WORKER.filter((n) => !FRONT_DESK.includes(n)))
+      expect(atHome.has(name), `home: ${name}`).toBe(false);
     for (const name of ["start_session", "list_sessions", "cancel_session"]) {
       expect(atHome.has(name), `home: ${name}`).toBe(true);
       expect(inWorker.has(name), `worker: ${name}`).toBe(false);

@@ -5,9 +5,9 @@ import Foundation
 /// The published contract's shapes. Missing optional fields decode as nil; required ones must be present.
 enum APIModels {
   /// The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol.
-  static let protocolVersion = 2
+  static let protocolVersion = 3
   /// The oldest server protocolVersion these models read; an older server is asked to update.
-  static let minServerProtocol = 1
+  static let minServerProtocol = 3
 
   struct A2uiAction: Decodable, Sendable {
     let version: String
@@ -33,7 +33,8 @@ enum APIModels {
     let description: String?
     /// `bot:<id>`, a `data:image/...` picture, or an emoji or short badge.
     let avatar: String
-    let model: String?
+    let model: String
+    let homeModel: String?
     /// One of: off, minimal, low, medium, high, xhigh, max.
     let thinkingLevel: String
     /// One of: block, whitelist, any.
@@ -66,7 +67,7 @@ enum APIModels {
     let chatHistory: String
     /// One of: off, own, all.
     let triggers: String
-    /// One of: off, own, all.
+    /// One of: own, all.
     let delegation: String
   }
 
@@ -175,11 +176,6 @@ enum APIModels {
     let whenBusy: String
   }
 
-  struct BehaviorDelegationRouting: Decodable, Sendable {
-    let enabled: Bool
-    let model: String?
-  }
-
   struct BehaviorDevices: Decodable, Sendable {
     let downloadLimitMiB: Int
   }
@@ -220,7 +216,6 @@ enum APIModels {
     let generation: BehaviorGeneration
     let discovery: BehaviorDiscovery
     let search: BehaviorSearch
-    let delegationRouting: BehaviorDelegationRouting
     let chat: BehaviorChat
     let devices: BehaviorDevices
   }
@@ -316,24 +311,6 @@ enum APIModels {
     let compaction: Value?
     let manualCompaction: Value?
     let runFailure: Value?
-  }
-
-  struct DelegationRoutingDetails: Decodable, Sendable {
-    let provider: String
-    let providerName: String?
-    let model: String
-    let request: Value?
-    let route: String?
-    let confidence: Double?
-    let probabilities: [String: Double]?
-    let answers: Value?
-    let targetAgentId: String?
-    let targetAgentName: String?
-    let targetSessionId: String?
-    let injected: Bool
-    let suggestion: String?
-    let skippedReason: String?
-    let error: String?
   }
 
   struct DeliveryChannel: Decodable, Sendable {
@@ -930,6 +907,12 @@ enum APIModels {
     let thinkingLevels: [String: [String]]?
   }
 
+  struct ModelDeadlines: Decodable, Sendable {
+    let firstEventMs: Int
+    let idleMs: Int
+    let totalMs: Int
+  }
+
   struct ModelLimitValue: Decodable, Sendable {
     let value: Int?
     /// One of: custom, detected, built_in, unknown.
@@ -941,16 +924,9 @@ enum APIModels {
     let maxTokens: Int?
   }
 
-  struct ModelSetting: Decodable, Sendable {
-    let model: String
-    let firstEventMs: Int
-    let idleMs: Int
-    let totalMs: Int
-  }
-
   struct ModelSettings: Decodable, Sendable {
-    let fast: ModelSetting
-    let standard: ModelSetting
+    let `default`: String
+    let deadlines: ModelDeadlines
     let capabilities: [ModelCapability]
   }
 
@@ -1391,7 +1367,7 @@ enum APIModels {
     let id: String
     let runId: String?
     let sessionId: String
-    /// One of: llm.call, tool.call, capabilities.changed, delegation.routing.
+    /// One of: llm.call, tool.call, capabilities.changed.
     let type: String
     /// One of: running, ok, error, blocked, cancelled, not_executed.
     let status: String

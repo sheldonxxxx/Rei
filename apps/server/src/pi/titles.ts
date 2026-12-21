@@ -79,7 +79,7 @@ export class TitleService {
     return {
       enabled: this.#d.store.metaGet(ENABLED_KEY) !== "0",
       model: this.#d.store.metaGet(MODEL_KEY) ?? null,
-      default: config.fast.model,
+      default: config.default,
     };
   }
 

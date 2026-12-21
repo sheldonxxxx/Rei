@@ -160,7 +160,7 @@ describe("signing in with a passkey", () => {
     const finish = await client.post(
       "/api/auth/passkeys/login",
       { challengeId: start.body.challengeId, response: key.assert(start.body.options, RP_ID, ORIGIN) },
-      { headers: { origin: ORIGIN, "x-rei-client": "ios/1" } },
+      { headers: { origin: ORIGIN, "x-rei-client": "ios/3" } },
     );
     expect(finish.status).toBe(200);
     expect(finish.body.token).toEqual(expect.any(String));
@@ -264,7 +264,7 @@ describe("Android passkeys", () => {
   const RP = "rei.example.com";
   const APP_ORIGIN = `android:apk-key-hash:${"A".repeat(43)}`;
   const OTHER_ORIGIN = `android:apk-key-hash:${"E".repeat(43)}`;
-  const headers = { "x-rei-client": "android/1" };
+  const headers = { "x-rei-client": "android/3" };
 
   it("requires explicit Android configuration even when a web passkey exists", async () => {
     server = await startTestServer();

@@ -73,7 +73,7 @@ async function nativeLogin(s: Server, kind = "macos"): Promise<{ deviceId: strin
   s.clock.advance(31_000);
   const res = await s.host.plane.app.request("/api/auth/login", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-rei-client": `${kind}/1` },
+    headers: { "content-type": "application/json", "x-rei-client": `${kind}/3` },
     body: JSON.stringify({ password: PASSWORD, totpCode: await totpCode(s.totpSecret, s.clock.now()) }),
   });
   const body = (await res.json()) as { deviceId: string; token: string };
@@ -127,7 +127,7 @@ const devices = async (s: Server, token: string) =>
   (
     (await (
       await s.host.plane.app.request("/api/devices", {
-        headers: { authorization: `Bearer ${token}`, "x-rei-client": "macos/1" },
+        headers: { authorization: `Bearer ${token}`, "x-rei-client": "macos/3" },
       })
     ).json()) as { devices: { id: string; kind: string; link: unknown }[] }
   ).devices;

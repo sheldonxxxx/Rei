@@ -105,7 +105,7 @@ it("hides Sandbox network when Sandbox is switched off and preserves edits acros
   fireEvent.change(screen.getByLabelText("Knowledge"), { target: { value: "read" } });
   fireEvent.change(screen.getByLabelText("Chat history"), { target: { value: "own" } });
   goSection("Automation");
-  fireEvent.change(screen.getByLabelText("Worker delegation"), { target: { value: "off" } });
+  fireEvent.change(screen.getByLabelText("Worker delegation"), { target: { value: "own" } });
   goSection("General");
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Researcher");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -116,7 +116,7 @@ it("hides Sandbox network when Sandbox is switched off and preserves edits acros
         sandbox: false,
         knowledge: "read",
         chatHistory: "own",
-        delegation: "off",
+        delegation: "own",
       },
     }),
   );
@@ -147,12 +147,12 @@ it("keeps mode='model' as a compact dialog without section nav", () => {
   expect(screen.getByRole("heading", { name: "Model settings" })).toBeTruthy();
 });
 
-it("shows a connection-scoped default by its provider name", async () => {
+it("shows a connection-scoped model by its provider name", async () => {
   const model = "671dbe61-644/deepseek-v4.1-flash";
   render(
     <AgentSettingsDialog
       mode="model"
-      agent={agent()}
+      agent={agent({ model })}
       api={
         {
           getModels: vi.fn().mockResolvedValue({
@@ -166,9 +166,10 @@ it("shows a connection-scoped default by its provider name", async () => {
       onChangeLook={() => {}}
     />,
   );
-  expect(await screen.findByRole("option", { name: "Default (opencode/deepseek-v4.1-flash)" })).toBeTruthy();
+  const options = await screen.findAllByRole("option", { name: "opencode/deepseek-v4.1-flash" });
   // The value keeps the routing id; only the text is friendly.
-  expect((screen.getByRole("option", { name: "opencode/deepseek-v4.1-flash" }) as HTMLOptionElement).value).toBe(model);
+  expect(options.map((option) => (option as HTMLOptionElement).value)).toEqual([model, model]);
+  expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe(model);
 });
 
 it("restores all connectors and preserves an existing list on load failure", async () => {

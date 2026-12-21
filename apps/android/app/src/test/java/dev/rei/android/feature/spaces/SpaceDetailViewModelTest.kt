@@ -99,7 +99,7 @@ class SpaceDetailViewModelTest {
     ): Triple<SessionRepository, SpacesRepository, SpaceDetailViewModel> {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.path?.substringBefore('?') ?: request.path) {
-                "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":2,"minClientProtocol":1}""")
+                "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
                 "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
                 "/api/spaces" -> MockResponse().setBody("""{"spaces":[${spaceJson(revision = 3)}],"trashedCount":1}""")
                 else -> dispatch(request)

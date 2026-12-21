@@ -1,6 +1,6 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
-import { obj, opt, str } from "@earendil-works/pi-schema";
+import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "./callers.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "./policy-ext.ts";
@@ -19,6 +19,8 @@ export interface SessionHost {
     brief: string;
     title?: string;
     agent?: string;
+    /** "recent": the last messages of the calling chat go to the worker verbatim after the brief. */
+    context?: "recent";
   }): Promise<ToolText>;
   messageSession(input: { caller: SessionRow; callId: string; sessionId: string; text: string }): Promise<ToolText>;
   cancelSession(input: { caller: SessionRow; sessionId: string }): Promise<ToolText>;
@@ -30,9 +32,9 @@ export interface SessionHostRef {
   current: SessionHost | undefined;
 }
 
-const DELEGATE_WORK =
-  "- Answer immediate requests and quick lookups here. For longer multi-step work, start a worker early with a self-contained brief so this chat stays available.\n" +
-  "- When a <delegation-suggestion> block precedes a user message, treat it as an advisory routing hint; prefer it unless the full conversation context clearly calls for a different choice.";
+const FRONT_DESK =
+  "- You have no tools for doing work: no web, files, commands, browser, connectors, code, images or skills. Answer directly only what the conversation, memory, Knowledge, the Library and past chats already hold, and handle reminders and schedules with the trigger tools.\n" +
+  "- Anything else (looking something up, reading a page or file, coding, using a connector or the browser, making an image or a document, following a skill) goes to a worker. Call start_session at once with a self-contained brief: the goal, every constraint and preference the user gave, the links involved and what a finished result looks like. Files the user attached and skills they picked on this message go to a worker using your agent with the brief. When the request relies on what was said earlier, also pass context 'recent' so the worker reads the last messages of this chat. Do not ask the user to wait while you plan; the worker plans.";
 const STEER_WORKER =
   "- Treat a follow-up that changes an existing assignment or answers its question as an update to the same worker. Use message_session with the changed constraints in the user's own words where practical. Acknowledge admission briefly and say whether the update is queued. Answer unrelated questions here while workers run. If the target is unclear and multiple assignments fit, ask which task the user means before sending anything. Use list_sessions to check status and cancel_session for explicit cancellation.";
 const DELEGATION_REPORT_LINES = [
@@ -41,20 +43,22 @@ const DELEGATION_REPORT_LINES = [
   "- If the worker needs a decision, ask its focused question in this chat. Explain an actionable failure briefly. Add detail to connect the outcome to the original request or explain gaps.",
   "- Call dismiss_event when nothing in the result is worth the user's attention (for example a routine check that found no change, or the user cancelled or replaced the request): the notice stays and you stay silent.",
 ];
+const HANDOFF =
+  "- After starting a worker, acknowledge the handoff in one sentence and end the turn. The worker reports back here automatically when it finishes the latest update or hits a blocker.";
 
 export const DELEGATION_NOTE = [
-  "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions acting as your own background assistants.",
-  DELEGATE_WORK,
-  "- After starting a worker, acknowledge the handoff in one sentence and end the turn. The worker reports back here automatically when it finishes the latest update or hits a blocker.",
+  "In this home chat, you are the user's front desk: you talk with them, remember, and hand all work to worker sessions acting as your own background assistants.",
+  FRONT_DESK,
+  HANDOFF,
   STEER_WORKER,
-  "- Workers using your agent share your sandbox workspace; a worker using another agent uses that agent's workspace, so include the context it needs in the brief.",
+  "- Workers using your agent share your sandbox workspace; a worker using another agent uses that agent's workspace, so include the context it needs in the brief. Choose another agent only when its description makes it a clearly better fit.",
   ...DELEGATION_REPORT_LINES,
 ].join("\n");
 
 export const DELEGATION_OWN_NOTE = [
-  "In this home chat, you are the user's main conversation point and can delegate work to separate worker sessions using your own agent, acting as your own background assistants.",
-  DELEGATE_WORK,
-  "- After starting a worker, acknowledge the handoff in one sentence and end the turn. The worker reports back here automatically when it finishes the latest update or hits a blocker.",
+  "In this home chat, you are the user's front desk: you talk with them, remember, and hand all work to worker sessions using your own agent, acting as your own background assistants.",
+  FRONT_DESK,
+  HANDOFF,
   STEER_WORKER,
   "- Workers share your sandbox workspace, so include the context it needs in the brief.",
   ...DELEGATION_REPORT_LINES,
@@ -68,12 +72,8 @@ export function createSessionRoleExtension(treeId: string, store: AppStore): Ext
       section("session_role", (input) => {
         const caller = store.sessions.sessionByConversation(treeId, String(input.conversationId));
         if (!caller) return undefined;
-        if (caller.origin === "home") {
-          const delegation = store.agents.agentCapabilities(caller.agent_id).delegation;
-          return delegation === "off"
-            ? "This is your home chat — the main conversation point with the user. Talk with the user and complete requests directly using your tools. When a trigger result ([Trigger result]) arrives, brief the user directly on what matters instead of assuming they will open and read every trigger session by themselves (or call dismiss_event if nothing warrants their attention). Worker delegation is disabled for this agent."
-            : "This is your home chat — the main conversation point with the user. Worker sessions you spawn are your own background assistants, not separate chats the user is expected to monitor. When a worker result ([Session report]) or trigger result ([Trigger result]) arrives, brief the user directly with the key findings and outcomes instead of assuming they will read every session result by themselves (or call dismiss_event if nothing warrants their attention).";
-        }
+        if (caller.origin === "home")
+          return "This is your home chat — the user's front desk. You keep the conversation going and hand every piece of work to worker sessions, your own background assistants; the user is not expected to monitor them. When a worker result ([Session report]) or trigger result ([Trigger result]) arrives, brief the user directly with the key findings and outcomes instead of assuming they will read every session result by themselves (or call dismiss_event if nothing warrants their attention).";
         // A fork of a worker remains a worker even though its origin is now 'fork'.
         if (caller.origin === "spawned" || caller.depth > 0)
           return "This is a worker session. Complete the assigned brief yourself using your tools. Do not delegate to another session. Your final answer is the result. Apply later instructions from Home to the original brief, and let the newest instruction take precedence where they conflict. Return the complete updated result with any remaining limitations. If you need user input to continue, state the focused question for Home to relay.";
@@ -137,11 +137,17 @@ export function createSessionExtension(
       name: "start_session",
       callers: MODEL_ONLY,
       description:
-        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Use it early for longer multi-step work so Home stays available; it returns at once. Give a self-contained brief: the session cannot see this chat.",
+        "Start a separate session that works on a task in the background and reports back to this chat when it finishes. Home has no tools for doing work, so every task goes here; it returns at once. Give a self-contained brief: the session cannot see this chat.",
       parameters: obj({
         brief: str({ description: "What the session should do, with all the context it needs." }),
         title: opt(str({ description: "A short title. Default: the first line of the brief." })),
         agent: opt(str({ description: "Agent id or name to run it. Default: your own agent." })),
+        context: opt(
+          oneOf(["recent"], {
+            description:
+              '"recent": also give the session the last messages of this chat, verbatim. Use it when the request relies on what was said earlier.',
+          }),
+        ),
       }),
       // Safe to run again after a crash because the spawn key (this session + this call id) makes it start one session at most.
       replay: "safe",
@@ -153,6 +159,7 @@ export function createSessionExtension(
             brief: args.brief,
             ...(args.title !== undefined ? { title: args.title } : {}),
             ...(args.agent !== undefined ? { agent: args.agent } : {}),
+            ...(args.context !== undefined ? { context: args.context } : {}),
           }),
         ),
     },
@@ -234,7 +241,7 @@ export function createSessionExtension(
   });
 }
 
-/** Kept separate from `sessions` so a home chat with worker delegation off can still dismiss trigger events. */
+/** The home chat's `dismiss_event`, for session and trigger results. */
 export function createHomeEventsExtension(treeId: string, store: AppStore, catalog: ToolCatalog): Extension {
   const callerOf = (conversationId: unknown): SessionRow | undefined =>
     store.sessions.sessionByConversation(treeId, String(conversationId));

@@ -3,14 +3,15 @@
 // import into a Rei on another machine. Nothing runs a model; a chat imported before is skipped.
 
 import { join } from "node:path";
-import type {
-  AgentsResponse,
-  Attachment,
-  AuthStateResponse,
-  ImportAttachment,
-  ImportLookupResponse,
-  ImportSessionResponse,
-  ImportTranscript,
+import {
+  type AgentsResponse,
+  type Attachment,
+  type AuthStateResponse,
+  clientIdHeader,
+  type ImportAttachment,
+  type ImportLookupResponse,
+  type ImportSessionResponse,
+  type ImportTranscript,
 } from "@rei/protocol";
 import { appUrls, type Ctx } from "../ctx.ts";
 import { convertConversation, type ExportFiles, FileIndex, type LocalTranscript } from "../import/chatgpt.ts";
@@ -18,7 +19,7 @@ import { convertConversation, type ExportFiles, FileIndex, type LocalTranscript 
 /** Rei's limit for one file (ATTACHMENT_MAX_BYTES, 1 GiB); a larger one is named in the chat but not carried. */
 export const IMPORT_FILE_MAX_BYTES = 1024 * 1024 * 1024;
 const LOOKUP_BATCH = 1000;
-const CLIENT = "cli/1";
+const CLIENT = clientIdHeader("cli");
 
 export const IMPORT_HELP = `./rei import chatgpt <export-dir> --agent <agent-id> [options]
 

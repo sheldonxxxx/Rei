@@ -125,16 +125,18 @@ describe("agent settings", () => {
       });
   });
 
-  it("null puts the agent back on the default model, and the change is logged", async () => {
+  it("every agent has a model, a null Home chat model goes back to it, and the changes are logged", async () => {
     server = await startSignedIn();
     const a = await agent();
-    expect(a.model).toBeNull();
-    await patch(a.id, { model: "gpt-6-luna" });
-    expect((await agent()).model).toBe("gpt-6-luna");
-    expect((await patch(a.id, { model: null })).body.agent.model).toBeNull();
+    expect(a).toMatchObject({ model: "gpt-6.1-sol", homeModel: null });
+    expect((await patch(a.id, { model: null })).status).toBe(400);
+    await patch(a.id, { model: "gpt-6-luna", homeModel: "gpt-6-sol" });
+    expect(await agent()).toMatchObject({ model: "gpt-6-luna", homeModel: "gpt-6-sol" });
+    expect((await patch(a.id, { homeModel: null })).body.agent.homeModel).toBeNull();
     expect((await edits()).map((e) => [e.field, e.before, e.after])).toEqual([
-      ["model", "gpt-6-luna", null],
-      ["model", null, "gpt-6-luna"],
+      ["homeModel", "gpt-6-sol", null],
+      ["homeModel", null, "gpt-6-sol"],
+      ["model", "gpt-6.1-sol", "gpt-6-luna"],
     ]);
   });
 
@@ -221,15 +223,16 @@ describe("agent settings", () => {
     const id = await chat(s());
     await say(s(), id, "one");
     await settled(s(), id, 1);
-    expect(gateway.seen[0]!.json).toMatchObject({ model: "gpt-6.1-sol" }); // no choice: the default
-    await patch(a.id, { model: "my-own-model" });
+    expect(gateway.seen[0]!.json).toMatchObject({ model: "gpt-6.1-sol" }); // a new agent's model: the default
+    await patch(a.id, { model: "my-own-model", homeModel: "my-home-model" });
     await say(s(), id, "two");
     await settled(s(), id, 2);
     expect(gateway.seen[1]!.json).toMatchObject({ model: "my-own-model" });
-    await patch(a.id, { model: null });
-    await say(s(), id, "three");
-    await settled(s(), id, 3);
-    expect(gateway.seen[2]!.json).toMatchObject({ model: "gpt-6.1-sol" });
+    // The home chat, the front desk, uses the Home chat model.
+    const home = a.homeSessionId;
+    await say(s(), home, "three");
+    await settled(s(), home, 1);
+    expect(gateway.seen.at(-1)!.json).toMatchObject({ model: "my-home-model" });
   });
 
   it("the new name is what the model is told it is called, from the next call on", async () => {

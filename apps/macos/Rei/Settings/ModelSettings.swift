@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings → Models: the default models for agent chats and background tasks, per-model limits, and which chat models
+/// Settings → Models: the default model for new agents, per-model limits, and which chat models
 /// take audio input.
 struct ModelSettings: View {
   enum Tab: String, CaseIterable {
@@ -26,7 +26,7 @@ struct ModelSettings: View {
   var body: some View {
     VStack(spacing: 0) {
       ProviderTabsPage(
-        title: "Models", lead: "Choose the defaults Rei uses for agent chats and background tasks.",
+        title: "Models", lead: "Choose the model new agents start with.",
         tabs: Tab.allCases.map { ($0, $0.title) }, selection: $tab
       ) { tab in
         switch tab {
@@ -63,8 +63,8 @@ final class ModelSettingsStore {
   var settings: APIModels.ModelSettings?
   var catalog: APIModels.ModelCatalog?
   var loadError: String?
-  var standard = ""
-  var fast = ""
+  /// The default model for new agents.
+  var defaultModel = ""
   var drafts: [String: LimitDraft] = [:]
   var limitModel: String?
   /// Custom endpoint and Gemini connection ids: only those can be scanned for limits.
@@ -79,10 +79,9 @@ final class ModelSettingsStore {
   var options: [String] { catalog?.models ?? [] }
   var dirty: Bool {
     guard let settings else { return false }
-    return standard != settings.standard.model || fast != settings.fast.model
-      || drafts.values.contains { $0 != LimitDraft() }
+    return defaultModel != settings.default || drafts.values.contains { $0 != LimitDraft() }
   }
-  var canSave: Bool { options.contains(standard) && options.contains(fast) }
+  var canSave: Bool { options.contains(defaultModel) }
 
   func label(_ id: String) -> String {
     let text = catalog?.labels?[id] ?? ""
@@ -130,8 +129,7 @@ final class ModelSettingsStore {
 
   private func apply(_ next: APIModels.ModelSettings) {
     settings = next
-    standard = next.standard.model
-    fast = next.fast.model
+    defaultModel = next.default
   }
 
   /// Parses a limit box: empty clears the override (null), a whole number above 0 sets it, anything else is invalid.
@@ -163,24 +161,19 @@ final class ModelSettingsStore {
       }
       capabilities[id] = patch
     }
-    var body: Value = ["fast": ["model": .string(fast)], "standard": ["model": .string(standard)]]
+    var body: Value = ["default": .string(defaultModel)]
     if !capabilities.isEmpty { body["capabilities"] = .object(capabilities) }
     await put(body) { self.drafts = [:] }
   }
 
   /// Removes the limits entered for one model and saves now, so it uses the reported or built-in values again.
   func clearLimits(_ id: String) async {
-    guard let settings else { return }
-    let body: Value = [
-      "fast": ["model": .string(settings.fast.model)], "standard": ["model": .string(settings.standard.model)],
-      "capabilities": .object([id: ["contextWindow": .null, "maxTokens": .null]]),
-    ]
-    let keepStandard = standard
-    let keepFast = fast
+    guard settings != nil else { return }
+    let body: Value = ["capabilities": .object([id: ["contextWindow": .null, "maxTokens": .null]])]
+    let keepDefault = defaultModel
     await put(body) {
       self.drafts[id] = nil
-      self.standard = keepStandard
-      self.fast = keepFast
+      self.defaultModel = keepDefault
     }
   }
 
@@ -205,7 +198,7 @@ final class ModelSettingsStore {
     defer { scanning = false }
     do {
       let result = try await model.api.call("providers/\(connection.segment)/limits/scan", method: "POST", body: [:])
-      // Only the saved settings refresh; unsaved default-model edits stay in standard and fast.
+      // Only the saved settings refresh; an unsaved default-model edit stays in defaultModel.
       settings = try await model.api.call("settings/models").decoded(APIModels.ModelSettings.self)
       let reported = result["modelInfo"].fields.count
       scanStatus = reported > 0
@@ -231,12 +224,11 @@ private struct ModelDefaultsTab: View {
               Button("Open Providers") { AppModel.shared.settings = .providers }
             }
           }
-          picker("Agent chats", help: "The model new agents use unless you choose another for an agent.",
-                 selection: $store.standard)
-          picker("Background tasks", help: "Used for agent design and as the default chat title model.",
-                 selection: $store.fast)
+          picker("Default model for new agents",
+                 help: "New agents start with this model, and chat titles use it unless Titles names another. Each agent’s own model is set in its settings.",
+                 selection: $store.defaultModel)
         } header: {
-          Text("Default models").font(.headline)
+          Text("Default model").font(.headline)
         }
       } else if let error = store.loadError {
         Section { FailureState(message: error) { Task { await store.load() } } }
@@ -279,8 +271,8 @@ private struct ModelLimitsTab: View {
   var body: some View {
     ProviderForm {
       if let settings = store.settings {
-        let current = store.limitModel ?? (settings.standard.model.isEmpty
-          ? store.options.first ?? "" : settings.standard.model)
+        let current = store.limitModel ?? (settings.default.isEmpty
+          ? store.options.first ?? "" : settings.default)
         let capability = store.capability(current)
         Section {
           Picker("Model", selection: Binding(get: { current }, set: { store.limitModel = $0 })) {

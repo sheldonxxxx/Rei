@@ -20,7 +20,7 @@ import dev.rei.android.R
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.api.BehaviorSettingsResponse
 import dev.rei.android.data.api.ContextSettings
-import dev.rei.android.data.api.ModelSetting
+import dev.rei.android.data.api.ModelDeadlines
 import dev.rei.android.data.api.ModelSettings
 import dev.rei.android.data.decodeApi
 import dev.rei.android.ui.UiText
@@ -30,15 +30,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** Everything the page loads: the three settings documents the draft is made from. */
-private data class RuntimeData(val context: ContextSettings, val behavior: BehaviorSettingsResponse, val standard: ModelSetting) {
+private data class RuntimeData(val context: ContextSettings, val behavior: BehaviorSettingsResponse, val deadlines: ModelDeadlines) {
     val sections get() = runtimeSections(context, behavior)
-    fun draft() = runtimeDraft(context, behavior, standard)
+    fun draft() = runtimeDraft(context, behavior, deadlines)
 }
 
 private suspend fun loadRuntime(api: ReiApi) = RuntimeData(
     context = api.request("GET", listOf("api", "settings", "context")).decodeApi<ContextSettings>(),
     behavior = api.request("GET", listOf("api", "settings", "behavior")).decodeApi<BehaviorSettingsResponse>(),
-    standard = api.request("GET", listOf("api", "settings", "models")).decodeApi<ModelSettings>().standard,
+    deadlines = api.request("GET", listOf("api", "settings", "models")).decodeApi<ModelSettings>().deadlines,
 )
 
 /**
@@ -83,14 +83,14 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
             }
             FormGroup(note = if (saved) stringResource(R.string.settings_runtime_saved) else null) {
                 FormButton(stringResource(R.string.settings_runtime_save), enabled = !writes.busy, onClick = {
-                    when (val save = runtimeSave(loaded.sections, current, loaded.standard)) {
+                    when (val save = runtimeSave(loaded.sections, current, loaded.deadlines)) {
                         is RuntimeSave.Invalid -> { tab = save.tab; problem = save.message }
                         is RuntimeSave.Ready -> {
                             problem = null
                             writes.run({ saved = true; data.reload() }) {
                                 api.request("PUT", listOf("api", "settings", "context"), save.context)
                                 api.request("PUT", listOf("api", "settings", "behavior"), save.behavior)
-                                if (save.timeouts != null) api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("standard", save.timeouts) })
+                                if (save.timeouts != null) api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("deadlines", save.timeouts) })
                             }
                         }
                     }
@@ -100,7 +100,7 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
                     writes.run({ saved = true; data.reload() }) {
                         api.request("PUT", listOf("api", "settings", "context"), buildJsonObject { put("compaction", JsonNull); put("home", JsonNull) })
                         api.request("PUT", listOf("api", "settings", "behavior"), runtimeResetBehavior(loaded.behavior))
-                        api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("standard", runtimeResetDeadlines()) })
+                        api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("deadlines", runtimeResetDeadlines()) })
                     }
                 })
             }

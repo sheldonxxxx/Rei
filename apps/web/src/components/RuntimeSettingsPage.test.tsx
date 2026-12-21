@@ -21,7 +21,6 @@ const settings: BehaviorSettings = {
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   devices: { downloadLimitMiB: 100 },
   search: { useOpenAiNativeSearch: false },
-  delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
 };
 const behavior: BehaviorSettingsResponse = {
@@ -30,39 +29,19 @@ const behavior: BehaviorSettingsResponse = {
   ceilings: { maxModelCalls: 500, maxRunMinutes: 1440, maxRetries: 10 },
 };
 
-const standard = { model: "local/chat", firstEventMs: 25_000, idleMs: 45_000, totalMs: 800_000 };
+const deadlines = { firstEventMs: 25_000, idleMs: 45_000, totalMs: 800_000 };
 
 function apiMock() {
   return {
-    getModelSettings: vi.fn().mockResolvedValue({ standard }),
+    getModelSettings: vi.fn().mockResolvedValue({ default: "local/chat", deadlines }),
     updateModelSettings: vi.fn().mockImplementation(async (patch: UpdateModelSettingsRequest) => ({
-      standard: { ...standard, ...patch.standard },
+      default: "local/chat",
+      deadlines: { ...deadlines, ...patch.deadlines },
     })),
     getContextSettings: vi.fn().mockResolvedValue(context),
     updateContextSettings: vi.fn().mockResolvedValue(context),
     getBehaviorSettings: vi.fn().mockResolvedValue(behavior),
     updateBehaviorSettings: vi.fn().mockResolvedValue(behavior),
-    getProviders: vi.fn().mockResolvedValue({
-      connections: [
-        {
-          id: "dec_cf",
-          name: "Cloudflare Decisions",
-          kind: "decision",
-          auth: "api_key",
-          connected: true,
-          decisionApi: "cloudflare",
-          models: ["@cf/cloudflare/clef-flash"],
-        },
-        {
-          id: "chat_1",
-          name: "OpenAI",
-          kind: "openai-compatible",
-          auth: "api_key",
-          connected: true,
-          models: ["gpt-6.1-sol"],
-        },
-      ],
-    }),
   };
 }
 
@@ -121,7 +100,7 @@ describe("RuntimeSettingsPage", () => {
       memory: { injectProfile: true, injectRecent: false, historyHits: 8 },
       search: { useOpenAiNativeSearch: false },
     });
-    expect(api.updateModelSettings).toHaveBeenCalledWith({ standard: { totalMs: 90_000 } });
+    expect(api.updateModelSettings).toHaveBeenCalledWith({ deadlines: { totalMs: 90_000 } });
     expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
   });
 
@@ -189,26 +168,6 @@ describe("RuntimeSettingsPage", () => {
     expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({ chat: { whenBusy: "queue" } });
   });
 
-  it("toggles delegation routing and selects a connected decision model", async () => {
-    const api = setup();
-    await roomForAnswer();
-    openTab("Runs");
-    const toggle = screen.getByRole("switch", { name: "Suggest delegation before Home replies" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    const select = screen.getByLabelText("Decision model") as HTMLSelectElement;
-    expect(select.value).toBe("");
-    // Only decision providers appear in the picker, not chat providers.
-    expect(screen.getByRole("option", { name: "Cloudflare Decisions · @cf/cloudflare/clef-flash" })).toBeTruthy();
-    expect(screen.queryByRole("option", { name: /gpt-6\.1-sol/ })).toBeNull();
-    fireEvent.click(toggle);
-    fireEvent.change(select, { target: { value: "dec_cf/@cf/cloudflare/clef-flash" } });
-    fireEvent.click(save());
-    await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
-    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({
-      delegationRouting: { enabled: true, model: "dec_cf/@cf/cloudflare/clef-flash" },
-    });
-  });
-
   it("does not offer a rendering switch", async () => {
     setup();
     await roomForAnswer();
@@ -233,7 +192,7 @@ describe("RuntimeSettingsPage", () => {
     await waitFor(() => expect(api.updateContextSettings).toHaveBeenCalledWith({ compaction: null, home: null }));
     expect(api.updateBehaviorSettings).toHaveBeenCalledWith(null);
     expect(api.updateModelSettings).toHaveBeenCalledWith({
-      standard: { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 },
+      deadlines: { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 },
     });
   });
 

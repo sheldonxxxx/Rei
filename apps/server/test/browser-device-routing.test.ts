@@ -86,7 +86,7 @@ async function boot() {
   s.clock.advance(31_000);
   const login = await s.host.plane.app.request("/api/auth/login", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-rei-client": "macos/1" },
+    headers: { "content-type": "application/json", "x-rei-client": "macos/3" },
     body: JSON.stringify({ password: PASSWORD, totpCode: await totpCode(s.totpSecret, s.clock.now()) }),
   });
   const { deviceId, token } = (await login.json()) as { deviceId: string; token: string };

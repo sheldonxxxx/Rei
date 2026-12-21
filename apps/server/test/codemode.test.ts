@@ -11,7 +11,7 @@ import { tool as directive } from "./helpers/approvals.ts";
 import { until } from "./helpers/client.ts";
 import { type ExecServer, startExecServer } from "./helpers/exec.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
-import { chat, detail, homeChat, say, settled, stepPayloads } from "./helpers/sessions.ts";
+import { chat, detail, say, settled, stepPayloads } from "./helpers/sessions.ts";
 
 let server: TestServer | undefined;
 afterEach(async () => {
@@ -82,7 +82,7 @@ describe("code mode limits in the configuration", () => {
 describe("code mode", () => {
   it("is on by default: the tool is installed, offered and declared in the prompt", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     expect(installed(server, id)).toContain("codemode");
@@ -91,14 +91,14 @@ describe("code mode", () => {
 
   it("runs the faux script end to end: the result reaches the model and the nested calls are traced", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "/demo codemode");
     const done = await settled(server, id, 1);
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
     const answer = done.messages.filter((m) => m.role === "assistant").at(-1)!.text;
-    expect(answer).toContain("Listed my sessions twice;");
+    expect(answer).toContain("Browsed Knowledge twice;");
     expect(stepsOf(server, id, "codemode")).toHaveLength(1);
-    expect(stepsOf(server, id, "list_sessions")).toHaveLength(2);
+    expect(stepsOf(server, id, "knowledge_browse")).toHaveLength(2);
     expect(stepPayloads(server, id).join("\n")).toContain("codemode");
     await server.host.plane.codemode.idle();
     expect(server.host.plane.codemode.workers).toBe(0);
@@ -106,14 +106,16 @@ describe("code mode", () => {
 
   it("shows a running script's nested calls in the live tools with nested: true", async () => {
     exec = await startExecServer();
-    const id = homeChat(exec);
+    const id = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
     const go = join(exec.dir, "go.txt");
     try {
       await say(
         exec,
         id,
-        script(`await tools.list_sessions({}); await tools.bash({ command: ${JSON.stringify(gated(marker, go))} });`),
+        script(
+          `await tools.knowledge_browse({}); await tools.bash({ command: ${JSON.stringify(gated(marker, go))} });`,
+        ),
       );
       const live = await until(
         async () => {
@@ -134,7 +136,7 @@ describe("code mode", () => {
 
   it("keeps the prompt prefix when unrelated behavior settings change between model calls", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "first");
     await settled(server, id, 1);
     const changed = await server.client.call("PUT", "/api/settings/behavior", {
@@ -156,7 +158,7 @@ describe("code mode", () => {
 
   it("declares codemode as read_internal in the catalog, with the first line of the code as its summary", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, "hello");
     await settled(server, id, 1);
     const policy = server.host.plane.catalog.get("codemode");
@@ -178,7 +180,7 @@ describe("code mode", () => {
     exec = await startExecServer({
       config: { codemode: { timeoutMs: 2_000, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 4 } },
     });
-    const id = homeChat(exec);
+    const id = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
     // The script asks for a longer deadline; the server's limit holds.
     await say(
@@ -200,7 +202,7 @@ describe("code mode", () => {
     server = await startSignedIn({
       config: { codemode: { timeoutMs: 60_000, memoryLimitBytes: 16 * 1024 * 1024, maxWorkers: 4 } },
     });
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, script("const keep = []; while (true) keep.push(new Array(100000).fill(1));"));
     await settled(server, id, 1);
     const texts = (await detail(server, id)).messages.map((m) => m.text).join("\n");
@@ -213,7 +215,7 @@ describe("code mode", () => {
     exec = await startExecServer({
       config: { codemode: { timeoutMs: 60_000, memoryLimitBytes: 128 * 1024 * 1024, maxWorkers: 1 } },
     });
-    const first = homeChat(exec);
+    const first = await chat(exec);
     const second = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
     const go = join(exec.dir, "go.txt");
@@ -234,20 +236,20 @@ describe("code mode", () => {
 
   it("resumes a running script after a restart without repeating its finished calls", async () => {
     exec = await startExecServer();
-    const id = homeChat(exec);
+    const id = await chat(exec);
     const marker = join(exec.dir, "marker.txt");
     await say(
       exec,
       id,
       script(
-        `await tools.list_sessions({});
+        `await tools.knowledge_browse({});
          try { await tools.bash({ command: ${JSON.stringify(slow(marker, 20))} }); } catch (e) { console.log("bash was cut short"); }
-         await tools.list_sessions({});
+         await tools.knowledge_browse({});
          console.log("finished");`,
       ),
     );
     await until(async () => (started(marker) > 0 ? true : undefined), 15_000, "the script to start its slow call");
-    expect(stepsOf(exec, id, "list_sessions")).toHaveLength(1);
+    expect(stepsOf(exec, id, "knowledge_browse")).toHaveLength(1);
     const { dir, cookie } = { dir: exec.dir, cookie: exec.client.cookie };
     await exec.stop();
     exec = await startExecServer({ dir, cookie });
@@ -255,7 +257,7 @@ describe("code mode", () => {
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
     expect(done.messages.filter((m) => m.role === "assistant").at(-1)!.text).toContain("finished");
     // The script went on from where it was: the first call ran once, the command once, the last call once.
-    expect(stepsOf(exec, id, "list_sessions")).toHaveLength(2);
+    expect(stepsOf(exec, id, "knowledge_browse")).toHaveLength(2);
     expect(started(marker)).toBe(1);
     await exec.host.plane.codemode.idle();
     expect(exec.host.plane.codemode.workers).toBe(0);

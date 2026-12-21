@@ -33,7 +33,9 @@ describe("create agent", () => {
     const { agent, session } = res.body as { agent: Agent; session: Session };
     expect(agent).toMatchObject({
       name: "News Reporter",
-      model: null,
+      // A new agent starts with the default model for new agents, and its home chat uses it.
+      model: "gpt-6.1-sol",
+      homeModel: null,
       defaultProfile: "standard",
       homeSessionId: session.id,
     });

@@ -978,7 +978,10 @@ class ChatViewModel(
 
     // ---- agent settings and chat management ---------------------------------------------------------------------
 
-    fun setModel(model: String?) = updateAgent { api, agent -> api.updateAgentSettings(agent.id, model = model, clearModel = model == null) }
+    fun setModel(model: String) = updateAgent { api, agent -> api.updateAgentSettings(agent.id, model = model) }
+
+    /** The model of the agent's home chat; null makes it the same as the agent's model. */
+    fun setHomeModel(model: String?) = updateAgent { api, agent -> api.updateAgentSettings(agent.id, homeModel = model, clearHomeModel = model == null) }
 
     fun setEffort(level: String) = updateAgent { api, agent -> api.updateAgentSettings(agent.id, thinkingLevel = level) }
 

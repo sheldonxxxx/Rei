@@ -4,8 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { ModelSettingsPage } from "./ModelSettingsPage.tsx";
 
 const initial: ModelSettingsResponse = {
-  fast: { model: "gpt-6-luna", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
-  standard: { model: "gpt-6.1-sol", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
+  default: "gpt-6.1-sol",
+  deadlines: { firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
   capabilities: [],
 };
 
@@ -18,31 +18,25 @@ describe("ModelSettingsPage", () => {
     const api = {
       getModelSettings: vi.fn().mockResolvedValue(initial),
       getModels: vi.fn().mockResolvedValue({
-        default: initial.standard.model,
+        default: initial.default,
         models: ["gpt-6-luna", "gpt-6.1-sol", "local/quick"],
       }),
       getProviders: vi.fn().mockResolvedValue({ connections: [] }),
       updateModelSettings: vi.fn().mockImplementation(async (patch) => ({
         ...initial,
         ...patch,
-        standard: { ...initial.standard, ...patch.standard },
       })),
     };
     render(<ModelSettingsPage api={api as never} />);
-    const standard = (await screen.findByLabelText("Agent chats")) as HTMLSelectElement;
-    const fast = screen.getByLabelText("Background tasks") as HTMLSelectElement;
-    expect(standard.value).toBe("gpt-6.1-sol");
-    expect(fast.value).toBe("gpt-6-luna");
+    const picker = (await screen.findByLabelText("Default model for new agents")) as HTMLSelectElement;
+    expect(picker.value).toBe("gpt-6.1-sol");
+    expect(screen.queryByLabelText("Agent chats")).toBeNull();
+    expect(screen.queryByLabelText("Background tasks")).toBeNull();
 
-    fireEvent.change(standard, { target: { value: "local/quick" } });
-    expect(screen.queryByRole("heading", { name: "Agent chat timeouts" })).toBeNull();
+    fireEvent.change(picker, { target: { value: "local/quick" } });
+    expect(screen.queryByRole("heading", { name: "Model call timeouts" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() =>
-      expect(api.updateModelSettings).toHaveBeenCalledWith({
-        fast: { model: "gpt-6-luna" },
-        standard: { model: "local/quick" },
-      }),
-    );
+    await waitFor(() => expect(api.updateModelSettings).toHaveBeenCalledWith({ default: "local/quick" }));
     expect((await screen.findByRole("status")).textContent).toContain("Saved.");
   });
 
@@ -50,7 +44,7 @@ describe("ModelSettingsPage", () => {
     const api = {
       getModelSettings: vi.fn().mockResolvedValue(initial),
       getModels: vi.fn().mockResolvedValue({
-        default: initial.standard.model,
+        default: initial.default,
         models: ["gpt-6-luna", "gpt-6.1-sol", "local/quick"],
         labels: { "local/quick": "Local endpoint/quick" },
       }),
@@ -58,11 +52,11 @@ describe("ModelSettingsPage", () => {
       updateModelSettings: vi.fn(),
     };
     render(<ModelSettingsPage api={api as never} />);
-    const standard = (await screen.findByLabelText("Agent chats")) as HTMLSelectElement;
-    const options = within(standard).getAllByRole("option", { name: "Local endpoint/quick" }) as HTMLOptionElement[];
+    const picker = (await screen.findByLabelText("Default model for new agents")) as HTMLSelectElement;
+    const options = within(picker).getAllByRole("option", { name: "Local endpoint/quick" }) as HTMLOptionElement[];
     expect(options.map((option) => option.value)).toEqual(["local/quick"]);
     expect(screen.queryByRole("option", { name: "local/quick" })).toBeNull();
-    expect(standard.value).toBe("gpt-6.1-sol");
+    expect(picker.value).toBe("gpt-6.1-sol");
   });
 
   const withLimits = {
@@ -98,8 +92,7 @@ describe("ModelSettingsPage", () => {
 
     await waitFor(() =>
       expect(api.updateModelSettings).toHaveBeenCalledWith({
-        fast: { model: "gpt-6-luna" },
-        standard: { model: "gpt-6.1-sol" },
+        default: "gpt-6.1-sol",
         capabilities: { "gpt-6.1-sol": { contextWindow: 16_384 } },
       }),
     );
@@ -120,8 +113,8 @@ describe("ModelSettingsPage", () => {
 
   it("scans a custom endpoint for its limits and shows them without a page reload", async () => {
     const settingsFor = (reported: boolean) => ({
-      fast: { model: "custom-1/model-a", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
-      standard: { model: "custom-1/model-a", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
+      default: "custom-1/model-a",
+      deadlines: { firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
       capabilities: [
         {
           id: "custom-1/model-a",
@@ -189,8 +182,7 @@ describe("ModelSettingsPage", () => {
 
     await waitFor(() =>
       expect(api.updateModelSettings).toHaveBeenCalledWith({
-        fast: { model: "gpt-6-luna" },
-        standard: { model: "gpt-6.1-sol" },
+        default: "gpt-6.1-sol",
         capabilities: { "gpt-6.1-sol": { contextWindow: null, maxTokens: null } },
       }),
     );

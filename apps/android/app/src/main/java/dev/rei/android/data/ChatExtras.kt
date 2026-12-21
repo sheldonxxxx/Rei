@@ -115,7 +115,7 @@ data class ModelCatalog(
     val labels: Map<String, String>,
     val thinkingLevels: Map<String, List<String>>,
 ) {
-    fun label(model: String?): String = (model ?: default).let { labels[it] ?: it.substringAfterLast('/') }
+    fun label(model: String): String = labels[model] ?: model.substringAfterLast('/')
 }
 
 /** `GET /api/models`, read with the contract's ModelCatalog. */
@@ -128,10 +128,20 @@ internal fun ApiModelCatalog.toCatalog() = ModelCatalog(
     thinkingLevels = thinkingLevels.orEmpty(),
 )
 
-/** `PATCH /api/agents/:id`: change an agent's model (null: the default) or reasoning effort. */
-suspend fun ReiApi.updateAgentSettings(agentId: String, model: String? = null, clearModel: Boolean = false, thinkingLevel: String? = null): ChatAgent =
+/**
+ * `PATCH /api/agents/:id`: change an agent's model, its Home chat model (null with [clearHomeModel]: same as the
+ * agent's model) or its reasoning effort. Only what is given is sent.
+ */
+suspend fun ReiApi.updateAgentSettings(
+    agentId: String,
+    model: String? = null,
+    homeModel: String? = null,
+    clearHomeModel: Boolean = false,
+    thinkingLevel: String? = null,
+): ChatAgent =
     request("PATCH", listOf("api", "agents", agentId), buildJsonObject {
-        if (clearModel) put("model", JsonNull) else if (model != null) put("model", model)
+        if (model != null) put("model", model)
+        if (clearHomeModel) put("homeModel", JsonNull) else if (homeModel != null) put("homeModel", homeModel)
         if (thinkingLevel != null) put("thinkingLevel", thinkingLevel)
     }).obj("agent").chatAgent()
 

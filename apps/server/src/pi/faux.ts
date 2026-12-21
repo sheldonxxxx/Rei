@@ -18,8 +18,8 @@ import { liveSurface, surfaceDirectives } from "./faux-surfaces.ts";
  *   /demo ui, /demo form, /demo ui bad, /demo live  surface scenarios (see faux-surfaces.ts)
  *   /demo trigger  calls create_trigger for a daily 09:00 prompt trigger named "Morning check" (shows a card in Strict);
  *              /demo skill: calls save_skill with a small sample skill (its card)
- *   /demo codemode  calls the codemode tool with a script that loops over two list_sessions calls and prints one line
- *              (needs Code mode on, in Settings > Runtime > Tools, and a home chat, where list_sessions is offered)
+ *   /demo codemode  calls the codemode tool with a script that loops over two knowledge_browse calls and prints one
+ *              line (in a chat other than the home chat, which has no code mode)
  *   [spawn]    calls start_session with the rest of the message as the brief; [spawn: <brief>] with that brief (a brief
  *              may hold other directives, so the child can stream a long reply). After the tool result: one short sentence
  *   [list]     calls list_sessions
@@ -197,10 +197,10 @@ export function parseMemorySuggestions(prompt: string): ToolDirective[] {
 export const CODEMODE_DEMO_SCRIPT = [
   "let total = 0;",
   "for (let round = 1; round <= 2; round++) {",
-  "  const listing = await tools.list_sessions({});",
+  "  const listing = await tools.knowledge_browse({});",
   "  total += listing.length;",
   "}",
-  'console.log("Listed my sessions twice; " + total + " characters read in all.");',
+  'console.log("Browsed Knowledge twice; " + total + " characters read in all.");',
 ].join("\n");
 
 /** The calls behind `/demo trigger`, `/demo skill` and `/demo codemode`, for trying the cards and the pages. */
