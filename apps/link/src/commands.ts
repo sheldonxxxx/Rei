@@ -192,13 +192,20 @@ export function formatStatus(status: ServiceStatus, version: string): string[] {
     lines.push(
       `  a sandboxed command made ${moved.from}; Rei Link moved it to ${moved.to} (check it before using git there)`,
     );
-  const servers = (status.lenders.mcp as { servers?: { name: string; state: string; lastLine?: string }[] } | undefined)
-    ?.servers;
-  if (mcp.length === 0) lines.push("MCP servers: none lent.");
+  const servers = (
+    status.lenders.mcp as
+      | { servers?: { name: string; state: string; lastLine?: string; missing?: string[] }[] }
+      | undefined
+  )?.servers;
+  if (mcp.length === 0 && !servers?.length) lines.push("MCP servers: none lent.");
   else
     lines.push(
       `MCP servers: ${(servers ?? mcp).map((s) => ("state" in s ? `${s.name} (${s.state})` : s.name)).join(", ")}.`,
     );
+  for (const s of servers ?? []) {
+    if (s.lastLine) lines.push(`  ${s.name}: ${s.lastLine}`);
+    if (s.missing?.length) lines.push(`  ${s.name} has no value for ${s.missing.join(", ")}`);
+  }
   const browserStatus = status.lenders.browser as { line?: string } | undefined;
   lines.push(
     browser

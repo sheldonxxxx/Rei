@@ -272,3 +272,24 @@ profile bwrap /usr/bin/bwrap flags=(unconfined) {
 ```
 
 then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Inside a container, bubblewrap also needs the container's `/proc` unmasked.
+
+### Lend MCP servers
+
+Stdio MCP servers work as they do on a Mac (see [Your MCP servers](#your-mcp-servers-rei-for-mac)): Rei Link starts the program when an agent first uses it and relays its standard input and output. The program runs with your permissions, **outside** the bubblewrap sandbox, so add only programs you trust.
+
+```sh
+rei-link mcp add github --env GITHUB_TOKEN -- docker run -i --rm -e GITHUB_TOKEN ghcr.io/github/github-mcp-server
+rei-link mcp env github set GITHUB_TOKEN      # asks for the value; it is not shown
+rei-link mcp                                  # list the servers
+rei-link mcp off github                       # stop lending it (and `on` to lend it again)
+rei-link mcp remove github                    # also deletes its saved values
+rei-link mcp import ~/.config/Claude/claude_desktop_config.json
+```
+
+`add` takes the name, then `--env NAME` for each variable the program needs and `--cwd <dir>` if it must run in a folder, then `--` and the command with its arguments. A command without a `/` is looked up on your login shell's `PATH`; the program starts in your home folder unless you give `--cwd`. `import` reads the `mcpServers` shape most desktop MCP clients use and adds the servers that start a program; servers reached by URL are skipped and named, and a name that is already lent is not added again.
+
+Each server appears in Rei's connector list as "<name> on <this machine>", with approvals as for any connector. Changing a server's command, arguments, environment variable names or folder makes it a new definition and Rei asks again; renaming it or turning it off and on does not.
+
+Environment variable values are asked for with `rei-link mcp env <name> set NAME` and kept in `~/.config/rei-link/secrets.json` (mode 0600), never in the settings file, on a command line, in a log or in what the machine tells Rei. `rei-link mcp env <name> unset NAME` removes one, and `rei-link mcp env <name>` shows which have a value. The program gets only the variables it lists, plus `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR` and `LANG`. A running program keeps the values it started with, so a change stops it and the next call starts it again. `rei-link mcp import` writes the values in the file into `secrets.json`; delete the imported file if it held any.
+
+A server with no traffic for 10 minutes is stopped, and the next call starts it again. A server that exits is started again by the next call, at most three times a minute; after that Rei Link refuses the call, with the reason, until the minute has passed. Turning a server off, removing it, changing its definition, `rei-link stop` and stopping the service all stop it. `rei-link status` shows each server's state and the last line it wrote to standard error before it stopped; `rei-link doctor` warns about a program it cannot find or a variable with no value. Its full error output is in `~/.local/state/rei-link/mcp-<key>.log` (the `key` is in `link.json`), kept to three files of 1 MiB.
