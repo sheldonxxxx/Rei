@@ -1,0 +1,13 @@
+{
+  "name": "@rei/device-pairing",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "version": "0.3.1"
+}

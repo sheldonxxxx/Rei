@@ -1,7 +1,7 @@
+import type { BrowserEvent } from "@rei/device-pairing";
 import { describe, expect, it } from "vitest";
 import { DETACH_NOTIFICATION_ID } from "../src/debugging-bar-notice.ts";
 import { IDLE_TAB_MS, TABS_KEY, TabRelay } from "../src/relay.ts";
-import type { BrowserEvent } from "../src/wire.ts";
 import { FakeChrome } from "./fake-chrome.ts";
 
 function setup() {

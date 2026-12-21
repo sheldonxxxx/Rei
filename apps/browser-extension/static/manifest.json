@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Rei",
-  "description": "Lets Rei on this Mac use tabs you allow, through Rei Link. Rei opens its own tabs in a \"Rei\" tab group; you can lend it one of yours.",
+  "description": "Lets Rei use tabs you allow on this computer, through Rei Link. Rei opens its own tabs in a \"Rei\" tab group; you can lend it one of yours.",
   "version": "0.2.0",
   "minimum_chrome_version": "125",
   "permissions": ["debugger", "tabs", "tabGroups", "downloads", "storage", "webRequest", "notifications", "alarms"],

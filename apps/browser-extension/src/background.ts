@@ -1,10 +1,11 @@
 // The extension's service worker: Chrome's APIs, the socket to Rei Link and the tabs Rei holds, wired together, and
 // the popup's questions answered.
+
+import type { BrowserInfo } from "@rei/device-pairing";
 import type { ChromeApi } from "./chrome-api.ts";
 import { type ConnectionState, RelayConnection, type SocketLike } from "./connection.ts";
 import { type PopupRequest, type PopupStatus, popupStatus } from "./popup-protocol.ts";
 import { TabRelay } from "./relay.ts";
-import type { BrowserInfo } from "./wire.ts";
 
 export const IDLE_ALARM = "rei-idle-tabs";
 const BADGE_COLOR = { ON: "#2563eb", RUN: "#d97706", WAIT: "#dc2626" } as const;

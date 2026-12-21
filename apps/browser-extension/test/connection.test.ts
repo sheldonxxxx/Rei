@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { type ConnectionState, RelayConnection, SECRET_KEY, type SocketLike } from "../src/connection.ts";
 import {
   authHmac,
+  type BrowserSettings,
   base64Url,
   constantTimeEqual,
   derivePairingKeys,
   deriveSharedSecret,
+  type FromRelay,
   formatPairingCode,
   formatPairingInput,
   fromBase64Url,
@@ -17,11 +17,13 @@ import {
   openSecret,
   pairingAad,
   pairingHmac,
+  RELAY_PATH,
   randomBytes,
   randomNonce,
   sealSecret,
-} from "../src/pairing.ts";
-import { type BrowserSettings, type FromRelay, RELAY_PATH } from "../src/wire.ts";
+} from "@rei/device-pairing";
+import { describe, expect, it } from "vitest";
+import { type ConnectionState, RelayConnection, SECRET_KEY, type SocketLike } from "../src/connection.ts";
 
 class FakeSocket implements SocketLike {
   onopen: (() => void) | null = null;

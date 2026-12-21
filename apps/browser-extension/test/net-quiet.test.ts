@@ -1,7 +1,7 @@
+import type { BrowserEvent } from "@rei/device-pairing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NET_QUIET_EVENT, NetQuietTracker } from "../src/net-quiet.ts";
 import { TabRelay } from "../src/relay.ts";
-import type { BrowserEvent } from "../src/wire.ts";
 import { FakeChrome } from "./fake-chrome.ts";
 
 afterEach(() => {
