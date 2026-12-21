@@ -3,7 +3,7 @@
   "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
   "info": {
     "title": "Rei client API",
-    "version": "1",
+    "version": "2",
     "description": "The published contract every Rei client uses. It only grows (docs/adr/0009): clients ignore fields they do not know."
   },
   "components": {
@@ -1863,6 +1863,36 @@
         "additionalProperties": false,
         "title": "Device"
       },
+      "DeviceCodeRequest": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "The name the waiting device asked for."
+          },
+          "kind": {
+            "enum": [
+              "web",
+              "ios",
+              "android",
+              "macos",
+              "windows",
+              "linux",
+              "cli"
+            ]
+          },
+          "createdAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "kind",
+          "createdAt"
+        ],
+        "additionalProperties": false,
+        "title": "DeviceCodeRequest"
+      },
       "DeviceLinkState": {
         "type": "object",
         "properties": {
@@ -2021,6 +2051,9 @@
                   "envVersion": {
                     "type": "string",
                     "maxLength": 40
+                  },
+                  "headless": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -9280,7 +9313,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -9383,7 +9416,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -9537,7 +9570,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -9825,7 +9858,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/agents/{id}/instructions": {
@@ -9967,7 +10000,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/approval-groups/{id}/decide": {
@@ -10080,7 +10113,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -10230,7 +10263,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/approvals/{id}/decide": {
@@ -10341,7 +10374,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -10373,6 +10406,602 @@
                 },
                 "required": [
                   "decision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/device-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start a sign-in by code for a native device with no screen to sign in on.",
+        "description": "Only a native client (x-rei-client names a native kind). Show `userCode` and poll the token route every `interval` seconds. Errors: native_only, rate_limited.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deviceCode": {
+                      "type": "string",
+                      "description": "The waiting device's secret for polling. Never shown."
+                    },
+                    "userCode": {
+                      "type": "string",
+                      "description": "The code to show the owner, formatted `XXXX-XXXX`."
+                    },
+                    "expiresIn": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Seconds until the code expires."
+                    },
+                    "interval": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Seconds to wait between polls."
+                    }
+                  },
+                  "required": [
+                    "deviceCode",
+                    "userCode",
+                    "expiresIn",
+                    "interval"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-rei-protocol": 2,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deviceLabel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "description": "What the user calls this device."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/device-codes/{userCode}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "What a waiting device says about itself, for the owner to check before approving.",
+        "description": "Errors: not_found (wrong, used or expired code), rate_limited (five wrong codes in 15 minutes).",
+        "parameters": [
+          {
+            "name": "userCode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCodeRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 2
+      }
+    },
+    "/api/auth/device-codes/{userCode}/approve": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Approve a waiting device: it becomes a signed-in device, optionally under another name.",
+        "description": "Errors: not_found, rate_limited.",
+        "parameters": [
+          {
+            "name": "userCode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 2,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 60,
+                    "description": "What the user calls this device."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/device-codes/{userCode}/deny": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Refuse a waiting device; its next poll answers `denied`.",
+        "description": "Errors: not_found, rate_limited.",
+        "parameters": [
+          {
+            "name": "userCode",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 2
+      }
+    },
+    "/api/auth/device-codes/token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Poll a sign-in by code; answers the new device's credential once the owner approved it.",
+        "description": "Errors: authorization_pending (keep polling), slow_down (add 5 seconds to the interval), expired, denied. The credential is answered once; the code then stops working.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "deviceId": {
+                      "type": "string"
+                    },
+                    "token": {
+                      "type": "string",
+                      "description": "The device credential, for native clients only (send it as `Authorization: Bearer`). Browsers get the cookie instead."
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "deviceId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "x-rei-protocol": 2,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "deviceCode"
                 ],
                 "additionalProperties": false
               }
@@ -10480,7 +11109,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -10608,7 +11237,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/auth/passkeys": {
@@ -10711,7 +11340,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/auth/passkeys/{id}": {
@@ -10812,7 +11441,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -10941,7 +11570,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/auth/passkeys/login": {
@@ -11043,7 +11672,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -11173,7 +11802,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/auth/passkeys/register": {
@@ -11265,7 +11894,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -11402,7 +12031,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -11523,7 +12152,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -11660,7 +12289,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/auth/totp/confirm": {
@@ -11760,7 +12389,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -11883,7 +12512,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -12010,7 +12639,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -12366,7 +12995,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/background/{id}": {
@@ -12764,7 +13393,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/background/{id}/retry": {
@@ -12874,7 +13503,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/connectors": {
@@ -12977,7 +13606,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -13076,7 +13705,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -13226,7 +13855,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -13359,7 +13988,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/connectors/{id}/oauth/start": {
@@ -13470,7 +14099,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -13600,7 +14229,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -13761,7 +14390,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/connectors/{id}/tools/{tool}": {
@@ -13880,7 +14509,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -14016,7 +14645,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -14145,7 +14774,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/devices/{id}": {
@@ -14246,7 +14875,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -14376,7 +15005,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/devices/current/channels": {
@@ -14477,7 +15106,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -14683,7 +15312,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/devices/current/notifications": {
@@ -14775,7 +15404,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -14865,7 +15494,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -15006,7 +15635,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -15261,7 +15890,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/edits": {
@@ -15377,7 +16006,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/embedding/check": {
@@ -15482,7 +16111,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -15641,7 +16270,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -15731,7 +16360,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -15894,7 +16523,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/events/{source}": {
@@ -16005,7 +16634,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/files": {
@@ -16194,7 +16823,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -16303,7 +16932,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -16470,7 +17099,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -16579,7 +17208,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -16720,7 +17349,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -16842,7 +17471,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/files/{id}/restore-version": {
@@ -16953,7 +17582,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -17096,7 +17725,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -17229,7 +17858,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/files/{id}/versions/{versionId}/content": {
@@ -17342,7 +17971,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/files/{id}/versions/{versionId}/html": {
@@ -17448,7 +18077,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/glance": {
@@ -17628,7 +18257,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/grants": {
@@ -17731,7 +18360,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/grants/{id}": {
@@ -17842,7 +18471,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/health": {
@@ -17948,7 +18577,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/history/search": {
@@ -18102,7 +18731,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/imports/files": {
@@ -18203,7 +18832,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -18340,7 +18969,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -18476,7 +19105,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -18752,7 +19381,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/mcp/tokens": {
@@ -18859,7 +19488,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -18961,7 +19590,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -19111,7 +19740,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -19259,7 +19888,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/mcp/tokens/{id}/rotate": {
@@ -19373,7 +20002,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/overview": {
@@ -19590,7 +20219,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/pages": {
@@ -19681,7 +20310,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -19829,7 +20458,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -19929,7 +20558,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -20073,7 +20702,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -20227,7 +20856,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -20341,7 +20970,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/pages/{id}/restore": {
@@ -20442,7 +21071,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/pages/{id}/restore-revision": {
@@ -20544,7 +21173,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -20761,7 +21390,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/pages/{id}/section": {
@@ -20884,7 +21513,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/pages/{id}/trash": {
@@ -20994,7 +21623,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/preview-source": {
@@ -21106,7 +21735,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -21265,7 +21894,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/tags": {
@@ -21368,7 +21997,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/trash": {
@@ -21471,7 +22100,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/knowledge/tree": {
@@ -21574,7 +22203,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/library/folders": {
@@ -21677,7 +22306,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -21776,7 +22405,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -21916,7 +22545,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -22053,7 +22682,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/mcp/oauth/callback": {
@@ -22172,7 +22801,7 @@
           }
         },
         "security": [],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory": {
@@ -22263,7 +22892,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/changes/{id}/undo": {
@@ -22385,7 +23014,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/index": {
@@ -22485,7 +23114,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/index/rebuild": {
@@ -22585,7 +23214,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/lines": {
@@ -22690,7 +23319,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -22834,7 +23463,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -22962,7 +23591,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/lines/{id}/changes": {
@@ -23076,7 +23705,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/memory/setup": {
@@ -23167,7 +23796,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -23256,7 +23885,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -23366,7 +23995,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/notifications": {
@@ -23457,7 +24086,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/notifications/preview": {
@@ -23548,7 +24177,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -23652,7 +24281,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/plugins": {
@@ -23755,7 +24384,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -23854,7 +24483,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -23996,7 +24625,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -24105,7 +24734,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -24236,7 +24865,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/plugins/{id}/export": {
@@ -24342,7 +24971,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/plugins/{id}/installation": {
@@ -24452,7 +25081,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -24591,7 +25220,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/plugins/import": {
@@ -24692,7 +25321,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -24805,7 +25434,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -24927,7 +25556,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -25017,7 +25646,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -25195,7 +25824,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/{id}/audio-input": {
@@ -25297,7 +25926,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -25439,7 +26068,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -25579,7 +26208,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -25700,7 +26329,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/codex-images": {
@@ -25821,7 +26450,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/codex-images/credential": {
@@ -25905,7 +26534,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/codex-images/signin": {
@@ -26010,7 +26639,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "delete": {
         "tags": [
@@ -26092,7 +26721,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/fetch-settings": {
@@ -26232,7 +26861,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -26370,7 +26999,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -26492,7 +27121,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/openai/oauth/callback": {
@@ -26593,7 +27222,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -26714,7 +27343,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/openai/oauth/status": {
@@ -26806,7 +27435,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/providers/scan": {
@@ -26928,7 +27557,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -27142,7 +27771,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -27320,7 +27949,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -27563,7 +28192,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/push/key": {
@@ -27663,7 +28292,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/push/subscriptions": {
@@ -27749,7 +28378,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -27888,7 +28517,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -28056,7 +28685,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -28155,7 +28784,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -28309,7 +28938,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -28418,7 +29047,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -28584,7 +29213,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/attachments": {
@@ -28695,7 +29324,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -28829,7 +29458,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/attachments/{attachmentId}/preview": {
@@ -28935,7 +29564,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/browser": {
@@ -29103,7 +29732,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/browser/takeover": {
@@ -29214,7 +29843,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/cancel": {
@@ -29331,7 +29960,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/compact": {
@@ -29474,7 +30103,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -29650,7 +30279,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/context": {
@@ -29906,7 +30535,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/continue": {
@@ -30016,7 +30645,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/edit": {
@@ -30135,7 +30764,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -30281,7 +30910,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -30422,7 +31051,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/messages": {
@@ -30537,7 +31166,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -30720,7 +31349,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -30860,7 +31489,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/skills": {
@@ -31012,7 +31641,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/stream": {
@@ -31109,7 +31738,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/summary": {
@@ -31220,7 +31849,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/surfaces/{surfaceId}": {
@@ -31522,7 +32151,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/surfaces/{surfaceId}/actions": {
@@ -31645,7 +32274,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -31818,7 +32447,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/transcript": {
@@ -31961,7 +32590,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/usage": {
@@ -32063,7 +32692,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/sessions/{id}/version": {
@@ -32174,7 +32803,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -32291,7 +32920,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -32381,7 +33010,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -32505,7 +33134,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/settings/backups/repository": {
@@ -32597,7 +33226,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -32731,7 +33360,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/settings/backups/run": {
@@ -32823,7 +33452,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/settings/behavior": {
@@ -32915,7 +33544,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -33005,7 +33634,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -33253,7 +33882,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -33364,7 +33993,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -33454,7 +34083,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -33606,7 +34235,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -33705,7 +34334,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -33916,7 +34545,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -34107,7 +34736,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -34275,7 +34904,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -34365,7 +34994,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -34478,7 +35107,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -34568,7 +35197,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -34754,7 +35383,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -34844,7 +35473,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -34974,7 +35603,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -35064,7 +35693,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -35176,7 +35805,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "put": {
         "tags": [
@@ -35266,7 +35895,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -35395,7 +36024,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -35494,7 +36123,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -35628,7 +36257,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -35737,7 +36366,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -35882,7 +36511,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/skills/{id}/export": {
@@ -35989,7 +36618,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces": {
@@ -36127,7 +36756,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -36225,7 +36854,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -36425,7 +37054,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -36533,7 +37162,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -36705,7 +37334,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -36834,7 +37463,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -36945,7 +37574,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -37098,7 +37727,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -37260,7 +37889,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/export": {
@@ -37368,7 +37997,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/feeds": {
@@ -37481,7 +38110,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -37589,7 +38218,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -37751,7 +38380,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/feeds/{feedId}/refresh": {
@@ -37869,7 +38498,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/mutate": {
@@ -37979,7 +38608,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -38140,7 +38769,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -38266,7 +38895,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/restore-revision": {
@@ -38376,7 +39005,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -38514,7 +39143,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/trash": {
@@ -38624,7 +39253,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/{id}/viewed": {
@@ -38734,7 +39363,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/blueprints": {
@@ -38837,7 +39466,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/tags": {
@@ -38940,7 +39569,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/spaces/trash": {
@@ -39043,7 +39672,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/steps/{id}": {
@@ -39463,7 +40092,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/steps/{id}/images/{index}": {
@@ -39569,7 +40198,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/steps/{id}/web-document": {
@@ -39707,7 +40336,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/stream": {
@@ -39805,7 +40434,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/takeovers/{id}/end": {
@@ -39916,7 +40545,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -40045,7 +40674,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "post": {
         "tags": [
@@ -40144,7 +40773,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -40414,7 +41043,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       },
       "patch": {
         "tags": [
@@ -40523,7 +41152,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1,
+        "x-rei-protocol": 2,
         "requestBody": {
           "required": true,
           "content": {
@@ -40794,7 +41423,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/triggers/{id}/run": {
@@ -40905,7 +41534,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/usage": {
@@ -41038,7 +41667,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/usage/callers": {
@@ -41145,7 +41774,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/usage/gateway": {
@@ -41288,7 +41917,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     },
     "/api/usage/sessions": {
@@ -41421,7 +42050,7 @@
             "bearer": []
           }
         ],
-        "x-rei-protocol": 1
+        "x-rei-protocol": 2
       }
     }
   }

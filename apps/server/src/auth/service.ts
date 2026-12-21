@@ -76,6 +76,37 @@ const badCredentials = () => new HttpError(401, "bad_credentials", "The password
 const alreadySetUp = () => new HttpError(409, "already_set_up", "This server already has an account.");
 const badSetupCode = () => new HttpError(403, "bad_setup_code", "The setup code is wrong.");
 
+// ---- sign-in by code (ADR 0035) -------------------------------------------------------------------------------------
+export const DEVICE_CODE_TTL_MS = 10 * 60 * 1000;
+export const DEVICE_CODE_INTERVAL_S = 5;
+export const DEVICE_CODE_MAX_PENDING = 5;
+const USER_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** A sign-in by code that is waiting, kept in memory only: a restart forgets it and the device starts again. */
+interface PendingDeviceCode {
+  userCode: string;
+  label: string;
+  kind: ClientKind;
+  createdAt: number;
+  expiresAt: number;
+  interval: number;
+  lastPollAt: number;
+  state: "pending" | "approved" | "denied";
+}
+/** The canonical eight characters of a typed code (case, hyphens and spaces ignored; O, I and L read as 0, 1, 1). */
+export function normalizeUserCode(text: string): string | undefined {
+  const canonical = text.toUpperCase().replace(/[\s-]/g, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+  return canonical.length === 8 && [...canonical].every((ch) => USER_CODE_ALPHABET.includes(ch))
+    ? canonical
+    : undefined;
+}
+export const formatUserCode = (code: string): string => `${code.slice(0, 4)}-${code.slice(4)}`;
+function randomUserCode(): string {
+  // 32 divides 256, so each byte's low five bits are uniform.
+  return [...randomBytes(8)].map((byte) => USER_CODE_ALPHABET[byte & 31]).join("");
+}
+const deviceCodeNotFound = () =>
+  new HttpError(404, "not_found", "That code is wrong, already used or expired. Check the code on the device.");
+
 export class AuthService {
   readonly #db: Db;
   readonly #clock: Clock;
@@ -87,6 +118,8 @@ export class AuthService {
   readonly #revocationListeners = new Map<string, Set<() => void>>();
   /** Attempts of each kind still being checked. They count as failures until they finish. */
   readonly #pending = new Map<string, number>();
+  /** Sign-ins by code that are waiting, by the SHA-256 (hex) of their device code. */
+  readonly #deviceCodes = new Map<string, PendingDeviceCode>();
 
   constructor(db: Db, clock: Clock, codes: SetupCodeStore, log: Logger, webauthn: WebAuthnEngine, issuer = "Rei") {
     this.#passkeys = new Passkeys(db, clock, webauthn, issuer);
@@ -316,6 +349,122 @@ export class AuthService {
     this.#record("login", true);
     this.#log.info("auth.login", { clientKind: device.kind });
     return this.#newDevice(device);
+  }
+
+  // ---- sign-in by code (ADR 0035) ------------------------------------------------------------------------------------
+
+  #pruneDeviceCodes(): void {
+    const now = this.#clock.now();
+    for (const [hash, code] of this.#deviceCodes) if (code.expiresAt <= now) this.#deviceCodes.delete(hash);
+  }
+
+  /** Starts a sign-in by code for a native device. The device code is answered once and only its hash is kept. */
+  async startDeviceCode(device: NewDevice): Promise<{
+    deviceCode: string;
+    userCode: string;
+    expiresIn: number;
+    interval: number;
+  }> {
+    this.#pruneDeviceCodes();
+    if (this.#deviceCodes.size >= DEVICE_CODE_MAX_PENDING) {
+      this.#log.warn("auth.device_code_limit");
+      throw new HttpError(429, "rate_limited", "Too many devices are waiting to sign in. Try again in 10 minutes.");
+    }
+    const taken = new Set([...this.#deviceCodes.values()].map((code) => code.userCode));
+    let userCode = randomUserCode();
+    while (taken.has(userCode)) userCode = randomUserCode();
+    const deviceCode = toBase64Url(randomBytes(32));
+    const now = this.#clock.now();
+    this.#deviceCodes.set(await sha256Hex(deviceCode), {
+      userCode,
+      label: device.label.trim().slice(0, 60),
+      kind: device.kind,
+      createdAt: now,
+      expiresAt: now + DEVICE_CODE_TTL_MS,
+      interval: DEVICE_CODE_INTERVAL_S,
+      lastPollAt: 0,
+      state: "pending",
+    });
+    this.#log.info("auth.device_code_started", { clientKind: device.kind });
+    return {
+      deviceCode,
+      userCode: formatUserCode(userCode),
+      expiresIn: DEVICE_CODE_TTL_MS / 1000,
+      interval: DEVICE_CODE_INTERVAL_S,
+    };
+  }
+
+  /**
+   * The waiting device polls: answers its new credential once the owner approved, and errors (`authorization_pending`,
+   * `slow_down`, `expired`, `denied`) until then. The device is created at this moment, so an approval nobody collects
+   * leaves no credential behind.
+   */
+  async pollDeviceCode(deviceCode: string): Promise<SignedIn> {
+    this.#pruneDeviceCodes();
+    const hash = await sha256Hex(typeof deviceCode === "string" ? deviceCode : "");
+    const code = this.#deviceCodes.get(hash);
+    if (!code) throw new HttpError(400, "expired", "The code expired. Start the sign-in again.");
+    const now = this.#clock.now();
+    if (code.state === "denied") {
+      this.#deviceCodes.delete(hash);
+      throw new HttpError(403, "denied", "The sign-in was refused.");
+    }
+    if (code.state === "approved") {
+      this.#deviceCodes.delete(hash);
+      this.#log.info("auth.device_code_signed_in", { clientKind: code.kind });
+      return this.#newDevice({ kind: code.kind, label: code.label });
+    }
+    // Half a second of slack for timers that fire a little early.
+    if (now - code.lastPollAt < code.interval * 1000 - 500) {
+      code.interval += 5;
+      code.lastPollAt = now;
+      throw new HttpError(400, "slow_down", `Poll at most every ${code.interval} seconds.`);
+    }
+    code.lastPollAt = now;
+    throw new HttpError(400, "authorization_pending", "Waiting for the owner to approve the code.");
+  }
+
+  /** The waiting sign-in a typed code names. Wrong codes share one limit of five in 15 minutes. */
+  #findDeviceCode(userCode: string): PendingDeviceCode {
+    const release = this.#reserve("device_code");
+    if (!release) {
+      this.#log.warn("auth.rate_limited");
+      throw rateLimited();
+    }
+    try {
+      this.#pruneDeviceCodes();
+      const canonical = normalizeUserCode(typeof userCode === "string" ? userCode : "");
+      const found = canonical
+        ? [...this.#deviceCodes.values()].find((code) => code.state === "pending" && code.userCode === canonical)
+        : undefined;
+      if (!found) {
+        this.#record("device_code", false);
+        this.#log.warn("auth.device_code_wrong");
+        throw deviceCodeNotFound();
+      }
+      return found;
+    } finally {
+      release();
+    }
+  }
+
+  lookupDeviceCode(userCode: string): { label: string; kind: ClientKind; createdAt: number } {
+    const code = this.#findDeviceCode(userCode);
+    return { label: code.label, kind: code.kind, createdAt: code.createdAt };
+  }
+
+  approveDeviceCode(userCode: string, label?: string): void {
+    const code = this.#findDeviceCode(userCode);
+    const renamed = label?.trim().slice(0, 60);
+    if (renamed) code.label = renamed;
+    code.state = "approved";
+    this.#log.info("auth.device_code_approved", { clientKind: code.kind });
+  }
+
+  denyDeviceCode(userCode: string): void {
+    const code = this.#findDeviceCode(userCode);
+    code.state = "denied";
+    this.#log.info("auth.device_code_denied", { clientKind: code.kind });
   }
 
   // ---- passkeys (ADR 0016) -------------------------------------------------------------------------------------------

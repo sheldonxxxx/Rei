@@ -15,6 +15,13 @@ export function lendingText(link: Device["link"]): string | undefined {
   return parts.length > 0 ? `Lending: ${parts.join(", ")}` : "Linked, lending nothing";
 }
 
+/** What kind of machine a linked device says it is, when that is worth a word: a headless one is a server. */
+export function machineText(link: Device["link"]): string | undefined {
+  const workspace = link?.online ? link.offers?.workspace : undefined;
+  if (!workspace?.headless) return undefined;
+  return workspace.os === "linux" ? "Linux server" : "Server";
+}
+
 /** Native devices with an open link right now. */
 export function connectedDevices(devices: readonly Device[] | null | undefined): Device[] {
   return (devices ?? []).filter((device) => device.link?.online === true);

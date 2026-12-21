@@ -74,6 +74,8 @@ export const DeviceOffersSchema = named(
         home: str({ maxLength: 1024 }),
         sandboxNetwork: bool(),
         envVersion: str({ maxLength: 40 }),
+        /** Optional (ADR 0035): the machine has no screen or desktop, such as a home server. */
+        headless: opt(bool()),
       }),
     ),
     /** Local MCP servers. `fingerprint`: SHA-256 hex of the command, arguments, environment names and folder. */

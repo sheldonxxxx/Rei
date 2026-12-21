@@ -17,6 +17,18 @@ This page starts with the link protocol for client authors, then documents how t
 
 Frames are capped at 64 MiB (a 25 MiB browser upload travels as base64 inside one CDP message). The schemas are in `packages/protocol/src/contract/device-link.ts`; the server checks every text frame against `DeviceToServerSchema` and closes the link with `1008` on one that does not match.
 
+## Signing in without a screen
+
+A native device that cannot show a sign-in page (a server, [Rei Link for Linux](#rei-link-for-linux)) signs in by code ([ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)). The owner approves it in a signed-in client; the credential goes only to the waiting device.
+
+1. `POST /api/auth/device-codes` with `x-rei-client` naming a native kind and `{ deviceLabel? }` answers `{ deviceCode, userCode, expiresIn, interval }`. Show `userCode` (`XXXX-XXXX`) and tell the owner to approve it under **Settings → Devices → Approve a device**. Keep `deviceCode` secret: it is what the credential is handed to. At most five codes wait at a time; the sixth answers `rate_limited`.
+2. Poll `POST /api/auth/device-codes/token` with `{ deviceCode }` every `interval` seconds. Until the owner decides it answers `authorization_pending`; polling faster answers `slow_down` (add 5 seconds to the interval). `denied` and `expired` end the sign-in: start again to retry.
+3. Once approved, the poll answers the sign-in answer `{ ok, deviceId, token }`, once. Use `token` as the device credential.
+
+A signed-in client reads a waiting device with `GET /api/auth/device-codes/{userCode}` (`{ label, kind, createdAt }`) and decides with `POST …/approve` (`{ label? }` renames it) or `POST …/deny`. Wrong codes count against one limit of five in 15 minutes. Codes live ten minutes, in the server's memory only.
+
+The server reports `protocolVersion` 2 or later in `GET /api/health` when it has these routes. A device credential expires after 30 days without use; a device that stays linked longer should make an ordinary authenticated request (`GET /api/auth/state`) now and then to keep it alive.
+
 ## Messages
 
 The first frame must be `hello`. The server answers `welcome`, and only then counts the device as linked.
@@ -77,10 +89,13 @@ The browser opens only `http` and `https` pages: the extension refuses restricte
     os: "macos" | "linux" | "windows", shell, home,
     sandboxNetwork: boolean,
     envVersion: string,
+    headless?: boolean,
   } | null,
   mcp: { key, name, fingerprint }[],
 }
 ```
+
+`headless` (optional) says the machine has no screen or desktop, such as a server: the agent is told so, and the device list calls it a server.
 
 `key`s are stable ids made of `a-z`, `0-9`, `_` and `-`. An MCP server's `fingerprint` is the SHA-256 (hex) of its command, arguments, environment variable names and folder, so a changed definition can be told from an unchanged one.
 

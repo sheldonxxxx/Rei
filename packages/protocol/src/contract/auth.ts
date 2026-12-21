@@ -388,6 +388,78 @@ export const totpDisableRoute = defineRoute({
   response: OkSchema,
 });
 
+// ---- sign-in by code (ADR 0035) ---------------------------------------------------------------------------------------
+// A device with no screen asks for a code, shows it, and polls; the owner types the code in a signed-in client and
+// approves. The approving client never receives the credential: the waiting device does, once.
+
+export const DeviceCodeStartRequestSchema = obj({ deviceLabel: opt(deviceLabel) });
+export const DeviceCodeStartResponseSchema = obj({
+  deviceCode: str({ description: "The waiting device's secret for polling. Never shown." }),
+  userCode: str({ description: "The code to show the owner, formatted `XXXX-XXXX`." }),
+  expiresIn: int({ minimum: 1, description: "Seconds until the code expires." }),
+  interval: int({ minimum: 1, description: "Seconds to wait between polls." }),
+});
+export type DeviceCodeStartResponse = Static<typeof DeviceCodeStartResponseSchema>;
+export const DeviceCodeTokenRequestSchema = obj({ deviceCode: str({ maxLength: 100 }) });
+export const DeviceCodeRequestSchema = named(
+  "DeviceCodeRequest",
+  obj({
+    label: str({ description: "The name the waiting device asked for." }),
+    kind: oneOf(CLIENT_KINDS),
+    createdAt: int(),
+  }),
+);
+export type DeviceCodeRequest = Static<typeof DeviceCodeRequestSchema>;
+export const DeviceCodeApproveRequestSchema = obj({ label: opt(deviceLabel) });
+
+export const deviceCodeStartRoute = defineRoute({
+  method: "POST",
+  path: "/api/auth/device-codes",
+  tag: "auth",
+  summary: "Start a sign-in by code for a native device with no screen to sign in on.",
+  description:
+    "Only a native client (x-rei-client names a native kind). Show `userCode` and poll the token route every `interval` seconds. Errors: native_only, rate_limited.",
+  auth: "open",
+  body: DeviceCodeStartRequestSchema,
+  response: DeviceCodeStartResponseSchema,
+});
+export const deviceCodeTokenRoute = defineRoute({
+  method: "POST",
+  path: "/api/auth/device-codes/token",
+  tag: "auth",
+  summary: "Poll a sign-in by code; answers the new device's credential once the owner approved it.",
+  description:
+    "Errors: authorization_pending (keep polling), slow_down (add 5 seconds to the interval), expired, denied. The credential is answered once; the code then stops working.",
+  auth: "open",
+  body: DeviceCodeTokenRequestSchema,
+  response: SignedInResponseSchema,
+});
+export const deviceCodeLookupRoute = defineRoute({
+  method: "GET",
+  path: "/api/auth/device-codes/:userCode",
+  tag: "auth",
+  summary: "What a waiting device says about itself, for the owner to check before approving.",
+  description: "Errors: not_found (wrong, used or expired code), rate_limited (five wrong codes in 15 minutes).",
+  response: DeviceCodeRequestSchema,
+});
+export const deviceCodeApproveRoute = defineRoute({
+  method: "POST",
+  path: "/api/auth/device-codes/:userCode/approve",
+  tag: "auth",
+  summary: "Approve a waiting device: it becomes a signed-in device, optionally under another name.",
+  description: "Errors: not_found, rate_limited.",
+  body: DeviceCodeApproveRequestSchema,
+  response: OkSchema,
+});
+export const deviceCodeDenyRoute = defineRoute({
+  method: "POST",
+  path: "/api/auth/device-codes/:userCode/deny",
+  tag: "auth",
+  summary: "Refuse a waiting device; its next poll answers `denied`.",
+  description: "Errors: not_found, rate_limited.",
+  response: OkSchema,
+});
+
 export const listDevicesRoute = defineRoute({
   method: "GET",
   path: "/api/devices",
@@ -472,6 +544,11 @@ export const authRoutes = [
   totpStartRoute,
   totpConfirmRoute,
   totpDisableRoute,
+  deviceCodeStartRoute,
+  deviceCodeTokenRoute,
+  deviceCodeLookupRoute,
+  deviceCodeApproveRoute,
+  deviceCodeDenyRoute,
   listDevicesRoute,
   renameDeviceRoute,
   revokeDeviceRoute,
