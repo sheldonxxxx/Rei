@@ -320,7 +320,7 @@ private struct RuntimeSection {
             defaultText: d("runLimits", "maxRunMinutes"), min: -1, max: Int(ceilings["maxRunMinutes"].numeric)),
         ]),
       RuntimeSection(
-        tab: "runs", title: "Agent chat timeouts", blurb: "How long Rei waits during a model call in an agent chat.",
+        tab: "runs", title: "Model call timeouts", blurb: "How long Rei waits during any model call.",
         fields: timeouts.map { field in
           RuntimeField(
             key: "timeout." + field.0, label: field.1 + " (seconds)", help: field.2,

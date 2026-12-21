@@ -241,7 +241,7 @@ export function ProvidersPage({
       <p className="m-0 mb-5 text-sm text-muted-foreground">
         {description ??
           (embedded
-            ? "Connect a provider, then choose your default models below."
+            ? "Connect a provider, then choose the default model for new agents below."
             : "Connect a provider, then choose models in Settings → Models.")}
       </p>
       <section className="divide-y rounded-2xl border" aria-label="Saved providers">

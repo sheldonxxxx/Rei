@@ -188,8 +188,8 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
     },
     {
       tab: "runs",
-      title: "Agent chat timeouts",
-      blurb: "Set how long Rei waits during a model call in an agent chat.",
+      title: "Model call timeouts",
+      blurb: "Set how long Rei waits during any model call.",
       switches: [],
       fields: TIMEOUT_FIELDS.map(([field, label, help]) => ({
         key: `timeout.${field}`,

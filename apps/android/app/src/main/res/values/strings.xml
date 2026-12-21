@@ -1643,8 +1643,8 @@
     <string name="settings_runtime_f_calls_help">A run is stopped before its next call after this many. -1 turns this off.</string>
     <string name="settings_runtime_f_minutes_label">Longest run (minutes)</string>
     <string name="settings_runtime_f_minutes_help">A run over this time is stopped before its next model call. -1 turns this off.</string>
-    <string name="settings_runtime_sec_timeouts_title">Agent chat timeouts</string>
-    <string name="settings_runtime_sec_timeouts_blurb">Set how long Rei waits during a model call in an agent chat.</string>
+    <string name="settings_runtime_sec_timeouts_title">Model call timeouts</string>
+    <string name="settings_runtime_sec_timeouts_blurb">Set how long Rei waits during any model call.</string>
     <string name="settings_runtime_sec_retries_title">Retries</string>
     <string name="settings_runtime_sec_retries_blurb">When a model call fails for a temporary reason. Only the model call is retried, never a tool\'s side effects.</string>
     <string name="settings_runtime_f_retries_label">Retries per failed call</string>

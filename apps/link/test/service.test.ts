@@ -223,7 +223,7 @@ describe("login", () => {
     expect(slept).toEqual([5000, 10000, 10000]);
     expect(api.calls.find((c) => c.path === "/api/auth/device-codes")).toMatchObject({
       body: { deviceLabel: "box" },
-      headers: { "x-rei-client": "linux/2" },
+      headers: { "x-rei-client": "linux/3" },
     });
     expect(loadCredential(ctx.paths.credential)).toEqual({
       origin: "http://127.0.0.1:1",

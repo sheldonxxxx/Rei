@@ -58,7 +58,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
   const [customConnections, setCustomConnections] = useState<Set<string>>(new Set());
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState<string | null>(null);
-  // The default models and the typed limits; the limits section below only reads what the server reports.
+  // The default model for new agents and the typed limits; the limits section below only reads what the server reports.
   const { dirty, markSaved } = useDirtyBaseline({ model: settings?.default, drafts });
   useReportUnsaved(dirty);
 
@@ -140,7 +140,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
     try {
       const connection = await api.scanModelLimits(connectionOf);
       const next = await api.getModelSettings();
-      // Only the limits change here, so unsaved edits to the default models are kept.
+      // Only the limits change here, so an unsaved default model is kept.
       setSettings((current) => (current ? { ...current, capabilities: next.capabilities } : current));
       const reported = Object.keys(connection.modelInfo ?? {}).length;
       setScanStatus(

@@ -34,7 +34,7 @@ describe("ModelSettingsPage", () => {
     expect(screen.queryByLabelText("Background tasks")).toBeNull();
 
     fireEvent.change(picker, { target: { value: "local/quick" } });
-    expect(screen.queryByRole("heading", { name: "Agent chat timeouts" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Model call timeouts" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(api.updateModelSettings).toHaveBeenCalledWith({ default: "local/quick" }));
     expect((await screen.findByRole("status")).textContent).toContain("Saved.");
