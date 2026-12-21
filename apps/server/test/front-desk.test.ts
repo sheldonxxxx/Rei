@@ -133,3 +133,34 @@ describe("a worker that needs you", () => {
     expect((await detail(s(), worker)).session.status).toBe("waiting_for_user");
   });
 });
+
+describe("files in the home chat", () => {
+  it("reads a text file inline without a sandbox, so the message is not refused", async () => {
+    server = await startSignedIn(); // no sandbox
+    const home = homeChat(s());
+    const file = await upload(home, "notes.txt", "the secret word is marmalade");
+    const row = s().host.plane.adapter.attachments!.row(file.id)!;
+    const sent = await s().client.post(`/api/sessions/${home}/messages`, {
+      requestId: crypto.randomUUID(),
+      text: "what does the note say?",
+      files: [{ fileId: row.file_id, versionId: row.version_id }],
+    });
+    const d = await settled(s(), home, (await detail(s(), home)).runs.length);
+    expect(d.runs.find((r) => r.id === sent.body.runId)?.status).toBe("completed");
+    expect(stepPayloads(s(), home).at(-1)).toContain("the secret word is marmalade");
+  });
+
+  it("names a file it cannot open, such as a worker's, instead of failing", async () => {
+    server = await startSignedIn();
+    const home = homeChat(s());
+    const input = await s().host.plane.adapter.attachments!.modelInput(
+      {
+        id: "run_x",
+        sessionId: home,
+        attachments: [{ id: "att_elsewhere", name: "report.pdf", mediaType: "application/pdf", size: 1234 }],
+      },
+      "Session report",
+    );
+    expect(input).toContain('Attached file "report.pdf" (1234 bytes, application/pdf). The home chat cannot open it');
+  });
+});

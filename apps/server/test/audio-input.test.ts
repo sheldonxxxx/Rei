@@ -97,8 +97,10 @@ describe("audio-input helpers and modelInput", () => {
   });
 
   it("allows audio and video attachments in modelInput when Sandbox is disabled", async () => {
-    const { db, store, agent, session, attachments } = setupHarness();
+    const { db, store, agent, attachments } = setupHarness();
     store.agents.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
+    // An ordinary chat: the home chat has no video_read and names such files instead (front-desk.test.ts).
+    const { session } = store.createSession(agent.id);
 
     const wav = createWavBytes(1.5);
     const audioAtt = await attachments.upload(session.id, new File([wav], "voice.wav", { type: "audio/wav" }));
@@ -121,8 +123,10 @@ describe("audio-input helpers and modelInput", () => {
   });
 
   it("omits inline marker and suggests video_read when audio exceeds 25 MiB", async () => {
-    const { db, store, agent, session, attachments } = setupHarness();
+    const { db, store, agent, attachments } = setupHarness();
     store.agents.updateAgentSettings(agent.id, { capabilities: { sandbox: false } });
+    // An ordinary chat: the home chat has no video_read and names such files instead (front-desk.test.ts).
+    const { session } = store.createSession(agent.id);
     const bigAtt = await attachments.upload(
       session.id,
       new File([new Uint8Array([0x52, 0x49, 0x46, 0x46])], "long.wav", { type: "audio/wav" }),
