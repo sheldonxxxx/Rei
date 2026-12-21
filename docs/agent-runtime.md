@@ -6,7 +6,7 @@ Worker delegation cannot be turned off: an agent's **Workers** setting is `own` 
 
 `start_session` still creates an independent conversation tree and receives a self-contained brief, rather than the parent's message history. Reports return to the home chat that started the work. Its optional `agent` parameter selects another agent; otherwise the worker uses the home chat's agent. A worker using the home chat's agent also gets the files attached to, and the skills picked on, the user's message that started the work. With `context: "recent"`, the brief is followed by the home chat's latest messages, verbatim and fenced, for a request that relies on earlier conversation.
 
-A worker's approval request or browser takeover request also shows as a card in the home chat that started it, with no model run there; the card leaves once it is decided.
+A worker's approval request or browser takeover request also shows as a card in the home chat that started it, with no model run there; deciding it there or in the worker resumes the worker, and the card then shows the decision. Home also sees a worker's files by name, never copied into a sandbox.
 
 A report says the work completed or was cancelled. A run that **fails** (a model usage limit, say) sends none: the work is unfinished, the worker shows as failed, and the home chat is not started on it. **Continue** in the worker takes the assignment up again, so the Continue run reports when it completes. A message you type in the worker instead is your own turn and reports nothing.
 
