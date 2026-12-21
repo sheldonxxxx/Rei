@@ -645,7 +645,11 @@ private struct ScrollTopLoader: NSViewRepresentable {
         observers.append(
           center.addObserver(forName: NSView.frameDidChangeNotification, object: document, queue: .main) {
             [weak self] _ in
-            MainActor.assumeIsolated { self?.anchor?.documentFrameDidChange() }
+            MainActor.assumeIsolated {
+              guard let self else { return }
+              self.anchor?.documentFrameDidChange()
+              if self.anchor?.isAdjusting != true { self.scheduleChainCheck() }
+            }
           })
       }
       armTask = Task { @MainActor [weak self] in

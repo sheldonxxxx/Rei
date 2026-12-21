@@ -173,68 +173,70 @@ private struct Transcript: View {
 
     ScrollViewReader { proxy in
       Scroller {
-        LazyVStack(alignment: .leading, spacing: ChatMetrics.gap) {
-          if model.loadingHistory || room.loadingOlder {
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text(model.loadingHistory ? "Loading earlier messages…" : "Loading earlier activity…")
-                .font(.caption).foregroundStyle(Ink.support)
+        VStack(spacing: 0) {
+          VStack(alignment: .leading, spacing: ChatMetrics.gap) {
+            if model.loadingHistory || room.loadingOlder {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(model.loadingHistory ? "Loading earlier messages…" : "Loading earlier activity…")
+                  .font(.caption).foregroundStyle(Ink.support)
+              }
+              .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-          }
-          if let err = model.historyError {
-            HStack(spacing: 8) {
-              Text(err).font(.caption).foregroundStyle(Ink.error)
-              Button("Retry") {
-                Task { await model.older(beforeInsert: { scrollAnchor.preparePrepend() }) }
-              }.buttonStyle(.link)
+            if let err = model.historyError {
+              HStack(spacing: 8) {
+                Text(err).font(.caption).foregroundStyle(Ink.error)
+                Button("Retry") {
+                  Task { await model.older(beforeInsert: { scrollAnchor.preparePrepend() }) }
+                }.buttonStyle(.link)
+              }
+              .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
-          }
-          if room.olderTraceError != nil {
-            Button("Retry Loading Activity") {
-              Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+            if room.olderTraceError != nil {
+              Button("Retry Loading Activity") {
+                Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
+              }
+              .buttonStyle(.link)
+              .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.link)
-            .frame(maxWidth: .infinity)
-          }
-          ForEach(rows) { row in
-            switch row {
-            case .group(let id, let approvals, _):
-              ApprovalGroupCard(id: id, approvals: approvals, model: model, chatID: model.selection)
-            case .memory(let messages):
-              ChatMemoryChips(messages: messages, model: model)
-            case .message(let message):
-              VStack(alignment: .leading, spacing: 14) {
-                ChatMessageRow(
-                  message: message, model: model, room: room,
-                  shortcuts: message.id == newestPending,
-                  highlighted: highlighted == message.id,
-                  latest: message.id == latestShownReply, details: details,
-                  waiting: message.runId.map(waiting.contains) == true
-                )
-                .id(message.id)
-                ForEach(anchors[message.id] ?? []) { run in
-                  if !quiet.contains(run.id) {
-                    ChatToolActivity(
-                      run: run, outcomes: outcomes, waitingForApproval: waiting.contains(run.id), parked: parked,
-                      room: room, toggled: { _ in following = false })
+            ForEach(rows) { row in
+              switch row {
+              case .group(let id, let approvals, _):
+                ApprovalGroupCard(id: id, approvals: approvals, model: model, chatID: model.selection)
+              case .memory(let messages):
+                ChatMemoryChips(messages: messages, model: model)
+              case .message(let message):
+                VStack(alignment: .leading, spacing: 14) {
+                  ChatMessageRow(
+                    message: message, model: model, room: room,
+                    shortcuts: message.id == newestPending,
+                    highlighted: highlighted == message.id,
+                    latest: message.id == latestShownReply, details: details,
+                    waiting: message.runId.map(waiting.contains) == true
+                  )
+                  .id(message.id)
+                  ForEach(anchors[message.id] ?? []) { run in
+                    if !quiet.contains(run.id) {
+                      ChatToolActivity(
+                        run: run, outcomes: outcomes, waitingForApproval: waiting.contains(run.id), parked: parked,
+                        room: room, toggled: { _ in following = false })
+                    }
                   }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, message.role == "user" && row.id != rows.first?.id ? ChatMetrics.turnGap : 0)
               }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(.top, message.role == "user" && row.id != rows.first?.id ? ChatMetrics.turnGap : 0)
+            }
+            if thinking {
+              ChatThinking().replyBubble(compact: true)
+            }
+            if let failure = model.conversation?.live.runFailure, failure["canContinue"].flag {
+              ChatRunFailure(failure: failure, model: model)
             }
           }
-          if thinking {
-            ChatThinking().replyBubble(compact: true)
-          }
-          if let failure = model.conversation?.live.runFailure, failure["canContinue"].flag {
-            ChatRunFailure(failure: failure, model: model)
-          }
+          .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 27)
           Color.clear.frame(height: 1).id("bottom")
         }
-        .padding(.horizontal, 24).padding(.vertical, 28)
         .frame(maxWidth: ChatMetrics.column + 48).frame(maxWidth: .infinity)
         .clampsScrollToContent()
         .followsBottom($following)
@@ -252,6 +254,15 @@ private struct Transcript: View {
         if new > old && room.traceNext != nil && room.traceLoaded && !room.loadingOlder && room.olderTraceError == nil {
           Task { await room.loadOlderTrace(model.api, beforeInsert: { scrollAnchor.preparePrepend() }) }
         }
+      }
+      .task(
+        id: rows.isEmpty && model.targetMessage == nil && !model.loadingHistory && model.historyError == nil
+          ? model.cursor : nil
+      ) {
+        guard rows.isEmpty, model.cursor != nil, model.targetMessage == nil, !model.loadingHistory,
+          model.historyError == nil
+        else { return }
+        await model.older(beforeInsert: { scrollAnchor.preparePrepend() })
       }
       // Rows below the fold draw after the jump to the bottom and can change its height (tables, tool activity
       // from the trace). While following, land on the real bottom once they settle.
@@ -313,7 +324,7 @@ private struct Transcript: View {
         }
       }
       .overlay {
-        if all.isEmpty && model.cursor == nil && !busy {
+        if rows.isEmpty && model.cursor == nil && !busy && !model.loadingHistory {
           GeometryReader { space in
             VStack(spacing: 14) {
               ChatAvatar(avatar: room.agent.avatar, size: 48)
@@ -325,7 +336,7 @@ private struct Transcript: View {
         }
       }
       .overlay(alignment: .bottom) {
-        if !following && !all.isEmpty {
+        if !following && !rows.isEmpty {
           Button {
             following = true
             proxy.scrollTo("bottom", anchor: .bottom)
