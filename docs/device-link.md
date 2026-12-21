@@ -293,3 +293,21 @@ Each server appears in Rei's connector list as "<name> on <this machine>", with 
 Environment variable values are asked for with `rei-link mcp env <name> set NAME` and kept in `~/.config/rei-link/secrets.json` (mode 0600), never in the settings file, on a command line, in a log or in what the machine tells Rei. `rei-link mcp env <name> unset NAME` removes one, and `rei-link mcp env <name>` shows which have a value. The program gets only the variables it lists, plus `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR` and `LANG`. A running program keeps the values it started with, so a change stops it and the next call starts it again. `rei-link mcp import` writes the values in the file into `secrets.json`; delete the imported file if it held any.
 
 A server with no traffic for 10 minutes is stopped, and the next call starts it again. A server that exits is started again by the next call, at most three times a minute; after that Rei Link refuses the call, with the reason, until the minute has passed. Turning a server off, removing it, changing its definition, `rei-link stop` and stopping the service all stop it. `rei-link status` shows each server's state and the last line it wrote to standard error before it stopped; `rei-link doctor` warns about a program it cannot find or a variable with no value. Its full error output is in `~/.local/state/rei-link/mcp-<key>.log` (the `key` is in `link.json`), kept to three files of 1 MiB.
+
+### Lend the browser
+
+The browser needs a desktop on the machine, with Chrome (or Chromium, Edge or Brave) and the Rei extension ([Install the extension](#install-the-extension)). A machine without a desktop can turn it on now and pair once it has one.
+
+```sh
+rei-link browser on
+rei-link browser pair      # shows a code such as 7KQ2-M9XD
+```
+
+Open the Rei extension's popup in that browser and enter the code within 10 minutes. From then on the extension reconnects by itself, proving the secret it was given; `rei-link browser unpair` forgets it. Pairing and the relay work as on a Mac ([Your browser](#your-browser-rei-for-mac)): Rei Link listens only on `127.0.0.1` ports 47610–47619, and only the paired extension (or any extension while a code is open) gets through.
+
+- `rei-link browser block add|remove <site>` keeps a site from Rei's agents.
+- `rei-link browser tabs group|window` chooses where agents' tabs open.
+- `rei-link browser human-input on|off` moves the pointer and types at a human pace.
+- Downloads are kept in `~/.local/share/rei-link/downloads` (mode `0700`) until Rei has saved them to the chat's files; `rei-link browser downloads-copy on` also copies them to `~/Downloads`.
+
+`rei-link browser off` or `rei-link stop` drops the extension at once, which closes the tabs Rei opened.
