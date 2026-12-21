@@ -1,4 +1,5 @@
 // Every module Rei Link is built with, in the order `rei-link help` and `rei-link doctor` show them.
+import { foldersModule } from "./folders.ts";
 import type { Module } from "./module.ts";
 
-export const MODULES: Module[] = [];
+export const MODULES: Module[] = [foldersModule];

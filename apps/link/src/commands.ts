@@ -169,7 +169,14 @@ export function formatStatus(status: ServiceStatus, version: string): string[] {
   lines.push(`Machine: ${status.headless ? "headless (Rei calls it a server)" : "has a desktop"}.`);
   const { workspace, mcp, browser } = status.offers;
   const env = status.lenders.env as
-    | { problem?: string; activity?: { folder: string; command: string; outsideSandbox: boolean }[] }
+    | {
+        problem?: string;
+        activity?: { folder: string; command: string; outsideSandbox: boolean }[];
+        missing?: string[];
+        readOnlyNow?: Record<string, string>;
+        quarantined?: { from: string; to: string }[];
+        guardProblem?: string;
+      }
     | undefined;
   if (workspace)
     lines.push(
@@ -178,6 +185,13 @@ export function formatStatus(status: ServiceStatus, version: string): string[] {
   else lines.push(`Folders: ${env?.problem ?? "none lent."}`);
   for (const run of env?.activity ?? [])
     lines.push(`  running in ${run.folder}${run.outsideSandbox ? " OUTSIDE the sandbox" : ""}: ${run.command}`);
+  if (env?.missing?.length) lines.push(`  missing, so not lent: ${env.missing.join(", ")}`);
+  for (const [name, why] of Object.entries(env?.readOnlyNow ?? {})) lines.push(`  ${name}: ${why}`);
+  if (env?.guardProblem) lines.push(`  ${env.guardProblem}`);
+  for (const moved of env?.quarantined ?? [])
+    lines.push(
+      `  a sandboxed command made ${moved.from}; Rei Link moved it to ${moved.to} (check it before using git there)`,
+    );
   const servers = (status.lenders.mcp as { servers?: { name: string; state: string; lastLine?: string }[] } | undefined)
     ?.servers;
   if (mcp.length === 0) lines.push("MCP servers: none lent.");

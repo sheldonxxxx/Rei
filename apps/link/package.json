@@ -13,6 +13,7 @@
     "test": "vitest run --project link"
   },
   "dependencies": {
+    "@earendil-works/pi-env": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
     "@rei/logging": "*",
     "@rei/protocol": "*",

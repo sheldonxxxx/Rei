@@ -214,3 +214,61 @@ Changing a server's command, arguments, environment variable names or working fo
 
 The tab shows whether each server is running and the last line it wrote before it stopped. Its full error output is in `~/Library/Logs/Rei/mcp-<key>.log` (kept to three files of 1 MiB). A server that exits is started again by the next call, at most three times a minute. Turning a server off, **Stop Lending**, or quitting Rei Link stops it; while the Mac is offline its connectors show "The device is offline".
 
+
+## Rei Link for Linux
+
+Rei Link for Linux (`rei-link`, [ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)) lends a Linux machine the same way Rei for Mac lends a Mac: folders, local MCP servers and, on a machine with a desktop, the browser. It is made for machines without a screen, such as a home server. It runs as a systemd user service under your own user and opens the link itself, so the machine needs no open port. Everything it lends is set on the machine with `rei-link`; Rei shows what is lent but cannot change it.
+
+### Install and sign in
+
+You need Linux with systemd, Node.js 26 or newer and, to lend folders, bubblewrap (`sudo apt install bubblewrap` on Debian and Ubuntu).
+
+```sh
+npm i -g rei-link
+rei-link login https://rei.example.com
+rei-link install-service
+```
+
+`rei-link login` shows a short code. In Rei, open **Settings → General → Account → Devices → Approve a device**, enter the code, name the machine and approve it ([Signing in without a screen](#signing-in-without-a-screen)). `--password` signs in with your password instead. `rei-link install-service` writes a systemd user unit, starts it, and keeps it running at every boot; on a machine nobody logs in to, also run `sudo loginctl enable-linger $USER` so the service starts without a login (`rei-link doctor` says so when it is needed).
+
+`rei-link status` shows the link, what is lent and what is running. `rei-link stop` closes the link and stops every daemon and server at once; `rei-link start` opens it again. `rei-link doctor` checks each part and says how to fix what it finds. The service logs to the journal: `journalctl --user -u rei-link`.
+
+A machine reports itself as headless unless systemd's default target is `graphical.target`; `rei-link config headless on|off|auto` overrides that. Rei lists a headless machine as **Linux server**, and tells agents working there that GUI programs cannot open.
+
+### Lend folders
+
+```sh
+rei-link folders add ~/src/project            # read and write
+rei-link folders add ~/docs --read-only
+rei-link folders                              # list them
+rei-link folders remove project
+```
+
+Then pick the folder from a chat's folder chip, as on a Mac. The home folder itself, `/`, and folders that are or hold private data (below) cannot be added.
+
+### The Linux sandbox
+
+On Linux, sandboxed commands run inside [bubblewrap](https://github.com/containers/bubblewrap). Where the Mac's sandbox refuses what it must, bubblewrap starts from an empty filesystem and mounts only what is allowed:
+
+- **Reads**: `/usr`, `/etc`, `/opt`, `/nix`, `/snap` and the top-level links into them, git configuration (`~/.gitconfig`, `~/.config/git`), toolchains in your home folder (`~/.local/bin`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.local/share/mise` and similar), **extra readable** paths and every added folder.
+- **Writes**: added folders not marked read only, the sandbox's own temporary folder and its own caches in `~/.cache/rei-link/sandbox`. As on the Mac, package managers and compilers are pointed at those caches; shared caches are writable only if you add them (`rei-link sandbox cache add <path>`).
+- **Everything else in your home folder does not exist** inside the sandbox: `~/.ssh`, `~/.gnupg`, `~/.aws`, browser profiles, keyrings and Rei Link's own settings are not there to read. They also cannot be added as extra readable paths or caches.
+- **Git**: every git folder in or above an added folder is read only, found by a scan of the folder when the sandbox starts. Sandboxed commands can read history and status (`git log`, `git diff`, `git status`); git commands that write (`add`, `commit`, `checkout`, `init`, `clone`) run outside the sandbox. This is stricter than the Mac, where bubblewrap's limits differ: it can only protect files that exist. A `.git` that a sandboxed command creates while the sandbox runs is moved aside to `.git.rei-quarantine` beside it, and `rei-link status` lists it; look inside before using git there, since git runs hooks and configured commands outside any sandbox. A folder too large to scan (more than 300,000 entries) is lent read only to the sandbox until it is smaller.
+- **Network**: off by default. The sandbox gets its own network with only its own loopback, so it cannot reach the internet or services on the machine's own `localhost`. `rei-link sandbox network on` lets sandboxed commands use the network.
+- **Commands that need more** ask to run outside the sandbox, as on the Mac.
+
+`rei-link sandbox` shows the current rules; `rei-link sandbox read add|remove <path>` and `rei-link sandbox cache add|remove <path>` change them.
+
+If bubblewrap cannot create a sandbox, Rei Link lends no folders (it never runs sandboxed commands without one) and `rei-link doctor` says why. On Ubuntu 23.10 and later, AppArmor may block the unprivileged user namespaces bubblewrap needs. Allow them for bubblewrap only with a profile, `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Inside a container, bubblewrap also needs the container's `/proc` unmasked.
