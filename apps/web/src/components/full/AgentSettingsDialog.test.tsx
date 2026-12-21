@@ -105,7 +105,7 @@ it("hides Sandbox network when Sandbox is switched off and preserves edits acros
   fireEvent.change(screen.getByLabelText("Knowledge"), { target: { value: "read" } });
   fireEvent.change(screen.getByLabelText("Chat history"), { target: { value: "own" } });
   goSection("Automation");
-  fireEvent.change(screen.getByLabelText("Worker delegation"), { target: { value: "off" } });
+  fireEvent.change(screen.getByLabelText("Worker delegation"), { target: { value: "own" } });
   goSection("General");
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Researcher");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -116,7 +116,7 @@ it("hides Sandbox network when Sandbox is switched off and preserves edits acros
         sandbox: false,
         knowledge: "read",
         chatHistory: "own",
-        delegation: "off",
+        delegation: "own",
       },
     }),
   );

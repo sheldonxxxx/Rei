@@ -2044,9 +2044,8 @@
     <string name="agents_worker_access">Worker delegation</string>
     <string name="agents_workers_own">Own workers</string>
     <string name="agents_workers_all">Any agent</string>
-    <string name="agents_workers_off_help">This agent cannot start or manage worker sessions.</string>
-    <string name="agents_workers_own_help">Lets the agent start worker sessions using itself.</string>
-    <string name="agents_workers_all_help">Lets the agent start worker sessions using any agent.</string>
+    <string name="agents_workers_own_help">Home hands every task to background workers using this agent.</string>
+    <string name="agents_workers_all_help">Home hands every task to background workers using this agent or any other agent.</string>
     <string name="agents_manage_triggers_help">View and manage this agent’s scheduled and event triggers.</string>
     <string name="agents_usable_connectors">Usable connectors</string>
     <string name="agents_all_connectors">All connectors</string>

@@ -26,7 +26,11 @@ import type { HtmlPreviewOptions, HtmlPreviewResult } from "../browser/driver.ts
 import type { BrowserService } from "../browser/service.ts";
 import type { TakeoverService } from "../browser/takeover-service.ts";
 import { createBrowserExtension } from "../browser/tools.ts";
-import { agentAllowsTool, capabilityDroppedExtensions } from "../capabilities/agent-access.ts";
+import {
+  agentAllowsTool,
+  capabilityDroppedExtensions,
+  FRONT_DESK_DROPPED_EXTENSIONS,
+} from "../capabilities/agent-access.ts";
 import { createCapabilitiesExtension } from "../capabilities/extension.ts";
 import { ToolGroups } from "../capabilities/groups.ts";
 import { COMMANDS_KIND, CommandsDoc, type Ledger } from "../conversation/ledger.ts";
@@ -218,12 +222,13 @@ export class TreeSession {
 }
 
 /**
- * The extensions a conversation of this origin does not select: the session tools belong to the home chat only, and
- * report with the trigger-run note to the runs of a trigger only.
+ * The extensions a conversation of this origin does not select: the session tools belong to the home chat only, the
+ * home chat is a front desk without the tools that do work (`FRONT_DESK_DROPPED_EXTENSIONS`), and report with the
+ * trigger-run note belongs to the runs of a trigger only.
  */
 export function droppedExtensions(origin: string | undefined, capabilities?: AgentCapabilities): string[] {
   const drop = [
-    ...(origin === "home" ? [] : ["sessions", "home_events", DELEGATION_ROUTER_EXTENSION]),
+    ...(origin === "home" ? FRONT_DESK_DROPPED_EXTENSIONS : ["sessions", "home_events", DELEGATION_ROUTER_EXTENSION]),
     ...(origin === "trigger" ? [] : ["trigger_run"]),
     ...(capabilities ? capabilityDroppedExtensions(capabilities) : []),
   ];

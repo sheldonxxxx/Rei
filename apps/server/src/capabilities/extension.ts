@@ -8,7 +8,7 @@ import { defineExtension, section } from "@earendil-works/pi-durable";
 import { DEFAULT_AGENT_CAPABILITIES } from "@rei/protocol";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
 import { steadyText } from "../pi/steady-section.ts";
-import { agentAllowsGroup } from "./agent-access.ts";
+import { agentAllowsGroup, FRONT_DESK_GROUPS } from "./agent-access.ts";
 import { DEFERRED_GROUPS } from "./groups.ts";
 import { type ConnectorToolLookup, type SearchDeps, searchCapabilitiesTool } from "./search.ts";
 
@@ -55,6 +55,17 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
     },
     tool as never,
   );
+
+  /** The front desk's index: only the deferred groups it may load; its workers have the rest. */
+  const frontDeskIndex = (agentId: string): string | undefined => {
+    const caps = store.agents?.agentCapabilities(agentId) ?? DEFAULT_AGENT_CAPABILITIES;
+    const present = groups.deferredGroups().filter((g) => FRONT_DESK_GROUPS.has(g) && agentAllowsGroup(caps, g));
+    if (present.length === 0) return undefined;
+    return [
+      "Use search_capabilities to load these deferred tool groups (one search or load brings the whole group):",
+      ...present.map((g) => `- ${g}: ${DEFERRED_GROUPS[g]}`),
+    ].join("\n");
+  };
 
   /** The index for one agent; undefined when there is nothing to load. */
   const index = (agentId: string): string | undefined => {
@@ -115,7 +126,10 @@ export function createCapabilitiesExtension(deps: CapabilitiesDeps): Extension {
       section("capabilities", (input) => {
         try {
           const session = store.sessions.sessionByConversation(treeId, String(input.conversationId));
-          return session ? steadyText(index(session.agent_id), "No deferred tools, connectors or skills.") : undefined;
+          if (!session) return undefined;
+          return session.origin === "home"
+            ? steadyText(frontDeskIndex(session.agent_id), "No deferred tools.")
+            : steadyText(index(session.agent_id), "No deferred tools, connectors or skills.");
         } catch {
           return undefined;
         }

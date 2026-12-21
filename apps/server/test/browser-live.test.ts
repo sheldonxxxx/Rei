@@ -84,7 +84,7 @@ const authed = (s: BrowserServer, port: number): Record<string, string> => ({
 });
 async function androidLogin(s: BrowserServer): Promise<{ headers: Record<string, string>; deviceId: string }> {
   s.clock.advance(31_000);
-  const headers = { "x-rei-client": "android/1" };
+  const headers = { "x-rei-client": "android/3" };
   const response = await s.host.plane.app.request("/api/auth/login", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },

@@ -11,9 +11,9 @@ import kotlinx.serialization.json.JsonObject
 /** The contract these models were generated from (docs/contract.md#versions). */
 object ApiProtocol {
     /** The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol. */
-    const val VERSION = 2
+    const val VERSION = 3
     /** The oldest server protocolVersion these models read; an older server is asked to update. */
-    const val MIN_SERVER = 1
+    const val MIN_SERVER = 3
 }
 
 @Serializable
@@ -78,7 +78,7 @@ data class AgentCapabilities(
     val chatHistory: String,
     /** One of: off, own, all. */
     val triggers: String,
-    /** One of: off, own, all. */
+    /** One of: own, all. */
     val delegation: String,
 )
 

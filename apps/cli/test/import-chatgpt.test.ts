@@ -286,7 +286,7 @@ function fakeRei(o: { present?: string[]; failOn?: string; totp?: boolean } = {}
       length: headers.get("content-length"),
       body,
     });
-    if (headers.get("x-rei-client") !== "cli/1")
+    if (headers.get("x-rei-client") !== "cli/3")
       return Response.json({ error: { code: "no_client" } }, { status: 400 });
     switch (`${method} ${url.pathname}`) {
       case "GET /api/auth/state":

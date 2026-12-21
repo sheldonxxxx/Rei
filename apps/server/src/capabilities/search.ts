@@ -11,7 +11,7 @@ import { behaviorSettings, CONFIGLESS } from "../pi/behavior-settings.ts";
 import type { PluginService } from "../plugins/service.ts";
 import type { SkillStore } from "../skills/store.ts";
 import type { AppStore } from "../store/store.ts";
-import { agentAllowsGroup, agentAllowsTool } from "./agent-access.ts";
+import { agentAllowsGroup, agentAllowsTool, FRONT_DESK_GROUPS } from "./agent-access.ts";
 import { DEFERRED_GROUPS, type ToolGroups } from "./groups.ts";
 import { clearing, minCoverage, queryTerms, type RankDocument, type RankedDocument, rank, tokenize } from "./rank.ts";
 
@@ -133,6 +133,9 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
 
       const all = await api.agent(context as never);
       const caps = store.agents?.agentCapabilities(session.agent_id) ?? DEFAULT_AGENT_CAPABILITIES;
+      // The front desk (a home chat) loads only the groups it keeps; its workers load the rest.
+      const allowsGroup = (group: string) =>
+        agentAllowsGroup(caps, group) && (session.origin !== "home" || FRONT_DESK_GROUPS.has(group));
       // A tree registers the tools of every agent it has; this agent sees only its own connectors' tools and enabled built-ins.
       const visible = (t: { name: string }) =>
         (!deps.connectors?.info(t.name) || deps.connectors.visibleTo?.(t.name, session.agent_id) !== false) &&
@@ -157,7 +160,7 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
       // Exact names: a group, a tool of a deferred group (its whole group), or a connector tool.
       for (const name of load) {
         const group = groups.toolsOf(name).length > 0 ? name : groups.groupOf(name);
-        if (group && groups.isDeferred(group) && agentAllowsGroup(caps, group)) addGroup(group, "load");
+        if (group && groups.isDeferred(group) && allowsGroup(group)) addGroup(group, "load");
         else if (deferred.has(name) || (offered.has(name) && deps.connectors?.info(name))) add(name, "load");
         else if (offered.has(name)) details.alreadyLoaded.push(name);
         else details.notFound.push(name);
@@ -250,8 +253,9 @@ export function searchCapabilitiesTool(deps: SearchDeps) {
         }
         details.candidates = ranked.slice(0, 20).map((r) => ({ name: r.name, kind: "tool" as const, ...scoreOf(r) }));
 
-        // Skills: ranked on their own, the qualified name as the name and the plugin as the namespace.
-        if (deps.skills) {
+        // Skills: ranked on their own, the qualified name as the name and the plugin as the namespace. The front desk
+        // runs no skills; its workers do.
+        if (deps.skills && session.origin !== "home") {
           const skills = deps.skills.list(session.agent_id).map((s) => {
             const info = deps.plugins?.skillInfo(s.id);
             return { name: info?.reference ?? s.name, text: s.description, plugin: info?.plugin };

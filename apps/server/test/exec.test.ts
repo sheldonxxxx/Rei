@@ -13,6 +13,9 @@ afterEach(async () => {
   await server?.destroy();
   server = undefined;
 });
+/** A new chat of an agent: its home chat is a front desk without file tools. */
+const chatOf = async (s: ExecServer, agentId: string): Promise<string> =>
+  (await s.client.post("/api/sessions", { agentId })).body.session.id as string;
 const start = async (...args: Parameters<typeof startExecServer>): Promise<ExecServer> => {
   const s = await startExecServer(...args);
   server = s;
@@ -20,18 +23,28 @@ const start = async (...args: Parameters<typeof startExecServer>): Promise<ExecS
 };
 
 describe("sandbox tools", () => {
-  it("continues a Home chat after bash returns a literal reserved token", async () => {
+  it("continues a Home chat after a tool returns a literal reserved token", async () => {
     const s = await start();
+    // The front desk runs no bash: a chat does, and Home reads it.
+    const other = await chat(s);
+    const read = await run(s, other, bash("printf '%s%s' '<|endo' 'ftext|>'"));
+    const reply = read.messages.filter((m) => m.role === "assistant").at(-1)!;
     const home = homeChat(s);
-    const result = await run(s, home, bash("printf '%s%s' '<|endo' 'ftext|>'"));
+    const result = await run(s, home, tool("read_chat", { session_id: other, message_id: reply.id }));
     expect(result.runs.at(-1)?.status).toBe("completed");
-    expect(lastAssistant(result)).toContain("<|endoftext|>");
+    // The next model request carried the token in the tool result.
+    expect(stepPayloads(s, home).join("\n")).toContain("<|endoftext|>");
     const followUp = await run(s, home, "Continue");
     expect(followUp.runs.at(-1)?.status).toBe("completed");
   });
 
   it("logs a context count fault with run and task metadata while keeping tool output private", async () => {
     const s = await start();
+    const other = await chat(s);
+    const read = await run(s, other, bash("printf '%s%s' 'private-tool-' 'output-marker'"));
+    const reply = read.messages.filter((m) => m.role === "assistant").at(-1)!;
+    // A later reply, so the chat's preview in Home's recent-chats section no longer holds the output.
+    await run(s, other, "thanks");
     const home = homeChat(s);
     const privateOutput = "private-tool-output-marker";
     const encode = Tiktoken.prototype.encode;
@@ -42,7 +55,7 @@ describe("sandbox tools", () => {
       return encode.call(this, text, ...options);
     });
     try {
-      const result = await run(s, home, bash("printf '%s%s' 'private-tool-' 'output-marker'"));
+      const result = await run(s, home, tool("read_chat", { session_id: other, message_id: reply.id }));
       const failed = result.runs.at(-1);
       const treeId = treeOf(s, home);
       expect(failed).toMatchObject({ status: "failed", error: { code: "faulted" } });
@@ -107,7 +120,9 @@ describe("sandbox tools", () => {
     // Another chat of the same agent shares files too. A different agent does not.
     expect(lastAssistant(await run(s, b, bash("cat shared.txt")))).toContain("from a");
     const other = s.host.plane.adapter.createAgent({ name: "Other", avatar: "O", instructions: "Help." });
-    expect(lastAssistant(await run(s, other.session.id, bash("ls; echo end")))).not.toContain("shared.txt");
+    expect(lastAssistant(await run(s, await chatOf(s, other.agent.id), bash("ls; echo end")))).not.toContain(
+      "shared.txt",
+    );
     expect(readdirSync(s.root).sort()).toEqual([workspaceOf(s, a), other.agent.id].sort());
   });
 
@@ -204,22 +219,29 @@ describe("sandbox tools", () => {
 });
 
 describe("workspace lifecycle", () => {
-  it("home and workers exchange files, and deleting workers or clearing home keeps the shared workspace", async () => {
+  it("workers and chats exchange files, and deleting workers or clearing home keeps the shared workspace", async () => {
     const s = await start();
     const home = homeChat(s);
     const owner = workspaceOf(s, home);
-    await run(s, home, tool("write", { path: "brief.txt", content: "shared brief" }));
     const caller = s.host.plane.store.sessions.getSessionRow(home)!;
+    await s.host.plane.adapter.startSession({
+      caller,
+      callId: "first",
+      brief: tool("write", { path: "brief.txt", content: "shared brief" }),
+    });
+    const [first] = s.host.plane.store.sessions.childrenOf(home);
+    await settled(s, first!.id);
     await s.host.plane.adapter.startSession({ caller, callId: "shared", brief: tool("read", { path: "brief.txt" }) });
-    const [child] = s.host.plane.store.sessions.childrenOf(home);
+    const child = s.host.plane.store.sessions.childrenOf(home).find((c) => c.id !== first!.id);
     expect(lastAssistant(await settled(s, child!.id))).toContain("shared brief");
     await run(s, child!.id, tool("write", { path: "result.txt", content: "worker result" }));
-    expect(lastAssistant(await run(s, home, tool("read", { path: "result.txt" })))).toContain("worker result");
+    const other = await chat(s);
+    expect(lastAssistant(await run(s, other, tool("read", { path: "result.txt" })))).toContain("worker result");
     expect((await s.client.call("DELETE", `/api/sessions/${child!.id}`)).status).toBe(200);
     await s.host.plane.adapter.deleteSession(home, false, true);
     const fresh = homeChat(s);
     expect(fresh).not.toBe(home);
-    expect(lastAssistant(await run(s, fresh, bash("cat brief.txt result.txt")))).toContain("worker result");
+    expect(lastAssistant(await run(s, other, bash("cat brief.txt result.txt")))).toContain("worker result");
     expect(existsSync(join(s.root, owner, "brief.txt"))).toBe(true);
     expect(s.host.plane.workspaces!.pending()).toEqual([]);
   });
@@ -227,7 +249,7 @@ describe("workspace lifecycle", () => {
   it("cross-agent workers use their own agent's workspace", async () => {
     const s = await start();
     const home = homeChat(s);
-    await run(s, home, tool("write", { path: "private.txt", content: "parent file" }));
+    await run(s, await chat(s), tool("write", { path: "private.txt", content: "parent file" }));
     const other = s.host.plane.adapter.createAgent({ name: "Researcher", avatar: "R", instructions: "Research." });
     await s.host.plane.adapter.startSession({
       caller: s.host.plane.store.sessions.getSessionRow(home)!,
@@ -254,7 +276,7 @@ describe("workspace lifecycle", () => {
   it("purges shared files only when the agent is deleted", async () => {
     const s = await start();
     const other = s.host.plane.adapter.createAgent({ name: "Other", avatar: "O", instructions: "Help." });
-    await run(s, other.session.id, tool("write", { path: "f.txt", content: "x" }));
+    await run(s, await chatOf(s, other.agent.id), tool("write", { path: "f.txt", content: "x" }));
     await s.host.plane.adapter.deleteAgent(other.agent.id);
     await s.host.plane.workspaces!.settled();
     expect(existsSync(join(s.root, other.agent.id))).toBe(false);
@@ -264,7 +286,7 @@ describe("workspace lifecycle", () => {
   it("retries an agent purge when the sandbox is unavailable", async () => {
     const s = await start();
     const other = s.host.plane.adapter.createAgent({ name: "Other", avatar: "O", instructions: "Help." });
-    await run(s, other.session.id, tool("write", { path: "f.txt", content: "x" }));
+    await run(s, await chatOf(s, other.agent.id), tool("write", { path: "f.txt", content: "x" }));
     s.spy.purgeFailures = 2;
     await s.host.plane.adapter.deleteAgent(other.agent.id);
     await until(() => !existsSync(join(s.root, other.agent.id)), 10_000, "the retried purge");
@@ -276,7 +298,7 @@ describe("workspace lifecycle", () => {
   it("finishes a pending agent purge at the next start", async () => {
     const s = await start();
     const other = s.host.plane.adapter.createAgent({ name: "Other", avatar: "O", instructions: "Help." });
-    await run(s, other.session.id, tool("write", { path: "f.txt", content: "x" }));
+    await run(s, await chatOf(s, other.agent.id), tool("write", { path: "f.txt", content: "x" }));
     s.spy.purgeFailures = 1000;
     await s.host.plane.adapter.deleteAgent(other.agent.id);
     await until(() => s.host.plane.workspaces!.pending().length > 0, 5_000, "a pending purge");

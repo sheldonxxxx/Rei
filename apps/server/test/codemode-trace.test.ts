@@ -14,7 +14,7 @@ import { tool as directive } from "./helpers/approvals.ts";
 import { until } from "./helpers/client.ts";
 import { type ExecServer, startExecServer } from "./helpers/exec.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
-import { chat, homeChat, say, settled, stepPayloads } from "./helpers/sessions.ts";
+import { chat, say, settled, stepPayloads } from "./helpers/sessions.ts";
 
 let server: TestServer | undefined;
 let exec: ExecServer | undefined;
@@ -35,21 +35,21 @@ const stepDetail = async (s: TestServer, stepId: string): Promise<StepDetailResp
 
 /** An option line the model may add: the step keeps the code as given, this line included. */
 const CODE = `// @options: {"timeout_ms": 60000}
-const a = await tools.list_sessions({});
-const b = await tools.list_sessions({});
+const a = await tools.knowledge_browse({});
+const b = await tools.knowledge_browse({});
 console.log("listed twice: " + (a.length + b.length));`;
 
 describe("code mode in the Trace", () => {
   it("records the script as one step and each nested call as a step under it", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, script(CODE));
     const done = await settled(server, id, 1);
     expect(done.runs.map((r) => r.status)).toEqual(["completed"]);
 
     const steps = await toolSteps(server, id);
     const scripts = steps.filter((x) => x.toolName === "codemode");
-    const nested = steps.filter((x) => x.toolName === "list_sessions");
+    const nested = steps.filter((x) => x.toolName === "knowledge_browse");
     expect(scripts).toHaveLength(1);
     expect(nested).toHaveLength(2);
     const [parent] = scripts;
@@ -67,7 +67,7 @@ describe("code mode in the Trace", () => {
 
   it("keeps the code with its options line, Pi's output and the call list with the script's step", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     await say(server, id, script(CODE));
     await settled(server, id, 1);
     const [parent] = (await toolSteps(server, id)).filter((x) => x.toolName === "codemode");
@@ -75,20 +75,20 @@ describe("code mode in the Trace", () => {
     expect(detail.tool!.input).toEqual({ code: CODE });
     expect(detail.tool!.output.map((p) => (p.type === "text" ? p.text : "")).join("")).toContain("listed twice: ");
     expect(detail.tool!.script!.calls).toMatchObject([
-      { id: 1, name: "list_sessions", status: "ok" },
-      { id: 2, name: "list_sessions", status: "ok" },
+      { id: 1, name: "knowledge_browse", status: "ok" },
+      { id: 2, name: "knowledge_browse", status: "ok" },
     ]);
     expect(detail.tool!.script!.calls[0]!.durationMs).toBeGreaterThanOrEqual(0);
     // The temp file of a cut output is a host path and stays out.
     expect(JSON.stringify(detail.tool)).not.toContain("fullOutputPath");
     // A direct call has no script details.
-    const [first] = (await toolSteps(server, id)).filter((x) => x.toolName === "list_sessions");
+    const [first] = (await toolSteps(server, id)).filter((x) => x.toolName === "knowledge_browse");
     expect((await stepDetail(server, first!.id)).tool!.script).toBeUndefined();
   });
 
   it("never lets a nested call's output reach the model: the script's result is the only result", async () => {
     server = await startSignedIn();
-    const id = homeChat(server);
+    const id = await chat(server);
     // The marker is built at run time, so it is not in the script's text, which the model does see.
     await say(
       server,
@@ -113,7 +113,7 @@ describe("code mode in the Trace", () => {
 
   it("sets parentCallId on a running script's nested live slots", async () => {
     exec = await startExecServer();
-    const id = homeChat(exec);
+    const id = await chat(exec);
     await say(exec, id, script(`await tools.bash({ command: ${JSON.stringify(`sleep 3`)} }); console.log("done");`));
     const live = await until(
       async () => {

@@ -14,6 +14,8 @@ import type {
 import {
   AGENT_DESCRIPTION_MAX_CHARS,
   AGENT_NAME_MAX_CHARS,
+  DELEGATION_ACCESS,
+  type DelegationAccess,
   READ_WRITE_ACCESS,
   resolveAgentCapabilities,
   SANDBOX_NETWORK_MODES,
@@ -68,8 +70,7 @@ const TRIGGERS_LABEL: Record<ScopeAccess, string> = {
   own: "Own triggers",
   all: "All agents",
 };
-const DELEGATION_LABEL: Record<ScopeAccess, string> = {
-  off: "Off",
+const DELEGATION_LABEL: Record<DelegationAccess, string> = {
   own: "Own workers",
   all: "Any agent",
 };
@@ -103,10 +104,9 @@ const TRIGGERS_HELP: Record<ScopeAccess, string> = {
   own: "Lets this agent manage only its own scheduled and event-driven triggers.",
   all: "Lets this agent create, change, pause, and delete triggers for any agent.",
 };
-const DELEGATION_HELP: Record<ScopeAccess, string> = {
-  off: "Disables starting or managing background worker sessions.",
-  own: "Lets this agent start background worker sessions using itself only.",
-  all: "Lets this agent start background worker sessions using any agent.",
+const DELEGATION_HELP: Record<DelegationAccess, string> = {
+  own: "Home hands every task to background workers using this agent.",
+  all: "Home hands every task to background workers using this agent or any other agent.",
 };
 
 type AgentSection = "general" | "tools" | "context" | "automation" | "connectors";
@@ -893,7 +893,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
             help={DELEGATION_HELP[capabilities.delegation]}
             value={capabilities.delegation}
             disabled={busy}
-            options={SCOPE_ACCESS}
+            options={DELEGATION_ACCESS}
             optionLabel={(v) => DELEGATION_LABEL[v]}
             onChange={(delegation) => setCapabilities((c) => ({ ...c, delegation }))}
           />

@@ -1539,8 +1539,18 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
  * An additive step keeps SCHEMA_VERSION, so the previous release still opens the database; a step that release could
  * not read past (a rename, a dropped column, a rebuilt table) also raises SCHEMA_VERSION.
  */
+/** Every home chat is a front desk that delegates: a stored `delegation: "off"` becomes "own". */
+function retireDelegationOff(db: Db): void {
+  db.run(
+    `UPDATE agents SET capabilities_json = json_set(capabilities_json, '$.delegation', 'own')
+     WHERE capabilities_json IS NOT NULL AND json_valid(capabilities_json)
+       AND json_extract(capabilities_json, '$.delegation') = 'off'`,
+  );
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
+  { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
 ];
 
 /**

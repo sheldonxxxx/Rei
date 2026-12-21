@@ -25,7 +25,9 @@ struct AgentCapabilities: Equatable {
     memory = word("memory", "read_write")
     chatHistory = word("chatHistory", "all")
     triggers = word("triggers", agent.canCreateTriggersForOtherAgents == true ? "all" : "own")
-    delegation = word("delegation", "all")
+    // A stored "off" from before every home chat delegated reads as "own".
+    let stored = word("delegation", "all")
+    delegation = stored == "all" ? "all" : "own"
   }
 
   /// Only what differs from `base`.
@@ -142,19 +144,15 @@ enum AgentWords {
     default: "All agents"
     }
   }
+  /// Every home chat hands work to workers, so delegation has no "off".
+  static let delegationScope = ["own", "all"]
   static func delegation(_ value: String) -> String {
-    switch value {
-    case "off": "Disables starting or managing background worker sessions."
-    case "own": "Lets this agent start background worker sessions using itself only."
-    default: "Lets this agent start background worker sessions using any agent."
-    }
+    value == "all"
+      ? "Home hands every task to background workers using this agent or any other agent."
+      : "Home hands every task to background workers using this agent."
   }
   static func delegationLabel(_ value: String) -> String {
-    switch value {
-    case "off": "Off"
-    case "own": "Own workers"
-    default: "Any agent"
-    }
+    value == "all" ? "Any agent" : "Own workers"
   }
 }
 
@@ -462,7 +460,7 @@ struct AgentEditor: View {
         label: "Triggers", help: AgentWords.triggers(caps.triggers), options: AgentWords.scope,
         title: AgentWords.triggersLabel, selection: $caps.triggers)
       AgentChoiceRow(
-        label: "Worker delegation", help: AgentWords.delegation(caps.delegation), options: AgentWords.scope,
+        label: "Worker delegation", help: AgentWords.delegation(caps.delegation), options: AgentWords.delegationScope,
         title: AgentWords.delegationLabel, selection: $caps.delegation)
     }
   }

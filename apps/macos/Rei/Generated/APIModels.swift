@@ -5,9 +5,9 @@ import Foundation
 /// The published contract's shapes. Missing optional fields decode as nil; required ones must be present.
 enum APIModels {
   /// The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol.
-  static let protocolVersion = 2
+  static let protocolVersion = 3
   /// The oldest server protocolVersion these models read; an older server is asked to update.
-  static let minServerProtocol = 1
+  static let minServerProtocol = 3
 
   struct A2uiAction: Decodable, Sendable {
     let version: String
@@ -66,7 +66,7 @@ enum APIModels {
     let chatHistory: String
     /// One of: off, own, all.
     let triggers: String
-    /// One of: off, own, all.
+    /// One of: own, all.
     let delegation: String
   }
 

@@ -27,7 +27,6 @@ const SPACE_WRITE_TOOLS = new Set(["space_create", "space_update", "space_archiv
 const MEMORY_WRITE_TOOLS = new Set(["memory_add", "memory_replace", "memory_remove", "memory_confirm"]);
 const CHAT_HISTORY_TOOLS = new Set(["search_history", "history_context", "read_chat"]);
 const TRIGGER_MANAGE_TOOLS = new Set(["list_triggers", "create_trigger", "update_trigger", "delete_trigger"]);
-const DELEGATION_TOOLS = new Set(["start_session", "message_session", "cancel_session", "list_sessions"]);
 
 /** Whether a built-in tool is enabled for an agent with `caps`. */
 export function agentAllowsTool(caps: AgentCapabilities, toolName: string): boolean {
@@ -44,7 +43,6 @@ export function agentAllowsTool(caps: AgentCapabilities, toolName: string): bool
   if (MEMORY_WRITE_TOOLS.has(toolName)) return caps.memory === "read_write";
   if (CHAT_HISTORY_TOOLS.has(toolName)) return caps.chatHistory !== "off";
   if (TRIGGER_MANAGE_TOOLS.has(toolName)) return caps.triggers !== "off";
-  if (DELEGATION_TOOLS.has(toolName)) return caps.delegation !== "off";
   return true;
 }
 
@@ -72,6 +70,30 @@ export function capabilityDroppedExtensions(caps: AgentCapabilities): string[] {
   else if (caps.memory === "read") drop.push("memory_write");
   if (caps.chatHistory === "off") drop.push("history", "chat_references");
   if (caps.triggers === "off") drop.push("triggers");
-  if (caps.delegation === "off") drop.push("sessions", "delegation_router");
   return drop;
 }
+
+/**
+ * What a home chat, the front desk, does not select on top of its agent's capability drops: everything that does work
+ * (files and commands, the web, the browser, images and media, connectors and code mode, skills and plugins) and every
+ * write except memory, triggers and surfaces (it places worker-fed progress surfaces). The front desk talks, remembers and coordinates; workers do the work.
+ */
+export const FRONT_DESK_DROPPED_EXTENSIONS: readonly string[] = [
+  "sandbox",
+  "web",
+  "browser",
+  "images",
+  "media",
+  "connector_tools",
+  "codemode",
+  "plugins",
+  "skills",
+  "knowledge_write",
+  "library_write",
+  "spaces",
+  "spaces_write",
+  "demo",
+];
+
+/** The deferred tool groups a front desk may load: scheduling work is coordinating it. */
+export const FRONT_DESK_GROUPS: ReadonlySet<string> = new Set(["triggers"]);

@@ -63,7 +63,10 @@ describe("extensionDrift", () => {
   ];
 
   it("wants every installed extension, in install order, minus the origin's drops", () => {
-    expect(extensionDrift(installed, [], "home").want).toEqual(installed.filter((n) => n !== "trigger_run"));
+    // The home chat, a front desk, also drops the extensions that do work.
+    expect(extensionDrift(installed, [], "home").want).toEqual(
+      installed.filter((n) => n !== "trigger_run" && n !== "web"),
+    );
     expect(extensionDrift(installed, [], "trigger").want).toEqual(
       installed.filter((n) => n !== "sessions" && n !== "home_events" && n !== "delegation_router"),
     );

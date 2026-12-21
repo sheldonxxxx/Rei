@@ -573,7 +573,6 @@ export function createDelegationRouterExtension(deps: DelegationRouterDeps): Ext
           if (session?.origin !== "home") return undefined;
 
           const caps = deps.store.agents.agentCapabilities(session.agent_id);
-          if (caps.delegation === "off") return undefined;
 
           const run = deps.store.runningRun(session.id);
           if (

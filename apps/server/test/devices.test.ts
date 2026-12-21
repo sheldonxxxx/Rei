@@ -40,7 +40,7 @@ async function nativeLogin(s: TestServer & { totpSecret: string }, label?: strin
   s.clock.advance(31_000);
   const res = await s.host.plane.app.request("/api/auth/login", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-rei-client": "ios/1" },
+    headers: { "content-type": "application/json", "x-rei-client": "ios/3" },
     body: JSON.stringify({
       password: PASSWORD,
       totpCode: await totpCode(s.totpSecret, s.clock.now()),
@@ -53,7 +53,7 @@ async function nativeLogin(s: TestServer & { totpSecret: string }, label?: strin
 const withBearer = (s: TestServer, token: string, path: string, init: RequestInit = {}) =>
   s.host.plane.app.request(path, {
     ...init,
-    headers: { authorization: `Bearer ${token}`, "x-rei-client": "ios/1", ...(init.headers ?? {}) },
+    headers: { authorization: `Bearer ${token}`, "x-rei-client": "ios/3", ...(init.headers ?? {}) },
   });
 
 describe("devices", () => {
@@ -163,7 +163,7 @@ describe("native sign-in", () => {
     server = await startSignedIn();
     const wrong = await server.host.plane.app.request("/api/auth/login", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-rei-client": "android/1" },
+      headers: { "content-type": "application/json", "x-rei-client": "android/3" },
       body: JSON.stringify({ password: PASSWORD, totpCode: "000000" }),
     });
     expect(wrong.status).toBe(401);

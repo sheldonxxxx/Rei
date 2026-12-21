@@ -181,8 +181,30 @@ describe("numbered schema steps", () => {
       initializeDatabase(db, () => 1);
       db.exec("DROP TABLE schema_migrations");
       expect(initializeDatabase(db, () => 2)).toBe(false);
-      expect(db.all("SELECT id, applied_at FROM schema_migrations ORDER BY id")).toEqual([{ id: 1, applied_at: 2 }]);
+      expect(db.all("SELECT id, applied_at FROM schema_migrations ORDER BY id")).toEqual(
+        MIGRATIONS.map((m) => ({ id: m.id, applied_at: 2 })),
+      );
       expect(db.get("PRAGMA user_version")).toEqual({ user_version: 20 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('turns a stored delegation "off" into "own" and leaves other capabilities alone', () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      initializeDatabase(db, () => 1);
+      const id = "agt_test";
+      db.run("INSERT INTO agents (id, name, avatar, created_at) VALUES (?, 'A', 'a', 1)", id);
+      db.run(
+        "UPDATE agents SET capabilities_json = ? WHERE id = ?",
+        JSON.stringify({ delegation: "off", web: false }),
+        id,
+      );
+      db.run("DELETE FROM schema_migrations WHERE id = 2");
+      initializeDatabase(db, () => 2);
+      const row = db.get<{ capabilities_json: string }>("SELECT capabilities_json FROM agents WHERE id = ?", id)!;
+      expect(JSON.parse(row.capabilities_json)).toEqual({ delegation: "own", web: false });
     } finally {
       db.close();
     }
