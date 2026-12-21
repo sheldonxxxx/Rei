@@ -343,12 +343,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   };
   const usedModels = async (id: string): Promise<string[]> => {
     const modelConfig = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
-    const choices = [
-      ...store.modelsInUse(),
-      modelConfig.fast.model,
-      modelConfig.standard.model,
-      store.metaGet("title_model"),
-    ].filter((value): value is string => !!value);
+    const choices = [...store.modelsInUse(), modelConfig.default, store.metaGet("title_model")].filter(
+      (value): value is string => !!value,
+    );
     return [
       ...new Set(
         choices.flatMap((choice) => {
@@ -371,16 +368,16 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       for (const old of from) {
         for (const agentId of store.agentIdsUsingModel(`${id}/${old}`))
           store.agents.updateAgentSettings(agentId, { model: target });
+        for (const agentId of store.agentIdsUsingHomeModel(`${id}/${old}`))
+          store.agents.updateAgentSettings(agentId, { homeModel: target });
         if (swap(store.metaGet("title_model"), old)) store.metaSet("title_model", target);
       }
       const current = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
-      let touched = false;
-      for (const tier of ["fast", "standard"] as const)
-        if (from.some((old) => swap(current[tier].model, old))) {
-          current[tier] = { ...current[tier], model: target };
-          touched = true;
-        }
-      if (touched) await deps.modelsConfig.write?.(current);
+      if (from.some((old) => swap(current.default, old))) {
+        current.default = target;
+        await deps.modelsConfig.write?.(current);
+        store.agents.setDefaultModel(target);
+      }
     },
   });
   const runtime = await createModelRuntime({
@@ -397,7 +394,10 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   providers.onChanged = async (connections) => runtime.configureProviders(connections);
   runtime.setOutputCap(behaviorSettings(store, behaviorDefaults).generation.maxOutputTokens);
   runtime.setNativeSearch(behaviorSettings(store, behaviorDefaults).search.useOpenAiNativeSearch);
-  runtime.setModelOverrides(parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined)).overrides);
+  const startupModels = parseModelsConfig(await deps.modelsConfig.read().catch(() => undefined));
+  runtime.setModelOverrides(startupModels.overrides);
+  // Every agent has a model: new ones start with the default, and older rows without one get it now.
+  store.agents.setDefaultModel(startupModels.default);
   const egress = new EgressService({ store, log });
   // Linked devices (ADR 0033): they lend MCP servers to the connectors, their browser to the browser tools and their
   // folders to the file and command tools of the chats bound to one.
@@ -773,7 +773,12 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     gatewayUrl: config.gatewayUrl,
     fetchImpl: deps.fetchImpl,
   });
-  const modelCatalog = new ModelCatalog({ store, modelsConfig: deps.modelsConfig, runtime });
+  const modelCatalog = new ModelCatalog({
+    store,
+    modelsConfig: deps.modelsConfig,
+    runtime,
+    onDefaultModel: (model) => store.agents.setDefaultModel(model),
+  });
   let knowledgeSweep: ReturnType<typeof setInterval> | undefined;
   const eventReceiver = eventSources
     ? new EventReceiver({

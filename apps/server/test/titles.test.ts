@@ -39,7 +39,7 @@ describe("chat titles", () => {
     );
     expect(titled).toBe(true);
     expect(titleCalls()).toHaveLength(1);
-    expect(titleCalls()[0]!.json).toMatchObject({ model: "gpt-6-luna" }); // the default title model
+    expect(titleCalls()[0]!.json).toMatchObject({ model: "gpt-6.1-sol" }); // the default model for new agents
     // the call carried the first message and the reply
     expect(titleCalls()[0]!.raw).toContain("How do I look after a quokka?");
     expect(titleCalls()[0]!.raw).toContain("Quokkas like shade.");
@@ -100,12 +100,12 @@ describe("chat titles", () => {
     expect((await s().client.get("/api/settings/titles")).body).toEqual({
       enabled: true,
       model: null,
-      default: "gpt-6-luna",
+      default: "gpt-6.1-sol",
     });
     expect((await put({ model: "gpt-5.6-sol" })).body).toEqual({
       enabled: true,
       model: "gpt-5.6-sol",
-      default: "gpt-6-luna",
+      default: "gpt-6.1-sol",
     });
     const id = await chat(s());
     await say(s(), id, "hello");

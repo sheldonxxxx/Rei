@@ -103,7 +103,8 @@ export const UpdateAgentRequestSchema = obj({
   avatar: opt(str()),
   name: opt(str()),
   description: opt(str()),
-  model: opt(nullable(str())),
+  model: opt(str()),
+  homeModel: opt(nullable(str())),
   thinkingLevel: opt(ThinkingLevelSchema),
   networkMode: opt(oneOf(SANDBOX_NETWORK_MODES)),
   defaultProfile: opt(ProfileInputSchema),
@@ -178,15 +179,15 @@ true satisfies Same<Static<typeof ModelsResponseSchema>, ModelsResponse>;
 
 const CapabilitySourceSchema = oneOf(["custom", "detected", "built_in", "unknown"]);
 const LimitValueSchema = named("ModelLimitValue", obj({ value: nullable(int()), source: CapabilitySourceSchema }));
-export const ModelSettingSchema = named(
-  "ModelSetting",
-  obj({ model: str(), firstEventMs: int(), idleMs: int(), totalMs: int() }),
+export const ModelDeadlinesSchema = named(
+  "ModelDeadlines",
+  obj({ firstEventMs: int(), idleMs: int(), totalMs: int() }),
 );
 export const ModelSettingsResponseSchema = named(
   "ModelSettings",
   obj({
-    fast: ModelSettingSchema,
-    standard: ModelSettingSchema,
+    default: str(),
+    deadlines: ModelDeadlinesSchema,
     capabilities: arr(
       named("ModelCapability", obj({ id: str(), contextWindow: LimitValueSchema, maxTokens: LimitValueSchema })),
     ),
@@ -196,8 +197,7 @@ true satisfies Same<Static<typeof ModelSettingsResponseSchema>, ModelSettingsRes
 
 /** Chat call deadlines, in milliseconds. */
 const deadline = () => opt(int({ minimum: 1_000, maximum: 7_200_000 }));
-const ModelSettingPatchSchema = obj({
-  model: opt(str()),
+const ModelDeadlinesPatchSchema = obj({
   firstEventMs: deadline(),
   idleMs: deadline(),
   totalMs: deadline(),
@@ -205,8 +205,8 @@ const ModelSettingPatchSchema = obj({
 /** A token limit as the server stores it. */
 const tokens = () => int({ minimum: 1, maximum: 10_000_000 });
 export const UpdateModelSettingsRequestSchema = obj({
-  fast: opt(ModelSettingPatchSchema),
-  standard: opt(ModelSettingPatchSchema),
+  default: opt(str()),
+  deadlines: opt(ModelDeadlinesPatchSchema),
   capabilities: opt(
     map(obj({ contextWindow: opt(nullable(tokens())), maxTokens: opt(nullable(tokens())) }), {
       description: "Keyed by model choice; at most 500. null removes the user's value.",
@@ -226,7 +226,7 @@ export const modelSettingsRoute = defineRoute({
   method: "GET",
   path: "/api/settings/models",
   tag: "models",
-  summary: "The fast and standard models, their call deadlines, and each offered model's limits.",
+  summary: "The default model for new agents, the model-call deadlines, and each offered model's limits.",
   description: 'Errors: "not_found" (no model catalog).',
   response: ModelSettingsResponseSchema,
 });
@@ -234,7 +234,7 @@ export const updateModelSettingsRoute = defineRoute({
   method: "PUT",
   path: "/api/settings/models",
   tag: "models",
-  summary: "Change the fast or standard model, their deadlines, or per-model limit overrides.",
+  summary: "Change the default model for new agents, the model-call deadlines, or per-model limit overrides.",
   description: 'Errors: "not_found", "bad_request".',
   body: UpdateModelSettingsRequestSchema,
   response: ModelSettingsResponseSchema,

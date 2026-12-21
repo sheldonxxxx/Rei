@@ -15,6 +15,8 @@ export interface ModelCatalogDeps {
   store: Pick<AppStore, "modelsInUse">;
   modelsConfig: ModelsConfigSource;
   runtime: ModelRuntime;
+  /** Told the default model for new agents after it changes. */
+  onDefaultModel?: (model: string) => void;
 }
 
 /** The models an agent can be set to (GET /api/models). */
@@ -35,9 +37,9 @@ export class ModelCatalog {
     // Only connected providers supply choices. Defaults and saved agent selections are not evidence of availability.
     const available = new Set(this.#d.runtime.selectableModels());
     const models = [...available];
-    if (available.has(config.standard.model)) {
-      models.splice(models.indexOf(config.standard.model), 1);
-      models.unshift(config.standard.model);
+    if (available.has(config.default)) {
+      models.splice(models.indexOf(config.default), 1);
+      models.unshift(config.default);
     }
     // The runtime resolves each model with the user's efforts, so this list is what an agent can pick.
     const thinkingLevels = Object.fromEntries(
@@ -49,7 +51,7 @@ export class ModelCatalog {
     );
     const allLabels = this.#d.runtime.selectableLabels();
     const labels = Object.fromEntries(models.filter((id) => allLabels[id]).map((id) => [id, allLabels[id]!]));
-    return { default: config.standard.model, models, labels, thinkingLevels };
+    return { default: config.default, models, labels, thinkingLevels };
   }
 
   async settings(): Promise<ModelSettingsResponse> {
@@ -60,21 +62,18 @@ export class ModelCatalog {
     if (!this.#d.modelsConfig.write)
       throw new HttpError(503, "settings_read_only", "Model settings cannot be changed on this host.");
     const current = parseModelsConfig(await this.#d.modelsConfig.read().catch(() => undefined));
-    const next = {
-      fast: { ...current.fast, deadlines: { ...current.fast.deadlines } },
-      standard: { ...current.standard, deadlines: { ...current.standard.deadlines } },
+    const next: ModelsConfig = {
+      default: input.default ?? current.default,
+      deadlines: { ...current.deadlines },
       overrides: this.#overridesWith(current.overrides, input.capabilities ?? {}),
-    } satisfies ModelsConfig;
-    for (const tier of ["fast", "standard"] as const) {
-      const patch = input[tier];
-      if (!patch) continue;
-      if (patch.model !== undefined) next[tier].model = patch.model;
-      for (const field of ["firstEventMs", "idleMs", "totalMs"] as const) {
-        if (patch[field] !== undefined) next[tier].deadlines[field] = patch[field]!;
-      }
+    };
+    for (const field of ["firstEventMs", "idleMs", "totalMs"] as const) {
+      const value = input.deadlines?.[field];
+      if (value !== undefined) next.deadlines[field] = value;
     }
     await this.#d.modelsConfig.write(next);
     this.#d.runtime.setModelOverrides(next.overrides);
+    this.#d.onDefaultModel?.(next.default);
     return this.#settings(next);
   }
 
@@ -113,8 +112,8 @@ export class ModelCatalog {
     // Offered models and any model with a saved override, so a model that is no longer offered can still be cleared.
     const ids = [...new Set([...this.#d.runtime.selectableModels(), ...Object.keys(config.overrides)])];
     return {
-      fast: { model: config.fast.model, ...config.fast.deadlines },
-      standard: { model: config.standard.model, ...config.standard.deadlines },
+      default: config.default,
+      deadlines: { ...config.deadlines },
       capabilities: ids.map((id) => this.#capability(id)),
     };
   }

@@ -44,7 +44,8 @@ data class Agent(
     val description: String? = null,
     /** `bot:<id>`, a `data:image/...` picture, or an emoji or short badge. */
     val avatar: String,
-    val model: String?,
+    val model: String,
+    val homeModel: String?,
     /** One of: off, minimal, low, medium, high, xhigh, max. */
     val thinkingLevel: String,
     /** One of: block, whitelist, any. */
@@ -1001,6 +1002,13 @@ data class ModelCatalog(
 )
 
 @Serializable
+data class ModelDeadlines(
+    val firstEventMs: Long,
+    val idleMs: Long,
+    val totalMs: Long,
+)
+
+@Serializable
 data class ModelLimitValue(
     val value: Long?,
     /** One of: custom, detected, built_in, unknown. */
@@ -1014,17 +1022,9 @@ data class ModelLimits(
 )
 
 @Serializable
-data class ModelSetting(
-    val model: String,
-    val firstEventMs: Long,
-    val idleMs: Long,
-    val totalMs: Long,
-)
-
-@Serializable
 data class ModelSettings(
-    val fast: ModelSetting,
-    val standard: ModelSetting,
+    val default: String,
+    val deadlines: ModelDeadlines,
     val capabilities: List<ModelCapability>,
 )
 

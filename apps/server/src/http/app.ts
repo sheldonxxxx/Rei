@@ -728,12 +728,9 @@ export function createApp(deps: AppDeps): Hono {
         throw badRequest("bad_request", `The description must be at most ${AGENT_DESCRIPTION_MAX_CHARS} characters.`);
       settings.description = desc;
     }
-    if (b.model !== undefined) {
-      // null goes back to the default model; anything else is a model id the gateway is asked for by name.
-      if (b.model !== null) {
-        settings.model = modelId(b.model);
-      } else settings.model = null;
-    }
+    // Model ids the gateway is asked for by name; a null home model goes back to the agent's model.
+    if (b.model !== undefined) settings.model = modelId(b.model);
+    if (b.homeModel !== undefined) settings.homeModel = b.homeModel === null ? null : modelId(b.homeModel);
     if (b.thinkingLevel !== undefined) settings.thinkingLevel = b.thinkingLevel;
     if (b.networkMode !== undefined) settings.networkMode = b.networkMode;
     if (b.canCreateTriggersForOtherAgents !== undefined)
@@ -984,11 +981,8 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, updateModelSettingsRoute, contract, async (_c, { body: b }) => {
     if (!deps.modelCatalog) throw notFound("Model settings are not available.");
     const patch: UpdateModelSettingsRequest = {};
-    for (const tier of ["fast", "standard"] as const) {
-      const item = b[tier];
-      if (item === undefined) continue;
-      patch[tier] = { ...item, ...(item.model !== undefined ? { model: modelId(item.model) } : {}) };
-    }
+    if (b.default !== undefined) patch.default = modelId(b.default);
+    if (b.deadlines !== undefined) patch.deadlines = b.deadlines;
     if (b.capabilities !== undefined) {
       const entries = Object.entries(b.capabilities);
       if (entries.length > 500) throw badRequest("bad_request", "capabilities can list up to 500 models.");

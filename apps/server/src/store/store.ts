@@ -380,10 +380,14 @@ export class AppStore {
       .all<{ id: string }>("SELECT id FROM session_trees WHERE state = 'live' ORDER BY created_at, id")
       .map((r) => r.id);
   }
-  /** The model of the agent a session belongs to (sessions have none of their own); null: the default model. */
+  /**
+   * The model a session's calls use: its agent's Home chat model in the home chat when one is set, else the agent's
+   * model (sessions have none of their own). Null: the agent has no model yet, so the default model applies.
+   */
   modelOf(sessionId: string): string | null {
     const session = this.sessions.getSessionRow(sessionId);
     const agent = session ? this.agents.getAgentRow(session.agent_id) : undefined;
+    if (session?.origin === "home" && agent?.home_model) return agent.home_model;
     return agent?.model ?? null;
   }
   /** The instructions of the session's agent; undefined when the agent is gone. */
@@ -412,12 +416,20 @@ export class AppStore {
   /** Every model some agent is set to, for the model list. */
   modelsInUse(): string[] {
     return this.db
-      .all<{ model: string }>("SELECT DISTINCT model FROM agents WHERE model IS NOT NULL ORDER BY model")
+      .all<{ model: string }>(
+        "SELECT model FROM agents WHERE model IS NOT NULL UNION SELECT home_model FROM agents WHERE home_model IS NOT NULL ORDER BY model",
+      )
       .map((r) => r.model);
   }
   /** Ids of the agents set to exactly this model. */
   agentIdsUsingModel(model: string): string[] {
     return this.db.all<{ id: string }>("SELECT id FROM agents WHERE model = ? ORDER BY id", model).map((r) => r.id);
+  }
+  /** Ids of the agents whose home chat is set to exactly this model. */
+  agentIdsUsingHomeModel(model: string): string[] {
+    return this.db
+      .all<{ id: string }>("SELECT id FROM agents WHERE home_model = ? ORDER BY id", model)
+      .map((r) => r.id);
   }
   hasWork(treeId: string): boolean {
     return this.runs.hasWork(treeId);
@@ -465,7 +477,7 @@ export class AppStore {
     const sessionId = newId("ses", now);
     const treeId = newId("tr", now);
     this.db.run(
-      "INSERT INTO agents (id, name, avatar, default_profile, instructions, home_session_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO agents (id, name, avatar, default_profile, instructions, home_session_id, created_at, model) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       agentId,
       input.name,
       input.avatar,
@@ -473,6 +485,8 @@ export class AppStore {
       input.instructions,
       sessionId,
       now,
+      // A new agent starts with the default model for new agents (null only before the control plane has read it).
+      this.agents.defaultModel || null,
     );
     this.db.run(
       "INSERT INTO session_trees (id, root_session_id, state, created_at) VALUES (?, ?, 'live', ?)",

@@ -33,7 +33,8 @@ enum APIModels {
     let description: String?
     /// `bot:<id>`, a `data:image/...` picture, or an emoji or short badge.
     let avatar: String
-    let model: String?
+    let model: String
+    let homeModel: String?
     /// One of: off, minimal, low, medium, high, xhigh, max.
     let thinkingLevel: String
     /// One of: block, whitelist, any.
@@ -906,6 +907,12 @@ enum APIModels {
     let thinkingLevels: [String: [String]]?
   }
 
+  struct ModelDeadlines: Decodable, Sendable {
+    let firstEventMs: Int
+    let idleMs: Int
+    let totalMs: Int
+  }
+
   struct ModelLimitValue: Decodable, Sendable {
     let value: Int?
     /// One of: custom, detected, built_in, unknown.
@@ -917,16 +924,9 @@ enum APIModels {
     let maxTokens: Int?
   }
 
-  struct ModelSetting: Decodable, Sendable {
-    let model: String
-    let firstEventMs: Int
-    let idleMs: Int
-    let totalMs: Int
-  }
-
   struct ModelSettings: Decodable, Sendable {
-    let fast: ModelSetting
-    let standard: ModelSetting
+    let `default`: String
+    let deadlines: ModelDeadlines
     let capabilities: [ModelCapability]
   }
 

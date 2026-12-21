@@ -33,10 +33,12 @@ export interface Agent {
    */
   avatar: string;
   /**
-   * The model the agent thinks with, chosen by the user (a model id as the gateway knows it, e.g. "gpt-6.1-sol").
-   * Null: no choice made, the server uses its default model (GET /api/models says which).
+   * The model the agent thinks with (a model id as the gateway knows it, e.g. "gpt-6.1-sol"): its workers, New chat,
+   * triggers, forks and memory review. A new agent starts with the default model for new agents.
    */
-  model: string | null;
+  model: string;
+  /** The model of the agent's home chat, its front desk. Null: the agent's own model. */
+  homeModel: string | null;
   /** Reasoning effort for this agent's replies. Off preserves the provider's default behavior. */
   thinkingLevel: ThinkingLevel;
   /** What the agent's sandbox may reach outside (see SandboxNetworkMode). */

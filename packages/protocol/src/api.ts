@@ -65,8 +65,8 @@ export interface ModelsResponse {
 export const DEFAULT_MODEL_DEADLINES = { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 } as const;
 
 /** GET /api/settings/models: defaults and the chat call deadlines. All times are milliseconds. */
-export interface ModelSetting {
-  model: string;
+/** Model-call deadlines, in milliseconds: no first event, no event for a while, and the whole call with retries. */
+export interface ModelDeadlines {
   firstEventMs: number;
   idleMs: number;
   totalMs: number;
@@ -87,10 +87,10 @@ export interface ModelCapability {
 }
 
 export interface ModelSettingsResponse {
-  /** Quick model used by background tasks and as the default for chat titles. */
-  fast: ModelSetting;
-  /** Default model for new agent conversations. */
-  standard: ModelSetting;
+  /** The model a new agent starts with, and the default for chat titles. */
+  default: string;
+  /** The deadlines of every model call. */
+  deadlines: ModelDeadlines;
   /** Limits and thinking efforts for the models offered, and for any model with a saved override. */
   capabilities: ModelCapability[];
 }
@@ -103,15 +103,15 @@ export interface ModelCapabilityPatch {
 
 /** PUT /api/settings/models: partial model/deadline updates, and per-model limit overrides keyed by model choice. */
 export interface UpdateModelSettingsRequest {
-  fast?: Partial<ModelSetting>;
-  standard?: Partial<ModelSetting>;
+  default?: string;
+  deadlines?: Partial<ModelDeadlines>;
   capabilities?: Record<string, ModelCapabilityPatch>;
 }
 
 /**
  * GET /api/settings/titles: how chats you start get their title. Off, a chat is titled with its first message. On, once the
  * first reply is in, one short model call writes a better title (it replaces the first-message one; if the call fails the
- * first-message title stays). `model` is the model for that call, or null for `default` (the server's fast model).
+ * first-message title stays). `model` is the model for that call, or null for `default` (the default model for new agents).
  */
 export interface TitleSettings {
   enabled: boolean;

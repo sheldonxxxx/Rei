@@ -1548,9 +1548,16 @@ function retireDelegationOff(db: Db): void {
   );
 }
 
+/** Each agent may give its home chat, the front desk, a model of its own. */
+function addAgentHomeModel(db: Db): void {
+  if (!db.all<{ name: string }>("PRAGMA table_info(agents)").some((c) => c.name === "home_model"))
+    db.exec("ALTER TABLE agents ADD COLUMN home_model TEXT");
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
+  { id: 3, name: "an agent's home chat model", up: addAgentHomeModel },
 ];
 
 /**

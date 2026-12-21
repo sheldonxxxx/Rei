@@ -473,6 +473,9 @@
           "description": "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge."
         },
         "model": {
+          "type": "string"
+        },
+        "homeModel": {
           "anyOf": [
             {
               "type": "string"
@@ -562,6 +565,7 @@
         "name",
         "avatar",
         "model",
+        "homeModel",
         "thinkingLevel",
         "networkMode",
         "defaultProfile",

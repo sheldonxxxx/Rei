@@ -22,7 +22,7 @@ async function catalog() {
     read: async () => saved,
     // Saved the way models.json stores it: the user's limits under `models`.
     write: (value: ModelsConfig) => {
-      saved = { fast: value.fast, standard: value.standard, models: value.overrides };
+      saved = { default: value.default, deadlines: value.deadlines, models: value.overrides };
     },
   };
   return new ModelCatalog({ store: { modelsInUse: () => [] }, modelsConfig, runtime });

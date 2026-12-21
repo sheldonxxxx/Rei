@@ -323,8 +323,10 @@ export interface SwitchVersionRequest {
 export interface AgentSettingsPatch {
   name?: string;
   description?: string;
-  /** A model id, or null to go back to the default model. */
-  model?: string | null;
+  /** A model id. */
+  model?: string;
+  /** The home chat's model id, or null for the agent's own model. */
+  homeModel?: string | null;
   thinkingLevel?: ThinkingLevel;
   /** What the agent's sandbox may reach outside (see SandboxNetworkMode). */
   networkMode?: SandboxNetworkMode;

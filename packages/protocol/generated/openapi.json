@@ -230,6 +230,9 @@
             "description": "`bot:<id>`, a `data:image/...` picture, or an emoji or short badge."
           },
           "model": {
+            "type": "string"
+          },
+          "homeModel": {
             "anyOf": [
               {
                 "type": "string"
@@ -319,6 +322,7 @@
           "name",
           "avatar",
           "model",
+          "homeModel",
           "thinkingLevel",
           "networkMode",
           "defaultProfile",
@@ -4928,6 +4932,27 @@
         "additionalProperties": false,
         "title": "ModelCatalog"
       },
+      "ModelDeadlines": {
+        "type": "object",
+        "properties": {
+          "firstEventMs": {
+            "type": "integer"
+          },
+          "idleMs": {
+            "type": "integer"
+          },
+          "totalMs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "firstEventMs",
+          "idleMs",
+          "totalMs"
+        ],
+        "additionalProperties": false,
+        "title": "ModelDeadlines"
+      },
       "ModelLimits": {
         "type": "object",
         "properties": {
@@ -4970,39 +4995,14 @@
         "additionalProperties": false,
         "title": "ModelLimitValue"
       },
-      "ModelSetting": {
-        "type": "object",
-        "properties": {
-          "model": {
-            "type": "string"
-          },
-          "firstEventMs": {
-            "type": "integer"
-          },
-          "idleMs": {
-            "type": "integer"
-          },
-          "totalMs": {
-            "type": "integer"
-          }
-        },
-        "required": [
-          "model",
-          "firstEventMs",
-          "idleMs",
-          "totalMs"
-        ],
-        "additionalProperties": false,
-        "title": "ModelSetting"
-      },
       "ModelSettings": {
         "type": "object",
         "properties": {
-          "fast": {
-            "$ref": "#/components/schemas/ModelSetting"
+          "default": {
+            "type": "string"
           },
-          "standard": {
-            "$ref": "#/components/schemas/ModelSetting"
+          "deadlines": {
+            "$ref": "#/components/schemas/ModelDeadlines"
           },
           "capabilities": {
             "type": "array",
@@ -5012,8 +5012,8 @@
           }
         },
         "required": [
-          "fast",
-          "standard",
+          "default",
+          "deadlines",
           "capabilities"
         ],
         "additionalProperties": false,
@@ -9459,6 +9459,9 @@
                     "type": "string"
                   },
                   "model": {
+                    "type": "string"
+                  },
+                  "homeModel": {
                     "anyOf": [
                       {
                         "type": "string"
@@ -34874,7 +34877,7 @@
         "tags": [
           "models"
         ],
-        "summary": "The fast and standard models, their call deadlines, and each offered model's limits.",
+        "summary": "The default model for new agents, the model-call deadlines, and each offered model's limits.",
         "description": "Errors: \"not_found\" (no model catalog).",
         "responses": {
           "200": {
@@ -34964,7 +34967,7 @@
         "tags": [
           "models"
         ],
-        "summary": "Change the fast or standard model, their deadlines, or per-model limit overrides.",
+        "summary": "Change the default model for new agents, the model-call deadlines, or per-model limit overrides.",
         "description": "Errors: \"not_found\", \"bad_request\".",
         "responses": {
           "200": {
@@ -35056,36 +35059,12 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "fast": {
-                    "type": "object",
-                    "properties": {
-                      "model": {
-                        "type": "string"
-                      },
-                      "firstEventMs": {
-                        "type": "integer",
-                        "minimum": 1000,
-                        "maximum": 7200000
-                      },
-                      "idleMs": {
-                        "type": "integer",
-                        "minimum": 1000,
-                        "maximum": 7200000
-                      },
-                      "totalMs": {
-                        "type": "integer",
-                        "minimum": 1000,
-                        "maximum": 7200000
-                      }
-                    },
-                    "additionalProperties": false
+                  "default": {
+                    "type": "string"
                   },
-                  "standard": {
+                  "deadlines": {
                     "type": "object",
                     "properties": {
-                      "model": {
-                        "type": "string"
-                      },
                       "firstEventMs": {
                         "type": "integer",
                         "minimum": 1000,

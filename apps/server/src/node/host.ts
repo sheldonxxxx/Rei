@@ -76,8 +76,8 @@ export class FileModelsConfig implements ModelsConfigSource {
   write(value: ModelsConfig): void {
     const temporary = `${this.path}.tmp`;
     const fileValue = {
-      fast: { model: value.fast.model, ...value.fast.deadlines },
-      standard: { model: value.standard.model, ...value.standard.deadlines },
+      default: value.default,
+      deadlines: value.deadlines,
       // Only the user's own limits are written; detected and built-in values are never copied into the file.
       ...(Object.keys(value.overrides).length > 0 ? { models: value.overrides } : {}),
     };

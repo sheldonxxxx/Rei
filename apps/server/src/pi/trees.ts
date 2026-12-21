@@ -846,7 +846,7 @@ export class TreeManager {
     try {
       const config = parseModelsConfig(await d.modelsConfig.read().catch(() => undefined));
       const tree = new OpenTree(treeId, harness, guard, registry, d.clock.now());
-      tree.deadlines = config.standard.deadlines;
+      tree.deadlines = config.deadlines;
       holder.tree = tree;
       tree.commits = harness.observeCommits({
         advance: (publication) => {
@@ -1246,7 +1246,7 @@ export class TreeManager {
     }
     await d.runtime.ensureProviders?.();
     const config = parseModelsConfig(await d.modelsConfig.read().catch(() => undefined));
-    tree.deadlines = config.standard.deadlines;
+    tree.deadlines = config.deadlines;
     await d.runtime.refreshCredential();
     const want = d.runtime.ref(modelFor(config, d.store.modelOf(ts.sessionId)));
     const thinkingLevel = d.store.thinkingLevelOf(ts.sessionId);

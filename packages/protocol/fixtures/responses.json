@@ -825,14 +825,8 @@
   ],
   "ModelSettings": [
     {
-      "fast": {
-        "model": "model-131",
-        "firstEventMs": 3,
-        "idleMs": 3,
-        "totalMs": 3
-      },
-      "standard": {
-        "model": "model-132",
+      "default": "model-132",
+      "deadlines": {
         "firstEventMs": 3,
         "idleMs": 3,
         "totalMs": 3
@@ -852,14 +846,8 @@
       ]
     },
     {
-      "fast": {
-        "model": "model-134",
-        "firstEventMs": 3,
-        "idleMs": 3,
-        "totalMs": 3
-      },
-      "standard": {
-        "model": "model-135",
+      "default": "model-135",
+      "deadlines": {
         "firstEventMs": 3,
         "idleMs": 3,
         "totalMs": 3
