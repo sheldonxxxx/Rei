@@ -652,12 +652,24 @@ export class AttachmentService {
           "attachment_staging_failed",
           "Attachments could not be staged: the session is unavailable.",
         );
-      if (caps && !caps.sandbox) {
+      // The home chat is a front desk with no sandbox or media tools: it sees images, text files and short audio inline
+      // and every other file by name, and nothing is copied into a sandbox for it (a worker gets the files with its brief).
+      const frontDesk = session.origin === "home";
+      if (caps && (!caps.sandbox || frontDesk)) {
         for (const file of message.attachments) {
           const row = this.accessible(file.id, session.id);
+          const kind = inlineAttachmentKind({ name: file.name, mediaType: file.mediaType });
+          // Audio it can hear inline (a voice message); video and long audio need video_read, which it lacks.
+          const unopenable =
+            !row || kind === null || kind === "video" || (kind === "audio" && row.size > INLINE_AUDIO_MAX_BYTES);
+          if (frontDesk && unopenable) {
+            context.push(
+              `Attached file ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}). The home chat cannot open it; a worker can.`,
+            );
+            continue;
+          }
           if (!row)
             throw new HttpError(503, "attachment_staging_failed", "Attachments could not be read. Retry this message.");
-          const kind = inlineAttachmentKind({ name: file.name, mediaType: file.mediaType });
           if (kind === null)
             throw badRequest(
               "unsupported_attachment",

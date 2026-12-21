@@ -11,7 +11,7 @@ The home chat was meant to coordinate: talk with the owner, hand work to workers
 - **The delegation router is removed**, with its setting and its trace step. With no work tools in home there is nothing left to route; old `delegation.routing` steps read as model calls.
 - **Each agent has its own model, and may give its home chat another.** The fast and standard tiers are removed. `models.json` holds the default model for new agents, the model-call deadlines and per-model limits; an older file reads as its standard entry. Every agent has a model (older rows get the default at start), and an optional Home chat model (migration 3) lets the front desk run on a quicker model than the work. Chat titles default to the default model for new agents.
 - **Briefs carry what the owner gave.** Files attached to the message that started the work, and skills picked on it, go to a worker using the same agent. `start_session` takes `context: "recent"` to follow the brief with the home chat's latest messages verbatim.
-- **What a worker needs from the owner shows in home.** A worker's approval or takeover request already appears as a card in its home chat, with no model run, and leaves once decided; this is kept as the "needs you" notice.
+- **What a worker needs from the owner shows in home.** A worker's approval or takeover request already appears as a card in its home chat, with no model run, and shows the decision once made; this is kept as the "needs you" notice.
 
 ## Considered and not done
 
