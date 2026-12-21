@@ -38,8 +38,8 @@ internal data class Limit(val value: Long?, val source: String?)
 internal data class Capability(val id: String, val contextWindow: Limit, val maxTokens: Limit)
 
 private data class ModelsData(
-    val standard: String,
-    val fast: String,
+    /** The default model for new agents. */
+    val default: String,
     val capabilities: List<Capability>,
     val catalog: ModelCatalog,
     /** Ids of the custom endpoints; only those can be scanned for limits. */
@@ -73,8 +73,7 @@ private suspend fun loadModels(api: ReiApi): ModelsData {
     val catalog = api.models()
     val providers = suspendRunCatching { providerRows(api.request("GET", listOf("api", "providers"))) }.getOrDefault(emptyList())
     return ModelsData(
-        standard = settings.standard.model,
-        fast = settings.fast.model,
+        default = settings.default,
         capabilities = parseCapabilities(settings),
         catalog = catalog,
         customConnections = providers.filter { it.kind == KindCustom }.map { it.id }.toSet(),
@@ -82,7 +81,7 @@ private suspend fun loadModels(api: ReiApi): ModelsData {
 }
 
 /**
- * Models: the default model for agent chats and for background tasks, and the context window and output limit of any model.
+ * Models: the default model for new agents, and the context window and output limit of any model.
  * A default saves as soon as it is picked; limits save with the button.
  */
 @Composable
@@ -107,18 +106,13 @@ fun ModelsScreen(api: ReiApi, onBack: () -> Unit) {
                 }
                 SettingsGroup(title = stringResource(R.string.settings_models_defaults_group)) {
                     ChoiceRow(
-                        stringResource(R.string.settings_models_agent_chats), loaded.standard, choices(loaded.standard), icon = ReiIcons.Chat, summary = stringResource(R.string.settings_models_agent_chats_summary),
-                        enabled = !writes.busy, dividerBelow = true,
-                        onSelect = { model -> writes.run(data::reload) { api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("standard", buildJsonObject { put("model", model) }) }) } },
-                    )
-                    ChoiceRow(
-                        stringResource(R.string.settings_models_background_tasks), loaded.fast, choices(loaded.fast), icon = ReiIcons.Sparkle,
-                        summary = stringResource(R.string.settings_models_background_tasks_summary),
+                        stringResource(R.string.settings_models_default), loaded.default, choices(loaded.default), icon = ReiIcons.Chat,
+                        summary = stringResource(R.string.settings_models_default_summary),
                         enabled = !writes.busy,
-                        onSelect = { model -> writes.run(data::reload) { api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("fast", buildJsonObject { put("model", model) }) }) } },
+                        onSelect = { model -> writes.run(data::reload) { api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("default", model) }) } },
                     )
                 }
-                val selected = limitModel?.takeIf { it in models } ?: loaded.standard.takeIf { it in models } ?: models.first()
+                val selected = limitModel?.takeIf { it in models } ?: loaded.default.takeIf { it in models } ?: models.first()
                 val capability = loaded.capabilities.firstOrNull { it.id == selected }
                 SettingsGroup(title = stringResource(R.string.settings_models_limits_group)) {
                     ChoiceRow(
@@ -149,8 +143,6 @@ fun ModelsScreen(api: ReiApi, onBack: () -> Unit) {
                             problem = message
                             if (patch != null) writes.run({ drafts = drafts - selected; data.reload() }) {
                                 api.request("PUT", listOf("api", "settings", "models"), buildJsonObject {
-                                    put("fast", buildJsonObject { put("model", loaded.fast) })
-                                    put("standard", buildJsonObject { put("model", loaded.standard) })
                                     put("capabilities", buildJsonObject { put(selected, patch) })
                                 })
                             }
@@ -162,8 +154,6 @@ fun ModelsScreen(api: ReiApi, onBack: () -> Unit) {
                                 problem = null
                                 writes.run({ drafts = drafts - selected; data.reload() }) {
                                     api.request("PUT", listOf("api", "settings", "models"), buildJsonObject {
-                                        put("fast", buildJsonObject { put("model", loaded.fast) })
-                                        put("standard", buildJsonObject { put("model", loaded.standard) })
                                         put("capabilities", buildJsonObject { put(selected, buildJsonObject { put("contextWindow", JsonNull); put("maxTokens", JsonNull) }) })
                                     })
                                 }

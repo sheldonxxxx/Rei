@@ -2,7 +2,7 @@ package dev.rei.android.feature.settings
 
 import dev.rei.android.data.api.BehaviorSettingsResponse
 import dev.rei.android.data.api.ContextSettings
-import dev.rei.android.data.api.ModelSetting
+import dev.rei.android.data.api.ModelDeadlines
 import dev.rei.android.data.decodeApi
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -50,13 +50,13 @@ class RuntimeTest {
     }
     private val behavior = behaviorJson.decodeApi<BehaviorSettingsResponse>()
 
-    private val standard = ModelSetting("a/b", 120000, 30000, 600000)
+    private val deadlines = ModelDeadlines(120000, 30000, 600000)
 
     private val sections get() = runtimeSections(context, behavior)
 
     @Test
     fun draftReadsServerValuesAndSecondsFromMilliseconds() {
-        val draft = runtimeDraft(context, behavior, standard)
+        val draft = runtimeDraft(context, behavior, deadlines)
         assertEquals("16384", draft.texts["compaction.reserveTokens"])
         assertEquals("120", draft.texts["timeout.firstEventMs"])
         assertEquals("", draft.texts["generation.maxOutputTokens"])
@@ -76,7 +76,7 @@ class RuntimeTest {
 
     @Test
     fun unchangedDraftSavesWithoutTimeouts() {
-        val save = runtimeSave(sections, runtimeDraft(context, behavior, standard), standard) as RuntimeSave.Ready
+        val save = runtimeSave(sections, runtimeDraft(context, behavior, deadlines), deadlines) as RuntimeSave.Ready
         assertNull(save.timeouts)
         assertEquals(JsonNull, (save.behavior["generation"] as JsonObject)["maxOutputTokens"])
         assertEquals(JsonPrimitive(true), (save.context["compaction"] as JsonObject)["enabled"])
@@ -85,9 +85,9 @@ class RuntimeTest {
 
     @Test
     fun changedTimeoutIsSentInMilliseconds() {
-        val draft = runtimeDraft(context, behavior, standard)
+        val draft = runtimeDraft(context, behavior, deadlines)
         val edited = draft.copy(texts = draft.texts + ("timeout.idleMs" to "45"))
-        val save = runtimeSave(sections, edited, standard) as RuntimeSave.Ready
+        val save = runtimeSave(sections, edited, deadlines) as RuntimeSave.Ready
         val timeouts = save.timeouts
         assertNotNull(timeouts)
         assertEquals(setOf("idleMs"), timeouts!!.keys)
@@ -96,20 +96,20 @@ class RuntimeTest {
 
     @Test
     fun minusOneTurnsARunLimitOff() {
-        val draft = runtimeDraft(context, behavior, standard)
+        val draft = runtimeDraft(context, behavior, deadlines)
         val edited = draft.copy(
             texts = draft.texts + ("runLimits.maxModelCalls" to "-1") + ("runLimits.maxRunMinutes" to "-1"),
         )
-        val limits = (runtimeSave(sections, edited, standard) as RuntimeSave.Ready).behavior["runLimits"] as JsonObject
+        val limits = (runtimeSave(sections, edited, deadlines) as RuntimeSave.Ready).behavior["runLimits"] as JsonObject
         assertEquals(JsonPrimitive(-1L), limits["maxModelCalls"])
         assertEquals(JsonPrimitive(-1L), limits["maxRunMinutes"])
     }
 
     @Test
     fun outOfRangeNamesTheFieldAndItsTab() {
-        val draft = runtimeDraft(context, behavior, standard)
+        val draft = runtimeDraft(context, behavior, deadlines)
         val edited = draft.copy(texts = draft.texts + ("runLimits.maxModelCalls" to "501"))
-        val invalid = runtimeSave(sections, edited, standard) as RuntimeSave.Invalid
+        val invalid = runtimeSave(sections, edited, deadlines) as RuntimeSave.Invalid
         assertEquals(RuntimeTab.Runs, invalid.tab)
         assertEquals(
             dev.rei.android.ui.UiText.Resource(
@@ -119,7 +119,7 @@ class RuntimeTest {
             ),
             invalid.message,
         )
-        val blank = runtimeSave(sections, draft.copy(texts = draft.texts + ("home.maxTokens" to "")), standard) as RuntimeSave.Invalid
+        val blank = runtimeSave(sections, draft.copy(texts = draft.texts + ("home.maxTokens" to "")), deadlines) as RuntimeSave.Invalid
         assertEquals(RuntimeTab.Context, blank.tab)
         assertEquals(
             dev.rei.android.ui.UiText.Resource(

@@ -25,8 +25,18 @@ class GeneratedCatalogModelTest {
         val full = json(
             """{"default":"a/m","models":["a/m"],"labels":{"a/m":"Model M"},"thinkingLevels":{"a/m":["off","high"]},"later":1}""",
         ).decodeApi<ApiModelCatalog>().toCatalog()
-        assertEquals("Model M", full.label(null))
+        assertEquals("Model M", full.label("a/m"))
         assertEquals(listOf("off", "high"), full.thinkingLevels["a/m"])
+    }
+
+    @Test
+    fun agentReadsItsModelAndHomeModel() {
+        val same = json("""{"id":"a1","name":"Rei","homeSessionId":"s0","model":"a/m","homeModel":null,"thinkingLevel":"off"}""").chatAgent()
+        assertEquals("a/m", same.model)
+        assertEquals(null, same.homeModel)
+        val own = json("""{"id":"a1","name":"Rei","homeSessionId":"s0","model":"a/m","homeModel":"b/n","thinkingLevel":"high"}""").chatAgent()
+        assertEquals("b/n", own.homeModel)
+        assertEquals("high", own.thinkingLevel)
     }
 
     @Test

@@ -498,7 +498,6 @@ private fun Conversation(
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 val catalog = state.models
-                val agentModel = state.agent?.model
                 Composer(
                     state = ComposerState(
                         draft = state.draft,
@@ -512,7 +511,7 @@ private fun Conversation(
                         sending = state.pending != null,
                         waitingForAnswer = state.waitingForAnswer,
                         agentName = agentName.takeIf { state.agent != null }.orEmpty(),
-                        modelLabel = catalog?.label(agentModel) ?: agentModel?.substringAfterLast('/'),
+                        modelLabel = state.agent?.model?.let { catalog?.label(it) ?: it.substringAfterLast('/') },
                         effortLabel = state.agent?.let { effortLabel(it.thinkingLevel) },
                         profile = state.profile,
                         contextPercent = state.usage?.percent,
@@ -693,10 +692,12 @@ private fun Conversation(
         if (catalog != null) {
             ModelSheet(
                 catalog,
-                state.agent?.model,
+                state.agent?.model.orEmpty(),
+                state.agent?.homeModel,
                 onDismiss = { modelSheet = false },
                 onSelect = { chat.setModel(it); modelSheet = false },
-                levels = catalog.thinkingLevels[state.agent?.model ?: catalog.default].orEmpty(),
+                onSelectHome = { chat.setHomeModel(it); modelSheet = false },
+                levels = catalog.thinkingLevels[state.agent?.model.orEmpty()].orEmpty(),
                 effort = state.agent?.thinkingLevel ?: "off",
                 onEffort = { chat.setEffort(it); modelSheet = false },
             )

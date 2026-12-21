@@ -6,20 +6,20 @@ import { ComposerSettings } from "./ComposerSettings.tsx";
 
 describe("ComposerSettings", () => {
   afterEach(() => window.history.replaceState(null, "", "/"));
-  it("shows no model when unconfigured and refreshes the default after returning from Settings", async () => {
-    const getModels = vi.fn().mockResolvedValue({ default: "old-model", models: [] });
+  it("shows the agent's model and refreshes its label after returning from Settings", async () => {
+    const getModels = vi.fn().mockResolvedValue({ default: "gpt-6.1-sol", models: ["local/tiny"] });
     render(
       <ComposerSettings
         api={{ getModels } as unknown as Api}
-        agent={{ id: "a1", model: null, thinkingLevel: "off" } as never}
+        agent={{ id: "a1", model: "local/tiny", homeModel: null, thinkingLevel: "off" } as never}
         session={{ profile: "standard" } as never}
         onPermissions={() => {}}
       />,
     );
-    await screen.findByText("No models available");
-    expect(screen.queryByText("old-model")).toBeNull();
-    getModels.mockResolvedValue({ default: "local/tiny", models: ["local/tiny"] });
+    await waitFor(() => expect(getModels).toHaveBeenCalled());
+    expect(screen.getByText("local/tiny")).toBeTruthy();
+    getModels.mockResolvedValue({ default: "gpt-6.1-sol", models: ["local/tiny"], labels: { "local/tiny": "Tiny" } });
     act(() => navigate("/s/elsewhere"));
-    await waitFor(() => expect(screen.getByText("local/tiny")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Tiny")).toBeTruthy());
   });
 });

@@ -168,6 +168,7 @@ struct AgentEditor: View {
   @State private var name: String
   @State private var details: String
   @State private var choice: String
+  @State private var homeChoice: String
   @State private var thinking: String
   @State private var network: String
   @State private var caps: AgentCapabilities
@@ -190,6 +191,7 @@ struct AgentEditor: View {
     _name = State(initialValue: agent.name)
     _details = State(initialValue: agent.description ?? "")
     _choice = State(initialValue: agent.model ?? "")
+    _homeChoice = State(initialValue: agent.homeModel ?? "")
     _thinking = State(initialValue: agent.thinkingLevel ?? "off")
     _network = State(initialValue: agent.networkMode ?? "whitelist")
     _caps = State(initialValue: AgentCapabilities(agent))
@@ -216,8 +218,9 @@ struct AgentEditor: View {
     if trimmedName != base.name { out["name"] = .string(trimmedName) }
     if trimmedDetails != (base.description ?? "") { out["description"] = .string(trimmedDetails) }
     if let saved, trimmedInstructions != saved["instructions"].text { out["instructions"] = .string(trimmedInstructions) }
-    let chosen: String? = choice.isEmpty ? nil : choice
-    if chosen != base.model { out["model"] = chosen.map(Value.string) ?? .null }
+    if !choice.isEmpty, choice != base.model { out["model"] = .string(choice) }
+    let chosenHome: String? = homeChoice.isEmpty ? nil : homeChoice
+    if chosenHome != base.homeModel { out["homeModel"] = chosenHome.map(Value.string) ?? .null }
     if thinking != (base.thinkingLevel ?? "off") { out["thinkingLevel"] = .string(thinking) }
     if network != (base.networkMode ?? "whitelist") { out["networkMode"] = .string(network) }
     let capPatch = caps.patch(from: AgentCapabilities(base))
@@ -305,7 +308,8 @@ struct AgentEditor: View {
   @ViewBuilder private func section(_ tab: AgentTab) -> some View {
     switch tab {
     case .general: general
-    case .model: AgentModelSection(model: model, agentName: base.name, choice: $choice, thinking: $thinking)
+    case .model: AgentModelSection(
+        model: model, agentName: base.name, choice: $choice, homeChoice: $homeChoice, thinking: $thinking)
     case .tools: tools
     case .context: context
     case .automation: automation
@@ -482,6 +486,7 @@ struct AgentEditor: View {
     name = agent.name
     details = agent.description ?? ""
     choice = agent.model ?? ""
+    homeChoice = agent.homeModel ?? ""
     thinking = agent.thinkingLevel ?? "off"
     network = agent.networkMode ?? "whitelist"
     caps = AgentCapabilities(agent)

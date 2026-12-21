@@ -14,17 +14,17 @@ struct ComposerModelMenu: View {
   private var agentID: String { room.agent.value["id"].text }
   private var agentName: String { room.agent.value["name"].text }
   private var current: String? { room.agent.model }
+  private var homeCurrent: String? { room.agent.homeModel }
 
   private func label(_ id: String) -> String { room.modelLabels[id] ?? id }
 
   private var title: String {
     if let current { return label(current) }
-    if room.modelIDs.contains(room.defaultModelID) { return label(room.defaultModelID) }
-    return room.defaultModel ?? "Default model"
+    return room.defaultModel ?? "Model"
   }
 
   private var efforts: [String] {
-    let id = current ?? room.defaultModelID
+    let id = current ?? ""
     let supported = room.thinkingLevels[id] == .null ? nil : room.thinkingLevels[id].list.map(\.text)
     let effort = room.agent.effort
     return AgentWords.efforts.filter { $0 == "off" || $0 == effort || supported?.contains($0) ?? true }
@@ -37,15 +37,22 @@ struct ComposerModelMenu: View {
           if room.modelIDs.isEmpty {
             Text("No models available. Add a provider in Settings › Providers.")
           } else {
-            pick(
-              room.modelIDs.contains(room.defaultModelID) ? "Default (\(label(room.defaultModelID)))" : "Default unavailable",
-              on: current == nil
-            ) { save(["model": .null]) }
             if let current, !room.modelIDs.contains(current) {
               pick("Current model unavailable", on: true) {}
             }
             ForEach(room.modelIDs, id: \.self) { id in
               pick(label(id), on: current == id) { save(["model": .string(id)]) }
+            }
+          }
+        }
+        if !room.modelIDs.isEmpty {
+          Section("Home chat model") {
+            pick("Same as agent model", on: homeCurrent == nil) { save(["homeModel": .null]) }
+            if let homeCurrent, !room.modelIDs.contains(homeCurrent) {
+              pick("Current model unavailable", on: true) {}
+            }
+            ForEach(room.modelIDs, id: \.self) { id in
+              pick(label(id), on: homeCurrent == id) { save(["homeModel": .string(id)]) }
             }
           }
         }

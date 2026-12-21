@@ -9,8 +9,10 @@ data class ChatAgent(
     val name: String,
     val homeSessionId: String,
     val avatar: String = "",
-    /** The chosen model id, or null for the server default. */
-    val model: String? = null,
+    /** The agent's model id. */
+    val model: String = "",
+    /** The model of the agent's home chat, or null when it is the same as [model]. */
+    val homeModel: String? = null,
     /** `off` keeps the provider's default behavior. */
     val thinkingLevel: String = "off",
     val defaultProfile: ChatProfile = ChatProfile.Standard,
@@ -27,8 +29,9 @@ data class HistoryHit(
 internal fun JsonObject.chatAgent() =
     ChatAgent(
         string("id"), string("name"), string("homeSessionId"), optionalString("avatar").orEmpty(),
-        optionalString("model"), optionalString("thinkingLevel") ?: "off",
-        ChatProfile.fromWire(optionalString("defaultProfile")),
+        model = optionalString("model").orEmpty(), homeModel = optionalString("homeModel"),
+        thinkingLevel = optionalString("thinkingLevel") ?: "off",
+        defaultProfile = ChatProfile.fromWire(optionalString("defaultProfile")),
     )
 
 internal suspend fun ReiApi.searchHistory(query: String, agentId: String?): List<HistoryHit> {

@@ -904,7 +904,8 @@ const agent: Agent = {
   id: "a1",
   name: "Dot",
   avatar: "D",
-  model: null,
+  model: "gpt-6.1-sol",
+  homeModel: null,
   thinkingLevel: "off",
   networkMode: "block",
   defaultProfile: "standard",
@@ -944,7 +945,7 @@ describe("AgentSettingsDialog", () => {
         onChangeLook={() => {}}
       />,
     );
-    await screen.findByRole("option", { name: "Default (gpt-6.1-sol)" });
+    await screen.findAllByRole("option", { name: "gpt-6.1-sol" });
     const effort = screen.getByLabelText("Thinking effort") as HTMLSelectElement;
     expect(effort.value).toBe("off");
     expect(Array.from(effort.options).map((o) => o.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
@@ -968,8 +969,7 @@ describe("AgentSettingsDialog", () => {
         onChangeLook={() => {}}
       />,
     );
-    await screen.findByRole("option", { name: "Default (gpt-6.3-astra)" });
-    expect(screen.getByRole("option", { name: "gpt-6.3-astra" })).toBeTruthy();
+    await screen.findAllByRole("option", { name: "gpt-6.3-astra" });
     const effort = screen.getByLabelText("Thinking effort") as HTMLSelectElement;
     expect(effort.value).toBe("off");
     expect(Array.from(effort.options).map((o) => o.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
@@ -992,7 +992,7 @@ describe("AgentSettingsDialog", () => {
         onChangeLook={() => {}}
       />,
     );
-    await screen.findByRole("option", { name: "plain" });
+    await screen.findAllByRole("option", { name: "plain" });
     fireEvent.change(screen.getByLabelText("Model"), { target: { value: "plain" } });
     const effort = screen.getByLabelText("Thinking effort") as HTMLSelectElement;
     expect(effort.value).toBe("high");
@@ -1015,8 +1015,7 @@ describe("AgentSettingsDialog", () => {
         onChangeLook={() => {}}
       />,
     );
-    await screen.findByRole("option", { name: "gpt-6-luna" });
-    expect(screen.getByRole("option", { name: "Default (gpt-6.1-sol)" })).toBeTruthy();
+    await screen.findAllByRole("option", { name: "gpt-6-luna" });
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(screen.queryByLabelText("Name")).toBeNull();
@@ -1027,7 +1026,7 @@ describe("AgentSettingsDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
-  it("marks an unavailable saved model disabled and allows returning to the default", async () => {
+  it("marks an unavailable saved model disabled and lets the agent move to an available one", async () => {
     const updateAgent = vi.fn().mockResolvedValue({ agent });
     const getModels = vi.fn().mockResolvedValue({ default: "gpt-6.1-sol", models: ["gpt-6.1-sol"] });
     const set: Agent = { ...agent, model: "my-model" };
@@ -1040,14 +1039,59 @@ describe("AgentSettingsDialog", () => {
         onChangeLook={() => {}}
       />,
     );
-    await screen.findByRole("option", { name: "gpt-6.1-sol" });
+    await screen.findAllByRole("option", { name: "gpt-6.1-sol" });
     expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("my-model");
+    expect(screen.queryByRole("option", { name: /^Default \(/ })).toBeNull();
     expect((screen.getByRole("option", { name: "Current model unavailable" }) as HTMLOptionElement).disabled).toBe(
       true,
     );
-    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-6.1-sol" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("a1", { model: null }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("a1", { model: "gpt-6.1-sol" }));
+  });
+
+  it("chooses a Home chat model and sends only that, then clears it back to the agent's model", async () => {
+    const updateAgent = vi.fn().mockResolvedValue({ agent });
+    const getModels = vi.fn().mockResolvedValue({ default: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6-luna"] });
+    const { unmount } = render(
+      <AgentSettingsDialog
+        mode="model"
+        agent={agent}
+        api={asApi({ updateAgent, getModels })}
+        onClose={() => {}}
+        onChangeLook={() => {}}
+      />,
+    );
+    await screen.findAllByRole("option", { name: "gpt-6-luna" });
+    const home = screen.getByLabelText("Home chat model") as HTMLSelectElement;
+    expect(home.value).toBe("");
+    expect(Array.from(home.options).map((option) => option.textContent)).toEqual([
+      "Same as agent model",
+      "gpt-6.1-sol",
+      "gpt-6-luna",
+    ]);
+    expect(screen.getByText(/A fast model keeps it quick\./)).toBeTruthy();
+    fireEvent.change(home, { target: { value: "gpt-6-luna" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("a1", { homeModel: "gpt-6-luna" }));
+    unmount();
+
+    updateAgent.mockClear();
+    render(
+      <AgentSettingsDialog
+        mode="model"
+        agent={{ ...agent, homeModel: "gpt-6-luna" }}
+        api={asApi({ updateAgent, getModels })}
+        onClose={() => {}}
+        onChangeLook={() => {}}
+      />,
+    );
+    await screen.findAllByRole("option", { name: "gpt-6-luna" });
+    const saved = screen.getByLabelText("Home chat model") as HTMLSelectElement;
+    expect(saved.value).toBe("gpt-6-luna");
+    fireEvent.change(saved, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateAgent).toHaveBeenCalledWith("a1", { homeModel: null }));
   });
 
   it("refuses an empty name and shows a save error without closing", async () => {

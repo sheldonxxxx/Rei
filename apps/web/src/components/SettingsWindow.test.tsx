@@ -25,7 +25,8 @@ const behavior = {
 function setup(onClose = vi.fn(), route: SettingsRoute = { section: "runtime", id: null }) {
   const api = {
     getModelSettings: vi.fn().mockResolvedValue({
-      standard: { model: "local/chat", firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
+      default: "local/chat",
+      deadlines: { firstEventMs: 120_000, idleMs: 30_000, totalMs: 600_000 },
     }),
     getContextSettings: vi.fn().mockResolvedValue(initial),
     updateContextSettings: vi.fn().mockResolvedValue(initial),

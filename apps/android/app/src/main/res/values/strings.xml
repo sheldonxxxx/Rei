@@ -246,7 +246,9 @@
     <string name="composer_skills_empty">This agent has no skills to run yet.</string>
     <string name="composer_model_title">Model</string>
     <string name="composer_model_effort_title">Model and effort</string>
-    <string name="composer_model_default">Default (%1$s)</string>
+    <string name="composer_home_model_title">Home chat model</string>
+    <string name="composer_home_model_same">Same as agent model</string>
+    <string name="composer_home_model_hint">The model of this agent\'s home chat, which answers you and hands work to workers. A fast model keeps it quick.</string>
     <string name="composer_effort_title">Reasoning effort</string>
     <string name="composer_permissions_title">Permissions</string>
     <string name="composer_permissions_this_chat">This chat only.</string>
@@ -1466,11 +1468,9 @@
     <string name="settings_models_max_output">Max output tokens</string>
     <string name="settings_models_empty_title">No models yet</string>
     <string name="settings_models_empty_body">Connect a provider in Settings → Providers to choose models.</string>
-    <string name="settings_models_defaults_group">Default models</string>
-    <string name="settings_models_agent_chats">Agent chats</string>
-    <string name="settings_models_agent_chats_summary">Default model for new agents.</string>
-    <string name="settings_models_background_tasks">Background tasks</string>
-    <string name="settings_models_background_tasks_summary">Used for agent design and as the default chat title model.</string>
+    <string name="settings_models_defaults_group">Default model</string>
+    <string name="settings_models_default">Default model for new agents</string>
+    <string name="settings_models_default_summary">New agents start with this model, and chat titles use it unless Titles names another. Each agent\'s own model is set in its settings.</string>
     <string name="settings_models_limits_group">Model limits</string>
     <string name="settings_models_model">Model</string>
     <string name="settings_models_limits_summary">The provider reports limits when it can. Enter a value to override it; an empty field uses the reported or built-in value.</string>

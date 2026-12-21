@@ -50,24 +50,25 @@ struct AgentScopeRow: View {
   }
 }
 
-/// The model this agent thinks with, and its thinking effort (GET /api/models).
+/// The model this agent thinks with, the model of its home chat ("" is the same as the agent's model), and its
+/// thinking effort (GET /api/models).
 struct AgentModelSection: View {
   let model: Workspace
   let agentName: String
   @Binding var choice: String
+  @Binding var homeChoice: String
   @Binding var thinking: String
   @State private var catalog: APIModels.ModelCatalog?
   @State private var failed = false
 
   private var options: [String] { catalog?.models ?? [] }
-  private var defaultID: String { catalog?.default ?? "" }
   private func label(_ id: String) -> String {
     let text = catalog?.labels?[id] ?? ""
     return text.isEmpty ? id : text
   }
   private var efforts: [String] {
     // Unknown until the catalog loads; a model the catalog lists no levels for supports none.
-    let supported = catalog.map { $0.thinkingLevels?[choice.isEmpty ? defaultID : choice] ?? [] }
+    let supported = catalog.map { $0.thinkingLevels?[choice] ?? [] }
     return AgentWords.efforts.filter {
       $0 == "off" || $0 == thinking || supported == nil || supported?.contains($0) == true
     }
@@ -77,13 +78,9 @@ struct AgentModelSection: View {
     Section {
       Picker("Model", selection: $choice) {
         if catalog == nil && !failed {
-          Text("Loading models…").tag("")
+          Text("Loading models…").tag(choice)
         } else if options.isEmpty {
-          Text("No models available").tag("")
-        } else if options.contains(defaultID) {
-          Text("Default (\(label(defaultID)))").tag("")
-        } else {
-          Text("Default unavailable").tag("")
+          Text("No models available").tag(choice)
         }
         if !choice.isEmpty && !options.contains(choice) && !options.isEmpty {
           Text("Current model unavailable").tag(choice)
@@ -99,6 +96,20 @@ struct AgentModelSection: View {
             : "Applies to all chats with \(agentName), from the next reply."
       ).font(.callout).foregroundStyle(failed ? Ink.error : Ink.support)
       if failed { Button("Try Again") { Task { await load() } } }
+      Picker(selection: $homeChoice) {
+        Text("Same as agent model").tag("")
+        if !homeChoice.isEmpty && !options.contains(homeChoice) {
+          Text(options.isEmpty ? label(homeChoice) : "Current model unavailable").tag(homeChoice)
+        }
+        ForEach(options, id: \.self) { Text(label($0)).tag($0) }
+      } label: {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Home chat model")
+          Text("The model of this agent’s home chat, which answers you and hands work to workers. A fast model keeps it quick.")
+            .font(.callout).foregroundStyle(Ink.support).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .disabled(options.isEmpty)
       Picker(selection: $thinking) {
         ForEach(efforts, id: \.self) { Text(AgentWords.effort($0)).tag($0) }
       } label: {

@@ -29,13 +29,14 @@ const behavior: BehaviorSettingsResponse = {
   ceilings: { maxModelCalls: 500, maxRunMinutes: 1440, maxRetries: 10 },
 };
 
-const standard = { model: "local/chat", firstEventMs: 25_000, idleMs: 45_000, totalMs: 800_000 };
+const deadlines = { firstEventMs: 25_000, idleMs: 45_000, totalMs: 800_000 };
 
 function apiMock() {
   return {
-    getModelSettings: vi.fn().mockResolvedValue({ standard }),
+    getModelSettings: vi.fn().mockResolvedValue({ default: "local/chat", deadlines }),
     updateModelSettings: vi.fn().mockImplementation(async (patch: UpdateModelSettingsRequest) => ({
-      standard: { ...standard, ...patch.standard },
+      default: "local/chat",
+      deadlines: { ...deadlines, ...patch.deadlines },
     })),
     getContextSettings: vi.fn().mockResolvedValue(context),
     updateContextSettings: vi.fn().mockResolvedValue(context),
@@ -99,7 +100,7 @@ describe("RuntimeSettingsPage", () => {
       memory: { injectProfile: true, injectRecent: false, historyHits: 8 },
       search: { useOpenAiNativeSearch: false },
     });
-    expect(api.updateModelSettings).toHaveBeenCalledWith({ standard: { totalMs: 90_000 } });
+    expect(api.updateModelSettings).toHaveBeenCalledWith({ deadlines: { totalMs: 90_000 } });
     expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
   });
 
@@ -191,7 +192,7 @@ describe("RuntimeSettingsPage", () => {
     await waitFor(() => expect(api.updateContextSettings).toHaveBeenCalledWith({ compaction: null, home: null }));
     expect(api.updateBehaviorSettings).toHaveBeenCalledWith(null);
     expect(api.updateModelSettings).toHaveBeenCalledWith({
-      standard: { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 },
+      deadlines: { firstEventMs: 900_000, idleMs: 900_000, totalMs: 7_200_000 },
     });
   });
 

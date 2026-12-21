@@ -72,7 +72,7 @@ struct RuntimeSettings: View {
       async let context = model.api.call("settings/context")
       async let behavior = model.api.call("settings/behavior")
       async let models = model.api.call("settings/models")
-      take(RuntimeLoaded(context: try await context, behavior: try await behavior, standard: try await models["standard"]))
+      take(RuntimeLoaded(context: try await context, behavior: try await behavior, deadlines: try await models["deadlines"]))
       loadError = nil
     } catch {
       if !Task.isCancelled { loadError = error.localizedDescription }
@@ -99,7 +99,7 @@ struct RuntimeSettings: View {
       "discovery.maxSkills": s["discovery"]["maxSkills"].text,
     ]
     for field in RuntimeSection.timeouts {
-      d["timeout." + field.0] = String(Int((next.standard[field.0].numeric / 1000).rounded()))
+      d["timeout." + field.0] = String(Int((next.deadlines[field.0].numeric / 1000).rounded()))
     }
     let f: [String: Bool] = [
       "compactionEnabled": c["compaction"]["enabled"].flag,
@@ -163,18 +163,18 @@ struct RuntimeSettings: View {
     var timeouts: [String: Value] = [:]
     for field in RuntimeSection.timeouts {
       let seconds = values["timeout." + field.0]?.numeric ?? 0
-      if seconds != (loaded.standard[field.0].numeric / 1000).rounded() { timeouts[field.0] = .number(seconds * 1000) }
+      if seconds != (loaded.deadlines[field.0].numeric / 1000).rounded() { timeouts[field.0] = .number(seconds * 1000) }
     }
     let contextBody: Value = ["compaction": compaction, "home": group("home")]
     phase = .saving
     do {
       async let context = model.api.call("settings/context", method: "PUT", body: contextBody)
       async let nextBehavior = model.api.call("settings/behavior", method: "PUT", body: behavior)
-      var standard = loaded.standard
+      var deadlines = loaded.deadlines
       if !timeouts.isEmpty {
-        standard = try await model.api.call("settings/models", method: "PUT", body: ["standard": .object(timeouts)])["standard"]
+        deadlines = try await model.api.call("settings/models", method: "PUT", body: ["deadlines": .object(timeouts)])["deadlines"]
       }
-      take(RuntimeLoaded(context: try await context, behavior: try await nextBehavior, standard: standard))
+      take(RuntimeLoaded(context: try await context, behavior: try await nextBehavior, deadlines: deadlines))
       phase = .saved
     } catch {
       phase = .failed(error.localizedDescription)
@@ -188,9 +188,9 @@ struct RuntimeSettings: View {
       async let behavior = model.api.call("settings/behavior", method: "PUT", body: .null)
       async let models = model.api.call(
         "settings/models", method: "PUT",
-        body: ["standard": ["firstEventMs": .number(120_000), "idleMs": .number(500_000), "totalMs": .number(600_000)]])
+        body: ["deadlines": ["firstEventMs": .number(120_000), "idleMs": .number(500_000), "totalMs": .number(600_000)]])
       take(
-        RuntimeLoaded(context: try await context, behavior: try await behavior, standard: try await models["standard"]))
+        RuntimeLoaded(context: try await context, behavior: try await behavior, deadlines: try await models["deadlines"]))
       phase = .saved
     } catch {
       phase = .failed(error.localizedDescription)
@@ -206,7 +206,7 @@ private struct RuntimeDraft: Equatable {
 private struct RuntimeLoaded {
   let context: Value
   let behavior: Value
-  let standard: Value
+  let deadlines: Value
 }
 
 private struct RuntimeField {

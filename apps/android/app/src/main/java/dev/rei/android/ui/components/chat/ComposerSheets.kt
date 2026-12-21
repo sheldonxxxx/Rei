@@ -156,13 +156,18 @@ fun SkillSheet(skills: List<SkillOption>, loaded: Boolean, onDismiss: () -> Unit
     }
 }
 
-/** Model and reasoning effort together, as their one chip shows them. Effort comes first: it changes more often and is short. */
+/**
+ * Model, Home chat model and reasoning effort together, as their one chip shows them. Effort comes first: it changes
+ * more often and is short. The Home chat model starts with "Same as agent model" (null).
+ */
 @Composable
 fun ModelSheet(
     catalog: ModelCatalog,
-    current: String?,
+    current: String,
+    homeCurrent: String?,
     onDismiss: () -> Unit,
-    onSelect: (String?) -> Unit,
+    onSelect: (String) -> Unit,
+    onSelectHome: (String?) -> Unit,
     levels: List<String> = emptyList(),
     effort: String = "off",
     onEffort: (String) -> Unit = {},
@@ -187,10 +192,19 @@ fun ModelSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         Column(Modifier.heightIn(max = 480.dp).selectableGroup()) {
-            Choice(stringResource(R.string.composer_model_default, catalog.label(null)), selected = current == null, onClick = { onSelect(null) })
             LazyColumn {
-                items(catalog.models, key = { it }) { model ->
+                item(key = "model-title") { SheetSectionLabel(stringResource(R.string.composer_model_title)) }
+                items(catalog.models, key = { "model:$it" }) { model ->
                     Choice(catalog.label(model), selected = current == model, onClick = { onSelect(model) })
+                }
+                item(key = "home-title") {
+                    SheetSectionLabel(stringResource(R.string.composer_home_model_title), hint = stringResource(R.string.composer_home_model_hint))
+                }
+                item(key = "home-same") {
+                    Choice(stringResource(R.string.composer_home_model_same), selected = homeCurrent == null, onClick = { onSelectHome(null) })
+                }
+                items(catalog.models, key = { "home:$it" }) { model ->
+                    Choice(catalog.label(model), selected = homeCurrent == model, onClick = { onSelectHome(model) })
                 }
             }
         }
@@ -274,6 +288,15 @@ fun effortLabel(level: String): String = when (level) {
     "xhigh" -> stringResource(R.string.composer_effort_extra_high)
     "off", "" -> stringResource(R.string.composer_effort_default)
     else -> level.replaceFirstChar(Char::uppercase)
+}
+
+/** A small heading over a group of choices in a sheet, with an optional line of help under it. */
+@Composable
+private fun SheetSectionLabel(label: String, hint: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 12.dp, bottom = 4.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

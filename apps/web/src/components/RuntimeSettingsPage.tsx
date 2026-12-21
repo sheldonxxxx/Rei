@@ -4,7 +4,7 @@ import {
   type ContextSettings,
   DEFAULT_MODEL_DEADLINES,
   type HomeContextSettings,
-  type ModelSetting,
+  type ModelDeadlines,
 } from "@rei/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
@@ -72,7 +72,7 @@ interface Section {
 interface Loaded {
   context: ContextSettings;
   behavior: BehaviorSettingsResponse;
-  standard: ModelSetting;
+  deadlines: ModelDeadlines;
 }
 
 const DEFAULT_FLAGS: Flags = {
@@ -327,7 +327,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
   useReportUnsaved(dirty);
 
   const load = useCallback(
-    ({ context, behavior, standard }: Loaded) => {
+    ({ context, behavior, deadlines }: Loaded) => {
       const s = behavior.settings;
       const nextFlags: Flags = {
         compactionEnabled: context.compaction.enabled,
@@ -353,9 +353,9 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         "devices.downloadLimitMiB": String(s.devices.downloadLimitMiB),
       };
       for (const [field] of TIMEOUT_FIELDS) {
-        nextDraft[`timeout.${field}`] = String(Math.round(standard[field] / 1000));
+        nextDraft[`timeout.${field}`] = String(Math.round(deadlines[field] / 1000));
       }
-      setLoaded({ context, behavior, standard });
+      setLoaded({ context, behavior, deadlines });
       setFlags(nextFlags);
       setDraft(nextDraft);
       markSaved({ draft: nextDraft, flags: nextFlags });
@@ -367,7 +367,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
     let live = true;
     Promise.all([api.getContextSettings(), api.getBehaviorSettings(), api.getModelSettings()])
       .then(([context, behavior, models]) => {
-        if (live) load({ context, behavior, standard: models.standard });
+        if (live) load({ context, behavior, deadlines: models.deadlines });
       })
       .catch((e) => {
         if (live) setError(describeError(e));
@@ -436,18 +436,18 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
     const timeouts: Partial<Record<TimeoutField, number>> = {};
     for (const [field] of TIMEOUT_FIELDS) {
       const seconds = values[`timeout.${field}`]!;
-      if (seconds !== Math.round(loaded.standard[field] / 1000)) timeouts[field] = seconds * 1000;
+      if (seconds !== Math.round(loaded.deadlines[field] / 1000)) timeouts[field] = seconds * 1000;
     }
     await run(async () => {
       const [context, nextBehavior, models] = await Promise.all([
         api.updateContextSettings({ compaction, home }),
         api.updateBehaviorSettings(behavior as never),
-        Object.keys(timeouts).length ? api.updateModelSettings({ standard: timeouts }) : undefined,
+        Object.keys(timeouts).length ? api.updateModelSettings({ deadlines: timeouts }) : undefined,
       ]);
       return {
         context,
         behavior: nextBehavior,
-        standard: models?.standard ?? loaded.standard,
+        deadlines: models?.deadlines ?? loaded.deadlines,
       };
     });
   };
@@ -457,9 +457,9 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
       const [context, behavior, models] = await Promise.all([
         api.updateContextSettings({ compaction: null, home: null }),
         api.updateBehaviorSettings(null),
-        api.updateModelSettings({ standard: DEFAULT_MODEL_DEADLINES }),
+        api.updateModelSettings({ deadlines: DEFAULT_MODEL_DEADLINES }),
       ]);
-      return { context, behavior, standard: models.standard };
+      return { context, behavior, deadlines: models.deadlines };
     });
 
   return (
