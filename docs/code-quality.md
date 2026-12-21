@@ -18,7 +18,7 @@ Run `npm run verify` before handing off a change. It checks formatting/imports, 
 | `npm run check:secrets`      | Scan source, tests, scripts, and documentation for credentials                    |
 | `npm run check:security`     | Query npm advisories, including development dependencies; requires network access |
 | `npm run test:coverage`      | Run all tests with V8 coverage and write HTML/JSON reports under `coverage/`      |
-| `npm run test:browser-drivers` | Run every suite that needs a real Chromium (`scripts/browser-suites.mjs`: the driver conformance suite and each driver's and the device relay's real-browser tests) against a headless Chrome or Chromium (`CHROME_PATH` picks one) |
+| `npm run test:browser-drivers` | Run every suite that needs a real Chromium (`scripts/browser-suites.mjs`: the driver conformance suite and each driver's and the device relay's real-browser tests), each file against its own headless Chrome or Chromium, up to `REI_BROWSER_JOBS` at once (default half the CPUs); `CHROME_PATH` picks the browser, and suite files given as arguments run alone |
 | `npm run build`              | Build the web workspace; Node services execute TypeScript directly                |
 
 `verify` is offline apart from dependencies already installed; the network advisory check is separate. Integration tests need permission to bind loopback ports/unix sockets and spawn processes. Run tests in a normal local shell when an agent sandbox prevents these operations. Do not turn failing tests into skipped tests to work around that sandbox.
