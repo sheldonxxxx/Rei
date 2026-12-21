@@ -1,6 +1,6 @@
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
-import { obj, opt, str } from "@earendil-works/pi-schema";
+import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "./callers.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "./policy-ext.ts";
@@ -19,6 +19,8 @@ export interface SessionHost {
     brief: string;
     title?: string;
     agent?: string;
+    /** "recent": the last messages of the calling chat go to the worker verbatim after the brief. */
+    context?: "recent";
   }): Promise<ToolText>;
   messageSession(input: { caller: SessionRow; callId: string; sessionId: string; text: string }): Promise<ToolText>;
   cancelSession(input: { caller: SessionRow; sessionId: string }): Promise<ToolText>;
@@ -32,7 +34,7 @@ export interface SessionHostRef {
 
 const FRONT_DESK =
   "- You have no tools for doing work: no web, files, commands, browser, connectors, code, images or skills. Answer directly only what the conversation, memory, Knowledge, the Library and past chats already hold, and handle reminders and schedules with the trigger tools.\n" +
-  "- Anything else (looking something up, reading a page or file, coding, using a connector or the browser, making an image or a document, following a skill) goes to a worker. Call start_session at once with a self-contained brief: the goal, every constraint and preference the user gave, the files or links involved, the skills they picked and what a finished result looks like. Do not ask the user to wait while you plan; the worker plans.";
+  "- Anything else (looking something up, reading a page or file, coding, using a connector or the browser, making an image or a document, following a skill) goes to a worker. Call start_session at once with a self-contained brief: the goal, every constraint and preference the user gave, the links involved and what a finished result looks like. Files the user attached and skills they picked on this message go to a worker using your agent with the brief. When the request relies on what was said earlier, also pass context 'recent' so the worker reads the last messages of this chat. Do not ask the user to wait while you plan; the worker plans.";
 const STEER_WORKER =
   "- Treat a follow-up that changes an existing assignment or answers its question as an update to the same worker. Use message_session with the changed constraints in the user's own words where practical. Acknowledge admission briefly and say whether the update is queued. Answer unrelated questions here while workers run. If the target is unclear and multiple assignments fit, ask which task the user means before sending anything. Use list_sessions to check status and cancel_session for explicit cancellation.";
 const DELEGATION_REPORT_LINES = [
@@ -140,6 +142,12 @@ export function createSessionExtension(
         brief: str({ description: "What the session should do, with all the context it needs." }),
         title: opt(str({ description: "A short title. Default: the first line of the brief." })),
         agent: opt(str({ description: "Agent id or name to run it. Default: your own agent." })),
+        context: opt(
+          oneOf(["recent"], {
+            description:
+              '"recent": also give the session the last messages of this chat, verbatim. Use it when the request relies on what was said earlier.',
+          }),
+        ),
       }),
       // Safe to run again after a crash because the spawn key (this session + this call id) makes it start one session at most.
       replay: "safe",
@@ -151,6 +159,7 @@ export function createSessionExtension(
             brief: args.brief,
             ...(args.title !== undefined ? { title: args.title } : {}),
             ...(args.agent !== undefined ? { agent: args.agent } : {}),
+            ...(args.context !== undefined ? { context: args.context } : {}),
           }),
         ),
     },

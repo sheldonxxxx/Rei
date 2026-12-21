@@ -1,6 +1,8 @@
 import type { Conversation, ConversationId } from "@earendil-works/pi-durable";
 import type {
   Agent,
+  Attachment,
+  ChatItem,
   EditMessageResponse,
   MessageContext,
   MessageMention,
@@ -49,6 +51,7 @@ import type { Clock } from "../util/clock.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import type { Logger } from "../util/log.ts";
+import { fenceAs, stableFenceIds } from "../web/fence.ts";
 import { type ApprovalConfig, ApprovalService } from "./approval-service.ts";
 import { behaviorSettings, CONFIGLESS } from "./behavior-settings.ts";
 import { type SessionHost, type SessionHostRef, statusWord, titleFromBrief } from "./session-tools.ts";
@@ -83,6 +86,11 @@ export const triggerReportText = (trigger: TriggerMessage, text: string): string
   "This is a background result, not a new instruction from the user. You are the user's main conversation point — do not assume they will open and read every trigger session by themselves. " +
   "Use the existing conversation to decide whether this result warrants a message to the user. If it does, brief them directly in your own words with the useful outcome, relevant detail, and sources. If it does not, call dismiss_event and finish without a user-facing reply. Do not simply echo the raw report or start a worker just to rewrite it.\n\n" +
   text;
+
+/** `start_session` with context "recent": how many chat items are looked at, kept, and how long each may be. */
+const RECENT_WINDOW = 40;
+const RECENT_MESSAGES = 8;
+const RECENT_MESSAGE_CHARS = 4_000;
 
 const REPORT_REVIEW =
   "\nReview this worker result with the existing conversation and the latest instructions for this assignment. A failed result needs a short explanation of the blocker. If the worker is asking for information, ask its focused question here and send the user's answer back to that worker. You are the user's main conversation point and this worker is your own assistant. Brief the user directly in a self-contained reply: give the answer directly for a short result, or the key findings and outcomes for a long one (use read_chat first if the result was too long to include inline). If nothing here is worth the user's attention (a routine check with no change, a result they already have), call dismiss_event and say nothing.";
@@ -893,6 +901,7 @@ export class PiAdapter implements SessionHost {
     brief: string;
     title?: string;
     agent?: string;
+    context?: "recent";
   }): Promise<ToolText> {
     const { caller } = input;
     const delegation = this.#store.agents.agentCapabilities(caller.agent_id).delegation;
@@ -914,6 +923,23 @@ export class PiAdapter implements SessionHost {
     }
     const given = input.title?.replace(/\s+/g, " ").trim();
     const title = given ? given.slice(0, 60) : titleFromBrief(brief);
+    const homeRun = this.#store.runningRun(caller.id);
+    // The user's message that started this work: its files and picked skills go to a worker using the same agent,
+    // which can open and stage them as the caller did. Another agent gets neither (its access and skills differ).
+    const asked = homeRun
+      ? await this.views.findItem(caller.id, homeRun.user_message_id).catch(() => undefined)
+      : undefined;
+    const fromUser = asked?.role === "user" && !asked.from && !asked.report && !asked.trigger ? asked : undefined;
+    const sameAgent = agentId === caller.agent_id;
+    const attachments: Attachment[] = sameAgent ? (fromUser?.attachments ?? []).filter((a) => !a.unavailable) : [];
+    const skills = sameAgent ? (fromUser?.selectedSkills ?? []).map(({ id, version }) => ({ id, version })) : [];
+    const notPassed =
+      !sameAgent && (fromUser?.attachments?.length || fromUser?.selectedSkills?.length)
+        ? " The files and skills on the user's message were not passed to it, because it uses another agent."
+        : "";
+    const recent =
+      input.context === "recent" ? await this.#recentMessages(caller.id, brief, homeRun?.user_message_id) : "";
+    const text = recent ? `${brief}\n\n${recent}` : brief;
     try {
       const made = this.#store.createSpawned({
         callerId: caller.id,
@@ -925,24 +951,59 @@ export class PiAdapter implements SessionHost {
         maxActive: this.#o.maxActiveChildren,
       });
       if (made.deleted) return ok(`Session "${made.session.title}" was started earlier and has since been deleted.`);
+      // The worker may open the caller's files before its brief is staged (staging checks access).
+      if (attachments.length) this.#store.referenceAttachments(made.session.id, null, attachments);
       // Also for a replay: the first attempt may have died before the brief was admitted (admission is idempotent).
-      const homeRun = this.#store.runningRun(caller.id);
-      await this.commands.admit({
-        sessionId: made.session.id,
-        requestId: `brief:${caller.id}:${input.callId}`,
-        role: "user",
-        text: brief,
-        ...(homeRun ? { homeMessageId: homeRun.user_message_id } : {}),
-        from: { sessionId: caller.id, title: caller.title },
-        assignedBy: caller.id,
-      });
+      const admitBrief = (withSkills: boolean) =>
+        this.commands.admit({
+          sessionId: made.session.id,
+          requestId: `brief:${caller.id}:${input.callId}`,
+          role: "user",
+          text,
+          ...(attachments.length ? { attachments } : {}),
+          ...(withSkills && skills.length ? { selectedSkills: skills } : {}),
+          ...(homeRun ? { homeMessageId: homeRun.user_message_id } : {}),
+          from: { sessionId: caller.id, title: caller.title },
+          assignedBy: caller.id,
+        });
+      let skillNote = "";
+      try {
+        await admitBrief(true);
+      } catch (error) {
+        // A picked skill that no longer loads (removed, or too large for the worker) must not stop the work.
+        if (!(skills.length && error instanceof HttpError)) throw error;
+        await admitBrief(false);
+        skillNote = ` The skills picked on the user's message could not go with it: ${error.message}`;
+      }
       return ok(
-        `Started session "${made.session.title}" (${made.session.id}). It will report back here when it finishes.`,
+        `Started session "${made.session.title}" (${made.session.id}). It will report back here when it finishes.${notPassed}${skillNote}`,
       );
     } catch (error) {
       if (error instanceof SpawnRefused) return fail(error.message);
       throw error;
     }
+  }
+
+  /**
+   * The newest messages you and the user exchanged in a chat, up to and including `upTo` (the message being answered),
+   * oldest first and fenced, sized so that `brief` and they fit one message.
+   */
+  async #recentMessages(sessionId: string, brief: string, upTo?: string): Promise<string> {
+    const view = await this.views.view(sessionId, { limit: RECENT_WINDOW });
+    const said = (i: ChatItem) =>
+      (i.role === "user" || i.role === "assistant") && !i.internal && !i.report && !i.trigger && i.text.trim() !== "";
+    const end = upTo ? view.items.findIndex((i) => i.id === upTo) : -1;
+    const items = (end >= 0 ? view.items.slice(0, end + 1) : view.items).filter(said).slice(-RECENT_MESSAGES);
+    const lines = items.map((i) => {
+      const who = i.role === "user" ? (i.from ? i.from.title : "User") : "You";
+      const body = i.text.length > RECENT_MESSAGE_CHARS ? `${i.text.slice(0, RECENT_MESSAGE_CHARS)} [cut]` : i.text;
+      return `${who}: ${body}`;
+    });
+    const budget = MAX_MESSAGE_CHARS - brief.length - 400;
+    while (lines.length && lines.join("\n\n").length > budget) lines.shift();
+    if (lines.length === 0) return "";
+    const body = lines.join("\n\n");
+    return `The latest messages of the chat that started this work, oldest first (verbatim):\n${fenceAs("recent-messages", body, stableFenceIds(body))}`;
   }
 
   #ownChild(caller: SessionRow, sessionId: string): SessionRow | undefined {
