@@ -91,7 +91,9 @@ let code = 1;
 try {
   const endpoint = `http://127.0.0.1:${await devtoolsPort()}`;
   console.log(`Running ${SUITES.length} suites against ${browser} at ${endpoint}`);
-  const run = spawnSync("npx", ["vitest", "run", "--project", "server", ...SUITES], {
+  // One file at a time: the suites share this one Chrome, and run side by side they starve each other of windows and
+  // dialogs (on a Mac, 52 of 136 tests failed in parallel and all passed in series).
+  const run = spawnSync("npx", ["vitest", "run", "--project", "server", "--no-file-parallelism", ...SUITES], {
     stdio: "inherit",
     env: { ...process.env, REI_BROWSER_CDP: endpoint },
   });
