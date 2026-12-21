@@ -26,6 +26,10 @@
     "apps/gateway": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
+    "apps/link": {
+      "entry": ["src/bin.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
+    },
     "apps/reader": {
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
@@ -44,5 +48,6 @@
     "packages/protocol": {
       "project": ["src/**/*.ts"]
     }
-  }
+  },
+  "ignoreBinaries": ["loginctl", "systemctl", "bwrap"]
 }

@@ -4,8 +4,8 @@ name: Release
 # (keystore secrets, the `release` environment, package visibility) are in docs/versioning.md.
 #
 #   gate       ci (the CI workflow, called) + verify-version (tag == every package.json) -> approve (`release` environment)
-#   publish    multi-arch images to GHCR, the signed Android APK + update feed, and the npm package rei-ai (its
-#              compose files pinned to the images' digests)
+#   publish    multi-arch images to GHCR, the signed Android APK + update feed, the npm package rei-ai (its
+#              compose files pinned to the images' digests) and the npm package rei-link (Rei Link for Linux)
 #   release    one GitHub Release with the APK, the feed and the image references
 #
 # Only a `v*` tag may use the `release` environment, and only repository admins may push one. If the environment has
@@ -318,6 +318,25 @@ jobs:
           npm pack --dry-run
       - name: Publish
         working-directory: ${{ runner.temp }}/rei-ai
+        run: |
+          set -euo pipefail
+          dist_tag=latest
+          if [ "$PRERELEASE" = true ]; then dist_tag=next; fi
+          npm publish --provenance --access public --tag "$dist_tag"
+      # Rei Link for Linux (ADR 0035), published the same way. npm trusts this workflow for rei-link too
+      # (docs/versioning.md, one-time setup).
+      - name: Build rei-link
+        run: node scripts/link-package.mjs --version "$VERSION" --tag "$TAG" --out "$RUNNER_TEMP/rei-link"
+      - name: Check rei-link
+        working-directory: ${{ runner.temp }}/rei-link
+        run: |
+          set -euo pipefail
+          packed=$(node -p 'require("./package.json").version')
+          [ "$packed" = "$VERSION" ] || { echo "rei-link is $packed, the tag is $TAG." >&2; exit 1; }
+          node dist/rei-link.mjs --version
+          npm pack --dry-run
+      - name: Publish rei-link
+        working-directory: ${{ runner.temp }}/rei-link
         run: |
           set -euo pipefail
           dist_tag=latest
