@@ -355,6 +355,31 @@ describe("the trace API", () => {
     expect((await s().client.get("/api/steps/stp_ghost")).status).toBe(404);
   });
 
+  it("still loads a step stored by the retired delegation router, as a generic step", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    await sayAndSettle(s(), id, "hello");
+    const run = (await detail(s(), id)).runs[0]!;
+    const blobs = new FolderBlobStore(join(s().dir, "blobs"));
+    const payload = await blobs.put(
+      new TextEncoder().encode(
+        JSON.stringify({ provider: "dec_1", model: "m", route: "direct", confidence: 0.9, injected: false }),
+      ),
+    );
+    store().db.run(
+      "INSERT INTO steps (id, run_id, session_id, type, provider, model, status, started_at, latency_ms, input_tokens, output_tokens, payload_blob, side_effect, summary) VALUES ('stp_old_route', ?, ?, 'delegation.routing', 'dec_1', 'm', 'ok', ?, 12, 5, 1, ?, 0, 'Suggested direct')",
+      run.id,
+      id,
+      Date.now(),
+      payload,
+    );
+    const old = (await allSteps(id)).find((x) => x.id === "stp_old_route");
+    expect(old).toMatchObject({ type: "llm.call", status: "ok", model: "m" });
+    const opened = await s().client.get("/api/steps/stp_old_route");
+    expect(opened.status).toBe(200);
+    expect((opened.body as StepDetailResponse).step.id).toBe("stp_old_route");
+  });
+
   it("cuts a string over 200,000 characters and says so", async () => {
     server = await startSignedIn();
     const id = await chat(s());

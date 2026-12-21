@@ -79,8 +79,8 @@ describe("tool groups", () => {
 
   it("drops the work tools in the home chat, the session tools outside it and report() outside trigger runs", () => {
     expect(droppedExtensions("home")).toEqual([...FRONT_DESK_DROPPED_EXTENSIONS, "trigger_run"]);
-    expect(droppedExtensions("trigger")).toEqual(["sessions", "home_events", "delegation_router"]);
-    expect(droppedExtensions("user")).toEqual(["sessions", "home_events", "delegation_router", "trigger_run"]);
+    expect(droppedExtensions("trigger")).toEqual(["sessions", "home_events"]);
+    expect(droppedExtensions("user")).toEqual(["sessions", "home_events", "trigger_run"]);
   });
 });
 

@@ -8,13 +8,12 @@ struct RuntimeSettings: View {
   @State private var loaded: RuntimeLoaded?
   @State private var draft: [String: String] = [:]
   @State private var flags: [String: Bool] = [:]
-  @State private var delegationModel = ""
   @State private var baseline: RuntimeDraft?
   @State private var phase: SaveStatus.Phase = .idle
   @State private var loadError: String?
   @State private var resetting = false
 
-  private var current: RuntimeDraft { RuntimeDraft(draft: draft, flags: flags, delegationModel: delegationModel) }
+  private var current: RuntimeDraft { RuntimeDraft(draft: draft, flags: flags) }
   private var dirty: Bool { baseline != nil && baseline != current }
 
   var body: some View {
@@ -36,7 +35,6 @@ struct RuntimeSettings: View {
                 Text(section.blurb).foregroundStyle(Ink.support)
               }
             }
-            if which == "runs" { delegation(loaded) }
           }
           .formStyle(.grouped).scrollContentBackground(.hidden)
         }
@@ -67,30 +65,6 @@ struct RuntimeSettings: View {
     }
   }
 
-  @ViewBuilder private func delegation(_ loaded: RuntimeLoaded) -> some View {
-    let choices = loaded.providers.filter { $0["kind"] == "decision" && $0["connected"].flag }.flatMap { connection in
-      connection["models"].list.map { (value: connection["id"].text + "/" + $0.text, label: connection["name"].text + " · " + $0.text) }
-    }
-    Section {
-      Toggle(
-        "Suggest delegation before Home replies",
-        isOn: Binding(get: { flags["delegationRouting"] ?? false }, set: { flags["delegationRouting"] = $0 }))
-      Picker("Decision model", selection: $delegationModel) {
-        Text(choices.isEmpty ? "No decision providers connected" : "Auto (first connected decision model)").tag("")
-        if !delegationModel.isEmpty && !choices.contains(where: { $0.value == delegationModel }) {
-          Text("Current model unavailable (\(delegationModel))").tag(delegationModel)
-        }
-        ForEach(choices, id: \.value) { Text($0.label).tag($0.value) }
-      }
-    } header: {
-      Text("Delegation routing")
-    } footer: {
-      Text(
-        "Uses a connected decision model in Home chat to add an advisory suggestion before your message. Decision models are set up under Providers."
-      ).foregroundStyle(Ink.support)
-    }
-  }
-
   // MARK: Loading and saving
 
   private func load() async {
@@ -98,8 +72,7 @@ struct RuntimeSettings: View {
       async let context = model.api.call("settings/context")
       async let behavior = model.api.call("settings/behavior")
       async let models = model.api.call("settings/models")
-      let providers = (try? await model.api.call("providers"))?["connections"].list ?? []
-      take(RuntimeLoaded(context: try await context, behavior: try await behavior, standard: try await models["standard"], providers: providers))
+      take(RuntimeLoaded(context: try await context, behavior: try await behavior, standard: try await models["standard"]))
       loadError = nil
     } catch {
       if !Task.isCancelled { loadError = error.localizedDescription }
@@ -133,10 +106,9 @@ struct RuntimeSettings: View {
       "injectProfile": s["memory"]["injectProfile"].flag,
       "injectRecent": s["memory"]["injectRecent"].flag,
       "nativeSearch": s["search"]["useOpenAiNativeSearch"].flag,
-      "delegationRouting": s["delegationRouting"]["enabled"].flag,
       "steer": (s["chat"]["whenBusy"].text.isEmpty ? "steer" : s["chat"]["whenBusy"].text) == "steer",
     ]
-    let saved = RuntimeDraft(draft: d, flags: f, delegationModel: s["delegationRouting"]["model"].text)
+    let saved = RuntimeDraft(draft: d, flags: f)
     baseline = saved
     apply(saved)
   }
@@ -144,7 +116,6 @@ struct RuntimeSettings: View {
   private func apply(_ value: RuntimeDraft) {
     draft = value.draft
     flags = value.flags
-    delegationModel = value.delegationModel
   }
 
   private func save(_ loaded: RuntimeLoaded) async {
@@ -187,10 +158,6 @@ struct RuntimeSettings: View {
     let behavior: Value = [
       "runLimits": group("runLimits"), "retry": group("retry"), "memory": memory, "generation": group("generation"),
       "discovery": group("discovery"), "search": ["useOpenAiNativeSearch": .bool(flags["nativeSearch"] ?? false)],
-      "delegationRouting": [
-        "enabled": .bool(flags["delegationRouting"] ?? false),
-        "model": delegationModel.isEmpty ? .null : .string(delegationModel),
-      ],
       "chat": ["whenBusy": .string(flags["steer"] ?? true ? "steer" : "queue")],
     ]
     var timeouts: [String: Value] = [:]
@@ -207,7 +174,7 @@ struct RuntimeSettings: View {
       if !timeouts.isEmpty {
         standard = try await model.api.call("settings/models", method: "PUT", body: ["standard": .object(timeouts)])["standard"]
       }
-      take(RuntimeLoaded(context: try await context, behavior: try await nextBehavior, standard: standard, providers: loaded.providers))
+      take(RuntimeLoaded(context: try await context, behavior: try await nextBehavior, standard: standard))
       phase = .saved
     } catch {
       phase = .failed(error.localizedDescription)
@@ -223,9 +190,7 @@ struct RuntimeSettings: View {
         "settings/models", method: "PUT",
         body: ["standard": ["firstEventMs": .number(120_000), "idleMs": .number(500_000), "totalMs": .number(600_000)]])
       take(
-        RuntimeLoaded(
-          context: try await context, behavior: try await behavior, standard: try await models["standard"],
-          providers: loaded?.providers ?? []))
+        RuntimeLoaded(context: try await context, behavior: try await behavior, standard: try await models["standard"]))
       phase = .saved
     } catch {
       phase = .failed(error.localizedDescription)
@@ -236,14 +201,12 @@ struct RuntimeSettings: View {
 private struct RuntimeDraft: Equatable {
   var draft: [String: String]
   var flags: [String: Bool]
-  var delegationModel: String
 }
 
 private struct RuntimeLoaded {
   let context: Value
   let behavior: Value
   let standard: Value
-  let providers: [Value]
 }
 
 private struct RuntimeField {

@@ -175,11 +175,6 @@ enum APIModels {
     let whenBusy: String
   }
 
-  struct BehaviorDelegationRouting: Decodable, Sendable {
-    let enabled: Bool
-    let model: String?
-  }
-
   struct BehaviorDevices: Decodable, Sendable {
     let downloadLimitMiB: Int
   }
@@ -220,7 +215,6 @@ enum APIModels {
     let generation: BehaviorGeneration
     let discovery: BehaviorDiscovery
     let search: BehaviorSearch
-    let delegationRouting: BehaviorDelegationRouting
     let chat: BehaviorChat
     let devices: BehaviorDevices
   }
@@ -316,24 +310,6 @@ enum APIModels {
     let compaction: Value?
     let manualCompaction: Value?
     let runFailure: Value?
-  }
-
-  struct DelegationRoutingDetails: Decodable, Sendable {
-    let provider: String
-    let providerName: String?
-    let model: String
-    let request: Value?
-    let route: String?
-    let confidence: Double?
-    let probabilities: [String: Double]?
-    let answers: Value?
-    let targetAgentId: String?
-    let targetAgentName: String?
-    let targetSessionId: String?
-    let injected: Bool
-    let suggestion: String?
-    let skippedReason: String?
-    let error: String?
   }
 
   struct DeliveryChannel: Decodable, Sendable {
@@ -1391,7 +1367,7 @@ enum APIModels {
     let id: String
     let runId: String?
     let sessionId: String
-    /// One of: llm.call, tool.call, capabilities.changed, delegation.routing.
+    /// One of: llm.call, tool.call, capabilities.changed.
     let type: String
     /// One of: running, ok, error, blocked, cancelled, not_executed.
     let status: String

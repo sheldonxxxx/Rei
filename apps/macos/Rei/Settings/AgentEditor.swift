@@ -327,7 +327,7 @@ struct AgentEditor: View {
           .background(Ink.card, in: RoundedRectangle(cornerRadius: 6))
           .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(detailsBad ? Ink.error : Ink.divider) }
           .accessibilityLabel("Description")
-        Text("Short summary of what this agent specializes in. Used by delegation routing to decide when to hand work to this agent.")
+        Text("Short summary of what this agent specializes in. Home uses it to choose an agent for a worker when worker delegation allows any agent.")
           .font(.callout).foregroundStyle(Ink.support)
         if detailsBad { InlineError(message: "At most 500 characters (\(trimmedDetails.count) now).") }
       }

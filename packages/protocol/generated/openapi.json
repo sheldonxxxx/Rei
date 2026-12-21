@@ -947,30 +947,6 @@
         "additionalProperties": false,
         "title": "BehaviorChat"
       },
-      "BehaviorDelegationRouting": {
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "enabled",
-          "model"
-        ],
-        "additionalProperties": false,
-        "title": "BehaviorDelegationRouting"
-      },
       "BehaviorDevices": {
         "type": "object",
         "properties": {
@@ -1110,9 +1086,6 @@
           "search": {
             "$ref": "#/components/schemas/BehaviorSearch"
           },
-          "delegationRouting": {
-            "$ref": "#/components/schemas/BehaviorDelegationRouting"
-          },
           "chat": {
             "$ref": "#/components/schemas/BehaviorChat"
           },
@@ -1127,7 +1100,6 @@
           "generation",
           "discovery",
           "search",
-          "delegationRouting",
           "chat",
           "devices"
         ],
@@ -1663,105 +1635,6 @@
         ],
         "additionalProperties": false,
         "title": "ConversationLive"
-      },
-      "DelegationRoutingDetails": {
-        "type": "object",
-        "properties": {
-          "provider": {
-            "type": "string"
-          },
-          "providerName": {
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "request": {},
-          "route": {
-            "anyOf": [
-              {
-                "enum": [
-                  "direct",
-                  "delegate_worker",
-                  "delegate_agent",
-                  "steer_worker",
-                  "uncertain"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "confidence": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "probabilities": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "number"
-            }
-          },
-          "answers": {},
-          "targetAgentId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "targetAgentName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "targetSessionId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "injected": {
-            "type": "boolean"
-          },
-          "suggestion": {
-            "type": "string"
-          },
-          "skippedReason": {
-            "type": "string"
-          },
-          "error": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "model",
-          "route",
-          "confidence",
-          "injected"
-        ],
-        "additionalProperties": false,
-        "title": "DelegationRoutingDetails"
       },
       "DeliveryChannel": {
         "type": "object",
@@ -7239,8 +7112,7 @@
             "enum": [
               "llm.call",
               "tool.call",
-              "capabilities.changed",
-              "delegation.routing"
+              "capabilities.changed"
             ]
           },
           "status": {
@@ -33729,25 +33601,6 @@
                         "deprecated": true,
                         "description": "Ignored: code mode is always on. Accepted because the 0.3.x apps still send it."
                       },
-                      "delegationRouting": {
-                        "type": "object",
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "model": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          }
-                        },
-                        "additionalProperties": false
-                      },
                       "chat": {
                         "type": "object",
                         "properties": {
@@ -39998,9 +39851,6 @@
                         "changed"
                       ],
                       "additionalProperties": false
-                    },
-                    "delegation": {
-                      "$ref": "#/components/schemas/DelegationRoutingDetails"
                     },
                     "payloadBytes": {
                       "type": "integer"

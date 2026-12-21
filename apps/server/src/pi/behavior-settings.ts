@@ -36,7 +36,6 @@ export const defaultBehavior = (d: BehaviorDefaults): BehaviorSettings => ({
   generation: { maxOutputTokens: null },
   discovery: { maxConnectorTools: 5, maxSkills: 3 },
   search: { useOpenAiNativeSearch: false },
-  delegationRouting: { enabled: false, model: null },
   chat: { whenBusy: "steer" },
   devices: { downloadLimitMiB: 100 },
 });
@@ -75,18 +74,9 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
   };
   for (const name of Object.keys(r))
     if (
-      ![
-        "runLimits",
-        "retry",
-        "memory",
-        "generation",
-        "discovery",
-        "search",
-        "codeMode",
-        "delegationRouting",
-        "chat",
-        "devices",
-      ].includes(name)
+      !["runLimits", "retry", "memory", "generation", "discovery", "search", "codeMode", "chat", "devices"].includes(
+        name,
+      )
     )
       throw new Error(`Unknown setting group: ${name}.`);
   const rl = part("runLimits");
@@ -114,21 +104,6 @@ export function applyBehavior(base: BehaviorSettings, raw: unknown): BehaviorSet
     flag(se, "useOpenAiNativeSearch", "OpenAI built-in search") ?? next.search.useOpenAiNativeSearch;
   // Deprecated: code mode is always on, but 0.3.x apps still send this group. Check it, then ignore it.
   flag(part("codeMode"), "enabled", "Code mode");
-  const dr = part("delegationRouting");
-  next.delegationRouting.enabled = flag(dr, "enabled", "Delegation routing") ?? next.delegationRouting.enabled;
-  if (dr.model !== undefined) {
-    if (dr.model === null) {
-      next.delegationRouting.model = null;
-    } else if (typeof dr.model === "string") {
-      const trimmed = dr.model.trim();
-      const slash = trimmed.indexOf("/");
-      if (!trimmed || trimmed.length > 200 || /\s/.test(trimmed) || slash <= 0 || slash === trimmed.length - 1)
-        throw new Error("Delegation routing model must be null or <providerId>/<modelId>.");
-      next.delegationRouting.model = trimmed;
-    } else {
-      throw new Error("Delegation routing model must be null or a model string.");
-    }
-  }
   const ch = part("chat");
   if (ch.whenBusy !== undefined) {
     if (ch.whenBusy !== "steer" && ch.whenBusy !== "queue")

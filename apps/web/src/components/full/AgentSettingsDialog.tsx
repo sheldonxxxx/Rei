@@ -616,8 +616,8 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               onChange={(e) => setDescription(e.target.value)}
             />
             <FieldDescription id={`${descriptionId}-help`}>
-              Short summary of what this agent specializes in. Used by delegation routing to decide when to hand work to
-              this agent.
+              Short summary of what this agent specializes in. Home uses it to choose an agent for a worker when worker
+              delegation allows any agent.
             </FieldDescription>
           </Field>
           {/* The field is here from the first paint, disabled until its text arrives: a surface that fetches must reserve

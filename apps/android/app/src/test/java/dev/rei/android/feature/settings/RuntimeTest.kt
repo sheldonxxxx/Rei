@@ -39,7 +39,6 @@ class RuntimeTest {
         put("generation", buildJsonObject { if (maxOutput == null) put("maxOutputTokens", JsonNull) else put("maxOutputTokens", maxOutput) })
         put("discovery", buildJsonObject { put("maxConnectorTools", 8); put("maxSkills", 3) })
         put("search", buildJsonObject { put("useOpenAiNativeSearch", false) })
-        put("delegationRouting", buildJsonObject { put("enabled", false); put("model", JsonNull) })
         put("chat", buildJsonObject { put("whenBusy", "steer") })
         put("devices", buildJsonObject { put("downloadLimitMiB", 100) })
     }

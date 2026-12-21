@@ -194,8 +194,6 @@ export interface BehaviorSettings {
   discovery: { maxConnectorTools: number; maxSkills: number };
   /** Web search: `useOpenAiNativeSearch` lets OpenAI models search with OpenAI's built-in tool instead of web_search. */
   search: { useOpenAiNativeSearch: boolean };
-  /** Home chat delegation routing: calls a connected decision model before a Home reply to inject an advisory hint. Off by default. */
-  delegationRouting: { enabled: boolean; model: string | null };
   /**
    * Chat: what a message you send while a reply is running does. `steer` (default) joins the running reply after its
    * current tool round; `queue` waits and starts the next reply once this one finishes.

@@ -196,12 +196,6 @@ data class BehaviorChat(
 )
 
 @Serializable
-data class BehaviorDelegationRouting(
-    val enabled: Boolean,
-    val model: String?,
-)
-
-@Serializable
 data class BehaviorDevices(
     val downloadLimitMiB: Long,
 )
@@ -249,7 +243,6 @@ data class BehaviorSettings(
     val generation: BehaviorGeneration,
     val discovery: BehaviorDiscovery,
     val search: BehaviorSearch,
-    val delegationRouting: BehaviorDelegationRouting,
     val chat: BehaviorChat,
     val devices: BehaviorDevices,
 )
@@ -355,25 +348,6 @@ data class ConversationLive(
     val compaction: JsonObject? = null,
     val manualCompaction: JsonObject? = null,
     val runFailure: JsonObject? = null,
-)
-
-@Serializable
-data class DelegationRoutingDetails(
-    val provider: String,
-    val providerName: String? = null,
-    val model: String,
-    val request: JsonElement? = null,
-    val route: String?,
-    val confidence: Double?,
-    val probabilities: Map<String, Double>? = null,
-    val answers: JsonElement? = null,
-    val targetAgentId: String? = null,
-    val targetAgentName: String? = null,
-    val targetSessionId: String? = null,
-    val injected: Boolean,
-    val suggestion: String? = null,
-    val skippedReason: String? = null,
-    val error: String? = null,
 )
 
 @Serializable
@@ -1534,7 +1508,7 @@ data class StepSummary(
     val id: String,
     val runId: String?,
     val sessionId: String,
-    /** One of: llm.call, tool.call, capabilities.changed, delegation.routing. */
+    /** One of: llm.call, tool.call, capabilities.changed. */
     val type: String,
     /** One of: running, ok, error, blocked, cancelled, not_executed. */
     val status: String,

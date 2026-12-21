@@ -75,27 +75,6 @@ describe("behavior settings", () => {
     expect(() => updateBehavior(store, CONFIGLESS, { search: { useOpenAiNativeSearch: "yes" } })).toThrow(/on or off/);
   });
 
-  it("saves delegation routing settings, off by default, validates model format, and resets", () => {
-    const { store } = fixture();
-    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: false, model: null });
-    updateBehavior(store, CONFIGLESS, {
-      delegationRouting: { enabled: true, model: "dec_1/@cf/cloudflare/clef-flash" },
-    });
-    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({
-      enabled: true,
-      model: "dec_1/@cf/cloudflare/clef-flash",
-    });
-    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { enabled: "yes" } })).toThrow(/on or off/);
-    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { model: "no-slash" } })).toThrow(/providerId/);
-    expect(() => updateBehavior(store, CONFIGLESS, { delegationRouting: { model: "has space/model" } })).toThrow(
-      /providerId/,
-    );
-    updateBehavior(store, CONFIGLESS, { delegationRouting: { model: null } });
-    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: true, model: null });
-    updateBehavior(store, CONFIGLESS, null);
-    expect(behaviorSettings(store, CONFIGLESS).delegationRouting).toEqual({ enabled: false, model: null });
-  });
-
   it("accepts -1 as no run limit, and never allows a zero or above-ceiling one", () => {
     const { store } = fixture();
     updateBehavior(store, CONFIGLESS, { runLimits: { maxModelCalls: -1, maxRunMinutes: -1 } });
