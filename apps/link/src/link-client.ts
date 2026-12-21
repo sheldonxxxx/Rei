@@ -77,6 +77,8 @@ export class LinkClient {
   readonly #options: LinkClientOptions;
   #target: LinkTarget | undefined;
   #offers: DeviceOffers = NO_OFFERS;
+  /** The offers this connection's hello carried: ones set before the welcome are sent after it. */
+  #helloOffers: DeviceOffers = NO_OFFERS;
   #socket: WebSocket | undefined;
   #generation = 0;
   #attempt = 0;
@@ -202,6 +204,7 @@ export class LinkClient {
     this.#changed();
     socket.on("open", () => {
       if (generation !== this.#generation) return;
+      this.#helloOffers = this.#offers;
       this.#frame({
         type: "hello",
         protocol: DEVICE_LINK_PROTOCOL,
@@ -245,6 +248,9 @@ export class LinkClient {
         this.problem = undefined;
         this.connectedAt = Date.now();
         this.#options.log.info("link.connected");
+        // Offers set while waiting for the welcome were not sent: the server still holds the hello's.
+        if (JSON.stringify(this.#offers) !== JSON.stringify(this.#helloOffers))
+          this.#frame({ type: "offers", offers: this.#offers });
         this.#changed();
         return;
       case "call":

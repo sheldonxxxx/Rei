@@ -32,6 +32,31 @@ describe("link client", () => {
     expect(await server.next("offers")).toMatchObject({ offers: offers(2) });
   });
 
+  it("sends offers that changed between its hello and the welcome once welcomed", async () => {
+    const server = await fakeLinkServer({ welcome: false });
+    onCleanup(server.close);
+    const link = client();
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, offers(1));
+    expect(await server.next("hello")).toMatchObject({ offers: offers(1) });
+    // A folder or MCP server is added while the server has not answered yet.
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, offers(2));
+    server.send({ type: "welcome", deviceId: "dev_box", label: "box", limits: { transferBytes: 1024 } });
+    expect(await server.next("offers")).toMatchObject({ offers: offers(2) });
+    expect(server.sockets).toHaveLength(1);
+  });
+
+  it("sends no offers after the welcome when they did not change since its hello", async () => {
+    const server = await fakeLinkServer();
+    onCleanup(server.close);
+    const link = client();
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, offers(1));
+    await until(() => link.state === "lending");
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, offers(1));
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, offers(3));
+    expect(await server.next("offers")).toMatchObject({ offers: offers(3) });
+    expect(server.received.filter((f) => (f as { type: string }).type === "offers")).toHaveLength(1);
+  });
+
   it("answers calls, reports errors in the agent's words, and cancels", async () => {
     const server = await fakeLinkServer();
     onCleanup(server.close);
