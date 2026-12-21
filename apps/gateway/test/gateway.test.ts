@@ -255,6 +255,9 @@ describe("proxy", () => {
     expect(b[0]!.model).toBe("gpt-test-b");
     expect((await fetch(`${rig.base}/calls?stepId=step-A`)).status).toBe(401);
     expect(await rig.getCalls("no-such-step")).toEqual([]);
+    // The rig is shared with the other tests here, so make more calls than the limit in this test itself: the count
+    // below must not depend on which tests ran first (it failed when this test ran alone or in a shuffled order).
+    for (const text of ["four", "five", "six"]) await (await rig.post(text, { step: "step-C" })).text();
     const recent = (await (
       await fetch(`${rig.base}/calls?limit=5`, { headers: { authorization: `Bearer ${rig.standin}` } })
     ).json()) as unknown[];

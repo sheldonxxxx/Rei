@@ -94,8 +94,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Both browser drivers against a real headless Chrome (the runner's own): the same conformance scenarios, so the
-  # container driver and the lent-browser driver keep behaving alike. Runs the real work only for browser changes.
+  # Every suite that needs a real Chromium (scripts/browser-suites.mjs) against the runner's own headless Chrome: the
+  # conformance scenarios both browser drivers share, and each driver's and the device relay's own real-browser tests.
+  # Runs the real work only for browser changes.
   browser-drivers:
     name: browser-drivers
     if: ${{ github.ref_type != 'tag' }}
@@ -115,13 +116,19 @@ jobs:
           filters: |
             browser:
               - 'apps/server/src/browser/**'
-              - 'apps/server/src/node/browser-cdp.ts'
+              - 'apps/server/src/node/browser-*.ts'
               - 'apps/server/src/node/direct-cdp-driver.ts'
-              - 'apps/server/src/node/browser-download-intercept.ts'
+              - 'apps/server/src/node/device-browser.ts'
+              - 'apps/server/src/node/device-cdp-relay.ts'
               - 'apps/server/test/browser-driver-conformance.test.ts'
+              - 'apps/server/test/browser-cdp.test.ts'
+              - 'apps/server/test/direct-cdp-driver.test.ts'
+              - 'apps/server/test/browser-device.test.ts'
+              - 'apps/server/test/device-cdp-relay.test.ts'
               - 'apps/server/test/fixtures/browser.ts'
               - 'apps/server/test/fixtures/chromium-tab-source.ts'
               - 'scripts/browser-drivers.mjs'
+              - 'scripts/browser-suites.mjs'
               - 'package-lock.json'
               - '.github/workflows/ci.yml'
       - name: Skipped
