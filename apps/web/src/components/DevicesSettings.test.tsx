@@ -28,6 +28,12 @@ function setup(devices: Device[]) {
       list = list.filter((d) => d.id !== id);
       return { ok: true as const };
     }),
+    lookupDeviceCode: vi.fn(async (code: string) => {
+      if (code.toUpperCase() !== "ABCD-EFGH") throw new Error("That code is wrong, already used or expired.");
+      return { label: "homeserver", kind: "linux" as const, createdAt: Date.now() - 30_000 };
+    }),
+    approveDeviceCode: vi.fn(async () => ({ ok: true as const })),
+    denyDeviceCode: vi.fn(async () => ({ ok: true as const })),
   };
   const onLogout = vi.fn();
   render(<DevicesSettings api={api} onLogout={onLogout} />);
@@ -91,6 +97,9 @@ it("refreshes while open, so a device linking or disconnecting shows without reo
       getDevices: vi.fn(async () => ({ devices: list })),
       renameDevice: vi.fn(),
       revokeDevice: vi.fn(),
+      lookupDeviceCode: vi.fn(),
+      approveDeviceCode: vi.fn(),
+      denyDeviceCode: vi.fn(),
     };
     render(<DevicesSettings api={api} onLogout={vi.fn()} />);
     expect(await screen.findByText("Not linked")).toBeTruthy();
@@ -134,4 +143,60 @@ it("signs another device out after a confirmation, and signs you out when it is 
   fireEvent.click(screen.getByRole("button", { name: "Sign out Safari on macOS" }));
   fireEvent.click(screen.getByRole("button", { name: "Sign out here" }));
   await waitFor(() => expect(onLogout).toHaveBeenCalled());
+});
+
+it("approves a device that signs in by code, under the name the owner gives it", async () => {
+  const { api } = setup([device({ id: "dev_here", current: true })]);
+  const field = await screen.findByLabelText("Code shown on the device");
+  fireEvent.change(field, { target: { value: "wxyz-0000" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+
+  fireEvent.change(field, { target: { value: "abcd-efgh" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+  expect(await screen.findByText("homeserver")).toBeTruthy();
+  expect(screen.getByText(/Linux · asked/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Name for this device"), { target: { value: "Basement box" } });
+  fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+  expect(await screen.findByText(/Approved\. Basement box finishes signing in/)).toBeTruthy();
+  expect(api.approveDeviceCode).toHaveBeenCalledWith("abcd-efgh", "Basement box");
+});
+
+it("refuses a device that signs in by code", async () => {
+  const { api } = setup([device({ id: "dev_here", current: true })]);
+  fireEvent.change(await screen.findByLabelText("Code shown on the device"), { target: { value: "ABCD-EFGH" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check code" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Refuse" }));
+  expect(await screen.findByText(/Refused/)).toBeTruthy();
+  expect(api.denyDeviceCode).toHaveBeenCalledWith("ABCD-EFGH");
+  expect(api.approveDeviceCode).not.toHaveBeenCalled();
+});
+
+it("calls a linked headless Linux device a server", async () => {
+  setup([
+    device({ id: "dev_here", current: true }),
+    device({
+      id: "dev_box",
+      label: "homeserver",
+      kind: "linux",
+      link: {
+        online: true,
+        connectedAt: 1,
+        offers: {
+          browser: null,
+          workspace: {
+            folders: [{ key: "a", name: "src", path: "/home/me/src", readOnly: false }],
+            os: "linux",
+            shell: "/bin/bash",
+            home: "/home/me",
+            sandboxNetwork: false,
+            envVersion: "1.10.0",
+            headless: true,
+          },
+          mcp: [],
+        },
+      },
+    }),
+  ]);
+  expect(await screen.findByText("Linux server")).toBeTruthy();
 });

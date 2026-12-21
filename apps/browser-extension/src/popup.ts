@@ -1,5 +1,5 @@
 // The toolbar popup: pairing, the connection's state, and lending the current tab to Rei or taking it back.
-import { formatPairingInput } from "./pairing.ts";
+import { formatPairingInput } from "@rei/device-pairing";
 import type { PopupRequest, PopupStatus } from "./popup-protocol.ts";
 
 declare const chrome: {

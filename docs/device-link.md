@@ -2,7 +2,7 @@
 
 A signed-in native client can lend tools from its own machine to Rei's agents over one WebSocket it opens: folders a chat can work in, the owner's browser and local MCP servers. The decision and its reasons are in [ADR 0033](adr/0033-devices-lend-tools-over-a-link-they-open.md).
 
-This page starts with the link protocol for client authors, then documents how the owner turns on and configures each lent capability in Rei for Mac: [Your browser](#your-browser-rei-for-mac), [Your folders](#your-folders-rei-for-mac) and [Your MCP servers](#your-mcp-servers-rei-for-mac).
+This page starts with the link protocol for client authors, then documents how the owner turns on and configures each lent capability in Rei for Mac ([Your browser](#your-browser-rei-for-mac), [Your folders](#your-folders-rei-for-mac) and [Your MCP servers](#your-mcp-servers-rei-for-mac)) and on a Linux machine with `rei-link` ([Rei Link for Linux](#rei-link-for-linux), [ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)).
 
 ## Connecting
 
@@ -16,6 +16,18 @@ This page starts with the link protocol for client authors, then documents how t
 - Each of these closes carries a fixed reason word: `denied` (4401), `replaced` (4409), `revoked` (4410). Some WebSocket clients do not report codes they do not know (Apple's `URLSessionWebSocketTask` among them), so read the reason when the code is missing.
 
 Frames are capped at 64 MiB (a 25 MiB browser upload travels as base64 inside one CDP message). The schemas are in `packages/protocol/src/contract/device-link.ts`; the server checks every text frame against `DeviceToServerSchema` and closes the link with `1008` on one that does not match.
+
+## Signing in without a screen
+
+A native device that cannot show a sign-in page (a server, [Rei Link for Linux](#rei-link-for-linux)) signs in by code ([ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)). The owner approves it in a signed-in client; the credential goes only to the waiting device.
+
+1. `POST /api/auth/device-codes` with `x-rei-client` naming a native kind and `{ deviceLabel? }` answers `{ deviceCode, userCode, expiresIn, interval }`. Show `userCode` (`XXXX-XXXX`) and tell the owner to approve it under **Settings → Devices → Approve a device**. Keep `deviceCode` secret: it is what the credential is handed to. At most five codes wait at a time; the sixth answers `rate_limited`.
+2. Poll `POST /api/auth/device-codes/token` with `{ deviceCode }` every `interval` seconds. Until the owner decides it answers `authorization_pending`; polling faster answers `slow_down` (add 5 seconds to the interval). `denied` and `expired` end the sign-in: start again to retry.
+3. Once approved, the poll answers the sign-in answer `{ ok, deviceId, token }`, once. Use `token` as the device credential.
+
+A signed-in client reads a waiting device with `GET /api/auth/device-codes/{userCode}` (`{ label, kind, createdAt }`) and decides with `POST …/approve` (`{ label? }` renames it) or `POST …/deny`. Wrong codes count against one limit of five in 15 minutes. Codes live ten minutes, in the server's memory only.
+
+The server reports `protocolVersion` 2 or later in `GET /api/health` when it has these routes. A device credential expires after 30 days without use; a device that stays linked longer should make an ordinary authenticated request (`GET /api/auth/state`) now and then to keep it alive.
 
 ## Messages
 
@@ -77,10 +89,13 @@ The browser opens only `http` and `https` pages: the extension refuses restricte
     os: "macos" | "linux" | "windows", shell, home,
     sandboxNetwork: boolean,
     envVersion: string,
+    headless?: boolean,
   } | null,
   mcp: { key, name, fingerprint }[],
 }
 ```
+
+`headless` (optional) says the machine has no screen or desktop, such as a server: the agent is told so, and the device list calls it a server.
 
 `key`s are stable ids made of `a-z`, `0-9`, `_` and `-`. An MCP server's `fingerprint` is the SHA-256 (hex) of its command, arguments, environment variable names and folder, so a changed definition can be told from an unchanged one.
 
@@ -199,3 +214,119 @@ Changing a server's command, arguments, environment variable names or working fo
 
 The tab shows whether each server is running and the last line it wrote before it stopped. Its full error output is in `~/Library/Logs/Rei/mcp-<key>.log` (kept to three files of 1 MiB). A server that exits is started again by the next call, at most three times a minute. Turning a server off, **Stop Lending**, or quitting Rei Link stops it; while the Mac is offline its connectors show "The device is offline".
 
+
+## Rei Link for Linux
+
+Rei Link for Linux (`rei-link`, [ADR 0035](adr/0035-a-linux-machine-lends-through-a-headless-link.md)) lends a Linux machine the same way Rei for Mac lends a Mac: folders, local MCP servers and, on a machine with a desktop, the browser. It is made for machines without a screen, such as a home server. It runs as a systemd user service under your own user and opens the link itself, so the machine needs no open port. Everything it lends is set on the machine with `rei-link`; Rei shows what is lent but cannot change it.
+
+### Install and sign in
+
+You need Linux with systemd, Node.js 26 or newer and, to lend folders, bubblewrap (`sudo apt install bubblewrap` on Debian and Ubuntu).
+
+```sh
+npm i -g rei-link
+rei-link login https://rei.example.com
+rei-link install-service
+```
+
+`rei-link login` shows a short code. In Rei, open **Settings → General → Account → Devices → Approve a device**, enter the code, name the machine and approve it ([Signing in without a screen](#signing-in-without-a-screen)). `--password` signs in with your password instead. `rei-link install-service` writes a systemd user unit, starts it, and keeps it running at every boot; on a machine nobody logs in to, also run `sudo loginctl enable-linger $USER` so the service starts without a login (`rei-link doctor` says so when it is needed).
+
+`rei-link status` shows the link, what is lent and what is running. `rei-link stop` closes the link and stops every daemon and server at once; `rei-link start` opens it again. `rei-link doctor` checks each part and says how to fix what it finds. The service logs to the journal: `journalctl --user -u rei-link`.
+
+A machine reports itself as headless unless systemd's default target is `graphical.target`; `rei-link config headless on|off|auto` overrides that. Rei lists a headless machine as **Linux server**, and tells agents working there that GUI programs cannot open.
+
+### Commands
+
+| Command | What it does |
+| --- | --- |
+| `rei-link login <server> [--name <label>] [--password]` | Sign in by a code you approve in Rei, or with your password. Signing in again replaces the old sign-in. |
+| `rei-link logout` | Sign this machine out of Rei and forget its credential. |
+| `rei-link install-service` / `uninstall-service` | Run Rei Link as a systemd user service now and at every boot, or stop doing so. |
+| `rei-link start` / `stop` | Open the link, or close it and stop everything it runs at once. |
+| `rei-link status [--json]` | The link, what is lent, and what Rei is running here. |
+| `rei-link doctor` | Check each part and say how to fix what is wrong. |
+| `rei-link config headless auto\|on\|off` | Whether Rei treats this machine as having no desktop. |
+| `rei-link folders …`, `rei-link sandbox …` | [Lend folders](#lend-folders) and set [the Linux sandbox](#the-linux-sandbox). |
+| `rei-link mcp …` | [Lend MCP servers](#lend-mcp-servers). |
+| `rei-link browser …` | [Lend the browser](#lend-the-browser). |
+| `rei-link serve` | The service itself; systemd runs it. |
+| `rei-link help`, `rei-link --version` | Usage and version. |
+
+Its files follow the XDG folders: settings, the credential, `secrets.json` and the browser pairing in `~/.config/rei-link` (mode `0600`; Rei Link does not link while the credential or `secrets.json` can be read by others), logs and state in `~/.local/state/rei-link`, sandbox caches in `~/.cache/rei-link`, and the control socket in `$XDG_RUNTIME_DIR/rei-link`.
+
+### Lend folders
+
+```sh
+rei-link folders add ~/src/project            # read and write
+rei-link folders add ~/docs --read-only
+rei-link folders                              # list them
+rei-link folders remove project
+```
+
+Then pick the folder from a chat's folder chip, as on a Mac. The home folder itself, `/`, and folders that are or hold private data (below) cannot be added.
+
+### The Linux sandbox
+
+On Linux, sandboxed commands run inside [bubblewrap](https://github.com/containers/bubblewrap). Where the Mac's sandbox refuses what it must, bubblewrap starts from an empty filesystem and mounts only what is allowed:
+
+- **Reads**: `/usr`, `/etc`, `/opt`, `/nix`, `/snap` and the top-level links into them, git configuration (`~/.gitconfig`, `~/.config/git`), toolchains in your home folder (`~/.local/bin`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.local/share/mise` and similar), **extra readable** paths and every added folder.
+- **Writes**: added folders not marked read only, the sandbox's own temporary folder and its own caches in `~/.cache/rei-link/sandbox`. As on the Mac, package managers and compilers are pointed at those caches; shared caches are writable only if you add them (`rei-link sandbox cache add <path>`).
+- **Everything else in your home folder does not exist** inside the sandbox: `~/.ssh`, `~/.gnupg`, `~/.aws`, browser profiles, keyrings and Rei Link's own settings are not there to read. They also cannot be added as extra readable paths or caches.
+- **Git**: every git folder in or above an added folder is read only, found by a scan of the folder when the sandbox starts. Sandboxed commands can read history and status (`git log`, `git diff`, `git status`); git commands that write (`add`, `commit`, `checkout`, `init`, `clone`) run outside the sandbox. This is stricter than the Mac, where bubblewrap's limits differ: it can only protect files that exist. A `.git` that a sandboxed command creates while the sandbox runs is moved aside to `.git.rei-quarantine` beside it, and `rei-link status` lists it; look inside before using git there, since git runs hooks and configured commands outside any sandbox. A folder too large to scan (more than 300,000 entries) is lent read only to the sandbox until it is smaller.
+- **Network**: off by default. The sandbox gets its own network with only its own loopback, so it cannot reach the internet or services on the machine's own `localhost`. `rei-link sandbox network on` lets sandboxed commands use the network.
+- **Commands that need more** ask to run outside the sandbox, as on the Mac.
+
+`rei-link sandbox` shows the current rules; `rei-link sandbox read add|remove <path>` and `rei-link sandbox cache add|remove <path>` change them.
+
+If bubblewrap cannot create a sandbox, Rei Link lends no folders (it never runs sandboxed commands without one) and `rei-link doctor` says why. On Ubuntu 23.10 and later, AppArmor may block the unprivileged user namespaces bubblewrap needs. Allow them for bubblewrap only with a profile, `/etc/apparmor.d/bwrap`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+```
+
+then `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. Inside a container, bubblewrap also needs the container's `/proc` unmasked.
+
+### Lend MCP servers
+
+Stdio MCP servers work as they do on a Mac (see [Your MCP servers](#your-mcp-servers-rei-for-mac)): Rei Link starts the program when an agent first uses it and relays its standard input and output. The program runs with your permissions, **outside** the bubblewrap sandbox, so add only programs you trust.
+
+```sh
+rei-link mcp add github --env GITHUB_TOKEN -- docker run -i --rm -e GITHUB_TOKEN ghcr.io/github/github-mcp-server
+rei-link mcp env github set GITHUB_TOKEN      # asks for the value; it is not shown
+rei-link mcp                                  # list the servers
+rei-link mcp off github                       # stop lending it (and `on` to lend it again)
+rei-link mcp remove github                    # also deletes its saved values
+rei-link mcp import ~/.config/Claude/claude_desktop_config.json
+```
+
+`add` takes the name, then `--env NAME` for each variable the program needs and `--cwd <dir>` if it must run in a folder, then `--` and the command with its arguments. A command without a `/` is looked up on your login shell's `PATH`; the program starts in your home folder unless you give `--cwd`. `import` reads the `mcpServers` shape most desktop MCP clients use and adds the servers that start a program; servers reached by URL are skipped and named, and a name that is already lent is not added again.
+
+Each server appears in Rei's connector list as "<name> on <this machine>", with approvals as for any connector. Changing a server's command, arguments, environment variable names or folder makes it a new definition and Rei asks again; renaming it or turning it off and on does not.
+
+Environment variable values are asked for with `rei-link mcp env <name> set NAME` and kept in `~/.config/rei-link/secrets.json` (mode 0600), never in the settings file, on a command line, in a log or in what the machine tells Rei. `rei-link mcp env <name> unset NAME` removes one, and `rei-link mcp env <name>` shows which have a value. The program gets only the variables it lists, plus `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TMPDIR` and `LANG`. A running program keeps the values it started with, so a change stops it and the next call starts it again. `rei-link mcp import` writes the values in the file into `secrets.json`; delete the imported file if it held any.
+
+A server with no traffic for 10 minutes is stopped, and the next call starts it again. A server that exits is started again by the next call, at most three times a minute; after that Rei Link refuses the call, with the reason, until the minute has passed. Turning a server off, removing it, changing its definition, `rei-link stop` and stopping the service all stop it. `rei-link status` shows each server's state and the last line it wrote to standard error before it stopped; `rei-link doctor` warns about a program it cannot find or a variable with no value. Its full error output is in `~/.local/state/rei-link/mcp-<key>.log` (the `key` is in `link.json`), kept to three files of 1 MiB.
+
+### Lend the browser
+
+The browser needs a desktop on the machine, with Chrome (or Chromium, Edge or Brave) and the Rei extension ([Install the extension](#install-the-extension)). A machine without a desktop can turn it on now and pair once it has one.
+
+```sh
+rei-link browser on
+rei-link browser pair      # shows a code such as 7KQ2-M9XD
+```
+
+Open the Rei extension's popup in that browser and enter the code within 10 minutes. From then on the extension reconnects by itself, proving the secret it was given; `rei-link browser unpair` forgets it. Pairing and the relay work as on a Mac ([Your browser](#your-browser-rei-for-mac)): Rei Link listens only on `127.0.0.1` ports 47610–47619, and only the paired extension (or any extension while a code is open) gets through.
+
+- `rei-link browser block add|remove <site>` keeps a site from Rei's agents.
+- `rei-link browser tabs group|window` chooses where agents' tabs open.
+- `rei-link browser human-input on|off` moves the pointer and types at a human pace.
+- Downloads are kept in `~/.local/share/rei-link/downloads` (mode `0700`) until Rei has saved them to the chat's files; `rei-link browser downloads-copy on` also copies them to `~/Downloads`.
+
+`rei-link browser off` or `rei-link stop` drops the extension at once, which closes the tabs Rei opened.

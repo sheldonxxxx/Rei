@@ -119,3 +119,13 @@ A passkey belongs to the address you opened Rei at (for example `localhost` or y
 Under **Settings → General**, choose **Set up authenticator**. Enter your current password, scan the QR code or enter the key in an authenticator app, then confirm a six-digit code. Rei requires authenticator codes only after confirmation. You can cancel setup without changing sign-in.
 
 To turn it off, choose **Disable two-factor authentication** and enter your current password and a fresh authenticator code. Your next sign-in will use only your password.
+
+## Approve a device that has no screen
+
+A device that cannot show the sign-in page, such as a Linux server running Rei Link ([Device link](device-link.md#rei-link-for-linux)), signs in with a code instead. It shows an eight-character code like `K7QM-2XPA`. In a browser or app where you are signed in, open **Settings → General → Account → Devices**, type the code under **Approve a device** and choose **Check code**. Rei shows the name the device asked for and when it asked. Change the name if you like, then choose **Approve**. The device finishes signing in within a few seconds and appears in the list, where you can rename or sign it out like any other. **Refuse** turns it away.
+
+A code works once, for ten minutes. After five wrong codes in 15 minutes, Rei stops checking codes for a while. Approve only a code shown on a machine you are setting up yourself right now: whoever holds that machine gets a device signed in to your account.
+
+## Lend a Linux machine
+
+Rei Link for Linux lends a Linux machine, such as a home server, the way Rei for Mac lends a Mac: agents can work in its folders inside a sandbox and use its MCP servers. Install it, sign it in with a code you approve here, and choose which folders it lends; see [Add a Linux machine](installation.md#add-a-linux-machine). What a machine lends is set on that machine only: Rei shows it but cannot change it.

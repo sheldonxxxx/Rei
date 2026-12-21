@@ -6,12 +6,13 @@
 // and events are the link's `browser` channel (docs/device-link.md). Real Chrome rejects Browser/Page.setDownloadBehavior
 // under chrome.debugger ("Not allowed"), so agent downloads are intercepted by the server before DownloadManager and
 // chrome.downloads below reports only takeover/fallback downloads.
+
+import type { BrowserEvent } from "@rei/device-pairing";
 import type { ChromeApi, ChromeTab, DebuggeeTarget, DownloadItem } from "./chrome-api.ts";
 import { DetachNotifier } from "./debugging-bar-notice.ts";
 import { GROUP_TITLE, ReiTabGroups, type TabPlacement } from "./groups.ts";
 import { HandoffNotices, takeoverTabId } from "./handoff-notice.ts";
 import { NET_QUIET_EVENT, NetQuietTracker } from "./net-quiet.ts";
-import type { BrowserEvent } from "./wire.ts";
 
 const DEBUGGER_VERSION = "1.3";
 /** chrome.storage.local key holding agent-opened/lent tab records across service-worker restarts. */

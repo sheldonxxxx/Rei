@@ -552,6 +552,38 @@ describe("the sandbox tools", () => {
     expect(inferred).toContain("sandbox network access is now enabled");
   });
 
+  it("describes a Linux device, and a headless one as a server (ADR 0035)", () => {
+    const stored = {
+      deviceId: "dev_box",
+      folderKey: "proj",
+      folderName: "Project",
+      deviceLabel: "box",
+      path: "/home/me/project",
+    };
+    const offer = {
+      folders: [{ key: "proj", name: "Project", path: "/home/me/project", readOnly: false }],
+      os: "linux" as const,
+      shell: "/bin/bash",
+      home: "/home/me",
+      sandboxNetwork: false,
+      envVersion: "1",
+    };
+    const desktop = deviceNote(stored, { label: "box", offer });
+    expect(desktop).toContain("the user's own Linux computer");
+    expect(desktop).not.toContain("no screen or desktop");
+    expect(desktop).toContain("Sandboxed commands cannot use the network. On Linux that includes services");
+    expect(desktop).toContain("git hooks and repository settings");
+
+    const server = deviceNote(stored, { label: "box", offer: { ...offer, headless: true, sandboxNetwork: true } });
+    expect(server).toContain("the user's own Linux server (no screen or desktop: GUI programs cannot open there)");
+    expect(server).toContain("Sandboxed commands can use the network.");
+    expect(server).not.toContain("localhost");
+
+    const mac = deviceNote(stored, { label: "Mac", offer: { ...offer, os: "macos", home: "/Users/me" } });
+    expect(mac).toContain("the user's own macOS computer");
+    expect(mac).not.toContain("localhost");
+  });
+
   it("keeps device and sandbox bash field hints separate per tree", () => {
     const catalog = new ToolCatalog();
     const store = {

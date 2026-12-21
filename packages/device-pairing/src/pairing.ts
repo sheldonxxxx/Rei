@@ -1,5 +1,5 @@
-// Pairing codes and the localhost pairing/authentication crypto shared by the extension popup and service worker.
-// Rei Link implements the same protocol in apps/macos/ReiLink/BrowserPairing.swift.
+// Pairing codes and the localhost pairing/authentication crypto shared by the extension (popup and service worker) and
+// Rei Link for Linux. The Mac's Rei Link implements the same protocol in apps/macos/ReiLink/BrowserPairing.swift.
 
 export const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const CODE_LENGTH = 8;

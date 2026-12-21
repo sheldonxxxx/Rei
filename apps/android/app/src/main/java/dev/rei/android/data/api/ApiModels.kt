@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonObject
 /** The contract these models were generated from (docs/contract.md#versions). */
 object ApiProtocol {
     /** The protocol this app speaks: sent as x-rei-client, and compared with a server's minClientProtocol. */
-    const val VERSION = 1
+    const val VERSION = 2
     /** The oldest server protocolVersion these models read; an older server is asked to update. */
     const val MIN_SERVER = 1
 }
@@ -399,6 +399,15 @@ data class Device(
     val active: Boolean,
     val channels: List<DeliveryChannel>,
     val link: DeviceLinkState?,
+)
+
+@Serializable
+data class DeviceCodeRequest(
+    /** The name the waiting device asked for. */
+    val label: String,
+    /** One of: web, ios, android, macos, windows, linux, cli. */
+    val kind: String,
+    val createdAt: Long,
 )
 
 @Serializable

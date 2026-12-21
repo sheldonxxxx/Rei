@@ -1,15 +1,19 @@
-// The extension's socket to Rei Link on this Mac (spec §4.2): it finds Rei Link on the first of ports 47610–47619
+// The extension's socket to Rei Link on this computer (spec §4.2): it finds Rei Link on the first of ports 47610–47619
 // that answers and proves it is paired, pairs once with the eight-character Crockford Base32 code Rei.app shows
 // (ephemeral P-256 ECDH + PBKDF2/HKDF/AES-GCM; the code and secret never cross the socket in plaintext), then proves
 // the stored secret both ways with HMAC-SHA256 on every connect. It reconnects with backoff while Rei Link is away,
 // and pings while connected so Chrome keeps the service worker.
 import {
   authHmac,
+  type BrowserEvent,
+  type BrowserInfo,
+  type BrowserSettings,
   base64Url,
   constantTimeEqual,
   derivePairingKeys,
   deriveSharedSecret,
   type EphemeralKeyPair,
+  type FromRelay,
   fromBase64Url,
   generateEphemeralKeyPair,
   isBase64Url32,
@@ -17,18 +21,12 @@ import {
   openSecret,
   pairingAad,
   pairingHmac,
-  randomBytes,
-  randomNonce,
-} from "./pairing.ts";
-import {
-  type BrowserEvent,
-  type BrowserInfo,
-  type BrowserSettings,
-  type FromRelay,
   RELAY_PATH,
   RELAY_PORTS,
+  randomBytes,
+  randomNonce,
   type ToRelay,
-} from "./wire.ts";
+} from "@rei/device-pairing";
 
 export const SECRET_KEY = "reiLinkSecret";
 const ANSWER_MS = 3_000;
@@ -159,7 +157,8 @@ export class RelayConnection {
       this.#stop();
       this.#set({
         state: "refused",
-        reason: "The code is eight characters (XXXX-XXXX) from Rei under This Mac → Browser.",
+        reason:
+          "The code is eight characters (XXXX-XXXX): from Rei under This Mac → Browser on a Mac, or from `rei-link browser pair` on Linux.",
       });
       return;
     }
@@ -514,7 +513,8 @@ export class RelayConnection {
       if (failures.authProofFailed) {
         this.#set({
           state: "refused",
-          reason: "Rei Link could not prove it is paired with this browser. Pair it again under This Mac → Browser.",
+          reason:
+            "Rei Link could not prove it is paired with this browser. Pair it again (This Mac → Browser in Rei on a Mac, `rei-link browser pair` on Linux).",
         });
         return;
       }

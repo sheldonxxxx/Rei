@@ -44,6 +44,11 @@ import {
   decideApprovalRoute,
   deleteAgentRoute,
   deleteSessionRoute,
+  deviceCodeApproveRoute,
+  deviceCodeDenyRoute,
+  deviceCodeLookupRoute,
+  deviceCodeStartRoute,
+  deviceCodeTokenRoute,
   editLogRoute,
   editMessageRoute,
   endTakeoverRoute,
@@ -445,6 +450,8 @@ export function createApp(deps: AppDeps): Hono {
     "POST /api/auth/passkeys/login/options",
     "POST /api/auth/passkeys/login",
     "POST /api/auth/setup",
+    "POST /api/auth/device-codes",
+    "POST /api/auth/device-codes/token",
     "GET /api/mcp/oauth/callback",
   ]);
   // An outside event is signed, not signed in: no device credential and no CSRF header (it has no cookie). Everything else
@@ -534,6 +541,25 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, loginRoute, open, async (c, { body }) =>
     signedIn(c, await auth.login(body.password, body.totpCode ?? "", newDevice(c, body.deviceLabel))),
   );
+  // Sign-in by code (ADR 0035): a native device with no screen starts and polls; a signed-in client approves.
+  mountRoute(app, deviceCodeStartRoute, open, async (c, { body }) => {
+    if (!NATIVE_CLIENT_KINDS.includes(clientKind(c)))
+      throw new HttpError(403, "native_only", "Only a native app can sign in by code.");
+    return auth.startDeviceCode(newDevice(c, body.deviceLabel));
+  });
+  mountRoute(app, deviceCodeTokenRoute, open, async (_c, { body }) => {
+    const result = await auth.pollDeviceCode(body.deviceCode);
+    return { ok: true as const, deviceId: result.deviceId, token: result.token };
+  });
+  mountRoute(app, deviceCodeLookupRoute, contract, (c) => auth.lookupDeviceCode(param(c, "userCode")));
+  mountRoute(app, deviceCodeApproveRoute, contract, (c, { body }) => {
+    auth.approveDeviceCode(param(c, "userCode"), body.label);
+    return { ok: true };
+  });
+  mountRoute(app, deviceCodeDenyRoute, contract, (c) => {
+    auth.denyDeviceCode(param(c, "userCode"));
+    return { ok: true };
+  });
   /**
    * Where the browser is, for WebAuthn: the configured public URL, else the host the request came to. The origin the
    * browser signed must be this host (any port, so the Vite dev proxy works) or the check fails.

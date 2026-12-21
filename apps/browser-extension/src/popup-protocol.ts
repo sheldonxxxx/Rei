@@ -34,13 +34,13 @@ export function popupStatus(
 ): PopupStatus {
   const text =
     state.state === "unpaired"
-      ? "Not paired. Enter the code Rei shows under Settings → This Mac → Browser."
+      ? "Not paired. Enter the code Rei Link shows: Settings → This Mac → Browser on a Mac, `rei-link browser pair` on Linux."
       : state.state === "connecting"
         ? "Connecting to Rei…"
         : state.state === "connected"
-          ? "Connected to Rei on this Mac."
+          ? "Connected to Rei Link on this computer."
           : state.state === "offline"
-            ? "Rei is not lending on this Mac. Turn on lending in Rei."
+            ? "Rei Link is not lending on this computer. Turn lending on (in Rei on a Mac, `rei-link start` on Linux)."
             : `Rei refused: ${state.reason}`;
   return { state: state.state, text, tab: tab ?? null, error: error ?? null, takeover: takeover ?? null };
 }

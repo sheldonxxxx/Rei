@@ -1,0 +1,26 @@
+{
+  "name": "@rei/link",
+  "version": "0.3.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "rei-link": "src/bin.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "start": "node src/main.ts",
+    "test": "vitest run --project link"
+  },
+  "dependencies": {
+    "@earendil-works/pi-env": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@rei/device-pairing": "*",
+    "@rei/logging": "*",
+    "@rei/protocol": "*",
+    "ws": "8.23.3"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}

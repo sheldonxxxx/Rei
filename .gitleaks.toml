@@ -38,4 +38,5 @@ regexes = [
   '''^__qx1otpBrtDo0EVnjgt5zFiFjq9qofgR_zaaMsHZ08$''', # packages/protocol/fixtures/browser-pairing.json
   '''^dvV_1koJIb3PgyCGReh1UZyNMvZ9X0-wEYvxlFZsfDM$''', # packages/protocol/fixtures/browser-pairing.json
   '''^a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90$''', # packages/protocol/fixtures/browser-pairing.json
+  '''^tok_1234567890abcdefghij$''', # apps/link/test/*.test.ts
 ]

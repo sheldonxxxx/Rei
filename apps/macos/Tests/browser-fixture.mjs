@@ -4,7 +4,7 @@ import { WebSocketServer } from "ws";
 
 const path = "/api/sessions/test/browser";
 const server = http.createServer((req, res) => {
-  if (req.headers.authorization !== "Bearer fixture-only" || req.headers["x-rei-client"] !== "macos/1") {
+  if (req.headers.authorization !== "Bearer fixture-only" || req.headers["x-rei-client"] !== "macos/2") {
     res.writeHead(401).end();
     return;
   }

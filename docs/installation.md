@@ -337,6 +337,22 @@ These settings bound remote MCP tool calls through the gateway. A silent server 
 | `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` | `600000` (10 min); at least the call timeout | Gateway total ceiling for one MCP tool call, progress included. May be raised explicitly. |
 | `REI_MCP_CALL_TIMEOUT_MS` | `655000` (10 min 55 s) | Control-plane HTTP timeout for the gateway call. Must stay above the gateway's `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS` plus its 20-second connect time, 20-second tool listing and 15-second headroom; raise it whenever you raise `GATEWAY_MCP_MAX_TOTAL_TIMEOUT_MS`. |
 
+## Add a Linux machine
+
+A Linux machine, such as a home server with no screen, can lend its folders, MCP servers and (with a desktop) browser to Rei's agents through Rei Link for Linux. It needs systemd, Node.js 26 or newer, and bubblewrap to lend folders. On the machine, under the user whose files it should lend (not root):
+
+```sh
+sudo apt install bubblewrap            # Debian and Ubuntu
+npm i -g rei-link
+rei-link login https://rei.example.com
+rei-link install-service
+sudo loginctl enable-linger $USER      # start at boot without a login
+rei-link folders add ~/src/project
+rei-link doctor
+```
+
+`rei-link login` shows a code: approve it in Rei under **Settings → General → Account → Devices → Approve a device** ([user guide](user-guide.md#approve-a-device-that-has-no-screen)). The machine then appears in the device list as **Linux server**, and a chat can work in its folders from the composer's folder chip. Every command, the sandbox, MCP servers and the browser are in [Device link](device-link.md#rei-link-for-linux). To upgrade, run `npm i -g rei-link` again and `rei-link install-service`.
+
 ## Troubleshooting
 
 - **Port occupied:** choose another `REI_PUBLISH` port, then rerun setup.

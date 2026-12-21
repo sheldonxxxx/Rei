@@ -3,7 +3,7 @@
 // change's deprecation window, and MIN_SERVER_PROTOCOL goes up when the apps start to need something older servers lack.
 
 /** The contract this server speaks. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 /** The oldest client protocol this server still serves; older clients get `client_outdated`. */
 export const MIN_CLIENT_PROTOCOL = 1;
 /**

@@ -37,6 +37,7 @@ import type {
   DecideApprovalResponse,
   DeleteSessionResponse,
   Device,
+  DeviceCodeRequest,
   DeviceNotifications,
   DevicePresenceRequest,
   DevicesResponse,
@@ -742,6 +743,11 @@ export function createApi(options: ApiOptions = {}) {
     renameDevice: (id: string, label: string) => request<Device>("PATCH", `/api/devices/${enc(id)}`, { label }),
     /** Signs that device out; revoking this one signs you out here too. */
     revokeDevice: (id: string) => request<OkResponse>("DELETE", `/api/devices/${enc(id)}`),
+    /** Sign-in by code (ADR 0035): what a waiting device says about itself, then approve or refuse it. */
+    lookupDeviceCode: (code: string) => request<DeviceCodeRequest>("GET", `/api/auth/device-codes/${enc(code)}`),
+    approveDeviceCode: (code: string, label?: string) =>
+      post<OkResponse>(`/api/auth/device-codes/${enc(code)}/approve`, label ? { label } : {}),
+    denyDeviceCode: (code: string) => post<OkResponse>(`/api/auth/device-codes/${enc(code)}/deny`, {}),
     registerChannel: (req: RegisterChannelRequest) => post<ChannelResponse>("/api/devices/current/channels", req),
     removeChannel: (id: string) => request<OkResponse>("DELETE", `/api/devices/current/channels/${enc(id)}`),
     /** Whether this device is in use; while any device is, no notification is sent. */

@@ -101,6 +101,7 @@ The CI workflow skips its own Android and image builds on a tag, because the rel
 
 - **The Android APK** `rei-X.Y.Z.apk`, signed with the release key (v2 and v3 schemes), and the feed `android-update.json` that the app's in-app updater reads from the latest release (see [In-app updates](../apps/android/README.md#in-app-updates)). The `versionCode` is `major × 10000 + minor × 100 + patch`, so `0.2.0` is `200` and `1.4.12` is `10412`. Minor and patch must stay below 100; the script and the workflow refuse a version that does not fit. A pre-release has the same `versionCode` as its final release, so an `-rc` APK installed by hand is not offered the final build by the app. Install the final one over it with `adb install -r`.
 - **The npm package** [`rei-ai`](https://www.npmjs.com/package/rei-ai) at version `X.Y.Z`, with a provenance statement linking it to this workflow run (shown on its npm page; `npm audit signatures` checks it). It has no runtime dependencies and carries the compose files that pin the release's images by digest.
+- **The npm package** [`rei-link`](https://www.npmjs.com/package/rei-link) at version `X.Y.Z`, Rei Link for Linux ([Device link](device-link.md#rei-link-for-linux)), with provenance. Its runtime dependencies are `ws` and `@earendil-works/pi-env`, pinned to the locked versions; it checks the pi-env binary against `pi-env.sha256` before running it.
 - **The GitHub Release**, with generated notes, the install command, the image table and both Android files.
 
 ## One-time setup
@@ -143,6 +144,8 @@ Do this once, in this order. `<owner>` is the account or organization that owns 
    3. Optionally, under **Settings → Publishing access**, choose **Require two-factor authentication and disallow tokens**: trusted publishing keeps working, and no token can publish.
 
    The package's `repository` field (written by `scripts/cli-package.mjs`) must name this repository, or npm refuses the provenance. If the repository moves, update the field in the script and the trusted publisher together.
+
+   Do the same for **`rei-link`** (Rei Link for Linux, built by `scripts/link-package.mjs`): publish a `rei-link@0.0.0` placeholder, deprecate it, and add the same trusted publisher under **rei-link → Settings → Trusted publishing**. The `npm` job publishes `rei-link` right after `rei-ai`; until its trusted publisher exists, that step fails after `rei-ai` is out.
 
 4. **Push the first release tag** as described above (and approve it twice if you set required reviewers).
 

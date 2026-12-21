@@ -1,0 +1,51 @@
+{
+  "_about": "Fingerprints of local MCP server definitions: SHA-256 hex of the JSON of {arguments, command, environment (unique, sorted), workingDirectory ('' when none)}, keys sorted, slashes unescaped. Rei Link for Linux and Rei for Mac both compute these; the server only compares them.",
+  "vectors": [
+    {
+      "name": "the Mac's pinned vector (names in any order)",
+      "server": {
+        "command": "npx",
+        "arguments": ["-y", "@modelcontextprotocol/server-filesystem", "~/Scratch"],
+        "environment": ["DEBUG", "API_KEY"]
+      },
+      "fingerprint": "5ff80c3b0c94b05936a622bd2decf6834446ccdfd149dd5c0d2f34501cf5472f"
+    },
+    {
+      "name": "no arguments, no environment",
+      "server": {
+        "command": "uvx",
+        "arguments": [],
+        "environment": []
+      },
+      "fingerprint": "45db5895ae33f00849d5b132bc2e7106edd38369d3114f4975e3b8992be1c1f2"
+    },
+    {
+      "name": "a working directory",
+      "server": {
+        "command": "/usr/local/bin/mcp-time",
+        "arguments": ["--zone", "UTC"],
+        "environment": [],
+        "workingDirectory": "/srv/data"
+      },
+      "fingerprint": "77955204bf44a83b0b7e61608d1bedc0af215308b747a1bbfd575bbf5a6edc2d"
+    },
+    {
+      "name": "duplicate environment names count once",
+      "server": {
+        "command": "node",
+        "arguments": ["server.js"],
+        "environment": ["TOKEN", "TOKEN", "A"]
+      },
+      "fingerprint": "f781671b300c82aaa7175fd0e819fd9e01a86f69ebcfcbac8af1728e6c3bcf8d"
+    },
+    {
+      "name": "non-ASCII and slashes are not escaped",
+      "server": {
+        "command": "docker",
+        "arguments": ["run", "-i", "--rm", "ghcr.io/x/y:latest", "café/✓"],
+        "environment": ["GITHUB_TOKEN"]
+      },
+      "fingerprint": "e069923eb6e7fa3bf805e2c173c0e541d258173eec2c6f0ddbc125e6dc9cc184"
+    }
+  ]
+}

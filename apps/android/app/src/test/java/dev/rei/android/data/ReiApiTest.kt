@@ -35,7 +35,7 @@ class ReiApiTest {
             assertEquals("Chat", page.sessions.single().title)
 
             val health = server.takeRequest()
-            assertEquals("android/1", health.getHeader("x-rei-client"))
+            assertEquals("android/${ApiProtocol.VERSION}", health.getHeader("x-rei-client"))
             assertNull(health.getHeader("Authorization"))
             val login = server.takeRequest()
             assertEquals("/api/auth/login", login.path)
@@ -170,7 +170,7 @@ class ReiApiTest {
     @Test
     fun healthRejectsUnsupportedProtocolBeforeSendingCredentials() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":2,"minClientProtocol":2}"""))
+            server.enqueue(json("""{"ok":true,"protocolVersion":${ApiProtocol.VERSION + 1},"minClientProtocol":${ApiProtocol.VERSION + 1}}"""))
             val result = runCatching { ReiApi(server.url("/").toString()).health() }.exceptionOrNull()
             assertTrue(result is ReiApiException)
             assertEquals(426, (result as ReiApiException).status)

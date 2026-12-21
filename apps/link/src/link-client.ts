@@ -1,0 +1,373 @@
+// The device link (docs/device-link.md), as the Mac's LinkClient holds it: one WebSocket to the server while lending is
+// on. It says what this machine lends, answers the server's calls through the channel handlers registered for them,
+// and carries byte streams and file transfers. It reconnects with backoff, stops for good when the server refuses or
+// revokes the credential (4401, 4410), and waits a minute when another copy took the link (4409).
+import { createReadStream } from "node:fs";
+import { compile } from "@earendil-works/pi-schema";
+import type { Logger } from "@rei/logging";
+import {
+  DEVICE_LINK_PATH,
+  DEVICE_LINK_PROTOCOL,
+  type DeviceOffers,
+  decodeStreamFrame,
+  encodeStreamFrame,
+  LINK_CLOSE_REPLACED,
+  LINK_CLOSE_REVOKED,
+  LIVE_CLOSE_DENIED,
+  NO_OFFERS,
+  type ServerToDevice,
+  ServerToDeviceSchema,
+  STREAM_CHUNK_BYTES,
+} from "@rei/protocol";
+import WebSocket, { type RawData } from "ws";
+
+/** A call this machine refused or could not do. `message` reaches the agent as it stands: write it for a reader. */
+export type LinkErrorCode = "refused" | "unavailable" | "not_found" | "too_large" | "timeout" | "cancelled" | "failed";
+export class LinkCallError extends Error {
+  readonly code: LinkErrorCode;
+  constructor(code: LinkErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export type CallHandler = (channel: string, method: string, params: unknown, signal: AbortSignal) => Promise<unknown>;
+
+export interface LinkStream {
+  onData: (data: Uint8Array) => void;
+  onClose: () => void;
+}
+
+export type LinkState = "off" | "connecting" | "lending" | "signed_out";
+
+export interface LinkTarget {
+  origin: string;
+  token: string;
+}
+
+export interface LinkClientOptions {
+  version: string;
+  log: Logger;
+  /** Called when the server refused or revoked the credential: sign in again. */
+  onSignedOut?: (reason: "denied" | "revoked") => void;
+  onChange?: () => void;
+  /** Backoff in milliseconds for a given attempt (tests shorten it). */
+  backoff?: (attempt: number) => number;
+  replacedDelayMs?: number;
+}
+
+const checkFrame = compile(ServerToDeviceSchema);
+const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const defaultBackoff = (attempt: number) => Math.min(60_000, 1000 * 2 ** attempt) * (0.75 + Math.random() * 0.5);
+
+const randomStreamId = () => {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+};
+
+export class LinkClient {
+  state: LinkState = "off";
+  label: string | undefined;
+  deviceId: string | undefined;
+  problem: string | undefined;
+  transferBytes = 0;
+  connectedAt: number | undefined;
+
+  readonly #options: LinkClientOptions;
+  #target: LinkTarget | undefined;
+  #offers: DeviceOffers = NO_OFFERS;
+  #socket: WebSocket | undefined;
+  #generation = 0;
+  #attempt = 0;
+  #retry: NodeJS.Timeout | undefined;
+  readonly #handlers = new Map<string, CallHandler>();
+  readonly #calls = new Map<string, { abort: AbortController; background: boolean }>();
+  readonly #streams = new Map<string, LinkStream>();
+  #fileQueue: Promise<void> = Promise.resolve();
+
+  constructor(options: LinkClientOptions) {
+    this.#options = options;
+  }
+
+  /** Calls in flight that are agent activity (idle browser polling does not count). */
+  get busy(): number {
+    let n = 0;
+    for (const call of this.#calls.values()) if (!call.background) n++;
+    return n;
+  }
+
+  /** A handler for calls on a channel: `env`, `env-outside`, `browser`, or `mcp` for every `mcp:<key>`. */
+  handle(channel: string, handler: CallHandler): void {
+    this.#handlers.set(channel, handler);
+  }
+
+  /** Routes binary frames on `id` to `stream` until either side closes it. */
+  openStream(id: string, stream: LinkStream): void {
+    this.#streams.set(id, stream);
+  }
+
+  /** Sends data on a stream in frames of at most 1 MiB. */
+  send(id: string, data: Uint8Array): void {
+    for (let offset = 0; offset < data.length; offset += STREAM_CHUNK_BYTES)
+      this.#socket?.send(encodeStreamFrame(id, data.subarray(offset, offset + STREAM_CHUNK_BYTES)));
+  }
+
+  /** Ends a stream on both sides. */
+  closeStream(id: string): void {
+    const stream = this.#streams.get(id);
+    if (!stream) return;
+    this.#streams.delete(id);
+    this.#socket?.send(encodeStreamFrame(id, new Uint8Array()));
+    stream.onClose();
+  }
+
+  sendEvent(channel: string, event: unknown): void {
+    this.#frame({ type: "event", channel, event });
+  }
+
+  /**
+   * Sends an event followed by a file: announces the transfer, streams the file in 1 MiB chunks with backpressure,
+   * then closes the stream. Transfers go one at a time; one queued for an old connection is dropped.
+   */
+  sendFileEvent(channel: string, event: unknown, file: { path: string; size: number; sha256: string }): Promise<void> {
+    const generation = this.#generation;
+    const run = async () => {
+      const socket = this.#socket;
+      if (generation !== this.#generation || !socket) return;
+      const stream = randomStreamId();
+      socket.send(
+        JSON.stringify({ type: "event", channel, event, transfer: { stream, size: file.size, sha256: file.sha256 } }),
+      );
+      try {
+        for await (const chunk of createReadStream(file.path, { highWaterMark: STREAM_CHUNK_BYTES })) {
+          if (generation !== this.#generation || this.#socket !== socket) return;
+          await new Promise<void>((resolve, reject) =>
+            socket.send(encodeStreamFrame(stream, chunk as Uint8Array), (error) => (error ? reject(error) : resolve())),
+          );
+        }
+      } finally {
+        if (generation === this.#generation && this.#socket === socket)
+          socket.send(encodeStreamFrame(stream, new Uint8Array()));
+      }
+    };
+    this.#fileQueue = this.#fileQueue.then(run, run).catch(() => {});
+    return this.#fileQueue;
+  }
+
+  /** Opens, updates or closes the link. `target` undefined closes it; a new origin or token reconnects. */
+  set(target: LinkTarget | undefined, offers: DeviceOffers): void {
+    const changedTarget = target?.origin !== this.#target?.origin || target?.token !== this.#target?.token;
+    const changedOffers = JSON.stringify(offers) !== JSON.stringify(this.#offers);
+    this.#target = target;
+    this.#offers = offers;
+    if (!target) {
+      this.#disconnect();
+      this.state = "off";
+      this.problem = undefined;
+      this.#changed();
+      return;
+    }
+    if (changedTarget || !this.#socket) {
+      if (changedTarget) this.#attempt = 0;
+      if (changedTarget || !this.#retry) this.#connect();
+    } else if (changedOffers && this.state === "lending") {
+      this.#frame({ type: "offers", offers });
+    }
+  }
+
+  /** Closes the link for good, as on shutdown. */
+  close(): void {
+    this.#target = undefined;
+    this.#disconnect();
+    this.state = "off";
+    this.#changed();
+  }
+
+  #connect(): void {
+    this.#disconnect();
+    const target = this.#target;
+    if (!target) return;
+    const url = new URL(DEVICE_LINK_PATH, target.origin);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(url, {
+      headers: { authorization: `Bearer ${target.token}` },
+      maxPayload: MAX_MESSAGE_BYTES,
+      perMessageDeflate: false,
+      followRedirects: false,
+    });
+    this.#socket = socket;
+    const generation = ++this.#generation;
+    this.state = "connecting";
+    this.#changed();
+    socket.on("open", () => {
+      if (generation !== this.#generation) return;
+      this.#frame({
+        type: "hello",
+        protocol: DEVICE_LINK_PROTOCOL,
+        client: { kind: "linux", version: this.#options.version },
+        offers: this.#offers,
+      });
+    });
+    socket.on("message", (data: RawData, isBinary: boolean) => {
+      if (generation !== this.#generation) return;
+      const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
+      if (isBinary) this.#binary(bytes);
+      else this.#text(bytes.toString("utf8"));
+    });
+    socket.on("close", (code: number, reason: Buffer) => {
+      if (generation !== this.#generation) return;
+      this.#closed(code, reason.toString("utf8"));
+    });
+    socket.on("error", (error: Error) => {
+      if (generation !== this.#generation) return;
+      this.problem = error.message;
+      this.#options.log.warn("link.error", { code: (error as NodeJS.ErrnoException).code ?? "socket" });
+    });
+  }
+
+  #text(text: string): void {
+    let frame: ServerToDevice;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (!checkFrame.check(parsed)) return;
+      frame = parsed as ServerToDevice;
+    } catch {
+      return;
+    }
+    switch (frame.type) {
+      case "welcome":
+        this.label = frame.label;
+        this.deviceId = frame.deviceId;
+        this.transferBytes = frame.limits.transferBytes;
+        this.#attempt = 0;
+        this.state = "lending";
+        this.problem = undefined;
+        this.connectedAt = Date.now();
+        this.#options.log.info("link.connected");
+        this.#changed();
+        return;
+      case "call":
+        this.#call(frame.id, frame.channel, frame.method, frame.params);
+        return;
+      case "cancel": {
+        const call = this.#calls.get(frame.id);
+        if (!call) return;
+        this.#calls.delete(frame.id);
+        call.abort.abort();
+        if (!call.background) this.#changed();
+        return;
+      }
+    }
+  }
+
+  #call(id: string, channel: string, method: string, params: unknown): void {
+    const name = channel.split(":", 1)[0] ?? channel;
+    const handler = this.#handlers.get(name);
+    if (!handler) {
+      this.#frame({ type: "error", id, code: "unavailable", message: "This machine does not lend that." });
+      return;
+    }
+    const background =
+      channel === "browser" &&
+      method === "tab.send" &&
+      (params as { background?: unknown } | null)?.background === true;
+    const abort = new AbortController();
+    this.#calls.set(id, { abort, background });
+    if (!background) this.#changed();
+    void (async () => {
+      let reply: unknown;
+      try {
+        reply = { type: "result", id, result: (await handler(channel, method, params, abort.signal)) ?? {} };
+      } catch (error) {
+        if (error instanceof LinkCallError) reply = { type: "error", id, code: error.code, message: error.message };
+        else if (abort.signal.aborted)
+          reply = { type: "error", id, code: "cancelled", message: "The call was cancelled." };
+        else reply = { type: "error", id, code: "failed", message: (error as Error).message.slice(0, 1000) };
+      }
+      const finished = this.#calls.get(id);
+      if (!finished || finished.abort !== abort) return;
+      this.#calls.delete(id);
+      this.#frame(reply);
+      if (!finished.background) this.#changed();
+    })();
+  }
+
+  #binary(bytes: Uint8Array): void {
+    const frame = decodeStreamFrame(bytes);
+    const stream = frame && this.#streams.get(frame.stream);
+    if (!frame || !stream) return;
+    if (frame.data.length === 0) {
+      this.#streams.delete(frame.stream);
+      stream.onClose();
+    } else {
+      stream.onData(frame.data);
+    }
+  }
+
+  #closed(code: number, reason: string): void {
+    this.#disconnect();
+    this.#options.log.info("link.closed", { code });
+    if (code === LIVE_CLOSE_DENIED || code === LINK_CLOSE_REVOKED || reason === "denied" || reason === "revoked") {
+      const why = code === LINK_CLOSE_REVOKED || reason === "revoked" ? "revoked" : "denied";
+      this.#target = undefined;
+      this.state = "signed_out";
+      this.problem =
+        why === "revoked"
+          ? "This machine was signed out on the server. Run: rei-link login"
+          : "The server refused this machine's sign-in. Run: rei-link login";
+      this.#changed();
+      this.#options.onSignedOut?.(why);
+      return;
+    }
+    if (code === LINK_CLOSE_REPLACED || reason === "replaced") {
+      this.problem = "Another copy of Rei Link took over this machine's link.";
+      this.#scheduleRetry(this.#options.replacedDelayMs ?? 60_000);
+      return;
+    }
+    if (!this.problem) this.problem = `The link closed (${code}).`;
+    this.#scheduleRetry((this.#options.backoff ?? defaultBackoff)(this.#attempt));
+    this.#attempt++;
+  }
+
+  #scheduleRetry(ms: number): void {
+    this.state = "connecting";
+    this.#changed();
+    clearTimeout(this.#retry);
+    this.#retry = setTimeout(() => {
+      this.#retry = undefined;
+      if (this.#target && !this.#socket) this.#connect();
+    }, ms);
+    this.#retry.unref?.();
+  }
+
+  #disconnect(): void {
+    clearTimeout(this.#retry);
+    this.#retry = undefined;
+    this.#generation++;
+    this.#fileQueue = Promise.resolve();
+    const socket = this.#socket;
+    this.#socket = undefined;
+    if (socket) {
+      socket.removeAllListeners("open");
+      socket.removeAllListeners("message");
+      socket.on("error", () => {});
+      if (socket.readyState === WebSocket.OPEN) socket.close(1000);
+      else socket.terminate();
+    }
+    for (const call of this.#calls.values()) call.abort.abort();
+    this.#calls.clear();
+    const ended = [...this.#streams.values()];
+    this.#streams.clear();
+    for (const stream of ended) stream.onClose();
+    this.connectedAt = undefined;
+  }
+
+  #frame(frame: unknown): void {
+    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(frame));
+  }
+
+  #changed(): void {
+    this.#options.onChange?.();
+  }
+}

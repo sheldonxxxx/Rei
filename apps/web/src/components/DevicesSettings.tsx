@@ -6,9 +6,10 @@ import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
-import { lendingText } from "../lib/devices.ts";
+import { lendingText, machineText } from "../lib/devices.ts";
 import { ago } from "../lib/time.ts";
 import { useDevices } from "../lib/useDevices.ts";
+import { ApproveDevice } from "./ApproveDevice.tsx";
 
 const CHANNEL_NAMES: Record<string, string> = {
   webpush: "Browser notifications",
@@ -21,7 +22,10 @@ export function DevicesSettings({
   api,
   onLogout,
 }: {
-  api: Pick<Api, "getDevices" | "renameDevice" | "revokeDevice">;
+  api: Pick<
+    Api,
+    "getDevices" | "renameDevice" | "revokeDevice" | "lookupDeviceCode" | "approveDeviceCode" | "denyDeviceCode"
+  >;
   onLogout: () => void;
 }) {
   const { devices, error: loadError, reload } = useDevices(api);
@@ -93,6 +97,7 @@ export function DevicesSettings({
                       <span className="truncate text-sm font-medium">{device.label || "Unnamed device"}</span>
                       {device.current && <Badge variant="secondary">This device</Badge>}
                       {device.active && !device.current && <Badge variant="outline">In use</Badge>}
+                      {machineText(device.link) && <Badge variant="outline">{machineText(device.link)}</Badge>}
                     </div>
                     <p className="text-xs text-muted-foreground">
                       Last used {ago(device.lastSeenAt)}
@@ -152,6 +157,7 @@ export function DevicesSettings({
           ))}
         </ul>
       )}
+      <ApproveDevice api={api} onApproved={() => void reload()} />
       {message && (
         <p role="alert" className="text-sm text-destructive">
           {message}

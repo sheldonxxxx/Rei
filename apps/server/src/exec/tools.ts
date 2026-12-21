@@ -166,14 +166,17 @@ export function deviceNote(
   const others = offer.folders.filter((f) => f.key !== stored.folderKey);
   const folder = offer.folders.find((f) => f.key === stored.folderKey);
   const os = offer.os === "macos" ? "macOS" : offer.os === "linux" ? "Linux" : "Windows";
+  const machine = offer.headless
+    ? `the user's own ${os} server (no screen or desktop: GUI programs cannot open there)`
+    : `the user's own ${os} computer`;
   return [
-    `You work on ${label}, the user's own ${os} computer, through the read, write, edit and bash tools. The shell is ${offer.shell}; the home folder is ${offer.home}.`,
+    `You work on ${label}, ${machine}, through the read, write, edit and bash tools. The shell is ${offer.shell}; the home folder is ${offer.home}.`,
     `Your working directory is ${folder?.path ?? stored.path} (the folder ${stored.folderName}${folder?.readOnly ? ", read only" : ""}). These are the user's own files: read a file again before you edit it, keep changes to what was asked, and don't delete files you didn't create.`,
     others.length
       ? `Other folders the user added, which you can also use by absolute path: ${others.map((f) => `${f.path} (${f.name}${f.readOnly ? ", read only" : ""})`).join("; ")}.`
       : "The user added no other folders.",
-    `Commands run in a sandbox on the device: they can write only to the added folders that are not read only, the temp folder and build caches, and cannot read the user's credentials or app data. ${offer.sandboxNetwork ? "Sandboxed commands can use the network." : "Sandboxed commands cannot use the network."}`,
-    ...(offer.os === "macos"
+    `Commands run in a sandbox on the device: they can write only to the added folders that are not read only, the temp folder and build caches, and cannot read the user's credentials or app data. ${offer.sandboxNetwork ? "Sandboxed commands can use the network." : `Sandboxed commands cannot use the network.${offer.os === "linux" ? " On Linux that includes services on the machine's own localhost." : ""}`}`,
+    ...(offer.os === "macos" || offer.os === "linux"
       ? [
           "In the sandbox, git hooks and repository settings (.git/hooks, .git/config and the .git entry itself) are read only, and package managers use the sandbox's own caches: git init, git clone and git commands that change repository settings (git remote add, git push -u) need outside_sandbox: true.",
         ]

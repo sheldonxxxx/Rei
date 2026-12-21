@@ -72,6 +72,18 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # Rei Link for Linux runs sandboxed commands in bubblewrap; its sandbox tests and tests/e2e/linux-link.test.ts
+      # need it here (they fail in CI rather than skip). Ubuntu's AppArmor blocks the unprivileged user namespaces it
+      # uses unless told otherwise.
+      - name: Let bubblewrap create sandboxes
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          bwrap --unshare-all --die-with-parent --ro-bind / / --proc /proc --dev /dev true
       - run: npm run test:coverage
       - name: Upload coverage
         if: ${{ !cancelled() }}

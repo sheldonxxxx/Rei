@@ -1,10 +1,9 @@
+import { authHmac, RELAY_PATH, randomNonce } from "@rei/device-pairing";
 import { describe, expect, it } from "vitest";
 import { browserInfo, IDLE_ALARM, startExtension } from "../src/background.ts";
 import { SECRET_KEY } from "../src/connection.ts";
-import { authHmac, randomNonce } from "../src/pairing.ts";
 import { popupStatus } from "../src/popup-protocol.ts";
 import { IDLE_TAB_MS, TABS_KEY } from "../src/relay.ts";
-import { RELAY_PATH } from "../src/wire.ts";
 import { FakeChrome } from "./fake-chrome.ts";
 
 class WorkerSocket {
