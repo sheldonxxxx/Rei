@@ -54,7 +54,14 @@ export interface TestServerOptions {
   retrieval?: NodeHostOptions["retrieval"];
   /** Backups: a folder to back up to, a fake restic, a faster tick. */
   backup?: NodeHostOptions["backup"];
+  /** The disk Settings > Storage reads; a roomy one otherwise, so a full test machine sends no warnings. */
+  storageProbe?: NodeHostOptions["storageProbe"];
 }
+
+const ROOMY_DISK: NonNullable<NodeHostOptions["storageProbe"]> = {
+  sizes: async () => ({ traces: 0, chats: 0, database: 0, backupCopy: 0, other: 0 }),
+  disk: async () => ({ freeBytes: 500 * 1024 ** 3, totalBytes: 1000 * 1024 ** 3 }),
+};
 
 export interface TestServer {
   dir: string;
@@ -122,6 +129,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.mcp ? { mcp: options.mcp } : {}),
     ...(options.fileObjects ? { fileObjects: options.fileObjects } : {}),
     ...(options.retrieval ? { retrieval: options.retrieval } : {}),
+    storageProbe: options.storageProbe ?? ROOMY_DISK,
     ...(options.backup ? { backup: options.backup } : {}),
   });
   await host.plane.start();

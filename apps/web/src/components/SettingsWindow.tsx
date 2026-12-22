@@ -41,6 +41,7 @@ import { PasskeySettings } from "./PasskeySettings.tsx";
 import { PermissionsPage } from "./PermissionsPage.tsx";
 import { ProviderSettingsPage } from "./ProviderSettingsPage.tsx";
 import { RuntimeSettingsPage } from "./RuntimeSettingsPage.tsx";
+import { StorageSettingsPage } from "./StorageSettingsPage.tsx";
 import { TimeZoneSetting } from "./TimeZoneSetting.tsx";
 import { TitleSettings } from "./TitleSettings.tsx";
 import { TriggersPage } from "./TriggersPage.tsx";
@@ -61,6 +62,7 @@ const SECTIONS: Record<SettingsSection, { label: string; icon: IconName }> = {
   permissions: { label: "Permissions", icon: "shield" },
   mcp: { label: "MCP", icon: "plug" },
   backups: { label: "Backups", icon: "archive" },
+  storage: { label: "Storage", icon: "disk" },
 };
 
 interface Props {
@@ -248,6 +250,8 @@ function SettingsWindowBody({
       <KnowledgeMcpPage api={api} />
     ) : section === "backups" ? (
       <BackupSettingsPage api={api} />
+    ) : section === "storage" ? (
+      <StorageSettingsPage api={api} />
     ) : null;
 
   const onEscapeKeyDown = (event: KeyboardEvent) => {

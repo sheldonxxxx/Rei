@@ -8,6 +8,7 @@ import { gatewayBackupState } from "./backup/gateway.ts";
 import { BackupService, type BackupServiceDeps } from "./backup/service.ts";
 import type { BlobStore } from "./blobs/blob-store.ts";
 import { packStoredRequests } from "./blobs/pack-requests.ts";
+import { removeUnlinkedTraces } from "./blobs/trace-retention.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
 import { LiveHub } from "./browser/live.ts";
 import { type DeviceBrowser, RoutingBrowserDriver } from "./browser/routing-driver.ts";
@@ -63,6 +64,7 @@ import type { FileObjectStore } from "./storage/file-object-store.ts";
 import { StorageMaintenance } from "./storage/maintenance.ts";
 import { ObjectRegistry } from "./storage/registry.ts";
 import type { UploadSpool } from "./storage/upload-spool.ts";
+import { type StorageProbe, StorageUsageService } from "./storage/usage.ts";
 import { ApprovalStore } from "./store/approvals.ts";
 import { EventLog } from "./store/events.ts";
 import { AppStore } from "./store/store.ts";
@@ -72,7 +74,7 @@ import { TriggerScheduler } from "./triggers/scheduler.ts";
 import { processZone } from "./triggers/spec.ts";
 import { TriggerStore } from "./triggers/store.ts";
 import type { Clock } from "./util/clock.ts";
-import type { Logger } from "./util/log.ts";
+import { classifyError, type Logger } from "./util/log.ts";
 import { WebDocumentStore } from "./web/documents.ts";
 import { NetworkDecisions } from "./web/tools.ts";
 
@@ -242,6 +244,8 @@ export interface ControlPlaneDeps {
     BackupServiceDeps,
     "repositoryDir" | "stagingDir" | "dataDir" | "restic" | "appVersion" | "extraSkip" | "tickMs" | "bundle" | "folder"
   >;
+  /** Settings > Storage: measures Rei's folders and the disk they are on. */
+  storageProbe?: StorageProbe;
   /** Where the sandbox tools run; set when `config.exec.mode` is not `off` (the Node host builds it). */
   exec?: ExecBackend;
   /** Where the egress proxy's questions arrive (a unix socket in the Node host). */
@@ -300,6 +304,8 @@ export interface ControlPlane {
   background: BackgroundTaskService;
   /** The file store: SQLite's ledger of the objects, the worker that deletes them, and the service itself. */
   storage: { registry: ObjectRegistry; maintenance: StorageMaintenance; objects: FileObjectStore };
+  /** Settings > Storage. */
+  storageUsage: StorageUsageService;
   /** The search index, when one is configured. */
   retrieval: RetrievalStore | undefined;
   /** Triggers: their rows, the scheduler that fires them and the runner that starts and ends their runs. */
@@ -791,6 +797,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
         afterAccepted: () => triggerScheduler.tick(),
       })
     : undefined;
+  const storageUsage = new StorageUsageService({ store, blobs: deps.traceBlobs, probe: deps.storageProbe, log });
   const backup = new BackupService({
     store,
     db,
@@ -864,6 +871,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     skills: skillStore,
     traceBlobs: deps.traceBlobs,
     storage: { registry, maintenance: storage, objects: deps.fileObjects },
+    storageUsage,
     cookieSecure: config.cookieSecure,
     publicUrl: config.publicUrl,
     allowedHosts: config.allowedHosts,
@@ -894,6 +902,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     memoryMaintenance,
     background,
     storage: { registry, maintenance: storage, objects: deps.fileObjects },
+    storageUsage,
     retrieval: deps.retrieval,
     triggers: { store: triggerStore, scheduler: triggerScheduler, runner: triggerRunner },
     events: eventSources && eventReceiver ? { sources: eventSources, receiver: eventReceiver } : undefined,
@@ -941,6 +950,13 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       knowledgeSweep = setInterval(purgeKnowledge, 6 * 3_600_000);
       knowledgeSweep.unref?.();
       titles.start();
+      // Before anything records a step: a file no step names is one a crash left.
+      try {
+        const files = await removeUnlinkedTraces(store, deps.traceBlobs);
+        if (files > 0) log.info("trace.unlinked_removed", { files });
+      } catch (error) {
+        log.error("trace.unlinked_failed", classifyError(error));
+      }
       await memoryMaintenance.start();
       await adapter.start();
       background.start();
@@ -955,6 +971,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       triggerScheduler.start();
       spaceFeeds.start();
       notifications.start();
+      storageUsage.start();
       backup.begin();
       log.info("control_plane.started", { mode: config.mode, exec: config.exec.mode, browser: config.browser.mode });
     },
@@ -964,6 +981,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       await deps.egressListener?.stop();
       triggerScheduler.stop();
       spaceFeeds.stop();
+      await storageUsage.stop();
       await backup.end();
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();

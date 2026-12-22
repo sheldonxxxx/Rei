@@ -99,6 +99,27 @@ When no retrieval service is configured (faux mode), or when the service refuses
 - `GET /api/diagnostics/storage` (signed in) reports the ledger counts, the last failed deletion, the search service's own status, and how many entries the queue still owes. It contains no object key, no filename and no credential.
 - The memory status (`GET /api/memory/index`) carries `indexing: { pending, lastError }`: how far behind the search service is. A backlog is a delay in ranking, never a loss of history — the entries are in SQLite.
 
+## What takes space
+
+Settings → Storage (`GET /api/settings/storage`) shows the size of each kind of data and the room left on the disk that holds the data directory:
+
+| Kind | What it is |
+| --- | --- |
+| Traces | `blobs/`: what each model and tool call sent and received |
+| Chats | `trees/`: the conversations |
+| Database | `app.sqlite` and its log |
+| Files | uploads and Library files, by the ledger, wherever the object store keeps them |
+| Backup copy | the `backup-staging` volume |
+| Other | the rest of the data directory |
+
+The search service's index, the sandbox's volumes and the backup repository are not counted. Measuring reads the size of every file, so an answer is used again for a minute.
+
+**Low disk.** Every ten minutes Rei reads the free space. Under 5 GB, or a tenth of a smaller disk, it sends one notification, and another only after there was clearly more room in between.
+
+**Age limit for traces.** Off unless you set one: a trace is then kept until its chat is deleted. With a limit (7 to 3,650 days), Rei removes what older model and tool calls sent and received, in small batches, within ten minutes of the change and then once a day. Steps keep their times, tokens and summaries, and chats are not touched. It cannot be undone, except from a backup ([ADR 0038](adr/0038-traces-may-have-an-age-limit.md)).
+
+A request that cannot be stored does not stop its reply. The step then has no request, and the log says `trace.request_not_stored`.
+
 ## Backup and recovery
 
 The how-to is in [Backups](backup-user.md). This section is how it works and what each failure costs.

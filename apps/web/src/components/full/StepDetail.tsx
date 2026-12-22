@@ -95,6 +95,12 @@ export function StepDetail({ api, sessionId, step, messages, outcomes, onOpenSte
           <span>{detail.llm.error.message}</span>
         </p>
       )}
+      {detail?.notStored && (
+        <p className={NOTE} role="note">
+          What this step sent and received is no longer stored, or could not be saved. Settings → Storage says how long
+          traces are kept.
+        </p>
+      )}
       {!detail && !error && (
         <p className={QUIET} role="status">
           Loading…
