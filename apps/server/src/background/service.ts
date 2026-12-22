@@ -41,13 +41,27 @@ export interface TaskContext {
   assertLive(): void;
   complete(outcome: TaskOutcome): void;
 }
-/** A task attempt that failed for a reason worth showing: `code` is a stable name, `detail` one short, secret-free line. */
+/**
+ * A task attempt that failed for a reason worth showing: `code` is a stable name, `detail` one short, secret-free line.
+ * `outage` says the model could not be reached or was busy: trying again in seconds would not help, but later may.
+ */
 export class TaskFailure extends Error {
   readonly detail: string | undefined;
-  constructor(code: string, detail?: string) {
+  readonly outage: boolean;
+  constructor(code: string, detail?: string, outage = false) {
     super(code);
     this.detail = detail;
+    this.outage = outage;
   }
+}
+/** Tries before a task gives up, seconds apart, when the failure is its own. */
+const ATTEMPTS = 3;
+const MINUTE = 60_000;
+/** How long a task waits after each failure in a row that was an outage: the last try is about 22 hours after the first. */
+export const OUTAGE_DELAYS_MS: readonly number[] = [1, 5, 15, 60, 180, 360, 720].map((minutes) => minutes * MINUTE);
+export interface TaskOptions {
+  /** Called in the transaction that marks the task failed, once its tries are used up. */
+  onGiveUp?(job: BackgroundJob, diagnostic: string): void;
 }
 export type TaskHandler = (job: BackgroundJob, context: TaskContext) => Promise<TaskOutcome>;
 
@@ -55,6 +69,7 @@ export type TaskHandler = (job: BackgroundJob, context: TaskContext) => Promise<
 export class BackgroundTaskService {
   readonly subscribers = new Map<string, (event: LifecycleEvent) => void>();
   readonly handlers = new Map<string, TaskHandler>();
+  readonly #options = new Map<string, TaskOptions>();
   readonly active = new Map<string, { abort: AbortController; promise: Promise<void>; fence: number }>();
   #timer: ReturnType<typeof setInterval> | undefined;
   #stopped = true;
@@ -66,9 +81,10 @@ export class BackgroundTaskService {
     if (this.subscribers.has(id)) throw new Error("DUPLICATE_SUBSCRIBER");
     this.subscribers.set(id, handler);
   }
-  register(kind: string, handler: TaskHandler): void {
+  register(kind: string, handler: TaskHandler, options: TaskOptions = {}): void {
     if (this.handlers.has(kind)) throw new Error("DUPLICATE_TASK_KIND");
     this.handlers.set(kind, handler);
+    this.#options.set(kind, options);
   }
   enqueue(input: { kind: string; dedupe: string; sessionId: string; agentId: string; payload: unknown }): string {
     const existing = this.store.db.get<{ id: string }>("SELECT id FROM background_jobs WHERE dedupe = ?", input.dedupe);
@@ -138,8 +154,10 @@ export class BackgroundTaskService {
     }
     if (this.active.size >= 2 || !this.handlers.size) return;
     const kinds = [...this.handlers.keys()];
+    // One task of a kind at a time per chat, oldest first, so one waiting for its next try holds the later ones. One that
+    // gave up does not: it stays in Background Activity, and Retry puts it back at the front.
     const jobs = db.all<BackgroundJob>(
-      `SELECT * FROM background_jobs j WHERE status='queued' AND kind IN (${kinds.map(() => "?").join(",")}) AND retry_at<=? AND NOT EXISTS(SELECT 1 FROM background_jobs earlier WHERE earlier.session_id=j.session_id AND earlier.kind=j.kind AND earlier.rowid<j.rowid AND earlier.status IN ('queued','running','failed')) ORDER BY created_at,rowid LIMIT ?`,
+      `SELECT * FROM background_jobs j WHERE status='queued' AND kind IN (${kinds.map(() => "?").join(",")}) AND retry_at<=? AND NOT EXISTS(SELECT 1 FROM background_jobs other WHERE other.session_id=j.session_id AND other.kind=j.kind AND (other.status='running' OR (other.status='queued' AND other.rowid<j.rowid))) ORDER BY created_at,rowid LIMIT ?`,
       ...kinds,
       clock.now(),
       2 - this.active.size,
@@ -223,7 +241,14 @@ export class BackgroundTaskService {
           return;
         }
         const cancelled = abort.signal.aborted || !job.session_id || !this.store.sessions.getSessionRow(job.session_id);
-        const status = this.#stopped ? "queued" : cancelled ? "cancelled" : job.attempt < 3 ? "queued" : "failed";
+        const wait = this.#nextWait(job, error instanceof TaskFailure && error.outage);
+        const status = this.#stopped
+          ? "queued"
+          : cancelled
+            ? "cancelled"
+            : wait.delay === undefined
+              ? "failed"
+              : "queued";
         const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : "ATTEMPT_FAILED";
         const diagnostic =
           error instanceof TaskFailure && error.detail
@@ -233,7 +258,7 @@ export class BackgroundTaskService {
           "UPDATE background_jobs SET status=?,diagnostic=?,retry_at=?,lease_until=NULL,finished_at=? WHERE id=? AND fence=? AND status='running'",
           status,
           cancelled ? "CANCELLED" : diagnostic,
-          clock.now() + 1000 * 2 ** job.attempt,
+          clock.now() + (this.#stopped ? 0 : (wait.delay ?? 0)),
           status === "queued" ? null : clock.now(),
           job.id,
           job.fence,
@@ -241,13 +266,30 @@ export class BackgroundTaskService {
         db.run(
           "UPDATE background_attempts SET finished_at=?,outcome=? WHERE job_id=? AND attempt=?",
           clock.now(),
-          status,
+          this.#stopped ? "interrupted" : status === "queued" ? wait.outcome : status,
           job.id,
           job.attempt,
         );
+        if (status === "failed") this.#options.get(job.kind)?.onGiveUp?.(job, diagnostic);
         this.store.events.append(GLOBAL_STREAM, { type: "background.changed" });
       });
     }
+  }
+  /**
+   * How long a failed attempt waits for the next one; no delay means its tries are used up. Outages and the task's own
+   * failures are counted apart, so a long outage does not use up the tries of a review that then fails once. Both start
+   * again after the task gave up and Retry was pressed.
+   */
+  #nextWait(job: BackgroundJob, outage: boolean): { delay: number | undefined; outcome: "waiting" | "queued" } {
+    const outcome = outage ? "waiting" : "queued";
+    const before = this.store.db.get<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM background_attempts WHERE job_id=? AND outcome=? AND attempt>COALESCE((SELECT MAX(attempt) FROM background_attempts WHERE job_id=? AND outcome='failed'),0)",
+      job.id,
+      outcome,
+      job.id,
+    )!.n;
+    if (outage) return { delay: OUTAGE_DELAYS_MS[before], outcome };
+    return { delay: before + 1 < ATTEMPTS ? 1000 * 2 ** (before + 1) : undefined, outcome };
   }
   retry(id: string): boolean {
     return (
