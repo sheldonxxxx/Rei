@@ -15,8 +15,8 @@ export interface ModelCatalogDeps {
   store: Pick<AppStore, "modelsInUse">;
   modelsConfig: ModelsConfigSource;
   runtime: ModelRuntime;
-  /** Told the default model for new agents after it changes. */
-  onDefaultModel?: (model: string) => void;
+  /** Told the default model for new agents after it is saved, and the models connected providers offer. */
+  onDefaultModel?: (model: string, offered: ReadonlySet<string>) => void;
 }
 
 /** The models an agent can be set to (GET /api/models). */
@@ -62,6 +62,22 @@ export class ModelCatalog {
     if (!this.#d.modelsConfig.write)
       throw new HttpError(503, "settings_read_only", "Model settings cannot be changed on this host.");
     const current = parseModelsConfig(await this.#d.modelsConfig.read().catch(() => undefined));
+    await this.#d.runtime.ensureProviders?.().catch(() => undefined);
+    const offered = new Set(this.#d.runtime.selectableModels());
+    // A bare OpenAI id may name a model newer than the known list. With nothing offered (the gateway is down, or no
+    // provider is connected yet) there is nothing to check against.
+    if (
+      input.default !== undefined &&
+      input.default !== current.default &&
+      input.default.includes("/") &&
+      offered.size > 0 &&
+      !offered.has(input.default)
+    )
+      throw new HttpError(
+        400,
+        "model_unavailable",
+        "No connected provider offers that model. Choose one from the list.",
+      );
     const next: ModelsConfig = {
       default: input.default ?? current.default,
       deadlines: { ...current.deadlines },
@@ -73,7 +89,7 @@ export class ModelCatalog {
     }
     await this.#d.modelsConfig.write(next);
     this.#d.runtime.setModelOverrides(next.overrides);
-    this.#d.onDefaultModel?.(next.default);
+    this.#d.onDefaultModel?.(next.default, offered);
     return this.#settings(next);
   }
 

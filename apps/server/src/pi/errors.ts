@@ -19,6 +19,8 @@ export function providerErrorText(detail: string, status?: number): string {
 const MODEL_ERROR_COPY: Record<string, string> = {
   gateway_auth: "The gateway rejected this server's stand-in token.",
   gateway_auth_error: "The model connection is unavailable. Check Settings → Providers.",
+  provider_not_connected:
+    "The provider of this chat's model is not connected. Connect it in Settings → Providers, or choose another model in the agent's settings.",
   provider_not_allowed: "The gateway does not allow Rei to use this provider. Check its provider configuration.",
   caller_concurrency: "Rei has too many calls to this provider in progress. Wait for one to finish, then try again.",
   provider_auth_error: "The model provider rejected the credentials. Check the connection in Settings → Providers.",
@@ -59,10 +61,8 @@ export const TRANSIENT_MODEL_ERRORS: ReadonlySet<string> = new Set([
 // The text may include quoted input or credentials, so the error returned to chat always uses fixed copy.
 const PROVIDER_ERROR_SIGNALS = [
   ["gateway_auth", /\bbad_token\b/i],
-  [
-    "gateway_auth_error",
-    /\b(?:gateway_auth_error|not_signed_in|credential_refresh_failed|credential_error|not signed in)\b/i,
-  ],
+  ["provider_not_connected", /\bnot_signed_in\b/i],
+  ["gateway_auth_error", /\b(?:gateway_auth_error|credential_refresh_failed|credential_error|not signed in)\b/i],
   ["provider_not_allowed", /\b(?:provider_not_allowed|upstream_not_allowed|missing_upstream)\b/i],
   ["caller_concurrency", /\bcaller_concurrency\b/i],
   [
@@ -118,7 +118,9 @@ function mapProviderError(detail: string): ErrorInfo {
   const code = (signal === "provider_unavailable" ? (fromStatus ?? signal) : (signal ?? fromStatus)) ?? "model_error";
   const message = MODEL_ERROR_COPY[code]!;
   // A local deadline (a 504 the gateway made up) is not an HTTP answer from the provider: do not cite the status.
-  if (Number.isNaN(status) || code === "provider_slow_start") return { code, message };
+  // Nor is a provider that is not connected: no request left the gateway.
+  if (Number.isNaN(status) || code === "provider_slow_start" || code === "provider_not_connected")
+    return { code, message };
   return { code, message: message.replace(".", ` (HTTP ${status}).`) };
 }
 

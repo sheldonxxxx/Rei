@@ -151,6 +151,26 @@ export class AgentStore {
     });
   }
 
+  /**
+   * The agent Rei comes with is made before any provider is connected, so it starts on Rei's own default, `builtIn`,
+   * which nobody chose. Gives it `model` instead, unless its model was ever set: the user picked one then, even if it
+   * was the same. Every other agent keeps what it has.
+   */
+  replaceUnchosenModel(builtIn: string, model: string): void {
+    const id = this.defaultAgentId();
+    if (id === undefined || model === builtIn) return;
+    this.app.tx(() => {
+      const chosen = this.app.db.get(
+        "SELECT 1 FROM edit_log WHERE target_kind = 'agent' AND target_id = ? AND field = 'model' LIMIT 1",
+        id,
+      );
+      if (chosen) return;
+      if (this.app.db.run("UPDATE agents SET model = ? WHERE id = ? AND model = ?", model, id, builtIn).changes === 0)
+        return;
+      this.app.events.append(GLOBAL_STREAM, { type: "agent.upserted", agent: this.getAgent(id)! });
+    });
+  }
+
   agentCanUseConnector(agentId: string, connectorId: string): boolean {
     const agent = this.getAgent(agentId);
     return !!agent && (agent.allowedConnectorIds == null || agent.allowedConnectorIds.includes(connectorId));
