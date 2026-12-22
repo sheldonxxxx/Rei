@@ -327,6 +327,6 @@ Open the Rei extension's popup in that browser and enter the code within 10 minu
 - `rei-link browser block add|remove <site>` keeps a site from Rei's agents.
 - `rei-link browser tabs group|window` chooses where agents' tabs open.
 - `rei-link browser human-input on|off` moves the pointer and types at a human pace.
-- Downloads are kept in `~/.local/share/rei-link/downloads` (mode `0700`) until Rei has saved them to the chat's files; `rei-link browser downloads-copy on` also copies them to `~/Downloads`.
+- Downloads are kept in `~/.local/share/rei-link/downloads` (mode `0700`) until Rei has saved them to the chat's files, and are then deleted there. If the link drops or Rei Link restarts before Rei confirms one, the copy stays for 7 days in case the file is needed, and is then deleted. Rei Link lists the copies it waits for in `~/.local/share/rei-link/unconfirmed-downloads.json` and deletes only files on that list that have not changed since. A file Rei could not save or that is over the size limit stays until you remove it, and so does one left by an earlier version; `rei-link browser downloads-copy on` also copies them to `~/Downloads`.
 
 `rei-link browser off` or `rei-link stop` drops the extension at once, which closes the tabs Rei opened.

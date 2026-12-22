@@ -261,4 +261,42 @@ describe("the browser relay", () => {
     await server.next("result");
     expect(existsSync(file)).toBe(false);
   });
+
+  it("a download the link dropped on is still deleted when the server confirms it on the next link", async () => {
+    const { paths, port, server } = await lendingBrowser();
+    const code = String(
+      ((await askControl(paths.control, { op: "browser-pair" })) as unknown as { code: string }).code,
+    );
+    const ext = await extensionSocket(port);
+    const { secret } = await pair(port, code, ext);
+    const ready = await hello(port, secret as string, ext);
+    const file = join(ready.downloadDir as string, "report.pdf");
+    writeFileSync(file, "pdf bytes");
+    ext.send({
+      type: "event",
+      event: {
+        type: "download",
+        tabId: "t1",
+        downloadId: 7,
+        state: "complete",
+        name: "report.pdf",
+        size: 9,
+        path: file,
+      },
+    });
+    await server.next("event");
+    server.sockets.at(-1)?.terminate();
+    await until(() => server.received.filter((frame) => (frame as { type: string }).type === "hello").length === 2);
+    expect(existsSync(file)).toBe(true);
+    server.send({
+      type: "call",
+      id: "c3",
+      channel: "browser",
+      method: "download.ack",
+      params: { downloadId: 7, saved: true },
+      deadlineMs: 5000,
+    });
+    await server.next("result");
+    expect(existsSync(file)).toBe(false);
+  });
 });

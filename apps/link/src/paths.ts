@@ -12,6 +12,8 @@ export interface Paths {
   browser: string;
   /** `$XDG_DATA_HOME/rei-link/downloads`: browser downloads waiting for the server. */
   downloads: string;
+  /** The list of those downloads the server has not confirmed yet, beside that folder. */
+  stagedList: string;
   /** `$XDG_CACHE_HOME/rei-link/sandbox`: caches that sandboxed commands may write. */
   sandboxCache: string;
   /** `$XDG_STATE_HOME/rei-link`: MCP server logs. */
@@ -33,13 +35,15 @@ export function linkPaths(env: NodeJS.ProcessEnv = process.env, home = env.HOME 
   const uid = typeof process.getuid === "function" ? process.getuid() : 0;
   const runtimeBase = env.XDG_RUNTIME_DIR?.startsWith("/") ? env.XDG_RUNTIME_DIR : join("/tmp", `rei-link-${uid}`);
   const runtime = join(runtimeBase, "rei-link");
+  const data = join(xdg("XDG_DATA_HOME", ".local/share"), "rei-link");
   return {
     config,
     settings: join(config, "link.json"),
     credential: join(config, "credential.json"),
     secrets: join(config, "secrets.json"),
     browser: join(config, "browser.json"),
-    downloads: join(xdg("XDG_DATA_HOME", ".local/share"), "rei-link", "downloads"),
+    downloads: join(data, "downloads"),
+    stagedList: join(data, "unconfirmed-downloads.json"),
     sandboxCache: join(xdg("XDG_CACHE_HOME", ".cache"), "rei-link", "sandbox"),
     state: join(xdg("XDG_STATE_HOME", ".local/state"), "rei-link"),
     runtime,

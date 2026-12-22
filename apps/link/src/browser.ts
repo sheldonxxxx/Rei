@@ -8,7 +8,7 @@
 // A machine without a desktop can turn this on and wait: once a desktop and Chrome with the Rei extension are there,
 // pairing works the same as on a Mac.
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, realpathSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, realpathSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { basename, extname, join, sep } from "node:path";
 import type { Duplex } from "node:stream";
@@ -36,8 +36,11 @@ import { ensurePrivateDir } from "./files.ts";
 import { LinkCallError } from "./link-client.ts";
 import type { Lender, LenderContext } from "./service.ts";
 import type { LinkSettings } from "./settings.ts";
+import { StagedDownloads } from "./staged-downloads.ts";
 
 const HANDSHAKE_MS = 5000;
+/** How often downloads the server never confirmed are looked for, while the browser is lent (and once when that starts). */
+const SWEEP_MS = 86_400_000;
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 /** Chrome may still rename `.crdownload` to the final name just after it reports completion. */
 const RETRY_DELAYS_MS = [100, 250, 500, 650];
@@ -148,8 +151,14 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
   const pairing = new BrowserPairing(loadPaired(paths.browser));
   const handshakes = new Map<WebSocket, Handshake>();
   const pending = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  /** Staging paths awaiting `download.ack`, by download id. */
-  const staged = new Map<string, string>();
+  /** Downloads in the private folder awaiting `download.ack`. */
+  const staged = new StagedDownloads({
+    list: paths.stagedList,
+    isStaged: (path) => isInside(path, paths.downloads),
+    now,
+    log,
+  });
+  let sweeping: NodeJS.Timeout | undefined;
   let server: Server | undefined;
   let wss: WebSocketServer | undefined;
   let port: number | undefined;
@@ -350,8 +359,7 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
           // The extra copy is a convenience; the transfer goes on.
         }
       }
-      if (id) staged.set(id, file.path);
-      await link.sendFileEvent("browser", event, file);
+      await staged.send(id, file.path, () => link.sendFileEvent("browser", event, file));
     } catch (error) {
       link.sendEvent("browser", { ...event, fileError: (error as Error).message });
     }
@@ -447,6 +455,7 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
   };
 
   const stopListening = () => {
+    clearInterval(sweeping);
     server?.close();
     server = undefined;
     for (const client of wss?.clients ?? []) client.terminate();
@@ -478,6 +487,9 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
       if (want && !on) {
         on = true;
         listen();
+        staged.sweep();
+        sweeping = setInterval(() => staged.sweep(), SWEEP_MS);
+        sweeping.unref();
       } else if (!want && on) {
         on = false;
         stopListening();
@@ -490,10 +502,7 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
     async call(_channel, method, params, signal) {
       const p = (params ?? {}) as Record<string, unknown>;
       if (method === "download.ack") {
-        const id = String(p.downloadId ?? "");
-        const path = staged.get(id);
-        staged.delete(id);
-        if (path && p.saved === true && isInside(path, paths.downloads)) rmSync(path, { force: true });
+        staged.confirm(String(p.downloadId ?? ""), p.saved === true);
         return {};
       }
       if (!connection || !browser)
