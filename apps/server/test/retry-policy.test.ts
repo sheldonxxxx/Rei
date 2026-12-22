@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyProviderFailure,
+  GATEWAY_RETRIES,
   PROVIDER_RETRIES,
   RETRY_AFTER_MAX_MS,
   RETRY_HINT_TTL_MS,
@@ -30,6 +31,9 @@ describe("classifyProviderFailure", () => {
     expect(classifyProviderFailure("deadline_exceeded: the call took longer than 600 s")).toBe("other");
     expect(classifyProviderFailure("provider_error: HTTP 502: upstream_unreachable")).toBe("unreachable");
     expect(classifyProviderFailure("getaddrinfo ENOTFOUND opencode.ai")).toBe("unreachable");
+    expect(classifyProviderFailure("gateway_unavailable: could not reach the model gateway: fetch failed")).toBe(
+      "gateway",
+    );
     expect(classifyProviderFailure("CERT_HAS_EXPIRED certificate has expired")).toBe("certificate");
     expect(classifyProviderFailure("certificate verify failed")).toBe("certificate");
     expect(classifyProviderFailure("context_too_large: too many tokens")).toBe("other");
@@ -75,6 +79,15 @@ describe("retryPolicyFor", () => {
       maxRetries: UNREACHABLE_RETRIES,
       maxAgentDelayMs: UNREACHABLE_GAP_MAX_MS,
     });
+  });
+
+  it("waits minutes for a gateway that does not answer, in gaps short enough to notice its return", () => {
+    const policy = retryPolicyFor(base, { kind: "gateway", at: now }, now);
+    expect(policy).toMatchObject({ maxRetries: GATEWAY_RETRIES, maxAgentDelayMs: 10_000 });
+    let waited = 0;
+    for (let i = 0; i < policy.maxRetries; i++) waited += Math.min(policy.baseDelayMs * 2 ** i, policy.maxAgentDelayMs);
+    expect(waited).toBeGreaterThan(4 * 60_000);
+    expect(waited).toBeLessThan(6 * 60_000);
   });
 
   it("does not retry a provider that is not connected", () => {

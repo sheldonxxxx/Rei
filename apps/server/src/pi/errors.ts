@@ -160,7 +160,8 @@ export function mapModelError(rawText: string | undefined): ErrorInfo {
   if (text.startsWith(GATEWAY_DOWN_PREFIX)) {
     return {
       code: "gateway_unavailable",
-      message: "The model gateway is not reachable. Check that it is running, then send the message again.",
+      message:
+        "The model gateway is not reachable. Check that it is running, then press Continue or send the message again.",
     };
   }
   return mapProviderError(text);

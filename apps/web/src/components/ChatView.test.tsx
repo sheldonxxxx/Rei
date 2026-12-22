@@ -1695,6 +1695,26 @@ describe("ChatView: the Conversation View", () => {
     expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
+  it("says what it waits for when the gateway is away", () => {
+    const first = setup();
+    const error = "gateway_unavailable: could not reach the model gateway: fetch failed";
+    act(() =>
+      first.emit({
+        type: "snapshot",
+        epoch: "e",
+        rev: 0,
+        view: viewOf({
+          live: {
+            runId: "r1",
+            generation: { attempt: 3, text: "", retry: { attempt: 3, at: Date.now() + 8_000, error } },
+          },
+          runs: [run({ id: "r1" })],
+        }),
+      }),
+    );
+    expect(screen.getByText(/^The model gateway isn't answering\. Retrying in \d+s \(attempt 3\)…$/)).toBeTruthy();
+  });
+
   it("shows backoff progress when retry.from is present and earlier than at", () => {
     const first = setup();
     const now = Date.now();

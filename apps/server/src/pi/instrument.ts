@@ -95,7 +95,9 @@ function rewriteFailure(
 ): AssistantMessage {
   if (message.stopReason !== "error") return message;
   if (step.deadline !== undefined) return { ...message, errorMessage: deadlineMessage(step.deadline, step) };
-  if (step.gatewayDown) return { ...message, errorMessage: `${GATEWAY_DOWN_PREFIX} could not reach the model gateway` };
+  // "fetch failed" is what makes Pi try again; the prefix chooses how often (retry-policy.ts).
+  if (step.gatewayDown)
+    return { ...message, errorMessage: `${GATEWAY_DOWN_PREFIX} could not reach the model gateway: fetch failed` };
   return {
     ...message,
     errorMessage: providerErrorText(scrub(message.errorMessage ?? ""), step.httpErrorStatus),

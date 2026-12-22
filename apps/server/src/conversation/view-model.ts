@@ -116,6 +116,7 @@ interface Reply {
   lead: ReplyUpdate[];
   /** Text of an aborted generation, shown only when the run was cancelled (a crashed stream's partial is not). */
   abortedText?: string;
+  /** Text of the newest failed attempt that wrote any: shown until another attempt writes, and kept if none does. */
   errorText?: string;
   entryId?: string;
   /** An imported reply's reasoning (`ImportedAnswerData`), shown in detail mode only. */
@@ -232,10 +233,11 @@ function replyItem(
         at = (live.generation.message as unknown as AssistantMessage).timestamp;
       }
     }
+    if (answer === "") answer = reply.errorText ?? "";
     entryId = undefined;
   } else if (status === "cancelled") {
     itemStatus = "aborted";
-    if (reply.abortedText !== undefined && reply.abortedText !== "") answer = reply.abortedText;
+    answer = reply.abortedText || reply.errorText || answer;
     entryId = undefined;
   } else if (status === "failed") {
     itemStatus = "error";
@@ -439,6 +441,7 @@ export function buildView(input: ViewInputs): ViewModel {
           case "length": {
             reply.text = text;
             reply.entryId = entryId;
+            delete reply.errorText;
             const thinking = thinkingOf(entry);
             if (thinking) reply.thinking = thinking;
             else delete reply.thinking;
@@ -448,11 +451,12 @@ export function buildView(input: ViewInputs): ViewModel {
             reply.abortedText = text || reply.text;
             break;
           case "error":
-            reply.errorText = text;
+            reply.errorText = text || reply.errorText;
             break;
           default:
             // A tool call ends this generation: its prose opens the reply, and the next generation answers it.
             if (text.trim() !== "") reply.lead.push({ text, at: message.timestamp });
+            delete reply.errorText;
         }
         break;
       }

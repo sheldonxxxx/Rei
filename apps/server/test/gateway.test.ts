@@ -33,6 +33,7 @@ const ask = async (s: TestServer, text: string) => {
   return { chat, sent: sent.body as { runId: string; messageId: string }, settled };
 };
 
+const read = async (s: TestServer, id: string) => (await s.client.get(`/api/sessions/${id}`)).body as Detail;
 const steps = (s: TestServer) =>
   s.host.plane.store.db.all<Record<string, any>>("SELECT * FROM steps ORDER BY started_at");
 const filesUnder = (dir: string): string[] =>
@@ -112,6 +113,87 @@ describe("model calls through the gateway", () => {
     expect(JSON.stringify(r)).not.toContain(STANDIN);
   });
 
+  it("finishes the reply after the gateway was away, and keeps what was written while it waits", async () => {
+    // The first call breaks off mid-reply; then nothing answers at the gateway's address for a while.
+    let calls = 0;
+    const waiting: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!target.startsWith(`${gateway!.url}/v1/`)) return fetch(input, init);
+      calls++;
+      if (calls > 1 && calls <= 9) {
+        const [chat] = (await server!.client.get("/api/sessions")).body.sessions as { id: string }[];
+        const reply = (await read(server!, chat!.id)).messages.find((m) => m.role === "assistant");
+        waiting.push(reply?.text ?? "");
+        return fetch("http://127.0.0.1:1/", init);
+      }
+      const response = await fetch(input, init);
+      if (calls > 1) return response;
+      const reader = response.body!.getReader();
+      let sent = 0;
+      return new Response(
+        new ReadableStream({
+          async pull(controller) {
+            if (sent++ === 12) return controller.error(new TypeError("terminated"));
+            const { value } = await reader.read();
+            controller.enqueue(value!);
+          },
+        }),
+        { status: response.status, headers: response.headers },
+      );
+    };
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: () => ({
+        kind: "text",
+        text: "The whole answer, from its first word to its last one.",
+        chunkDelayMs: 20,
+      }),
+    });
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      fetchImpl,
+      config: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 150, maxAgentDelayMs: 200 } },
+    });
+    const asked = await ask(server, "tell me everything");
+    const done = await asked.settled();
+    expect(done.runs[0]!.status).toBe("completed");
+    // More attempts than the user's two retries: they are for a provider that fails, not for a gateway that restarts.
+    expect(calls).toBe(10);
+    const replies = done.messages.filter((m) => m.role === "assistant");
+    expect(replies.map((m) => m.text)).toEqual(["The whole answer, from its first word to its last one."]);
+    expect(waiting).toHaveLength(8);
+    for (const text of waiting) expect(text).toMatch(/^The whole/);
+  });
+
+  it("keeps the text of a reply that failed for good", async () => {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const target = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!target.startsWith(`${gateway!.url}/v1/`)) return fetch(input, init);
+      return ++calls === 1 ? fetch(input, init) : fetch("http://127.0.0.1:1/", init);
+    };
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: () => ({ kind: "stall_mid", text: "Half an answer" }),
+    });
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      fetchImpl,
+      config: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 5, maxAgentDelayMs: 5 } },
+      modelsJson: {
+        fast: { model: "gpt-6-luna", idleMs: 300 },
+        standard: { model: "gpt-6.1-sol", idleMs: 300 },
+        deep: { model: "gpt-6.1-sol", idleMs: 300 },
+      },
+    });
+    const asked = await ask(server, "tell me");
+    await until(() => calls > 2, 5_000, "the gateway to be missed");
+    await server.client.post(`/api/sessions/${asked.chat.id}/cancel`, {});
+    const d = await asked.settled();
+    expect(d.messages.find((m) => m.role === "assistant")).toMatchObject({ status: "aborted", text: "Half an answer" });
+  });
+
   it("fails with gateway_unavailable when nothing listens, and recovers when it comes back", async () => {
     gateway = await startFakeGateway({ bearer: STANDIN });
     // Keep the fake gateway bound on its ephemeral port so no other parallel worker can claim it,
@@ -126,7 +208,12 @@ describe("model calls through the gateway", () => {
       }
       return fetch(input, init);
     };
-    server = await startSignedIn({ gatewayUrl: gateway.url, fetchImpl });
+    // Without retries, so that it fails at once: with them Rei waits for the gateway for some minutes.
+    server = await startSignedIn({
+      gatewayUrl: gateway.url,
+      fetchImpl,
+      config: { retry: { enabled: false, maxRetries: 0, baseDelayMs: 1, maxAgentDelayMs: 1 } },
+    });
     const down = await (await ask(server, "anyone there?")).settled();
     expect(down.runs[0]!.status).toBe("failed");
     expect(down.runs[0]!.error?.code).toBe("gateway_unavailable");
