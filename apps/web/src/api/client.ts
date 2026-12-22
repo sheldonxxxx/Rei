@@ -127,6 +127,7 @@ import type {
   SpaceTrashResponse,
   StartTakeoverResponse,
   StepDetailResponse,
+  StorageSettings,
   SurfaceActionRequest,
   SurfaceActionResponse,
   SurfaceDetailResponse,
@@ -160,6 +161,7 @@ import type {
   UpdateSkillRequest,
   UpdateSpaceAccessRequest,
   UpdateSpaceRequest,
+  UpdateStorageSettingsRequest,
   UpdateTimeZoneRequest,
   UpdateTitleSettingsRequest,
   UpdateTriggerRequest,
@@ -365,6 +367,9 @@ export function createApi(options: ApiOptions = {}) {
     /** The user's time zone; null until the browser saves its own on first open. */
     getTimeZone: () => request<TimeZoneSettings>("GET", "/api/settings/time-zone"),
     updateTimeZone: (req: UpdateTimeZoneRequest) => request<TimeZoneSettings>("PUT", "/api/settings/time-zone", req),
+    /** Storage: what Rei's data takes on disk, and how long traces are kept. */
+    getStorage: () => request<StorageSettings>("GET", "/api/settings/storage"),
+    updateStorage: (req: UpdateStorageSettingsRequest) => request<StorageSettings>("PUT", "/api/settings/storage", req),
     /** Backups: the schedule, the repository and the last runs; every change answers the new state. */
     getBackups: () => request<BackupSettings>("GET", "/api/settings/backups"),
     updateBackups: (req: UpdateBackupSettingsRequest) => request<BackupSettings>("PUT", "/api/settings/backups", req),

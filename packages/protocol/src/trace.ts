@@ -273,6 +273,8 @@ export interface StepDetailResponse {
     script?: { calls: ScriptCall[] };
   };
   change?: CapabilityChange;
+  /** What this step sent and received is not stored: it was older than Settings > Storage keeps traces, or could not be saved. */
+  notStored?: boolean;
   payloadBytes: number;
   truncated: boolean;
 }

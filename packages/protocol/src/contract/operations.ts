@@ -813,6 +813,12 @@ const LoadReasonSchema = oneOf(["group", "ranked", "load"]);
 /** The recorded payloads (`request`, `response`, `input`) are whatever the provider or tool exchanged. */
 export const StepDetailResponseSchema = obj({
   step: StepSummarySchema,
+  notStored: opt(
+    bool({
+      description:
+        "What this step sent and received is not stored: it was older than Settings > Storage keeps traces, or could not be saved.",
+    }),
+  ),
   llm: opt(
     obj({
       request: unknown(),

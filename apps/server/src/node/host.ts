@@ -12,6 +12,7 @@ import { DEFAULT_MODELS_JSON, type ModelsConfig, type ModelsConfigSource } from 
 import type { StandinSource } from "../pi/models.ts";
 import type { RetrievalStore } from "../retrieval/retrieval-store.ts";
 import type { FileObjectStore } from "../storage/file-object-store.ts";
+import type { StorageProbe } from "../storage/usage.ts";
 import { type Clock, systemClock } from "../util/clock.ts";
 import { createLogger, type Logger } from "../util/log.ts";
 import { BundleWriter } from "./backup-bundle.ts";
@@ -32,6 +33,7 @@ import { NodePrivateSnapshots } from "./private-snapshots.ts";
 import { QdrantStore } from "./qdrant-store.ts";
 import { ProcessRestic } from "./restic.ts";
 import { openSqliteDb } from "./sqlite-db.ts";
+import { storageProbe } from "./storage-probe.ts";
 import { NodeTreeFiles } from "./tree-files.ts";
 import { FolderUploadSpool } from "./upload-spool.ts";
 import { createWebAuthnEngine } from "./webauthn.ts";
@@ -194,6 +196,8 @@ export interface NodeHostOptions {
   memory?: ControlPlaneDeps["memory"];
   /** Tests: the file store, instead of the one the config asks for (a fake that can be made to fail mid-upload). */
   fileObjects?: FileObjectStore;
+  /** Tests: sizes and free space instead of the real disk's. */
+  storageProbe?: StorageProbe;
   /** Tests: backup settings over the config's (a folder to back up to, a fake restic, a faster tick). */
   backup?: Partial<NonNullable<ControlPlaneDeps["backup"]>>;
   /** Tests: the search service (a fake), instead of the one `config.qdrant` asks for. */
@@ -262,6 +266,7 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
       folder: backupFolder,
       ...options.backup,
     },
+    storageProbe: options.storageProbe ?? storageProbe(config.dataDir, config.backup.stagingDir),
     ...(config.imageGateway
       ? { images: new GatewayImages(config.imageGateway, () => standin.read(), options.fetchImpl) }
       : {}),

@@ -7364,6 +7364,117 @@
         "additionalProperties": false,
         "title": "StepSummary"
       },
+      "StorageSettings": {
+        "type": "object",
+        "properties": {
+          "traceDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "Days a trace is kept. Null: until its chat is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measuredAt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disk": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "freeBytes": {
+                    "type": "integer"
+                  },
+                  "totalBytes": {
+                    "type": "integer"
+                  },
+                  "low": {
+                    "type": "boolean",
+                    "description": "Under 5 GB is free, or a tenth of a smaller disk."
+                  }
+                },
+                "required": [
+                  "freeBytes",
+                  "totalBytes",
+                  "low"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "traceDays",
+          "usage",
+          "measuredAt",
+          "disk"
+        ],
+        "additionalProperties": false,
+        "title": "StorageSettings"
+      },
+      "StorageUsage": {
+        "type": "object",
+        "properties": {
+          "traces": {
+            "type": "integer",
+            "description": "What model and tool calls sent and received, shown in Inspect."
+          },
+          "chats": {
+            "type": "integer",
+            "description": "The conversations themselves."
+          },
+          "database": {
+            "type": "integer",
+            "description": "Everything else Rei remembers: settings, memory, Knowledge, Spaces and the search index inside SQLite."
+          },
+          "files": {
+            "type": "integer",
+            "description": "Uploads and Library files, in the object store or on this disk."
+          },
+          "backupCopy": {
+            "type": "integer",
+            "description": "The copy each backup prepares before it is encrypted into the repository."
+          },
+          "other": {
+            "type": "integer",
+            "description": "The rest of the data directory."
+          }
+        },
+        "required": [
+          "traces",
+          "chats",
+          "database",
+          "files",
+          "backupCopy",
+          "other"
+        ],
+        "additionalProperties": false,
+        "title": "StorageUsage"
+      },
       "Surface": {
         "type": "object",
         "properties": {
@@ -35345,6 +35456,215 @@
         }
       }
     },
+    "/api/settings/storage": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "What Rei's data takes on disk, how much room is left, and how long traces are kept.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 3
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Set how many days traces are kept; null keeps them until their chat is deleted.",
+        "description": "Older requests, answers, tool data and pictures are deleted within minutes and then daily, and cannot be brought back. Chats, steps, times and token counts stay. Errors: \"bad_request\".",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageSettings"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 3,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "traceDays": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 7,
+                        "maximum": 3650
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "traceDays"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/settings/time-zone": {
       "get": {
         "tags": [
@@ -39532,6 +39852,10 @@
                   "properties": {
                     "step": {
                       "$ref": "#/components/schemas/StepSummary"
+                    },
+                    "notStored": {
+                      "type": "boolean",
+                      "description": "What this step sent and received is not stored: it was older than Settings > Storage keeps traces, or could not be saved."
                     },
                     "llm": {
                       "type": "object",

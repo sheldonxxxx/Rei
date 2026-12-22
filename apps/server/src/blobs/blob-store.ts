@@ -14,6 +14,8 @@ export interface BlobStore {
   delete(ref: string): Promise<void>;
   /** Frees the parts no blob uses any more. Call after deleting. */
   collect(): Promise<void>;
+  /** Every blob stored now. */
+  refs(): Promise<string[]>;
 }
 
 export async function blobRefFor(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -57,4 +59,7 @@ export class MemoryBlobStore implements BlobStore {
     this.blobs.delete(ref);
   }
   async collect() {}
+  async refs() {
+    return [...this.blobs.keys()];
+  }
 }

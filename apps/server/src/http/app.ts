@@ -212,6 +212,8 @@ import type { SpaceService } from "../spaces/service.ts";
 import type { FileObjectStore } from "../storage/file-object-store.ts";
 import type { StorageMaintenance } from "../storage/maintenance.ts";
 import type { ObjectRegistry } from "../storage/registry.ts";
+import { storageRoutes } from "../storage/routes.ts";
+import type { StorageUsageService } from "../storage/usage.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
 import { etagOf, glance, matchesEtag } from "../store/glance.ts";
 import type { AppStore } from "../store/store.ts";
@@ -247,6 +249,8 @@ export interface AppDeps {
   traceBlobs: BlobStore;
   /** The object store, so the file diagnostics can say what SQLite owes the service. */
   storage: { registry: ObjectRegistry; maintenance: StorageMaintenance; objects: FileObjectStore };
+  /** Settings > Storage: sizes, the disk, and how long traces are kept. */
+  storageUsage: StorageUsageService;
   /** The agent computer's browser; absent when it is off: no window, no takeovers. */
   browser?: { service: BrowserService; takeovers: TakeoverService };
   /** The models an agent can be set to (GET /api/models). */
@@ -943,6 +947,7 @@ export function createApp(deps: AppDeps): Hono {
   });
   mountRoute(app, timeZoneRoute, contract, () => ({ timeZone: savedTimeZone(store) }));
   backupRoutes(app, deps, contract);
+  storageRoutes(app, deps, contract);
   mountRoute(app, updateTimeZoneRoute, contract, (_c, { body }) => {
     const timeZone = knownTimeZone(body.timeZone);
     if (!timeZone) throw badRequest("bad_request", "timeZone must be an IANA time zone, such as Asia/Macau.");

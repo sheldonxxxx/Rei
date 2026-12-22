@@ -10,6 +10,7 @@ import { Switch } from "@/components/primitives/switch.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { fileSize } from "../lib/size.ts";
 import { formatWhen } from "../lib/time.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -28,19 +29,6 @@ type BackupApi = Pick<
 >;
 
 const POLL_MS = 2000;
-
-const size = (bytes: number | null): string => {
-  if (bytes === null) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
-};
 
 interface Draft {
   time: string;
@@ -66,7 +54,7 @@ function RunRow({ run }: { run: BackupRun }) {
         <span className={run.status === "failed" ? "text-destructive" : "text-muted-foreground"}>{label}</span>
         <span className="text-muted-foreground">{run.trigger === "manual" ? "Started by you" : "Scheduled"}</span>
         {run.status === "ok" && run.bytesAdded !== null && (
-          <span className="text-muted-foreground tabular-nums">{size(run.bytesAdded)} added</span>
+          <span className="text-muted-foreground tabular-nums">{fileSize(run.bytesAdded)} added</span>
         )}
         {run.maintenance && <span className="text-muted-foreground">{run.maintenance}</span>}
       </div>
@@ -236,7 +224,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <span>
               {settings.snapshots ?? 0} {settings.snapshots === 1 ? "backup" : "backups"}
-              {settings.repositoryBytes !== null && `, ${size(settings.repositoryBytes)}`}
+              {settings.repositoryBytes !== null && `, ${fileSize(settings.repositoryBytes)}`}
             </span>
             <Button
               type="button"

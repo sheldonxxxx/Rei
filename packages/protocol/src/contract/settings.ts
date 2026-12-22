@@ -420,6 +420,45 @@ export const BackupRepositoryRequestSchema = union([
 ]);
 true satisfies Same<Static<typeof BackupRepositoryRequestSchema>, BackupRepositoryRequest>;
 
+/** The fewest and the most days Settings > Storage can keep traces. */
+export const TRACE_DAYS_MIN = 7;
+export const TRACE_DAYS_MAX = 3650;
+export const StorageUsageSchema = named(
+  "StorageUsage",
+  obj({
+    traces: int({ description: "What model and tool calls sent and received, shown in Inspect." }),
+    chats: int({ description: "The conversations themselves." }),
+    database: int({
+      description:
+        "Everything else Rei remembers: settings, memory, Knowledge, Spaces and the search index inside SQLite.",
+    }),
+    files: int({ description: "Uploads and Library files, in the object store or on this disk." }),
+    backupCopy: int({ description: "The copy each backup prepares before it is encrypted into the repository." }),
+    other: int({ description: "The rest of the data directory." }),
+  }),
+);
+export type StorageUsage = Static<typeof StorageUsageSchema>;
+export const StorageSettingsSchema = named(
+  "StorageSettings",
+  obj({
+    traceDays: nullable(int({ description: "Days a trace is kept. Null: until its chat is deleted." })),
+    usage: nullable(StorageUsageSchema),
+    measuredAt: nullable(int()),
+    disk: nullable(
+      obj({
+        freeBytes: int(),
+        totalBytes: int(),
+        low: bool({ description: "Under 5 GB is free, or a tenth of a smaller disk." }),
+      }),
+    ),
+  }),
+);
+export type StorageSettings = Static<typeof StorageSettingsSchema>;
+export const UpdateStorageSettingsRequestSchema = obj({
+  traceDays: nullable(int({ minimum: TRACE_DAYS_MIN, maximum: TRACE_DAYS_MAX })),
+});
+export type UpdateStorageSettingsRequest = Static<typeof UpdateStorageSettingsRequestSchema>;
+
 export const SandboxNetworkSettingsSchema = named(
   "SandboxNetworkSettings",
   obj({ whitelist: arr(str()), defaults: arr(str()) }),
@@ -579,6 +618,23 @@ export const runBackupRoute = defineRoute({
   summary: "Start a backup now.",
   description: 'Errors: "backups_unavailable", "repository_missing", "backup_running".',
   response: BackupSettingsSchema,
+});
+export const storageSettingsRoute = defineRoute({
+  method: "GET",
+  path: "/api/settings/storage",
+  tag: "settings",
+  summary: "What Rei's data takes on disk, how much room is left, and how long traces are kept.",
+  response: StorageSettingsSchema,
+});
+export const updateStorageSettingsRoute = defineRoute({
+  method: "PUT",
+  path: "/api/settings/storage",
+  tag: "settings",
+  summary: "Set how many days traces are kept; null keeps them until their chat is deleted.",
+  description:
+    'Older requests, answers, tool data and pictures are deleted within minutes and then daily, and cannot be brought back. Chats, steps, times and token counts stay. Errors: "bad_request".',
+  body: UpdateStorageSettingsRequestSchema,
+  response: StorageSettingsSchema,
 });
 export const sandboxNetworkRoute = defineRoute({
   method: "GET",
@@ -1055,6 +1111,8 @@ export const settingsRoutes = [
   backupRepositoryRoute,
   forgetBackupRepositoryRoute,
   runBackupRoute,
+  storageSettingsRoute,
+  updateStorageSettingsRoute,
   sandboxNetworkRoute,
   updateSandboxNetworkRoute,
   providersRoute,
