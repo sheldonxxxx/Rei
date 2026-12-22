@@ -8,11 +8,13 @@ import { notFound } from "../util/errors.ts";
 import type { Logger } from "../util/log.ts";
 import type { TriggerRunner } from "./runner.ts";
 import { latestDue, minGapMs, nextRuns } from "./schedule.ts";
-import type { TriggerRow, TriggerStore } from "./store.ts";
+import type { TriggerRow, TriggerRunRow, TriggerStore } from "./store.ts";
 
 const MAX_WAIT_MS = 60_000;
 /** With catch-up "skip": a firing this much later than its time was missed (the scheduler wakes at least every minute). */
 const MISSED_MS = 2 * 60_000;
+/** How long a trigger or run that throws waits before the next try; after the last one it is set aside, visibly. */
+export const FAILURE_WAITS_MS: readonly number[] = [60_000, 300_000];
 
 export class TriggerScheduler {
   readonly #store: TriggerStore;
@@ -21,6 +23,8 @@ export class TriggerScheduler {
   readonly #log: Logger;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stopped = true;
+  /** What threw on an earlier tick, by item, until it works or is set aside. */
+  readonly #failing = new Map<string, { tries: number; until: number }>();
 
   constructor(store: TriggerStore, runner: TriggerRunner, clock: Clock, log: Logger) {
     this.#store = store;
@@ -42,19 +46,58 @@ export class TriggerScheduler {
     this.#timer = undefined;
   }
 
-  /** Does everything due at `now`: fires triggers, starts runs that are waiting for their time, concludes runs that went quiet. */
+  /**
+   * Does everything due at `now`: fires triggers, starts runs that are waiting for their time, concludes runs that went
+   * quiet. Each is handled on its own, so one that throws does not keep the others from their time.
+   */
   tick(now: number = this.#clock.now()): void {
+    const store = this.#store;
+    const runner = this.#runner;
+    let floor = 0;
     try {
-      for (const row of this.#store.rows())
-        if (row.status === "active" && row.next_fire_at !== null && row.next_fire_at <= now) this.#fire(row, now);
-      for (const run of this.#store.unstartedRuns()) if (this.#runner.dueAt(run) <= now) this.#runner.begin(run);
-      for (const run of this.#store.startedRuns()) this.#runner.finalize(run);
-      for (const id of this.#store.triggersWithQueued()) this.#runner.startQueued(id);
-      this.#runner.deliverNotes();
+      for (const row of store.rows())
+        if (row.status === "active" && row.next_fire_at !== null && row.next_fire_at <= now)
+          this.#attempt(
+            `trigger:${row.id}`,
+            now,
+            () => this.#fire(row, now),
+            () => runner.setTriggerAside(row),
+          );
+      const run = (row: TriggerRunRow, work: () => void) =>
+        this.#attempt(`run:${row.id}`, now, work, () => runner.setRunAside(row));
+      for (const row of store.unstartedRuns()) if (runner.dueAt(row) <= now) run(row, () => runner.begin(row));
+      for (const row of store.startedRuns()) run(row, () => runner.finalize(row));
+      for (const id of store.triggersWithQueued()) this.#attempt(`queue:${id}`, now, () => runner.startQueued(id));
+      runner.deliverNotes();
     } catch (error) {
+      // The store itself failed: look again in a minute, not at once.
+      floor = MAX_WAIT_MS;
       this.#log.error("trigger.tick_failed", { error: error instanceof Error ? error.name : "error" });
     }
-    this.#arm();
+    this.#arm(floor);
+  }
+
+  /** Does one thing that is due. When it throws, it waits and is tried again; after the last try it is set aside. */
+  #attempt(item: string, now: number, work: () => void, setAside?: () => void): void {
+    const failing = this.#failing.get(item);
+    if (failing && failing.until > now) return;
+    try {
+      work();
+      this.#failing.delete(item);
+    } catch (error) {
+      const tries = (failing?.tries ?? 0) + 1;
+      this.#log.error("trigger.item_failed", { item, tries, error: error instanceof Error ? error.name : "error" });
+      const wait = FAILURE_WAITS_MS[tries - 1];
+      if (wait === undefined && setAside)
+        try {
+          setAside();
+          this.#failing.delete(item);
+          return;
+        } catch (cause) {
+          this.#log.error("trigger.set_aside_failed", { item, error: cause instanceof Error ? cause.name : "error" });
+        }
+      this.#failing.set(item, { tries, until: now + (wait ?? FAILURE_WAITS_MS.at(-1)!) });
+    }
   }
 
   /** One firing: a run for the latest time that is due (many missed times make one run), or a skipped one saying why. */
@@ -148,16 +191,19 @@ export class TriggerScheduler {
     return store.toRunSummary(store.runRow(run.id)!);
   }
 
-  #arm(): void {
+  /** Sets the timer for the next thing due, at least `floor` from now. */
+  #arm(floor = 0): void {
     if (this.#stopped) return;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
     const now = this.#clock.now();
     let wait = MAX_WAIT_MS;
     for (const row of this.#store.rows())
-      if (row.status === "active" && row.next_fire_at !== null) wait = Math.min(wait, row.next_fire_at - now);
-    for (const run of this.#store.unstartedRuns()) wait = Math.min(wait, this.#runner.dueAt(run) - now);
-    this.#timer = setTimeout(() => this.tick(), Math.max(wait, 0) + 5);
+      if (row.status === "active" && row.next_fire_at !== null)
+        wait = Math.min(wait, Math.max(row.next_fire_at, this.#failing.get(`trigger:${row.id}`)?.until ?? 0) - now);
+    for (const run of this.#store.unstartedRuns())
+      wait = Math.min(wait, Math.max(this.#runner.dueAt(run), this.#failing.get(`run:${run.id}`)?.until ?? 0) - now);
+    this.#timer = setTimeout(() => this.tick(), Math.max(wait, floor) + 5);
     (this.#timer as { unref?: () => void }).unref?.();
   }
 }

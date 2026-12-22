@@ -25,6 +25,7 @@ function label(status: string) {
 const KIND_LABEL: Readonly<Record<string, string>> = {
   "memory.review": "Memory Review",
   "session.title": "Chat title",
+  "chat.event": "Chat event",
 };
 const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind;
 
@@ -35,6 +36,7 @@ const DIAGNOSTIC: Readonly<Record<string, string>> = {
   EMPTY_TITLE: "The model gave no usable title",
   SOURCE_UNAVAILABLE: "The chat is no longer available",
   SOURCE_MODEL_UNAVAILABLE: "The chat's model is not available",
+  EVENT_FAILED: "Rei could not process a finished reply",
   ATTEMPT_FAILED: "The attempt failed with no further detail",
   CANCELLED: "Cancelled",
   DISABLED: "Turned off in Settings",
@@ -255,6 +257,7 @@ export function BackgroundActivity({
                     <NativeSelectOption value="">All types</NativeSelectOption>
                     <NativeSelectOption value="memory.review">Memory Review</NativeSelectOption>
                     <NativeSelectOption value="session.title">Chat title</NativeSelectOption>
+                    <NativeSelectOption value="chat.event">Chat event</NativeSelectOption>
                   </NativeSelect>
                 </Field>
                 <Field className="w-auto">

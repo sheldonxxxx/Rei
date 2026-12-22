@@ -378,6 +378,54 @@ export class TriggerRunner {
     this.startQueued(trigger.id);
   }
 
+  // ---- set aside ----------------------------------------------------------------------------------------------------
+
+  /** A trigger that threw each time it was due: pause it, with a failed run that says why, and tell its home chat. */
+  setTriggerAside(trigger: TriggerRow): void {
+    const { store, app } = this.#d;
+    app.tx(() => {
+      const fresh = store.row(trigger.id);
+      if (fresh?.status !== "active") return;
+      const run = store.insertRun({
+        triggerId: trigger.id,
+        scheduledAt: trigger.next_fire_at ?? app.clock.now(),
+        status: "failed",
+        reason: "Rei could not start this trigger at its time. Check its schedule and time zone.",
+        finishedAt: app.clock.now(),
+      });
+      store.setPaused(trigger.id, true, "failures", { log: false });
+      if (run)
+        this.#post(
+          trigger,
+          run,
+          "paused",
+          `Paused "${trigger.name}": Rei could not start it at its time. Check its schedule and time zone, then resume it on the Triggers page.`,
+          null,
+        );
+    });
+    this.deliverNotes();
+  }
+
+  /** A run that threw each time Rei tried to start or finish it: it ends as failed and says so, and frees its trigger. */
+  setRunAside(run: TriggerRunRow): void {
+    const { store, app } = this.#d;
+    app.tx(() => {
+      const trigger = store.row(run.trigger_id);
+      const reason = "Rei hit an error handling this run, so it was stopped.";
+      store.endRun(run.id, { status: "failed", reason, report: null });
+      store.changed(run.trigger_id);
+      const target = run.session_id ?? (trigger && app.agents.getAgent(trigger.agent_id)?.homeSessionId);
+      if (trigger && target)
+        app.queueNotify({
+          event: "trigger_failed",
+          sessionId: target,
+          title: trigger.name,
+          body: `Couldn't ${trigger.name}: ${reason}`,
+          dedupe: `${run.id}:failed${SEEN_SUFFIX}`,
+        });
+    });
+  }
+
   // ---- the home chat -----------------------------------------------------------------------------------------------
 
   /** Queue results for the home assistant; plain notify reminders are posted directly. Call inside a transaction. */
