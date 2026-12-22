@@ -16,7 +16,12 @@ export function providerErrorText(detail: string, status?: number): string {
   return `${PROVIDER_ERROR_PREFIX} ${status === undefined ? "" : `HTTP ${status}: `}${detail}`.trimEnd();
 }
 
+/** Pi's own words in front of the error that ended a compaction the reply was waiting for. */
+const COMPACTION_FAILED = /^(?:Compaction (?:failed|was aborted)|Summarization failed)(?::\s*|$)/;
+
 const MODEL_ERROR_COPY: Record<string, string> = {
+  compaction_failed:
+    "This chat is too long for its model, and Rei could not summarize the earlier messages to make room. Try again, or choose a model with a larger context window.",
   gateway_auth: "The gateway rejected this server's stand-in token.",
   gateway_auth_error: "The model connection is unavailable. Check Settings → Providers.",
   provider_not_connected:
@@ -126,7 +131,15 @@ function mapProviderError(detail: string): ErrorInfo {
 
 /** Turns Pi's recorded failure into safe user-facing copy for chat and the Trace. */
 export function mapModelError(rawText: string | undefined): ErrorInfo {
-  const text = redact(rawText ?? "");
+  let text = redact(rawText ?? "");
+  if (COMPACTION_FAILED.test(text)) {
+    while (COMPACTION_FAILED.test(text)) text = text.replace(COMPACTION_FAILED, "");
+    const cause = mapModelError(text);
+    // The cause where it is known (a rate limit, a stopped gateway); otherwise at least what Rei was doing.
+    return cause.code === "model_error"
+      ? { code: "compaction_failed", message: MODEL_ERROR_COPY.compaction_failed! }
+      : cause;
+  }
   if (text.startsWith(PROVIDER_ERROR_PREFIX)) return mapProviderError(text.slice(PROVIDER_ERROR_PREFIX.length).trim());
   if (text.startsWith(DEADLINE_PREFIX)) {
     const detail = text.slice(DEADLINE_PREFIX.length).trim();
