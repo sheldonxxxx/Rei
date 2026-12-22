@@ -24,6 +24,8 @@ export type ProviderFailureKind =
   | "unreachable"
   /** Certificate validation, which another attempt cannot fix. */
   | "certificate"
+  /** No credential is stored for the provider: only the user can connect it. */
+  | "not-connected"
   /** Anything else; the user's own retry settings apply unchanged. */
   | "other";
 
@@ -50,6 +52,7 @@ export const PROVIDER_GAP_MAX_MS = 10_000;
 
 const CERTIFICATE =
   /(?:ERR_CERT_|ERR_TLS_CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|UNABLE_TO_GET_ISSUER_CERT|CERT_HAS_EXPIRED|CERT_NOT_YET_VALID|CERT_SIGNATURE_FAILURE|CERT_REVOKED|HOSTNAME_MISMATCH|UNKNOWN_CA|certificate (?:verify|validation) failed|self[ -]signed certificate)/i;
+const NOT_CONNECTED = /\bnot_signed_in\b/;
 const UNREACHABLE = /\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|upstream_unreachable)\b/i;
 const SLOW_START = /\bgateway_start_timeout\b|\bdeadline_exceeded:\s*timed out\b/i;
 const TIMEOUT =
@@ -59,6 +62,7 @@ const TIMEOUT =
 export function classifyProviderFailure(text: string | undefined): ProviderFailureKind {
   const value = text ?? "";
   if (CERTIFICATE.test(value)) return "certificate";
+  if (NOT_CONNECTED.test(value)) return "not-connected";
   if (UNREACHABLE.test(value)) return "unreachable";
   if (SLOW_START.test(value)) return "slow-start";
   if (TIMEOUT.test(value)) return "provider";
@@ -73,7 +77,8 @@ const clampRetryAfter = (ms: number | undefined): number | undefined => {
 /**
  * The policy for the attempt that follows `hint`. `now` is the same clock that stamped the hint.
  *
- * - A certificate failure disables retrying: nothing about the next attempt changes the trust store.
+ * - A certificate failure disables retrying: nothing about the next attempt changes the trust store. Nor does another
+ *   attempt connect a provider that is not connected.
  * - An unreachable host gets its own long budget with a 30 s gap, because the outage behind it usually
  *   outlasts the general allowance; a 2xx or a failure of another kind replaces the hint.
  * - A provider-sent 408 or 504 gets ten retries, the schedule opencode uses.
@@ -84,7 +89,7 @@ const clampRetryAfter = (ms: number | undefined): number | undefined => {
 export function retryPolicyFor(base: RetryPolicy, hint: ProviderFailure | undefined, now: number): RetryPolicy {
   if (!base.enabled) return base;
   if (hint === undefined || now - hint.at > RETRY_HINT_TTL_MS || hint.at > now) return base;
-  if (hint.kind === "certificate") return { ...base, enabled: false };
+  if (hint.kind === "certificate" || hint.kind === "not-connected") return { ...base, enabled: false };
 
   const gap = base.maxAgentDelayMs;
   // A user's longer base delay is never shortened by a budget; only the extra headroom is capped.

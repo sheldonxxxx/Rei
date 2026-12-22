@@ -227,6 +227,7 @@ import { readUsage } from "../usage/read.ts";
 import { readSessionUsage, readTopSessionsUsage } from "../usage/sessions.ts";
 import { normalizeAvatar } from "../util/avatar.ts";
 import type { Clock } from "../util/clock.ts";
+import { diskFull, isDiskFull } from "../util/disk-full.ts";
 import { badRequest, HttpError, notFound, unauthenticated } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { classifyError, type Logger } from "../util/log.ts";
@@ -1534,6 +1535,11 @@ export function createApp(deps: AppDeps): Hono {
     if (error instanceof ContractViolation) {
       log.error("http.contract_violation", { requestId: requestIds.get(c.req.raw), route: c.req.routePath });
       return c.json({ error: { code: "contract_violation", message: error.message } }, 500);
+    }
+    if (isDiskFull(error)) {
+      log.error("http.disk_full", { requestId: requestIds.get(c.req.raw), route: c.req.routePath });
+      const full = diskFull();
+      return c.json({ error: full.info() }, full.status as 507);
     }
     log.error("http.error", { requestId: requestIds.get(c.req.raw), route: c.req.routePath, ...classifyError(error) });
     return c.json({ error: { code: "internal_error", message: "Something went wrong on the server." } }, 500);

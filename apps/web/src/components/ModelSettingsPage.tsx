@@ -45,7 +45,15 @@ function parseLimit(text: string): number | null | undefined {
 }
 
 /** Web controls for the model defaults formerly edited in models.json. */
-export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi; embedded?: boolean }) {
+export function ModelSettingsPage({
+  api,
+  embedded = false,
+  onSaved,
+}: {
+  api: SettingsApi;
+  embedded?: boolean;
+  onSaved?: () => void;
+}) {
   const [settings, setSettings] = useState<ModelSettingsResponse | null>(null);
   const [catalog, setCatalog] = useState<ModelsResponse | null>(null);
   const [busy, setBusy] = useState(false);
@@ -199,6 +207,7 @@ export function ModelSettingsPage({ api, embedded = false }: { api: SettingsApi;
       setDrafts({});
       markSaved({ model: next.default, drafts: {} });
       setSaved(true);
+      onSaved?.();
     } catch (reason) {
       setError(describeError(reason));
     } finally {

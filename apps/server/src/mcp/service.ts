@@ -51,6 +51,21 @@ export function defaultClass(annotations: McpToolInfo["annotations"] | null | un
   return "write_external";
 }
 
+/** A tool as its server describes it, without the fields Rei adds for clients: the shape a call is checked against. */
+export type ToolDefinition = McpToolInfo & { [K in Exclude<keyof ConnectorTool, keyof McpToolInfo>]?: never };
+
+/** The server's own definition of a listed tool. The gateway refuses a call whose definition carries anything more. */
+export function toolDefinition(listed: ConnectorTool): ToolDefinition {
+  const {
+    defaultClass: _default,
+    override: _override,
+    effectiveClass: _effective,
+    definitionFingerprint: _print,
+    ...rest
+  } = listed;
+  return rest;
+}
+
 export interface McpDeps {
   store: AppStore;
   approvals: ApprovalStore;
@@ -958,7 +973,7 @@ export class McpService {
     args: Record<string, unknown>,
     stepId: string | undefined,
     guard: {
-      definition: McpToolInfo;
+      definition: ToolDefinition;
       beforeDispatch: () => void;
       confirmationId?: string | undefined;
       signal?: AbortSignal | undefined;
@@ -1033,7 +1048,7 @@ export class McpService {
     connector: Connector,
     tool: string,
     args: Record<string, unknown>,
-    guard: { definition: McpToolInfo; beforeDispatch: () => void; signal?: AbortSignal | undefined },
+    guard: { definition: ToolDefinition; beforeDispatch: () => void; signal?: AbortSignal | undefined },
   ): Promise<McpConnectorCallResult> {
     let client: Client;
     try {

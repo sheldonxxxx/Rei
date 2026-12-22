@@ -66,6 +66,7 @@ import { createSurfaceExtension } from "../surfaces/tools.ts";
 import type { TriggerStore } from "../triggers/store.ts";
 import { createTriggerRunExtension, createTriggersExtension } from "../triggers/tools.ts";
 import type { Clock } from "../util/clock.ts";
+import { diskFull, isDiskFull } from "../util/disk-full.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { createWebExtension, type WebToolsDeps } from "../web/tools.ts";
 import { createAudioTrimState } from "./audio-input.ts";
@@ -297,6 +298,8 @@ export class TreeManager {
   readonly #closing = new Map<string, Promise<boolean>>();
   readonly #closeGeneration = new Map<string, number>();
   readonly #ready = new Map<string, OpenTree>();
+  /** Trees whose store failed while they were open, until they open again. */
+  readonly #failed = new Set<string>();
   /** Keeps each run's model calls on one prefix (home window start, mid-run section updates). */
   readonly #pins = new RunPins();
   /** Each open tree's connector tool registration, replaced in place when what its agents may use changes. */
@@ -456,6 +459,7 @@ export class TreeManager {
       pending = this.#openNow(treeId).then(
         (tree) => {
           this.#ready.set(treeId, tree);
+          this.#failed.delete(treeId);
           return tree;
         },
         (error) => {
@@ -884,9 +888,18 @@ export class TreeManager {
               this.#checkHomeBudget(ts);
           }
         },
-        end: () => undefined,
+        // Its store failed: Pi runs nothing in it any more, so only a fresh opening brings its chats back.
+        end: (end) => {
+          if (end.kind === "failed") this.#dropFailed(tree, end.error);
+        },
       });
-      d.store.markTreeOpened(treeId);
+      try {
+        d.store.markTreeOpened(treeId);
+      } catch (error) {
+        if (!isDiskFull(error)) throw error;
+        // Without the mark an unfinished run would not be picked up again; a chat that is only read needs none.
+        if (row.work_in_flight) throw diskFull();
+      }
       for (const session of rows) {
         let conv: Conversation | undefined;
         if (session.pi_conversation_id === null) {
@@ -1284,6 +1297,30 @@ export class TreeManager {
     };
   }
 
+  /**
+   * A tree whose store failed (a full disk, a read error) is closed at once: every call on it would fail for as long as
+   * it stayed open. The next request that needs the chat opens it again, and so does the tick, for a run it left behind.
+   */
+  #dropFailed(tree: OpenTree, error: unknown): void {
+    if (this.#ready.get(tree.id) !== tree) return;
+    this.#d.log.error("tree.failed", { treeId: tree.id, diskFull: isDiskFull(error), ...classifyError(error) });
+    this.#failed.add(tree.id);
+    this.close(tree.id, true).catch((cause: unknown) =>
+      this.#d.log.warn("tree.failed_close", { treeId: tree.id, ...classifyError(cause) }),
+    );
+  }
+
+  /** Opens the trees whose store failed again, so the runs they left behind go on; one that cannot open yet waits. */
+  async reopenFailed(): Promise<void> {
+    for (const treeId of [...this.#failed]) {
+      if (this.#d.store.treeRow(treeId)?.state !== "live") this.#failed.delete(treeId);
+      else
+        await this.open(treeId).catch((error: unknown) =>
+          this.#d.log.debug("tree.reopen_failed", { treeId, ...classifyError(error) }),
+        );
+    }
+  }
+
   /** Closes a tree. Refuses (returns false) while a run is unfinished, unless `force` (shutdown: Pi resumes it next start). */
   close(treeId: string, force = false): Promise<boolean> {
     const running = this.#closing.get(treeId);
@@ -1330,6 +1367,12 @@ export class TreeManager {
     }
     const working = this.#d.store.hasWork(treeId);
     this.#d.store.runs.dropTree(treeId);
+    if (this.#failed.has(treeId)) {
+      // A failed store says nothing about its tasks, and may have no room to note the close: `work_in_flight` stays set
+      // from the opening, so a restart recovers the tree too.
+      await tree.harness.close(context).catch(() => undefined);
+      return true;
+    }
     // Pi keeps its own timers for sleeping tasks while the tree is open; once closed, the tick reopens it when due.
     const wake = tree.harness.wake();
     this.#d.store.recordTreeClose(treeId, wake.at ?? null, working || wake.active);

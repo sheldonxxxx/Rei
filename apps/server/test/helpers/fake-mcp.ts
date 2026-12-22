@@ -1,5 +1,6 @@
 // A fake gateway for the connectors' routes (/mcp/*): connectors, their tools, and calls, recorded.
 import type { GatewayConnector, McpCallResult, McpToolInfo } from "@rei/protocol";
+import { canonicalJson } from "../../src/policy/decision.ts";
 
 export interface McpCallSeen {
   connector: string;
@@ -21,6 +22,17 @@ export const tool = (
   description,
   inputSchema: { type: "object", properties: { q: { type: "string" } } },
   annotations,
+});
+
+/** The public identity of a connector that the real gateway compares (`callIdentity` in its connectors.ts). */
+const callIdentity = (c: GatewayConnector) => ({
+  id: c.id,
+  name: c.name,
+  url: c.url,
+  auth: c.auth,
+  tokenHeader: c.tokenHeader,
+  status: c.status,
+  createdAt: c.createdAt,
 });
 
 export class FakeMcpGateway {
@@ -111,6 +123,14 @@ export class FakeMcpGateway {
         return json({ tools: this.tools.get(id) ?? [], fetchedAt: 5 });
       }
       if (m[2] === "/call") {
+        // As the real gateway does: the call must carry the connector and the tool exactly as they are now.
+        const current = (this.tools.get(id) ?? []).filter((t) => t.name === body.tool);
+        if (
+          current.length !== 1 ||
+          canonicalJson(body.expected?.connector) !== canonicalJson(callIdentity(c)) ||
+          canonicalJson(body.expected?.tool) !== canonicalJson(current[0])
+        )
+          return err(409, "tool_changed", "The connector or tool definition changed after authorization.");
         const seen: McpCallSeen = {
           connector: id,
           tool: body.tool,

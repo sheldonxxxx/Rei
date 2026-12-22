@@ -6,10 +6,27 @@ import { readConfig } from "./node/config.ts";
 import { deviceLinkUpgrade } from "./node/device-link.ts";
 import { createNodeHost } from "./node/host.ts";
 import { attachUpgrades } from "./node/upgrades.ts";
+import { waitForRoom } from "./node/wait-for-room.ts";
+import { surviveDiskFull } from "./util/disk-full.ts";
+import { createLogger } from "./util/log.ts";
 
 const config = readConfig();
+// As the container's first process, Node gets no default action for these signals: until the server is up, just exit.
+const exit = () => process.exit(0);
+process.on("SIGTERM", exit);
+process.on("SIGINT", exit);
+await waitForRoom({
+  dataDir: config.dataDir,
+  host: config.host,
+  port: config.port,
+  log: createLogger((line) => process.stdout.write(`${line}\n`), undefined, config.logLevel),
+});
+process.off("SIGTERM", exit);
+process.off("SIGINT", exit);
 const host = await createNodeHost(config);
 await host.plane.start();
+// Only once it is up: a start that fails halfway must end, not carry on without its missing parts.
+surviveDiskFull(process, host.log);
 
 // Node's default gives a request 5 minutes to arrive in full, which a 1 GiB upload over a slow link can miss. An hour
 // covers about 300 KB/s; headers still have to arrive within Node's own 60 seconds.

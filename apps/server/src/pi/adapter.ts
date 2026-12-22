@@ -286,6 +286,7 @@ export class PiAdapter implements SessionHost {
       // open, without waiting for a restart or a connector change.
       await this.#trees.retryConnectors();
       await this.#trees.closeIdle(this.#o.idleCloseMs);
+      await this.#trees.reopenFailed();
       for (const treeId of this.#store.dueTrees(this.#clock.now()))
         await this.#trees.open(treeId).catch(() => undefined);
       await this.deliverReports();

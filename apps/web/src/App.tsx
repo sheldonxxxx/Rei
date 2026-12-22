@@ -39,6 +39,8 @@ export function App() {
   const [passkeys, setPasskeys] = useState(false);
   const [phase, setPhase] = useState<Phase>("loading");
   const [generation, setGeneration] = useState(0);
+  /** Why the server answers but cannot open: it waits for room on its disk. */
+  const [diskFull, setDiskFull] = useState<string>();
 
   // Any 401 from the API drops back to the login screen.
   const onUnauthorized = useCallback(() => {
@@ -55,7 +57,8 @@ export function App() {
       setTotpEnabled(s.totpEnabled);
       setPasskeys(s.passkeys === true);
       setPhase(s.setupRequired ? "setup" : s.signedIn ? "ready" : "login");
-    } catch {
+    } catch (error) {
+      setDiskFull(error instanceof ApiError && error.code === "disk_full" ? error.message : undefined);
       setPhase("unreachable");
     }
   }, [api]);
@@ -73,7 +76,10 @@ export function App() {
   }
   if (phase === "unreachable") {
     return (
-      <AuthCard title="Can't reach the server" subtitle="Check your connection and try again.">
+      <AuthCard
+        title={diskFull ? "The disk is full" : "Can't reach the server"}
+        subtitle={diskFull ?? "Check your connection and try again."}
+      >
         <button type="button" className="btn primary" onClick={() => void refresh()}>
           Retry
         </button>
