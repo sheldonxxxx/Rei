@@ -9,7 +9,7 @@ import {
   type SpaceFeedStatus,
 } from "@rei/protocol";
 import type { Db } from "../db/db.ts";
-import type { McpService } from "../mcp/service.ts";
+import { type McpService, type ToolDefinition, toolDefinition } from "../mcp/service.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
 import { badRequest, HttpError, Invalid, notFound } from "../util/errors.ts";
@@ -240,7 +240,7 @@ export class SpaceFeedRunner {
     toolName: string,
   ): Promise<{
     connector: Awaited<ReturnType<McpService["list"]>>[number];
-    definition: Awaited<ReturnType<McpService["tools"]>>["tools"][number];
+    definition: ToolDefinition;
   }> {
     if (!this.#mcp) throw new HttpError(503, "unavailable", "MCP connectors are unavailable.");
     if (agentId && !this.#store.agents.agentCanUseConnector(agentId, connectorId)) {
@@ -250,16 +250,16 @@ export class SpaceFeedRunner {
     const connector = connectors.find((c) => c.id === connectorId);
     if (!connector) throw notFound("Connector not found.");
     const { tools } = await this.#mcp.tools(connectorId, false);
-    const definition = tools.find((t) => t.name === toolName);
-    if (!definition) throw notFound(`Tool "${toolName}" was not found on connector "${connector.name}".`);
-    const isReadOnly = definition.annotations.readOnlyHint === true || definition.effectiveClass === "read_external";
+    const listed = tools.find((t) => t.name === toolName);
+    if (!listed) throw notFound(`Tool "${toolName}" was not found on connector "${connector.name}".`);
+    const isReadOnly = listed.annotations.readOnlyHint === true || listed.effectiveClass === "read_external";
     if (!isReadOnly) {
       throw badRequest(
         "bad_request",
         `Connector tool "${toolName}" is not read-only and cannot be used as a Space feed.`,
       );
     }
-    return { connector, definition };
+    return { connector, definition: toolDefinition(listed) };
   }
 
   /**
