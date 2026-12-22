@@ -1554,10 +1554,23 @@ function addAgentHomeModel(db: Db): void {
     db.exec("ALTER TABLE agents ADD COLUMN home_model TEXT");
 }
 
+/**
+ * Deleting a chat, a step or a review asks, for each trace file it used, whether another step still uses it. Without
+ * these each question read the whole table, and deleting a long chat stopped the server for seconds.
+ */
+function addTraceBlobIndexes(db: Db): void {
+  db.exec(`
+CREATE INDEX IF NOT EXISTS steps_payload_blob ON steps (payload_blob) WHERE payload_blob IS NOT NULL;
+CREATE INDEX IF NOT EXISTS steps_response_blob ON steps (response_blob) WHERE response_blob IS NOT NULL;
+CREATE INDEX IF NOT EXISTS step_images_blob ON step_images (blob);
+`);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
   { id: 3, name: "an agent's home chat model", up: addAgentHomeModel },
+  { id: 4, name: "indexes to find which steps use a trace file", up: addTraceBlobIndexes },
 ];
 
 /**

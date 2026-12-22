@@ -170,4 +170,78 @@ describe("SpaceService & JSON-Pointer mutations", () => {
     expect(spaces.purgeExpiredTrash()).toBe(1);
     expect(store.agents.agentAllowedSpaceIds(agent.id)).toEqual([]);
   });
+
+  it("stores one small row per direct edit, however large the Space, and still answers a repeated request", async () => {
+    server = await startSignedIn();
+    const store = server.host.plane.store;
+    const spaces = new SpaceService(store);
+    const notes = "A long note. ".repeat(500);
+    const { space } = spaces.create({
+      title: "Packing",
+      components: [
+        { id: "root", component: "Column", children: ["notes", "done"] },
+        { id: "notes", component: "Text", text: { "@path": "/notes" } },
+        { id: "done", component: "CheckBox", label: "Done", value: { "@path": "/done" } },
+      ],
+      dataModel: { notes, done: false },
+      context: USER,
+    });
+    const edit = (n: number) =>
+      spaces.mutate(space.id, { requestId: `req_${n}`, baseRevision: n, op: "toggle", path: "/done" });
+    for (let n = 1; n <= 20; n++) edit(n);
+
+    const saved = store.db.get<{ rows: number; chars: number }>(
+      "SELECT COUNT(*) AS rows, SUM(LENGTH(result_json)) AS chars FROM space_requests WHERE space_id = ?",
+      space.id,
+    )!;
+    expect(saved.rows).toBe(20);
+    expect(saved.chars).toBeLessThan(20 * 100);
+
+    // Repeating the first request changes nothing and shows the Space as it is now.
+    const repeated = edit(1);
+    expect(repeated.space.revision).toBe(21);
+    expect(repeated.dataModel).toEqual({ notes, done: false });
+
+    // A request saved by an earlier release, with its whole answer, still counts as applied.
+    store.db.run(
+      "UPDATE space_requests SET result_json = ? WHERE space_id = ? AND request_id = 'req_2'",
+      JSON.stringify(repeated),
+      space.id,
+    );
+    expect(edit(2).space.revision).toBe(21);
+  });
+
+  it("lists revisions without their snapshots and returns a snapshot when one revision is read", async () => {
+    server = await startSignedIn();
+    const spaces = new SpaceService(server.host.plane.store);
+    const { space } = spaces.create({
+      title: "Canvas",
+      viewKind: "canvas",
+      canvasHtml: "<p>First</p>",
+      dataModel: { count: 1 },
+      context: USER,
+    });
+    const detail = spaces.mutate(space.id, {
+      requestId: "req_1",
+      baseRevision: 1,
+      op: "set",
+      path: "/count",
+      value: 2,
+    });
+    expect(detail.canvasHtml).toBe("<p>First</p>");
+    expect(detail.revisions.map((r) => [r.revision, r.changedPaths])).toEqual([
+      [2, ["/count"]],
+      [1, expect.any(Array)],
+    ]);
+    for (const listed of detail.revisions) {
+      expect(listed).not.toHaveProperty("components");
+      expect(listed).not.toHaveProperty("dataModel");
+      expect(listed).not.toHaveProperty("canvasHtml");
+    }
+    expect(spaces.getRevision(space.id, 1)).toMatchObject({
+      revision: 1,
+      dataModel: { count: 1 },
+      canvasHtml: "<p>First</p>",
+    });
+  });
 });

@@ -210,6 +210,31 @@ describe("numbered schema steps", () => {
     }
   });
 
+  it("finds which steps use a trace file through an index, also in a database that had none", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      initializeDatabase(db, () => 1);
+      db.exec("DROP INDEX steps_payload_blob; DROP INDEX steps_response_blob; DROP INDEX step_images_blob");
+      db.run("DELETE FROM schema_migrations WHERE id = 4");
+      expect(initializeDatabase(db, () => 2)).toBe(false);
+      const plan = (sql: string, ...params: string[]) =>
+        db
+          .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...params)
+          .map((row) => row.detail)
+          .join("\n");
+      // The two questions deleting a chat asks for every trace file it used (AppStore.purgeSessions).
+      const steps = plan("SELECT 1 AS x FROM steps WHERE payload_blob = ? OR response_blob = ? LIMIT 1", "a", "a");
+      expect(steps).toContain("steps_payload_blob");
+      expect(steps).toContain("steps_response_blob");
+      expect(steps).not.toContain("SCAN");
+      const images = plan("SELECT 1 AS x FROM step_images WHERE blob = ? LIMIT 1", "a");
+      expect(images).toContain("step_images_blob");
+      expect(images).not.toContain("SCAN");
+    } finally {
+      db.close();
+    }
+  });
+
   it("runs only the steps a database has not had, in order, and leaves a newer release's steps alone", () => {
     const db = openSqliteDb(":memory:");
     try {
