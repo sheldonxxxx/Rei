@@ -177,21 +177,24 @@ export class BackgroundMemoryReview {
     if (!store.sessions.getSessionRow(sessionId)) return;
     for (;;) {
       const rows = store.db.all<SourceRow>(
-        "SELECT * FROM memory_review_sources WHERE session_id=? AND job_id IS NULL ORDER BY seq LIMIT ?",
+        "SELECT * FROM memory_review_sources WHERE session_id=? AND job_id IS NULL ORDER BY created_at,seq LIMIT ?",
         sessionId,
         this.everyNTurns(),
       );
       if (rows.length < this.everyNTurns()) break;
+      // By when they were said: a message whose event was delivered late still comes before the newer ones, and the
+      // review reads the chat up to the newest.
       const last = rows.at(-1)!;
+      const seqs = rows.map((row) => row.seq);
       const id = background.enqueue({
         kind: "memory.review",
-        dedupe: `memory.review:${sessionId}:${rows[0]!.seq}:${last.seq}`,
+        dedupe: `memory.review:${sessionId}:${Math.min(...seqs)}:${Math.max(...seqs)}`,
         sessionId,
         agentId: last.agent_id,
         payload: {
           sourceRunId: last.run_id,
           cut: last.cut_entry_id,
-          through: last.seq,
+          through: Math.max(...seqs),
           provider: last.provider,
           model: last.model,
         },

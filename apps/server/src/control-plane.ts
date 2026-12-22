@@ -746,7 +746,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     fetchImpl: deps.fetchImpl,
     tickMs: Math.min(config.tickMs, 15_000),
   });
-  const background = new BackgroundTaskService(store);
+  const background = new BackgroundTaskService(store, log);
   const memoryMaintenance = new BackgroundMemoryReview({
     store,
     lines: memory.lines,

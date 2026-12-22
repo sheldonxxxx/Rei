@@ -1,5 +1,6 @@
 import { GLOBAL_STREAM } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
+import type { Logger } from "../util/log.ts";
 
 export interface LifecycleEvent {
   id: string;
@@ -63,6 +64,14 @@ export interface TaskOptions {
   /** Called in the transaction that marks the task failed, once its tries are used up. */
   onGiveUp?(job: BackgroundJob, diagnostic: string): void;
 }
+/** Waits between the tries of a chat event whose subscriber throws; after the last one it is set aside, visibly. */
+export const EVENT_WAITS_MS: readonly number[] = [0, 1_000, 10_000, 60_000, 300_000];
+/** The task a chat event that was set aside becomes: failed from the start, so it shows why and Retry delivers it. */
+export const EVENT_TASK = "chat.event";
+const DAY = 86_400_000;
+const codeOf = (error: unknown, fallback: string): string =>
+  error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : fallback;
+
 export type TaskHandler = (job: BackgroundJob, context: TaskContext) => Promise<TaskOutcome>;
 
 /** One executor for registered background work. Delivery acknowledges only committed handler effects. */
@@ -74,8 +83,13 @@ export class BackgroundTaskService {
   #timer: ReturnType<typeof setInterval> | undefined;
   #stopped = true;
   readonly store: AppStore;
-  constructor(store: AppStore) {
+  readonly #log: Logger | undefined;
+  /** Events a subscriber threw on, by subscriber and event, until one works or is set aside. */
+  readonly #failing = new Map<string, { tries: number; until: number }>();
+  constructor(store: AppStore, log?: Logger) {
     this.store = store;
+    this.#log = log;
+    this.register(EVENT_TASK, (job, task) => this.#redeliver(job, task));
   }
   subscribe(id: string, handler: (event: LifecycleEvent) => void): void {
     if (this.subscribers.has(id)) throw new Error("DUPLICATE_SUBSCRIBER");
@@ -137,18 +151,27 @@ export class BackgroundTaskService {
       clock.now(),
     );
     for (const [handler, consume] of this.subscribers) {
+      // Events of one chat are taken in order: while one waits for its next try, the later ones of that chat wait too.
+      const waiting = new Set<string>();
       const events = db.all<LifecycleEvent>(
         "SELECT e.* FROM lifecycle_outbox e WHERE NOT EXISTS(SELECT 1 FROM lifecycle_deliveries d WHERE d.event_id=e.id AND d.handler=?) ORDER BY e.created_at,e.rowid LIMIT 100",
         handler,
       );
       for (const event of events) {
+        if (waiting.has(event.session_id)) continue;
+        const key = `${handler} ${event.id}`;
+        if ((this.#failing.get(key)?.until ?? 0) > clock.now()) {
+          waiting.add(event.session_id);
+          continue;
+        }
         try {
           this.store.tx(() => {
             consume(event);
             db.run("INSERT OR IGNORE INTO lifecycle_deliveries(event_id,handler) VALUES(?,?)", event.id, handler);
           });
-        } catch {
-          break;
+          this.#failing.delete(key);
+        } catch (error) {
+          if (!this.#eventFailed(key, handler, event, error)) waiting.add(event.session_id);
         }
       }
     }
@@ -187,6 +210,72 @@ export class BackgroundTaskService {
       const promise = this.#execute(claimed, handler, abort).finally(() => this.active.delete(job.id));
       this.active.set(job.id, { abort, promise, fence: claimed.fence });
     }
+  }
+  /** Notes a failed delivery; true once the event was set aside, so the chat's later events go on. */
+  #eventFailed(key: string, handler: string, event: LifecycleEvent, error: unknown): boolean {
+    const { db, clock } = this.store;
+    const tries = (this.#failing.get(key)?.tries ?? 0) + 1;
+    const code = codeOf(error, "EVENT_FAILED");
+    this.#log?.error("background.event_failed", {
+      eventId: event.id,
+      kind: event.kind,
+      handler,
+      tries,
+      error: error instanceof Error ? error.name : "error",
+    });
+    const wait = EVENT_WAITS_MS[tries - 1];
+    this.#failing.set(key, { tries, until: clock.now() + (wait ?? EVENT_WAITS_MS.at(-1)!) });
+    if (wait !== undefined) return false;
+    try {
+      this.store.tx(() => {
+        db.run("INSERT OR IGNORE INTO lifecycle_deliveries(event_id,handler) VALUES(?,?)", event.id, handler);
+        const session = this.store.sessions.getSessionRow(event.session_id);
+        // A chat that is gone has nothing left to deliver to.
+        if (!session) return;
+        db.run(
+          "INSERT OR IGNORE INTO background_jobs(id,kind,dedupe,session_id,agent_id,payload,status,created_at,finished_at,diagnostic) VALUES(?,?,?,?,?,?,'failed',?,?,?)",
+          `bg_${crypto.randomUUID()}`,
+          EVENT_TASK,
+          `${EVENT_TASK}:${key}`,
+          event.session_id,
+          event.agent_id,
+          JSON.stringify({ handler, eventId: event.id }),
+          event.created_at,
+          clock.now(),
+          code,
+        );
+        this.store.events.append(GLOBAL_STREAM, { type: "background.changed" });
+        this.store.queueNotify({
+          event: "system_problem",
+          sessionId: "",
+          title: "Rei could not process a finished reply",
+          body: `A background step after a reply in "${session.title}" kept failing, so Rei went on without it. The chat is not affected. Retry it in Background Activity.`,
+          dedupe: `chat_event:${Math.floor(clock.now() / DAY)}`,
+        });
+      });
+    } catch (cause) {
+      this.#log?.error("background.set_aside_failed", {
+        eventId: event.id,
+        handler,
+        error: cause instanceof Error ? cause.name : "error",
+      });
+      return false;
+    }
+    this.#failing.delete(key);
+    return true;
+  }
+  /** Retry on an event that was set aside: its subscriber gets it again. */
+  async #redeliver(job: BackgroundJob, task: TaskContext): Promise<TaskOutcome> {
+    const { handler, eventId } = JSON.parse(job.payload) as { handler?: string; eventId?: string };
+    const consume = this.subscribers.get(handler ?? "");
+    const event = this.store.db.get<LifecycleEvent>("SELECT * FROM lifecycle_outbox WHERE id=?", eventId ?? "");
+    if (!consume || !event) return { status: "skipped", result: { reason: "EVENT_GONE" } };
+    this.store.tx(() => {
+      task.assertLive();
+      consume(event);
+      task.complete({ status: "succeeded" });
+    });
+    return { status: "succeeded" };
   }
   async #execute(job: BackgroundJob, handler: TaskHandler, abort: AbortController): Promise<void> {
     const { db, clock } = this.store;
@@ -249,7 +338,7 @@ export class BackgroundTaskService {
             : wait.delay === undefined
               ? "failed"
               : "queued";
-        const code = error instanceof Error && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : "ATTEMPT_FAILED";
+        const code = codeOf(error, "ATTEMPT_FAILED");
         const diagnostic =
           error instanceof TaskFailure && error.detail
             ? `${code}: ${error.detail.replace(/\s+/g, " ").slice(0, 300)}`
