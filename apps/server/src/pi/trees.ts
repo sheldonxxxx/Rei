@@ -96,6 +96,7 @@ import {
   parseModelsConfig,
 } from "./model-config.ts";
 import type { ModelRuntime } from "./models.ts";
+import { messagesToStrip, withoutPictures } from "./older-images.ts";
 import { createPolicyExtension, type ToolCatalog } from "./policy-ext.ts";
 import { createRecallRouterExtension } from "./recall-router.ts";
 import { type RetryPolicy, retryHints } from "./retry-policy.ts";
@@ -525,7 +526,9 @@ export class TreeManager {
       prepareMessages: (info, messages, other, window, midConversationSystem) => {
         const { runId, sessionId } = info;
         const ts = sessionId ? holder.tree?.session(sessionId) : undefined;
-        return homeMessages(
+        // Chosen from the whole chat, before the home window: the choice then does not move when the window does.
+        const stripped = Array.isArray(messages) ? messagesToStrip(messages) : new Set();
+        const prepared = homeMessages(
           d.store,
           sessionId,
           runId,
@@ -555,6 +558,7 @@ export class TreeManager {
             ...(ts?.home && runId ? { compact: () => this.#checkHomeBudget(ts, true) } : {}),
           },
         );
+        return withoutPictures(prepared, stripped);
       },
       refuse: (info) => this.loopGuard(info.runId),
       ...(d.gatewayUrl !== undefined ? { gatewayUrl: d.gatewayUrl } : {}),
