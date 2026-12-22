@@ -1,6 +1,7 @@
 import type { ClientKind } from "@rei/protocol";
 import type { Db } from "../db/db.ts";
 import type { Clock } from "../util/clock.ts";
+import { isDiskFull } from "../util/disk-full.ts";
 import { randomBase32, randomBytes, sha256, sha256Hex, timingSafeEqual, toBase64Url } from "../util/encoding.ts";
 import { HttpError } from "../util/errors.ts";
 import type { Logger } from "../util/log.ts";
@@ -574,18 +575,24 @@ export class AuthService {
     const row = this.#db.get<DeviceRow>("SELECT * FROM auth_sessions WHERE token_hash = ?", hash);
     const now = this.#clock.now();
     if (!row || row.revoked_at !== null || row.expires_at <= now) return undefined;
-    if (now - row.last_seen_at > SLIDE_AFTER_MS) {
-      this.#db.run(
-        "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?",
-        now,
-        now + SESSION_TTL_MS,
-        hash,
-      );
-      row.last_seen_at = now;
-    }
-    if (row.label === "" && label) {
-      row.label = label.slice(0, 60);
-      this.#db.run("UPDATE auth_sessions SET label = ? WHERE token_hash = ?", row.label, hash);
+    try {
+      if (now - row.last_seen_at > SLIDE_AFTER_MS) {
+        this.#db.run(
+          "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE token_hash = ?",
+          now,
+          now + SESSION_TTL_MS,
+          hash,
+        );
+        row.last_seen_at = now;
+      }
+      if (row.label === "" && label) {
+        row.label = label.slice(0, 60);
+        this.#db.run("UPDATE auth_sessions SET label = ? WHERE token_hash = ?", row.label, hash);
+      }
+    } catch (error) {
+      // The credential is good whether or not this could be noted: a full disk must not lock the user out of what they
+      // can still read, such as what takes the space.
+      if (!isDiskFull(error)) throw error;
     }
     return toDevice(row);
   }

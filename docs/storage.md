@@ -116,6 +116,10 @@ The search service's index, the sandbox's volumes and the backup repository are 
 
 **Low disk.** Every ten minutes Rei reads the free space. Under 5 GB, or a tenth of a smaller disk, it sends one notification, and another only after there was clearly more room in between.
 
+**Full disk.** Rei keeps running when a write finds no room. What needs no write still works, such as reading chats and Settings → Storage; everything else is refused with `507 disk_full` and a message that says so. A chat whose own database could not be written is closed and opened again, and an unfinished reply goes on once there is room. SQLite needs room to delete too, so free some space on the host first.
+
+A start needs about 8 MB. With less, Rei does not fail and restart over and over: it answers every request at its address with `503 disk_full` (a short page in a browser), checks again every five seconds, and starts by itself once there is room. The container shows as unhealthy meanwhile, and `rei doctor` names the reason.
+
 **Age limit for traces.** Off unless you set one: a trace is then kept until its chat is deleted. With a limit (7 to 3,650 days), Rei removes what older model and tool calls sent and received, in small batches, within ten minutes of the change and then once a day. Steps keep their times, tokens and summaries, and chats are not touched. It cannot be undone, except from a backup ([ADR 0038](adr/0038-traces-may-have-an-age-limit.md)).
 
 A request that cannot be stored does not stop its reply. The step then has no request, and the log says `trace.request_not_stored`.

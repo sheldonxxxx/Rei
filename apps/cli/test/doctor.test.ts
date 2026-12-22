@@ -170,6 +170,9 @@ describe("doctor", () => {
     const down = await diagnose({ appDown: true });
     expect(down.code).toBe(1);
     expect(down.rig.out.text).toMatch(/FAIL {1}app +http:\/\/localhost:8787 does not answer/);
+    const full = await diagnose({ diskFull: true });
+    expect(full.code).toBe(1);
+    expect(full.rig.out.text).toMatch(/FAIL {1}app +http:\/\/localhost:8787 is waiting: the disk Rei uses is full/);
     const moved = await diagnose({ env: { REI_PUBLISH: "0.0.0.0:9000" } });
     expect(moved.rig.fetched).toEqual(["http://127.0.0.1:9000/api/health"]);
     expect(moved.rig.out.text).toContain("http://localhost:9000 answers");

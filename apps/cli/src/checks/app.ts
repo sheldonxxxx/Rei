@@ -11,7 +11,12 @@ export async function appHealth(ctx: Ctx): Promise<CheckResult> {
   const { url, fetchBase } = appUrls(ctx);
   try {
     const res = await ctx.fetch(`${fetchBase}/api/health`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-    const body = (await res.json()) as { ok?: boolean };
+    const body = (await res.json()) as { ok?: boolean; error?: { code?: string } };
+    if (body.error?.code === "disk_full")
+      return fail(
+        `${url} is waiting: the disk Rei uses is full`,
+        "free some space; Rei starts by itself once there is room",
+      );
     return res.ok && body.ok === true
       ? ok(`${url} answers`)
       : fail(`${url} answered ${res.status}`, "see the docker compose logs of control and edge");

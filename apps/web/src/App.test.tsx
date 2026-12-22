@@ -2,7 +2,7 @@ import type { Agent, GlobalEvent, Session } from "@rei/protocol";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
-import { Main } from "./App.tsx";
+import { App, Main } from "./App.tsx";
 import type { Api } from "./api/client.ts";
 import { currentRoute, navigate } from "./lib/route.ts";
 import { ThemeProvider } from "./lib/theme.tsx";
@@ -114,6 +114,28 @@ function setup(api: Partial<Record<keyof Api, unknown>> = {}, home = false) {
     ); // none on a page
   });
 }
+
+describe("App: the server cannot be opened", () => {
+  const answer = (status: number, body: unknown) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(body, { status })),
+    );
+
+  it("says the disk is full, in the server's words, when that is what it waits for", async () => {
+    answer(507, { error: { code: "disk_full", message: "The disk Rei uses is full. Free some space." } });
+    render(<App />);
+    expect(await screen.findByText("The disk is full")).toBeTruthy();
+    expect(screen.getByText("The disk Rei uses is full. Free some space.")).toBeTruthy();
+    expect(screen.queryByText("Can't reach the server")).toBeNull();
+  });
+
+  it("blames the connection for anything else", async () => {
+    answer(500, { error: { code: "internal_error", message: "Something went wrong on the server." } });
+    render(<App />);
+    expect(await screen.findByText("Can't reach the server")).toBeTruthy();
+  });
+});
 
 describe("Main: the open chat is removed", () => {
   it("goes back to the list and says so, when the server deletes it", async () => {

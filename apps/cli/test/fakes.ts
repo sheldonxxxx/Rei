@@ -467,6 +467,8 @@ export interface RigOptions extends StackOptions {
   /** What the app answers: undefined = account exists. */
   setupRequired?: boolean;
   appDown?: boolean;
+  /** The app waits for room on its disk before it starts. */
+  diskFull?: boolean;
   /** An already set-up checkout: node_modules, secrets, .env. With `image`, an already set-up REI_HOME. */
   checkout?: boolean;
   /** An npm installation (image mode): REI_HOME at HOME_REI, the package's files at ASSETS, this CLI at `version`. */
@@ -528,6 +530,7 @@ export function makeRig(o: RigOptions = {}): Rig {
       return Response.json({ name: "rei-ai", version: o.registry });
     }
     if (o.appDown) throw new TypeError("fetch failed");
+    if (o.diskFull) return Response.json({ error: { code: "disk_full", message: "full" } }, { status: 503 });
     if (url.endsWith("/api/health")) return Response.json({ ok: true });
     if (url.endsWith("/api/auth/state"))
       return Response.json({ setupRequired: o.setupRequired ?? false, signedIn: false });
