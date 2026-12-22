@@ -4,7 +4,10 @@
 // - When the browser gives up (readyState CLOSED, e.g. a non-200 answer) we create a NEW EventSource after a backoff. That one
 //   has no Last-Event-ID, so the server sends a fresh snapshot, which the reducers accept as authoritative.
 // - The server pings every 15 s; if nothing at all arrives for `staleMs` we assume a dead connection (common on mobile) and reopen.
+// - A tab you cannot see lets go of its streams when another tab needs the connections, and opens them again when you
+//   come back to it (see liveTabs.ts).
 import { CLIENT_QUERY, clientIdHeader, PING_INTERVAL_MS } from "@rei/protocol";
+import { joinLiveTabs } from "./liveTabs.ts";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
 
@@ -33,6 +36,8 @@ export interface ConnectionOptions {
 }
 
 const CLOSED = 2;
+/** A paused stream that is open again within this long never shows as reconnecting. */
+const QUIET_RESUME_MS = 1_000;
 
 export function defaultBackoff(attempt: number): number {
   const base = Math.min(30_000, 1000 * 2 ** attempt);
@@ -54,6 +59,8 @@ export function openStream(opts: ConnectionOptions): { close: () => void } {
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let stopped = false;
+  let paused = false;
+  let quiet: ReturnType<typeof setTimeout> | undefined;
   let status: ConnectionStatus = "connecting";
 
   const setStatus = (s: ConnectionStatus) => {
@@ -76,8 +83,13 @@ export function openStream(opts: ConnectionOptions): { close: () => void } {
       start();
     }, staleMs);
   };
+  const clearQuiet = () => {
+    if (quiet !== undefined) clearTimeout(quiet);
+    quiet = undefined;
+  };
   const teardown = () => {
     clearWatchdog();
+    clearQuiet();
     if (es) {
       es.onopen = null;
       es.onerror = null;
@@ -101,11 +113,12 @@ export function openStream(opts: ConnectionOptions): { close: () => void } {
   };
 
   function start() {
-    if (stopped) return;
+    if (stopped || paused) return;
     const source = create(opts.url);
     es = source;
     source.onopen = () => {
       attempt = 0;
+      clearQuiet();
       setStatus("connected");
       armWatchdog();
     };
@@ -131,7 +144,7 @@ export function openStream(opts: ConnectionOptions): { close: () => void } {
 
   // Coming back to the app (tab visible, network back): do not wait out a long backoff.
   const wake = () => {
-    if (stopped || status === "connected") return;
+    if (stopped || paused || status === "connected") return;
     if (retryTimer !== undefined) {
       clearTimeout(retryTimer);
       retryTimer = undefined;
@@ -145,11 +158,29 @@ export function openStream(opts: ConnectionOptions): { close: () => void } {
   if (typeof window !== "undefined") window.addEventListener("online", wake);
   if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
 
+  const tab = joinLiveTabs(
+    () => {
+      if (stopped || paused) return;
+      paused = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      teardown();
+    },
+    () => {
+      if (stopped || !paused) return;
+      paused = false;
+      attempt = 0;
+      start();
+      quiet = setTimeout(() => setStatus("reconnecting"), QUIET_RESUME_MS);
+    },
+  );
+  paused = !tab.active;
   start();
 
   return {
     close() {
       stopped = true;
+      tab.stop();
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       teardown();
       if (typeof window !== "undefined") window.removeEventListener("online", wake);
