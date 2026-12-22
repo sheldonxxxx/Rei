@@ -1,6 +1,5 @@
 // web_fetch always requests isolated browser reading through the shared reader.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type EngineRequest,
@@ -10,6 +9,7 @@ import {
   Slots,
 } from "../../reader/src/core/render.ts";
 import { approve, askApproval, setProfile, tool } from "./helpers/approvals.ts";
+import { blobText } from "./helpers/blobs.ts";
 import { chat, stepPayloads } from "./helpers/sessions.ts";
 import { callTool, html, startWebServer, toolResults, type WebServer } from "./helpers/web.ts";
 
@@ -75,8 +75,7 @@ const fetchDetails = (s: WebServer, sessionId: string): Record<string, any>[] =>
     )
     .flatMap((r) => {
       if (!r.payload_blob) return [];
-      const hex = r.payload_blob.slice("sha256:".length);
-      const payload = JSON.parse(readFileSync(join(s.dir, "blobs", hex.slice(0, 2), hex), "utf8")) as {
+      const payload = JSON.parse(blobText(s, r.payload_blob)!) as {
         details?: Record<string, unknown>;
       };
       return payload.details ? [payload.details] : [];

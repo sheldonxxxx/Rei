@@ -7,7 +7,7 @@ Rei keeps three kinds of persistent data, and they are deliberately stored in th
 | Accounts, chats, sessions, Library records, the memory profile, the object ledger, the indexing queue | SQLite (`control-data:/data/app.sqlite`)                    | One authoritative store, transactional, and the only thing that decides what a user may see.                              |
 | File bytes (Library files, chat attachments, agent deliverables)                                      | Garage (S3) — bucket `rei-files`                            | Immutable objects, real deletion, files up to 1 GiB without filling a container filesystem, and no growth of the control image's disk. |
 | Keyword and vector indexes for history search                                                         | Qdrant — `rei_history_lexical_v1`, `rei_history_dense_v<n>` | BM25 and ANN over the same passages, with filters applied before ranking. Derived data: SQLite can rebuild it.            |
-| Trace payloads (the model requests and responses in a chat's trace)                                   | local folder `control-data:/data/blobs`                     | They are not user files and they do not belong in the object store; deleting the chat removes them.                       |
+| Trace payloads (the model requests and responses in a chat's trace)                                   | local folder `control-data:/data/blobs`                     | They are not user files and they do not belong in the object store; deleting the chat removes them. Requests share their parts ([ADR 0037](adr/0037-trace-requests-share-their-parts.md)).                       |
 
 Nothing in this design asks two stores to agree. SQLite commits a decision; the services are brought to match it, and can be.
 
