@@ -308,11 +308,11 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       );
     }
     if (body.revision < detail.space.revision) {
-      const seenRev = detail.revisions.find((r) => r.revision === body.revision);
+      const seenRev = spaces().getRevision(spaceId, body.revision);
       const layoutUnchanged =
         detail.space.viewKind === "canvas"
-          ? Boolean(seenRev && seenRev.canvasHtml === detail.canvasHtml)
-          : Boolean(seenRev?.components && JSON.stringify(seenRev.components) === JSON.stringify(detail.components));
+          ? seenRev.canvasHtml === detail.canvasHtml
+          : Boolean(seenRev.components && JSON.stringify(seenRev.components) === JSON.stringify(detail.components));
       if (!layoutUnchanged) {
         return c.json(
           {

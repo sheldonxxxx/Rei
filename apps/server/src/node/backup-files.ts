@@ -15,10 +15,13 @@ import {
   utimesSync,
 } from "node:fs";
 import { copyFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 export const PARTIAL = ".partial";
+
+/** The file or directory was removed after it was listed. Any other error is a real failure to read or write. */
+const isGone = (error: unknown): boolean => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
 export async function sha256File(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -26,15 +29,19 @@ export async function sha256File(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
-/** Every regular file under `root` as a path relative to it, with forward slashes, sorted. Skips `.partial` leftovers. */
+/**
+ * Every regular file under `root` as a path relative to it, with forward slashes, sorted. Skips `.partial` leftovers and
+ * directories that are gone; one that cannot be read is an error, never an empty directory.
+ */
 export function walkFiles(root: string): string[] {
   const out: string[] = [];
   const walk = (directory: string, relative: string): void => {
     let entries: Dirent[];
     try {
       entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-      return;
+    } catch (error) {
+      if (isGone(error)) return;
+      throw new Error(`Could not read the directory ${relative || root}.`, { cause: error });
     }
     for (const entry of entries) {
       const name = relative === "" ? entry.name : `${relative}/${entry.name}`;
@@ -70,7 +77,8 @@ export function pruneEmptyDirs(root: string): void {
  * Makes `to` hold what `from` holds, except the top-level names in `skip` and, at any depth, the names `exclude` picks
  * (neither copied nor deleted): a file is copied
  * when it is missing or its size or modification time differ, and a file only `to` has is removed when `deleteExtra`.
- * Symbolic links, sockets and the like are not followed or copied. Returns how many files were copied and removed.
+ * Symbolic links, sockets and the like are not followed or copied. A file removed meanwhile is passed over; any other
+ * file that cannot be copied stops the mirror with an error that names it. Returns how many files were copied and removed.
  */
 export async function mirrorTree(
   from: string,
@@ -81,6 +89,10 @@ export async function mirrorTree(
   let copied = 0;
   let removed = 0;
   mkdirSync(to, { recursive: true });
+  const failed = (source: string, error: unknown): Error =>
+    new Error(`Could not copy ${relative(from, source)}: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    });
   const walk = async (source: string, target: string, top: boolean): Promise<void> => {
     mkdirSync(target, { recursive: true });
     const entries = readdirSync(source, { withFileTypes: true }).filter(
@@ -97,8 +109,9 @@ export async function mirrorTree(
         let info: ReturnType<typeof statSync>;
         try {
           info = statSync(s);
-        } catch {
-          continue; // gone since the listing
+        } catch (error) {
+          if (isGone(error)) continue; // gone since the listing
+          throw failed(s, error);
         }
         const have = existsSync(t) ? statSync(t) : undefined;
         if (have?.isFile() && have.size === info.size && Math.floor(have.mtimeMs) === Math.floor(info.mtimeMs))
@@ -107,9 +120,10 @@ export async function mirrorTree(
         const partial = `${t}${PARTIAL}`;
         try {
           await copyFile(s, partial);
-        } catch {
+        } catch (error) {
           rmSync(partial, { force: true });
-          continue; // removed while copying
+          if (isGone(error)) continue; // removed while copying
+          throw failed(s, error);
         }
         utimesSync(partial, info.atime, info.mtime);
         renameSync(partial, t);

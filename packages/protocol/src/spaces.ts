@@ -101,11 +101,11 @@ export interface SpaceRevision {
   summary: string;
   changedPaths: string[];
   createdAt: number;
-  /** Present for revisions within the kept snapshot window. */
+  /** Present for revisions within the kept snapshot window, when one revision is read. A Space's list leaves it out. */
   components?: A2uiComponent[];
-  /** Present for revisions within the kept snapshot window. */
+  /** As `components`. */
   dataModel?: SurfaceDataModel;
-  /** Present for canvas revisions within the kept snapshot window. */
+  /** As `components`, for canvas revisions. */
   canvasHtml?: string | null;
 }
 
@@ -117,6 +117,7 @@ export interface SpaceDetail {
   dataModel: SurfaceDataModel;
   canvasHtml?: string | null;
   fallback: string;
+  /** The last 100, newest first, without their snapshots: `GET /api/spaces/:id/revisions/:revision` returns those. */
   revisions: SpaceRevision[];
   feeds: SpaceFeed[];
 }

@@ -151,4 +151,56 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     expect(purged.status).toBe(200);
     expect((await server.client.get(`/api/spaces/${spaceId}`)).status).toBe(404);
   });
+
+  it("accepts an action from an older revision while the layout is the same, and refuses it once the layout changed", async () => {
+    server = await startSignedIn();
+    const components = (label: string) => [
+      { id: "root", component: "Column", children: ["doneBox", "askBtn"] },
+      { id: "doneBox", component: "CheckBox", label: "Order tiles", value: { "@path": "/ordered" } },
+      { id: "askBtn", component: "Button", child: "askLbl", action: { event: { name: "estimate_cost" } } },
+      { id: "askLbl", component: "Text", text: label },
+    ];
+    const created = await server.client.post("/api/spaces", {
+      title: "Home Renovation",
+      components: components("Estimate cost"),
+      dataModel: { ordered: false },
+    });
+    const spaceId = created.body.space.space.id as string;
+    const act = (requestId: string) =>
+      server!.client.post(`/api/spaces/${spaceId}/actions`, {
+        requestId,
+        revision: 1,
+        action: {
+          version: "1.0",
+          action: {
+            name: "estimate_cost",
+            surfaceId: spaceId,
+            sourceComponentId: "askBtn",
+            timestamp: new Date().toISOString(),
+            context: {},
+          },
+        },
+        dataModel: { ordered: false },
+      });
+
+    const ticked = await server.client.post(`/api/spaces/${spaceId}/mutate`, {
+      requestId: "mut_1",
+      baseRevision: 1,
+      op: "toggle",
+      path: "/ordered",
+    });
+    expect(ticked.body.space.space.revision).toBe(2);
+    const accepted = await act("act_same_layout");
+    expect(accepted.status).toBe(200);
+    await settled(server, accepted.body.sessionId as string, 1);
+
+    server.host.plane.spaces.update(spaceId, {
+      baseRevision: 2,
+      components: components("Ask for a price"),
+      context: { actorKind: "user", actorId: null },
+    });
+    const refused = await act("act_new_layout");
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe("stale_surface");
+  });
 });

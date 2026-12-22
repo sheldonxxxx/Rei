@@ -87,6 +87,9 @@ interface SpaceRevisionRow {
   created_at: number;
 }
 
+/** The columns that hold a revision's full copy of the Space. */
+type SnapshotColumn = "components_json" | "data_model_json" | "canvas_html";
+
 interface SpaceFeedRow {
   id: string;
   space_id: string;
@@ -343,9 +346,8 @@ export class SpaceService {
     return row?.title ?? null;
   }
 
-  #toRevision(r: SpaceRevisionRow): SpaceRevision {
-    const components = r.components_json ? (JSON.parse(r.components_json) as A2uiComponent[]) : undefined;
-    const dataModel = r.data_model_json ? (JSON.parse(r.data_model_json) as SurfaceDataModel) : undefined;
+  /** A revision without its snapshot: who changed what, and when. */
+  #toRevisionInfo(r: Omit<SpaceRevisionRow, SnapshotColumn>): SpaceRevision {
     return {
       spaceId: r.space_id,
       revision: r.revision,
@@ -358,6 +360,14 @@ export class SpaceService {
       summary: r.summary,
       changedPaths: parseStringArray(r.changed_paths_json),
       createdAt: r.created_at,
+    };
+  }
+
+  #toRevision(r: SpaceRevisionRow): SpaceRevision {
+    const components = r.components_json ? (JSON.parse(r.components_json) as A2uiComponent[]) : undefined;
+    const dataModel = r.data_model_json ? (JSON.parse(r.data_model_json) as SurfaceDataModel) : undefined;
+    return {
+      ...this.#toRevisionInfo(r),
       ...(components !== undefined ? { components } : {}),
       ...(dataModel !== undefined ? { dataModel } : {}),
       ...(r.canvas_html !== null ? { canvasHtml: r.canvas_html } : {}),
@@ -392,10 +402,16 @@ export class SpaceService {
       .map((r) => this.toFeed(r));
   }
 
+  /** The Space as it is now. Its revisions are listed without their snapshots, which `getRevision` returns one at a time. */
   #toDetail(r: SpaceRow): SpaceDetail {
     const revisions = this.#db
-      .all<SpaceRevisionRow>("SELECT * FROM space_revisions WHERE space_id = ? ORDER BY revision DESC LIMIT 100", r.id)
-      .map((rev) => this.#toRevision(rev));
+      .all<Omit<SpaceRevisionRow, SnapshotColumn>>(
+        `SELECT space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id, had_outside_content,
+          summary, changed_paths_json, created_at
+        FROM space_revisions WHERE space_id = ? ORDER BY revision DESC LIMIT 100`,
+        r.id,
+      )
+      .map((rev) => this.#toRevisionInfo(rev));
     return {
       space: this.#toSummary(r),
       catalogId: r.catalog_id,
@@ -876,13 +892,11 @@ export class SpaceService {
   }
 
   mutate(id: string, req: SpaceMutateRequest): SpaceDetail {
-    const cached = this.getCachedRequest<SpaceDetail>(id, "mutate", req.requestId);
-    if (cached) return cached;
+    // A repeated request is answered with the Space as it is now. Only the fact that it was applied is kept: a copy of
+    // the answer would store the whole Space again on every edit.
+    if (this.getCachedRequest(id, "mutate", req.requestId)) return this.get(id);
 
     const detail = this.#store.tx(() => {
-      const again = this.getCachedRequest<SpaceDetail>(id, "mutate", req.requestId);
-      if (again) return again;
-
       const row = this.liveRow(id);
       if (!row) throw notFound("Space not found.");
       if (row.status === "archived") {
@@ -952,9 +966,8 @@ export class SpaceService {
         fallback_text: nextFallback,
         trashed_at: null,
       });
-      const result = this.get(id);
-      this.saveRequest(id, "mutate", req.requestId, result);
-      return result;
+      this.saveRequest(id, "mutate", req.requestId, { revision: nextRevision });
+      return this.get(id);
     });
     this.#emit(id);
     return detail;
