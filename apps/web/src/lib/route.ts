@@ -41,7 +41,8 @@ export type SettingsSection =
   | "providers"
   | "permissions"
   | "mcp"
-  | "backups";
+  | "backups"
+  | "storage";
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "general",
   "notifications",
@@ -54,6 +55,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "permissions",
   "mcp",
   "backups",
+  "storage",
   "usage",
 ];
 

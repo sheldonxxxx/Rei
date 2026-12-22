@@ -1538,6 +1538,30 @@ data class StepSummary(
 )
 
 @Serializable
+data class StorageSettings(
+    val traceDays: Long?,
+    val usage: StorageUsage?,
+    val measuredAt: Long?,
+    val disk: JsonObject?,
+)
+
+@Serializable
+data class StorageUsage(
+    /** What model and tool calls sent and received, shown in Inspect. */
+    val traces: Long,
+    /** The conversations themselves. */
+    val chats: Long,
+    /** Everything else Rei remembers: settings, memory, Knowledge, Spaces and the search index inside SQLite. */
+    val database: Long,
+    /** Uploads and Library files, in the object store or on this disk. */
+    val files: Long,
+    /** The copy each backup prepares before it is encrypted into the repository. */
+    val backupCopy: Long,
+    /** The rest of the data directory. */
+    val other: Long,
+)
+
+@Serializable
 data class Surface(
     val surfaceId: String,
     val sessionId: String,

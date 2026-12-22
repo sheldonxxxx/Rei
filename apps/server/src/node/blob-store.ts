@@ -60,6 +60,15 @@ export class FolderBlobStore implements BlobStore {
     return ref;
   }
   async putParts(parts: readonly Uint8Array<ArrayBuffer>[]): Promise<string> {
+    try {
+      return await this.#putParts(parts);
+    } catch (error) {
+      // The parts written before it failed have no list: the next collection frees them.
+      this.#unused = true;
+      throw error;
+    }
+  }
+  async #putParts(parts: readonly Uint8Array<ArrayBuffer>[]): Promise<string> {
     const whole = concatBytes(parts);
     const ref = await blobRefFor(whole);
     const path = this.#path(ref);
@@ -126,6 +135,23 @@ export class FolderBlobStore implements BlobStore {
     rmSync(`${path}${PARTS}`);
     this.#unused = true;
   }
+  async refs() {
+    const refs = new Set<string>();
+    for (const folder of this.#folders(this.root))
+      for (const name of readdirSync(folder)) {
+        const hex = name.endsWith(PARTS) ? name.slice(0, -PARTS.length) : name;
+        if (/^[0-9a-f]{64}$/.test(hex)) refs.add(`sha256:${hex}`);
+      }
+    return [...refs];
+  }
+  /** The two-letter folders files are spread over. */
+  #folders(root: string): string[] {
+    return existsSync(root)
+      ? readdirSync(root)
+          .filter((name) => /^[0-9a-f]{2}$/.test(name))
+          .map((name) => join(root, name))
+      : [];
+  }
   /** Mark and sweep: every list marks what it names, then the unmarked files under `parts/` go. */
   async collect() {
     if (!this.#unused) return;
@@ -142,15 +168,9 @@ export class FolderBlobStore implements BlobStore {
         }
       }
     };
-    const folders = (root: string) =>
-      existsSync(root)
-        ? readdirSync(root)
-            .filter((name) => /^[0-9a-f]{2}$/.test(name))
-            .map((name) => join(root, name))
-        : [];
-    for (const folder of folders(this.root))
+    for (const folder of this.#folders(this.root))
       for (const name of readdirSync(folder)) if (name.endsWith(PARTS)) mark(this.#entries(join(folder, name)));
-    for (const folder of folders(join(this.root, "parts")))
+    for (const folder of this.#folders(join(this.root, "parts")))
       for (const name of readdirSync(folder)) if (!used.has(join(folder, name))) rmSync(join(folder, name));
     this.#unused = false;
   }

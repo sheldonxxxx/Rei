@@ -1396,6 +1396,28 @@ enum APIModels {
     let web: Value?
   }
 
+  struct StorageSettings: Decodable, Sendable {
+    let traceDays: Int?
+    let usage: StorageUsage?
+    let measuredAt: Int?
+    let disk: Value?
+  }
+
+  struct StorageUsage: Decodable, Sendable {
+    /// What model and tool calls sent and received, shown in Inspect.
+    let traces: Int
+    /// The conversations themselves.
+    let chats: Int
+    /// Everything else Rei remembers: settings, memory, Knowledge, Spaces and the search index inside SQLite.
+    let database: Int
+    /// Uploads and Library files, in the object store or on this disk.
+    let files: Int
+    /// The copy each backup prepares before it is encrypted into the repository.
+    let backupCopy: Int
+    /// The rest of the data directory.
+    let other: Int
+  }
+
   struct Surface: Decodable, Sendable {
     let surfaceId: String
     let sessionId: String

@@ -315,6 +315,14 @@ export async function stepDetail(
       ...(tools ? { tools } : {}),
     };
   }
+  // Traces have an age limit in Settings > Storage, and a full disk can keep a request from being stored.
+  if (
+    (row.type === "llm.call" || row.type === "tool.call") &&
+    row.status !== "running" &&
+    !row.payload_blob &&
+    !row.response_blob
+  )
+    out.notStored = true;
   out.payloadBytes = payloadBytes;
   out.truncated = state.truncated;
   return out;

@@ -153,7 +153,7 @@ function emptyLengthStop(message: AssistantMessage): boolean {
 
 /**
  * Wraps a `Models` so that every model call (a) gets a step row and a step id, (b) has its exact payload stored before
- * it leaves, (c) is sent to the gateway through pi-ai's `fetch` option with the deadlines enforced,
+ * it leaves (a payload that cannot be stored does not stop the call), (c) is sent to the gateway through pi-ai's `fetch` option with the deadlines enforced,
  * and (d) ends with a final message whose error text says why when a deadline or an unreachable gateway was the cause.
  */
 export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {

@@ -7,7 +7,7 @@ import { normalizeUsage, recordUsageForCompletedStep, type UsageEvidence } from 
 import type { Clock } from "../util/clock.ts";
 import { sha256Hex, utf8 } from "../util/encoding.ts";
 import { newId } from "../util/ids.ts";
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 import { redactAudioForTrace } from "./audio-input.ts";
 import type { Deadlines } from "./model-config.ts";
 
@@ -154,7 +154,19 @@ export class StepRecorder {
     return new StepHandle(this, id, now, info.deadlines, info.sessionId);
   }
 
+  /**
+   * Records the request of a model call. The call does not depend on it: when it cannot be stored (a full disk, say),
+   * the step goes without its request and the reply goes on.
+   */
   async capture(stepId: string, payload: unknown): Promise<void> {
+    try {
+      await this.#capture(stepId, payload);
+    } catch (error) {
+      this.#log.error("trace.request_not_stored", { stepId, ...classifyError(error) });
+    }
+  }
+
+  async #capture(stepId: string, payload: unknown): Promise<void> {
     // Serialized inside onPayload: the object is the live reference pi-ai sends from.
     const hashing = requestItemHashes(payload);
     const tracePayload = await redactAudioForTrace(payload);
