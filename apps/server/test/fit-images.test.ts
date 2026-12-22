@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import { blobText } from "./helpers/blobs.ts";
 import { type BrowserServer, el, SCREENSHOT_JPEG, startBrowserServer } from "./helpers/browser.ts";
 import { startExecServer } from "./helpers/exec.ts";
 import { FakeMcpGateway, tool } from "./helpers/fake-mcp.ts";
@@ -67,10 +68,9 @@ function received(s: TestServer, sessionId: string): Block[] {
     sessionId,
   );
   for (const r of rows) {
-    const hex = r.payload_blob!.slice("sha256:".length);
-    const path = join(s.dir, "blobs", hex.slice(0, 2), hex);
-    if (!existsSync(path)) continue;
-    const payload = JSON.parse(readFileSync(path, "utf8")) as { messages: { role: string; content: unknown }[] };
+    const text = blobText(s, r.payload_blob!);
+    if (text === undefined) continue;
+    const payload = JSON.parse(text) as { messages: { role: string; content: unknown }[] };
     return payload.messages
       .filter((m) => m.role === "toolResult" && Array.isArray(m.content))
       .flatMap((m) => m.content as Block[]);

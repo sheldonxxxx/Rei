@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Message, Run, Session } from "@rei/protocol";
+import { blobText } from "./blobs.ts";
 import { until } from "./client.ts";
 import { startTestServer, type TestServer } from "./server.ts";
 
@@ -74,9 +75,7 @@ export function stepPayloads(s: TestServer, sessionId: string): string[] {
     sessionId,
   );
   return rows.flatMap((r) => {
-    if (!r.payload_blob) return [];
-    const hex = r.payload_blob.slice("sha256:".length);
-    const path = join(s.dir, "blobs", hex.slice(0, 2), hex);
-    return existsSync(path) ? [readFileSync(path, "utf8")] : [];
+    const text = r.payload_blob ? blobText(s, r.payload_blob) : undefined;
+    return text === undefined ? [] : [text];
   });
 }

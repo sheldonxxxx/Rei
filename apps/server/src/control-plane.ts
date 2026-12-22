@@ -7,6 +7,7 @@ import { BackgroundTaskService } from "./background/service.ts";
 import { gatewayBackupState } from "./backup/gateway.ts";
 import { BackupService, type BackupServiceDeps } from "./backup/service.ts";
 import type { BlobStore } from "./blobs/blob-store.ts";
+import { packStoredRequests } from "./blobs/pack-requests.ts";
 import type { BrowserDriver } from "./browser/driver.ts";
 import { LiveHub } from "./browser/live.ts";
 import { type DeviceBrowser, RoutingBrowserDriver } from "./browser/routing-driver.ts";
@@ -873,6 +874,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     ...(config.checkContract ? { checkContract: true } : {}),
   });
 
+  let stopping = false;
+  let packing: Promise<void> | undefined;
   return {
     plugins,
     app,
@@ -941,6 +944,9 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       await memoryMaintenance.start();
       await adapter.start();
       background.start();
+      packing = packStoredRequests(store, deps.traceBlobs, log, () => stopping).catch((error: unknown) => {
+        log.error("trace.packing_failed", { error: error instanceof Error ? error.name : "error" });
+      });
       if (browser) {
         browser.service.start();
         await browser.takeovers.boot();
@@ -953,6 +959,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       log.info("control_plane.started", { mode: config.mode, exec: config.exec.mode, browser: config.browser.mode });
     },
     async stop() {
+      stopping = true;
+      await packing;
       await deps.egressListener?.stop();
       triggerScheduler.stop();
       spaceFeeds.stop();

@@ -418,5 +418,6 @@ export class BackgroundMemoryReview {
       for (const ref of [row.payload_blob, row.response_blob])
         if (ref && !store.db.get("SELECT 1 FROM steps WHERE payload_blob=? OR response_blob=?", ref, ref))
           await blobs.delete(ref);
+    await blobs.collect();
   }
 }

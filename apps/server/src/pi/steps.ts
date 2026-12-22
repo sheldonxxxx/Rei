@@ -1,6 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ActionClass, CapabilityChange, StepDecision, UsagePurpose } from "@rei/protocol";
 import { type BlobStore, blobRefFor } from "../blobs/blob-store.ts";
+import { requestParts } from "../blobs/request-parts.ts";
 import type { Db } from "../db/db.ts";
 import { normalizeUsage, recordUsageForCompletedStep, type UsageEvidence } from "../usage/accounting.ts";
 import type { Clock } from "../util/clock.ts";
@@ -157,14 +158,14 @@ export class StepRecorder {
     // Serialized inside onPayload: the object is the live reference pi-ai sends from.
     const hashing = requestItemHashes(payload);
     const tracePayload = await redactAudioForTrace(payload);
-    const bytes = utf8(JSON.stringify(tracePayload));
-    const ref = await blobRefFor(bytes);
+    const parts = requestParts(tracePayload);
     const items = hashing ? await hashing : undefined;
+    const ref = await this.#traceBlobs.putParts(parts);
     const row = this.#db.get<{ session_id: string | null; usage_purpose: string | null }>(
       "SELECT session_id, usage_purpose FROM steps WHERE id=?",
       stepId,
     );
-    if (!row) return;
+    if (!row) return void (await this.#dropUnused(ref));
     this.#db.run("UPDATE steps SET payload_blob = ? WHERE id = ?", ref, stepId);
     if (items && row.session_id) {
       const key = `${row.session_id}:${row.usage_purpose ?? ""}`;
@@ -182,8 +183,6 @@ export class StepRecorder {
         stepId,
       );
     }
-    await this.#traceBlobs.put(bytes);
-    if (!this.#db.get("SELECT 1 FROM steps WHERE id=?", stepId)) await this.#dropUnused(ref);
   }
 
   finish(
@@ -246,7 +245,9 @@ export class StepRecorder {
     const used =
       this.#db.get("SELECT 1 FROM steps WHERE payload_blob = ? OR response_blob = ? LIMIT 1", ref, ref) ??
       this.#db.get("SELECT 1 FROM step_images WHERE blob = ? LIMIT 1", ref);
-    if (!used) await this.#traceBlobs.delete(ref);
+    if (used) return;
+    await this.#traceBlobs.delete(ref);
+    await this.#traceBlobs.collect();
   }
 
   async #storeResponse(stepId: string, message: AssistantMessage): Promise<void> {

@@ -1,11 +1,10 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { SessionTraceResponse, StepDetailResponse, WebDocumentResponse } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProxyRefused } from "../../reader/src/core/types.ts";
 import { WebDocumentStore } from "../src/web/documents.ts";
 import { ARTICLE_HTML, ARTICLE_URL } from "./fixtures/article.ts";
 import { approve, askApproval, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
+import { blobText } from "./helpers/blobs.ts";
 import { unfence } from "./helpers/fence.ts";
 import { STANDIN } from "./helpers/server.ts";
 import { chat, childrenOf, homeChat, say, settled, stepPayloads, workspaceOf } from "./helpers/sessions.ts";
@@ -657,8 +656,7 @@ const fetchDetails = (s: WebServer, sessionId: string): Record<string, unknown>[
     )
     .flatMap((r) => {
       if (!r.payload_blob) return [];
-      const hex = r.payload_blob.slice("sha256:".length);
-      const payload = JSON.parse(readFileSync(join(s.dir, "blobs", hex.slice(0, 2), hex), "utf8")) as {
+      const payload = JSON.parse(blobText(s, r.payload_blob)!) as {
         details?: Record<string, unknown>;
       };
       return payload.details ? [payload.details] : [];

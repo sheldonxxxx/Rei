@@ -836,6 +836,10 @@ export class PiAdapter implements SessionHost {
         });
       }
     }
+    // A failure here is retried at the next start.
+    await this.#traceBlobs.collect().catch((error: unknown) => {
+      this.#log.error("deletion.blob_failed", { jobId: job.id, error: error instanceof Error ? error.name : "error" });
+    });
     // 4. The tree's file, when no live session is left in it.
     if (job.removeTree) {
       if (this.#files.exists(job.tree_id)) this.#files.deleteTree(job.tree_id);

@@ -1,13 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
 // The reader is the other half of web_fetch (ADR 0020): these tests run its real core behind a fake gateway /read, so
 // the pages below go through the same extraction a live read does.
 import { performRead, type ReadDeps } from "../../../reader/src/core/read.ts";
 import { parseReadRequest } from "../../../reader/src/core/request.ts";
 import type { FetchOptions, FetchResponse, FetchViaProxy } from "../../../reader/src/core/types.ts";
 import { tool } from "./approvals.ts";
+import { blobText } from "./blobs.ts";
 import { lastAssistant, run as runPlain } from "./exec.ts";
 import { startSignedIn, type TestServer, type TestServerOptions } from "./server.ts";
 import { chat } from "./sessions.ts";
@@ -200,10 +199,9 @@ export function toolResults(s: TestServer, sessionId: string): { text: string; i
     sessionId,
   );
   for (const r of rows) {
-    const hex = r.payload_blob!.slice("sha256:".length);
-    const path = join(s.dir, "blobs", hex.slice(0, 2), hex);
-    if (!existsSync(path)) continue;
-    const payload = JSON.parse(readFileSync(path, "utf8")) as {
+    const text = blobText(s, r.payload_blob!);
+    if (text === undefined) continue;
+    const payload = JSON.parse(text) as {
       messages: { role: string; content: unknown; isError?: boolean }[];
     };
     return payload.messages

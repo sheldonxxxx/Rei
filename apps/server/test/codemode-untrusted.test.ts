@@ -1,13 +1,12 @@
 // Code mode (ticket 07): a script's output reaches the model between page-content markers when any of its nested
 // calls read outside content, and nested outside reads taint the session before the script's later calls are decided.
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ToolCatalog, type ToolPolicy } from "../src/pi/policy-ext.ts";
 import { UNTRUSTED_CONTENT_NOTE } from "../src/pi/untrusted-content.ts";
 import { outsideSources, wrapUntrusted } from "../src/pi/untrusted-output.ts";
 import { decide, tool as directive, waitPending } from "./helpers/approvals.ts";
+import { blobText } from "./helpers/blobs.ts";
 import { unfence } from "./helpers/fence.ts";
 import type { TestServer } from "./helpers/server.ts";
 import { chat, detail, say, settled } from "./helpers/sessions.ts";
@@ -37,10 +36,9 @@ const tracedOutput = (s: TestServer, id: string): string => {
     id,
   );
   expect(row?.payload_blob).toBeTruthy();
-  const hex = row!.payload_blob!.slice("sha256:".length);
-  const path = join(s.dir, "blobs", hex.slice(0, 2), hex);
-  expect(existsSync(path)).toBe(true);
-  const payload = JSON.parse(readFileSync(path, "utf8")) as { output: { type: string; text?: string }[] };
+  const text = blobText(s, row!.payload_blob!);
+  expect(text).toBeDefined();
+  const payload = JSON.parse(text!) as { output: { type: string; text?: string }[] };
   return payload.output.map((p) => p.text ?? "").join("");
 };
 
