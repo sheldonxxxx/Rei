@@ -48,6 +48,11 @@ function describeDiagnostic(diagnostic: string) {
   return detail ? `${text}: ${detail}` : text;
 }
 
+/** When a task that failed for now tries again; nothing for one that is due or done. */
+function nextTry(job: { status: string; retry_at: number }) {
+  return job.status === "queued" && job.retry_at > Date.now() ? `Next try: ${formatWhen(job.retry_at)}` : null;
+}
+
 const STATUS_TONE: Readonly<Record<string, string>> = {
   running: "bg-accent text-accent-foreground",
   succeeded: "bg-success/10 text-success",
@@ -158,6 +163,7 @@ export function BackgroundActivity({
                     {describeDiagnostic(detail.job.diagnostic)}
                   </p>
                 )}
+                {nextTry(detail.job) && <p className="text-sm text-muted-foreground">{nextTry(detail.job)}</p>}
                 {isReview ? (
                   <p className="text-sm text-muted-foreground">{detail.sources.length} eligible user messages</p>
                 ) : (
@@ -312,6 +318,7 @@ export function BackgroundActivity({
                               {describeDiagnostic(job.diagnostic)}
                             </span>
                           )}
+                          {nextTry(job) && <span className="text-xs text-muted-foreground">{nextTry(job)}</span>}
                           {job.summary?.usage && <Usage value={job.summary.usage} />}
                         </span>
                         <Badge variant="secondary" className={STATUS_TONE[job.status]}>

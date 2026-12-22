@@ -531,6 +531,8 @@ export class MemoryLines {
             if (refs.has(existing.id)) return fail("DUPLICATE_REFERENCE");
             refs.add(existing.id);
             if (this.reviewProtected(existing.id)) return fail("USER_PROTECTED");
+            if (c.op !== "confirm" && existing.source && authority.isLaterSource?.(existing.source.messageId))
+              return fail("NEWER_SOURCE");
           }
           if (corrected) return fail("USER_CORRECTION");
           if (c.op === "add" || c.op === "replace") {

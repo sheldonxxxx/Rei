@@ -95,3 +95,15 @@ it("shows a chat title task without memory sections and the title it set", async
   expect(screen.queryByText("Memory changes")).toBeNull();
   expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
 });
+it("says when a task that failed for now tries again", async () => {
+  const fake = api();
+  const waiting = { ...job, status: "queued", diagnostic: "MODEL_CALL_FAILED: The model gateway is not reachable." };
+  fake.getBackground.mockResolvedValue({ jobs: [{ ...waiting, retry_at: Date.now() + 60_000 }], next: null });
+  const { unmount } = render(<BackgroundActivity api={fake} route="/background" rev={0} onBack={() => {}} />);
+  expect(await screen.findByText(/^Next try: /)).toBeTruthy();
+  unmount();
+  fake.getBackgroundDetail.mockResolvedValue({ ...detail, job: { ...waiting, retry_at: 1 } });
+  render(<BackgroundActivity api={fake} route="/background/bg_test" rev={0} onBack={() => {}} />);
+  expect(await screen.findByText("Queued")).toBeTruthy();
+  expect(screen.queryByText(/^Next try: /)).toBeNull();
+});
