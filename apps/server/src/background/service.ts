@@ -1,6 +1,6 @@
 import { GLOBAL_STREAM } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 
 export interface LifecycleEvent {
   id: string;
@@ -82,6 +82,8 @@ export class BackgroundTaskService {
   readonly active = new Map<string, { abort: AbortController; promise: Promise<void>; fence: number }>();
   #timer: ReturnType<typeof setInterval> | undefined;
   #stopped = true;
+  /** The last tick failed: logged once, not four times a second. */
+  #tickFailed = false;
   readonly store: AppStore;
   readonly #log: Logger | undefined;
   /** Events a subscriber threw on, by subscriber and event, until one works or is set aside. */
@@ -120,9 +122,19 @@ export class BackgroundTaskService {
   start(): void {
     if (!this.#stopped) return;
     this.#stopped = false;
-    this.tick();
-    this.#timer = setInterval(() => this.tick(), 250);
+    this.#timedTick();
+    this.#timer = setInterval(() => this.#timedTick(), 250);
     this.#timer.unref?.();
+  }
+  /** A tick nobody waits for: a write that fails (a full disk) must not end the process. The next tick tries again. */
+  #timedTick(): void {
+    try {
+      this.tick();
+      this.#tickFailed = false;
+    } catch (error) {
+      if (!this.#tickFailed) this.#log?.error("background.tick_failed", classifyError(error));
+      this.#tickFailed = true;
+    }
   }
   tick(): void {
     if (this.#stopped) return;
@@ -207,7 +219,12 @@ export class BackgroundTaskService {
       });
       if (!claimed) continue;
       const abort = new AbortController();
-      const promise = this.#execute(claimed, handler, abort).finally(() => this.active.delete(job.id));
+      const promise = this.#execute(claimed, handler, abort)
+        // The outcome could not be written down. The job still reads as running, so it is queued again when its lease ends.
+        .catch((error: unknown) =>
+          this.#log?.error("background.outcome_failed", { jobId: job.id, ...classifyError(error) }),
+        )
+        .finally(() => this.active.delete(job.id));
       this.active.set(job.id, { abort, promise, fence: claimed.fence });
     }
   }
