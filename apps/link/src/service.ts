@@ -73,6 +73,7 @@ export class LinkService {
   #signedOut: string | undefined;
   #control: Server | undefined;
   #keepAlive: NodeJS.Timeout | undefined;
+  #closed = false;
   readonly #lenders: Lender[];
   readonly #options: ServiceOptions;
 
@@ -127,6 +128,8 @@ export class LinkService {
 
   /** Applies settings to the lenders and the link. */
   #sync(): void {
+    // Stopping a lender reports a change (its browser is gone), which must not start everything again.
+    if (this.#closed) return;
     const lending = this.#settings.lend && this.#credential !== undefined;
     for (const lender of this.#lenders) lender.apply(this.#settings, lending, this.#headless);
     const offers = this.offers();
@@ -228,6 +231,7 @@ export class LinkService {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
     clearInterval(this.#keepAlive);
     for (const lender of this.#lenders) lender.stop();
     this.link.close();
