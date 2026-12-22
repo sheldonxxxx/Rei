@@ -261,4 +261,21 @@ describe("the browser relay", () => {
     await server.next("result");
     expect(existsSync(file)).toBe(false);
   });
+
+  it("stays closed: a browser that was connected does not make it link again", async () => {
+    const { paths, port, server, service } = await lendingBrowser();
+    const code = String(
+      ((await askControl(paths.control, { op: "browser-pair" })) as unknown as { code: string }).code,
+    );
+    const ext = await extensionSocket(port);
+    const { secret } = await pair(port, code, ext);
+    await hello(port, secret as string, ext);
+    await until(() => service.link.state === "lending");
+    await service.close();
+    // A new link would take a listen, a change and a connection: all local and done well within this.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(server.received.filter((frame) => (frame as { type: string }).type === "hello")).toHaveLength(1);
+    expect(service.link.state).toBe("off");
+    await expect(extensionSocket(port)).rejects.toThrow(/ECONNREFUSED/);
+  });
 });

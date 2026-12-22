@@ -16,6 +16,8 @@ export interface ReviewAuthority {
   jobId?: string;
   /** A durable background attempt validates immutable Pi source references and its cancellation fence. */
   validateSources?: () => boolean;
+  /** Whether a message was reviewed after this review's own: a line learned from it is newer and stays as it is. */
+  isLaterSource?: (messageId: string) => boolean;
   commitOutcome?: (applied: boolean) => void;
 }
 export interface ReviewChange {

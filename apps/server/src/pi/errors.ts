@@ -42,6 +42,19 @@ const MODEL_ERROR_COPY: Record<string, string> = {
   model_error: "The model call failed. Open Inspect for details.",
 };
 
+/** Failures that are the model's, the provider's or the gateway's trouble, not the request's: worth another try later. */
+export const TRANSIENT_MODEL_ERRORS: ReadonlySet<string> = new Set([
+  "model_error",
+  "deadline_exceeded",
+  "gateway_unavailable",
+  "caller_concurrency",
+  "rate_limited",
+  "provider_timeout",
+  "provider_unreachable",
+  "provider_unavailable",
+  "provider_stream_interrupted",
+]);
+
 // Specific provider and gateway signals take precedence over HTTP fallbacks. Match known signals only.
 // The text may include quoted input or credentials, so the error returned to chat always uses fixed copy.
 const PROVIDER_ERROR_SIGNALS = [
@@ -149,6 +162,13 @@ export function mapModelError(rawText: string | undefined): ErrorInfo {
     };
   }
   return mapProviderError(text);
+}
+
+/** The user-facing copy for a stored error code (a step's `error_code`), when only the code was kept. */
+export function modelErrorMessage(code: string): string {
+  if (code === "deadline_exceeded") return "The model did not answer in time.";
+  if (code === "gateway_unavailable") return "The model gateway is not reachable.";
+  return MODEL_ERROR_COPY[code] ?? MODEL_ERROR_COPY.model_error!;
 }
 
 /** Copy for each reason a run ended without an answer (`pi.live.runFailure.reason`). */

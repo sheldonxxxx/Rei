@@ -4,6 +4,7 @@
 import { TRIGGER_LIMITS, type TriggerAction, type TriggerMessage, type TriggerRunEvent } from "@rei/protocol";
 import { type DeviceWorkspaces, offlineText } from "../devices/exec-backend.ts";
 import { suggestionsLine } from "../memory/rows.ts";
+import { TRANSIENT_MODEL_ERRORS } from "../pi/errors.ts";
 import type { SpaceService } from "../spaces/service.ts";
 import { type AppStore, type OutboxRow, parseWorkspace, REPORT_SUMMARY_MAX, SEEN_SUFFIX } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
@@ -32,18 +33,8 @@ export interface RunnerDeps {
   log: Logger;
 }
 
-/** Run errors that are the model's or the provider's trouble, not the run's: worth another try if nothing was done yet. */
-const TRANSIENT = new Set([
-  "model_error",
-  "deadline_exceeded",
-  "gateway_unavailable",
-  "caller_concurrency",
-  "rate_limited",
-  "provider_timeout",
-  "provider_unreachable",
-  "provider_unavailable",
-  "provider_stream_interrupted",
-]);
+/** Trouble of the model's or the provider's, not the run's: worth another try if nothing was done yet. */
+const TRANSIENT = TRANSIENT_MODEL_ERRORS;
 /** How long the n-th retry waits (1 minute, then 5). */
 export const RETRY_DELAYS_MS = [60_000, 300_000] as const;
 const REPORT_MAX = TRIGGER_LIMITS.reportChars;

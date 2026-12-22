@@ -2,16 +2,18 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { lit, obj } from "@earendil-works/pi-schema";
-import type {
-  BackgroundJob,
-  BackgroundTaskService,
-  LifecycleEvent,
-  TaskContext,
-  TaskOutcome,
+import {
+  type BackgroundJob,
+  type BackgroundTaskService,
+  type LifecycleEvent,
+  type TaskContext,
+  TaskFailure,
+  type TaskOutcome,
 } from "../background/service.ts";
 import type { BlobStore } from "../blobs/blob-store.ts";
 import { isInputData } from "../conversation/ledger.ts";
 import { MODEL_ONLY } from "../pi/callers.ts";
+import { modelErrorMessage, TRANSIENT_MODEL_ERRORS } from "../pi/errors.ts";
 import { instrumentModels } from "../pi/instrument.ts";
 import type { ModelRuntime } from "../pi/models.ts";
 import { executePrivateFork, type PrivateSnapshots } from "../pi/private-execution.ts";
@@ -52,16 +54,24 @@ interface Deps {
 const INSTRUCTIONS = [
   "Privately review inherited conversation for durable, useful User Memory and this agent's Agent Memory.",
   "No new memory is expected unless supported by new first-party user evidence in the supplied review window. Earlier conversation and current memory only help interpret and deduplicate.",
+  "When laterReviewed is true, the conversation goes on past the review window and its later messages were already reviewed. Where a later message changes, corrects or takes back something in the window, the later message wins: do not save or restore the older fact.",
   REVIEW_RULES,
   "Either call finish_review with outcome no_changes, or call update_memory once with an atomic nonempty batch. Invalid batches may be repaired. Text alone is not completion.",
 ].join("\n");
+
+const DAY = 86_400_000;
+/** A review is in no hurry, so it also waits out a model that is slow to start and a subscription's usage window. */
+const isOutage = (code: string) =>
+  TRANSIENT_MODEL_ERRORS.has(code) || code === "provider_slow_start" || code === "usage_limit";
 
 export class BackgroundMemoryReview {
   readonly #d: Deps;
   constructor(deps: Deps) {
     this.#d = deps;
     deps.background.subscribe("memory.review.eligibility", (event) => this.#consume(event));
-    deps.background.register("memory.review", (job, task) => this.#review(job, task));
+    deps.background.register("memory.review", (job, task) => this.#review(job, task), {
+      onGiveUp: (job, diagnostic) => this.#gaveUp(job, diagnostic),
+    });
   }
   enabled(): boolean {
     return this.#d.store.metaGet("memory_extraction") === "1";
@@ -193,6 +203,37 @@ export class BackgroundMemoryReview {
         store.db.run("UPDATE memory_review_sources SET job_id=? WHERE seq=? AND job_id IS NULL", id, row.seq);
     }
   }
+  /** One notice a day at most: when the model is the trouble, every chat's review gives up at about the same time. */
+  #gaveUp(job: BackgroundJob, diagnostic: string): void {
+    const { store } = this.#d;
+    const title = job.session_id ? store.sessions.getSessionRow(job.session_id)?.title : undefined;
+    const reason = diagnostic.split(": ").slice(1).join(": ");
+    store.queueNotify({
+      event: "system_problem",
+      sessionId: "",
+      title: "A memory review could not finish",
+      body: `Rei stopped trying to review "${title ?? "a chat"}" for memories. ${reason ? `${reason} ` : ""}Later reviews go on. Retry it in Background Activity.`,
+      dedupe: `memory_review:${Math.floor(store.clock.now() / DAY)}`,
+    });
+  }
+  /** The newest point of the chat a later review finished at, when this one is retried after it. */
+  #laterCut(job: BackgroundJob): string | undefined {
+    const later = this.#d.store.db.get<{ payload: string }>(
+      "SELECT payload FROM background_jobs WHERE session_id=? AND kind='memory.review' AND status IN ('succeeded','no_changes') AND rowid>(SELECT rowid FROM background_jobs WHERE id=?) ORDER BY rowid DESC LIMIT 1",
+      job.session_id,
+      job.id,
+    );
+    return later ? (JSON.parse(later.payload) as { cut?: string }).cut : undefined;
+  }
+  /** Why the review's last model call failed, if it did: the reason the review itself could not finish. */
+  #modelFailure(jobId: string): TaskFailure | undefined {
+    const last = this.#d.store.db.get<{ status: string; error_code: string | null }>(
+      "SELECT status,error_code FROM steps WHERE run_id=? AND type='llm.call' ORDER BY started_at DESC,rowid DESC LIMIT 1",
+      jobId,
+    );
+    if (last?.status !== "error" || !last.error_code) return undefined;
+    return new TaskFailure("MODEL_CALL_FAILED", modelErrorMessage(last.error_code), isOutage(last.error_code));
+  }
   async #review(job: BackgroundJob, task: TaskContext): Promise<TaskOutcome> {
     const { store, lines, runtime } = this.#d;
     const payload = JSON.parse(job.payload) as {
@@ -247,7 +288,11 @@ export class BackgroundMemoryReview {
         status: applied ? "succeeded" : "no_changes",
         result: { changeIds, sourceRunId: payload.sourceRunId, cut: payload.cut, through: payload.through },
       };
-      store.db.run("UPDATE memory_review_state SET reviewed_seq=? WHERE session_id=?", payload.through, job.session_id);
+      store.db.run(
+        "UPDATE memory_review_state SET reviewed_seq=MAX(reviewed_seq,?) WHERE session_id=?",
+        payload.through,
+        job.session_id,
+      );
       if (applied)
         store.addMemoryMessage(
           job.session_id!,
@@ -330,11 +375,20 @@ export class BackgroundMemoryReview {
       ...(this.#d.fetchImpl ? { fetchImpl: this.#d.fetchImpl } : {}),
       scrub: (text) => runtime.scrub(text),
     });
+    const laterCut = this.#laterCut(job);
+    const isLaterSource = (messageId: string) =>
+      store.db.get(
+        "SELECT 1 FROM memory_review_sources WHERE message_id=? AND session_id=? AND seq>?",
+        messageId,
+        job.session_id,
+        payload.through,
+      ) !== undefined;
     try {
       await executePrivateFork(this.#d.snapshots, this.#d.openStorage, {
         sourceTree: source.tree_id,
         sourceConversation: source.pi_conversation_id!,
         cut: payload.cut,
+        laterCut,
         id: `${job.id}_${job.attempt}`,
         model: { provider: payload.provider, modelId: payload.model },
         instructions: INSTRUCTIONS,
@@ -373,16 +427,18 @@ export class BackgroundMemoryReview {
             sources,
             jobId: job.id,
             validateSources: valid,
+            isLaterSource,
             commitOutcome: complete,
           };
           const memory = [...lines.lines("profile", null), ...lines.lines("agent", job.agent_id)].map((line) => ({
             ...line,
-            protected: lines.reviewProtected(line.id),
+            protected: lines.reviewProtected(line.id) || (line.source ? isLaterSource(line.source.messageId) : false),
           }));
           return JSON.stringify({
             purpose: "memory.review",
             revision: authority.revision,
             memory,
+            ...(laterCut === undefined ? {} : { laterReviewed: true }),
             sources: sources.map((s) => ({ sourceMessageId: s.id, text: s.text })),
           });
         },
@@ -393,6 +449,9 @@ export class BackgroundMemoryReview {
       )
         throw new Error(lastDiagnostic);
       return outcome;
+    } catch (error) {
+      await this.#d.recorder.drain(job.id);
+      throw (task.signal.aborted ? undefined : this.#modelFailure(job.id)) ?? error;
     } finally {
       await this.#d.recorder.drain(job.id);
       const usage = store.db.all(

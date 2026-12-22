@@ -20,6 +20,8 @@ export interface PrivateExecution {
   sourceTree: string;
   sourceConversation: string;
   cut: string;
+  /** A later point of the same conversation to fork at instead, when the conversation still holds it. */
+  laterCut?: string | undefined;
   id: string;
   model: { provider: string; modelId: string };
   instructions: string;
@@ -65,6 +67,8 @@ export async function executePrivateFork(
     input.signal.throwIfAborted();
     const source = await harness.conversation(Number(input.sourceConversation) as ConversationId, runContext);
     if (!source) throw new Error("SOURCE_CONVERSATION_MISSING");
+    const later = input.laterCut === undefined ? undefined : (Number(input.laterCut) as EntryId);
+    const holdsLater = later !== undefined && (await source.commit((tx) => tx.entry(later), runContext)) !== undefined;
     const provider = await source.commit(async (tx) => (await tx.doc(ProviderDoc, source.id)).sessionId, runContext);
     const cache = defineExtension({
       name: "private_cache",
@@ -94,7 +98,7 @@ export async function executePrivateFork(
     registry.install(cache);
     const fork = await createGuard(input.policy).fork(
       source,
-      Number(input.cut) as EntryId,
+      holdsLater ? later : (Number(input.cut) as EntryId),
       {
         ownership: { kind: "ownerless" },
         agent: {
