@@ -1,6 +1,6 @@
 # Traces may have an age limit, and never decide whether a reply goes out
 
-Status: proposed (2026-12-22).
+Status: accepted (2026-12-22).
 
 [ADR 0037](0037-trace-requests-share-their-parts.md) stopped traces from growing with the square of a chat. They still grow for as long as Rei is used, nothing showed their size, and a request that could not be written stopped the model call it belonged to.
 
