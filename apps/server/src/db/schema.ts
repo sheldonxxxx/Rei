@@ -1566,11 +1566,19 @@ CREATE INDEX IF NOT EXISTS step_images_blob ON step_images (blob);
 `);
 }
 
+/** A feed that fails waits longer before each new try, and pauses after enough of them in a row. */
+function addSpaceFeedBackoff(db: Db): void {
+  const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(space_feeds)").map((c) => c.name));
+  if (!columns.has("failures")) db.exec("ALTER TABLE space_feeds ADD COLUMN failures INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("next_attempt_at")) db.exec("ALTER TABLE space_feeds ADD COLUMN next_attempt_at INTEGER");
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
   { id: 3, name: "an agent's home chat model", up: addAgentHomeModel },
   { id: 4, name: "indexes to find which steps use a trace file", up: addTraceBlobIndexes },
+  { id: 5, name: "waits between the tries of a failing Space feed", up: addSpaceFeedBackoff },
 ];
 
 /**
