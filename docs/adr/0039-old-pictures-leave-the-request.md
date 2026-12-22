@@ -1,6 +1,6 @@
 # Old pictures leave the request
 
-Status: proposed (2026-12-22).
+Status: accepted (2026-12-22).
 
 A model reads the whole chat on every call, and every picture in it went along each time. In one chat a request averaged 26 MB, nearly all of it pictures the model had already seen: slower calls, more tokens, and more work for the server, which serializes each request to trace it.
 
