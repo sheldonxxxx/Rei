@@ -345,6 +345,7 @@ describe("Settings window", () => {
       "Permissions",
       "MCP",
       "Backups",
+      "Storage",
       "Usage",
     ]);
     expect(within(nav).getByRole("link", { name: "General" }).getAttribute("aria-current")).toBe("page");
@@ -712,6 +713,7 @@ describe("Settings window", () => {
         "Permissions",
         "MCP",
         "Backups",
+        "Storage",
         "Usage",
       ]);
       expect(within(dialog()).queryByRole("link", { name: "Back to Settings" })).toBeNull();
