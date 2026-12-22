@@ -77,6 +77,12 @@ describe("retryPolicyFor", () => {
     });
   });
 
+  it("does not retry a provider that is not connected", () => {
+    const kind = classifyProviderFailure("provider_error: HTTP 503: not_signed_in: Connect a model provider");
+    expect(kind).toBe("not-connected");
+    expect(retryPolicyFor(base, { kind, at: now }, now)).toMatchObject({ enabled: false });
+  });
+
   it("stops retrying a certificate failure", () => {
     expect(retryPolicyFor(base, { kind: "certificate", at: now }, now)).toMatchObject({ enabled: false });
   });

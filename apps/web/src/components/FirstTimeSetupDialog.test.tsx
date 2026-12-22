@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import { FirstTimeSetupDialog } from "./FirstTimeSetupDialog.tsx";
 
 beforeEach(() => {
@@ -13,7 +13,7 @@ function fakeApi(overrides: Record<string, unknown> = {}) {
     getModelSettings: vi
       .fn()
       .mockResolvedValue({ fast: { model: "test" }, standard: { model: "test" }, capabilities: [] }),
-    getModels: vi.fn().mockResolvedValue({ models: ["test"] }),
+    getModels: vi.fn().mockResolvedValue({ default: "test", models: ["test"] }),
     getEmbeddingSetup: vi.fn().mockResolvedValue(null),
     getMemorySetup: vi.fn().mockResolvedValue({ enabled: false, available: false, model: null }),
     getSearchSetup: vi.fn().mockResolvedValue({ providers: [], searxngUrl: "" }),
@@ -97,4 +97,29 @@ it('closing without "Don\'t show again" does not save anything on the instance',
   fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(api.updateFirstTimeSetup).not.toHaveBeenCalled();
+});
+
+it("is not ready while no connected provider offers the default model, and is once one is saved", async () => {
+  let current = "gpt-6.1-sol";
+  const settings = () => ({ default: current, deadlines: {}, capabilities: [] });
+  const api = fakeApi({
+    getProviders: vi.fn().mockResolvedValue({
+      connections: [{ id: "mine", name: "Mine", kind: "openai-compatible", connected: true, models: ["one"] }],
+    }),
+    getModels: vi.fn().mockImplementation(async () => ({ default: current, models: ["mine/one"] })),
+    getModelSettings: vi.fn().mockImplementation(async () => settings()),
+    updateModelSettings: vi.fn().mockImplementation(async (patch: { default: string }) => {
+      current = patch.default;
+      return settings();
+    }),
+  });
+  render(<FirstTimeSetupDialog api={api as never} />);
+  const step = within(await screen.findByRole("region", { name: "Model provider" }));
+  expect(await step.findByText("Choose a default model")).toBeTruthy();
+  expect(step.queryByText("Ready")).toBeNull();
+
+  fireEvent.change(await step.findByLabelText("Default model for new agents"), { target: { value: "mine/one" } });
+  fireEvent.submit(step.getByLabelText("Default model for new agents").closest("form")!);
+  expect(await step.findByText("Ready")).toBeTruthy();
+  expect(step.queryByText("Choose a default model")).toBeNull();
 });

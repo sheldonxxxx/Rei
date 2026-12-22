@@ -27,6 +27,8 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
   const [providerRev, setProviderRev] = useState(0);
   const [step, setStep] = useState(0);
   const [status, setStatus] = useState<SetupStatus | null>(null);
+  /** Whether a connected provider offers the default model, so the first message has a model to answer it. */
+  const [defaultOffered, setDefaultOffered] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
   const [open, setOpen] = useState(false);
   const [dontShowAgain, setDontShowAgain] = useState(false);
@@ -56,6 +58,11 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
     )
       return;
     setChecking(true);
+    // Reported when it arrives: listing the models asks the providers, which must not hold up the rest.
+    void Promise.resolve()
+      .then(() => api.getModels())
+      .then((models) => setDefaultOffered(models.models.includes(models.default)))
+      .catch(() => setDefaultOffered(null));
     const [providers, index, search] = await Promise.allSettled([
       Promise.resolve().then(() => api.getProviders()),
       Promise.resolve().then(() => api.getIndexStatus()),
@@ -107,6 +114,7 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
   };
 
   if (!status && !open) return null;
+  const needsDefault = status?.provider === true && defaultOffered === false;
 
   return (
     <Modal
@@ -186,7 +194,17 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
 
       <div className="grid min-h-0 min-w-0 grid-cols-1 content-start gap-3 overflow-y-auto" aria-live="polite">
         <div hidden={step !== 0}>
-          <SetupItem title="Model provider" ready={status?.provider ?? null} checking={checking}>
+          <SetupItem
+            title="Model provider"
+            ready={needsDefault ? false : (status?.provider ?? null)}
+            statusLabel={needsDefault ? "Choose a default model" : undefined}
+            checking={checking}
+            detail={
+              needsDefault
+                ? "Your provider is connected. Choose one of its models as the default below and save, so your agent can answer."
+                : undefined
+            }
+          >
             <ProvidersPage
               api={api}
               embedded
@@ -195,7 +213,7 @@ export function FirstTimeSetupDialog({ api }: { api: Api }) {
                 void refresh();
               }}
             />
-            <ModelSettingsPage api={api} embedded key={providerRev} />
+            <ModelSettingsPage api={api} embedded key={providerRev} onSaved={() => void refresh()} />
           </SetupItem>
         </div>
 

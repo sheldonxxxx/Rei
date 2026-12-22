@@ -43,7 +43,7 @@ import { type BehaviorDefaults, behaviorSettings } from "./pi/behavior-settings.
 import { ModelCatalog } from "./pi/catalog.ts";
 import { savedTimeZone } from "./pi/clock-context.ts";
 import { type CodemodeLimits, CodemodeRuntime, DEFAULT_CODEMODE_LIMITS } from "./pi/codemode.ts";
-import { type ModelsConfigSource, parseModelsConfig } from "./pi/model-config.ts";
+import { DEFAULT_MODELS_JSON, type ModelsConfigSource, parseModelsConfig } from "./pi/model-config.ts";
 import { createModelRuntime, type StandinSource } from "./pi/models.ts";
 import { createPolicyExtension, ToolCatalog } from "./pi/policy-ext.ts";
 import type { PrivateSnapshots } from "./pi/private-execution.ts";
@@ -784,7 +784,11 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     store,
     modelsConfig: deps.modelsConfig,
     runtime,
-    onDefaultModel: (model) => store.agents.setDefaultModel(model),
+    onDefaultModel: (model, offered) => {
+      store.agents.setDefaultModel(model);
+      if (offered.has(model) && !offered.has(DEFAULT_MODELS_JSON.default))
+        store.agents.replaceUnchosenModel(DEFAULT_MODELS_JSON.default, model);
+    },
   });
   let knowledgeSweep: ReturnType<typeof setInterval> | undefined;
   const eventReceiver = eventSources

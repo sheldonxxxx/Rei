@@ -233,7 +233,10 @@ describe("logs and error text", () => {
     expect(mapModelError("deadline_exceeded: no response event within 120 s").code).toBe("deadline_exceeded");
     expect(mapModelError("gateway_unavailable: could not reach the model gateway").code).toBe("gateway_unavailable");
     expect(mapModelError('401 {"error":{"code":"bad_token"}}').code).toBe("gateway_auth");
-    expect(mapModelError('{"error":{"code":"not_signed_in"}}').code).toBe("gateway_auth_error");
+    const missing = mapModelError("provider_error: HTTP 503: not_signed_in: Connect a model provider");
+    expect(missing.code).toBe("provider_not_connected");
+    expect(missing.message).toContain("agent's settings");
+    expect(missing.message).not.toContain("503");
     expect(mapModelError("ChatGPT usage limit reached").code).toBe("usage_limit");
     const other = mapModelError("Bearer abcdefghijklmnop exploded (500)");
     expect(other).toEqual({
