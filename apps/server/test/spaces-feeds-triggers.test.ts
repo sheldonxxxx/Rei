@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { SpaceFeedRunner } from "../src/spaces/feeds.ts";
+import { nullLogger } from "../src/util/log.ts";
 import { FakeMcpGateway, tool as mcpTool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { settled } from "./helpers/sessions.ts";
@@ -82,6 +84,87 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
     await server.client.call("PATCH", `/api/spaces/${spaceId}`, { body: { status: "archived" } });
     const feedsAfterArchive = (await server.client.get(`/api/spaces/${spaceId}/feeds`)).body.feeds;
     expect(feedsAfterArchive[0].status).toBe("paused");
+  });
+
+  it("waits longer after each failed try, pauses a feed that keeps failing, and starts it again on a refresh that works", async () => {
+    const MINUTE = 60_000;
+    const fakeMcp = new FakeMcpGateway();
+    fakeMcp.add("con_news", "News", [mcpTool("fetch_headlines", "Fetch", { readOnlyHint: true })]);
+    let down = false;
+    let calls = 0;
+    fakeMcp.callReply = () => {
+      calls++;
+      return {
+        json: down
+          ? { isError: true, text: "The news site is down.", truncated: false }
+          : { isError: false, text: "", structured: { headlines: ["One"] }, truncated: false },
+      };
+    };
+    server = await startSignedIn({ fetchImpl: fakeMcp.fetch, mcp: { gatewayUrl: "http://gateway.test" } });
+    const { store, spaces } = server.host.plane;
+    let now = Date.now();
+    vi.spyOn(store.clock, "now").mockImplementation(() => now);
+    const feeds = new SpaceFeedRunner({
+      store,
+      spaces,
+      mcp: server.host.plane.mcp,
+      log: nullLogger,
+    });
+    const { space } = spaces.create({
+      title: "Market Watch",
+      dataModel: { headlines: [] },
+      context: { actorKind: "user", actorId: null },
+    });
+    const DAY = 24 * 60 * MINUTE;
+    const feed = await feeds.create(space.id, {
+      targetPath: "/headlines",
+      sourceKind: "connector_tool",
+      config: { connectorId: "con_news", tool: "fetch_headlines", transformPath: "/headlines" },
+      intervalSec: 86_400,
+    });
+    const current = () => feeds.list(space.id)[0]!;
+    const appended = vi.spyOn(store.events, "append");
+    const changes = () => appended.mock.calls.filter(([, event]) => event.type === "spaces.changed").length;
+    /** What the runner does by itself: a look every 30 seconds. Returns the minutes at which it called the source. */
+    const run = async (ms: number) => {
+      const start = now;
+      const at: number[] = [];
+      for (; now < start + ms; now += MINUTE / 2) {
+        const before = calls;
+        await feeds.tickDue();
+        if (calls > before) at.push((now - start) / MINUTE);
+      }
+      return at;
+    };
+
+    expect(await run(MINUTE)).toEqual([0]);
+    // A daily feed whose source is down for a day: a few tries further and further apart, not one every 30 seconds.
+    down = true;
+    now += DAY - MINUTE;
+    const before = changes();
+    expect(await run(DAY)).toEqual([0, 1, 5, 21, 85, 341, 1365]);
+    expect(current()).toMatchObject({ status: "error", lastError: "The news site is down." });
+    expect(changes() - before).toBe(1);
+
+    // A refresh by hand that fails shows the error and changes nothing else.
+    await feeds.refresh(space.id, feed.id);
+    expect(current().status).toBe("error");
+
+    // The eighth failure in a row pauses it and says so once.
+    expect(await run(2 * DAY)).toEqual([1365]);
+    expect(current().status).toBe("paused");
+    const notices = store.db.all<{ payload: string }>("SELECT payload FROM outbox WHERE kind = 'notify'");
+    expect(notices.map((n) => (JSON.parse(n.payload) as { title: string }).title)).toEqual(["A Space feed is paused"]);
+
+    // Still down: a refresh leaves it paused. Back up: a refresh puts it back on its interval.
+    await feeds.refresh(space.id, feed.id);
+    expect(current().status).toBe("paused");
+    down = false;
+    await feeds.refresh(space.id, feed.id);
+    expect(current()).toMatchObject({ status: "idle", lastError: null });
+    const quiet = changes();
+    expect(await run(DAY + MINUTE)).toEqual([1440]);
+    expect(changes()).toBe(quiet);
   });
 
   it("attaches triggers to Spaces, checks agent scope, and injects Space context into trigger runs", async () => {

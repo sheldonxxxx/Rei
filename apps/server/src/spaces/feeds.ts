@@ -29,8 +29,22 @@ interface SpaceFeedRow {
   last_synced_at: number | null;
   last_hash: string | null;
   last_error: string | null;
+  /** Failed tries in a row. */
+  failures: number;
+  /** After a failure: when to try again. Null otherwise, when the interval decides. */
+  next_attempt_at: number | null;
   created_at: number;
   updated_at: number;
+}
+
+const RETRY_FIRST_MS = 60_000;
+const RETRY_LONGEST_MS = 24 * 3_600_000;
+/** With the waits below, a feed pauses once it has failed for about two days, so a day's outage never pauses one. */
+export const FEED_FAILURES_BEFORE_PAUSE = 8;
+
+/** The wait after `failures` failed tries in a row: 1, 4, 16 and 64 minutes, then 4, 17 and at most 24 hours. */
+export function feedRetryDelay(failures: number): number {
+  return Math.min(RETRY_LONGEST_MS, RETRY_FIRST_MS * 4 ** Math.max(0, failures - 1));
 }
 
 function extractByPath(root: unknown, path: string | undefined): unknown {
@@ -194,7 +208,7 @@ export class SpaceFeedRunner {
     }
     const row = this.#db.get<SpaceFeedRow>("SELECT * FROM space_feeds WHERE id = ? AND space_id = ?", feedId, spaceId);
     if (!row) throw notFound("Feed not found.");
-    return this.#syncRow(row);
+    return this.#syncRow(row, true);
   }
 
   async tickDue(): Promise<void> {
@@ -205,7 +219,7 @@ export class SpaceFeedRunner {
        WHERE s.trashed_at IS NULL AND s.status = 'active'
          AND f.interval_sec IS NOT NULL
          AND f.status != 'paused'
-         AND (f.last_synced_at IS NULL OR f.last_synced_at + f.interval_sec * 1000 <= ?)`,
+         AND COALESCE(f.next_attempt_at, f.last_synced_at + f.interval_sec * 1000, 0) <= ?`,
       now,
     );
     for (const row of rows) {
@@ -248,7 +262,40 @@ export class SpaceFeedRunner {
     return { connector, definition };
   }
 
-  async #syncRow(row: SpaceFeedRow): Promise<SpaceFeed> {
+  /**
+   * Sets when to try again, or pauses the feed and says so. A failed refresh by hand only shows its error: it neither
+   * counts nor moves the next try, and a paused feed stays paused.
+   */
+  #fail(row: SpaceFeedRow, message: string, manual: boolean): void {
+    const now = this.#store.clock.now();
+    const failures = manual ? row.failures : row.failures + 1;
+    const pauses = !manual && failures >= FEED_FAILURES_BEFORE_PAUSE;
+    const status: SpaceFeedStatus = pauses || row.status === "paused" ? "paused" : "error";
+    this.#log.warn("spaces.feed_failed", { feedId: row.id, spaceId: row.space_id, failures });
+    this.#store.tx(() => {
+      this.#db.run(
+        "UPDATE space_feeds SET status = ?, last_error = ?, failures = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?",
+        status,
+        message,
+        failures,
+        manual ? row.next_attempt_at : now + feedRetryDelay(failures),
+        now,
+        row.id,
+      );
+      if (pauses)
+        this.#store.queueNotify({
+          event: "system_problem",
+          sessionId: "",
+          title: "A Space feed is paused",
+          body: `The feed for ${row.target_path} in "${this.#spaces.row(row.space_id)?.title ?? "a Space"}" failed ${failures} times in a row. Refresh it in the Space's Feeds to start it again.`,
+          dedupe: `space_feed:${row.id}:${now}`,
+        });
+    });
+    if (status !== row.status || message !== row.last_error)
+      this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+  }
+
+  async #syncRow(row: SpaceFeedRow, manual = false): Promise<SpaceFeed> {
     if (this.#running.has(row.id)) return this.#getFeed(row.space_id, row.id);
     this.#running.add(row.id);
     const now = this.#store.clock.now();
@@ -287,7 +334,7 @@ export class SpaceFeedRunner {
           return this.#getFeed(row.space_id, row.id);
         }
         this.#db.run(
-          "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+          "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_error = NULL, failures = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?",
           syncedAt,
           syncedAt,
           row.id,
@@ -340,25 +387,18 @@ export class SpaceFeedRunner {
       }
 
       this.#db.run(
-        "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_hash = ?, last_error = NULL, updated_at = ? WHERE id = ?",
+        "UPDATE space_feeds SET status = 'idle', last_synced_at = ?, last_hash = ?, last_error = NULL, failures = 0, next_attempt_at = NULL, updated_at = ? WHERE id = ?",
         syncedAt,
         digest,
         syncedAt,
         row.id,
       );
-      this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+      // The same value again is no news: open clients would load the whole Space to show nothing new.
+      if (digest !== row.last_hash || row.status !== "idle")
+        this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
       return this.#getFeed(row.space_id, row.id);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "Feed sync failed.";
-      const failedAt = this.#store.clock.now();
-      this.#log.warn("spaces.feed_failed", { feedId: row.id, spaceId: row.space_id });
-      this.#db.run(
-        "UPDATE space_feeds SET status = 'error', last_error = ?, updated_at = ? WHERE id = ?",
-        msg.slice(0, 500),
-        failedAt,
-        row.id,
-      );
-      this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
+      this.#fail(row, (error instanceof Error ? error.message : "Feed sync failed.").slice(0, 500), manual);
       return this.#getFeed(row.space_id, row.id);
     } finally {
       this.#running.delete(row.id);
