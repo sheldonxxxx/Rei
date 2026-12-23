@@ -378,6 +378,7 @@ describe("the sandbox tools", () => {
     expect(catalog.get("bash")!.summary({ command: "x".repeat(500) })).toHaveLength("Run: ".length + 200);
     expect(sandboxNote("/workspace/tr_1")).toContain("/workspace/tr_1");
     expect(sandboxNote("/workspace/tr_1")).toContain("Python packages with uv and Node.js packages with npm");
+    expect(sandboxNote("/workspace/tr_1")).toContain("more than 512 processes and threads at once is ended");
     expect(sandboxNote("/workspace/tr_1", "block")).toBe(sandboxNote("/workspace/tr_1"));
     expect(sandboxNote("/workspace/tr_1", "whitelist")).toContain("can reach only whitelisted sites");
     expect(sandboxNote("/workspace/tr_1", "any")).toContain("without approval");

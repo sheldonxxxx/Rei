@@ -25,6 +25,7 @@ export const SERVICES = [
   "egress",
   "exec",
   "exec-keys",
+  "exec-pod",
   "exec-shim",
   "garage",
   "gateway",
@@ -41,8 +42,9 @@ const NETWORKS: Record<string, string[]> = {
   qdrant: ["storage"],
   edge: ["front", "internal"],
   egress: ["egress-out", "exec-net", "browser-net"],
-  exec: ["exec-net"],
-  // In exec's network namespace (network_mode: service:exec), so no network of its own.
+  "exec-pod": ["exec-net"],
+  // In exec-pod's network namespace (network_mode: service:exec-pod), so no network of their own.
+  exec: [],
   "exec-shim": [],
   gateway: ["egress", "gateway-admin", "gateway-shared", "reader-internal"],
   reader: ["reader-egress", "reader-internal"],

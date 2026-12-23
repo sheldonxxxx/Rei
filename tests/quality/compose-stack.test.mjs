@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { MAX_COMMAND_TASKS } from "../../apps/server/src/exec/tools.ts";
 
 const containers = fileURLToPath(new URL("../../containers/", import.meta.url));
 
@@ -193,4 +194,27 @@ describe("the interpolation used here", () => {
     expect(interpolate(`${D}{A}`, { A: "1" })).toBe("1");
     expect(() => interpolate(`${D}{A:?run init}`, {})).toThrow("A: run init");
   });
+});
+
+it("neither exec nor exec-shim owns the sandbox's namespaces, so each can stop and start by itself (ADR 0040)", () => {
+  const { exec, "exec-shim": shim, "exec-pod": pod, control } = render("compose.yaml").services;
+  for (const service of [exec, shim]) {
+    expect(service.network_mode).toBe("service:exec-pod");
+    expect(service.pid).toBe("service:exec-pod");
+  }
+  expect(pod.networks["exec-net"].aliases).toContain(control.environment.REI_EXEC_HOST);
+  // docker-init collects the processes that commands leave behind.
+  expect(pod.init).toBe(true);
+  expect(pod.cap_drop).toEqual(["ALL"]);
+  expect(pod.cap_add).toEqual(["KILL"]);
+});
+
+it("the guard's limits leave room: for other commands under one command's, and for the connection under exec's own", () => {
+  const { exec, "exec-pod": pod } = render("compose.yaml").services;
+  const command = Number(pod.environment.GUARD_COMMAND_TASKS);
+  const sandbox = Number(pod.environment.GUARD_SANDBOX_TASKS);
+  expect(command).toBe(MAX_COMMAND_TASKS);
+  expect(command).toBeLessThanOrEqual(exec.pids_limit / 2);
+  expect(sandbox).toBeGreaterThan(command);
+  expect(sandbox).toBeLessThanOrEqual(exec.pids_limit - 64);
 });

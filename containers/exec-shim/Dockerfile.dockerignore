@@ -5,3 +5,4 @@
 !apps/exec-shim/package.json
 !apps/exec-shim/src
 !containers/exec-shim/start.sh
+!containers/exec-shim/pod.sh

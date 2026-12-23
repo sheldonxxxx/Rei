@@ -60,7 +60,7 @@ The initial note stays unchanged in a conversation. When the tree's mode changes
 
 The sandbox (`exec`) is on `exec-net`, which has no route out. Its traffic reaches the egress proxy in one of two ways, and both end at the same decision ([ADR 0025](adr/0025-sandbox-traffic-reaches-egress-without-proxy-settings.md)):
 
-- **Directly.** The `exec-shim` service shares the sandbox's network and process namespaces. It answers the sandbox's DNS: every outside name gets an address from `198.18.0.0/15`, and the same name keeps its address, so `getent hosts pypi.org` shows a `198.18.x.x` address. No query is forwarded anywhere; the proxy resolves the real name only after the policy allows it. A connection on port 80 or 443 to such an address, or to any other outside IPv4 address, is delivered to the shim, which opens `CONNECT <name or address>:<port>` to the proxy with the run's token and relays the bytes. Programs that ignore proxy settings (aiohttp, Go programs with their own transport, most WebSocket clients, `git` and anything started with its own environment) therefore work as the agent's mode allows.
+- **Directly.** The `exec-shim` service runs in the sandbox's network and process namespaces, which `exec-pod` owns ([below](#restarts-and-runaway-commands)). It answers the sandbox's DNS: every outside name gets an address from `198.18.0.0/15`, and the same name keeps its address, so `getent hosts pypi.org` shows a `198.18.x.x` address. No query is forwarded anywhere; the proxy resolves the real name only after the policy allows it. A connection on port 80 or 443 to such an address, or to any other outside IPv4 address, is delivered to the shim, which opens `CONNECT <name or address>:<port>` to the proxy with the run's token and relays the bytes. Programs that ignore proxy settings (aiohttp, Go programs with their own transport, most WebSocket clients, `git` and anything started with its own environment) therefore work as the agent's mode allows.
 - **Through the proxy variables.** bash still sets `HTTP_PROXY`, `HTTPS_PROXY` (with the run's token) and `NODE_USE_ENV_PROXY`, and programs that honour them use them.
 
 What follows from this:
@@ -70,6 +70,17 @@ What follows from this:
 - A literal IPv4 address is decided as the proxy decides any IP address: Any allows it, Whitelist only when an address entry covers it, Block never. The stack's own networks, loopback and other special addresses are refused in every mode. IPv6 has no route, and AAAA queries answer empty.
 - The stack's own service names do not resolve in the sandbox, except `egress`, the proxy itself.
 - While the shim restarts (under a second), names do not resolve and direct connections fail.
+
+## Restarts and runaway commands
+
+`exec` (the sandbox) and `exec-shim` run in the namespaces of a third container, `exec-pod` ([ADR 0040](adr/0040-the-sandbox-runs-in-a-pod-with-a-guard.md)). Stopping, restarting or crashing either one leaves the other running, and the one that comes back joins the same namespaces. Restarting `exec-pod` restarts both. Stopping `exec-pod` by itself with `docker stop` stops both, and they stay stopped until `./rei start`.
+
+All commands of all chats share the sandbox's limit of 1,024 processes and threads. The guard in `exec-pod` looks four times a second and ends, with every process it started:
+
+- a command with more than 512 processes and threads. The agent sees exit code 137;
+- when the sandbox holds 960 or more, the command with most of them; when no command has a quarter of them, all commands. A command that detaches every process it starts cannot be told apart from the others, so that case ends everyone's.
+
+A server or another process that a finished command left in the background within these limits keeps running. What the guard ended is in its log, by count: `docker compose logs exec-pod`, event `guard.command_ended`. The container's health check runs a command, so a sandbox where nothing can start shows as unhealthy.
 
 ## Migration
 
