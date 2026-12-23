@@ -43,4 +43,38 @@ class ReiNotificationsTest {
         assertNotEquals(NotificationContent.from(push).id, NotificationContent.from(push + ("event" to "approval")).id)
         assertNotEquals(NotificationContent.from(push).id, NotificationContent.from(push + ("sessionId" to "s2")).id)
     }
+
+    @Test
+    fun parsesRingAlertDataAndFallsBackWhenTitleIsBlank() {
+        val alert = parseRingAlert(
+            notificationId = 42,
+            title = "  Take meds  ",
+            body = "  Right now  ",
+            deviceId = "dev1",
+            sessionId = "s1",
+            messageId = "m1",
+            isTest = false,
+        )
+        assertEquals(42, alert.notificationId)
+        assertEquals("Take meds", alert.title)
+        assertEquals("Right now", alert.body)
+        assertEquals("dev1", alert.deviceId)
+        assertEquals("s1", alert.sessionId)
+        assertEquals("m1", alert.messageId)
+        assertFalse(alert.isTest)
+
+        val fallback = parseRingAlert(
+            notificationId = 99,
+            title = "   ",
+            body = null,
+            deviceId = null,
+            sessionId = null,
+            messageId = null,
+            isTest = true,
+        )
+        assertEquals("Rei", fallback.title)
+        assertEquals("", fallback.body)
+        assertEquals("", fallback.sessionId)
+        assertTrue(fallback.isTest)
+    }
 }
