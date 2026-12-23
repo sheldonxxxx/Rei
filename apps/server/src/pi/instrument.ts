@@ -27,6 +27,7 @@ import { createGatewayFetch, deadlineMessage, derivedBase } from "./gateway-fetc
 import type { Deadlines } from "./model-config.ts";
 import { NATIVE_SEARCH_REPLACES, withNativeSearch } from "./native-search.ts";
 import { classifyProviderFailure, type ProviderFailure } from "./retry-policy.ts";
+import { type CompleteSimple, splitLargeSummaries } from "./split-summary.ts";
 import type { StepHandle, StepRecorder } from "./steps.ts";
 
 export interface CallInfo {
@@ -419,12 +420,14 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
   const stream = instrument("stream");
   const streamSimple = instrument("streamSimple");
   const complete = instrument("stream", true);
-  const completeSimple = instrument("streamSimple", true);
+  const completeOnce: CompleteSimple = (...args) => (instrument("streamSimple", true) as AnyFn)(...args).result();
+  // Pi's compaction is the caller: a summary too large for one request is made in parts, except under a fixed budget.
+  const completeSimple = deps.maxInputTokens ? completeOnce : splitLargeSummaries(completeOnce);
   const overrides: Record<string | symbol, unknown> = {
     stream,
     streamSimple,
     complete: (...args: unknown[]) => (complete as AnyFn)(...args).result(),
-    completeSimple: (...args: unknown[]) => (completeSimple as AnyFn)(...args).result(),
+    completeSimple,
   };
   return new Proxy(inner, {
     get(target, prop) {

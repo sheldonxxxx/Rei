@@ -9,6 +9,7 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { LiveDoc, type SubmissionRecord } from "@earendil-works/pi-durable";
 import { COMPACT_INSTRUCTIONS_MAX, type CompactResponse, type ManualCompactionStatus } from "@rei/protocol";
+import { mapModelError } from "../pi/errors.ts";
 import type { OpenTree, TreeManager } from "../pi/trees.ts";
 import {
   isTerminalCompaction,
@@ -234,7 +235,14 @@ export class ManualCompactions {
       error?: { message?: string };
     };
     if (outcome.status === "failed" || outcome.status === "orphaned") {
-      this.#fail(sessionId, requestId, "compaction_failed", "The model could not summarize the conversation.");
+      const cause = mapModelError(outcome.error?.message);
+      const known = !["model_error", "compaction_failed"].includes(cause.code);
+      this.#fail(
+        sessionId,
+        requestId,
+        "compaction_failed",
+        `The model could not summarize the conversation.${known ? ` ${cause.message}` : ""}`,
+      );
       return "done";
     }
     if (outcome.status === "aborted") {
