@@ -614,4 +614,53 @@ class SpaceCanvasPolicyTest {
         assertTrue(keptHigher.contains("maximum-scale=8"))
         assertTrue(keptHigher.contains("user-scalable=yes"))
     }
+
+    // ---- resolveCanvasVerticalScrollTarget -------------------------------------------------------------------------
+
+    @Test
+    fun resolveCanvasVerticalScrollTargetCoversAllScrollDirectionsAndBoundaries() {
+        val bools = listOf(false, true)
+        for (webDown in bools) {
+            for (webUp in bools) {
+                for (outerDown in bools) {
+                    for (outerUp in bools) {
+                        val label = "webDown=$webDown webUp=$webUp outerDown=$outerDown outerUp=$outerUp"
+
+                        // Scrolling down to reveal lower content: outer scrolls first while it has room,
+                        // otherwise WebView takes over (covering both root overflow and inner scroll containers).
+                        val expectedDown = if (!outerDown) {
+                            CanvasVerticalScrollTarget.WebView
+                        } else {
+                            CanvasVerticalScrollTarget.Outer
+                        }
+                        assertEquals(
+                            "dir=+1 $label",
+                            expectedDown,
+                            resolveCanvasVerticalScrollTarget(1, webDown, webUp, outerDown, outerUp),
+                        )
+
+                        // Scrolling back up: WebView rewinds first when scrolled down, or keeps the gesture
+                        // if outer is already at the top (allowing inner scroll containers to scroll up).
+                        val expectedUp = if (webUp || !outerUp) {
+                            CanvasVerticalScrollTarget.WebView
+                        } else {
+                            CanvasVerticalScrollTarget.Outer
+                        }
+                        assertEquals(
+                            "dir=-1 $label",
+                            expectedUp,
+                            resolveCanvasVerticalScrollTarget(-1, webDown, webUp, outerDown, outerUp),
+                        )
+
+                        // Zero direction defaults to outer.
+                        assertEquals(
+                            "dir=0 $label",
+                            CanvasVerticalScrollTarget.Outer,
+                            resolveCanvasVerticalScrollTarget(0, webDown, webUp, outerDown, outerUp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

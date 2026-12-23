@@ -141,6 +141,32 @@ fun canvasFrameHeight(height: Double): Int {
     return (ceil(height) + 12.0).toInt().coerceIn(CanvasMinHeightDp, CanvasMaxHeightDp)
 }
 
+internal enum class CanvasVerticalScrollTarget { WebView, Outer }
+
+/**
+ * Decides whether a vertical drag on the Canvas WebView should scroll the WebView itself or the outer Space scroll
+ * container.
+ *
+ * When dragging down to reveal lower content (`scrollDirection > 0`), the outer Space scrolls first while it still has
+ * room (`outerCanScrollDown`); once the outer Space reaches the bottom, the WebView takes over so content past
+ * [CanvasMaxHeightDp] (or inside inner scrollable elements) can scroll. When dragging back up (`scrollDirection < 0`),
+ * a WebView that has scrolled down (`webCanScrollUp`) rewinds to its top before handing scroll back to the outer Space;
+ * if the outer Space is already at the top (`!outerCanScrollUp`), the WebView keeps the gesture.
+ */
+internal fun resolveCanvasVerticalScrollTarget(
+    scrollDirection: Int,
+    webCanScrollDown: Boolean,
+    webCanScrollUp: Boolean,
+    outerCanScrollDown: Boolean,
+    outerCanScrollUp: Boolean,
+): CanvasVerticalScrollTarget = when {
+    scrollDirection > 0 ->
+        if (!outerCanScrollDown) CanvasVerticalScrollTarget.WebView else CanvasVerticalScrollTarget.Outer
+    scrollDirection < 0 ->
+        if (webCanScrollUp || !outerCanScrollUp) CanvasVerticalScrollTarget.WebView else CanvasVerticalScrollTarget.Outer
+    else -> CanvasVerticalScrollTarget.Outer
+}
+
 // ---- Bridge messages -----------------------------------------------------------------------------------------------
 
 /**
