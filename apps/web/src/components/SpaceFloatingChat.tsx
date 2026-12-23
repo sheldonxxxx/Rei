@@ -1,4 +1,4 @@
-import type { Agent, DecideApprovalRequest, EndTakeoverRequest, Message, Session } from "@rei/protocol";
+import type { Agent, DecideApprovalRequest, EndTakeoverRequest, Message, MessageContext, Session } from "@rei/protocol";
 import { useCallback, useMemo, useState } from "react";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
@@ -85,18 +85,20 @@ function IdleSpaceFloatingChat({
     [spaceId, agent?.id, spaceTitle, createdAt, updatedAt],
   );
 
-  async function startAndSend(text: string, retryRequestId?: string) {
+  async function startAndSend(text: string, context?: MessageContext, retryRequestId?: string) {
     const reqId = retryRequestId ?? newId();
     setBooting(true);
     setFailed(undefined);
     try {
       const ensured = await api.ensureSpacePairedSession(spaceId, agent ? { agentId: agent.id } : {});
-      await api.sendMessage(ensured.sessionId, reqId, text);
+      if (context) await api.sendMessage(ensured.sessionId, reqId, text, context);
+      else await api.sendMessage(ensured.sessionId, reqId, text);
       onSessionCreated(ensured.sessionId, ensured.agentId);
     } catch (e) {
       setFailed({
         requestId: reqId,
         text,
+        ...context,
         createdAt: Date.now(),
         sending: false,
         error: `Not sent. ${describeError(e)}`,
@@ -113,7 +115,7 @@ function IdleSpaceFloatingChat({
       messages={[]}
       running={booting}
       stopping={false}
-      onSend={(text) => void startAndSend(text)}
+      onSend={(text, context) => void startAndSend(text, context)}
       onStop={() => {}}
       onDecide={async () => {
         throw new Error("No pending approval.");
@@ -124,7 +126,7 @@ function IdleSpaceFloatingChat({
       onTakeOver={() => onNavigateSession(null)}
       onChangeLook={onChangeLook}
       failed={failed}
-      onRetry={(p) => void startAndSend(p.text, p.requestId)}
+      onRetry={(p) => void startAndSend(p.text, p, p.requestId)}
     />
   );
 }
@@ -156,8 +158,11 @@ function LiveSpaceFloatingChat({
   const failed = useMemo(() => state.pending.find((p) => !p.sending && p.error) ?? undefined, [state.pending]);
 
   const sendOnce = useCallback(
-    (requestId: string, text: string) => {
-      api.sendMessage(pairedSessionId, requestId, text).then(
+    (requestId: string, text: string, context?: MessageContext) => {
+      const req = context
+        ? api.sendMessage(pairedSessionId, requestId, text, context)
+        : api.sendMessage(pairedSessionId, requestId, text);
+      req.then(
         (r) => dispatch({ type: "local.sent", requestId, messageId: r.messageId }),
         (e) => dispatch({ type: "local.failed", requestId, error: `Not sent. ${describeError(e)}` }),
       );
@@ -165,15 +170,15 @@ function LiveSpaceFloatingChat({
     [api, pairedSessionId, dispatch],
   );
 
-  const send = (text: string) => {
+  const send = (text: string, context?: MessageContext) => {
     const requestId = newId();
-    dispatch({ type: "local.add", requestId, text, now: Date.now() });
-    sendOnce(requestId, text);
+    dispatch({ type: "local.add", requestId, text, now: Date.now(), ...context });
+    sendOnce(requestId, text, context);
   };
 
   const retry = (p: PendingMessage) => {
     dispatch({ type: "local.retry", requestId: p.requestId });
-    sendOnce(p.requestId, p.text);
+    sendOnce(p.requestId, p.text, p);
   };
 
   const stop = async () => {

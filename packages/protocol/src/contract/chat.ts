@@ -113,6 +113,14 @@ export const SendMessageRequestSchema = obj({
   mentions: opt(arr(MessageMentionSchema)),
   selectedSkills: opt(arr(SelectedSkillSchema)),
   whenBusy: opt(oneOf(["steer", "queue"])),
+  replyTo: opt(
+    str({
+      minLength: 1,
+      maxLength: 200,
+      description:
+        "Transcript item id of an earlier user or assistant message in this session that this message replies to.",
+    }),
+  ),
 });
 true satisfies Same<Static<typeof SendMessageRequestSchema>, SendMessageRequest>;
 export const SendMessageResponseSchema = obj({ messageId: str(), runId: str() });

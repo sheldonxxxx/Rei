@@ -166,6 +166,11 @@ import type { BackgroundJob, BackgroundTaskService } from "../background/service
 import type { BlobStore } from "../blobs/blob-store.ts";
 import type { BrowserService } from "../browser/service.ts";
 import type { TakeoverService } from "../browser/takeover-service.ts";
+import {
+  buildMessageReference,
+  formatReplyModelBlock,
+  isReferenceableMessage,
+} from "../conversation/reply-reference.ts";
 import type { DeviceLinks } from "../devices/links.ts";
 import type { WorkspaceBinding } from "../devices/workspace-binding.ts";
 import { knowledgeMcpRoutes } from "../knowledge/mcp-routes.ts";
@@ -1273,6 +1278,17 @@ export function createApp(deps: AppDeps): Hono {
     // Connector lookup yields to other work, including attachment expiry and chat deletion.
     const accepted = await adapter.commands.knownRequest(id, requestId);
     if (accepted) return { messageId: `u:${accepted}`, runId: accepted };
+    let replyTo: ReturnType<typeof buildMessageReference> | undefined;
+    let replyToModelBlock: string | undefined;
+    if (b.replyTo !== undefined) {
+      const target = await adapter.views.findItem(id, b.replyTo);
+      if (!target || !isReferenceableMessage(target))
+        throw badRequest("bad_reply_to", "The referenced message is no longer available in this chat.");
+      replyTo = buildMessageReference(target);
+      replyToModelBlock = formatReplyModelBlock(id, replyTo, target);
+      const acceptedAfterReply = await adapter.commands.knownRequest(id, requestId);
+      if (acceptedAfterReply) return { messageId: `u:${acceptedAfterReply}`, runId: acceptedAfterReply };
+    }
     selected = deps.attachments?.validate(id, b.text, b.mentions) ?? {};
     if (b.files !== undefined) {
       const files = deps.attachments?.library?.select(id, b.files);
@@ -1303,6 +1319,7 @@ export function createApp(deps: AppDeps): Hono {
       text: b.text,
       ...selected,
       ...(selectedSkills.length ? { selectedSkills } : {}),
+      ...(replyTo ? { replyTo, ...(replyToModelBlock ? { replyToModelBlock } : {}) } : {}),
       ...(b.whenBusy ? { whenBusy: b.whenBusy } : {}),
     });
     return { messageId: result.messageId, runId: result.runId };
@@ -1354,7 +1371,7 @@ export function createApp(deps: AppDeps): Hono {
       const kept = original?.selectedSkills?.map(({ id, version }) => ({ id, version })) ?? [];
       await adapter.checkSkills(param(c, "id"), kept);
     }
-    return adapter.editMessage(param(c, "id"), b.messageId, b.text, mentions, skills);
+    return adapter.editMessage(param(c, "id"), b.messageId, b.text, mentions, skills, b.clearReplyTo);
   });
   mountRoute(app, switchVersionRoute, contract, async (c, { body }) => {
     await adapter.switchVersion(param(c, "id"), body);

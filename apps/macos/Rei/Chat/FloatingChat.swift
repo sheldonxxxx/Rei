@@ -24,9 +24,13 @@ struct FloatingChat: View {
   @State private var seenReply: String?
   @State private var seenNeeds = Set<String>()
   @State private var draft = ""
+  @State private var replyTo: MessageReference?
+  @State private var targetMessage: String?
+  @State private var highlighted: String?
+  @State private var hoveredTurn: String?
   @State private var sending = false
   @State private var stopping = false
-  @State private var failed: (text: String, requestID: String, error: String)?
+  @State private var failed: (text: String, requestID: String, replyTo: MessageReference?, error: String)?
   @FocusState private var typing: Bool
 
   private var agent: Agent? {
@@ -76,7 +80,12 @@ struct FloatingChat: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
       .padding(16)
     }
-    .task(id: sessionID) { await feed.follow(sessionID, api: model.api) }
+    .task(id: sessionID) {
+      replyTo = nil
+      targetMessage = nil
+      highlighted = nil
+      await feed.follow(sessionID, api: model.api)
+    }
     .onChange(of: latest?.id) {
       guard let id = latest?.id, id != seenReply else { return }
       let first = seenReply == nil
@@ -161,7 +170,9 @@ struct FloatingChat: View {
         HStack(spacing: 10) {
           Text(failed.error).foregroundStyle(Ink.error)
           if !failed.text.isEmpty {
-            Button("Retry") { Task { await send(failed.text, requestID: failed.requestID) } }.buttonStyle(.link)
+            Button("Retry") {
+              Task { await send(failed.text, requestID: failed.requestID, replyTo: failed.replyTo) }
+            }.buttonStyle(.link)
           }
           Spacer(minLength: 0)
         }
@@ -245,17 +256,62 @@ struct FloatingChat: View {
       .onChange(of: messages.last?.id) { if following { withAnimation { proxy.scrollTo("end", anchor: .bottom) } } }
       .onChange(of: latest?.text) { if !expanded { proxy.scrollTo("end", anchor: .bottom) } }
       .onChange(of: expanded) {
-        following = true
-        proxy.scrollTo("end", anchor: .bottom)
+        if targetMessage == nil {
+          following = true
+          proxy.scrollTo("end", anchor: .bottom)
+        }
+      }
+      .task(id: targetMessage) {
+        guard let target = targetMessage, expanded else { return }
+        following = false
+        var pages = 0
+        while !messages.contains(where: { $0.id == target }), feed.cursor != nil, pages < 25, !Task.isCancelled {
+          let before = feed.cursor
+          await feed.loadEarlier(api: model.api)
+          pages += 1
+          if before == feed.cursor { break }
+        }
+        guard !Task.isCancelled else { return }
+        if messages.contains(where: { $0.id == target }) {
+          proxy.scrollTo(target, anchor: .center)
+          highlighted = target
+          Task {
+            try? await Task.sleep(for: .seconds(2))
+            if highlighted == target { highlighted = nil }
+          }
+        }
+        targetMessage = nil
       }
     }
+  }
+
+  private func selectReply(_ message: Message) {
+    guard message.canReference else { return }
+    replyTo = message.makeReference()
+    typing = true
+  }
+
+  private func jumpTo(_ messageID: String) {
+    if !expanded { expanded = true }
+    targetMessage = messageID
   }
 
   @ViewBuilder private var compact: some View {
     ForEach(approvalBlocks(approvals), id: \.id) { block in approval(block) }
     if let takeover { takeoverCard(takeover) }
     if let latest, !latest.text.isEmpty {
-      Reading(text: latest.text, model: model, attachments: latest.attachments ?? []).font(.system(size: 14))
+      VStack(alignment: .leading, spacing: 4) {
+        Reading(text: latest.text, model: model, attachments: latest.attachments ?? []).font(.system(size: 14))
+        if latest.canReference {
+          IconButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(latest) }
+            .foregroundStyle(Ink.support)
+        }
+      }
+      .contextMenu {
+        if latest.canReference {
+          Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(latest) }
+        }
+      }
     } else if latest?.status == "streaming" || running {
       ChatThinking()
     } else if waiting == 0 && runFailure == nil {
@@ -300,15 +356,56 @@ struct FloatingChat: View {
       } else if let request = message.takeover {
         takeoverCard(request)
       } else if message.role == "user" {
-        ChatTrailing {
-          Text(message.text).font(.system(size: 14)).textSelection(.enabled)
+        VStack(alignment: .trailing, spacing: 2) {
+          ChatTrailing {
+            VStack(alignment: .leading, spacing: 6) {
+              if let ref = message.replyTo {
+                ReplyQuoteView(
+                  reference: ref,
+                  author: ref.authorLabel(agentName: agent?.name),
+                  onJump: { jumpTo(ref.messageId) }
+                )
+              }
+              Text(message.text).font(.system(size: 14)).textSelection(.enabled)
+            }
             .padding(.horizontal, 14).padding(.vertical, 9)
             .background(Ink.mineOnCard, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+            .contextMenu {
+              if message.canReference {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+              }
+            }
+          }
+          if message.canReference {
+            IconButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+              .foregroundStyle(Ink.support)
+              .opacity(hoveredTurn == message.id ? 1 : 0.0001)
+          }
         }
+        .padding(highlighted == message.id ? 4 : 0)
+        .background(highlighted == message.id ? Ink.attention.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 14))
+        .onHover { hoveredTurn = $0 ? message.id : (hoveredTurn == message.id ? nil : hoveredTurn) }
+        .id(message.id)
       } else {
-        Reading(text: message.text, model: model, fits: true, attachments: message.attachments ?? []).font(.system(size: 14))
-          .padding(.horizontal, 14).padding(.vertical, 9)
-          .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+        VStack(alignment: .leading, spacing: 2) {
+          Reading(text: message.text, model: model, fits: true, attachments: message.attachments ?? []).font(.system(size: 14))
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+            .contextMenu {
+              if message.canReference {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+              }
+            }
+          if message.canReference {
+            IconButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+              .foregroundStyle(Ink.support)
+              .opacity(hoveredTurn == message.id ? 1 : 0.0001)
+          }
+        }
+        .padding(highlighted == message.id ? 4 : 0)
+        .background(highlighted == message.id ? Ink.attention.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 14))
+        .onHover { hoveredTurn = $0 ? message.id : (hoveredTurn == message.id ? nil : hoveredTurn) }
+        .id(message.id)
       }
     }
     if latest?.status == "streaming" && (latest?.text ?? "").isEmpty { ChatThinking() }
@@ -357,31 +454,45 @@ struct FloatingChat: View {
   // MARK: Composer
 
   private var composer: some View {
-    HStack(spacing: 6) {
-      TextField("Message \(name)", text: $draft)
-        .textFieldStyle(.plain)
-        .padding(.horizontal, 12).frame(height: 34)
-        .background(Ink.inset, in: Capsule())
-        .focused($typing)
-        .onSubmit { submit() }
-        .accessibilityLabel("Message \(name)")
-      if running {
-        Button {
-          Task { await stop() }
-        } label: {
-          Image(systemName: "stop.fill").frame(width: 28, height: 28)
+    VStack(spacing: 6) {
+      if let ref = replyTo {
+        ComposerReplyBar(
+          reference: ref,
+          author: ref.authorLabel(agentName: agent?.name),
+          onJump: { jumpTo(ref.messageId) },
+          onClear: {
+            replyTo = nil
+            typing = true
+          }
+        )
+      }
+      HStack(spacing: 6) {
+        TextField("Message \(name)", text: $draft)
+          .textFieldStyle(.plain)
+          .padding(.horizontal, 12).frame(height: 34)
+          .background(Ink.inset, in: Capsule())
+          .focused($typing)
+          .onSubmit { submit() }
+          .onExitCommand { if replyTo != nil { replyTo = nil } }
+          .accessibilityLabel("Message \(name)")
+        if running {
+          Button {
+            Task { await stop() }
+          } label: {
+            Image(systemName: "stop.fill").frame(width: 28, height: 28)
+          }
+          .buttonStyle(.bordered).clipShape(Circle()).disabled(stopping || sessionID == nil)
+          .help("Stop").accessibilityLabel("Stop")
         }
-        .buttonStyle(.bordered).clipShape(Circle()).disabled(stopping || sessionID == nil)
-        .help("Stop").accessibilityLabel("Stop")
+        Button {
+          submit()
+        } label: {
+          Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: 28, height: 28)
+        }
+        .buttonStyle(.borderedProminent).clipShape(Circle())
+        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+        .help("Send").accessibilityLabel("Send message")
       }
-      Button {
-        submit()
-      } label: {
-        Image(systemName: "arrow.up").fontWeight(.semibold).frame(width: 28, height: 28)
-      }
-      .buttonStyle(.borderedProminent).clipShape(Circle())
-      .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-      .help("Send").accessibilityLabel("Send message")
     }
     .padding(.horizontal, 10).padding(.vertical, 9)
   }
@@ -389,11 +500,13 @@ struct FloatingChat: View {
   private func submit() {
     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, !sending else { return }
+    let ref = replyTo
     draft = ""
-    Task { await send(text, requestID: UUID().uuidString) }
+    replyTo = nil
+    Task { await send(text, requestID: UUID().uuidString, replyTo: ref) }
   }
 
-  private func send(_ text: String, requestID: String) async {
+  private func send(_ text: String, requestID: String, replyTo ref: MessageReference? = nil) async {
     sending = true
     failed = nil
     defer { sending = false }
@@ -407,11 +520,11 @@ struct FloatingChat: View {
         paired(ensured["sessionId"].text, ensured["agentId"].text)
       }
       guard let session else { return }
-      try await model.api.call(
-        "sessions/\(session.segment)/messages", method: "POST",
-        body: ["text": .string(text), "requestId": .string(requestID)])
+      var body: Value = ["text": .string(text), "requestId": .string(requestID)]
+      if let ref { body["replyTo"] = .string(ref.messageId) }
+      try await model.api.call("sessions/\(session.segment)/messages", method: "POST", body: body)
     } catch {
-      failed = (text, requestID, "Not sent. \(error.localizedDescription)")
+      failed = (text, requestID, ref, "Not sent. \(error.localizedDescription)")
     }
   }
 

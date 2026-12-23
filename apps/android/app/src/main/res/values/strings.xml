@@ -17,6 +17,13 @@
     <string name="common_next">Next</string>
     <string name="common_previous">Previous</string>
     <string name="common_edit">Edit</string>
+    <string name="chat_msg_reply">Reply</string>
+    <string name="chat_reply_to_you">You</string>
+    <string name="chat_reply_banner_title">Replying to %1$s</string>
+    <string name="chat_reply_clear">Cancel reply</string>
+    <string name="chat_reply_jump">Jump to referenced message</string>
+    <string name="chat_reply_source_unavailable">Original message isn’t in this version of the chat.</string>
+    <string name="chat_msg_edit_remove_reply">Remove reply reference</string>
     <string name="common_discard">Discard</string>
     <string name="common_discard_title">Discard changes?</string>
     <string name="common_discard_body">What you typed on this page won’t be saved.</string>

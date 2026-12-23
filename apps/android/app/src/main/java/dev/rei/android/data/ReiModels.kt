@@ -7,6 +7,7 @@ import dev.rei.android.data.api.MessageMention as ApiMessageMention
 import dev.rei.android.data.api.Session as ApiSession
 import dev.rei.android.data.api.SessionReport
 import dev.rei.android.data.api.TriggerMessage as ApiTriggerMessage
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -59,6 +60,13 @@ data class Session(
 
 enum class ForkKind { Branched, Forked, Edited, Retried }
 
+@Serializable
+data class MessageReference(
+    val messageId: String,
+    val role: String,
+    val preview: String,
+)
+
 data class Message(
     val id: String,
     val role: String,
@@ -88,7 +96,68 @@ data class Message(
     val mentions: List<MessageMention> = emptyList(),
     /** The skills this message was sent with, named as they were then. */
     val skills: List<SkillOption> = emptyList(),
+    /** Earlier user or assistant message in the same chat that this message replies to. */
+    val replyTo: MessageReference? = null,
+    /** True when written by another session's agent (brief/follow-up) rather than the user. */
+    val isBrief: Boolean = false,
 )
+
+private const val ReplyPreviewMaxChars = 200
+private val MarkdownLinkPattern = Regex("""\[([^\]]+)\]\([^)]*\)""")
+private val MarkdownHeadingPattern = Regex("""(?m)^\s*#{1,6}\s+""")
+private val MarkdownMarkerPattern = Regex("""[*`]+""")
+private val MarkdownBoundaryUnderscorePattern = Regex("""(?<!\w)_+|_+(?!\w)""")
+private val WhitespacePattern = Regex("""\s+""")
+
+private fun Message.referenceText(): String {
+    if (parts.isNotEmpty()) {
+        return parts.mapNotNull { part ->
+            when (part) {
+                is MessagePart.Text -> part.text.trim().takeIf(String::isNotEmpty)
+                is MessagePart.Surface -> (part.value["fallback"] as? JsonPrimitive)?.content?.trim()?.takeIf(String::isNotEmpty)
+            }
+        }.joinToString("\n\n")
+    }
+    return text.trim()
+}
+
+/** Whether a message can be selected as a single whole-message reply target. */
+fun Message.canReference(): Boolean {
+    if (internal) return false
+    return when (role) {
+        "user" -> !isBrief && status != "pending" && status != "aborted"
+        "assistant" -> (status == "complete" || status == "aborted") &&
+            (referenceText().isNotEmpty() || attachments.isNotEmpty())
+        else -> false
+    }
+}
+
+/** Builds a compact [MessageReference] preview (up to 200 chars), falling back to attachment names. */
+fun Message.toReference(canonicalId: String = id): MessageReference {
+    val stripped = referenceText()
+        .replace(MarkdownLinkPattern, "$1")
+        .replace(MarkdownHeadingPattern, "")
+        .replace(MarkdownMarkerPattern, "")
+        .replace(MarkdownBoundaryUnderscorePattern, "")
+        .replace(WhitespacePattern, " ")
+        .trim()
+    val rawPreview = when {
+        stripped.isNotEmpty() -> stripped
+        attachments.size == 1 -> attachments.first()
+        attachments.size > 1 -> "${attachments.first()} (+${attachments.size - 1})"
+        else -> ""
+    }
+    val codePoints = rawPreview.codePointCount(0, rawPreview.length)
+    val preview = if (codePoints <= ReplyPreviewMaxChars) rawPreview else {
+        val end = rawPreview.offsetByCodePoints(0, ReplyPreviewMaxChars - 1)
+        rawPreview.substring(0, end).trimEnd() + "…"
+    }
+    return MessageReference(
+        messageId = canonicalId,
+        role = if (role == "assistant") "assistant" else "user",
+        preview = preview,
+    )
+}
 
 /** A scheduled or event-driven reminder, result, or problem posted in Home chat. */
 data class TriggerMessage(
@@ -315,6 +384,8 @@ internal fun ApiMessage.toMessage() = Message(
     surfaceAction = surfaceAction?.let { it.surfaceId to it.componentId },
     mentions = mentions.orEmpty().mapNotNull { it.toMention() },
     skills = selectedSkills.orEmpty().map { SkillOption(it.id, it.name, "", it.version.toInt()) },
+    replyTo = replyTo?.let { MessageReference(it.messageId, it.role, it.preview) },
+    isBrief = from != null,
 )
 
 /** A part is a union the contract keeps as raw JSON: text and surfaces are shown, other kinds are skipped. */

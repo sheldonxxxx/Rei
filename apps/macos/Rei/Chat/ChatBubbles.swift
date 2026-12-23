@@ -135,6 +135,95 @@ struct ChatPlainText: View {
   }
 }
 
+/// Quoted earlier message shown at the top of a user bubble.
+struct ReplyQuoteView: View {
+  let reference: MessageReference
+  let author: String
+  var onJump: (() -> Void)? = nil
+
+  var body: some View {
+    let content = HStack(alignment: .top, spacing: 8) {
+      Capsule()
+        .fill(Ink.accent)
+        .frame(width: 2)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(author)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(Ink.primary.opacity(0.85))
+          .lineLimit(1)
+        Text(reference.preview.isEmpty ? "Message" : reference.preview)
+          .font(.caption)
+          .foregroundStyle(Ink.support)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .padding(.horizontal, 10)
+    .padding(.vertical, 6)
+    .background(Ink.canvas.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+
+    if let onJump {
+      Button(action: onJump) { content }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jump to referenced message from \(author)")
+    } else {
+      content
+    }
+  }
+}
+
+/// Reply banner shown inside the composer (or message editor) with a clear button.
+struct ComposerReplyBar: View {
+  let reference: MessageReference
+  let author: String
+  var onJump: (() -> Void)? = nil
+  var onClear: () -> Void
+
+  var body: some View {
+    HStack(spacing: 8) {
+      let body = HStack(spacing: 8) {
+        Capsule()
+          .fill(Ink.accent)
+          .frame(width: 2, height: 28)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Replying to \(author)")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Ink.primary.opacity(0.85))
+            .lineLimit(1)
+          Text(reference.preview.isEmpty ? "Message" : reference.preview)
+            .font(.caption)
+            .foregroundStyle(Ink.support)
+            .lineLimit(1)
+        }
+        Spacer(minLength: 0)
+      }
+      if let onJump {
+        Button(action: onJump) { body }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Jump to referenced message from \(author)")
+      } else {
+        body
+      }
+      Button(action: onClear) {
+        Image(systemName: "xmark")
+          .font(.system(size: 11, weight: .medium))
+          .foregroundStyle(Ink.support)
+          .frame(width: 24, height: 24)
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .help("Cancel reply")
+      .accessibilityLabel("Cancel reply")
+    }
+    .padding(.leading, 10)
+    .padding(.trailing, 6)
+    .padding(.vertical, 5)
+    .background(Ink.inset, in: RoundedRectangle(cornerRadius: 14))
+  }
+}
+
 /// Edits one of your messages where it stands. Esc cancels, ⌘Return saves and sends.
 struct ChatMessageEditor: View {
   let model: Workspace
@@ -151,6 +240,13 @@ struct ChatMessageEditor: View {
 
   var body: some View {
     VStack(alignment: .trailing, spacing: 8) {
+      if let ref = edit.replyTo, !edit.clearReplyTo {
+        ComposerReplyBar(
+          reference: ref,
+          author: ref.authorLabel(agentName: model.agent?.name),
+          onClear: { room.edit?.clearReplyTo = true }
+        )
+      }
       TextEditor(text: Binding(get: { edit.text }, set: { change($0) }))
         .font(.system(size: 16)).lineSpacing(3).scrollContentBackground(.hidden)
         .focused($focused)
@@ -195,6 +291,7 @@ struct ChatMessageEditor: View {
     var body: Value = ["messageId": .string(message.id), "text": .string(edit.text)]
     if message.mentions?.isEmpty == false { body["mentions"] = .array(edit.mentions) }
     if message.selectedSkills?.isEmpty == false { body["selectedSkills"] = .array(edit.skills) }
+    if edit.clearReplyTo { body["clearReplyTo"] = .bool(true) }
     busy = true
     Task {
       // The rewound view replaces this message; a refused edit keeps the text to try again.
