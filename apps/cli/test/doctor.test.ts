@@ -85,8 +85,20 @@ describe("doctor", () => {
       status: "fail",
       detail: "the control plane cannot reach rei-qdrant:6333 (the search index)",
     });
-    expect(down.get("storage:qdrant")!.fix).toContain("Dodai");
     expect(down.get("storage:garage")).toMatchObject({ status: "ok" });
+  });
+
+  it("the storage services: the fix names the container at fault, also when it calls itself healthy", async () => {
+    const silent = await diagnose({ storageUnreachable: ["garage"] }, true);
+    expect(silent.get("service:garage")).toMatchObject({ status: "ok", detail: "running, healthy" });
+    expect(silent.get("storage:garage")).toMatchObject({ status: "fail" });
+    expect(silent.get("storage:garage")!.fix).toMatch(/compose\.dodai\.yaml .*logs garage/);
+    expect(silent.get("storage:garage")!.fix).toMatch(/up -d --force-recreate --no-deps garage$/);
+
+    const apart = await diagnose({ storageUnresolved: ["garage"] }, true);
+    expect(apart.get("storage:garage")).toMatchObject({ status: "fail" });
+    expect(apart.get("storage:garage")!.fix).toContain("storage is Dodai's (rei-storage");
+    expect(apart.get("storage:garage")!.fix).toMatch(/up -d --force-recreate --no-deps control$/);
   });
 
   it("storage in Dodai: volumes, legacy containers and the callers' network pass on a migrated stack", async () => {

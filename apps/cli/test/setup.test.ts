@@ -70,6 +70,14 @@ describe("setup", () => {
     expect(rig.out.text).toContain("no network alias");
   });
 
+  it("stops when a healthy storage service does not answer, before saying Rei is ready", async () => {
+    const rig = makeRig({ storageUnreachable: ["garage"] });
+    expect(await setup(rig.ctx, NON_INTERACTIVE)).toBe(1);
+    expect(rig.out.text).toMatch(/FAIL {1}garage +the control plane cannot reach rei-garage:3900/);
+    expect(rig.out.text).toContain("Setup stopped");
+    expect(major(rig)).not.toContain("smoke-exec.sh");
+  });
+
   it("asks no questions: settings and the account are set up in the web app, even on an interactive terminal", async () => {
     const rig = makeRig({ answers: [] });
     expect(await setup(rig.ctx, { ...NON_INTERACTIVE, nonInteractive: false })).toBe(0);

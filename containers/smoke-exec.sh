@@ -28,8 +28,8 @@ control_ssh() {
   ' sh "$1" 2>&1
 }
 
-running=$("${compose[@]}" ps --status running --services 2>/dev/null | grep -cE '^(control|exec|exec-shim|egress)$')
-report "control, exec, exec-shim and egress are running" "$([[ $running == 4 ]] && echo ok)"
+running=$("${compose[@]}" ps --status running --services 2>/dev/null | grep -cE '^(control|exec|exec-pod|exec-shim|egress)$')
+report "control, exec, exec-pod, exec-shim and egress are running" "$([[ $running == 5 ]] && echo ok)"
 
 out=$(control_ssh 'echo "$(id -un):$(id -u)"')
 report "control reaches exec over ssh as agent (uid 1000) with the pinned host key" "$([[ $out == "agent:1000" ]] && echo ok)"
@@ -74,6 +74,11 @@ report "a stack service name does not resolve in the sandbox" "$([[ $out == none
 out=$(control_ssh 'p=$(pgrep -u 10053 -f exec-shim | head -n 1); [ -n "$p" ] || exit; grep -E "^(Uid|Cap(Inh|Prm|Eff|Bnd|Amb)|NoNewPrivs):" /proc/$p/status | tr -s "\t" " " | tr "\n" " "; kill -0 "$p" 2>/dev/null && echo signalled || echo protected')
 report "the shim is uid 10053 with only its three capabilities and no-new-privileges, out of the agent's reach" \
   "$([[ $out == "Uid: 10053 10053 10053 10053 CapInh: 0000000000080404 CapPrm: 0000000000080404 CapEff: 0000000000080404 CapBnd: 0000000000080404 CapAmb: 0000000000080404 NoNewPrivs: 1 protected" ]] && echo ok)"
+# The guard (ADR 0040) ends a command that takes too many processes; it runs as root with only KILL, and a command cannot
+# end it.
+out=$(control_ssh 'p=$(pgrep -u 0 -f exec-shim/src/pod/main.ts | head -n 1); [ -n "$p" ] || exit; grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/$p/status | tr -s "\t" " " | tr "\n" " "; kill -0 "$p" 2>/dev/null && echo signalled || echo protected')
+report "the process guard runs with only KILL, out of the agent's reach" \
+  "$([[ $out == "CapEff: 0000000000000020 CapBnd: 0000000000000020 NoNewPrivs: 1 protected" ]] && echo ok)"
 # A program without the run's token is cut off by the shim; with a token the proxy does not know, the shim hands it over and
 # the proxy refuses it (403, passed on to a plain-HTTP client), so the whole path to the control plane's decision works.
 out=$(control_ssh "env -u REI_EGRESS_TOKEN curl -s -o /dev/null -m 8 -w '%{http_code}' http://example.com/")

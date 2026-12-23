@@ -34,6 +34,24 @@ describe("status", () => {
     expect(rig.out.text).toMatch(/FAIL {1}gateway +exited 1/);
   });
 
+  it("storage that is healthy but does not answer Rei is a failure with the fix", async () => {
+    const rig = makeRig({ storageUnreachable: ["garage"] });
+    expect(await status(rig.ctx, { json: false })).toBe(0);
+    expect(rig.out.text).toMatch(
+      /FAIL {1}garage +running, healthy, but the control plane cannot reach rei-garage:3900/,
+    );
+    expect(rig.out.text).toContain("--no-deps garage");
+    expect(rig.out.text).toMatch(/ok {3}qdrant +running, healthy\n/);
+    expect(rig.stack.mutating).toEqual([]);
+  });
+
+  it("storage is not tried while the control plane, the only one allowed to, is down", async () => {
+    const rig = makeRig({ storageUnreachable: ["garage"] });
+    rig.stack.rows.set("control", { state: "exited", health: "", exitCode: 1 });
+    await status(rig.ctx, { json: false });
+    expect(rig.out.text).toMatch(/ok {3}garage +running, healthy\n/);
+  });
+
   it("an app that does not answer is a warning with the fix, and the command still succeeds", async () => {
     const rig = makeRig({ appDown: true });
     expect(await status(rig.ctx, { json: false })).toBe(0);
@@ -52,6 +70,7 @@ describe("status", () => {
       "egress",
       "exec",
       "exec-keys",
+      "exec-pod",
       "exec-shim",
       "garage",
       "gateway",

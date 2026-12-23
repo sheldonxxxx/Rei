@@ -60,7 +60,7 @@ For a plain text interface, use `./rei setup --basic`. The basic interface is al
 
 Setup asks no questions and never downloads a model. If a step fails, follow the printed fix and run setup again. Repeating setup preserves the current configuration.
 
-After setup, control the services with `./rei start`, `./rei stop`, and `./rei restart`. These commands use the current Compose configuration; stopping Rei preserves its containers, data volumes, and secrets. The gateway runs as a separate Compose project so that other services can use it (see [Gateway callers](gateway-callers.md)): `start` starts it first, while `stop` and `restart` leave it running unless you add `--all`.
+After setup, control the services with `./rei start`, `./rei stop`, and `./rei restart`. These commands use the current Compose configuration; stopping Rei preserves its containers, data volumes, and secrets. The gateway runs as a separate Compose project so that other services can use it (see [Gateway callers](gateway-callers.md)): `start` starts it first, while `stop` and `restart` leave it running unless you add `--all`. `start` and `restart` end by checking that Rei can reach its file storage and search index; when it cannot, they print the fix and exit 1.
 
 A checkout always loads the build overlays (`containers/compose.build.yaml` and `containers/compose.dodai.build.yaml`) after the base compose files, so its images are built locally and tagged `rei/<name>:dev` (`<REI_PROJECT>/<name>:dev` for [a second stack](#a-second-stack-on-one-machine)). The base files alone name the published images, as an npm installation uses them.
 
