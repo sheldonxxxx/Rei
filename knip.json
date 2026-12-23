@@ -21,6 +21,7 @@
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "apps/exec-shim": {
+      "entry": ["src/pod/main.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts"]
     },
     "apps/gateway": {

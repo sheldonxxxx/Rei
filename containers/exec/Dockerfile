@@ -68,7 +68,9 @@ RUN chmod 755 /usr/local/bin/exec-keys-init
 USER 1000:1000
 WORKDIR /workspace
 EXPOSE 2222
-HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
-  CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' || exit 1
+# Healthy means a command can run, not only that sshd listens: a sandbox with no process left to give still accepts
+# connections. sh starts /bin/true first, because bash would wait and try again when it cannot start a process.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+  CMD /bin/true && bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' || exit 1
 # -D foreground, -e log to stderr (docker logs). Host key and authorized_keys come from the read-only exec-host volume.
 CMD ["/usr/sbin/sshd", "-D", "-e", "-f", "/etc/ssh/sshd_config"]

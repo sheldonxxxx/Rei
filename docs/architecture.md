@@ -32,6 +32,7 @@ Rei runs as a small Docker Compose stack on one machine. The control plane owns 
 | `web`              | `apps/web`           | React/Vite UI, served by control. Simple mode and Detail mode share the same components.                              |
 | `gateway`          | `apps/gateway`       | Holds provider secrets and talks to model, embedding, search, MCP and push services. Control never sees raw API keys. |
 | `exec`             | `containers/exec`    | Sandbox where agents run commands. No direct network; traffic goes through egress.                                    |
+| `exec-pod`, `exec-shim` | `apps/exec-shim` | The namespaces `exec` runs in, with the guard that ends runaway commands, and the sandbox's direct path to egress. |
 | `browser`          | `containers/browser` | Chromium for agent browsing, running only while used (windows close after an hour idle), with live takeover when an agent needs your help. |
 | `egress`           | `apps/egress`        | Network proxy that enforces each agent's sandbox network mode and whitelist.                                          |
 | `garage`, `qdrant` | upstream images      | In Dodai. File bytes (S3) and history-search indexes, on internal-only networks. Garage also holds each caller's bucket, Qdrant each caller's collections. |

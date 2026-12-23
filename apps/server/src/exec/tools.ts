@@ -26,6 +26,8 @@ import { sandboxNetworkKey, sandboxNetworkSection } from "./sandbox-network.ts";
 export const SANDBOX_CONNECTOR = "sandbox";
 export const DEFAULT_TIMEOUT_S = 120;
 export const MAX_TIMEOUT_S = 600;
+/** The processes and threads one sandbox command may have; the sandbox's guard ends it beyond that (GUARD_COMMAND_TASKS). */
+export const MAX_COMMAND_TASKS = 512;
 /** The outer deadline is the command's own timeout plus this, for the connection to answer at all. */
 export const DEADLINE_MARGIN_S = 15;
 
@@ -148,7 +150,7 @@ export function sandboxNote(cwd: string, mode: SandboxNetworkMode = "block"): st
     `Your working directory is ${cwd}. It is this agent's workspace: every chat and worker of this agent reads and writes the same files, so a file may have changed since you last looked. Read it again before you edit it, and don't overwrite or delete files you didn't create. The workspace is kept when a chat is deleted and removed only when the agent is deleted. Everything else in the sandbox is read-only, except small temporary areas (such as /tmp) that are cleared when the sandbox restarts, so keep anything you need in the workspace.`,
     "You may install Python packages with uv and Node.js packages with npm. Install them into the workspace (for example a uv virtual environment or a project's node_modules), because nothing can be installed system-wide.",
     `${NETWORK_NOTE[mode]} When a command is refused for that reason, tell the user and end your turn.`,
-    `A bash command stops after ${DEFAULT_TIMEOUT_S} seconds unless you pass a timeout (at most ${MAX_TIMEOUT_S} seconds); each command is its own shell, so nothing but files carries over between commands.`,
+    `A bash command stops after ${DEFAULT_TIMEOUT_S} seconds unless you pass a timeout (at most ${MAX_TIMEOUT_S} seconds); each command is its own shell, so nothing but files carries over between commands. A command with more than ${MAX_COMMAND_TASKS} processes and threads at once is ended (exit code 137).`,
   ].join("\n");
 }
 

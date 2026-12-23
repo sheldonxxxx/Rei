@@ -52,6 +52,7 @@ describe("status", () => {
       "egress",
       "exec",
       "exec-keys",
+      "exec-pod",
       "exec-shim",
       "garage",
       "gateway",

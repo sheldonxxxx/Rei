@@ -27,6 +27,10 @@ services:
   exec-shim:
     image: "${REI_PROJECT:-rei}/exec-shim:dev"
     build: { context: .., dockerfile: containers/exec-shim/Dockerfile }
+  # The same image as exec-shim; it holds the sandbox's namespaces and runs the guard.
+  exec-pod:
+    image: "${REI_PROJECT:-rei}/exec-shim:dev"
+    build: { context: .., dockerfile: containers/exec-shim/Dockerfile }
   egress:
     image: "${REI_PROJECT:-rei}/egress:dev"
     build: { context: .., dockerfile: containers/egress/Dockerfile }
