@@ -122,6 +122,9 @@ class ShellController(
     private var onOpenSettings: (SettingsPage) -> Unit = {},
     private var onNewChat: () -> Unit = {},
     attentionCount: Int = 0,
+    offline: Boolean = false,
+    reconnecting: Boolean = false,
+    private var onReconnect: () -> Unit = {},
 ) {
     var current by mutableStateOf(current)
         internal set
@@ -132,23 +135,33 @@ class ShellController(
     var attentionCount by mutableStateOf(attentionCount)
         internal set
 
+    var offline by mutableStateOf(offline)
+        internal set
+
+    var reconnecting by mutableStateOf(reconnecting)
+        internal set
+
     internal fun updateCallbacks(
         onOpenDrawer: () -> Unit,
         onNavigate: (Destination) -> Unit,
         onBack: () -> Unit,
         onOpenSettings: (SettingsPage) -> Unit,
         onNewChat: () -> Unit,
+        onReconnect: () -> Unit = {},
     ) {
         this.onOpenDrawer = onOpenDrawer
         this.onNavigate = onNavigate
         this.onBack = onBack
         this.onOpenSettings = onOpenSettings
         this.onNewChat = onNewChat
+        this.onReconnect = onReconnect
     }
 
     val showsMenuButton: Boolean get() = drawerMode == DrawerMode.Modal || drawerMode == DrawerMode.Dismissible
 
     fun openDrawer() = onOpenDrawer()
+
+    fun reconnect() = onReconnect()
 
     /** Switches to a top-level destination, keeping the state of the one it leaves. */
     fun navigateTo(destination: Destination) = onNavigate(destination)
@@ -178,13 +191,30 @@ fun rememberShellController(
     onOpenSettings: (SettingsPage) -> Unit = {},
     onNewChat: () -> Unit = {},
     attentionCount: Int = 0,
+    offline: Boolean = false,
+    reconnecting: Boolean = false,
+    onReconnect: () -> Unit = {},
 ): ShellController {
     val controller = remember {
-        ShellController(current, drawerMode, onOpenDrawer, onNavigate, onBack, onOpenSettings, onNewChat, attentionCount)
+        ShellController(
+            current = current,
+            drawerMode = drawerMode,
+            onOpenDrawer = onOpenDrawer,
+            onNavigate = onNavigate,
+            onBack = onBack,
+            onOpenSettings = onOpenSettings,
+            onNewChat = onNewChat,
+            attentionCount = attentionCount,
+            offline = offline,
+            reconnecting = reconnecting,
+            onReconnect = onReconnect,
+        )
     }
     controller.current = current
     controller.drawerMode = drawerMode
     controller.attentionCount = attentionCount
-    controller.updateCallbacks(onOpenDrawer, onNavigate, onBack, onOpenSettings, onNewChat)
+    controller.offline = offline
+    controller.reconnecting = reconnecting
+    controller.updateCallbacks(onOpenDrawer, onNavigate, onBack, onOpenSettings, onNewChat, onReconnect)
     return controller
 }

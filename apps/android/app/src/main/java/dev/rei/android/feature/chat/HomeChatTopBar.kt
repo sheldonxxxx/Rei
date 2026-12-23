@@ -26,7 +26,7 @@ import dev.rei.android.shell.ReiTopBarNavigation
 import dev.rei.android.ui.components.AgentAvatar
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.icons.ReiIcons
-import dev.rei.android.update.UpdateBanner
+import dev.rei.android.shell.ShellTopBarBanners
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +76,6 @@ internal fun HomeChatTopBar(
             actions()
         }
         if (scrolled) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        UpdateBanner(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        ShellTopBarBanners()
     }
 }
