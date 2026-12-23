@@ -175,6 +175,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         skills: List<SkillOption> = emptyList(),
         mentions: List<MessageMention> = emptyList(),
         whenBusy: BusySendMode? = null,
+        replyTo: String? = null,
     ) {
         val body = buildJsonObject {
             put("requestId", requestId)
@@ -188,6 +189,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             if (skills.isNotEmpty()) put("selectedSkills", skillsJson(skills))
             if (mentions.isNotEmpty()) put("mentions", mentionsJson(mentions))
             if (whenBusy != null) put("whenBusy", whenBusy.wire)
+            if (replyTo != null) put("replyTo", replyTo)
         }
         for (attempt in 0..3) {
             try {
@@ -205,10 +207,16 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             put("messageId", messageId)
         }).obj("session").session()
 
-    suspend fun editMessage(sessionId: String, messageId: String, text: String): Session =
+    suspend fun editMessage(
+        sessionId: String,
+        messageId: String,
+        text: String,
+        clearReplyTo: Boolean = false,
+    ): Session =
         request("POST", sessionPath(sessionId) + "edit", buildJsonObject {
             put("messageId", messageId)
             put("text", text)
+            if (clearReplyTo) put("clearReplyTo", true)
         }).obj("session").session()
 
     fun fileRequest(fileId: String, versionId: String, thumbnail: Boolean = false): Request =

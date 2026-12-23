@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -90,6 +92,7 @@ import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.BusySendMode
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.MessageMention
+import dev.rei.android.data.MessageReference
 import dev.rei.android.data.SkillOption
 import dev.rei.android.feature.chat.ContextChoice
 import dev.rei.android.feature.chat.matchingContext
@@ -155,6 +158,7 @@ data class ComposerState(
     val contextPercent: Int? = null,
     val enabled: Boolean = true,
     val mentions: List<MessageMention> = emptyList(),
+    val replyTo: MessageReference? = null,
     val draftCursor: Int? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val referenceError: UiText? = null,
@@ -205,9 +209,16 @@ fun Composer(
     onContextSelect: ((ContextChoice, String, Int, Int) -> Unit)? = null,
     onRemoveContext: ((MessageMention, String) -> Unit)? = null,
     onBusySend: ((BusySendMode) -> Unit)? = null,
+    onClearReply: (() -> Unit)? = null,
+    onJumpToReply: ((String) -> Unit)? = null,
+    replyFocusTick: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(replyFocusTick) {
+        if (replyFocusTick > 0) runCatching { focusRequester.requestFocus() }
+    }
     val textState = rememberTextFieldState(state.draft)
     var appliedEpoch by rememberSaveable { mutableIntStateOf(state.draftEpoch) }
     val latestDraft by rememberUpdatedState(state.draft)
@@ -363,6 +374,18 @@ fun Composer(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
+            state.replyTo?.let { ref ->
+                val author = if (ref.role == "user") stringResource(R.string.chat_reply_to_you)
+                else state.agentName.ifBlank { stringResource(R.string.app_name) }
+                ReplyBannerRow(
+                    reference = ref,
+                    authorName = author,
+                    onJump = onJumpToReply?.let { jump -> { jump(ref.messageId) } },
+                    onClear = { onClearReply?.invoke() },
+                    clearDescription = stringResource(R.string.chat_reply_clear),
+                    modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp),
+                )
+            }
             if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.uploading) {
                 FlowRow(
                     Modifier.fillMaxWidth().heightIn(max = 124.dp).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
@@ -408,8 +431,15 @@ fun Composer(
                         val messageDesc = stringResource(R.string.composer_placeholder_generic)
                         BasicTextField(
                             state = textState,
-                            modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
-                                if (picker == null || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                if (picker == null) {
+                                    if (event.key == Key.Escape && state.replyTo != null && onClearReply != null) {
+                                        onClearReply()
+                                        return@onPreviewKeyEvent true
+                                    }
+                                    return@onPreviewKeyEvent false
+                                }
                                 when (event.key) {
                                     Key.Escape -> { dismissed = picker; true }
                                     Key.DirectionDown, Key.DirectionUp -> if (matches.isEmpty()) false else {

@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.Message
+import dev.rei.android.data.MessageReference
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiSheet
 import dev.rei.android.ui.components.ReiTextField
@@ -37,6 +38,7 @@ import dev.rei.android.ui.icons.ReiIcons
 data class MessageSheetActions(
     val onCopy: () -> Unit,
     val onSelectText: () -> Unit,
+    val onReply: (() -> Unit)? = null,
     val onEdit: (() -> Unit)?,
     val onRetry: (() -> Unit)?,
     val onFork: (() -> Unit)?,
@@ -68,6 +70,7 @@ fun MessageSheet(message: Message, actions: MessageSheetActions, onDismiss: () -
                 }
             }
         }
+        actions.onReply?.let { SettingsRow(stringResource(R.string.chat_msg_reply), icon = ReiIcons.Reply, onClick = it) }
         SettingsRow(stringResource(R.string.common_copy), icon = ReiIcons.Copy, onClick = actions.onCopy)
         SettingsRow(stringResource(R.string.drawer_select_text), icon = ReiIcons.Pointer, onClick = actions.onSelectText)
         actions.onEdit?.let { SettingsRow(stringResource(R.string.common_edit), icon = ReiIcons.Edit, onClick = it) }
@@ -92,10 +95,28 @@ fun SelectTextSheet(text: String, onDismiss: () -> Unit) {
 
 /** Editing your own message runs it again from that point, as a new version. */
 @Composable
-fun EditMessageSheet(initial: String, onDismiss: () -> Unit, onSend: (String) -> Unit) {
+fun EditMessageSheet(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSend: (String, Boolean) -> Unit,
+    replyTo: MessageReference? = null,
+    agentName: String = "",
+) {
     var text by remember { mutableStateOf(initial) }
+    var clearReplyTo by remember { mutableStateOf(false) }
     ReiSheet(onDismiss = onDismiss, title = stringResource(R.string.chat_msg_edit_title)) {
         Column(Modifier.padding(horizontal = 24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (replyTo != null && !clearReplyTo) {
+                val author = if (replyTo.role == "user") stringResource(R.string.chat_reply_to_you)
+                else agentName.ifBlank { stringResource(R.string.app_name) }
+                ReplyBannerRow(
+                    reference = replyTo,
+                    authorName = author,
+                    onJump = null,
+                    onClear = { clearReplyTo = true },
+                    clearDescription = stringResource(R.string.chat_msg_edit_remove_reply),
+                )
+            }
             ReiTextField(
                 value = text,
                 onValueChange = { text = it },
@@ -110,7 +131,7 @@ fun EditMessageSheet(initial: String, onDismiss: () -> Unit, onSend: (String) ->
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
-                onClick = { onSend(text.trim()) },
+                onClick = { onSend(text.trim(), clearReplyTo) },
                 enabled = text.isNotBlank() && text.length <= 32_000,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.chat_msg_edit_send)) }

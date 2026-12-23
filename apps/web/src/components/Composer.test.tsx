@@ -405,4 +405,53 @@ describe("composer agent capabilities", () => {
       mentions: [{ kind: "space", id: "spc_1", label: "Kyoto Trip", start: 0, end: 11 }],
     });
   });
+
+  it("shows, replaces, clears with Escape/close, restores, and sends a replyTo reference", () => {
+    const draftRef = createRef<ComposerHandle>();
+    const { input, onSend } = setup({ draftRef, agentName: "Dot" });
+    act(() =>
+      draftRef.current?.setReplyTo({
+        messageId: "a1",
+        role: "assistant",
+        preview: "First answer",
+      }),
+    );
+    expect(screen.getByText("Replying to Dot")).toBeTruthy();
+    expect(screen.getByText("First answer")).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+
+    // Selecting another message replaces the single reference.
+    act(() =>
+      draftRef.current?.setReplyTo({
+        messageId: "u1",
+        role: "user",
+        preview: "My own earlier question",
+      }),
+    );
+    expect(screen.getByText("Replying to You")).toBeTruthy();
+    expect(screen.queryByText("First answer")).toBeNull();
+
+    // Escape clears the active reply reference without touching typed text.
+    fireEvent.change(input, { target: { value: "Follow-up" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByText("Replying to You")).toBeNull();
+    expect(input.value).toBe("Follow-up");
+
+    // Sending includes replyTo and clears the banner.
+    const ref = { messageId: "a2", role: "assistant" as const, preview: "Second answer" };
+    act(() => draftRef.current?.setReplyTo(ref));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Follow-up", { replyTo: ref });
+    expect(screen.queryByText("Replying to Dot")).toBeNull();
+
+    // Dismiss button clears it too, and restoreDraft preserves replyTo.
+    act(() =>
+      draftRef.current?.restoreDraft(
+        message({ text: "Cancelled reply", replyTo: { messageId: "a3", role: "assistant", preview: "Third answer" } }),
+      ),
+    );
+    expect(screen.getByText("Third answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reply" }));
+    expect(screen.queryByText("Third answer")).toBeNull();
+  });
 });

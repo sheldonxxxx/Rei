@@ -9,6 +9,7 @@ import { InboxDoc, type InboxState, type UserInput } from "@earendil-works/pi-du
 import type {
   Attachment,
   MessageMention,
+  MessageReference,
   MessageSender,
   MessageSkill,
   SelectedSkill,
@@ -61,6 +62,10 @@ export interface AdmitInput {
   mentions?: MessageMention[];
   /** Skills the user chose for this message (checked, loaded and put into the model input at admission). */
   selectedSkills?: SelectedSkill[];
+  /** Earlier user or assistant message in the same session that this message replies to. */
+  replyTo?: MessageReference;
+  /** Preformatted quote block prepended to model input when `replyTo` is set. */
+  replyToModelBlock?: string;
   from?: MessageSender;
   surfaceAction?: SurfaceActionRef;
   trigger?: TriggerMessage;
@@ -207,6 +212,7 @@ export class ConversationCommands {
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(skills.length ? { selectedSkills: skills } : {}),
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
         ...(input.from ? { from: input.from } : {}),
         ...(input.surfaceAction ? { surfaceAction: input.surfaceAction } : {}),
         ...(input.trigger ? { trigger: input.trigger } : {}),
@@ -265,6 +271,15 @@ export class ConversationCommands {
           });
           return { runId, messageId: userItemId(runId), created: true };
         }
+      }
+      if (input.replyToModelBlock) {
+        const prefix = `${input.replyToModelBlock}\n\n`;
+        content =
+          typeof content === "string"
+            ? `${prefix}${content}`
+            : content[0]?.type === "text"
+              ? [{ ...content[0], text: `${prefix}${content[0].text}` }, ...content.slice(1)]
+              : [{ type: "text", text: prefix.trimEnd() }, ...content];
       }
       if (skillBlocks.length) {
         const prefix = `${skillBlocks.join("\n\n")}\n\n`;

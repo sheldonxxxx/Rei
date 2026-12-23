@@ -4592,6 +4592,9 @@
               "$ref": "#/components/schemas/MessageSkill"
             }
           },
+          "replyTo": {
+            "$ref": "#/components/schemas/MessageReference"
+          },
           "internal": {
             "type": "boolean"
           },
@@ -4846,6 +4849,31 @@
           }
         ],
         "title": "MessagePart"
+      },
+      "MessageReference": {
+        "type": "object",
+        "properties": {
+          "messageId": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "preview": {
+            "type": "string",
+            "description": "Plain-text preview of the referenced message, at most 200 characters."
+          }
+        },
+        "required": [
+          "messageId",
+          "role",
+          "preview"
+        ],
+        "additionalProperties": false,
+        "title": "MessageReference"
       },
       "MessageSkill": {
         "type": "object",
@@ -30768,6 +30796,9 @@
                       "$ref": "#/components/schemas/SelectedSkill"
                     }
                   },
+                  "clearReplyTo": {
+                    "type": "boolean"
+                  },
                   "messageId": {
                     "type": "string"
                   },
@@ -31190,6 +31221,12 @@
                       "steer",
                       "queue"
                     ]
+                  },
+                  "replyTo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "Transcript item id of an earlier user or assistant message in this session that this message replies to."
                   }
                 },
                 "required": [

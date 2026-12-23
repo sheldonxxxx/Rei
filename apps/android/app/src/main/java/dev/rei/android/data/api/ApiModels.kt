@@ -935,6 +935,7 @@ data class Message(
     val attachments: List<Attachment>? = null,
     val mentions: List<MessageMention>? = null,
     val selectedSkills: List<MessageSkill>? = null,
+    val replyTo: MessageReference? = null,
     val internal: Boolean? = null,
     val id: String,
     val sessionId: String,
@@ -978,6 +979,15 @@ data class MessageMention(
 )
 
 typealias MessagePart = JsonElement
+
+@Serializable
+data class MessageReference(
+    val messageId: String,
+    /** One of: user, assistant. */
+    val role: String,
+    /** Plain-text preview of the referenced message, at most 200 characters. */
+    val preview: String,
+)
 
 @Serializable
 data class MessageSkill(

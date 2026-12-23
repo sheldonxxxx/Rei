@@ -1,27 +1,35 @@
 package dev.rei.android.ui.components.chat
 
 import android.text.format.DateFormat
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -35,19 +43,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,9 +85,11 @@ import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.Message
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessagePart
+import dev.rei.android.data.MessageReference
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReplyError
 import dev.rei.android.data.SkillOption
+import kotlinx.coroutines.launch
 import dev.rei.android.ui.components.LocalWorkspaceOpener
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviewSurface
@@ -100,11 +115,211 @@ private const val CollapsedLines = 6
 @Immutable
 data class UserActions(
     val onCopy: () -> Unit,
+    val onReply: (() -> Unit)? = null,
     val onEdit: (() -> Unit)? = null,
     val onSwitchVersion: ((next: Boolean) -> Unit)? = null,
     /** Puts a message that never ran back in the composer. */
     val onUseDraft: (() -> Unit)? = null,
 )
+
+/**
+ * Wraps a message row so a horizontal pull toward the reading direction selects it as a reply target,
+ * with haptic confirmation and a fading reply glyph at the leading edge.
+ */
+@Composable
+private fun SwipeToReplyContainer(
+    enabled: Boolean,
+    onReply: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled) {
+        content()
+        return
+    }
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val direction = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+    val haptics = LocalHapticFeedback.current
+    val motionScale = LocalMotionScale.current
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    val thresholdPx = with(density) { 56.dp.toPx() }
+    val maxPullPx = with(density) { 72.dp.toPx() }
+    var triggered by remember { mutableStateOf(false) }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .pointerInput(enabled, direction, onReply) {
+                detectHorizontalDragGestures(
+                    onDragStart = { triggered = false },
+                    onDragEnd = {
+                        val fire = triggered
+                        triggered = false
+                        if (fire) onReply()
+                        scope.launch {
+                            if (motionScale <= 0f) offset.snapTo(0f)
+                            else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
+                        }
+                    },
+                    onDragCancel = {
+                        triggered = false
+                        scope.launch {
+                            if (motionScale <= 0f) offset.snapTo(0f)
+                            else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
+                        }
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        val nextRaw = offset.value + dragAmount * direction
+                        if (nextRaw <= 0f && offset.value <= 0f) return@detectHorizontalDragGestures
+                        change.consume()
+                        val clamped = if (nextRaw <= thresholdPx) {
+                            nextRaw.coerceAtLeast(0f)
+                        } else {
+                            (thresholdPx + (nextRaw - thresholdPx) * 0.35f).coerceAtMost(maxPullPx)
+                        }
+                        scope.launch { offset.snapTo(clamped) }
+                        if (!triggered && clamped >= thresholdPx) {
+                            triggered = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                    },
+                )
+            },
+    ) {
+        val progress = (offset.value / thresholdPx).coerceIn(0f, 1f)
+        if (progress > 0.02f) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 8.dp)
+                    .size(32.dp)
+                    .graphicsLayer {
+                        alpha = progress
+                        val scale = 0.7f + 0.3f * progress
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(ReiIcons.Reply, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = offset.value * direction },
+        ) {
+            content()
+        }
+    }
+}
+
+/** Quoted reference block shown at the top of a user or pending bubble. */
+@Composable
+internal fun ReplyQuoteBlock(
+    reference: MessageReference,
+    authorName: String,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val jumpDesc = stringResource(R.string.chat_reply_jump)
+    Surface(
+        onClick = { onClick?.invoke() },
+        enabled = onClick != null,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surface.copy(alpha = 0.65f),
+        modifier = modifier.fillMaxWidth().then(
+            if (onClick != null) Modifier.semantics { contentDescription = "$jumpDesc: $authorName" } else Modifier,
+        ),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(Modifier.width(3.dp).height(28.dp).drawBehind { drawRoundRect(colors.primary) })
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    authorName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    reference.preview.ifBlank { stringResource(R.string.chat_title) },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Reply banner shared between the composer and EditMessageSheet. */
+@Composable
+internal fun ReplyBannerRow(
+    reference: MessageReference,
+    authorName: String,
+    onJump: (() -> Unit)?,
+    onClear: () -> Unit,
+    clearDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val content: @Composable () -> Unit = {
+                Row(
+                    Modifier.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.width(3.dp).height(28.dp).drawBehind { drawRoundRect(colors.primary) })
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.chat_reply_banner_title, authorName),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            reference.preview.ifBlank { stringResource(R.string.chat_title) },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (onJump != null) {
+                Box(Modifier.weight(1f).clickable(role = Role.Button, onClick = onJump)) { content() }
+            } else {
+                Box(Modifier.weight(1f)) { content() }
+            }
+            ReiIconButton(ReiIcons.Close, clearDescription, onClear, tint = colors.onSurfaceVariant, iconSize = 18.dp)
+        }
+    }
+}
 
 /**
  * Your message: on the right, with its skills and attachments inside and its actions under it. No arrival animation: you
@@ -119,6 +334,8 @@ fun UserBubble(
     onOpenAttachment: (AttachmentRef) -> Unit = {},
     steering: Boolean = false,
     actions: UserActions? = null,
+    agentName: String = "",
+    onClickReplyTo: ((String) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
@@ -173,6 +390,11 @@ fun UserBubble(
         )
         mentionActions += CustomAccessibilityAction(label) { openMention(mention); true }
     }
+    val replyLabel = stringResource(R.string.chat_msg_reply)
+    SwipeToReplyContainer(
+        enabled = actions?.onReply != null,
+        onReply = { actions?.onReply?.invoke() },
+    ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Surface(
             shape = ReiShapes.Bubble,
@@ -181,7 +403,11 @@ fun UserBubble(
             modifier = Modifier
                 .mineWidth()
                 .semantics {
-                    customActions = listOf(CustomAccessibilityAction(optionsLabel) { onLongPress(); true }) + mentionActions
+                    customActions = buildList {
+                        add(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
+                        actions?.onReply?.let { reply -> add(CustomAccessibilityAction(replyLabel) { reply(); true }) }
+                        addAll(mentionActions)
+                    }
                 }
                 .pointerInput(onLongPress) {
                     detectTapGestures(onLongPress = {
@@ -191,6 +417,15 @@ fun UserBubble(
                 },
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                message.replyTo?.let { ref ->
+                    val author = if (ref.role == "user") stringResource(R.string.chat_reply_to_you)
+                    else agentName.ifBlank { stringResource(R.string.app_name) }
+                    ReplyQuoteBlock(
+                        reference = ref,
+                        authorName = author,
+                        onClick = onClickReplyTo?.let { jump -> { jump(ref.messageId) } },
+                    )
+                }
                 if (message.skills.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         message.skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
@@ -216,6 +451,7 @@ fun UserBubble(
         }
         if (status != null) MessageStatus(stringResource(status))
         if (actions != null) UserActionRow(message, actions)
+    }
     }
 }
 
@@ -284,6 +520,7 @@ private fun UserActionRow(message: Message, actions: UserActions) {
                 Text(stringResource(R.string.chat_msg_use_draft), color = quiet)
             }
         }
+        actions.onReply?.let { ReiIconButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet, iconSize = 16.dp) }
         actions.onEdit?.let { ReiIconButton(ReiIcons.Edit, stringResource(R.string.common_edit), it, tint = quiet, iconSize = 16.dp) }
         if (message.text.isNotBlank()) CopyButton(actions.onCopy)
     }
@@ -361,11 +598,18 @@ fun PendingBubble(
     modifier: Modifier = Modifier,
     whenBusy: dev.rei.android.data.BusySendMode? = null,
     skills: List<SkillOption> = emptyList(),
+    replyTo: MessageReference? = null,
+    agentName: String = "",
 ) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Surface(Modifier.mineWidth(), shape = ReiShapes.Bubble, color = colors.surfaceContainerHigh) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                replyTo?.let { ref ->
+                    val author = if (ref.role == "user") stringResource(R.string.chat_reply_to_you)
+                    else agentName.ifBlank { stringResource(R.string.app_name) }
+                    ReplyQuoteBlock(reference = ref, authorName = author, onClick = null)
+                }
                 if (skills.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
@@ -403,6 +647,7 @@ fun PendingBubble(
 @Immutable
 data class ReplyActions(
     val onCopy: () -> Unit,
+    val onReply: (() -> Unit)? = null,
     val onInspect: (() -> Unit)? = null,
     /** Opens the branch straight away. */
     val onBranch: (() -> Unit)? = null,
@@ -436,6 +681,10 @@ fun AssistantBubble(
     val failed = message?.status == "error"
     val parts = message?.parts.orEmpty()
     val hasContent = text.isNotBlank() || parts.isNotEmpty()
+    SwipeToReplyContainer(
+        enabled = !streaming && !continues && actions?.onReply != null,
+        onReply = { actions?.onReply?.invoke() },
+    ) {
     Column(modifier.fillMaxWidth().arrive(ReiEnter.Rise), horizontalAlignment = Alignment.Start) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (parts.isEmpty()) {
@@ -460,6 +709,7 @@ fun AssistantBubble(
         }
         if (!streaming && !continues && message != null) ReplyFooter(message, actions?.takeIf { hasContent }, outputTokensPerSecond)
     }
+    }
 }
 
 @Composable
@@ -476,6 +726,7 @@ private fun ReplyBubble(
     val colors = MaterialTheme.colorScheme
     val optionsLabel = stringResource(R.string.chat_msg_options)
     val copyLabel = stringResource(R.string.common_copy)
+    val replyLabel = stringResource(R.string.chat_msg_reply)
     val branchLabel = stringResource(R.string.chat_msg_branch)
     val forkLabel = stringResource(R.string.chat_msg_fork)
     val inspectLabel = stringResource(R.string.chat_msg_inspect)
@@ -489,6 +740,7 @@ private fun ReplyBubble(
                     add(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
                     if (!streaming && actions != null) {
                         add(CustomAccessibilityAction(copyLabel) { actions.onCopy(); true })
+                        actions.onReply?.let { reply -> add(CustomAccessibilityAction(replyLabel) { reply(); true }) }
                         actions.onBranch?.let { branch -> add(CustomAccessibilityAction(branchLabel) { branch(); true }) }
                         actions.onFork?.let { fork -> add(CustomAccessibilityAction(forkLabel) { fork(); true }) }
                         actions.onInspect?.let { inspect -> add(CustomAccessibilityAction(inspectLabel) { inspect(); true }) }
@@ -537,6 +789,7 @@ private fun ReplyFooter(message: Message, actions: ReplyActions?, outputTokensPe
         if (actions != null) Row(Modifier.actionRow().offset(x = (-12).dp)) {
             val quiet = colors.onSurfaceVariant
             if (message.text.isNotBlank()) CopyButton(actions.onCopy)
+            actions.onReply?.let { ReiIconButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet, iconSize = 16.dp) }
             actions.onBranch?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_branch), it, tint = quiet, iconSize = 16.dp) }
             actions.onFork?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_fork), it, tint = quiet, iconSize = 16.dp) }
             actions.onInspect?.let { ReiIconButton(ReiIcons.Eye, stringResource(R.string.chat_msg_inspect), it, tint = quiet, iconSize = 16.dp) }

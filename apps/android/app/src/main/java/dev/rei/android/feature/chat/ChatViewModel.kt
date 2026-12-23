@@ -24,7 +24,10 @@ import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.BusySendMode
 import dev.rei.android.data.MessageMention
+import dev.rei.android.data.MessageReference
 import dev.rei.android.data.busySendMode
+import dev.rei.android.data.canReference
+import dev.rei.android.data.toReference
 import dev.rei.android.data.editMentions
 import dev.rei.android.data.updateMentions
 import dev.rei.android.data.ContextUsage
@@ -103,6 +106,7 @@ data class PendingSend(
     val error: UiText? = null,
     val mentions: List<MessageMention> = emptyList(),
     val whenBusy: BusySendMode? = null,
+    val replyTo: MessageReference? = null,
 )
 
 @Immutable
@@ -124,6 +128,7 @@ data class ChatUiState(
     val draftEpoch: Int = 0,
     val draftCursor: Int? = null,
     val mentions: List<MessageMention> = emptyList(),
+    val replyTo: MessageReference? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val steeringRequests: Set<String> = emptySet(),
     val referenceError: UiText? = null,
@@ -310,6 +315,7 @@ class ChatViewModel(
             attachments = loadAttachments(key),
             selectedSkills = readList<SkillOption>("$key:skills"),
             mentions = readList<MessageMention>("$key:mentions"),
+            replyTo = readValue<MessageReference>("$key:replyTo"),
             pending = request?.let {
                 PendingSend(
                     it, local.getString("$key:request:text", "").orEmpty(), loadAttachments("$key:request"),
@@ -317,6 +323,7 @@ class ChatViewModel(
                     skills = readList<SkillOption>("$key:request:skills"),
                     mentions = readList<MessageMention>("$key:request:mentions"),
                     whenBusy = BusySendMode.entries.firstOrNull { mode -> mode.wire == local.getString("$key:request:mode", null) },
+                    replyTo = readValue<MessageReference>("$key:request:replyTo"),
                 )
             },
         )
@@ -505,9 +512,53 @@ class ChatViewModel(
         session.consumeMessageTarget(target)
     }
 
-    /** Scrolls the transcript to [messageId], as opening a chat from a notification does. */
+    /** Scrolls the transcript to [messageId], loading older history pages when needed. */
     fun focusMessage(messageId: String) {
-        mutableState.update { it.copy(focus = messageId) }
+        if (current.messages.any { it.id == messageId }) {
+            mutableState.update { it.copy(focus = messageId) }
+            return
+        }
+        val api = session.currentApi ?: run {
+            mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_reply_source_unavailable)) }
+            return
+        }
+        val id = current.sessionId ?: return
+        viewModelScope.launch {
+            var cursor = current.olderPageCursor
+            var pages = 0
+            var found = false
+            try {
+                while (current.sessionId == id && cursor != null && pages < 25) {
+                    val before = cursor
+                    val page = api.transcript(id, before)
+                    if (current.sessionId != id) return@launch
+                    cursor = page.before?.takeUnless { it == before }
+                    pages++
+                    mutableState.update {
+                        it.copy(
+                            older = (page.items + it.older).distinctBy(Message::id),
+                            olderCursor = cursor,
+                            olderLoaded = true,
+                        )
+                    }
+                    if (page.items.any { it.id == messageId } || current.messages.any { it.id == messageId }) {
+                        found = true
+                        break
+                    }
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: IOException) {
+                // Handled below as unavailable if not found in loaded messages.
+            }
+            if (current.sessionId == id) {
+                if (found || current.messages.any { it.id == messageId }) {
+                    mutableState.update { it.copy(focus = messageId) }
+                } else {
+                    mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_reply_source_unavailable)) }
+                }
+            }
+        }
     }
 
     fun consumeFocus(messageId: String) {
@@ -593,6 +644,29 @@ class ChatViewModel(
 
     private inline fun <reified T> readList(key: String): List<T> =
         local.getString(key, null)?.let { runCatching { Json.decodeFromString<List<T>>(it) }.getOrNull() }.orEmpty()
+
+    private inline fun <reified T> readValue(key: String): T? =
+        local.getString(key, null)?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }
+
+    /** Selects a message as the single reply reference for the next send. */
+    fun setReplyTo(message: Message) {
+        if (!message.canReference()) return
+        updateReplyTo(message.toReference())
+    }
+
+    /** Clears the active reply reference from the composer draft. */
+    fun clearReplyTo() = updateReplyTo(null)
+
+    private fun updateReplyTo(reference: MessageReference?) {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        val key = "${chatDraftKey(api.serverUrl, id)}:replyTo"
+        local.edit {
+            if (reference != null) putString(key, Json.encodeToString(reference))
+            else remove(key)
+        }
+        mutableState.update { it.copy(replyTo = reference) }
+    }
 
     internal fun refreshBusySendMode() {
         val api = session.currentApi ?: return
@@ -718,18 +792,20 @@ class ChatViewModel(
         val key = chatDraftKey(api.serverUrl, id)
         val request = UUID.randomUUID().toString()
         val mode = (whenBusy ?: current.busySendMode).takeIf { current.busy }
-        val send = PendingSend(request, text, attachments, current.selectedSkills, mentions = mentions, whenBusy = mode)
+        val replyTo = current.replyTo
+        val send = PendingSend(request, text, attachments, current.selectedSkills, mentions = mentions, whenBusy = mode, replyTo = replyTo)
         // Saved before the call, so an interrupted send can be checked and retried with the same request id.
         local.edit().putString("$key:request", request).putString("$key:request:text", text)
             .putString("$key:request:attachments", attachmentsJson(attachments))
             .putString("$key:request:skills", Json.encodeToString(send.skills))
             .putString("$key:request:mentions", Json.encodeToString(mentions))
             .putString("$key:request:mode", mode?.wire)
-            .remove(key).remove("$key:attachments").remove("$key:skills").remove("$key:mentions").apply()
+            .apply { if (replyTo != null) putString("$key:request:replyTo", Json.encodeToString(replyTo)) else remove("$key:request:replyTo") }
+            .remove(key).remove("$key:attachments").remove("$key:skills").remove("$key:mentions").remove("$key:replyTo").apply()
         typed = ""
         mutableState.update {
             it.copy(pending = send, draft = "", draftEpoch = it.draftEpoch + 1, draftCursor = null,
-                attachments = emptyList(), selectedSkills = emptyList(), mentions = emptyList(), referenceError = null,
+                attachments = emptyList(), selectedSkills = emptyList(), mentions = emptyList(), replyTo = null, referenceError = null,
                 steeringRequests = if (mode == BusySendMode.Steer) it.steeringRequests + request else it.steeringRequests)
         }
         deliver(api, id, send)
@@ -769,7 +845,7 @@ class ChatViewModel(
         mutableState.update { it.copy(sending = true) }
         viewModelScope.launch {
             try {
-                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills, send.mentions, send.whenBusy)
+                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills, send.mentions, send.whenBusy, send.replyTo?.messageId)
                 clearPersisted(api, id, send.requestId)
             } catch (failure: CancellationException) {
                 throw failure
@@ -803,18 +879,25 @@ class ChatViewModel(
     }
 
     /** Puts a message that was cancelled before it ran back in the composer, before anything typed since. */
-    fun useAsDraft(message: Message) = prependDraft(message.text, message.mentions, message.fileReferences, message.skills)
+    fun useAsDraft(message: Message) = prependDraft(message.text, message.mentions, message.fileReferences, message.skills, message.replyTo)
 
-    private fun prependDraft(text: String, mentions: List<MessageMention>, attachments: List<AttachmentRef>, skills: List<SkillOption>) {
+    private fun prependDraft(
+        text: String,
+        mentions: List<MessageMention>,
+        attachments: List<AttachmentRef>,
+        skills: List<SkillOption>,
+        replyTo: MessageReference? = null,
+    ) {
         val prefix = if (typed.isBlank()) text else "$text\n"
         val next = if (typed.isBlank()) text else prefix + typed
         replaceComposerText(next, mentions + current.mentions.map { it.at(prefix.length) })
         updateAttachments((attachments + current.attachments).distinctBy { it.versionId })
         updateSkills((skills + current.selectedSkills).distinctBy { it.id })
+        if (replyTo != null) updateReplyTo(replyTo)
     }
 
     private fun restoreSend(send: PendingSend) {
-        prependDraft(send.text, send.mentions, send.attachments, send.skills)
+        prependDraft(send.text, send.mentions, send.attachments, send.skills, send.replyTo)
         mutableState.update { it.copy(steeringRequests = it.steeringRequests - send.requestId) }
     }
 
@@ -828,7 +911,7 @@ class ChatViewModel(
         if (local.getString("$key:request", null) != request) return
         local.edit {
             remove("$key:request").remove("$key:request:text").remove("$key:request:attachments")
-            remove("$key:request:skills").remove("$key:request:mentions").remove("$key:request:mode")
+            remove("$key:request:skills").remove("$key:request:mentions").remove("$key:request:mode").remove("$key:request:replyTo")
         }
     }
 
@@ -859,8 +942,8 @@ class ChatViewModel(
     // ---- message actions ---------------------------------------------------------------------------------------
 
     /** Edit a message you wrote: the chat rewinds to just before it and the new text runs there, as a new version. */
-    fun edit(message: Message, text: String) = act { api, id ->
-        val session = api.editMessage(id, message.id, text)
+    fun edit(message: Message, text: String, clearReplyTo: Boolean = false) = act { api, id ->
+        val session = api.editMessage(id, message.id, text, clearReplyTo = clearReplyTo)
         if (session.id != id) openChat(session.id)
     }
 
