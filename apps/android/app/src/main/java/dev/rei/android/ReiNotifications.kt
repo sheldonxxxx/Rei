@@ -17,7 +17,13 @@ import androidx.core.content.edit
 import dev.rei.android.data.CredentialStore
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.optionalString
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -48,7 +54,7 @@ class ReiNotificationDismissReceiver : BroadcastReceiver() {
         if (intent.action != ReiNotifications.Dismiss) return
         if (!intent.hasExtra(ReiNotifications.NotificationId)) return
         val id = intent.getIntExtra(ReiNotifications.NotificationId, 0)
-        context.getSystemService(NotificationManager::class.java).cancel(id)
+        ReiNotifications.cancelNotification(context, id)
     }
 }
 
@@ -58,16 +64,23 @@ internal object ReiNotifications {
     private const val Open = "dev.rei.android.OPEN_NOTIFICATION"
     internal const val Dismiss = "dev.rei.android.DISMISS_NOTIFICATION"
     internal const val NotificationId = "notificationId"
-    private const val Device = "device"
-    private const val Session = "session"
-    private const val Message = "message"
+    internal const val Title = "title"
+    internal const val Body = "body"
+    internal const val IsTest = "isTest"
+    internal const val Device = "device"
+    internal const val Session = "session"
+    internal const val Message = "message"
     private const val Enabled = "enabled"
     private const val RingEnabled = "ringEnabled"
     private const val ChannelId = "channelId"
     private const val Server = "server"
     private const val TestRingId = 9001
+    private const val FullScreenRequestMask = 0x5f3759df
     private val RingPattern = longArrayOf(0L, 600L, 400L, 600L, 1000L)
     private val updates = Mutex()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var scheduledTestRing: Job? = null
+    internal val dismissedNotifications = MutableSharedFlow<Int>(extraBufferCapacity = 8)
 
     private fun preferences(context: Context) = context.getSharedPreferences("rei_notifications", Context.MODE_PRIVATE)
     fun ringChannelId(): String = RingChannel
@@ -76,6 +89,49 @@ internal object ReiNotifications {
     fun hasPermission(context: Context): Boolean =
         (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
             context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    fun canUseFullScreenIntent(context: Context): Boolean =
+        Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    fun cancelNotification(context: Context, id: Int) {
+        context.getSystemService(NotificationManager::class.java).cancel(id)
+        dismissedNotifications.tryEmit(id)
+    }
+
+    fun openMainIntent(
+        context: Context,
+        notificationId: Int,
+        deviceId: String?,
+        sessionId: String,
+        messageId: String?,
+    ): Intent = Intent(context, MainActivity::class.java).apply {
+        action = Open
+        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        putExtra(NotificationId, notificationId)
+        if (deviceId != null) putExtra(Device, deviceId)
+        putExtra(Session, sessionId)
+        if (messageId != null) putExtra(Message, messageId)
+    }
+
+    private fun ringAlertIntent(
+        context: Context,
+        id: Int,
+        title: String,
+        body: String,
+        deviceId: String?,
+        sessionId: String,
+        messageId: String?,
+        isTest: Boolean,
+    ): Intent = Intent(context, RingAlertActivity::class.java).apply {
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+        putExtra(NotificationId, id)
+        putExtra(Title, title)
+        putExtra(Body, body)
+        if (deviceId != null) putExtra(Device, deviceId)
+        putExtra(Session, sessionId)
+        if (messageId != null) putExtra(Message, messageId)
+        putExtra(IsTest, isTest)
+    }
 
     /** Creates the notification channels if missing. Android 13+ lists them in the app's notification settings only once they exist. */
     fun ensureChannel(context: Context) {
@@ -158,7 +214,7 @@ internal object ReiNotifications {
         // Tapping a notification action button does not auto-cancel the notification, so dismiss it right away.
         if (intent.hasExtra(NotificationId)) {
             val id = intent.getIntExtra(NotificationId, 0)
-            context.getSystemService(NotificationManager::class.java).cancel(id)
+            cancelNotification(context, id)
         }
         val device = intent.getStringExtra(Device)
         val matched = withContext(Dispatchers.IO) { matchesDevice(context, device) }
@@ -173,7 +229,11 @@ internal object ReiNotifications {
         id: Int,
         title: String,
         body: String,
+        deviceId: String?,
+        sessionId: String,
+        messageId: String?,
         openAction: PendingIntent,
+        isTest: Boolean = false,
     ) {
         val dismissIntent = Intent(context, ReiNotificationDismissReceiver::class.java).apply {
             action = Dismiss
@@ -185,6 +245,12 @@ internal object ReiNotifications {
             dismissIntent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val fullScreenAction = PendingIntent.getActivity(
+            context,
+            id xor FullScreenRequestMask,
+            ringAlertIntent(context, id, title, body, deviceId, sessionId, messageId, isTest),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val notification = Notification.Builder(context, RingChannel)
             .setSmallIcon(dev.rei.android.R.drawable.ic_rei_notification)
             .setContentTitle(title)
@@ -194,6 +260,7 @@ internal object ReiNotifications {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(openAction)
+            .setFullScreenIntent(fullScreenAction, true)
             .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.notification_action_open), openAction).build())
             .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.notification_action_dismiss), dismissAction).build())
             .build()
@@ -222,8 +289,23 @@ internal object ReiNotifications {
             id = TestRingId,
             title = context.getString(R.string.settings_notif_ring_test_title),
             body = context.getString(R.string.settings_notif_ring_test_body),
+            deviceId = null,
+            sessionId = "",
+            messageId = null,
             openAction = openAction,
+            isTest = true,
         )
+        return true
+    }
+
+    fun scheduleTestRing(context: Context, delayMs: Long = 5_000L): Boolean {
+        if (!hasPermission(context)) return false
+        val app = context.applicationContext
+        scheduledTestRing?.cancel()
+        scheduledTestRing = appScope.launch {
+            delay(delayMs)
+            showTestRing(app)
+        }
         return true
     }
 
@@ -231,23 +313,27 @@ internal object ReiNotifications {
         if (!enabled(context) || !hasPermission(context) || !matchesDevice(context, data["deviceId"])) return
         val manager = context.getSystemService(NotificationManager::class.java)
         ensureChannel(context)
+        val deviceId = data["deviceId"]
         val session = data["sessionId"].orEmpty()
         val message = data["messageId"]
         val content = NotificationContent.from(data, context.getString(R.string.app_name))
         val id = content.id
-        val destination = Intent(context, MainActivity::class.java).apply {
-            action = Open
-            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(NotificationId, id)
-            putExtra(Device, data["deviceId"])
-            putExtra(Session, session)
-            putExtra(Message, message)
-        }
+        val destination = openMainIntent(context, id, deviceId, session, message)
         val action = PendingIntent.getActivity(context, id, destination, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val title = content.title
         val body = content.body
         if (shouldUseRingChannel(content.ring, ringEnabled(context))) {
-            postRingNotification(context, manager, id, title, body, action)
+            postRingNotification(
+                context = context,
+                manager = manager,
+                id = id,
+                title = title,
+                body = body,
+                deviceId = deviceId,
+                sessionId = session,
+                messageId = message,
+                openAction = action,
+            )
         } else {
             manager.notify(id, Notification.Builder(context, Channel)
                 .setSmallIcon(dev.rei.android.R.drawable.ic_rei_notification)

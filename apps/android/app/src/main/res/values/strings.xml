@@ -53,6 +53,7 @@
     <string name="notification_channel_ring">Phone ring alerts</string>
     <string name="notification_action_open">Open</string>
     <string name="notification_action_dismiss">Dismiss</string>
+    <string name="ring_alert_label">Important alert</string>
 
     <!-- Passkeys -->
     <string name="passkey_err_none">No passkey is available for this server on this device.</string>
@@ -1164,6 +1165,12 @@
     <string name="settings_notif_ring_test_title">Rei ring test</string>
     <string name="settings_notif_ring_test_body">Tap Open or Dismiss to stop ringing.</string>
     <string name="settings_notif_ring_test_started">Test ring started. Tap Open or Dismiss on the notification to stop it.</string>
+    <string name="settings_notif_ring_fullscreen">Allow lock screen alerts</string>
+    <string name="settings_notif_ring_fullscreen_summary">Let Rei wake the screen and show a full-screen alert when your phone is locked.</string>
+    <string name="settings_notif_ring_test_lock">Test lock screen ring (5s)</string>
+    <string name="settings_notif_ring_test_lock_summary">Lock your phone after tapping to preview the full-screen alert.</string>
+    <string name="settings_notif_ring_test_lock_scheduled">Lock your phone now. Test ring will start in 5 seconds.</string>
+    <string name="settings_notif_ring_test_lock_need_perm">Allow lock screen alerts first so Rei can wake your locked screen.</string>
     <string name="settings_notif_android_settings">Android notification settings</string>
     <string name="settings_notif_android_off_summary">Notifications are off for Rei in Android.</string>
     <string name="settings_notif_open_settings_hint">Open Android Settings → Apps → Rei → Notifications.</string>

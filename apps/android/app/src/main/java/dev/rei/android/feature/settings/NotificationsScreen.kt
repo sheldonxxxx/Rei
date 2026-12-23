@@ -3,6 +3,7 @@ package dev.rei.android.feature.settings
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,6 +65,7 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
     var enabled by remember { mutableStateOf(ReiNotifications.enabled(app)) }
     var ringEnabled by remember { mutableStateOf(ReiNotifications.ringEnabled(app)) }
     var permitted by remember(app) { mutableStateOf(ReiNotifications.hasPermission(app)) }
+    var fullScreenPermitted by remember(app) { mutableStateOf(ReiNotifications.canUseFullScreenIntent(app)) }
     var notice by remember { mutableStateOf<UiText?>(null) }
     val preview = rememberResource("notifications.preview", api) { api.request("GET", path).decodeApi<NotificationSettings>().preview }
     val categories = rememberResource("notifications.categories", api) { api.request("GET", categoriesPath).jsonObject.notificationCategories() }
@@ -80,6 +82,7 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
         val allowed = ReiNotifications.hasPermission(app)
         if (allowed != permitted) notice = null
         permitted = allowed
+        fullScreenPermitted = ReiNotifications.canUseFullScreenIntent(app)
     }
 
     SubScreen(
@@ -132,6 +135,27 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
                 )
             }
             if (configured && enabled && ringEnabled) {
+                if (Build.VERSION.SDK_INT >= 34 && !fullScreenPermitted) {
+                    SettingsRow(
+                        stringResource(R.string.settings_notif_ring_fullscreen), icon = ReiIcons.Lock,
+                        summary = stringResource(R.string.settings_notif_ring_fullscreen_summary),
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                                .setData(Uri.fromParts("package", context.packageName, null))
+                            try {
+                                context.startActivity(intent)
+                            } catch (_: ActivityNotFoundException) {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                } catch (_: ActivityNotFoundException) {
+                                    notice = UiText.Resource(R.string.settings_notif_open_settings_hint)
+                                }
+                            }
+                        },
+                        trailing = { SettingsChevron() },
+                        dividerBelow = true,
+                    )
+                }
                 SettingsRow(
                     stringResource(R.string.settings_notif_ring_channel), icon = ReiIcons.Settings,
                     summary = stringResource(R.string.settings_notif_ring_channel_summary),
@@ -160,6 +184,18 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
                             UiText.Resource(R.string.settings_notif_ring_test_started)
                         } else {
                             UiText.Resource(R.string.settings_notif_perm_off)
+                        }
+                    },
+                    dividerBelow = true,
+                )
+                SettingsRow(
+                    stringResource(R.string.settings_notif_ring_test_lock), icon = ReiIcons.Lock,
+                    summary = stringResource(R.string.settings_notif_ring_test_lock_summary),
+                    onClick = {
+                        notice = when {
+                            !fullScreenPermitted -> UiText.Resource(R.string.settings_notif_ring_test_lock_need_perm)
+                            ReiNotifications.scheduleTestRing(app) -> UiText.Resource(R.string.settings_notif_ring_test_lock_scheduled)
+                            else -> UiText.Resource(R.string.settings_notif_perm_off)
                         }
                     },
                     dividerBelow = true,
