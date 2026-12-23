@@ -883,6 +883,7 @@ export function ChatView({
         attempt={generationRetry.attempt}
         {...(generationRetry.at === undefined ? {} : { at: generationRetry.at })}
         {...(generationRetry.from === undefined ? {} : { from: generationRetry.from })}
+        gatewayDown={generationRetry.error?.startsWith("gateway_unavailable:") === true}
       />
     ) : state.live?.compaction?.status === "failed" ? (
       "Couldn't summarize earlier messages."
@@ -1505,11 +1506,23 @@ function TriggerRunOf({ api, triggerId }: { api: Api; triggerId: string }) {
 }
 
 /** Counts down Pi's backoff before the next model attempt, so a slow retry does not look like a stuck run. */
-function RetryNote({ attempt, at, from }: { attempt: number; at?: number; from?: number }) {
+function RetryNote({
+  attempt,
+  at,
+  from,
+  gatewayDown,
+}: {
+  attempt: number;
+  at?: number;
+  from?: number;
+  gatewayDown: boolean;
+}) {
   const now = useNow(1_000);
   // Clamped like the retry itself: clock skew must not turn the note into "Retrying in 4200s".
   const seconds = at === undefined ? 0 : Math.min(900, Math.max(0, Math.ceil((at - now) / 1_000)));
-  const label = seconds > 0 ? `Retrying in ${seconds}s (attempt ${attempt})…` : `Retrying (attempt ${attempt})…`;
+  const retrying = seconds > 0 ? `Retrying in ${seconds}s (attempt ${attempt})…` : `Retrying (attempt ${attempt})…`;
+  // This wait can last minutes, and only the person can start a gateway that was stopped: say what it waits for.
+  const label = gatewayDown ? `The model gateway isn't answering. ${retrying}` : retrying;
   // A scheduled backoff with both ends known shows how far along it is. Older live records (or a zero-length
   // backoff) have no progress to show and keep the plain countdown.
   const span = at !== undefined && from !== undefined && from < at ? at - from : 0;

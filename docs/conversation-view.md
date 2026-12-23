@@ -107,7 +107,7 @@ The chat shows:
 
 - "Load earlier messages" while `before` is set.
 - Compaction and reset markers as dividers.
-- A note while Pi summarizes or retries.
+- A note while Pi summarizes or retries. The text a failed attempt had written stays until the next attempt writes. When the gateway does not answer, the note says so, and Rei tries again for about five minutes, at most 10 seconds apart (`pi/retry-policy.ts`), unless retries are off in Settings.
 - Continue after a failed run that Pi can continue.
 
 ## Records derived from transcripts
