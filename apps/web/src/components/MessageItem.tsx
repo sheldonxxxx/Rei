@@ -724,7 +724,7 @@ function UserItem({
   return (
     <li data-msg-id={message.id} className="msg msg-user flex flex-col items-end" data-status={message.status}>
       {via && <p className="msg-via m-0 mb-1 text-right text-xs text-muted-foreground">via {via}</p>}
-      <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-secondary px-4 py-2.5 text-secondary-foreground max-md:max-w-[88%]">
+      <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-user-bubble px-4 py-2.5 text-user-bubble-foreground max-md:max-w-[88%]">
         {message.replyTo && (
           <ReplyQuote
             reference={message.replyTo}
@@ -1142,7 +1142,7 @@ export function PendingItem({
       data-status={pending.error ? "failed" : "sending"}
       data-enter={arrival}
     >
-      <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-secondary px-4 py-2.5 text-secondary-foreground opacity-60 max-md:max-w-[88%]">
+      <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-user-bubble px-4 py-2.5 text-user-bubble-foreground opacity-60 max-md:max-w-[88%]">
         {pending.replyTo && (
           <ReplyQuote
             reference={pending.replyTo}

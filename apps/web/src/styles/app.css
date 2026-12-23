@@ -135,8 +135,8 @@
 @keyframes msg-flash {
   0%,
   55% {
-    background: var(--secondary);
-    box-shadow: 0 0 0 8px var(--secondary);
+    background: var(--user-bubble);
+    box-shadow: 0 0 0 8px var(--user-bubble);
   }
   100% {
     background: transparent;

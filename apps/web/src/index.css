@@ -49,6 +49,8 @@
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-secondary: var(--secondary);
+  --color-user-bubble-foreground: var(--user-bubble-foreground);
+  --color-user-bubble: var(--user-bubble);
   --color-primary-foreground: var(--primary-foreground);
   --color-primary-hover: var(--primary-hover);
   --color-primary: var(--primary);
@@ -105,6 +107,9 @@
   --primary-foreground: var(--card);
   --secondary: var(--sidebar);
   --secondary-foreground: var(--foreground);
+  --user-bubble: var(--secondary);
+  --user-bubble-on-card: var(--secondary);
+  --user-bubble-foreground: var(--secondary-foreground);
   --muted: #f2efeb;
   --muted-foreground: var(--supporting-text);
   --supporting-text: #716b65;
@@ -154,6 +159,8 @@
   --primary-hover: #bda691;
   --primary-foreground: var(--background);
   --secondary: var(--card);
+  --user-bubble: var(--secondary);
+  --user-bubble-on-card: var(--border);
   --muted: var(--sidebar);
   --supporting-text: #b3aaa1;
   --supporting-text-strong: #c9bfb5;
@@ -237,7 +244,14 @@
 }
 
 @layer components {
-  :where(.bg-sidebar, .bg-secondary, .bg-accent, .knowledge-tree, .wait-row, [aria-selected="true"]) {
+  :where(.bg-card, .bg-popover) {
+    --user-bubble: var(--user-bubble-on-card);
+  }
+  :where(.bg-background) {
+    --user-bubble: var(--secondary);
+  }
+
+  :where(.bg-sidebar, .bg-secondary, .bg-user-bubble, .bg-accent, .knowledge-tree, .wait-row, [aria-selected="true"]) {
     --muted-foreground: var(--supporting-text-strong);
   }
 

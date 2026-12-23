@@ -57,6 +57,27 @@ class ThemeTest {
     }
 
     @Test
+    fun userBubbleTokensStayDistinctOnCanvasAndCards() {
+        assertEquals(Color(0xFFEEEAE5), EngawaLightReiColors.userBubble)
+        assertEquals(Color(0xFFEEEAE5), EngawaLightReiColors.userBubbleOnCard)
+        assertEquals(Color(0xFF302C29), EngawaDarkReiColors.userBubble)
+        assertEquals(Color(0xFF49423D), EngawaDarkReiColors.userBubbleOnCard)
+        for ((name, scheme, reiColors) in listOf(
+            Triple("light", EngawaLightColorScheme, EngawaLightReiColors),
+            Triple("dark", EngawaDarkColorScheme, EngawaDarkReiColors),
+        )) {
+            assertTrue("$name userBubble distinct from background", reiColors.userBubble != scheme.background)
+            assertTrue("$name userBubbleOnCard distinct from card", reiColors.userBubbleOnCard != reiColors.card)
+            assertTrue("$name text on userBubble", contrast(scheme.onSurface, reiColors.userBubble) >= 7.0)
+            assertTrue("$name text on userBubbleOnCard", contrast(scheme.onSurface, reiColors.userBubbleOnCard) >= 7.0)
+            assertTrue(
+                "$name supporting text on userBubbleOnCard",
+                contrast(reiColors.supportingTextStrong, reiColors.userBubbleOnCard) >= 4.5,
+            )
+        }
+    }
+
+    @Test
     fun themePreferenceParsesStoredValues() {
         assertEquals(ThemePreference.System, ThemePreference.parse(null))
         assertEquals(ThemePreference.System, ThemePreference.parse("nonsense"))

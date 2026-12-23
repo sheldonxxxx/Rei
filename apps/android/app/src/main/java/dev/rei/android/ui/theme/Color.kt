@@ -158,6 +158,10 @@ data class ReiColors(
     val card: Color,
     /** `--muted`: the assistant's bubble and other quiet chat boxes. The M3 ladder has no slot for it in dark. */
     val muted: Color,
+    /** User message bubble on canvas (`#EEEAE5` light, `#302C29` dark). */
+    val userBubble: Color,
+    /** User message bubble on a card or floating surface (`#EEEAE5` light, `#49423D` dark). */
+    val userBubbleOnCard: Color,
     val syntaxKeyword: Color,
     val syntaxString: Color,
     val syntaxNumber: Color,
@@ -195,6 +199,8 @@ val EngawaLightReiColors = ReiColors(
     attentionBorder = Light.attention,
     card = Light.card,
     muted = Light.muted,
+    userBubble = Light.sidebar,
+    userBubbleOnCard = Light.sidebar,
     syntaxKeyword = Color(0xFF7140A0),
     syntaxString = Color(0xFF25703B),
     syntaxNumber = Color(0xFF955B15),
@@ -210,6 +216,8 @@ val EngawaDarkReiColors = ReiColors(
     attentionBorder = Dark.attention,
     card = Dark.card,
     muted = Dark.sidebar,
+    userBubble = Dark.card,
+    userBubbleOnCard = Dark.border,
     syntaxKeyword = Color(0xFFC5A3EE),
     syntaxString = Color(0xFF91C79C),
     syntaxNumber = Color(0xFFE9B778),

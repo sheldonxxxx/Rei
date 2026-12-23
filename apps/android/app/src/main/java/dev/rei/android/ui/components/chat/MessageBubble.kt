@@ -336,6 +336,7 @@ fun UserBubble(
     actions: UserActions? = null,
     agentName: String = "",
     onClickReplyTo: ((String) -> Unit)? = null,
+    onCard: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
@@ -396,9 +397,10 @@ fun UserBubble(
         onReply = { actions?.onReply?.invoke() },
     ) {
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        val bubbleColor = if (onCard) ReiTheme.colors.userBubbleOnCard else ReiTheme.colors.userBubble
         Surface(
             shape = ReiShapes.Bubble,
-            color = lerp(colors.surfaceContainerHigh, colors.tertiaryContainer, flash),
+            color = lerp(bubbleColor, colors.tertiaryContainer, flash),
             contentColor = colors.onSurface,
             modifier = Modifier
                 .mineWidth()
@@ -600,10 +602,12 @@ fun PendingBubble(
     skills: List<SkillOption> = emptyList(),
     replyTo: MessageReference? = null,
     agentName: String = "",
+    onCard: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val bubbleColor = if (onCard) ReiTheme.colors.userBubbleOnCard else ReiTheme.colors.userBubble
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Surface(Modifier.mineWidth(), shape = ReiShapes.Bubble, color = colors.surfaceContainerHigh) {
+        Surface(Modifier.mineWidth(), shape = ReiShapes.Bubble, color = bubbleColor) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 replyTo?.let { ref ->
                     val author = if (ref.role == "user") stringResource(R.string.chat_reply_to_you)

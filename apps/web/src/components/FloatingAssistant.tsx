@@ -624,9 +624,9 @@ function Body({
                     className={cn(
                       "float-turn",
                       m.role === "user" &&
-                        "max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] text-secondary-foreground",
+                        "max-w-[80%] rounded-2xl bg-user-bubble px-4 py-2.5 text-[15px] text-user-bubble-foreground",
                       m.role !== "user" &&
-                        "max-w-[95%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2 [&_.md>:last-child]:mb-0 [&_.md_p:last-child]:mb-0",
+                        "max-w-[95%] rounded-2xl bg-muted px-3 py-2 [&_.md>:last-child]:mb-0 [&_.md_p:last-child]:mb-0",
                     )}
                   >
                     {m.role === "user" ? (

@@ -54,7 +54,7 @@ Keep 16 px for conversation and reading, 12–14 px for metadata, compact bar-si
 
 ## Conversation
 
-- **Messages sit in containers.** Your messages are right-aligned in a `bg-secondary` bubble. The assistant's replies are left-aligned in a `bg-muted` bubble. This holds in the full chat and in the expanded floating assistant; the compact peek card is the only place a reply appears without one.
+- **Messages sit in containers.** Your messages are right-aligned in a `bg-user-bubble` bubble (`secondary` on the canvas: `#eeeae5` light / `#302c29` dark; stepped up to `#eeeae5` light / `#49423d` dark on cards and floating panels so dark-mode bubbles stay distinct from `card`). The assistant's replies are left-aligned in a `bg-muted` bubble with the same uniform 18px (`rounded-2xl`) corners on all four sides. This holds in the full chat and in the expanded floating assistant; the compact peek card is the only place a reply appears without one.
 - **The last paragraph in a bubble has no bottom margin.**
 - **Tool activity is a quiet row, not a wall of text.** Detail shows the call. The simple view shows one line that says what was done.
 - Blocks of code and tool calls stack with a visible gap and keep their own scroll.
@@ -67,7 +67,7 @@ The web chat is the reference. The Mac and Android apps draw the same conversati
 | Part | Rule |
 | --- | --- |
 | Column | 760 wide at most, centered. 24 between rows (22 on phones), with 12 more above each of your messages after the first. |
-| Your message | Right, `secondary` fill, 18 corners on every side, 80% of the column and 576 at most (88% on phones). Plain text with links and mentions marked, and Show more for a long one. A quoted reply reference sits at the top of the bubble (subtle inset bar with leading accent stripe, author label, 2-line preview; tapping jumps to the original message). Skills and attachments sit inside it. |
+| Your message | Right, `secondary` fill on canvas (`#eeeae5` light / `#302c29` dark; stepped up to `#eeeae5` light / `#49423d` dark on a card or floating surface via `bg-user-bubble` on web, `Ink.mineOnCard` on macOS, `ReiTheme.colors.userBubbleOnCard` on Android), 18 corners on every side, 80% of the column and 576 at most (88% on phones). Plain text with links and mentions marked, and Show more for a long one. A quoted reply reference sits at the top of the bubble (subtle inset bar with leading accent stripe, author label, 2-line preview; tapping jumps to the original message). Skills and attachments sit inside it. |
 | Reply | Left, `muted` fill, the same corners, as wide as its text needs. No avatar or name: the header already says who is talking. Each text part has its own bubble and Surfaces sit between them, outside. |
 | Approval card | Waiting for an answer: always the last thing in the chat, below newer updates and messages. Once decided: where it was asked for, between the updates written before and after it. |
 | Waiting | Three dots in a small reply bubble, read aloud as “Thinking”. |

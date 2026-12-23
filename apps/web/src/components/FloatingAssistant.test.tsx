@@ -144,9 +144,13 @@ describe("FloatingAssistant: the card", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand conversation" }));
     const turn = screen.getByText("first question").closest(".float-turn");
     expect(turn?.getAttribute("data-role")).toBe("user");
-    for (const style of ["rounded-2xl", "bg-secondary", "px-4", "py-2.5", "text-secondary-foreground"])
+    for (const style of ["rounded-2xl", "bg-user-bubble", "px-4", "py-2.5", "text-user-bubble-foreground"])
       expect(turn?.className).toContain(style);
     expect(turn?.className).not.toContain("rounded-br-sm");
+    const assistantTurn = screen.getByText("I found three flights.").closest(".float-turn");
+    expect(assistantTurn?.getAttribute("data-role")).toBe("assistant");
+    for (const style of ["rounded-2xl", "bg-muted"]) expect(assistantTurn?.className).toContain(style);
+    expect(assistantTurn?.className).not.toContain("rounded-bl-sm");
   });
 
   it("sends what you type in its own field, trimmed, and clears it", () => {
