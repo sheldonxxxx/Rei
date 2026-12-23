@@ -102,7 +102,7 @@ describe("the front desk's briefs", () => {
     const w = await settled(s(), worker);
     const brief = w.messages[0]!.text;
     expect(brief.startsWith("Plan the trip with the code word\n\n")).toBe(true);
-    expect(brief).toContain("User: The code word for the trip is kiwi.");
+    expect(brief).toMatch(/\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\] User: The code word for the trip is kiwi\./);
     expect(brief).toContain("recent-messages");
     // Without it the brief is only what the front desk wrote.
     const plain = await startWorker(home, '[tool: start_session {"brief":"Another task"}]');

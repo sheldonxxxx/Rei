@@ -19,6 +19,7 @@ import type {
 } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
 import { sameWorkspaceFolder, workspaceNoticeText } from "../devices/exec-backend.ts";
+import { resolveTimeZone } from "../pi/clock-context.ts";
 import type { OpenTree, TreeManager, TreeSession } from "../pi/trees.ts";
 import type { SkillPreparer } from "../skills/prepare.ts";
 import { type AppStore, parseWorkspace, type SessionRow, USER_CHAT_ORIGINS } from "../store/store.ts";
@@ -26,6 +27,7 @@ import type { Clock } from "../util/clock.ts";
 import { HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import type { Logger } from "../util/log.ts";
+import { formatInputTimestamp } from "../util/time.ts";
 import {
   type CommandRecord,
   CommandsDoc,
@@ -273,6 +275,13 @@ export class ConversationCommands {
               ? [{ ...content[0], text: `${prefix}${content[0].text}` }, ...content.slice(1)]
               : [{ type: "text", text: prefix.trimEnd() }, ...content];
       }
+      const stamp = formatInputTimestamp(now, resolveTimeZone(store).timeZone);
+      content =
+        typeof content === "string"
+          ? `${stamp}\n${content}`
+          : content[0]?.type === "text"
+            ? [{ ...content[0], text: `${stamp}\n${content[0].text}` }, ...content.slice(1)]
+            : [{ type: "text", text: stamp }, ...content];
       const digestText =
         typeof content === "string" ? content : content.map((p) => (p.type === "text" ? p.text : "")).join("");
       record.inputDigest = inputDigest(digestText);
@@ -352,17 +361,19 @@ export class ConversationCommands {
   }
 
   /** Context the model should see without a turn of its own (a trigger result for the home chat): a write with a model message. */
-  async contextNote(sessionId: string, requestId: string, text: string): Promise<void> {
+  async contextNote(sessionId: string, requestId: string, text: string, at?: number): Promise<void> {
     const { tree } = await this.#session(sessionId);
     const ts = this.#ts(tree, sessionId);
+    const stampAt = at ?? this.#d.clock.now();
+    const stamp = formatInputTimestamp(stampAt, resolveTimeZone(this.#d.store).timeZone);
     await ts.conv.submit(
       {
         type: "write",
         requestId,
         entry: {
           kind: "rei.context",
-          model: [{ role: "user", content: text, timestamp: this.#d.clock.now() }],
-          data: { requestId, at: this.#d.clock.now() },
+          model: [{ role: "user", content: `${stamp} ${text}`, timestamp: stampAt }],
+          data: { requestId, at: stampAt },
         },
       },
       context,

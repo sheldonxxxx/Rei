@@ -51,9 +51,11 @@ import type { Clock } from "../util/clock.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import type { Logger } from "../util/log.ts";
+import { localTimestamp } from "../util/time.ts";
 import { fenceAs, stableFenceIds } from "../web/fence.ts";
 import { type ApprovalConfig, ApprovalService } from "./approval-service.ts";
 import { behaviorSettings, CONFIGLESS } from "./behavior-settings.ts";
+import { resolveTimeZone } from "./clock-context.ts";
 import { type SessionHost, type SessionHostRef, statusWord, titleFromBrief } from "./session-tools.ts";
 import type { TreeFiles } from "./tree-files.ts";
 import { context, type OpenTree, type TreeManager } from "./trees.ts";
@@ -363,7 +365,13 @@ export class PiAdapter implements SessionHost {
    * Trigger results start an assistant turn (an input with the trigger's line); context-only notes append without a
    * model turn (a write with a model message). Both are idempotent by request id.
    */
-  async noteInHome(sessionId: string, requestId: string, text: string, trigger?: TriggerMessage): Promise<void> {
+  async noteInHome(
+    sessionId: string,
+    requestId: string,
+    text: string,
+    trigger?: TriggerMessage,
+    at?: number,
+  ): Promise<void> {
     const session = this.#store.sessions.getSessionRow(sessionId);
     if (!session) return;
     if (this.#stopped) throw new Error("The control plane is stopping.");
@@ -381,7 +389,7 @@ export class PiAdapter implements SessionHost {
       if (source) this.#store.sessions.addTaint(sessionId, JSON.parse(source.taint));
       return;
     }
-    await this.commands.contextNote(sessionId, requestId, text);
+    await this.commands.contextNote(sessionId, requestId, text, at);
   }
 
   /** Admits your message into the session's conversation (idempotent by requestId). */
@@ -999,10 +1007,11 @@ export class PiAdapter implements SessionHost {
       (i.role === "user" || i.role === "assistant") && !i.internal && !i.report && !i.trigger && i.text.trim() !== "";
     const end = upTo ? view.items.findIndex((i) => i.id === upTo) : -1;
     const items = (end >= 0 ? view.items.slice(0, end + 1) : view.items).filter(said).slice(-RECENT_MESSAGES);
+    const { timeZone } = resolveTimeZone(this.#store);
     const lines = items.map((i) => {
       const who = i.role === "user" ? (i.from ? i.from.title : "User") : "You";
       const body = i.text.length > RECENT_MESSAGE_CHARS ? `${i.text.slice(0, RECENT_MESSAGE_CHARS)} [cut]` : i.text;
-      return `${who}: ${body}`;
+      return `[${localTimestamp(i.createdAt, timeZone)}] ${who}: ${body}`;
     });
     const budget = MAX_MESSAGE_CHARS - brief.length - 400;
     while (lines.length && lines.join("\n\n").length > budget) lines.shift();
