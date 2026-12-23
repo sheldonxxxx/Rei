@@ -35,10 +35,10 @@ extension View {
       .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
   }
 
-  /// Your message's container.
-  func mineBubble() -> some View {
-    padding(.horizontal, 16).padding(.vertical, 10)
-      .background(Ink.mine, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+  /// Your message's container. Pass `onCard: true` when hosted on `Ink.card`, whose dark tone matches `Ink.mine`.
+  func mineBubble(onCard: Bool = false, compact: Bool = false) -> some View {
+    padding(.horizontal, compact ? 14 : 16).padding(.vertical, compact ? 9 : 10)
+      .background(onCard ? Ink.mineOnCard : Ink.mine, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
   }
 }
 

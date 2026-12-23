@@ -368,8 +368,7 @@ struct FloatingChat: View {
               }
               Text(message.text).font(.system(size: 14)).textSelection(.enabled)
             }
-            .padding(.horizontal, 14).padding(.vertical, 9)
-            .background(Ink.mineOnCard, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+            .mineBubble(onCard: true, compact: true)
             .contextMenu {
               if message.canReference {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }

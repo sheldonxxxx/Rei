@@ -1008,4 +1008,20 @@ describe("MessageItem: reply references", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save & send" }));
     await waitFor(() => expect(onEdit).toHaveBeenLastCalledWith("u2", "Follow-up", undefined, undefined, true));
   });
+
+  it("renders user and pending bubbles with surface-aware user-bubble tokens", () => {
+    const { container } = render(
+      <ul>
+        <MessageItem message={message({ id: "u1", role: "user", status: "complete", text: "Hello" })} />
+        <PendingItem pending={{ requestId: "r1", text: "Sending", createdAt: 1, sending: true }} onRetry={vi.fn()} />
+      </ul>,
+    );
+    const bubbles = [...container.querySelectorAll(".bubble")];
+    expect(bubbles).toHaveLength(2);
+    for (const bubble of bubbles) {
+      expect(bubble.className).toContain("bg-user-bubble");
+      expect(bubble.className).toContain("text-user-bubble-foreground");
+      expect(bubble.className).toContain("rounded-2xl");
+    }
+  });
 });
