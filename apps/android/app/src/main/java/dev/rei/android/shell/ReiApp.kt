@@ -2,9 +2,7 @@ package dev.rei.android.shell
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -217,7 +215,25 @@ internal fun ReiApp(
         },
         onNewChat = { shell.newChat() },
         attentionCount = drawer.attentionCount,
+        offline = state.offline,
+        reconnecting = state.reconnecting,
+        onReconnect = onReconnect,
     )
+
+    val shellBanners = remember(container, controller) {
+        @Composable {
+            OfflineBanner(
+                offline = controller.offline,
+                reconnecting = controller.reconnecting,
+                onReconnect = controller::reconnect,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            SyncIssuesBanner(
+                container = container,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
 
     LaunchedEffect(notificationTarget) {
         val target = notificationTarget ?: return@LaunchedEffect
@@ -287,17 +303,6 @@ internal fun ReiApp(
                             snackbar,
                             Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = snackbarBottom),
                         )
-                        Column(
-                            Modifier.align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = 72.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            OfflineBanner(
-                                offline = currentEnv.state.offline,
-                                reconnecting = currentEnv.state.reconnecting,
-                                onReconnect = onReconnect,
-                            )
-                            SyncIssuesBanner(container)
-                        }
                     }
                 }
             }
@@ -315,6 +320,7 @@ internal fun ReiApp(
 
     CompositionLocalProvider(
         LocalShell provides controller,
+        LocalShellBanners provides shellBanners,
         LocalWorkspaceOpener provides opener,
         LocalNotices provides notices,
         LocalSnackbarClearance provides { snackbarBottomClearance = it },

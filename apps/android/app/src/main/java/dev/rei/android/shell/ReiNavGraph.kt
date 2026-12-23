@@ -248,31 +248,33 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                     },
                     detailPane = {
                         AnimatedPane {
-                            val contentKey = navigator.currentDestination?.contentKey
-                            if (contentKey != null) {
-                                val target = if (contentKey.startsWith("$NewPageTarget:")) NewPageTarget else contentKey
-                                key(contentKey) {
-                                    KnowledgePageScreen(
-                                        container = env.container,
-                                        api = env.api,
-                                        target = target,
-                                        onOpenPage = { nextId -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, nextId) } },
-                                        onClose = { scope.launch { navigator.navigateBack() } },
-                                        onDirtyChanged = env.onKnowledgeDirtyChanged,
-                                        showBack = !bothExpanded,
-                                        viewModelKey = contentKey,
-                                        agents = env.state.agents,
-                                        activeAgentId = env.state.selectedAgentId,
-                                        onOpenAskedChat = { env.shell.openChat(it); shell.showChat() },
-                                    )
-                                }
-                            } else {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    EmptyState(
-                                        ReiIcons.Knowledge,
-                                        "Select a page",
-                                        body = "Choose a Knowledge page from the list or create a new one.",
-                                    )
+                            CompositionLocalProvider(LocalSuppressShellBanners provides bothExpanded) {
+                                val contentKey = navigator.currentDestination?.contentKey
+                                if (contentKey != null) {
+                                    val target = if (contentKey.startsWith("$NewPageTarget:")) NewPageTarget else contentKey
+                                    key(contentKey) {
+                                        KnowledgePageScreen(
+                                            container = env.container,
+                                            api = env.api,
+                                            target = target,
+                                            onOpenPage = { nextId -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, nextId) } },
+                                            onClose = { scope.launch { navigator.navigateBack() } },
+                                            onDirtyChanged = env.onKnowledgeDirtyChanged,
+                                            showBack = !bothExpanded,
+                                            viewModelKey = contentKey,
+                                            agents = env.state.agents,
+                                            activeAgentId = env.state.selectedAgentId,
+                                            onOpenAskedChat = { env.shell.openChat(it); shell.showChat() },
+                                        )
+                                    }
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        EmptyState(
+                                            ReiIcons.Knowledge,
+                                            "Select a page",
+                                            body = "Choose a Knowledge page from the list or create a new one.",
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -322,31 +324,33 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                     },
                     detailPane = {
                         AnimatedPane {
-                            val spaceId = navigator.currentDestination?.contentKey
-                            LaunchedEffect(spaceId) { env.shell.setOpenSpaceId(spaceId) }
-                            if (spaceId != null) {
-                                key(spaceId) {
-                                    SpaceDetailScreen(
-                                        container = env.container,
-                                        api = env.api,
-                                        spaceId = spaceId,
-                                        onClose = { scope.launch { navigator.navigateBack() } },
-                                        onOpenChat = ::openLinkedChat,
-                                        onOpenSpace = { next ->
-                                            scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, next) }
-                                        },
-                                        showBack = !bothExpanded,
-                                        viewModelKey = spaceId,
-                                        agents = env.state.agents,
-                                    )
-                                }
-                            } else {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    EmptyState(
-                                        ReiIcons.Spaces,
-                                        stringResource(R.string.space_detail_select_title),
-                                        body = stringResource(R.string.space_detail_select_body),
-                                    )
+                            CompositionLocalProvider(LocalSuppressShellBanners provides bothExpanded) {
+                                val spaceId = navigator.currentDestination?.contentKey
+                                LaunchedEffect(spaceId) { env.shell.setOpenSpaceId(spaceId) }
+                                if (spaceId != null) {
+                                    key(spaceId) {
+                                        SpaceDetailScreen(
+                                            container = env.container,
+                                            api = env.api,
+                                            spaceId = spaceId,
+                                            onClose = { scope.launch { navigator.navigateBack() } },
+                                            onOpenChat = ::openLinkedChat,
+                                            onOpenSpace = { next ->
+                                                scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, next) }
+                                            },
+                                            showBack = !bothExpanded,
+                                            viewModelKey = spaceId,
+                                            agents = env.state.agents,
+                                        )
+                                    }
+                                } else {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        EmptyState(
+                                            ReiIcons.Spaces,
+                                            stringResource(R.string.space_detail_select_title),
+                                            body = stringResource(R.string.space_detail_select_body),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -437,7 +441,10 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                     detailPane = {
                         AnimatedPane {
                             val page = navigator.currentDestination?.contentKey ?: SettingsPage.General
-                            CompositionLocalProvider(LocalSubScreenHideBack provides bothExpanded) {
+                            CompositionLocalProvider(
+                                LocalSubScreenHideBack provides bothExpanded,
+                                LocalSuppressShellBanners provides bothExpanded,
+                            ) {
                                 key(page) {
                                     SettingsDetailContent(
                                         page = page,

@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +34,20 @@ import dev.rei.android.ui.components.ReiPreviewSurface
 import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.update.UpdateBanner
+
+/** Renders persistent shell-level banners (offline mode, sync issues) below top bars. */
+internal val LocalShellBanners = staticCompositionLocalOf<@Composable () -> Unit> { {} }
+
+/** Suppresses shell-level top-bar banners in secondary panes when two panes are shown side by side. */
+internal val LocalSuppressShellBanners = compositionLocalOf { false }
+
+/** In-flow shell banners (app update, offline mode, sync issues) docked below top bars so they never overlap content. */
+@Composable
+internal fun ShellTopBarBanners() {
+    if (LocalSuppressShellBanners.current) return
+    UpdateBanner(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    LocalShellBanners.current()
+}
 
 /**
  * The top bar every destination uses. It sits on the canvas color and shows a 1dp border only while [scrolled] (content
@@ -96,7 +112,7 @@ fun ReiTopBar(
             )
             if (scrolled) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
-        UpdateBanner(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        ShellTopBarBanners()
     }
 }
 
