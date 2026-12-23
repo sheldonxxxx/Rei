@@ -13,6 +13,12 @@ const setup = (props: Partial<Parameters<typeof Composer>[0]> = {}) => {
 };
 
 describe("Composer", () => {
+  it("shows its focus once: on the box, and not as a second outline on the field", () => {
+    const { input } = setup();
+    expect(input.closest('[data-focus-ring="box"]')).toBeTruthy();
+    expect(input.closest(".composer-box")!.className).toContain("has-[textarea:focus-visible]:ring-3");
+  });
+
   it("disables Send while empty", () => {
     const { input } = setup();
     const send = screen.getByRole("button", { name: "Send message" }) as HTMLButtonElement;

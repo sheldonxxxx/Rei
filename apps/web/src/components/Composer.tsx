@@ -1060,6 +1060,7 @@ export function Composer({
             Message
           </label>
           <div
+            data-focus-ring="box"
             className={cn(
               "composer-editor relative row-start-2 min-w-0 self-center transition-[margin,padding] duration-[280ms] ease-[cubic-bezier(.22,1,.36,1)] motion-reduce:transition-none",
               files.length > 0 ? "col-span-full mx-2 pb-11 max-md:pb-13" : "col-start-2",
