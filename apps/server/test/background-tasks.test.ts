@@ -30,7 +30,8 @@ it("acknowledges each subscriber with its durable enqueue transaction and dedupl
   expect(store.db.all("SELECT * FROM background_jobs")).toHaveLength(0);
   expect(store.db.all("SELECT * FROM lifecycle_deliveries WHERE handler='probe'")).toHaveLength(0);
   fail = false;
-  background.tick();
+  // The server ticks by itself too. When its tick failed as well, that was the second try, and the next waits a second.
+  await until(async () => store.db.get("SELECT 1 FROM background_jobs"), 5_000, "the event to be delivered");
   background.tick();
   expect(store.db.all("SELECT * FROM background_jobs")).toHaveLength(1);
   const run = store.runs.forSession(id)[0];
