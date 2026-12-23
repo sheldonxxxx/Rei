@@ -925,6 +925,7 @@ export function ChatView({
     <section className="chat relative flex min-h-0 flex-1 flex-col md:has-[>.knowledge-panel]:grid" aria-label="Chat">
       <WorkspaceHeader
         className="chat-header"
+        truncateTitle
         hidden={focusView}
         inert={!wide && (!!inspect || !!panels.knowledge)}
         back={<BackButton label="Back to chats" onClick={onBack} className="-ml-1 text-muted-foreground md:hidden" />}

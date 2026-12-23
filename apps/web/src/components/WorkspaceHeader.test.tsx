@@ -33,4 +33,12 @@ describe("WorkspaceHeader", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Chat title" })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   });
+
+  it("lets a long title give way to the actions only where asked, so other screens keep their full title", () => {
+    const block = (name: string) => screen.getByRole("heading", { name }).parentElement!;
+    render(<WorkspaceHeader truncateTitle title="Weekly plan for the team" actions={<Button>Options</Button>} />);
+    expect(block("Weekly plan for the team").className).toContain("flex-[1_1_9rem]");
+    render(<WorkspaceHeader title="Library" actions={<Button>Upload</Button>} />);
+    expect(block("Library").className).not.toContain("9rem");
+  });
 });

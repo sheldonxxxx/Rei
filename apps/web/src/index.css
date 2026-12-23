@@ -221,6 +221,11 @@
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* A field inside a box that shows the focus for it, such as the message box: one ring, not two. Transparent rather than
+   none, because forced colors (high contrast) drop the box's ring and draw this one again. */
+:where([data-focus-ring="box"] textarea:focus-visible) {
+  outline-color: transparent;
+}
 
 @layer components {
   :where(.bg-sidebar, .bg-secondary, .bg-accent, .knowledge-tree, .wait-row, [aria-selected="true"]) {

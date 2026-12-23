@@ -13,6 +13,7 @@ export function WorkspaceHeader({
   toolbar,
   actions,
   chips,
+  truncateTitle,
   className,
   hidden,
   inert,
@@ -24,6 +25,8 @@ export function WorkspaceHeader({
   toolbar?: ReactNode;
   actions?: ReactNode;
   chips?: ReactNode;
+  /** For a title of any length: it gives way to the actions beside it, instead of pushing them to a second row. */
+  truncateTitle?: boolean;
   className?: string;
   hidden?: boolean;
   inert?: boolean;
@@ -37,7 +40,8 @@ export function WorkspaceHeader({
       hidden={hidden}
       inert={inert}
     >
-      <div className="mr-auto flex min-w-0 items-center gap-2">
+      {/* 9rem holds the back button, the avatar and a few letters: actions wrap only when even that does not fit. */}
+      <div className={cn("mr-auto flex min-w-0 items-center gap-2", truncateTitle && "flex-[1_1_9rem]")}>
         {back}
         {leading}
         {typeof title === "string" ? (
