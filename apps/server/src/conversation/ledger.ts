@@ -10,6 +10,7 @@ import type {
   Attachment,
   ErrorInfo,
   MessageMention,
+  MessageReference,
   MessageSkill,
   SessionReport,
   SurfaceActionRef,
@@ -98,6 +99,8 @@ export interface InputData {
   mentions?: MessageMention[];
   /** The skills the user selected: id, the version frozen at admission, and the name the chip showed. */
   selectedSkills?: MessageSkill[];
+  /** Earlier user or assistant message in the same session that this message replies to. */
+  replyTo?: MessageReference;
   from?: { sessionId: string; title: string };
   surfaceAction?: SurfaceActionRef;
   trigger?: TriggerMessage;

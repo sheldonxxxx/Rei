@@ -157,6 +157,7 @@ true satisfies Same<Static<typeof ForkResponseSchema>, ForkResponse>;
 export const EditMessageRequestSchema = obj({
   mentions: opt(arr(MessageMentionSchema)),
   selectedSkills: opt(arr(SelectedSkillSchema)),
+  clearReplyTo: opt(bool()),
   messageId: str(),
   text: str(),
 });

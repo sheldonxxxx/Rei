@@ -99,6 +99,14 @@ struct Composer: View {
   /// One line by default: add, text, send. It grows with the text, and files and skills sit above it.
   private var box: some View {
     VStack(alignment: .leading, spacing: 6) {
+      if let ref = model.replyTo[id] {
+        ComposerReplyBar(
+          reference: ref,
+          author: ref.authorLabel(agentName: model.agent?.name),
+          onJump: { model.targetMessage = ref.messageId },
+          onClear: { model.replyTo[id] = nil }
+        )
+      }
       if !files.isEmpty || !skills.isEmpty { chips }
       HStack(alignment: .bottom, spacing: 6) {
         Button {
@@ -275,6 +283,7 @@ struct Composer: View {
     model.drafts[id] = message.text
     model.mentions[id] = message.mentions ?? []
     model.skills[id] = message.selectedSkills ?? []
+    model.replyTo[id] = message.replyTo
     focusToken = UUID()
   }
 
@@ -352,6 +361,10 @@ struct Composer: View {
       submit()
       return true
     case .escape:
+      if model.replyTo[id] != nil {
+        model.replyTo[id] = nil
+        return true
+      }
       if view.busy {
         Task { await model.action("sessions/\(id)/cancel") }
         return true

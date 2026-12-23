@@ -4,6 +4,7 @@ import type {
   EndTakeoverRequest,
   Message,
   MessageContext,
+  MessageReference,
   ProfileName,
   RunTrace,
   SendWhenBusy,
@@ -163,6 +164,8 @@ export function ChatView({
   const [stopping, setStopping] = useState(false);
   const composer = useRef<ComposerHandle>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  const jumpPages = useRef(0);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const resumeOnCollapse = useRef(false);
@@ -368,6 +371,7 @@ export function ChatView({
       text: string,
       mentions?: MessageContext["mentions"],
       selectedSkills?: MessageContext["selectedSkills"],
+      clearReplyTo?: boolean,
     ) => {
       forceScroll.current = true;
       try {
@@ -376,6 +380,7 @@ export function ChatView({
           text,
           ...(mentions ? { mentions } : {}),
           ...(selectedSkills ? { selectedSkills: selectedSkills.map(({ id, version }) => ({ id, version })) } : {}),
+          ...(clearReplyTo ? { clearReplyTo: true } : {}),
         });
       } catch (error) {
         forceScroll.current = false;
@@ -735,6 +740,8 @@ export function ChatView({
     requestedHistory.current = null;
     prevEarlierCount.current = 0;
     setHistoryLoadFailed(false);
+    setJumpTarget(null);
+    jumpPages.current = 0;
   }, [sessionId]);
 
   // Content that grows between renders (a code block coloured on load, a diagram drawn, an image arriving) must not leave
@@ -766,6 +773,7 @@ export function ChatView({
       settle = window.setTimeout(pin, left + 20);
     });
     observer.observe(list);
+    observer.observe(el);
     return () => {
       window.clearTimeout(settle);
       observer.disconnect();
@@ -890,26 +898,81 @@ export function ChatView({
     ) : null;
   const focusHandled = useRef<string | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useLayoutEffect(() => {
-    if (!focusMessageId || !state.ready || focusHandled.current === focusMessageId) return;
-    // A run of memory chips is one row, marked with its first message's id.
-    const row = rows.find((g) =>
-      g.kind === "chips" ? g.messages.some((m) => m.id === focusMessageId) : g.message.id === focusMessageId,
-    );
-    const id = row && (row.kind === "chips" ? row.messages[0]!.id : row.message.id);
-    const el = id
-      ? [...(scroller.current?.querySelectorAll<HTMLElement>(".msg-list > li[data-msg-id]") ?? [])].find(
-          (li) => li.dataset.msgId === id,
-        )
-      : null;
-    if (!el) return;
-    focusHandled.current = focusMessageId;
+  const flashMessageElement = useCallback((el: HTMLElement) => {
     atBottom.current = false;
+    setShowJump(true);
     el.scrollIntoView?.({ block: "center" });
     el.setAttribute("data-flash", "true");
     clearTimeout(flashTimer.current);
     flashTimer.current = setTimeout(() => el.removeAttribute("data-flash"), FLASH_MS);
-  }, [focusMessageId, state.ready, rows]);
+  }, []);
+  const findMessageElement = useCallback(
+    (messageId: string): HTMLElement | undefined => {
+      const row = rows.find((g) =>
+        g.kind === "chips" ? g.messages.some((m) => m.id === messageId) : g.message.id === messageId,
+      );
+      const id = row && (row.kind === "chips" ? row.messages[0]!.id : row.message.id);
+      if (!id) return undefined;
+      return [...(scroller.current?.querySelectorAll<HTMLElement>(".msg-list > li[data-msg-id]") ?? [])].find(
+        (li) => li.dataset.msgId === id,
+      );
+    },
+    [rows],
+  );
+  const jumpToMessage = useCallback(
+    (messageId: string) => {
+      setActionError(null);
+      const el = findMessageElement(messageId);
+      if (el) {
+        setJumpTarget(null);
+        flashMessageElement(el);
+        return;
+      }
+      if (!state.before) {
+        setActionError("Original message isn’t in this version of the chat.");
+        return;
+      }
+      jumpPages.current = 0;
+      setJumpTarget(messageId);
+    },
+    [findMessageElement, flashMessageElement, state.before],
+  );
+  const handleReply = useCallback((reference: MessageReference) => {
+    composer.current?.setReplyTo(reference);
+  }, []);
+  useLayoutEffect(() => {
+    if (!jumpTarget || !state.ready) return;
+    const el = findMessageElement(jumpTarget);
+    if (el) {
+      setJumpTarget(null);
+      flashMessageElement(el);
+      return;
+    }
+    if (loadingEarlier) return;
+    if (state.before && !historyLoadFailed && jumpPages.current < 25) {
+      jumpPages.current += 1;
+      void loadEarlierMessages();
+      return;
+    }
+    setJumpTarget(null);
+    setActionError("Original message isn’t in this version of the chat.");
+  }, [
+    jumpTarget,
+    state.ready,
+    state.before,
+    loadingEarlier,
+    historyLoadFailed,
+    findMessageElement,
+    flashMessageElement,
+    loadEarlierMessages,
+  ]);
+  useLayoutEffect(() => {
+    if (!focusMessageId || !state.ready || focusHandled.current === focusMessageId) return;
+    const el = findMessageElement(focusMessageId);
+    if (!el) return;
+    focusHandled.current = focusMessageId;
+    flashMessageElement(el);
+  }, [focusMessageId, state.ready, findMessageElement, flashMessageElement]);
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
   const live = useMemo(() => liveStatus(state.messages), [state.messages]);
@@ -1226,6 +1289,9 @@ export function ChatView({
                               full={fullHandlers}
                               onDecide={decide}
                               onUseAsDraft={(message) => composer.current?.restoreDraft(message)}
+                              agentName={agent?.name}
+                              onReply={handleReply}
+                              onJumpToMessage={jumpToMessage}
                               waitingForApproval={g.message.runId !== null && waitingRuns.has(g.message.runId)}
                               approvalAgentName={
                                 g.message.approval && agents.find((a) => a.id === g.message.approval?.agentId)?.name
@@ -1258,7 +1324,14 @@ export function ChatView({
                         );
                       })}
                       {state.pending.map((p) => (
-                        <PendingItem sessionId={sessionId} key={p.requestId} pending={p} onRetry={retry} />
+                        <PendingItem
+                          sessionId={sessionId}
+                          key={p.requestId}
+                          pending={p}
+                          onRetry={retry}
+                          agentName={agent?.name}
+                          onJumpToMessage={jumpToMessage}
+                        />
                       ))}
                       {liveNote && (
                         <li className="msg msg-live text-center" role="status">
@@ -1328,6 +1401,8 @@ export function ChatView({
                   sessions={sessions}
                   agents={agents}
                   agentId={agent?.id}
+                  agentName={agent?.name}
+                  onJumpToMessage={jumpToMessage}
                   capabilities={agent?.capabilities}
                   allowedConnectorIds={agent?.allowedConnectorIds}
                   allowedKnowledgePageIds={agent?.allowedKnowledgePageIds}

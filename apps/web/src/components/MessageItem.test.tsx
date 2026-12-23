@@ -903,3 +903,109 @@ describe("imported messages", () => {
     expect(screen.getByRole("link", { name: "@Kyoto Trip" }).getAttribute("href")).toBe("/spaces/spc%201");
   });
 });
+
+describe("MessageItem: reply references", () => {
+  it("shows Reply only on own sent user messages and finished/aborted non-empty replies", () => {
+    const onReply = vi.fn();
+    const { container, rerender } = render(
+      <ul>
+        <MessageItem
+          message={message({ id: "u1", role: "user", status: "complete", text: "My note" })}
+          onReply={onReply}
+        />
+        <MessageItem
+          message={message({ id: "a1", role: "assistant", status: "complete", text: "**Answer** text" })}
+          onReply={onReply}
+        />
+      </ul>,
+    );
+    const buttons = screen.getAllByRole("button", { name: "Reply" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]!);
+    expect(onReply).toHaveBeenCalledWith({ messageId: "u1", role: "user", preview: "My note" });
+    fireEvent.click(buttons[1]!);
+    expect(onReply).toHaveBeenCalledWith({ messageId: "a1", role: "assistant", preview: "Answer text" });
+
+    rerender(
+      <ul>
+        <MessageItem
+          message={message({ id: "u2", role: "user", status: "pending", text: "Queued" })}
+          onReply={onReply}
+        />
+        <MessageItem
+          message={message({ id: "u3", role: "user", status: "aborted", text: "Cancelled" })}
+          onReply={onReply}
+        />
+        <MessageItem
+          message={message({
+            id: "u4",
+            role: "user",
+            status: "complete",
+            text: "Brief",
+            from: { sessionId: "parent", title: "Parent" },
+          })}
+          onReply={onReply}
+        />
+        <MessageItem
+          message={message({ id: "a2", role: "assistant", status: "streaming", text: "Partial" })}
+          onReply={onReply}
+        />
+        <MessageItem message={message({ id: "n1", role: "notice", text: "Notice" })} onReply={onReply} />
+      </ul>,
+    );
+    expect(container.querySelectorAll("button[aria-label='Reply']")).toHaveLength(0);
+  });
+
+  it("renders a quoted reference inside a user bubble and jumps when clicked", () => {
+    const onJumpToMessage = vi.fn();
+    render(
+      <ul>
+        <MessageItem
+          agentName="Dot"
+          onJumpToMessage={onJumpToMessage}
+          message={message({
+            id: "u2",
+            role: "user",
+            status: "complete",
+            text: "Can you elaborate?",
+            replyTo: { messageId: "a1", role: "assistant", preview: "Earlier answer" },
+          })}
+        />
+      </ul>,
+    );
+    expect(screen.getByText("Dot")).toBeTruthy();
+    expect(screen.getByText("Earlier answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Jump to referenced message from Dot" }));
+    expect(onJumpToMessage).toHaveBeenCalledWith("a1");
+  });
+
+  it("keeps replyTo when editing unless removed, and sends clearReplyTo when removed", async () => {
+    const onEdit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ul>
+        <MessageItem
+          agentName="Dot"
+          onEdit={onEdit}
+          message={message({
+            id: "u2",
+            role: "user",
+            status: "complete",
+            editable: true,
+            text: "Follow-up",
+            replyTo: { messageId: "a1", role: "assistant", preview: "Original reply" },
+          })}
+        />
+      </ul>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByText("Replying to Dot")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save & send" }));
+    await waitFor(() => expect(onEdit).toHaveBeenCalledWith("u2", "Follow-up"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reply" }));
+    expect(screen.queryByText("Replying to Dot")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save & send" }));
+    await waitFor(() => expect(onEdit).toHaveBeenLastCalledWith("u2", "Follow-up", undefined, undefined, true));
+  });
+});

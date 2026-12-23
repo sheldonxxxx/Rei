@@ -8,6 +8,7 @@ import type {
   Message,
   MessageContext,
   MessageMention,
+  MessageReference,
   SendWhenBusy,
   Session,
   SessionSkillOption,
@@ -40,12 +41,14 @@ import {
   slashQuery,
 } from "../lib/composer.ts";
 import { type DraftFile, type DraftSkill, loadComposerDraft, saveComposerDraft } from "../lib/composerDraft.ts";
+import { replyAuthorLabel } from "../lib/replyReference.ts";
 import { useDismiss } from "../lib/useDismiss.ts";
 import { ContextUsage } from "./ContextUsage.tsx";
 import { DraftAttachments } from "./DraftAttachments.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
 import { LibraryPicker } from "./LibraryPicker.tsx";
+import { ReplyQuote } from "./ReplyQuote.tsx";
 import { Tip } from "./Tip.tsx";
 
 /** What the session's Compaction is doing now (the server's word for it), shown above the composer. */
@@ -57,6 +60,7 @@ const COMPACTION_TEXT: Record<string, string> = {
 
 export interface ComposerHandle {
   restoreDraft(message: Message): void;
+  setReplyTo(reference: MessageReference): void;
 }
 
 interface Props {
@@ -88,6 +92,8 @@ interface Props {
   sessions?: Session[] | undefined;
   agents?: Agent[];
   agentId?: string | undefined;
+  agentName?: string | undefined;
+  onJumpToMessage?: ((messageId: string) => void) | undefined;
   capabilities?: AgentCapabilities | undefined;
   allowedConnectorIds?: string[] | null;
   allowedKnowledgePageIds?: string[] | null;
@@ -121,6 +127,8 @@ export function Composer({
   sessions = [],
   agents = [],
   agentId,
+  agentName,
+  onJumpToMessage,
   capabilities,
   allowedConnectorIds,
   allowedKnowledgePageIds,
@@ -139,6 +147,7 @@ export function Composer({
   const [libraryPicker, setLibraryPicker] = useState(false);
   const [notice, setNotice] = useState("");
   const [selectedSkills, setSelectedSkills] = useState<DraftSkill[]>([]);
+  const [replyTo, setReplyTo] = useState<MessageReference | null>(null);
   const [skillOptions, setSkillOptions] = useState<SessionSkillOption[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
@@ -172,7 +181,7 @@ export function Composer({
     () => ({
       restoreDraft(message) {
         ref.current?.focus();
-        if (!restored || sending || text || files.length || mentions.length || selectedSkills.length) {
+        if (!restored || sending || text || files.length || mentions.length || selectedSkills.length || replyTo) {
           setNotice("Finish or clear your current draft first.");
           return;
         }
@@ -181,6 +190,7 @@ export function Composer({
         setText(message.text);
         setMentions(message.mentions ?? []);
         setSelectedSkills(message.selectedSkills ?? []);
+        setReplyTo(message.replyTo ?? null);
         setFiles(
           (message.attachments ?? []).map((attachment) => ({
             key: attachment.id,
@@ -192,8 +202,13 @@ export function Composer({
         setPicker(null);
         setNotice("");
       },
+      setReplyTo(reference) {
+        setReplyTo(reference);
+        setPicker(null);
+        ref.current?.focus();
+      },
     }),
-    [restored, sending, text, files.length, mentions.length, selectedSkills.length],
+    [restored, sending, text, files.length, mentions.length, selectedSkills.length, replyTo],
   );
   const close = useCallback(() => {
     setPicker(null);
@@ -216,6 +231,7 @@ export function Composer({
           if (!cancelled && draft) {
             setText(draft.text);
             setMentions(draft.mentions);
+            setReplyTo(draft.replyTo ?? null);
             const chips = draft.selectedSkills ?? [];
             setSelectedSkills(chips);
             // The chips were pinned when the draft was last open: check them against what the agent can use now.
@@ -254,10 +270,10 @@ export function Composer({
   }, [sessionId]);
   useEffect(() => {
     if (sessionId && restored)
-      void saveComposerDraft(sessionId, { text, mentions, files, selectedSkills }).catch(() =>
+      void saveComposerDraft(sessionId, { text, mentions, files, selectedSkills, replyTo }).catch(() =>
         setNotice("Could not save this draft on this device. Keep this chat open until it is sent."),
       );
-  }, [sessionId, restored, text, mentions, files, selectedSkills]);
+  }, [sessionId, restored, text, mentions, files, selectedSkills, replyTo]);
 
   const open = picker !== null;
   const slashOpen = picker?.source === "slash";
@@ -676,9 +692,16 @@ export function Composer({
       ...(selectedSkills.length
         ? { selectedSkills: selectedSkills.map(({ id, version, name }) => ({ id, version, name })) }
         : {}),
+      ...(replyTo ? { replyTo } : {}),
     };
-    const rich = mentions.length || files.length || selectedSkills.length;
-    const key = JSON.stringify([text, mentions, files.map((f) => f.attachment?.id), selectedSkills]);
+    const rich = mentions.length || files.length || selectedSkills.length || Boolean(replyTo);
+    const key = JSON.stringify([
+      text,
+      mentions,
+      files.map((f) => f.attachment?.id),
+      selectedSkills,
+      replyTo?.messageId ?? "",
+    ]);
     if (selectedSkills.length) {
       const id = requestId(key);
       // The server may refuse a chip (a skill gone, too many): keep the draft and say why instead of an optimistic bubble.
@@ -701,6 +724,7 @@ export function Composer({
     setMentions([]);
     setFiles([]);
     setSelectedSkills([]);
+    setReplyTo(null);
     filesRef.current = [];
     setNotice("");
     setPicker(null);
@@ -737,6 +761,11 @@ export function Composer({
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (pickerKeys(e) || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "Escape" && !picker && replyTo) {
+      e.preventDefault();
+      setReplyTo(null);
+      return;
+    }
     // Tab completes the highlighted row of a typed `/` or `@` list. With nothing to complete, with a modifier
     // (Shift+Tab) or in the + menu it moves the focus as usual.
     if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
@@ -977,16 +1006,32 @@ export function Composer({
             if (e.target === e.currentTarget) ref.current?.focus();
           }}
         >
-          <DraftAttachments
-            files={files}
-            onPreview={setPreview}
-            onRemove={removeFile}
-            onRetry={retryFile}
-            onInsert={(f) => {
-              insertText(f.pastedText!);
-              removeFile(f.key);
-            }}
-          />
+          <div className="col-span-full row-start-1 flex flex-col">
+            {replyTo && (
+              <div className="px-1 pb-1.5">
+                <ReplyQuote
+                  reference={replyTo}
+                  author={replyAuthorLabel(replyTo.role, agentName)}
+                  variant="composer"
+                  onJump={onJumpToMessage}
+                  onClear={() => {
+                    setReplyTo(null);
+                    ref.current?.focus();
+                  }}
+                />
+              </div>
+            )}
+            <DraftAttachments
+              files={files}
+              onPreview={setPreview}
+              onRemove={removeFile}
+              onRetry={retryFile}
+              onInsert={(f) => {
+                insertText(f.pastedText!);
+                removeFile(f.key);
+              }}
+            />
+          </div>
           <Tip label="Add attachments and context">
             <Button
               type="button"

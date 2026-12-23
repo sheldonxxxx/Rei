@@ -227,6 +227,15 @@
   outline-color: transparent;
 }
 
+/* The composer pill carries the rounded focus indicator for its borderless inner textarea. */
+.composer-box textarea:focus-visible {
+  outline: none;
+}
+.composer-box:has(textarea:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 @layer components {
   :where(.bg-sidebar, .bg-secondary, .bg-accent, .knowledge-tree, .wait-row, [aria-selected="true"]) {
     --muted-foreground: var(--supporting-text-strong);

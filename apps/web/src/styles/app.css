@@ -104,7 +104,7 @@
   margin: 6px 0 0 -6px;
   transition: opacity 0.15s;
 }
-@media (hover: hover) {
+@media (hover: hover) and (min-width: 768px) {
   .msg-actions {
     opacity: 0;
   }
@@ -112,6 +112,19 @@
   .msg:focus-within .msg-actions,
   .msg-actions[data-versioned],
   .msg-assistant[data-latest="true"] .msg-actions {
+    opacity: 1;
+  }
+}
+.float-turn-wrap[data-flash] {
+  animation: msg-flash 2.4s ease-out;
+  border-radius: var(--radius-2xl);
+}
+@media (hover: hover) and (min-width: 768px) {
+  .float-turn-actions {
+    opacity: 0;
+  }
+  .float-turn-wrap:hover .float-turn-actions,
+  .float-turn-wrap:focus-within .float-turn-actions {
     opacity: 1;
   }
 }

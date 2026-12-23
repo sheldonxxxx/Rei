@@ -417,6 +417,8 @@ export interface SendMessageRequest {
    * Ignored when the chat is idle.
    */
   whenBusy?: SendWhenBusy;
+  /** Transcript item id of an earlier user or assistant message in this session that this message replies to. */
+  replyTo?: MessageId;
 }
 export interface SendMessageResponse {
   messageId: MessageId;
