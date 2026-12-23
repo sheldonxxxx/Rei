@@ -1,3 +1,4 @@
+import { storageAnswers } from "../checks/storage.ts";
 import type { Compose } from "../compose.ts";
 import type { Ctx } from "../ctx.ts";
 import { dropLegacyStorageNetwork, missingVolumes, retireLegacyGateway, retireLegacyStorage } from "../ctx.ts";
@@ -72,6 +73,18 @@ export async function lifecycle(ctx: Ctx, action: LifecycleAction, opts: Lifecyc
   if (code === 0 && action === "start") await dropLegacyStorageNetwork(ctx);
   ctx.reset();
   if (code === 0) {
+    // Healthy containers do not prove that files can be stored (see storageReach), so a start ends by trying.
+    const unreachable =
+      action === "stop" ? [] : (await storageAnswers(ctx)).filter(({ result }) => result.status === "fail");
+    if (unreachable.length > 0) {
+      const message = [
+        `${item.done} But not everything works yet:`,
+        ...unreachable.map(({ result }) => `${result.detail}\n  → ${result.fix}`),
+      ].join("\n");
+      if (ctx.guide) ctx.guide.outro(message);
+      else ctx.out.line(message);
+      return 1;
+    }
     const kept =
       action !== "start" && !all
         ? ` Dodai (gateway, reader) was left running; ./rei ${action} --all includes them.`
