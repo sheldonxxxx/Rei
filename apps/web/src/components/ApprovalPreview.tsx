@@ -74,7 +74,9 @@ type Shown = Omit<TriggerPreview, "kind" | "op" | "before">;
 
 const actionLine = (a: TriggerPreview["action"]): string =>
   a.kind === "notify"
-    ? `Post the message: ${a.message}`
+    ? a.ring
+      ? `Post the message (rings phone): ${a.message}`
+      : `Post the message: ${a.message}`
     : a.kind === "prompt"
       ? `Run this prompt: ${a.prompt}`
       : `Run the skill “${a.skill}”${a.args ? ` with: ${a.args}` : ""}`;

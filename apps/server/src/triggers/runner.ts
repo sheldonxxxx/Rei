@@ -94,7 +94,10 @@ export class TriggerRunner {
     if (!trigger || run.started_at !== null) return;
     try {
       const action = store.action(trigger);
-      if (action.kind === "notify") return this.#notify(run, trigger, action.message);
+      if (action.kind === "notify") {
+        this.#notify(run, trigger, action.message, action.ring === true);
+        return;
+      }
       this.#startSession(run, trigger);
     } catch (error) {
       this.#d.log.error("trigger.start_failed", {
@@ -120,10 +123,10 @@ export class TriggerRunner {
     if (next) this.begin(next);
   }
 
-  #notify(run: TriggerRunRow, trigger: TriggerRow, message: string): void {
+  #notify(run: TriggerRunRow, trigger: TriggerRow, message: string, ring = false): void {
     const { store, app } = this.#d;
     app.tx(() => {
-      this.#post(trigger, run, "notify", message, null);
+      this.#post(trigger, run, "notify", message, null, ring);
       store.startRun(run.id, { sessionId: null, runId: null });
       store.endRun(run.id, { status: "succeeded", report: null });
       store.setFailures(trigger.id, 0);
@@ -426,6 +429,7 @@ export class TriggerRunner {
     kind: TriggerMessage["kind"],
     text: string | null,
     extra: string | null,
+    ring = false,
   ): void {
     const { app } = this.#d;
     const home = app.agents.getAgent(trigger.agent_id)?.homeSessionId;
@@ -448,6 +452,7 @@ export class TriggerRunner {
           sessionId: home,
           title: trigger.name,
           body: text,
+          ...(ring ? { ring: true } : {}),
           dedupe: `${run.id}:${kind}`,
         });
       }

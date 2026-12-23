@@ -82,7 +82,7 @@ const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The action as one short line, for the edit log. */
 export function actionText(a: TriggerAction): string {
-  if (a.kind === "notify") return `Notify: ${clip(flat(a.message), 80)}`;
+  if (a.kind === "notify") return `${a.ring ? "Notify (ring)" : "Notify"}: ${clip(flat(a.message), 80)}`;
   if (a.kind === "prompt") return `Prompt: ${clip(flat(a.prompt), 80)}`;
   return `Skill ${a.skill}${a.args ? ` (${clip(flat(a.args), 60)})` : ""}`;
 }

@@ -48,6 +48,7 @@ internal data class TriggerDraft(
     val eventTypes: String = "*",
     val actionKind: String = "prompt",
     val text: String = "",
+    val ring: Boolean = false,
     val skill: String = "",
     val arguments: String = "",
     val landing: String = "new",
@@ -78,6 +79,7 @@ internal data class TriggerDraft(
                 eventTypes = start?.arrayStrings("types")?.joinToString(" ") ?: "*",
                 actionKind = action?.optionalString("kind") ?: "prompt",
                 text = (action?.optionalString("message") ?: action?.optionalString("prompt")).orEmpty(),
+                ring = action?.optionalString("ring")?.toBooleanStrictOrNull() == true,
                 skill = action?.optionalString("skill").orEmpty(),
                 arguments = action?.optionalString("args").orEmpty(),
                 landing = value.optionalString("landing") ?: "new",
@@ -305,7 +307,10 @@ private fun buildAction(draft: TriggerDraft): TriggerSubmission {
                 put("skill", draft.skill)
                 if (args.isNotEmpty()) put("args", args)
             }
-            "notify" -> put("message", text)
+            "notify" -> {
+                put("message", text)
+                if (draft.ring) put("ring", true)
+            }
             else -> put("prompt", text)
         }
     })

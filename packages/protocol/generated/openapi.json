@@ -7811,6 +7811,9 @@
                   },
                   "message": {
                     "type": "string"
+                  },
+                  "ring": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -8146,6 +8149,9 @@
                   },
                   "message": {
                     "type": "string"
+                  },
+                  "ring": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -8306,6 +8312,9 @@
                       },
                       "message": {
                         "type": "string"
+                      },
+                      "ring": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -40988,6 +40997,9 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "ring": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -41364,6 +41376,9 @@
                           },
                           "message": {
                             "type": "string"
+                          },
+                          "ring": {
+                            "type": "boolean"
                           }
                         },
                         "required": [

@@ -67,6 +67,7 @@ const MODEL_ONLY = [
   "dismiss_event",
   "message_session",
   "report",
+  "ring",
   "save_skill",
   "search_capabilities",
   "show_surface",

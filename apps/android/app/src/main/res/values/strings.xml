@@ -50,6 +50,9 @@
 
     <!-- Notifications -->
     <string name="notification_channel_activity">Rei activity</string>
+    <string name="notification_channel_ring">Phone ring alerts</string>
+    <string name="notification_action_open">Open</string>
+    <string name="notification_action_dismiss">Dismiss</string>
 
     <!-- Passkeys -->
     <string name="passkey_err_none">No passkey is available for this server on this device.</string>
@@ -1153,6 +1156,14 @@
     <string name="settings_notif_cat_backups_summary">A backup or the embedding provider needs attention.</string>
     <string name="settings_notif_test">Send test notification</string>
     <string name="settings_notif_test_sent">Test notification sent.</string>
+    <string name="settings_notif_ring">Phone ring for important alerts</string>
+    <string name="settings_notif_ring_summary">Ring like a phone call for important reminders and agent ring alerts. Follows your phone’s sound setting.</string>
+    <string name="settings_notif_ring_channel">Ringtone and sound settings</string>
+    <string name="settings_notif_ring_channel_summary">Choose ringtone, vibration, or Do Not Disturb override in Android.</string>
+    <string name="settings_notif_ring_test">Test phone ring</string>
+    <string name="settings_notif_ring_test_title">Rei ring test</string>
+    <string name="settings_notif_ring_test_body">Tap Open or Dismiss to stop ringing.</string>
+    <string name="settings_notif_ring_test_started">Test ring started. Tap Open or Dismiss on the notification to stop it.</string>
     <string name="settings_notif_android_settings">Android notification settings</string>
     <string name="settings_notif_android_off_summary">Notifications are off for Rei in Android.</string>
     <string name="settings_notif_open_settings_hint">Open Android Settings → Apps → Rei → Notifications.</string>
@@ -1274,6 +1285,7 @@
     <string name="settings_triggers_no_events">No events yet</string>
     <string name="settings_triggers_results">Where results appear</string>
     <string name="settings_triggers_results_reminder">Posts the reminder in the agent’s Home chat.</string>
+    <string name="settings_triggers_results_reminder_ring">Posts the reminder in the agent’s Home chat and rings your phone.</string>
     <string name="settings_triggers_results_home">Reports each run in the agent’s Home chat.</string>
     <string name="settings_triggers_results_changes">Reports in the agent’s Home chat when something changes.</string>
     <string name="settings_triggers_results_chat">Results stay in the run chat.</string>
@@ -1310,6 +1322,8 @@
     <string name="trigger_prompt_label">What should the agent do?</string>
     <string name="trigger_prompt_example">Summarize tomorrow’s weather</string>
     <string name="trigger_message_label">Reminder message</string>
+    <string name="trigger_ring_label">Ring phone for this reminder</string>
+    <string name="trigger_ring_summary">Uses a continuous phone ring on Android devices with phone ring enabled.</string>
     <string name="trigger_report_home">Report to Home chat</string>
     <string name="trigger_report_never">Never</string>
     <string name="trigger_report_changed">Only when something changes</string>

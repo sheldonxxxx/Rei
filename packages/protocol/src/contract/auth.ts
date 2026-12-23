@@ -204,7 +204,7 @@ export type DevicePresenceRequest = Static<typeof DevicePresenceRequestSchema>;
  * - approvals: an agent waits for your approval (approval)
  * - takeovers: an agent needs you in its browser (takeover)
  * - replies: a chat, or a scheduled task that does not report to the home chat, has finished (session_done)
- * - trigger_results: a scheduled task has a result (trigger_report)
+ * - trigger_results: a scheduled task has a result (trigger_report), or an agent rings for an urgent alert (ring)
  * - trigger_problems: a scheduled task failed or was paused (trigger_failed, trigger_paused)
  * - backups: a backup needs attention, or a service Rei depends on keeps failing (backup_failed, system_problem)
  */
@@ -228,6 +228,7 @@ export function notifyCategory(event: NotifyEvent): NotifyCategory {
     case "session_done":
       return "replies";
     case "trigger_report":
+    case "ring":
       return "trigger_results";
     case "trigger_failed":
     case "trigger_paused":

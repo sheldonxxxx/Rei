@@ -51,6 +51,7 @@ internal data class TriggerItem(
     val eventDriven: Boolean = false,
     val lastEventAt: Long? = null,
     val reminder: Boolean = false,
+    val ring: Boolean = false,
     val report: String? = null,
     val hideInList: Boolean = false,
     val spaceId: String? = null,
@@ -74,6 +75,7 @@ internal data class TriggerItem(
         else UiText.Resource(R.string.settings_triggers_summary_pair, startText, statusSummary)
 
     val resultDestination: Int get() = when {
+        reminder && ring -> R.string.settings_triggers_results_reminder_ring
         reminder -> R.string.settings_triggers_results_reminder
         report == "always" -> R.string.settings_triggers_results_home
         report == "on_change" -> R.string.settings_triggers_results_changes
@@ -106,6 +108,7 @@ internal fun JsonObject.triggerItem(): TriggerItem = decodeApi<ApiTrigger>().let
         eventDriven = (it.start as? JsonObject)?.optionalString("kind") == "event",
         lastEventAt = it.lastEventAt?.toLong(),
         reminder = (it.action as? JsonObject)?.optionalString("kind") == "notify",
+        ring = (it.action as? JsonObject)?.optionalString("ring")?.toBooleanStrictOrNull() == true,
         report = it.report,
         hideInList = it.hideInList,
         spaceId = it.spaceId?.takeIf(String::isNotBlank),

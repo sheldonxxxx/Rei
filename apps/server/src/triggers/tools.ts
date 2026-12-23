@@ -38,7 +38,7 @@ const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 export const TRIGGERS_NOTE = [
   "You can set up triggers: things you do on your own, without the user. Their tools (create_trigger, update_trigger, delete_trigger, list_triggers) are the triggers group: load it with search_capabilities first.",
   "- When: once, daily, weekly, monthly or every so often, or when an event arrives from an outside source. An event's run is told its type and reference and should look the reference up with that source's tools. list_triggers shows the sources and the event types each sent lately; a source not listed does not exist, and only the owner adds one.",
-  "- What: notify (posts a message to your home chat, no model call: right for plain reminders), prompt (you run with a brief) or skill (you run a saved skill). A run cannot ask questions, so write the prompt to stand on its own.",
+  "- What: notify (posts a message to your home chat, no model call: right for plain reminders; set `ring: true` for important reminders that should ring the user's phone), prompt (you run with a brief) or skill (you run a saved skill). Prompt and skill runs can call the `ring` tool if they find something urgent. A run cannot ask questions, so write the prompt to stand on its own.",
   '- Report and chat list: triggers cover two use cases. By default, `report` is "never" and `hideInList` is false — use this for user-facing triggers (such as a daily report or digest) whose runs appear in the chat list for the user to open and read directly. For background periodic checks or alerts that should report back to the home chat, set `report` to "always" (every run) or "on_change" (only when the run calls report()); those default to `hideInList: true` so their sessions stay hidden from the chat list while the user reads results in the home chat. Override `hideInList` explicitly if needed (for example `report: "never"` with `hideInList: true` for silent housekeeping).',
   "- `allow`: what a run may do without asking, beyond its permission profile. One entry per tool; for a tool that sends, also the fixed destination. Irreversible actions always ask. Leave it empty unless the user asks.",
   "- When the time, the days or the job are unclear, ask first instead of guessing; their time zone and your profile fill other gaps.",
@@ -127,6 +127,7 @@ const actionParam = obj(
       description: "notify: post `message`. prompt: run with `prompt`. skill: run the saved skill `skill`.",
     }),
     message: opt(str({ description: "notify: the text to post." })),
+    ring: opt(bool({ description: "notify: set true to ring the user's phone for an important reminder." })),
     prompt: opt(str({ description: "prompt: the brief for the run. It must stand on its own." })),
     skill: opt(str({ description: "skill: the name of a saved skill." })),
     args: opt(str({ description: "skill: free text for the run." })),

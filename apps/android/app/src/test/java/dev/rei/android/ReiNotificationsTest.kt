@@ -1,7 +1,9 @@
 package dev.rei.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReiNotificationsTest {
@@ -12,6 +14,19 @@ class ReiNotificationsTest {
         val content = NotificationContent.from(push)
         assertEquals("Research", content.title)
         assertEquals("Done.", content.body)
+        assertFalse(content.ring)
+    }
+
+    @Test
+    fun parsesRingFlagAndChecksDeviceSetting() {
+        assertTrue(NotificationContent.from(push + ("ring" to "1")).ring)
+        assertTrue(NotificationContent.from(push + ("ring" to "true")).ring)
+        assertFalse(NotificationContent.from(push + ("ring" to "0")).ring)
+        assertFalse(NotificationContent.from(push + ("ring" to "false")).ring)
+        assertTrue(shouldUseRingChannel(contentRing = true, ringSettingEnabled = true))
+        assertFalse(shouldUseRingChannel(contentRing = true, ringSettingEnabled = false))
+        assertFalse(shouldUseRingChannel(contentRing = false, ringSettingEnabled = true))
+        assertFalse(shouldUseRingChannel(contentRing = false, ringSettingEnabled = false))
     }
 
     @Test

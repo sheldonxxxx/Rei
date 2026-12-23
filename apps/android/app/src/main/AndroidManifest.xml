@@ -34,6 +34,9 @@
             </intent-filter>
         </service>
         <receiver
+            android:name=".ReiNotificationDismissReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
         <service

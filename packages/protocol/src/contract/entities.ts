@@ -214,7 +214,7 @@ true satisfies Same<Static<typeof SessionSchema>, Session>;
 // ---- approvals ------------------------------------------------------------------------------------------------------
 
 const TriggerActionSchema = union([
-  obj({ kind: lit("notify"), message: str() }),
+  obj({ kind: lit("notify"), message: str(), ring: opt(bool()) }),
   obj({ kind: lit("prompt"), prompt: str() }),
   obj({ kind: lit("skill"), skill: str(), args: opt(str()) }),
 ]);

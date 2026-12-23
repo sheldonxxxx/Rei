@@ -764,8 +764,16 @@ describe("TriggersPage: settings", () => {
         action: { kind: "notify", message: "Pay rent today" },
       }),
     );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Ring phone for this reminder" }));
+    fireEvent.click(save());
+    await waitFor(() =>
+      expect(notify.updateTrigger).toHaveBeenCalledWith("trg1", {
+        action: { kind: "notify", message: "Pay rent today", ring: true },
+      }),
+    );
     cleanupAll();
     const skill = await open({ action: { kind: "skill", skill: "weekly-review", args: "last week" } });
+    expect(screen.queryByRole("checkbox", { name: "Ring phone for this reminder" })).toBeNull();
     expect((screen.getByLabelText("Skill") as HTMLSelectElement).value).toBe("weekly-review");
     fireEvent.change(screen.getByLabelText("Arguments (optional)"), { target: { value: "" } });
     fireEvent.click(save());
