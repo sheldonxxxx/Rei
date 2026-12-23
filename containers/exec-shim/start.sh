@@ -1,9 +1,9 @@
 #!/bin/sh
-# The exec-shim container's entrypoint (ADR 0025). It runs as root, with exec's network and process namespaces, at every
-# start: the shim shares exec's process namespace, so it dies whenever exec does and its restart policy brings it back into
-# exec's new namespaces, and this setup comes back with it. Every step is safe to repeat.
+# The exec-shim container's entrypoint (ADR 0025). It runs as root, in the network and process namespaces that exec-pod owns
+# and exec runs in (ADR 0040), at every start: when exec-pod is replaced or restarted, the shim's restart policy brings it
+# back into the new namespaces, and this setup comes back with it. Every step is safe to repeat.
 #
-# 1. exec's network namespace (needs NET_ADMIN):
+# 1. the sandbox's network namespace (needs NET_ADMIN):
 #  - 198.18.0.0/15 (the fake addresses the shim's DNS hands out) and the default route are routed as local, so a connection
 #    to any outside IPv4 address, fake or real, is delivered to a listener in this namespace (the shim's, on 80 and 443)
 #    with the address it was made to as its local address. Any other port is refused by the kernel. exec-net's own subnet
