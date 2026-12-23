@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import dev.rei.android.MessageTarget
 import dev.rei.android.NotificationTarget
 import dev.rei.android.chatDraftKey
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.di.AppDispatchers
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Live catalog of agents, sessions, approvals, browser takeovers, and the currently open chat id. */
 data class ChatCatalogState(
@@ -51,20 +53,25 @@ class ChatCatalogRepository(
     private val session: SessionRepository,
     private val preferences: SharedPreferences,
     private val dispatchers: AppDispatchers = AppDispatchers(),
+    private val offlineStore: OfflineReadCache? = null,
 ) {
     private val mutableState = MutableStateFlow(ChatCatalogState())
     val state: StateFlow<ChatCatalogState> = mutableState.asStateFlow()
 
     private val current get() = mutableState.value
     private var loadJob: Job? = null
+    private var hydrateJob: Job? = null
     private var hasOpenedInitialChat = false
+    private var receivedSnapshot = false
     private var hadApi = false
 
     init {
         scope.launch(dispatchers.main) {
             session.api.collect { api ->
                 loadJob?.cancel()
+                hydrateJob?.cancel()
                 hasOpenedInitialChat = false
+                receivedSnapshot = false
                 if (api == null) {
                     if (hadApi) {
                         // Drafts, attachments and last-chat pointers belong to the signed-in account, so they go with it.
@@ -75,6 +82,7 @@ class ChatCatalogRepository(
                 } else {
                     hadApi = true
                     mutableState.value = ChatCatalogState()
+                    hydrateFromCache(api)
                 }
             }
         }
@@ -86,15 +94,49 @@ class ChatCatalogRepository(
         }
     }
 
+    private fun hydrateFromCache(api: ReiApi) {
+        val store = offlineStore ?: return
+        hydrateJob = scope.launch(dispatchers.main) {
+            val (agents, defaultAgentId, sessions) = withContext(dispatchers.io) {
+                val (cachedAgents, cachedDefault) = store.cachedAgents()
+                Triple(cachedAgents, cachedDefault, store.cachedSessions())
+            }
+            if (session.currentApi !== api || receivedSnapshot) return@launch
+            if (agents.isEmpty() && sessions.isEmpty()) return@launch
+            val selected = (current.selectedAgentId ?: preferences.getString(agentKey(api), null))
+                ?.takeIf { id -> agents.any { it.id == id } } ?: defaultAgentId ?: agents.firstOrNull()?.id
+            mutableState.update {
+                it.copy(
+                    sessions = sessions.filterNot { item -> item.id in it.removedSessionIds },
+                    agents = agents.map(it::withCurrentHome),
+                    selectedAgentId = selected,
+                    historyLoaded = true,
+                )
+            }
+            if (!hasOpenedInitialChat) {
+                val saved = preferences.getString(lastKey(api), null)
+                val home = current.agents.firstOrNull { it.id == selected }?.homeSessionId
+                val initial = current.sessionId ?: saved?.let(current::availableChatId) ?: home
+                if (!initial.isNullOrBlank()) {
+                    hasOpenedInitialChat = true
+                    openChat(initial)
+                }
+            }
+        }
+    }
+
     private fun applyGlobalEvent(api: ReiApi, event: GlobalEvent) {
         when (event) {
             is GlobalEvent.Changed, is GlobalEvent.SpacesChanged -> Unit
             is GlobalEvent.Snapshot -> {
+                receivedSnapshot = true
+                hydrateJob?.cancel()
                 val selected = (current.selectedAgentId ?: preferences.getString(agentKey(api), null))
                     ?.takeIf { id -> event.agents.any { it.id == id } } ?: event.defaultAgentId
+                val liveSessions = event.sessions.filterNot { item -> item.id in current.removedSessionIds }
                 mutableState.update {
                     it.copy(
-                        sessions = event.sessions.filterNot { item -> item.id in it.removedSessionIds },
+                        sessions = liveSessions,
                         agents = event.agents.map(it::withCurrentHome),
                         selectedAgentId = selected,
                         nextCursor = null,
@@ -102,6 +144,11 @@ class ChatCatalogRepository(
                         waitingApprovals = event.approvals.filterNot { approval -> approval.sessionId in it.removedSessionIds },
                         takeoverSessionIds = event.takeoverSessionIds - it.removedSessionIds,
                     )
+                }
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) {
+                        runCatching { store.cacheChatCatalog(event.agents, event.defaultAgentId, liveSessions, replaceSessions = true) }
+                    }
                 }
                 if (!hasOpenedInitialChat) {
                     val saved = preferences.getString(lastKey(api), null)
@@ -132,11 +179,19 @@ class ChatCatalogRepository(
                 }
                 retireSessions(api, setOf(event.id), replacement)
             }
-            is GlobalEvent.AgentUpdated -> mutableState.update { state ->
-                val others = state.agents.filterNot { it.id == event.agent.id }
-                state.copy(agents = (others + state.withCurrentHome(event.agent)).sortedBy { it.name.lowercase() })
+            is GlobalEvent.AgentUpdated -> {
+                mutableState.update { state ->
+                    val others = state.agents.filterNot { it.id == event.agent.id }
+                    state.copy(agents = (others + state.withCurrentHome(event.agent)).sortedBy { it.name.lowercase() })
+                }
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) { runCatching { store.upsertCachedAgent(event.agent) } }
+                }
             }
             is GlobalEvent.AgentRemoved -> {
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) { runCatching { store.removeCachedAgent(event.id) } }
+                }
                 val available = current.agents.filterNot { it.id == event.id }
                 mutableState.update { it.copy(agents = available) }
                 if (current.selectedAgentId == event.id) {
@@ -164,6 +219,11 @@ class ChatCatalogRepository(
                         nextCursor = page.nextCursor,
                         historyLoaded = true,
                     )
+                }
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) {
+                        runCatching { store.cacheChatCatalog(emptyList(), null, page.sessions, replaceSessions = false) }
+                    }
                 }
             } catch (failure: CancellationException) {
                 throw failure
@@ -194,6 +254,11 @@ class ChatCatalogRepository(
                         nextCursor = page.nextCursor,
                         historyLoaded = true,
                     )
+                }
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) {
+                        runCatching { store.cacheChatCatalog(emptyList(), null, page.sessions, replaceSessions = false) }
+                    }
                 }
             } catch (failure: CancellationException) {
                 throw failure
@@ -323,6 +388,16 @@ class ChatCatalogRepository(
                 takeoverSessionIds = state.takeoverSessionIds - ids,
             )
         }
+        offlineStore?.let { store ->
+            scope.launch(dispatchers.io) {
+                runCatching {
+                    store.removeCachedSessions(ids)
+                    if (replacement != null) {
+                        current.agents.firstOrNull { it.id == replacement.old.agentId }?.let { store.upsertCachedAgent(it) }
+                    }
+                }
+            }
+        }
     }
 
     fun openChat(id: String) {
@@ -350,6 +425,11 @@ class ChatCatalogRepository(
         mutableState.update { state ->
             if (session.id in state.removedSessionIds) state
             else state.copy(sessions = (listOf(session) + state.sessions).distinctBy(Session::id))
+        }
+        if (session.id !in current.removedSessionIds) {
+            offlineStore?.let { store ->
+                scope.launch(dispatchers.io) { runCatching { store.upsertCachedSession(session) } }
+            }
         }
     }
 

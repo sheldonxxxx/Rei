@@ -17,6 +17,7 @@ import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.SessionState
 import dev.rei.android.data.SpaceSummary
 import dev.rei.android.data.SpacesRepository
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.pinnedSpacesAt
 import dev.rei.android.data.searchHistory
 import dev.rei.android.di.AppContainer
@@ -25,9 +26,11 @@ import dev.rei.android.ui.UiText
 import dev.rei.android.ui.theme.ThemePreference
 import dev.rei.android.ui.theme.ThemePreferenceStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -84,6 +87,7 @@ class ShellViewModel(
     private val themeStore: ThemePreferenceStore,
     private val savedStateHandle: SavedStateHandle,
     spaces: SpacesRepository? = null,
+    private val offlineStore: OfflineReadCache? = null,
 ) : ViewModel() {
     private val showTriggers = MutableStateFlow(false)
     private val openSpace = MutableStateFlow<String?>(null)
@@ -172,6 +176,18 @@ class ShellViewModel(
         searchJob = viewModelScope.launch {
             searchState.update { it.copy(status = UiText.Resource(R.string.drawer_searching)) }
             delay(250)
+            if (session.state.value.offline) {
+                val hits = withContext(Dispatchers.IO) {
+                    offlineStore?.searchCachedChats(query.trim(), selectedAgentId).orEmpty()
+                }
+                searchState.update {
+                    it.copy(
+                        hits = hits,
+                        status = if (hits.isEmpty()) UiText.Resource(R.string.drawer_search_no_matches) else null,
+                    )
+                }
+                return@launch
+            }
             try {
                 val hits = api.searchHistory(query.trim(), selectedAgentId)
                 searchState.update {
@@ -183,12 +199,19 @@ class ShellViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                searchState.update {
-                    it.copy(
-                        hits = emptyList(),
-                        status = failure.localizedMessage?.let(UiText::Literal)
-                            ?: UiText.Resource(R.string.drawer_search_failed),
-                    )
+                val fallback = withContext(Dispatchers.IO) {
+                    offlineStore?.searchCachedChats(query.trim(), selectedAgentId).orEmpty()
+                }
+                if (fallback.isNotEmpty()) {
+                    searchState.update { it.copy(hits = fallback, status = null) }
+                } else {
+                    searchState.update {
+                        it.copy(
+                            hits = emptyList(),
+                            status = failure.localizedMessage?.let(UiText::Literal)
+                                ?: UiText.Resource(R.string.drawer_search_failed),
+                        )
+                    }
                 }
             }
         }
@@ -244,6 +267,7 @@ class ShellViewModel(
                     themeStore = container.themePreferenceStore,
                     savedStateHandle = createSavedStateHandle(),
                     spaces = container.spacesRepository,
+                    offlineStore = container.offlineStore,
                 )
             }
         }

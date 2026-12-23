@@ -326,4 +326,59 @@ class FileViewerViewModelTest {
         assertEquals(UiText.Resource(R.string.viewer_err_too_large), failure.message)
         assertFalse(failure.retry)
     }
+
+    @Test
+    fun offlinePreviewsFromDriveCacheAndNeverDeletesSharedVideoFile() = runBlocking {
+        val driveRoot = temporary.newFolder("drive-cache")
+        val driveCache = dev.rei.android.feature.drive.DriveCache(driveRoot)
+        val offlineCache = dev.rei.android.data.offline.FakeOfflineReadCache()
+        val cachedVideo = driveCache.fileFor("f-vid", "v1").apply { writeText("mp4-bytes") }
+        offlineCache.cacheLibrary(
+            emptyList(),
+            listOf(
+                dev.rei.android.data.LibraryFile(
+                    id = "f-vid",
+                    name = "demo.mp4",
+                    origin = "upload",
+                    creator = "",
+                    createdAt = 1L,
+                    updatedAt = 2L,
+                    favorite = false,
+                    trashedAt = null,
+                    current = dev.rei.android.data.LibraryVersion("f-vid", "v1", 1, "demo.mp4", "video/mp4", 9L, 2L, ""),
+                ),
+            ),
+            folderId = null,
+        )
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        try {
+            val session = SessionRepository(
+                scope,
+                FakeCredentials(SavedConnection("http://127.0.0.1:1", "tok")),
+                dispatchers,
+                isNetworkAvailable = { false },
+                autoRestore = false,
+            )
+            val workspace = WorkspaceRepository(scope, { session.currentApi })
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn && it.offline } }
+
+            val vm = FileViewerViewModel("f-vid", null, session, workspace, SavedStateHandle(), dispatchers, null, offlineCache, driveCache)
+                .also { models += it }
+            val state = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Video } }
+            assertEquals(cachedVideo, (state.content as ViewerContent.Video).file)
+
+            // Cancelling the ViewModel clears ownsVideoFile=false, so the shared DriveCache file must survive.
+            vm.reload()
+            withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Video } }
+            assertTrue(cachedVideo.exists())
+
+            val uncached = FileViewerViewModel("missing", null, session, workspace, SavedStateHandle(), dispatchers, null, offlineCache, driveCache)
+                .also { models += it }
+            val errState = withTimeout(5_000) { uncached.state.first { it.error != null } }
+            assertEquals(UiText.Resource(R.string.viewer_err_offline_uncached), errState.error)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

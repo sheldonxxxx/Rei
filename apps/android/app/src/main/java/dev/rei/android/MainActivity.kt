@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
                             onOpenNotification = model::openNotification,
                             onSignOut = model::signOut,
                             onDisconnect = model::disconnect,
+                            onReconnect = model::reconnect,
                         )
                         else -> ConnectScreen(state, model::connect, model::signIn, model::disconnect, onPasskey = model::signInWithPasskey)
                     }

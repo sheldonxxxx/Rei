@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.rei.android.R
 import dev.rei.android.data.ChatAgent
+import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.SpaceArchivedException
@@ -60,6 +61,7 @@ import dev.rei.android.data.SpaceViewKind
 import dev.rei.android.data.UpdateSpaceRequest
 import dev.rei.android.data.knowledgePage
 import dev.rei.android.di.AppContainer
+import dev.rei.android.feature.drive.DriveCache
 import dev.rei.android.shell.ReiTopBar
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
@@ -77,7 +79,9 @@ import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -201,7 +205,7 @@ fun SpaceDetailScreen(
 
     val space = detail.space
     val archived = space.status == SpaceStatus.Archived
-    val active = !archived
+    val readOnly = archived || state.offline
     val pairedAgentName = agents.firstOrNull { it.id == space.pairedAgentId }?.name
         ?: agents.firstOrNull()?.name
         ?: "Rei"
@@ -210,13 +214,41 @@ fun SpaceDetailScreen(
         else detail.revisions.filter { it.revision > space.lastViewedRevision }.sortedByDescending { it.revision }
     }
     val outside = space.taint.isNotEmpty() || detail.revisions.any { it.hadOutsideContent }
-    val host = remember(api, vm, opener, onOpenSpace, active, space.id, space.revision, detail.dataModel, detail.components, detail.fallback) {
+    val driveCache = remember(container) { DriveCache(container.offlinePaths.driveCache) }
+    val host = remember(api, vm, opener, onOpenSpace, readOnly, state.offline, space.id, space.revision, detail.dataModel, detail.components, detail.fallback) {
         SurfaceHost(
             hideHeader = true,
-            interactive = active,
-            onMutate = if (active) ({ op -> vm.mutateForSurface(op) }) else null,
-            onAction = if (active) ({ envelope, model -> vm.dispatchActionForSurface(envelope, model) }) else null,
-            loadKnowledgePage = { pageId -> runCatching { api.knowledgePage(pageId) }.getOrNull() },
+            interactive = !readOnly,
+            onMutate = if (!readOnly) ({ op -> vm.mutateForSurface(op) }) else null,
+            onAction = if (!readOnly) ({ envelope, model -> vm.dispatchActionForSurface(envelope, model) }) else null,
+            loadKnowledgePage = { pageId ->
+                if (!state.offline) {
+                    runCatching { api.knowledgePage(pageId) }.getOrNull()
+                } else {
+                    null
+                } ?: withContext(Dispatchers.IO) {
+                    val store = container.offlineStore
+                    val node = store.knowledgeNode(pageId) ?: return@withContext null
+                    val body = store.knowledgeBody(pageId) ?: return@withContext null
+                    KnowledgePageData(
+                        id = node.id,
+                        parentId = node.parentId,
+                        title = node.title,
+                        description = node.description,
+                        tags = body.tags,
+                        revision = body.baseRevision,
+                        locked = node.locked,
+                        pinned = node.pinned,
+                        trashedAt = null,
+                        updatedAt = node.updatedAt,
+                        updatedBy = "",
+                        body = body.body,
+                        ancestors = store.cachedKnowledgeAncestors(pageId),
+                        children = store.cachedKnowledgeChildren(pageId),
+                        inbox = node.inbox,
+                    )
+                }
+            },
             openFile = { fileId, versionId -> opener?.openFile(fileId, versionId) },
             openPage = { pageId, anchor -> opener?.openPage(pageId, anchor) },
             openSpace = onOpenSpace,
@@ -240,7 +272,7 @@ fun SpaceDetailScreen(
                     ReiIcons.Pin,
                     stringResource(if (space.pinned) R.string.space_detail_unpin else R.string.space_detail_pin),
                     { write { togglePinned() } },
-                    enabled = !state.busy,
+                    enabled = !state.busy && !state.offline,
                     toggled = space.pinned,
                 )
                 Box {
@@ -248,7 +280,7 @@ fun SpaceDetailScreen(
                         ReiIcons.MoreVertical,
                         stringResource(R.string.space_detail_options),
                         { menu = true },
-                        enabled = !state.busy,
+                        enabled = !state.busy && !state.offline,
                     )
                     SpaceOptionsMenu(
                         expanded = menu,
@@ -308,7 +340,13 @@ fun SpaceDetailScreen(
                 kind = StatusKind.Error,
             )
         }
-        if (archived) {
+        if (state.offline) {
+            StatusBanner(
+                stringResource(R.string.space_detail_offline_read_only),
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                kind = StatusKind.Info,
+            )
+        } else if (archived) {
             StatusBanner(
                 stringResource(R.string.space_detail_archived_banner),
                 Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -336,8 +374,9 @@ fun SpaceDetailScreen(
                                 vm.openPairedChat()?.let(onOpenChat)
                             }
                         },
+                        offline = state.offline,
                     )
-                    if (space.hasUnreadChanges) {
+                    if (space.hasUnreadChanges && !state.offline) {
                         SpaceCatchUpBanner(
                             space = space,
                             unread = unreadRevisions,
@@ -346,7 +385,7 @@ fun SpaceDetailScreen(
                             onMarkCaughtUp = { write { markCaughtUp() } },
                         )
                     }
-                    if (space.viewKind == SpaceViewKind.Canvas && !archived && !space.canvasAllowCdn && space.canvasCdnHosts.isNotEmpty()) {
+                    if (space.viewKind == SpaceViewKind.Canvas && !readOnly && !space.canvasAllowCdn && space.canvasCdnHosts.isNotEmpty()) {
                         CanvasCdnOptInBanner(
                             hosts = space.canvasCdnHosts,
                             onAllow = {
@@ -380,7 +419,7 @@ fun SpaceDetailScreen(
                             dataModel = detail.dataModel,
                             fallback = detail.fallback,
                             host = host,
-                            state = if (archived) "frozen" else "live",
+                            state = if (readOnly) "frozen" else "live",
                         )
                         SpaceViewKind.Canvas -> SpaceCanvasView(
                             api = api,
@@ -414,6 +453,9 @@ fun SpaceDetailScreen(
                             onOpenSpace = onOpenSpace,
                             onOpenExternal = { url -> openExternalLink(contextForExternal, url) },
                             zoomController = canvasZoom,
+                            offlineStore = container.offlineStore,
+                            driveCache = driveCache,
+                            offline = state.offline,
                         )
                     }
                 }
@@ -539,6 +581,7 @@ internal fun SpaceDetailMetaRow(
     pairedAgentName: String,
     chatOpening: Boolean,
     onChat: () -> Unit,
+    offline: Boolean = false,
 ) {
     val space = detail.space
     val hasBadges = space.viewKind == SpaceViewKind.Canvas ||
@@ -584,7 +627,7 @@ internal fun SpaceDetailMetaRow(
     val askButton: @Composable () -> Unit = {
         Surface(
             onClick = onChat,
-            enabled = !chatOpening,
+            enabled = !chatOpening && !offline,
             shape = ReiShapes.Pill,
             color = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

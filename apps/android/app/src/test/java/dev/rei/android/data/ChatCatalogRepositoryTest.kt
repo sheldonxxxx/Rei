@@ -284,4 +284,25 @@ class ChatCatalogRepositoryTest {
             }
         }
     }
+
+    @Test
+    fun offlineLaunchHydratesAgentsAndSessionsFromCache() = runBlocking {
+        val cache = dev.rei.android.data.offline.FakeOfflineReadCache()
+        val cachedAgent = ChatAgent("a1", "Rei", "home-1")
+        val cachedSession = Session("home-1", "a1", "Home", "hi", "home", "idle", 0, updatedAt = 10L)
+        cache.cacheChatCatalog(listOf(cachedAgent), "a1", listOf(cachedSession), replaceSessions = true)
+        val creds = FakeCredentials(SavedConnection("http://127.0.0.1:1", "tok"))
+        val prefs = InMemoryPreferences()
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val session = SessionRepository(scope, creds, dispatchers, isNetworkAvailable = { false }, autoRestore = false)
+        val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers, offlineStore = cache)
+
+        session.restore()
+        withTimeout(5_000) { session.state.first { it.signedIn && it.offline } }
+        val hydrated = withTimeout(5_000) { catalog.state.first { it.historyLoaded && it.sessionId == "home-1" } }
+        assertEquals(listOf(cachedAgent), hydrated.agents)
+        assertEquals(listOf(cachedSession), hydrated.sessions)
+        assertEquals("a1", hydrated.selectedAgentId)
+        scope.cancel()
+    }
 }

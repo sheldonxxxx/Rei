@@ -8,6 +8,7 @@ import dev.rei.android.R
 import dev.rei.android.authenticateWithPasskey
 import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.HasUiText
+import dev.rei.android.ui.ReiInputException
 import dev.rei.android.ui.UiText
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -35,8 +36,10 @@ data class SessionState(
     val errorCode: String? = null,
     val upgradeRequired: Boolean = false,
     val restoring: Boolean = true,
-    /** The saved credential is usable, but the server could not be reached at launch. */
+    /** The saved credential is usable, but the server could not be reached. */
     val offline: Boolean = false,
+    /** A reconnect check against the server is currently running. */
+    val reconnecting: Boolean = false,
 )
 
 /**
@@ -55,6 +58,8 @@ class SessionRepository(
     private val onAccountCleared: suspend (wipeLocal: Boolean) -> Unit = {},
     private val onOutdated: () -> Unit = {},
     private val openNotificationIntent: suspend (Intent) -> NotificationTarget? = { null },
+    private val isNetworkAvailable: () -> Boolean = { true },
+    private val onReconnected: () -> Unit = {},
     autoRestore: Boolean = true,
 ) {
     private val mutableState = MutableStateFlow(SessionState())
@@ -81,6 +86,7 @@ class SessionRepository(
 
     private var globalJob: Job? = null
     private var authOperation: Job? = null
+    private var reconnectJob: Job? = null
     private val current get() = mutableState.value
 
     init {
@@ -93,15 +99,20 @@ class SessionRepository(
                 val saved = withContext(dispatchers.io) { credentials.load() } ?: return@runAuthOperation
                 mutableState.update { it.copy(serverUrl = saved.serverUrl) }
                 val candidate = apiFactory(saved.serverUrl, saved.token)
+                if (saved.token != null && !isNetworkAvailable()) {
+                    enter(candidate, offline = true)
+                    return@runAuthOperation
+                }
                 try {
-                    probe(candidate)
+                    probe(candidate, fast = true)
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
                     if (saved.token != null && offlineFailure(failure)) {
                         enter(candidate, offline = true)
                     } else {
-                        throw failure
+                        // Record error/errorCode/upgradeRequired before clearing restoring in finally.
+                        handleFailure(failure)
                     }
                 }
             } finally {
@@ -131,9 +142,9 @@ class SessionRepository(
         }
     }
 
-    private suspend fun probe(candidate: ReiApi, wipeLocalOnSuccess: Boolean = false) {
-        candidate.health()
-        val auth = candidate.authState()
+    private suspend fun probe(candidate: ReiApi, wipeLocalOnSuccess: Boolean = false, fast: Boolean = false) {
+        candidate.health(fast = fast)
+        val auth = candidate.authState(fast = fast)
         if (wipeLocalOnSuccess) {
             withContext(dispatchers.io) { credentials.clear() }
             onSignedOut()
@@ -179,6 +190,7 @@ class SessionRepository(
                 working = it.working,
                 restoring = false,
                 offline = offline,
+                reconnecting = false,
             )
         }
         if (foregroundState.value && !offline) {
@@ -212,8 +224,9 @@ class SessionRepository(
 
     private suspend fun reset(serverUrl: String = "", error: UiText? = null, upgrade: Boolean = false, wipeLocal: Boolean = true) {
         val caller = currentCoroutineContext()[Job]
-        listOf(globalJob).filter { it != caller }.forEach { it?.cancel() }
+        listOf(globalJob, reconnectJob).filter { it != caller }.forEach { it?.cancel() }
         globalJob = null
+        reconnectJob = null
         pendingNotificationState.value = null
         messageTargetState.value = null
         apiState.value = null
@@ -234,11 +247,58 @@ class SessionRepository(
         val active = currentApi ?: return
         if (visible) {
             onSyncPush()
-            if (!current.offline && globalJob?.isActive != true) observeGlobal(active)
+            if (current.offline) {
+                reconnect()
+            } else if (globalJob?.isActive != true) {
+                observeGlobal(active)
+            }
         } else {
             // Pause the background SSE drain when the app leaves the screen; onForeground resumes it cleanly.
             globalJob?.cancel()
             globalJob = null
+        }
+    }
+
+    /** Attempts to recover from offline mode, either by restarting the global stream or probing the server. */
+    fun reconnect(manual: Boolean = false) {
+        val activeApi = currentApi ?: return
+        if (!current.signedIn || !current.offline) return
+        if (globalJob?.isActive == true) {
+            if (foregroundState.value && (manual || !current.reconnecting)) {
+                mutableState.update { it.copy(reconnecting = true) }
+                observeGlobal(activeApi)
+            }
+            return
+        }
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            mutableState.update { it.copy(reconnecting = true) }
+            try {
+                activeApi.health(fast = true)
+                val auth = activeApi.authState(fast = true)
+                if (currentApi !== activeApi) return@launch
+                if (auth.signedIn) {
+                    mutableState.update { it.copy(offline = false, reconnecting = false, error = null) }
+                    if (foregroundState.value && globalJob?.isActive != true) {
+                        observeGlobal(activeApi)
+                    }
+                    onSyncPush()
+                    onReconnected()
+                } else {
+                    reset(activeApi.serverUrl, UiText.Resource(R.string.session_err_signed_out), wipeLocal = false)
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                val status = (failure as? ReiApiException)?.status
+                if (status == 426) {
+                    onOutdated()
+                    val message = (failure as? ReiApiException)?.uiText ?: UiText.Resource(R.string.api_err_client_outdated)
+                    reset(activeApi.serverUrl, message, upgrade = true, wipeLocal = false)
+                } else {
+                    mutableState.update { it.copy(offline = true, reconnecting = false) }
+                }
+            }
         }
     }
 
@@ -293,7 +353,19 @@ class SessionRepository(
         globalJob?.cancel()
         globalJob = scope.launch {
             try {
-                activeApi.globalStream().collect { event ->
+                activeApi.globalStream(
+                    connection = { up ->
+                        if (up) {
+                            val wasOffline = current.offline
+                            if (wasOffline || current.reconnecting) {
+                                mutableState.update { it.copy(offline = false, reconnecting = false, error = null) }
+                            }
+                            if (wasOffline) onReconnected()
+                        } else {
+                            mutableState.update { it.copy(offline = true, reconnecting = false) }
+                        }
+                    },
+                ).collect { event ->
                     if (event is GlobalEvent.Changed) {
                         changeNotices.tryEmit(event.type)
                     } else if (event is GlobalEvent.Snapshot) {
@@ -307,14 +379,14 @@ class SessionRepository(
         }
     }
 
-    /** A network or server-unavailable failure that a saved credential can survive in offline mode. */
+    /** Any failure except a real server upgrade requirement, outdated server, or malformed URL keeps a saved token offline. */
     private fun offlineFailure(failure: Exception): Boolean {
-        val status = (failure as? ReiApiException)?.status
-        return when {
-            status != null -> status == 0 || status in 500..599
-            failure is IOException -> true
-            else -> false
+        if (failure is ReiInputException) return false
+        if (failure is ReiApiException) {
+            if (failure.status == 426 || failure.code == "server_outdated") return false
+            return true
         }
+        return true
     }
 
     private fun runAuthOperation(block: suspend () -> Unit) {

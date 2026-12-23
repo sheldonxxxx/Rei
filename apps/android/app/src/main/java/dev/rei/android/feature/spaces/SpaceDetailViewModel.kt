@@ -24,6 +24,7 @@ import dev.rei.android.data.UpdateSpaceRequest
 import dev.rei.android.data.ensureSpacePairedSession
 import dev.rei.android.data.markSpaceViewed
 import dev.rei.android.data.mutateSpace
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.space
 import dev.rei.android.data.spaceAction
 import dev.rei.android.data.trashSpace
@@ -33,13 +34,18 @@ import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -63,6 +69,8 @@ data class SpaceDetailUiState(
     val chatOpening: Boolean = false,
     val trashed: Boolean = false,
     val actionNotice: SpaceActionNotice? = null,
+    val offline: Boolean = false,
+    val fromCache: Boolean = false,
 )
 
 /**
@@ -74,14 +82,25 @@ class SpaceDetailViewModel(
     private val spaces: SpacesRepository,
     private val spaceId: String,
     private val catalog: ChatCatalogRepository? = null,
+    private val offlineStore: OfflineReadCache? = null,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(SpaceDetailUiState())
+    private val mutableState = MutableStateFlow(SpaceDetailUiState(offline = session.state.value.offline))
     val state: StateFlow<SpaceDetailUiState> = mutableState.asStateFlow()
 
     private val mutationGate = Mutex()
     private var loadJob: kotlinx.coroutines.Job? = null
 
     init {
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().collect { isOffline ->
+                mutableState.update { it.copy(offline = isOffline) }
+            }
+        }
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().drop(1).collect { isOffline ->
+                if (!isOffline) reload(quiet = true)
+            }
+        }
         viewModelScope.launch {
             session.globalEvents.collect { event ->
                 handleGlobalEvent(event)
@@ -131,9 +150,32 @@ class SpaceDetailViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             if (!quiet) mutableState.update { it.copy(loading = true, error = null) }
+            val cached = if (mutableState.value.detail == null) {
+                withContext(Dispatchers.IO) { offlineStore?.cachedSpaceDetail(spaceId) }
+            } else {
+                null
+            }
+            if (cached != null && mutableState.value.detail == null) {
+                mutableState.update {
+                    it.copy(detail = cached, loading = false, loaded = true, error = null, fromCache = true)
+                }
+            }
+            if (session.state.value.offline) {
+                val hasDetail = mutableState.value.detail != null
+                mutableState.update {
+                    it.copy(
+                        loading = false,
+                        loaded = true,
+                        fromCache = hasDetail,
+                        error = if (hasDetail) null else UiText.Resource(R.string.spaces_offline_uncached),
+                    )
+                }
+                return@launch
+            }
             try {
                 val fetched = api.space(spaceId)
                 if (session.currentApi !== api) return@launch
+                withContext(Dispatchers.IO) { offlineStore?.cacheSpaceDetail(fetched) }
                 mutableState.update {
                     val notice = it.actionNotice
                     it.copy(
@@ -141,6 +183,7 @@ class SpaceDetailViewModel(
                         loading = false,
                         loaded = true,
                         error = null,
+                        fromCache = false,
                         actionNotice = notice,
                     )
                 }
@@ -151,7 +194,12 @@ class SpaceDetailViewModel(
                 if (failure is ReiApiException && failure.status in setOf(401, 426)) {
                     session.reportFailure(failure)
                 }
-                if (mutableState.value.detail == null || !quiet) {
+                val hasDetail = mutableState.value.detail != null
+                if (hasDetail) {
+                    mutableState.update {
+                        it.copy(loading = false, loaded = true, error = null, fromCache = true)
+                    }
+                } else {
                     mutableState.update {
                         it.copy(
                             loading = false,
@@ -166,8 +214,11 @@ class SpaceDetailViewModel(
 
     /** Applies a detail returned by one of the management sheets and keeps the shared index in sync. */
     fun applyDetail(detail: SpaceDetail) {
-        mutableState.update { it.copy(detail = detail, loaded = true, loading = false, error = null) }
+        mutableState.update { it.copy(detail = detail, loaded = true, loading = false, error = null, fromCache = false) }
         spaces.applySpace(detail.space)
+        offlineStore?.let { store ->
+            viewModelScope.launch(Dispatchers.IO) { runCatching { store.cacheSpaceDetail(detail) } }
+        }
     }
 
     /** Applies a summary-only update (for example pairedSessionId after an action). */
@@ -386,6 +437,7 @@ class SpaceDetailViewModel(
                     spaces = container.spacesRepository,
                     spaceId = spaceId,
                     catalog = container.chatCatalogRepository,
+                    offlineStore = container.offlineStore,
                 )
             }
         }

@@ -316,4 +316,49 @@ class SpacesRepositoryTest {
             }
         }
     }
+
+    @Test
+    fun offlineLaunchHydratesActiveSpacesFromCache() = runBlocking {
+        val cache = dev.rei.android.data.offline.FakeOfflineReadCache()
+        val space = SpaceSummary(
+            id = "sp1",
+            title = "Cached",
+            description = "",
+            tags = listOf("notes"),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.A2ui,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 2,
+            lastViewedRevision = 2,
+            hasUnreadChanges = false,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 1L,
+            updatedAt = 2L,
+            trashedAt = null,
+        )
+        cache.cacheSpaces("active", listOf(space))
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val session = SessionRepository(
+            scope,
+            FakeCredentials(SavedConnection("http://127.0.0.1:1", "tok")),
+            dispatchers,
+            isNetworkAvailable = { false },
+            autoRestore = false,
+        )
+        val spaces = SpacesRepository(scope, session, dispatchers, offlineStore = cache)
+        try {
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn && it.offline } }
+            val hydrated = withTimeout(5_000) { spaces.state.first { it.loaded } }
+            assertEquals(listOf("sp1"), hydrated.spaces.map(SpaceSummary::id))
+            assertNull(hydrated.error)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

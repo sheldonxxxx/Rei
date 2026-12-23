@@ -57,8 +57,10 @@ import dev.rei.android.data.SpaceDataOpKind
 import dev.rei.android.data.SpaceDetail
 import dev.rei.android.data.SpaceStatus
 import dev.rei.android.data.fetchFileBytes
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.parseReference
 import dev.rei.android.data.spaceCanvasFrame
+import dev.rei.android.feature.drive.DriveCache
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import dev.rei.android.ui.theme.ReiShapes
@@ -139,17 +141,21 @@ fun SpaceCanvasView(
     onOpenExternal: (String) -> Unit,
     modifier: Modifier = Modifier,
     zoomController: CanvasZoomController? = null,
+    offlineStore: OfflineReadCache? = null,
+    driveCache: DriveCache? = null,
+    offline: Boolean = false,
 ) {
     val context = LocalContext.current
     val space = detail.space
     // A retry changes frameKey, which also mints a new nonce, reloads the frame and resets the per-load UI state.
     var attempt by remember(space.id) { mutableIntStateOf(0) }
+    val contentKey = remember(detail.canvasHtml, space.canvasAllowCdn, space.status) {
+        canvasContentKey(detail.canvasHtml, space.canvasAllowCdn, space.status)
+    }
     val frameKey = remember(detail.canvasHtml, space.canvasAllowCdn, space.status, attempt) {
         canvasFrameKey(detail.canvasHtml, space.canvasAllowCdn, space.status, attempt)
     }
-    val nonce = remember(space.id, frameKey) { newCanvasNonce() }
-    val expectedHost = remember(nonce) { canvasHost(nonce) }
-    var frame by remember(space.id, frameKey) { mutableStateOf<CanvasFrame?>(null) }
+    var frame by remember(space.id, frameKey) { mutableStateOf<LoadedCanvasFrame?>(null) }
     var loadFailure by remember(space.id, frameKey) { mutableStateOf<UiText?>(null) }
     var runtimeError by remember(space.id, frameKey) { mutableStateOf<String?>(null) }
     var showTextVersion by remember(space.id, frameKey) { mutableStateOf(false) }
@@ -160,17 +166,37 @@ fun SpaceCanvasView(
         runCatching { WebViewCompat.getCurrentWebViewPackage(context) != null }.getOrDefault(false)
     }
 
-    // Fetch the wrapped frame document and its CSP once per frameKey. Data, revision and theme changes are pushed over
-    // the bridge by the effects below instead of refetching.
-    LaunchedEffect(api, space.id, frameKey, nonce) {
+    // Fetch the wrapped frame document and its CSP once per frameKey, pairing the document with the exact nonce
+    // embedded inside it so cached offline frames pass bridge validation identically.
+    LaunchedEffect(api, space.id, frameKey, offline) {
+        if (frame != null) return@LaunchedEffect
+        loadFailure = null
+        if (offline) {
+            val cached = withContext(Dispatchers.IO) { offlineStore?.cachedSpaceCanvasFrame(space.id, contentKey) }
+            if (cached != null) {
+                frame = LoadedCanvasFrame(cached.html, cached.csp, cached.nonce)
+            } else {
+                loadFailure = UiText.Resource(R.string.spaces_offline_uncached)
+            }
+            return@LaunchedEffect
+        }
+        val freshNonce = newCanvasNonce()
         val scheme = if (darkTheme) "dark" else "light"
         try {
-            val reply = api.spaceCanvasFrame(space.id, nonce, frameKey, scheme)
-            frame = CanvasFrame(reply.html, reply.csp)
+            val reply = api.spaceCanvasFrame(space.id, freshNonce, frameKey, scheme)
+            withContext(Dispatchers.IO) {
+                runCatching { offlineStore?.cacheSpaceCanvasFrame(space.id, contentKey, freshNonce, reply.html, reply.csp) }
+            }
+            frame = LoadedCanvasFrame(reply.html, reply.csp, freshNonce)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            loadFailure = failure.asUiText(UiText.Resource(R.string.spaces_canvas_load_failed))
+            val cached = withContext(Dispatchers.IO) { offlineStore?.cachedSpaceCanvasFrame(space.id, contentKey) }
+            if (cached != null) {
+                frame = LoadedCanvasFrame(cached.html, cached.csp, cached.nonce)
+            } else {
+                loadFailure = failure.asUiText(UiText.Resource(R.string.spaces_canvas_load_failed))
+            }
         }
     }
     val retry = { attempt += 1 }
@@ -179,8 +205,12 @@ fun SpaceCanvasView(
         api = api,
         detail = detail,
         darkTheme = darkTheme,
+        offline = offline,
+        offlineStore = offlineStore,
+        driveCache = driveCache,
         strings = CanvasStrings(
             archivedReadOnly = stringResource(R.string.space_detail_archived_read_only),
+            offlineReadOnly = stringResource(R.string.space_detail_offline_read_only),
             invalidFile = stringResource(R.string.spaces_canvas_error_invalid_file),
             fileTooLarge = stringResource(R.string.spaces_canvas_error_file_too_large),
             fileFailed = stringResource(R.string.spaces_canvas_error_file_failed),
@@ -235,8 +265,10 @@ fun SpaceCanvasView(
                 onRetry = retry,
             )
             else -> {
-                var host by remember(nonce, loaded) { mutableStateOf<CanvasHost?>(null) }
-                var startFailed by remember(nonce, loaded) { mutableStateOf(false) }
+                val activeNonce = loaded.nonce
+                val expectedHost = remember(activeNonce) { canvasHost(activeNonce) }
+                var host by remember(activeNonce, loaded) { mutableStateOf<CanvasHost?>(null) }
+                var startFailed by remember(activeNonce, loaded) { mutableStateOf(false) }
                 if (startFailed) {
                     CanvasFallbackState(
                         message = stringResource(R.string.spaces_canvas_start_failed),
@@ -260,7 +292,7 @@ fun SpaceCanvasView(
                     AndroidView(
                         factory = { viewContext ->
                             val created = runCatching {
-                                CanvasHost(viewContext, nonce, expectedHost, space.canvasAllowCdn, loaded, latest, zoomController)
+                                CanvasHost(viewContext, activeNonce, expectedHost, space.canvasAllowCdn, loaded, latest, zoomController)
                             }.getOrNull()
                             if (created == null) {
                                 startFailed = true
@@ -289,8 +321,8 @@ fun SpaceCanvasView(
     }
 }
 
-/** One fetched Canvas frame document plus the server's Content-Security-Policy header, when it sent one. */
-private data class CanvasFrame(val html: String, val csp: String?)
+/** One fetched Canvas frame document paired with its Content-Security-Policy header and embedded bridge nonce. */
+private data class LoadedCanvasFrame(val html: String, val csp: String?, val nonce: String)
 
 /** The current props and callbacks for a mounted host; read through [State] so the WebView always calls the latest. */
 private data class CanvasBindings(
@@ -298,6 +330,9 @@ private data class CanvasBindings(
     val api: ReiApi,
     val detail: SpaceDetail,
     val darkTheme: Boolean,
+    val offline: Boolean,
+    val offlineStore: OfflineReadCache?,
+    val driveCache: DriveCache?,
     val strings: CanvasStrings,
     val onMutate: suspend (SpaceDataOp) -> JsonElement?,
     val onAction: suspend (JsonObject) -> JsonElement?,
@@ -312,6 +347,7 @@ private data class CanvasBindings(
 
 private data class CanvasStrings(
     val archivedReadOnly: String,
+    val offlineReadOnly: String,
     val invalidFile: String,
     val fileTooLarge: String,
     val fileFailed: String,
@@ -394,7 +430,7 @@ private class CanvasHost(
     val nonce: String,
     private val expectedHost: String,
     private val allowCdn: Boolean,
-    frame: CanvasFrame,
+    frame: LoadedCanvasFrame,
     private val bindings: State<CanvasBindings>,
     private val zoomController: CanvasZoomController? = null,
 ) {
@@ -637,7 +673,7 @@ private class CanvasHost(
         }
         scope.launch {
             try {
-                val file = fetchCanvasFile(current.api, ref)
+                val file = fetchCanvasFile(current.api, ref, current.offline, current.offlineStore, current.driveCache)
                 val script = withContext(Dispatchers.Default) {
                     val encoded = Base64.encodeToString(file.bytes, Base64.NO_WRAP)
                     "window.__reiDeliverFile && window.__reiDeliverFile(${jsString(nonce)}, ${jsString(message.callId)}, " +
@@ -665,6 +701,10 @@ private class CanvasHost(
         val kind = SpaceDataOpKind.entries.firstOrNull { it.wire == message.op }
         if (kind == null || !message.path.startsWith("/")) {
             send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.invalidMutate))
+            return
+        }
+        if (current.offline) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.offlineReadOnly))
             return
         }
         if (current.detail.space.status == SpaceStatus.Archived) {
@@ -695,6 +735,10 @@ private class CanvasHost(
         val name = message.name.trim()
         if (name.isEmpty()) {
             send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.actionName))
+            return
+        }
+        if (current.offline) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.offlineReadOnly))
             return
         }
         if (current.detail.space.status == SpaceStatus.Archived) {
@@ -735,8 +779,32 @@ private class CanvasHost(
     }
 }
 
-private suspend fun fetchCanvasFile(api: ReiApi, ref: CanvasFileRef): DownloadedFile {
-    val versionId = ref.versionId ?: currentLibraryVersion(api, ref.fileId)
+private suspend fun fetchCanvasFile(
+    api: ReiApi,
+    ref: CanvasFileRef,
+    offline: Boolean,
+    offlineStore: OfflineReadCache?,
+    driveCache: DriveCache?,
+): DownloadedFile {
+    val cachedMeta = withContext(Dispatchers.IO) { offlineStore?.libraryFile(ref.fileId) }
+    val versionId = ref.versionId
+        ?: cachedMeta?.latestVersionId?.takeIf { it.isNotBlank() }
+        ?: if (!offline) currentLibraryVersion(api, ref.fileId) else throw IOException("File not available offline.")
+    if (driveCache != null) {
+        val localFile = withContext(Dispatchers.IO) {
+            driveCache.fileFor(ref.fileId, versionId).takeIf { it.isFile }
+        }
+        if (localFile != null) {
+            if (localFile.length() > CanvasFileLimitBytes) throw ReiFileTooLargeException(CanvasFileLimitBytes)
+            val bytes = withContext(Dispatchers.IO) {
+                driveCache.touch(localFile)
+                localFile.readBytes()
+            }
+            val mediaType = cachedMeta?.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+            return DownloadedFile(bytes, mediaType)
+        }
+    }
+    if (offline) throw IOException("File not available offline.")
     return api.fetchFileBytes(ref.fileId, versionId, thumbnail = true, maxBytes = CanvasFileLimitBytes)
 }
 

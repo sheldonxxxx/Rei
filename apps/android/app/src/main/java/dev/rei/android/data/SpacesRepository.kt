@@ -1,6 +1,7 @@
 package dev.rei.android.data
 
 import dev.rei.android.R
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
@@ -13,8 +14,12 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Live active Spaces shared by the drawer, index, and every detail surface. */
 data class SpacesRepositoryState(
@@ -33,6 +38,7 @@ class SpacesRepository(
     private val scope: CoroutineScope,
     private val session: SessionRepository,
     private val dispatchers: AppDispatchers = AppDispatchers(),
+    private val offlineStore: OfflineReadCache? = null,
 ) {
     private val mutableState = MutableStateFlow(SpacesRepositoryState())
     val state: StateFlow<SpacesRepositoryState> = mutableState.asStateFlow()
@@ -42,27 +48,52 @@ class SpacesRepository(
     val changes: SharedFlow<Unit> = changesFlow.asSharedFlow()
 
     private var loadJob: Job? = null
+    private var hydrateJob: Job? = null
     private val current get() = mutableState.value
 
     init {
         scope.launch(dispatchers.main) {
             session.api.collect { api ->
                 loadJob?.cancel()
+                hydrateJob?.cancel()
                 loadJob = null
                 if (api == null) {
                     mutableState.value = SpacesRepositoryState()
                 } else {
-                    refresh()
+                    hydrateFromCache(api)
+                    if (!session.state.value.offline) refresh()
                 }
+            }
+        }
+        scope.launch(dispatchers.main) {
+            session.state.map { it.offline }.distinctUntilChanged().drop(1).collect { isOffline ->
+                if (!isOffline && session.currentApi != null) refresh()
             }
         }
         scope.launch(dispatchers.main) {
             session.globalEvents.collect { event ->
                 val active = session.currentApi ?: return@collect
                 when (event) {
-                    is GlobalEvent.Snapshot, is GlobalEvent.SpacesChanged -> if (session.currentApi === active) refresh()
+                    is GlobalEvent.Snapshot, is GlobalEvent.SpacesChanged ->
+                        if (session.currentApi === active && !session.state.value.offline) refresh()
                     else -> Unit
                 }
+            }
+        }
+    }
+
+    private fun hydrateFromCache(api: ReiApi) {
+        val store = offlineStore ?: return
+        hydrateJob = scope.launch(dispatchers.main) {
+            val cached = withContext(dispatchers.io) { store.cachedSpaces(status = "active") }
+            if (session.currentApi !== api || current.loaded) return@launch
+            if (cached.isNotEmpty() || session.state.value.offline) {
+                mutableState.value = SpacesRepositoryState(
+                    spaces = cached,
+                    loaded = true,
+                    loading = false,
+                    error = null,
+                )
             }
         }
     }
@@ -70,19 +101,24 @@ class SpacesRepository(
     /** Fetch the active Spaces shelf plus the current Trash count. Errors remain visible to retry from the UI. */
     fun refresh() {
         val api = session.currentApi ?: return
+        if (session.state.value.offline) return
         loadJob?.cancel()
         loadJob = scope.launch(dispatchers.main) {
             mutableState.update { it.copy(loading = true, error = null) }
             try {
                 val page = api.spaces(status = "active")
                 if (session.currentApi !== api) return@launch
+                val sorted = sortSpaces(page.spaces)
                 mutableState.value = SpacesRepositoryState(
-                    spaces = sortSpaces(page.spaces),
+                    spaces = sorted,
                     trashedCount = page.trashedCount,
                     loaded = true,
                     loading = false,
                     error = null,
                 )
+                offlineStore?.let { store ->
+                    scope.launch(dispatchers.io) { runCatching { store.cacheSpaces("active", sorted) } }
+                }
                 changesFlow.tryEmit(Unit)
             } catch (failure: CancellationException) {
                 throw failure
@@ -94,7 +130,7 @@ class SpacesRepository(
                     it.copy(
                         loaded = true,
                         loading = false,
-                        error = failure.asUiText(UiText.Resource(R.string.chat_err_network)),
+                        error = if (it.spaces.isNotEmpty()) null else failure.asUiText(UiText.Resource(R.string.chat_err_network)),
                     )
                 }
             }
@@ -117,6 +153,13 @@ class SpacesRepository(
                 spaces = if (active) sortSpaces(without + space) else without,
             )
         }
+        offlineStore?.let { store ->
+            scope.launch(dispatchers.io) {
+                runCatching {
+                    if (space.trashedAt != null) store.removeCachedSpace(space.id) else store.upsertCachedSpace(space)
+                }
+            }
+        }
     }
 
     /** Removes a Space that was trashed or permanently deleted. */
@@ -126,6 +169,9 @@ class SpacesRepository(
                 spaces = state.spaces.filterNot { it.id == id },
                 trashedCount = if (incrementTrash) state.trashedCount + 1 else state.trashedCount,
             )
+        }
+        offlineStore?.let { store ->
+            scope.launch(dispatchers.io) { runCatching { store.removeCachedSpace(id) } }
         }
     }
 
