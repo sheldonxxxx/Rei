@@ -104,8 +104,15 @@ export function checkAction(value: unknown, ctx: Pick<SpecContext, "agentId" | "
     throw new Invalid("The action must be an object with a kind: notify, prompt or skill.");
   const o = value as Record<string, unknown>;
   switch (o.kind) {
-    case "notify":
-      return { kind: "notify", message: text(o.message, "The message", TRIGGER_LIMITS.textChars) };
+    case "notify": {
+      if (o.ring !== undefined && o.ring !== null && typeof o.ring !== "boolean")
+        throw new Invalid("ring must be true or false.");
+      return {
+        kind: "notify",
+        message: text(o.message, "The message", TRIGGER_LIMITS.textChars),
+        ...(o.ring === true ? { ring: true } : {}),
+      };
+    }
     case "prompt":
       return { kind: "prompt", prompt: text(o.prompt, "The prompt", TRIGGER_LIMITS.textChars) };
     case "skill": {

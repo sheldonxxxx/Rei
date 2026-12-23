@@ -122,6 +122,18 @@ class TriggerEditorDraftTest {
         assertTrue(triggerTargetSpaces(spaces, null).isEmpty())
     }
 
+    @Test
+    fun reminderRingRoundTripsAndIsOmittedWhenFalseOrNonReminder() {
+        val server = obj("""{"id":"t1","agentId":"a1","name":"Meds","start":{"kind":"event","source":"s","types":["*"]},"action":{"kind":"notify","message":"Take meds","ring":true}}""")
+        val baseline = TriggerDraft.from(server)
+        assertTrue(baseline.ring)
+        assertEquals(obj("""{"name":"Meds 2"}"""), ready(baseline.copy(name = "Meds 2"), baseline))
+        assertEquals(obj("""{"kind":"notify","message":"Take meds","ring":true}"""), ready(baseline.copy(text = "Take meds"), null)["action"])
+        assertEquals(obj("""{"kind":"notify","message":"Take meds"}"""), ready(baseline.copy(ring = false), null)["action"])
+        assertFalse("ring" in ready(baseline.copy(actionKind = "prompt", text = "Check", ring = true), null).getValue("action").jsonObject)
+        assertFalse("ring" in ready(baseline.copy(actionKind = "skill", skill = "check", ring = true), null).getValue("action").jsonObject)
+    }
+
     private fun space(id: String) = SpaceSummary(
         id = id, title = id, description = "", tags = emptyList(), status = SpaceStatus.Active,
         pinned = false, pinScheduleJson = null, viewKind = SpaceViewKind.A2ui, canvasAllowCdn = false,

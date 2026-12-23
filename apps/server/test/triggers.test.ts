@@ -1582,4 +1582,36 @@ describe("trigger visibility and home-chat guidance", () => {
     expect(regularPrompt).toContain("create_trigger");
     expect(regularPrompt).not.toContain("Home chat note:");
   });
+
+  it("supports optional ring on notify reminders, logs it, omits false, and rejects non-boolean values", async () => {
+    server = await startSignedIn();
+    const created = await server.client.post("/api/triggers", {
+      agentId: agent(),
+      name: "Take meds",
+      start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } },
+      action: { kind: "notify", message: "Take meds now", ring: true },
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.trigger.id as string;
+    expect(created.body.trigger.action).toEqual({ kind: "notify", message: "Take meds now", ring: true });
+
+    const turnedOff = await server.client.call("PATCH", `/api/triggers/${id}`, {
+      body: { action: { kind: "notify", message: "Take meds now", ring: false } },
+    });
+    expect(turnedOff.status).toBe(200);
+    expect(turnedOff.body.trigger.action).toEqual({ kind: "notify", message: "Take meds now" });
+    expect(await edits()).toContainEqual(
+      expect.objectContaining({
+        target: { kind: "trigger", triggerId: id },
+        field: "action",
+        before: "Notify (ring): Take meds now",
+        after: "Notify: Take meds now",
+      }),
+    );
+
+    const bad = await server.client.call("PATCH", `/api/triggers/${id}`, {
+      body: { action: { kind: "notify", message: "Take meds now", ring: "yes" } },
+    });
+    expect(bad.status).toBe(400);
+  });
 });

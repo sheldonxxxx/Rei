@@ -62,6 +62,7 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
     val categoriesPath = listOf("api", "devices", "current", "notifications")
     val writes = rememberWrites()
     var enabled by remember { mutableStateOf(ReiNotifications.enabled(app)) }
+    var ringEnabled by remember { mutableStateOf(ReiNotifications.ringEnabled(app)) }
     var permitted by remember(app) { mutableStateOf(ReiNotifications.hasPermission(app)) }
     var notice by remember { mutableStateOf<UiText?>(null) }
     val preview = rememberResource("notifications.preview", api) { api.request("GET", path).decodeApi<NotificationSettings>().preview }
@@ -117,6 +118,53 @@ fun NotificationsScreen(api: ReiApi, onBack: () -> Unit) {
                 enabled = preview.value != null && !writes.busy,
                 dividerBelow = configured,
             )
+            if (configured) {
+                SettingsSwitchRow(
+                    stringResource(R.string.settings_notif_ring), ringEnabled,
+                    { value ->
+                        ReiNotifications.setRingEnabled(app, value)
+                        ringEnabled = value
+                    },
+                    icon = ReiIcons.Bell,
+                    summary = stringResource(R.string.settings_notif_ring_summary),
+                    enabled = enabled,
+                    dividerBelow = enabled || !permitted,
+                )
+            }
+            if (configured && enabled && ringEnabled) {
+                SettingsRow(
+                    stringResource(R.string.settings_notif_ring_channel), icon = ReiIcons.Settings,
+                    summary = stringResource(R.string.settings_notif_ring_channel_summary),
+                    onClick = {
+                        ReiNotifications.ensureChannel(app)
+                        val channelIntent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, ReiNotifications.ringChannelId())
+                        try {
+                            context.startActivity(channelIntent)
+                        } catch (_: ActivityNotFoundException) {
+                            try {
+                                context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                            } catch (_: ActivityNotFoundException) {
+                                notice = UiText.Resource(R.string.settings_notif_open_settings_hint)
+                            }
+                        }
+                    },
+                    trailing = { SettingsChevron() },
+                    dividerBelow = true,
+                )
+                SettingsRow(
+                    stringResource(R.string.settings_notif_ring_test), icon = ReiIcons.Bell,
+                    onClick = {
+                        notice = if (ReiNotifications.showTestRing(app)) {
+                            UiText.Resource(R.string.settings_notif_ring_test_started)
+                        } else {
+                            UiText.Resource(R.string.settings_notif_perm_off)
+                        }
+                    },
+                    dividerBelow = true,
+                )
+            }
             if (configured && enabled) {
                 SettingsRow(
                     stringResource(R.string.settings_notif_test), icon = ReiIcons.Send,

@@ -222,6 +222,15 @@ internal fun TriggerEditorScreen(
                         error = invalid.errorFor(TriggerEditorField.Task),
                         placeholder = if (draft.actionKind == "prompt") stringResource(R.string.trigger_prompt_example) else null,
                     )
+                    if (draft.actionKind == "notify") {
+                        SettingsSwitchRow(
+                            stringResource(R.string.trigger_ring_label),
+                            draft.ring,
+                            { update(draft.copy(ring = it)) },
+                            summary = stringResource(R.string.trigger_ring_summary),
+                            enabled = enabled,
+                        )
+                    }
                 }
             }
 

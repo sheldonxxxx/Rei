@@ -566,10 +566,11 @@ export type NotifyEvent =
   | "trigger_paused"
   | "session_done"
   | "backup_failed"
-  | "system_problem";
+  | "system_problem"
+  | "ring";
 /**
  * What a notification carries, on every delivery channel: the event, where it points (`sessionId`, and `messageId` when it
- * is about one message; `sessionId` is "" for a test) and its plain text. A client builds its own route from the ids; the
+ * is about one message; `sessionId` is "" for a test notification) and its plain text. A client builds its own route from the ids; the
  * web app opens `/s/<sessionId>?m=<messageId>`.
  */
 export interface NotifyPayload {
@@ -578,6 +579,8 @@ export interface NotifyPayload {
   messageId?: string;
   title: string;
   body: string;
+  /** True when devices with phone ring alerts enabled should ring continuously (important reminder or agent ring tool). */
+  ring?: boolean;
   /** @deprecated The old web hash route (`#/s/<id>`), kept for service workers cached before path routes. Build from the ids. */
   path: string;
 }

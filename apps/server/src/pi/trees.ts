@@ -51,6 +51,7 @@ import type { MediaWorker } from "../media/types.ts";
 import { createMediaExtension } from "../media/video-tools.ts";
 import type { MemoryService } from "../memory/service.ts";
 import { createHistoryExtension, createMemoryExtension, createMemoryWriteExtension } from "../memory/tools.ts";
+import { createNotifyExtension } from "../notify/tools.ts";
 import type { PluginService } from "../plugins/service.ts";
 import { createPluginsExtension } from "../plugins/tools.ts";
 import { canonicalJson } from "../policy/decision.ts";
@@ -752,6 +753,7 @@ export class TreeManager {
       install(
         createTriggersExtension({ treeId, store: d.store, triggers: d.triggers, catalog: d.catalog, skills: d.skills }),
       );
+    install(createNotifyExtension({ treeId, store: d.store, catalog: d.catalog }));
     // report and the trigger-run note: only conversations of trigger runs keep this extension (see attachSession).
     if (d.triggers)
       install(createTriggerRunExtension({ treeId, store: d.store, triggers: d.triggers, catalog: d.catalog }));

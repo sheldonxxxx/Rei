@@ -32,6 +32,7 @@ import {
   type ScheduleDraft,
   scheduleFromDraft,
 } from "../lib/triggers.ts";
+import { NATIVE_CHECK } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
 import { ScheduleEditor } from "./ScheduleEditor.tsx";
@@ -53,6 +54,8 @@ interface Form {
   kind: TriggerAction["kind"];
   /** The notify message or the prompt (one text for both: switching between them keeps it). */
   text: string;
+  /** notify only: ring the user's phone on Android devices with phone ring enabled. */
+  ring: boolean;
   skill: string;
   args: string;
   landing: Trigger["landing"];
@@ -76,6 +79,7 @@ function formFromTrigger(t: Trigger): Form {
     types: t.start.kind === "event" ? t.start.types.join(" ") : "",
     kind: a.kind,
     text: a.kind === "notify" ? a.message : a.kind === "prompt" ? a.prompt : "",
+    ring: a.kind === "notify" ? Boolean(a.ring) : false,
     skill: a.kind === "skill" ? a.skill : "",
     args: a.kind === "skill" ? (a.args ?? "") : "",
     landing: t.landing,
@@ -104,6 +108,7 @@ function newForm(agent: Agent | undefined): Form {
     types: "*",
     kind: "prompt",
     text: "",
+    ring: false,
     skill: "",
     args: "",
     landing: "new",
@@ -164,7 +169,10 @@ function buildSubmission(
     if (!text) return { error: f.kind === "notify" ? "Write the message to post." : "Write the prompt to run." };
     if (text.length > TRIGGER_LIMITS.textChars)
       return { error: `That is too long (over ${TRIGGER_LIMITS.textChars} characters).` };
-    action = f.kind === "notify" ? { kind: "notify", message: text } : { kind: "prompt", prompt: text };
+    action =
+      f.kind === "notify"
+        ? { kind: "notify", message: text, ...(f.ring ? { ring: true } : {}) }
+        : { kind: "prompt", prompt: text };
   }
   if (JSON.stringify(action) !== JSON.stringify(trigger?.action)) patch.action = action;
 
@@ -476,17 +484,39 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
             </Field>
           </>
         ) : (
-          <Field>
-            <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-text`}>
-              {kind === "notify" ? "Message" : "Prompt"}
-              <Textarea
-                id={`${ids}-text`}
-                rows={kind === "notify" ? 2 : 4}
-                value={form.text}
-                onChange={(e) => set({ text: e.target.value })}
-              />
-            </label>
-          </Field>
+          <>
+            <Field>
+              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-text`}>
+                {kind === "notify" ? "Message" : "Prompt"}
+                <Textarea
+                  id={`${ids}-text`}
+                  rows={kind === "notify" ? 2 : 4}
+                  value={form.text}
+                  onChange={(e) => set({ text: e.target.value })}
+                />
+              </label>
+            </Field>
+            {kind === "notify" && (
+              <div className="flex flex-col gap-1">
+                <label
+                  className="flex min-h-9 cursor-pointer items-center gap-2.5 text-sm font-medium"
+                  htmlFor={`${ids}-ring`}
+                >
+                  <input
+                    id={`${ids}-ring`}
+                    type="checkbox"
+                    className={NATIVE_CHECK}
+                    checked={form.ring}
+                    onChange={(e) => set({ ring: e.target.checked })}
+                  />
+                  Ring phone for this reminder
+                </label>
+                <p className="m-0 pl-7 text-xs text-muted-foreground">
+                  Rings continuously on Android devices with phone ring enabled.
+                </p>
+              </div>
+            )}
+          </>
         )}
       </fieldset>
 

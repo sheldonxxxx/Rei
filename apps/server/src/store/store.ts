@@ -1396,6 +1396,7 @@ export class AppStore {
     title: string;
     body: string;
     bodyIsMarkdown?: boolean;
+    ring?: boolean;
     dedupe: string;
   }): void {
     const flat = (t: string, max: number) => {
@@ -1408,6 +1409,7 @@ export class AppStore {
       ...(input.messageId ? { messageId: input.messageId } : {}),
       title: flat(input.title, 80),
       body: flat(input.bodyIsMarkdown ? replyPreview(input.body) : input.body, 200),
+      ...(input.ring ? { ring: true } : {}),
       path: input.sessionId ? `#/s/${input.sessionId}` : "#/",
     };
     const session = this.sessions.getSessionRowAny(input.sessionId);

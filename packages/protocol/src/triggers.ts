@@ -52,12 +52,12 @@ export const TRIGGER_LIMITS = {
 } as const;
 
 /**
- * - notify: posts `message` to the agent's home chat; no model call, so it is free and can't fail on an outage
+ * - notify: posts `message` to the agent's home chat; no model call, so it is free and can't fail on an outage. `ring` asks devices with phone ring enabled to ring continuously.
  * - prompt: runs the agent with `prompt` as the brief
  * - skill: runs the agent with the saved skill `skill` and free-text `args`; the run records the skill version
  */
 export type TriggerAction =
-  | { kind: "notify"; message: string }
+  | { kind: "notify"; message: string; ring?: boolean }
   | { kind: "prompt"; prompt: string }
   | { kind: "skill"; skill: string; args?: string };
 

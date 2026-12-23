@@ -2,7 +2,7 @@ import type { NotifyPayload, Trigger } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { DROP_AFTER_MS, PRESENCE_MS, RETRY_DELAYS_MS } from "../src/notify/service.ts";
 import type { TriggerFields } from "../src/triggers/spec.ts";
-import { setProfile, todo, waitPending } from "./helpers/approvals.ts";
+import { setProfile, todo, tool, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { STANDIN, startSignedIn, startTestServer, type TestServer } from "./helpers/server.ts";
@@ -433,6 +433,106 @@ describe("Firebase delivery", () => {
     queue(s);
     await deliver(s);
     expect(s.host.plane.notifications.channels(device)).toEqual([]);
+  });
+
+  it("delivers ringing reminder triggers and agent ring calls with data.ring, high urgency, and bypasses active presence", async () => {
+    const gw = new FakeNotifyGateway();
+    server = await startSignedIn({
+      gatewayUrl: "http://gateway.test",
+      fetchImpl: gw.fetch,
+      config: { mode: "faux", fcmEnabled: true },
+    });
+    const s = server;
+    await s.client.post("/api/devices/current/channels", { kind: "fcm", token: "phone-token" });
+    await s.client.post("/api/devices/current/presence", { visible: true });
+
+    // Reminder trigger with ring: true bypasses presence and sets ring: "1" + urgency: "high".
+    const T = s.host.plane.triggers;
+    const t = T.store.create({
+      agentId: s.host.plane.store.agents.defaultAgentId()!,
+      createdBySessionId: null,
+      fields: {
+        name: "Take meds",
+        start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } },
+        action: { kind: "notify", message: "Time for meds", ring: true },
+        landing: "new",
+        report: "on_change",
+        hideInList: true,
+        latenessMinutes: 120,
+        catchUp: "once",
+        overlap: "skip",
+        profile: "standard",
+        allow: [],
+      },
+    });
+    T.scheduler.tick(T.store.row(t.id)!.next_fire_at! + 60_000);
+    await deliver(s);
+    const reminderSend = await until(
+      () => gw.sent("/notify/fcm/send").find((c) => c.body.data.title === "Take meds"),
+      10_000,
+      "ring reminder FCM send",
+    );
+    expect(reminderSend.body).toMatchObject({
+      token: "phone-token",
+      urgency: "high",
+      data: {
+        event: "trigger_report",
+        title: "Take meds",
+        body: "Time for meds",
+        ring: "1",
+      },
+    });
+
+    // Non-ringing notification stays held while the device is visible.
+    queue(s, { title: "Quiet note", body: "Not urgent" });
+    await deliver(s);
+    expect(gw.sent("/notify/fcm/send").some((c) => c.body.data.title === "Quiet note")).toBe(false);
+
+    // Agent ring tool queues event: "ring" with ring: true, deduplicates by callId, and respects hidden previews.
+    const id = await chat(s);
+    await say(s, id, tool("ring", { message: "Server disk is full", title: "Disk alert" }));
+    const ringSend = await until(
+      () => gw.sent("/notify/fcm/send").find((c) => c.body.data.event === "ring"),
+      10_000,
+      "agent ring FCM send",
+    );
+    expect(ringSend.body).toMatchObject({
+      token: "phone-token",
+      urgency: "high",
+      data: {
+        event: "ring",
+        sessionId: id,
+        title: "Disk alert",
+        body: "Server disk is full",
+        ring: "1",
+      },
+    });
+    expect(gw.sent("/notify/fcm/send").filter((c) => c.body.data.event === "ring")).toHaveLength(1);
+
+    // Empty message is refused by the ring tool.
+    await say(s, id, tool("ring", { message: "   " }));
+    await settled(s, id, 2);
+    expect(gw.sent("/notify/fcm/send").filter((c) => c.body.data.event === "ring")).toHaveLength(1);
+
+    // Hidden previews redact the ring body.
+    await s.client.call("PUT", "/api/notifications/preview", { body: { preview: false } });
+    s.host.plane.store.tx(() =>
+      s.host.plane.store.queueNotify({
+        event: "ring",
+        sessionId: id,
+        title: "Private ring",
+        body: "Secret ring details",
+        ring: true,
+        dedupe: "ring-priv-2",
+      }),
+    );
+    await deliver(s);
+    const hiddenSend = gw.sent("/notify/fcm/send").find((c) => c.body.data.title === "Private ring");
+    expect(hiddenSend?.body.data).toMatchObject({
+      event: "ring",
+      body: "Rei is trying to reach you with an urgent alert.",
+      ring: "1",
+    });
   });
 });
 

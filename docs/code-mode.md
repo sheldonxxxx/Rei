@@ -28,7 +28,7 @@ Every built-in tool names its callers explicitly (`apps/server/src/pi/callers.ts
 | `codemode` | A script does not start scripts. |
 | `search_capabilities`, `use_skill` | They change what the model is offered or loaded; a script has no context to load into. |
 | `show_surface`, `update_surface`, `browser_takeover` | They open UI or wait on the user. |
-| `start_session`, `message_session`, `cancel_session`, `dismiss_event`, `report` | They start or steer sessions, report back to a parent, or dismiss events. |
+| `start_session`, `message_session`, `cancel_session`, `dismiss_event`, `report`, `ring` | They start or steer sessions, report back to a parent, dismiss events, or ring the user's devices. |
 | `create_trigger`, `update_trigger`, `delete_trigger` | They change scheduled and event-driven runs. |
 | `save_skill`, `create_plugin`, `update_plugin` | They change skills and plugins. |
 | `video_read` | Returns extracted video frames and hidden audio slice markers directly for the model's multimodal perception. |

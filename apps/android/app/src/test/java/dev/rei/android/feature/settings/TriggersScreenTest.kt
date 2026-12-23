@@ -34,6 +34,14 @@ class TriggersScreenTest {
     @Test
     fun reminderDestinationTakesPrecedenceOverAgentReportSettings() {
         assertEquals(R.string.settings_triggers_results_reminder, trigger("active", "notify").resultDestination)
+        val ringing = Json.parseToJsonElement(
+            """{"id":"t","name":"Meds","agentId":"a1","start":{"kind":"event"},"startText":"","action":{"kind":"notify","message":"Take meds","ring":true},
+            "landing":"new","ongoingSessionId":null,"report":"on_change","hideInList":true,"latenessMinutes":0,"catchUp":"once",
+            "overlap":"skip","profile":"standard","allow":[],"status":"active","pausedReason":null,"failures":0,"nextRunAt":null,
+            "lastEventAt":null,"lastRun":null,"createdAt":1,"updatedAt":1}""",
+        ).jsonObject.triggerItem()
+        assertTrue(ringing.ring)
+        assertEquals(R.string.settings_triggers_results_reminder_ring, ringing.resultDestination)
         val event = trigger("active", "prompt")
         assertEquals(R.string.settings_triggers_results_changes, event.resultDestination)
         assertTrue(event.hideInList)

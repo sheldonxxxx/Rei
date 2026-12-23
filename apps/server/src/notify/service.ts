@@ -73,6 +73,7 @@ const HIDDEN_BODY: Record<NotifyPayload["event"], string> = {
   session_done: "A chat has a new reply.",
   backup_failed: "A backup needs attention.",
   system_problem: "Something in Rei needs attention.",
+  ring: "Rei is trying to reach you with an urgent alert.",
 };
 
 /** The payload as sent: unchanged, or with its body replaced when previews are hidden. */
@@ -411,6 +412,7 @@ export class NotificationService {
                 title: payload.title,
                 body: payload.body,
                 deviceId: sub.device_id ?? "",
+                ...(payload.ring ? { ring: "1" } : {}),
               },
               ...settings,
             })
@@ -469,13 +471,20 @@ export class NotificationService {
     return run.catch(() => undefined);
   }
 
+  #isRingRow(row: OutboxRow): boolean {
+    try {
+      return (JSON.parse(row.payload) as Partial<NotifyPayload>).ring === true;
+    } catch {
+      return false;
+    }
+  }
+
   async #pass(): Promise<void> {
     if (this.#stopped) return;
     const rows = this.#d.store.pendingOutbox("notify");
     if (rows.length === 0 || !this.#d.gatewayUrl) return;
-    if (this.#present()) return;
     for (const row of rows) {
-      if (this.#present()) return;
+      if (this.#present() && !this.#isRingRow(row)) continue;
       try {
         await this.#deliverRow(row);
       } catch (error) {
@@ -514,7 +523,7 @@ export class NotificationService {
       const result = await this.#sendPush(
         dest.sub,
         payload,
-        payload.event === "approval" || payload.event === "takeover",
+        payload.event === "approval" || payload.event === "takeover" || payload.ring === true,
       );
       // A device can rotate or revoke its channel while the gateway request is in flight.
       if (!this.#db.get("SELECT id FROM push_subscriptions WHERE id = ?", dest.sub.id)) {
