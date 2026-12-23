@@ -456,6 +456,8 @@ fun SpaceDetailScreen(
                             offlineStore = container.offlineStore,
                             driveCache = driveCache,
                             offline = state.offline,
+                            outerCanScrollDown = { scrollState.canScrollForward },
+                            outerCanScrollUp = { scrollState.canScrollBackward },
                         )
                     }
                 }

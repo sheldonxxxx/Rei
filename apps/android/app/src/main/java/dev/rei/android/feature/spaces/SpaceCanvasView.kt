@@ -7,7 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -16,6 +19,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.view.NestedScrollingChild3
+import androidx.core.view.NestedScrollingChildHelper
+import androidx.core.view.ViewCompat
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -68,6 +74,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +151,8 @@ fun SpaceCanvasView(
     offlineStore: OfflineReadCache? = null,
     driveCache: DriveCache? = null,
     offline: Boolean = false,
+    outerCanScrollDown: () -> Boolean = { false },
+    outerCanScrollUp: () -> Boolean = { false },
 ) {
     val context = LocalContext.current
     val space = detail.space
@@ -229,6 +238,8 @@ fun SpaceCanvasView(
         onResize = { height -> canvasHeight = height },
         onRuntimeError = { message -> runtimeError = message },
         onRenderGone = { crashed = true },
+        outerCanScrollDown = outerCanScrollDown,
+        outerCanScrollUp = outerCanScrollUp,
     )
     val latest = rememberUpdatedState(bindings)
 
@@ -343,6 +354,8 @@ private data class CanvasBindings(
     val onResize: (Int) -> Unit,
     val onRuntimeError: (String) -> Unit,
     val onRenderGone: () -> Unit,
+    val outerCanScrollDown: () -> Boolean,
+    val outerCanScrollUp: () -> Boolean,
 )
 
 private data class CanvasStrings(
@@ -377,46 +390,275 @@ private fun jsLiteral(value: JsonElement): String =
 
 /**
  * WebView subclass that claims parent scroll interception during multi-touch pinch, while zoomed in, or during
- * horizontal diagram pans, while letting ordinary 100% vertical scrolls reach the outer Space scroll container.
+ * horizontal diagram pans, and coordinates vertical scrolling with an enclosing Compose scroll container via
+ * [NestedScrollingChild3] so tall Canvases (past [CanvasMaxHeightDp]) and inner scrollable elements can scroll.
  */
-private class ZoomableCanvasWebView(
+internal class ZoomableCanvasWebView(
     context: Context,
     private val isZoomed: () -> Boolean,
-) : WebView(context) {
-    private var downX = 0f
-    private var downY = 0f
-    private var horizontalClaim = false
+    private val outerCanScrollDown: () -> Boolean = { false },
+    private val outerCanScrollUp: () -> Boolean = { false },
+) : WebView(context), NestedScrollingChild3 {
+    private enum class GestureMode { Undecided, WebView, OuterScroll }
+
+    private val childHelper = NestedScrollingChildHelper(this)
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val minFlingVelocity = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+    private val maxFlingVelocity = ViewConfiguration.get(context).scaledMaximumFlingVelocity
+    private val nestedConsumed = IntArray(2)
+    private val nestedOffset = IntArray(2)
+    private var velocityTracker: VelocityTracker? = null
+    private var gestureMode = GestureMode.Undecided
+    private var downRawX = 0f
+    private var downRawY = 0f
+    private var lastRawY = 0f
+    private var webViewCancelled = false
+    private var startedWebViewRootScroll = false
+
+    init {
+        isNestedScrollingEnabled = true
+    }
+
+    override fun setNestedScrollingEnabled(enabled: Boolean) {
+        childHelper.isNestedScrollingEnabled = enabled
+    }
+
+    override fun isNestedScrollingEnabled(): Boolean = childHelper.isNestedScrollingEnabled
+
+    override fun startNestedScroll(axes: Int): Boolean = childHelper.startNestedScroll(axes)
+
+    override fun startNestedScroll(axes: Int, type: Int): Boolean = childHelper.startNestedScroll(axes, type)
+
+    override fun stopNestedScroll() {
+        childHelper.stopNestedScroll()
+    }
+
+    override fun stopNestedScroll(type: Int) {
+        childHelper.stopNestedScroll(type)
+    }
+
+    override fun hasNestedScrollingParent(): Boolean = childHelper.hasNestedScrollingParent()
+
+    override fun hasNestedScrollingParent(type: Int): Boolean = childHelper.hasNestedScrollingParent(type)
+
+    override fun dispatchNestedScroll(
+        dxConsumed: Int,
+        dyConsumed: Int,
+        dxUnconsumed: Int,
+        dyUnconsumed: Int,
+        offsetInWindow: IntArray?,
+    ): Boolean = childHelper.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow)
+
+    override fun dispatchNestedScroll(
+        dxConsumed: Int,
+        dyConsumed: Int,
+        dxUnconsumed: Int,
+        dyUnconsumed: Int,
+        offsetInWindow: IntArray?,
+        type: Int,
+    ): Boolean = childHelper.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type)
+
+    override fun dispatchNestedScroll(
+        dxConsumed: Int,
+        dyConsumed: Int,
+        dxUnconsumed: Int,
+        dyUnconsumed: Int,
+        offsetInWindow: IntArray?,
+        type: Int,
+        consumed: IntArray,
+    ) {
+        childHelper.dispatchNestedScroll(dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed, offsetInWindow, type, consumed)
+    }
+
+    override fun dispatchNestedPreScroll(
+        dx: Int,
+        dy: Int,
+        consumed: IntArray?,
+        offsetInWindow: IntArray?,
+    ): Boolean = childHelper.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow)
+
+    override fun dispatchNestedPreScroll(
+        dx: Int,
+        dy: Int,
+        consumed: IntArray?,
+        offsetInWindow: IntArray?,
+        type: Int,
+    ): Boolean = childHelper.dispatchNestedPreScroll(dx, dy, consumed, offsetInWindow, type)
+
+    override fun dispatchNestedFling(velocityX: Float, velocityY: Float, consumed: Boolean): Boolean =
+        childHelper.dispatchNestedFling(velocityX, velocityY, consumed)
+
+    override fun dispatchNestedPreFling(velocityX: Float, velocityY: Float): Boolean =
+        childHelper.dispatchNestedPreFling(velocityX, velocityY)
+
+    private fun addScreenMovement(event: MotionEvent) {
+        val copy = MotionEvent.obtain(event)
+        try {
+            copy.setLocation(event.rawX, event.rawY)
+            velocityTracker?.addMovement(copy)
+        } finally {
+            copy.recycle()
+        }
+    }
+
+    private fun cancelWebViewTouch(event: MotionEvent) {
+        if (webViewCancelled) return
+        webViewCancelled = true
+        val cancel = MotionEvent.obtain(event)
+        try {
+            cancel.action = MotionEvent.ACTION_CANCEL
+            super.onTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
+    }
+
+    private fun dispatchOuterScroll(dy: Int) {
+        if (dy == 0) return
+        nestedConsumed[0] = 0
+        nestedConsumed[1] = 0
+        dispatchNestedPreScroll(0, dy, nestedConsumed, nestedOffset, ViewCompat.TYPE_TOUCH)
+        val preConsumedY = nestedConsumed[1]
+        val unconsumed = dy - preConsumedY
+        if (unconsumed != 0) {
+            nestedConsumed[0] = 0
+            nestedConsumed[1] = 0
+            dispatchNestedScroll(0, preConsumedY, 0, unconsumed, nestedOffset, ViewCompat.TYPE_TOUCH, nestedConsumed)
+            val remaining = unconsumed - nestedConsumed[1]
+            if (remaining > 0 && canScrollVertically(1)) {
+                scrollBy(0, remaining)
+            }
+        }
+    }
+
+    private fun resetTouchState() {
+        stopNestedScroll(ViewCompat.TYPE_TOUCH)
+        velocityTracker?.recycle()
+        velocityTracker = null
+        gestureMode = GestureMode.Undecided
+        webViewCancelled = false
+        startedWebViewRootScroll = false
+        parent?.requestDisallowInterceptTouchEvent(false)
+    }
+
+    override fun onDetachedFromWindow() {
+        resetTouchState()
+        super.onDetachedFromWindow()
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                horizontalClaim = false
-                if (isZoomed()) parent?.requestDisallowInterceptTouchEvent(true)
+                velocityTracker?.recycle()
+                velocityTracker = VelocityTracker.obtain()
+                addScreenMovement(event)
+                downRawX = event.rawX
+                downRawY = event.rawY
+                lastRawY = event.rawY
+                webViewCancelled = false
+                startedWebViewRootScroll = false
+                gestureMode = if (isZoomed()) GestureMode.WebView else GestureMode.Undecided
+                parent?.requestDisallowInterceptTouchEvent(true)
+                startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_TOUCH)
+                return super.onTouchEvent(event)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                stopNestedScroll(ViewCompat.TYPE_TOUCH)
+                gestureMode = GestureMode.WebView
                 parent?.requestDisallowInterceptTouchEvent(true)
+                return super.onTouchEvent(event)
             }
             MotionEvent.ACTION_MOVE -> {
+                addScreenMovement(event)
                 if (event.pointerCount >= 2 || isZoomed()) {
+                    gestureMode = GestureMode.WebView
                     parent?.requestDisallowInterceptTouchEvent(true)
-                } else if (!horizontalClaim) {
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (abs(dx) > abs(dy) && abs(dx) > 8f && canScrollHorizontally(if (dx < 0) 1 else -1)) {
-                        horizontalClaim = true
-                        parent?.requestDisallowInterceptTouchEvent(true)
+                    lastRawY = event.rawY
+                    return super.onTouchEvent(event)
+                }
+                val totalDx = event.rawX - downRawX
+                val totalDy = event.rawY - downRawY
+                val dy = (lastRawY - event.rawY).roundToInt()
+                lastRawY -= dy.toFloat()
+                return when (gestureMode) {
+                    GestureMode.Undecided -> {
+                        if (abs(totalDx) <= touchSlop && abs(totalDy) <= touchSlop) {
+                            super.onTouchEvent(event)
+                        } else if (abs(totalDx) > abs(totalDy)) {
+                            gestureMode = GestureMode.WebView
+                            stopNestedScroll(ViewCompat.TYPE_TOUCH)
+                            super.onTouchEvent(event)
+                        } else {
+                            val scrollDir = if (totalDy < 0f) 1 else -1
+                            when (
+                                resolveCanvasVerticalScrollTarget(
+                                    scrollDirection = scrollDir,
+                                    webCanScrollDown = canScrollVertically(1),
+                                    webCanScrollUp = canScrollVertically(-1),
+                                    outerCanScrollDown = outerCanScrollDown(),
+                                    outerCanScrollUp = outerCanScrollUp(),
+                                )
+                            ) {
+                                CanvasVerticalScrollTarget.WebView -> {
+                                    gestureMode = GestureMode.WebView
+                                    startedWebViewRootScroll = canScrollVertically(scrollDir)
+                                    super.onTouchEvent(event)
+                                }
+                                CanvasVerticalScrollTarget.Outer -> {
+                                    gestureMode = GestureMode.OuterScroll
+                                    cancelWebViewTouch(event)
+                                    dispatchOuterScroll(dy)
+                                    true
+                                }
+                            }
+                        }
+                    }
+                    GestureMode.WebView -> {
+                        if (startedWebViewRootScroll && dy < 0 && !canScrollVertically(-1) && outerCanScrollUp()) {
+                            cancelWebViewTouch(event)
+                            gestureMode = GestureMode.OuterScroll
+                            dispatchOuterScroll(dy)
+                            true
+                        } else {
+                            super.onTouchEvent(event)
+                        }
+                    }
+                    GestureMode.OuterScroll -> {
+                        dispatchOuterScroll(dy)
+                        true
                     }
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                horizontalClaim = false
-                parent?.requestDisallowInterceptTouchEvent(false)
+            MotionEvent.ACTION_UP -> {
+                return if (gestureMode == GestureMode.OuterScroll) {
+                    addScreenMovement(event)
+                    velocityTracker?.computeCurrentVelocity(1000, maxFlingVelocity.toFloat())
+                    val flingVy = -(velocityTracker?.yVelocity ?: 0f)
+                    if (abs(flingVy) >= minFlingVelocity) {
+                        if (flingVy > 0f && !outerCanScrollDown() && canScrollVertically(1)) {
+                            flingScroll(0, flingVy.roundToInt())
+                        } else if (!dispatchNestedPreFling(0f, flingVy)) {
+                            dispatchNestedFling(0f, flingVy, false)
+                        }
+                    }
+                    resetTouchState()
+                    true
+                } else {
+                    val handled = super.onTouchEvent(event)
+                    resetTouchState()
+                    handled
+                }
             }
+            MotionEvent.ACTION_CANCEL -> {
+                if (!webViewCancelled) {
+                    super.onTouchEvent(event)
+                }
+                resetTouchState()
+                return true
+            }
+            else -> return super.onTouchEvent(event)
         }
-        return super.onTouchEvent(event)
     }
 }
 
@@ -520,7 +762,16 @@ private class CanvasHost(
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(context: Context): WebView {
-        val view = ZoomableCanvasWebView(context) { zoomRatio > 1.02f }
+        val view = ZoomableCanvasWebView(
+            context = context,
+            isZoomed = { zoomRatio > 1.02f },
+            outerCanScrollDown = { bindings.value.outerCanScrollDown() },
+            outerCanScrollUp = { bindings.value.outerCanScrollUp() },
+        )
+        view.layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
         view.settings.apply {
             javaScriptEnabled = true
             allowFileAccess = false
