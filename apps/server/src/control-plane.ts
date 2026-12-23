@@ -639,7 +639,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     host: {
       treeCreated: (treeId) => adapter.createTreeFolder(treeId),
       kick: (id) => adapter.kick(id),
-      noteInHome: (id, requestId, text, trigger) => adapter.noteInHome(id, requestId, text, trigger),
+      noteInHome: (id, requestId, text, trigger, at) => adapter.noteInHome(id, requestId, text, trigger, at),
     },
     skills: skillStore,
     spaces,

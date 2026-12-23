@@ -19,7 +19,7 @@ export interface TriggerHost {
   /** Start dispatching a session's unsent runs. */
   kick(sessionId: string): void;
   /** Deliver a background result as a home-assistant turn, or append a context-only note. Idempotent by requestId. */
-  noteInHome(sessionId: string, requestId: string, text: string, trigger?: TriggerMessage): Promise<void>;
+  noteInHome(sessionId: string, requestId: string, text: string, trigger?: TriggerMessage, at?: number): Promise<void>;
 }
 
 export interface RunnerDeps {
@@ -453,7 +453,11 @@ export class TriggerRunner {
       }
     }
     if (text === null && extra === null) return;
-    const line = `[Trigger "${trigger.name}"]${text !== null ? ` ${result?.text ?? text}` : ""}${extra !== null ? `\n${extra}` : ""}`;
+    const body = `${text !== null ? ` ${result?.text ?? text}` : ""}${extra !== null ? `\n${extra}` : ""}`;
+    const line =
+      kind === "notify"
+        ? `[Reminder already shown to user: "${trigger.name}"]${body}`
+        : `[Trigger "${trigger.name}"]${body}`;
     app.queueHomeNote({
       sessionId: home,
       requestId: `trigger:${run.id}:${kind}`,
@@ -491,7 +495,7 @@ export class TriggerRunner {
       };
       if (!note.sessionId || !note.requestId || note.text === undefined || !app.sessions.getSessionRow(note.sessionId))
         return app.finishOutbox(row.id, "dropped");
-      await host.noteInHome(note.sessionId, note.requestId, note.text, note.trigger);
+      await host.noteInHome(note.sessionId, note.requestId, note.text, note.trigger, row.created_at);
       app.finishOutbox(row.id, "delivered");
     } catch (error) {
       log.error("trigger.note_failed", { error: error instanceof Error ? error.name : "error" });

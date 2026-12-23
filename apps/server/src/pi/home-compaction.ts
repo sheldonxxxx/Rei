@@ -12,6 +12,7 @@ import type { Ledger } from "../conversation/ledger.ts";
 export const HOME_COMPACTION_FOCUS =
   "Keep a concise working summary for this ongoing chat. Preserve active topics, user decisions and constraints, " +
   "open questions, next actions, and exact identifiers needed to resume. Fold in the previous summary. " +
+  'Do not record "today" or a "current date" in the summary; anchor relative dates from earlier turns ("today", "tonight", "tomorrow") to explicit YYYY-MM-DD dates. ' +
   "Omit superseded details and bulky tool output. Aim for at most 1,200 tokens.";
 
 export const IDLE_COMPACTION_FOCUS = `${HOME_COMPACTION_FOCUS} Preserve the wording of recent human decisions and requests that fall outside the verbatim window.`;

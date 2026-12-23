@@ -1,6 +1,7 @@
 import type { Trigger, TriggerMessage } from "@rei/protocol";
 import { TRIGGER_LIMITS } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { saveTimeZone } from "../src/pi/clock-context.ts";
 import { allowMatches } from "../src/pi/policy-ext.ts";
 import { REPORT_SUMMARY_MAX } from "../src/store/store.ts";
 import type { TriggerFields } from "../src/triggers/spec.ts";
@@ -515,7 +516,37 @@ describe("trigger runs", () => {
     await T().runner.idle();
     await say(server, home(), "hi");
     await settled(server, home());
-    expect(stepPayloads(server, home()).at(-1)).toContain('[Trigger \\"Rent\\"] Pay the rent');
+    expect(stepPayloads(server, home()).at(-1)).toMatch(
+      /\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\] \[Reminder already shown to user: \\"Rent\\"\] Pay the rent/,
+    );
+  });
+
+  it("stamps an earlier-day notify reminder and a later-day user message with their own local times while keeping UI text clean", async () => {
+    server = await startSignedIn();
+    saveTimeZone(plane().store, "Asia/Macau");
+    const day1 = Date.UTC(2026, 11, 22, 10, 30); // 2026-12-22 Tue 18:30 Asia/Macau
+    const day2 = Date.UTC(2026, 11, 23, 1, 21); // 2026-12-23 Wed 09:21 Asia/Macau
+    server.clock.offset = day1 - 60_000 - Date.now();
+    const t = make({
+      name: "Live stream",
+      start: { kind: "schedule", schedule: { kind: "once", at: "2026-12-22T18:30", timeZone: "Asia/Macau" } },
+      action: { kind: "notify", message: "Watch the live show" },
+    });
+    server.clock.offset = day1 - Date.now();
+    T().scheduler.tick(server.clock.now());
+    expect(runsOf(t.id)).toHaveLength(1);
+    await T().runner.idle();
+    server.clock.offset = day2 - Date.now();
+    await say(server, home(), "What is on this morning?");
+    await settled(server, home());
+    const payload = stepPayloads(server, home()).at(-1)!;
+    expect(payload).toContain(
+      '[2026-12-22 Tue 18:30] [Reminder already shown to user: \\"Live stream\\"] Watch the live show',
+    );
+    expect(payload).toContain("[2026-12-23 Wed 09:21]\\nWhat is on this morning?");
+    const ui = (await detail(server, home())).messages;
+    expect(ui.find((m) => m.role === "user")?.text).toBe("What is on this morning?");
+    expect(ui.find((m) => m.role === "trigger")?.trigger?.text).toBe("Watch the live show");
   });
 
   it("a failed run says so in the home chat", async () => {
@@ -1159,7 +1190,11 @@ describe("home lines survive a crash (outbox)", () => {
     ).toEqual(["delivered"]);
     await say(server, home(), "hi");
     await settled(server, home());
-    const seen = stepPayloads(server, home()).filter((p) => p.includes('[Trigger \\"Rent\\"] Pay the rent'));
+    const seen = stepPayloads(server, home()).filter((p) =>
+      /\[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\] \[Reminder already shown to user: \\"Rent\\"\] Pay the rent/.test(
+        p,
+      ),
+    );
     expect(seen.length).toBeGreaterThan(0);
     // Delivering it again (at-least-once) adds no second line: the request id makes it idempotent.
     plane().store.db.run("UPDATE outbox SET state = 'pending', delivered_at = NULL WHERE kind = 'home_note'");

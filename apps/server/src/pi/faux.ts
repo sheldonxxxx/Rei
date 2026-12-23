@@ -6,6 +6,7 @@ import {
   fauxText,
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
+import { stripInputTimestamp } from "../util/time.ts";
 import { liveSurface, surfaceDirectives } from "./faux-surfaces.ts";
 
 /**
@@ -44,9 +45,10 @@ type AnyMessage = { role: string; content?: unknown };
 export function lastUserText(messages: readonly AnyMessage[]): string {
   const last = [...messages].reverse().find((m) => m.role === "user");
   if (!last) return "";
-  if (typeof last.content === "string") return last.content;
-  if (Array.isArray(last.content)) return last.content.map((c: { text?: string }) => c.text ?? "").join("");
-  return "";
+  let text = "";
+  if (typeof last.content === "string") text = last.content;
+  else if (Array.isArray(last.content)) text = last.content.map((c: { text?: string }) => c.text ?? "").join("");
+  return stripInputTimestamp(text);
 }
 
 const MARKDOWN_SAMPLE = [

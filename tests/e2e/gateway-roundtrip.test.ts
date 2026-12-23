@@ -85,7 +85,8 @@ describe("end to end: control plane → gateway → upstream", () => {
 
     expect(run.status).toBe("completed");
     const reply = d.messages.find((m: { runId: string; role: string }) => m.runId === run.id && m.role === "assistant");
-    expect(reply).toMatchObject({ status: "complete", text: "echo: hello from e2e" });
+    expect(reply).toMatchObject({ status: "complete" });
+    expect(reply.text).toMatch(/^echo: \[\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\]\nhello from e2e$/);
 
     // The upstream saw the real access token, never the stand-in or our own headers.
     const seenUpstream = () => rig.fake.requests.filter((r) => r.json?.model);
