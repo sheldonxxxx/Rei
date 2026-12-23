@@ -14,7 +14,7 @@ describe("stack lifecycle commands", () => {
     const rig = makeRig();
 
     expect(await lifecycle(rig.ctx, action as LifecycleAction, { all })).toBe(0);
-    expect(rig.stack.compose).toEqual(composeCommands);
+    expect(rig.stack.mutating).toEqual(composeCommands);
     expect(rig.out.text).toContain(action === "stop" ? "Its data is preserved" : "Rei services");
     expect(rig.out.text.includes("was left running")).toBe(action !== "start" && !all);
   });
@@ -49,6 +49,29 @@ describe("stack lifecycle commands", () => {
     expect(rig.out.text).toContain("rei_garage-meta, rei_qdrant-data");
     expect(rig.out.text).toContain("./rei setup");
     expect(rig.stack.mutating).toEqual([]);
+  });
+
+  it.each(["start", "restart"] as const)(
+    "%s says so when a healthy storage service does not answer",
+    async (action) => {
+      const rig = makeRig({ storageUnreachable: ["garage"] });
+
+      expect(await lifecycle(rig.ctx, action)).toBe(1);
+      expect(rig.out.text).toContain("But not everything works yet:");
+      expect(rig.out.text).toContain("the control plane cannot reach rei-garage:3900 (the object store)");
+      expect(rig.out.text).toContain("--no-deps garage");
+      expect(rig.out.text).not.toContain("rei-qdrant");
+    },
+  );
+
+  it("start waits for a storage service that has only just started; stop does not ask", async () => {
+    const late = makeRig({ storageUnreachable: ["garage"], storageLatePolls: 3 });
+    expect(await lifecycle(late.ctx, "start")).toBe(0);
+    expect(late.out.text).toContain("Rei services started.");
+
+    const stopped = makeRig({ storageUnreachable: ["garage"] });
+    expect(await lifecycle(stopped.ctx, "stop")).toBe(0);
+    expect(stopped.stack.compose.some((c) => c.startsWith("exec"))).toBe(false);
   });
 
   it("does not start Rei when the shared services fail to start", async () => {

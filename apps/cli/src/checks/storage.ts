@@ -25,7 +25,7 @@ export async function storageReach(ctx: Ctx, target: Target): Promise<CheckResul
   if (!services.includes("garage") || !services.includes("qdrant")) return skip("this stack has no storage services");
   const where = `${target.host}:${target.port}`;
   const probe = await ctx.compose
-    .exec("control", ["sh", "-c", `nc -z -w 2 ${target.host} ${target.port} && echo yes || echo no`])
+    .exec("control", ["sh", "-c", `nc -z -w 2 ${target.host} ${target.port} 2>&1 && echo yes || echo no`])
     .catch(() => undefined);
   if (!probe)
     return fail(
@@ -34,13 +34,31 @@ export async function storageReach(ctx: Ctx, target: Target): Promise<CheckResul
     );
   if (probe.code === 0 && probe.stdout.includes("yes"))
     return ok(`the control plane reaches ${where} (${target.what})`);
+  const detail = `the control plane cannot reach ${where} (${target.what})`;
+  // The name resolves only while both containers are on the network, so with it the service itself is not listening. Its
+  // container can be healthy all the same: Garage's image has no tool that could try the S3 port, so its health check asks
+  // over RPC, and Garage runs on without the S3 port when it could not open it.
+  if (!/bad address/.test(probe.stdout))
+    return fail(
+      detail,
+      `${target.service} is on the network but nothing answers there: see ${ctx.shared.command(`logs ${target.service}`)}, then recreate it — ${ctx.shared.command(`up -d --force-recreate --no-deps ${target.service}`)}`,
+    );
   return fail(
-    `the control plane cannot reach ${where} (${target.what})`,
+    detail,
     `storage is Dodai's (${networkName(ctx, "storage")}, private by design): ./rei start brings Dodai up first; if control is not on the network, recreate it — ${ctx.compose.command("up -d --force-recreate --no-deps control")}`,
   );
 }
 
 export const storageTargets = TARGETS;
+
+/** Every storage service, tried from the control plane; keeps trying for a few seconds, for one that has only just started. */
+export async function storageAnswers(ctx: Ctx, tries = 5): Promise<{ target: Target; result: CheckResult }[]> {
+  for (let left = tries; ; left--) {
+    const all = await Promise.all(TARGETS.map(async (target) => ({ target, result: await storageReach(ctx, target) })));
+    if (left <= 1 || all.every(({ result }) => result.status !== "fail")) return all;
+    await ctx.clock.sleep(1_000);
+  }
+}
 
 /** Dodai's storage, seen from the host: the external volumes exist and Dodai did not create them, no Garage or Qdrant is left in Rei's project, and callers' network exists. Read-only. */
 export async function storageRows(ctx: Ctx): Promise<Row[]> {

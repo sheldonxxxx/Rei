@@ -3,6 +3,7 @@
 
 import { authState } from "../checks/app.ts";
 import { judge } from "../checks/stack.ts";
+import { storageAnswers } from "../checks/storage.ts";
 import type { PsRow } from "../compose.ts";
 import type { Ctx } from "../ctx.ts";
 import { appUrls, composeFor, ps } from "../ctx.ts";
@@ -39,15 +40,24 @@ export async function status(ctx: Ctx, opts: { json: boolean }): Promise<number>
     return 0;
   }
 
+  // A storage container can be healthy and still not answer Rei (see storageReach), so a healthy one is tried too.
+  const storage = rows.some((r) => r.service === "control" && r.state === "running")
+    ? await storageAnswers(ctx, 1)
+    : [];
   const out: Row[] = [];
-  for (const r of [...rows].sort((a, b) => a.service.localeCompare(b.service)))
+  for (const r of [...rows].sort((a, b) => a.service.localeCompare(b.service))) {
+    const judged = judge(r.service, r, `see ${composeFor(ctx, r.service).command(`logs ${r.service}`)}`);
+    const reach = storage.find(({ target }) => target.service === r.service)?.result;
     out.push(
       row(
         `service:${r.service}`,
         r.service,
-        judge(r.service, r, `see ${composeFor(ctx, r.service).command(`logs ${r.service}`)}`),
+        judged.status === "ok" && reach?.status === "fail"
+          ? { ...reach, detail: `${judged.detail}, but ${reach.detail}` }
+          : judged,
       ),
     );
+  }
   if (rows.length === 0) out.push(row("services", "containers", warn("none yet", "run ./rei setup")));
   out.push(
     row(

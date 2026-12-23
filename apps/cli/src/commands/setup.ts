@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { composeVersion, disk, dockerDaemon, nodeVersion, publishPort } from "../checks/preflight.ts";
 import { sandbox } from "../checks/sandbox.ts";
 import { dnsResult, judge } from "../checks/stack.ts";
+import { storageAnswers } from "../checks/storage.ts";
 import { subnetCheck } from "../checks/subnets.ts";
 import type { Ctx } from "../ctx.ts";
 import {
@@ -231,13 +232,16 @@ async function run(
   return code === 0 ? ok("done") : fail(`${failure} (exit ${code})`, fix);
 }
 
-/** Steps 5 and 6. */
+/** Steps 5 and 6, and that the control plane can open both storage services, which their health does not tell. */
 async function ready(ctx: Ctx, report: Report): Promise<boolean> {
   const healthy = ctx.guide
     ? await ctx.guide.task("Waiting for Rei to be ready…", () => waitHealthy(ctx))
     : await waitHealthy(ctx);
   if (!report("healthy", "services healthy", healthy)) return false;
-  return report("dns", "service names", await dnsResult(ctx));
+  if (!report("dns", "service names", await dnsResult(ctx))) return false;
+  for (const { target, result } of await storageAnswers(ctx))
+    if (!report(`storage:${target.service}`, target.service, result)) return false;
+  return true;
 }
 
 /** Every service healthy (or running without a health check), the one-shot ones exited 0. */

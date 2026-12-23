@@ -126,6 +126,12 @@ const names = (doc) =>
       .map(([key, spec]) => [key, spec.name]),
   );
 
+it("Garage listens on IPv4: its networks have no IPv6, and [::] fails on a host with IPv6 off", () => {
+  const config = readFileSync(join(containers, "garage/garage.toml"), "utf8");
+  const s3 = config.slice(config.indexOf("[s3_api]"), config.indexOf("[admin]"));
+  expect(s3).toMatch(/^api_bind_addr = "0\.0\.0\.0:3900"$/m);
+});
+
 describe("the compose files with REI_NET and REI_PROJECT unset", () => {
   const rei = render("compose.yaml");
   const dodai = render("compose.dodai.yaml");

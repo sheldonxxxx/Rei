@@ -52,6 +52,10 @@ const NETWORKS: Record<string, string[]> = {
 export interface StackOptions {
   /** Services the control plane cannot open a connection to (the storage reachability check). */
   storageUnreachable?: string[];
+  /** Of those, the services whose name does not resolve either: the control plane is not on their network. */
+  storageUnresolved?: string[];
+  /** The first this many probes of an unreachable service fail, then it answers (default: it never does). */
+  storageLatePolls?: number;
   services?: string[];
   /** Rows start absent (nothing created yet) and appear healthy after `up`. */
   fresh?: boolean;
@@ -98,6 +102,8 @@ export class FakeStack implements Runner {
   missingAlias: Set<string>;
   /** Each `ps` call counts this down while health reads "starting". */
   startingLeft = 0;
+  /** Probes of an unreachable storage service so far. */
+  private storageProbes = 0;
   /** Scripted answers for non-docker programs (the first one that returns a result wins), so a test never calls a real tool. */
   readonly handlers: ((cmd: string, args: string[], opts?: RunOptions) => RunResult | undefined)[] = [];
   /** Every non-docker program the CLI ran, with its exact paths and arguments. */
@@ -300,7 +306,9 @@ export class FakeStack implements Runner {
     if (argv.join(" ").includes("nc -z")) {
       // `sh -c "nc -z -w 2 <service> <port> && ..."`: the fifth word names the service being probed.
       const host = (argv[2]?.split(/\s+/)[4] ?? "").replace(/^rei-/, "");
-      return this.o.storageUnreachable?.includes(host) ? done("no\n", 0) : done("yes\n", 0);
+      if (this.o.storageUnresolved?.includes(host)) return done(`nc: bad address 'rei-${host}'\nno\n`);
+      if (!this.o.storageUnreachable?.includes(host)) return done("yes\n");
+      return done(this.storageProbes++ >= (this.o.storageLatePolls ?? Number.POSITIVE_INFINITY) ? "yes\n" : "no\n");
     }
     if (argv[0] === "cat")
       return this.o.setupCode === null

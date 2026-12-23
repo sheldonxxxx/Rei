@@ -14,7 +14,9 @@ rpc_bind_addr = "127.0.0.1:3901"
 
 [s3_api]
 s3_region = "garage"
-api_bind_addr = "[::]:3900"
+# IPv4 only, like both of its networks (containers/compose.dodai.yaml). "[::]" would need IPv6 in the host's kernel: with it
+# off, Garage logs one error, runs on without its S3 port and still passes its health check, which asks over RPC.
+api_bind_addr = "0.0.0.0:3900"
 root_domain = ".s3.rei.invalid"
 
 # S3 answers on both networks Garage is on: rei-storage (Rei) and rei-storage-shared (outside callers, each with a key
