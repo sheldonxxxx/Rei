@@ -315,4 +315,43 @@ describe("FloatingAssistant: minimized", () => {
     });
     expect(onLoadEarlier).toHaveBeenCalledTimes(2);
   });
+
+  it("supports replying in compact and expanded floating chat, rendering quotes, and sending replyTo", () => {
+    const { onSend } = setup({
+      messages: [
+        message({ id: "u1", role: "user", status: "complete", text: "first question" }),
+        message({
+          id: "a1",
+          role: "assistant",
+          status: "complete",
+          text: "first answer",
+        }),
+        message({
+          id: "u2",
+          role: "user",
+          status: "complete",
+          text: "second question",
+          replyTo: { messageId: "a1", role: "assistant", preview: "first answer" },
+        }),
+      ],
+    });
+
+    // Compact mode allows replying to the latest assistant reply.
+    fireEvent.click(screen.getByRole("button", { name: "Reply" }));
+    expect(screen.getByText("Replying to Dot")).toBeTruthy();
+    const input = screen.getByLabelText("Message Dot") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "about that reply" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("about that reply", {
+      replyTo: { messageId: "a1", role: "assistant", preview: "first answer" },
+    });
+    expect(screen.queryByText("Replying to Dot")).toBeNull();
+
+    // Expanded mode shows quoted references inside user bubbles and lets you jump/reply.
+    fireEvent.click(screen.getByRole("button", { name: "Expand conversation" }));
+    const history = screen.getByRole("region", { name: "Conversation" });
+    const jump = within(history).getByRole("button", { name: "Jump to referenced message from Dot" });
+    fireEvent.click(jump);
+    expect(history.querySelector('[data-msg-id="a1"]')?.getAttribute("data-flash")).toBe("true");
+  });
 });

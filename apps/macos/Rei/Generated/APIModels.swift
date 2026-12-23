@@ -845,6 +845,7 @@ enum APIModels {
     let attachments: [Attachment]?
     let mentions: [MessageMention]?
     let selectedSkills: [MessageSkill]?
+    let replyTo: MessageReference?
     let `internal`: Bool?
     let id: String
     let sessionId: String
@@ -887,6 +888,14 @@ enum APIModels {
   }
 
   typealias MessagePart = Value
+
+  struct MessageReference: Decodable, Sendable {
+    let messageId: String
+    /// One of: user, assistant.
+    let role: String
+    /// Plain-text preview of the referenced message, at most 200 characters.
+    let preview: String
+  }
 
   struct MessageSkill: Decodable, Sendable {
     let id: String

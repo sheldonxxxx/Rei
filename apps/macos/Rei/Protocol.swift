@@ -110,6 +110,16 @@ struct Approval: Decodable, Identifiable {
   }
 }
 
+struct MessageReference: Decodable, Equatable {
+  let messageId, role, preview: String
+
+  func authorLabel(agentName: String?) -> String {
+    if role == "user" { return "You" }
+    let trimmed = agentName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return trimmed.isEmpty ? "Assistant" : trimmed
+  }
+}
+
 struct Message: Decodable, Identifiable {
   struct Attachment: Decodable, Identifiable {
     let id, name: String
@@ -146,10 +156,55 @@ struct Message: Decodable, Identifiable {
   let steer: Bool?
   var thinking: [String]?
   let mentions, selectedSkills: [Value]?
+  let replyTo: MessageReference?
   let from, report, trigger, memory, surfaceAction: Value?
   /// On a piece of a reply cut at its approval cards: the reply's own id, which Branch and Fork act on.
   var replyID: String?
   var visible: Bool { self.internal != true }
+
+  /// Whether this message can be selected as a single whole-message reply target.
+  var canReference: Bool {
+    guard visible else { return false }
+    if role == "user" {
+      return (from == nil || from == .null) && status != "pending" && status != "aborted"
+    }
+    if role == "assistant" {
+      guard status == "complete" || status == "aborted" else { return false }
+      return !referenceText.isEmpty || !(attachments?.isEmpty ?? true)
+    }
+    return false
+  }
+
+  private var referenceText: String {
+    if let parts, !parts.isEmpty {
+      return parts.compactMap { part in
+        if part.type == "text" {
+          let value = (part.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          return value.isEmpty ? nil : value
+        }
+        let fallback = part.surface?["fallback"].text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return fallback.isEmpty ? nil : fallback
+      }.joined(separator: "\n\n")
+    }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  func makeReference() -> MessageReference {
+    var preview = referenceText
+      .replacingOccurrences(of: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1", options: .regularExpression)
+      .replacingOccurrences(of: #"(?m)^\s*#{1,6}\s+"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"[*`]+"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"(?<!\w)_+|_+(?!\w)"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if preview.isEmpty, let files = attachments, !files.isEmpty {
+      preview = files.count == 1 ? files[0].name : "\(files[0].name) (+\(files.count - 1))"
+    }
+    if preview.count > 200 {
+      preview = String(preview.prefix(199)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+    return MessageReference(messageId: replyID ?? id, role: role == "assistant" ? "assistant" : "user", preview: preview)
+  }
 
   private enum RawKeys: String, CodingKey {
     case approval, parts, versions, takeover, mentions, selectedSkills, from, report, trigger, memory, surfaceAction
@@ -186,6 +241,9 @@ struct Message: Decodable, Identifiable {
     takeover = try raw.decodeIfPresent(Value.self, forKey: .takeover)
     mentions = try raw.decodeIfPresent([Value].self, forKey: .mentions)
     selectedSkills = try raw.decodeIfPresent([Value].self, forKey: .selectedSkills)
+    replyTo = message.replyTo.map {
+      MessageReference(messageId: $0.messageId, role: $0.role, preview: $0.preview)
+    }
     from = try raw.decodeIfPresent(Value.self, forKey: .from)
     report = try raw.decodeIfPresent(Value.self, forKey: .report)
     trigger = try raw.decodeIfPresent(Value.self, forKey: .trigger)

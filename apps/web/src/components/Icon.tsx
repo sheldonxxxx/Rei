@@ -61,6 +61,7 @@ import {
   Plus,
   Presentation,
   Puzzle,
+  Reply,
   RotateCw,
   Search,
   Settings,
@@ -166,6 +167,7 @@ const ICONS = {
   archive: Archive,
   disk: HardDrive,
   plug: Plug,
+  reply: Reply,
   device: MonitorSmartphone,
   zap: Zap,
 } satisfies Record<string, LucideIcon>;

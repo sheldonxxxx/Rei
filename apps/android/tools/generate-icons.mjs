@@ -30,7 +30,7 @@ const FILLED = {
   stop: ["M8.5 6h7A2.5 2.5 0 0 1 18 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 15.5v-7A2.5 2.5 0 0 1 8.5 6z"],
 };
 // Directional icons that mirror their geometry in RTL layouts.
-const AUTO_MIRROR = new Set(["back", "external", "forward", "list", "logout", "sidebar", "spawned", "undo"]);
+const AUTO_MIRROR = new Set(["back", "external", "forward", "list", "logout", "reply", "sidebar", "spawned", "undo"]);
 
 const kebab = (component) =>
   component

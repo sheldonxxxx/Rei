@@ -1,4 +1,4 @@
-import type { Attachment, MessageMention, MessageSkill } from "@rei/protocol";
+import type { Attachment, MessageMention, MessageReference, MessageSkill } from "@rei/protocol";
 
 export interface DraftFile {
   library?: boolean;
@@ -20,6 +20,8 @@ export interface ComposerDraft {
   files: DraftFile[];
   /** Chips for the next message only; absent in drafts saved before skills could be chosen. */
   selectedSkills?: DraftSkill[];
+  /** Selected message reference for the next reply; absent in older drafts. */
+  replyTo?: MessageReference | null;
 }
 let database: Promise<IDBDatabase> | undefined;
 function db(): Promise<IDBDatabase> {
@@ -47,7 +49,7 @@ export async function saveComposerDraft(sessionId: string, draft: ComposerDraft)
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction("drafts", "readwrite");
     const store = transaction.objectStore("drafts");
-    if (draft.text || draft.files.length || draft.mentions.length || draft.selectedSkills?.length)
+    if (draft.text || draft.files.length || draft.mentions.length || draft.selectedSkills?.length || draft.replyTo)
       store.put(draft, sessionId);
     else store.delete(sessionId);
     transaction.oncomplete = () => resolve();

@@ -27,6 +27,7 @@ import type {
   McpProviderPreview,
   Message,
   MessageMention,
+  MessageReference,
   Run,
   Session,
   SessionReport,
@@ -386,6 +387,16 @@ export const MessageMentionSchema = named(
 );
 true satisfies Same<Static<typeof MessageMentionSchema>, MessageMention>;
 
+export const MessageReferenceSchema = named(
+  "MessageReference",
+  obj({
+    messageId: id(),
+    role: oneOf(["user", "assistant"]),
+    preview: str({ description: "Plain-text preview of the referenced message, at most 200 characters." }),
+  }),
+);
+true satisfies Same<Static<typeof MessageReferenceSchema>, MessageReference>;
+
 export const SelectedSkillSchema = named("SelectedSkill", obj({ id: str(), version: int({ minimum: 1 }) }));
 true satisfies Same<Static<typeof SelectedSkillSchema>, SelectedSkill>;
 export const MessageSkillSchema = named("MessageSkill", obj({ id: str(), version: int(), name: str() }));
@@ -464,6 +475,7 @@ export const MessageSchema = named(
     attachments: opt(arr(AttachmentSchema)),
     mentions: opt(arr(MessageMentionSchema)),
     selectedSkills: opt(arr(MessageSkillSchema)),
+    replyTo: opt(MessageReferenceSchema),
     internal: opt(bool()),
     id: id(),
     sessionId: id(),

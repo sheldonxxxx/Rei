@@ -107,6 +107,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
             attachments: action.attachments,
             mentions: action.mentions,
             selectedSkills: action.selectedSkills,
+            ...(action.replyTo ? { replyTo: action.replyTo } : {}),
             createdAt: action.now,
             sending: true,
           },

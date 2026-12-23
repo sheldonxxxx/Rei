@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,6 +85,7 @@ import dev.rei.android.data.ForkKind
 import dev.rei.android.data.Message
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.Session
+import dev.rei.android.data.canReference
 import dev.rei.android.data.offline.ShareHandoffStore
 import dev.rei.android.feature.knowledge.KnowledgePreview
 import dev.rei.android.feature.settings.SettingsPage
@@ -248,6 +250,12 @@ private fun Conversation(
 
     // ---- sheets and dialogs --------------------------------------------------------------------------------------
     var messageSheet by remember { mutableStateOf<String?>(null) }
+    var replyFocusTick by remember { mutableIntStateOf(0) }
+    fun startReply(target: Message) {
+        if (!target.canReference()) return
+        chat.setReplyTo(target)
+        replyFocusTick++
+    }
     var selecting by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Message?>(null) }
     var inspect by remember { mutableStateOf<InspectTarget?>(null) }
@@ -437,6 +445,7 @@ private fun Conversation(
                                         outcomes = outcomes,
                                         chat = chat,
                                         onLongPress = { messageSheet = it.id },
+                                        onReply = ::startReply,
                                         onEdit = { editing = it },
                                         onFork = { confirmFork = it },
                                         onInspectRun = { inspect = InspectTarget(runId = it) },
@@ -517,6 +526,7 @@ private fun Conversation(
                         contextPercent = state.usage?.percent,
                         enabled = state.ready,
                         mentions = state.mentions,
+                        replyTo = state.replyTo,
                         draftCursor = state.draftCursor,
                         busySendMode = state.busySendMode,
                         referenceError = state.referenceError,
@@ -543,6 +553,9 @@ private fun Conversation(
                     onMentionQuery = { mentionQueryOpen = it },
                     onContextSelect = { choice, draft, start, end -> chat.addContext(choice, draft, start, end) },
                     onRemoveContext = chat::removeContext,
+                    onClearReply = chat::clearReplyTo,
+                    onJumpToReply = chat::focusMessage,
+                    replyFocusTick = replyFocusTick,
                     onJumpToApproval = {
                         val pendingId = state.messages.firstOrNull { it.approval?.status == "pending" }?.id
                         if (pendingId != null) chat.focusMessage(pendingId)
@@ -621,6 +634,7 @@ private fun Conversation(
                 actions = MessageSheetActions(
                     onCopy = { copy(message.text); messageSheet = null },
                     onSelectText = { selecting = message.text; messageSheet = null },
+                    onReply = if (message.canReference()) ({ startReply(message); messageSheet = null }) else null,
                     onEdit = if (user && canRewrite) ({ editing = message; messageSheet = null }) else null,
                     onRetry = if (canRewrite) ({ confirmRetry = retryTarget; messageSheet = null }) else null,
                     onFork = if (message.forkable) ({ confirmFork = message; messageSheet = null }) else null,
@@ -650,7 +664,13 @@ private fun Conversation(
     }
     selecting?.let { SelectTextSheet(it) { selecting = null } }
     editing?.let { message ->
-        EditMessageSheet(message.text, onDismiss = { editing = null }, onSend = { chat.edit(message, it); editing = null })
+        EditMessageSheet(
+            initial = message.text,
+            replyTo = message.replyTo,
+            agentName = agentName,
+            onDismiss = { editing = null },
+            onSend = { text, clearReplyTo -> chat.edit(message, text, clearReplyTo = clearReplyTo); editing = null },
+        )
     }
     if (!expanded) {
         inspect?.let {
@@ -772,6 +792,7 @@ private fun TranscriptRow(
     outcomes: Map<String, String>,
     chat: ChatViewModel,
     onLongPress: (Message) -> Unit,
+    onReply: (Message) -> Unit,
     onEdit: (Message) -> Unit,
     onFork: (Message) -> Unit,
     onInspectRun: (String) -> Unit,
@@ -792,8 +813,11 @@ private fun TranscriptRow(
             highlighted = state.focus == item.message.id,
             onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
             steering = item.message.requestId in state.steeringRequests,
+            agentName = agentName,
+            onClickReplyTo = chat::focusMessage,
             actions = UserActions(
                 onCopy = { onCopy(item.message.text) },
+                onReply = if (item.message.canReference()) ({ onReply(item.message) }) else null,
                 onEdit = if (item.message.editable && !state.busy) ({ onEdit(item.message) }) else null,
                 onSwitchVersion = if ((item.message.versions?.count ?: 0) > 1 && !state.busy) ({ next -> chat.switchVersion(item.message, next) }) else null,
                 onUseDraft = if (item.message.status == "aborted") ({ chat.useAsDraft(item.message) }) else null,
@@ -814,6 +838,7 @@ private fun TranscriptRow(
                 continues = item.continues,
                 actions = if (streaming) null else ReplyActions(
                     onCopy = { onCopy(item.whole.text) },
+                    onReply = if (item.whole.canReference()) ({ onReply(item.whole) }) else null,
                     onInspect = message.runId?.takeIf { state.showDetails }?.let { run -> { onInspectRun(run) } },
                     onBranch = if (message.forkable && !state.showDetails) ({ chat.fork(item.whole) }) else null,
                     onFork = if (message.forkable && state.showDetails) ({ onFork(item.whole) }) else null,
@@ -863,6 +888,8 @@ private fun TranscriptRow(
         is TranscriptItem.Pending -> PendingBubble(
             modifier = modifier,
             skills = item.send.skills,
+            replyTo = item.send.replyTo,
+            agentName = agentName,
             text = item.send.text,
             attachments = item.send.attachments,
             failed = item.send.failed,
