@@ -1829,4 +1829,35 @@ describe("ChatView: knowledge quick view", () => {
     expect(screen.queryByRole("complementary", { name: "Knowledge" })).toBeNull();
     expect(document.activeElement).toBe(link);
   });
+
+  it("lets the user reply to a message, sends replyTo, and jumps to the referenced message", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({ messageId: "u2", runId: "r2" });
+    const es = setup({ sendMessage });
+    open(es, session(), [
+      message({ id: "u1", role: "user", status: "complete", text: "Hello Dot" }),
+      message({ id: "a1", role: "assistant", status: "complete", text: "Hi there!" }),
+    ]);
+
+    const replyButtons = screen.getAllByRole("button", { name: "Reply" });
+    fireEvent.click(replyButtons[1]!);
+    expect(screen.getByText("Replying to Dot")).toBeTruthy();
+
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "Follow-up question" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(sendMessage).toHaveBeenCalledWith(
+        "s1",
+        expect.any(String),
+        "Follow-up question",
+        { replyTo: { messageId: "a1", role: "assistant", preview: "Hi there!" } },
+        undefined,
+      ),
+    );
+    expect(screen.queryByText("Replying to Dot")).toBeNull();
+
+    // Clicking the quoted reference inside the pending user bubble jumps to and flashes the target.
+    fireEvent.click(screen.getByRole("button", { name: "Jump to referenced message from Dot" }));
+    expect(document.querySelector('li[data-msg-id="a1"]')?.getAttribute("data-flash")).toBe("true");
+  });
 });

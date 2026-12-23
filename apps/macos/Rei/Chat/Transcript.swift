@@ -457,11 +457,23 @@ private struct ChatMessageRow: View {
         if let via { Text("via " + via).font(.caption).foregroundStyle(Ink.support) }
         ChatTrailing {
           VStack(alignment: .leading, spacing: 8) {
+            if let ref = message.replyTo {
+              ReplyQuoteView(
+                reference: ref,
+                author: ref.authorLabel(agentName: agentName),
+                onJump: { model.targetMessage = ref.messageId }
+              )
+            }
             skillChips
             if !message.text.isEmpty { ChatPlainText(text: message.text, mentions: message.mentions ?? [], model: model) }
             attachments
           }
           .mineBubble()
+          .contextMenu {
+            if canReply {
+              Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply() }
+            }
+          }
         }
         if message.status == "pending" {
           Text(message.steer == true ? "Steering" : "Queued").font(.caption).foregroundStyle(Ink.support)
@@ -545,6 +557,11 @@ private struct ChatMessageRow: View {
       assistantFooter.padding(.top, -6)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
+    .contextMenu {
+      if canReply {
+        Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply() }
+      }
+    }
   }
 
   /// A finished session as one slim line; its result opens under it.
@@ -677,6 +694,20 @@ private struct ChatMessageRow: View {
     hover || isVersioned || (message.role == "assistant" && latest)
   }
 
+  private var agentName: String? {
+    model.agent?.name
+  }
+
+  private var canReply: Bool {
+    model.selection != nil && message.canReference
+  }
+
+  private func selectReply() {
+    guard let id = model.selection, message.canReference else { return }
+    model.replyTo[id] = message.makeReference()
+    room.focusComposer = UUID()
+  }
+
   private var canEdit: Bool { message.role == "user" && message.editable == true && model.selection != nil }
 
   private var canFork: Bool { message.role == "assistant" && message.forkable == true && model.selection != nil }
@@ -689,9 +720,10 @@ private struct ChatMessageRow: View {
   }
 
   @ViewBuilder private var userFooter: some View {
-    if isVersioned || canEdit || !message.text.isEmpty {
+    if isVersioned || canReply || canEdit || !message.text.isEmpty {
       HStack(spacing: 8) {
         versionControls
+        if canReply { footerButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply() } }
         if canEdit { footerButton("Edit", systemImage: "pencil") { room.edit = .init(message) } }
         if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy message") }
       }
@@ -724,7 +756,7 @@ private struct ChatMessageRow: View {
   private var assistantFooter: some View {
     let run = message.runId.flatMap { id in room.allRuns.first { $0.id == id } }
     let finished = finishedLine(run: run)
-    let hasActions = done && (!message.text.isEmpty || canFork || inspectRun != nil)
+    let hasActions = done && (!message.text.isEmpty || canReply || canFork || inspectRun != nil)
     return VStack(alignment: .leading, spacing: 5) {
       if let finished {
         Text(finished)
@@ -734,6 +766,7 @@ private struct ChatMessageRow: View {
       if hasActions {
         HStack(spacing: 8) {
           if !message.text.isEmpty { ChatCopyButton(text: message.text, label: "Copy reply") }
+          if canReply { footerButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply() } }
           if canFork {
             // Detail mode's fork asks first; here the branch opens straight away.
             if details {

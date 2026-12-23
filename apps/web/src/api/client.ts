@@ -582,6 +582,7 @@ export function createApi(options: ApiOptions = {}) {
         ...(context.selectedSkills?.length
           ? { selectedSkills: context.selectedSkills.map(({ id, version }) => ({ id, version })) }
           : {}),
+        ...(context.replyTo ? { replyTo: context.replyTo.messageId } : {}),
         ...(sendOptions.whenBusy ? { whenBusy: sendOptions.whenBusy } : {}),
       };
       return post<SendMessageResponse>(`/api/sessions/${enc(sessionId)}/messages`, req, {

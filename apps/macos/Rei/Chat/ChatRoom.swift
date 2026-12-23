@@ -44,11 +44,14 @@ final class ChatRoom: Identifiable {
     let id: String
     var text: String
     var mentions, skills: [Value]
+    var replyTo: MessageReference?
+    var clearReplyTo = false
     init(_ message: Message) {
       id = message.id
       text = message.text
       mentions = message.mentions ?? []
       skills = message.selectedSkills ?? []
+      replyTo = message.replyTo
     }
   }
   /// The message of yours being edited in the transcript.

@@ -30,6 +30,7 @@ import { AdmissionDeferred, type AdmitResult, ConversationCommands } from "../co
 import { ManualCompactions } from "../conversation/compaction.ts";
 import { ImportService } from "../conversation/imports.ts";
 import { CommandsDoc, prefixLedger } from "../conversation/ledger.ts";
+import { formatReplyModelBlock } from "../conversation/reply-reference.ts";
 import { ViewService } from "../conversation/view.ts";
 import { sandboxNetworkPrefix } from "../exec/sandbox-network.ts";
 import type { WorkspaceManager } from "../exec/workspaces.ts";
@@ -399,6 +400,7 @@ export class PiAdapter implements SessionHost {
       requestId: string;
       text: string;
       selectedSkills?: SelectedSkill[];
+      replyToModelBlock?: string;
       openingRewind?: "keep" | "retry";
       /** Overrides Settings > Behavior `chat.whenBusy` for this message. */
       whenBusy?: SendWhenBusy;
@@ -416,6 +418,8 @@ export class PiAdapter implements SessionHost {
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(input.selectedSkills?.length ? { selectedSkills: input.selectedSkills } : {}),
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        ...(input.replyToModelBlock ? { replyToModelBlock: input.replyToModelBlock } : {}),
         ...(input.openingRewind ? { openingRewind: input.openingRewind } : {}),
         whenBusy: input.whenBusy ?? behaviorSettings(this.#store, CONFIGLESS).chat.whenBusy,
       },
@@ -586,6 +590,7 @@ export class PiAdapter implements SessionHost {
     text: string,
     editedMentions?: MessageMention[],
     editedSkills?: SelectedSkill[],
+    clearReplyTo?: boolean,
   ): Promise<EditMessageResponse> {
     const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
@@ -644,6 +649,9 @@ export class PiAdapter implements SessionHost {
       const mentions = editedMentions ?? original.mentions?.filter((m) => text.slice(m.start, m.end) === `@${m.label}`);
       // Retry keeps the skills, each at the version the message was sent with; Edit may drop them or keep a subset.
       const skills = editedSkills ?? original.selectedSkills?.map(({ id, version }) => ({ id, version }));
+      const keptReply = !clearReplyTo && original.replyTo ? original.replyTo : undefined;
+      const replyTarget = keptReply ? await this.views.findItem(sessionId, keptReply.messageId) : undefined;
+      const replyToModelBlock = keptReply ? formatReplyModelBlock(sessionId, keptReply, replyTarget) : undefined;
       const previousAnnounced = row.workspace_announced;
       let sent: AdmitResult;
       try {
@@ -657,6 +665,7 @@ export class PiAdapter implements SessionHost {
             ...(original.attachments ? { attachments: original.attachments } : {}),
             ...(mentions ? { mentions } : {}),
             ...(skills?.length ? { selectedSkills: skills } : {}),
+            ...(keptReply ? { replyTo: keptReply, ...(replyToModelBlock ? { replyToModelBlock } : {}) } : {}),
             // Keep the displayed title until a successful retry can replace the first-message placeholder.
             ...(first ? { openingRewind: retryOpeningTitle ? "retry" : "keep" } : {}),
           },

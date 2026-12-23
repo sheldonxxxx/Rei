@@ -1,4 +1,4 @@
-import type { Attachment, Message, MessageContext, MessagePart, SessionReport } from "@rei/protocol";
+import type { Attachment, Message, MessageContext, MessagePart, MessageReference, SessionReport } from "@rei/protocol";
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Card, CardContent } from "@/components/primitives/card.tsx";
@@ -12,6 +12,7 @@ import { linkify } from "../lib/linkify.ts";
 import { imageEmbeds } from "../lib/markdown.ts";
 import { useArrival } from "../lib/motion.tsx";
 import { isApprovalEcho } from "../lib/policy.ts";
+import { canReferenceMessage, replyAuthorLabel, toMessageReference } from "../lib/replyReference.ts";
 import { sessionHref, spaceHref, triggerHref } from "../lib/route.ts";
 import { formatOutputThroughput } from "../lib/trace.ts";
 import type { PendingMessage } from "../state/session.ts";
@@ -25,6 +26,7 @@ import { useLibrary } from "./LibraryContext.tsx";
 import { Markdown, type MarkdownRefs } from "./Markdown.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow, MemorySuggestions } from "./MemoryCards.tsx";
+import { ReplyQuote } from "./ReplyQuote.tsx";
 import { useSurfaceContext } from "./surface/context.tsx";
 import type { EndTakeoverFn } from "./TakeoverCard.tsx";
 import { TakeoverCard } from "./TakeoverCard.tsx";
@@ -312,6 +314,7 @@ interface ItemProps {
         text: string,
         mentions?: MessageContext["mentions"],
         selectedSkills?: MessageContext["selectedSkills"],
+        clearReplyTo?: boolean,
       ) => Promise<void>)
     | undefined;
   full?: FullHandlers | undefined;
@@ -321,6 +324,9 @@ interface ItemProps {
   onBranch?: (messageId: string) => Promise<void>;
   onVersion?: (messageId: string, to: "prev" | "next") => Promise<void>;
   onUseAsDraft?: ((message: Message) => void) | undefined;
+  agentName?: string | undefined;
+  onReply?: ((reference: MessageReference) => void) | undefined;
+  onJumpToMessage?: ((messageId: string) => void) | undefined;
   waitingForApproval?: boolean | undefined;
   /** Approve or deny a blocked call (approval messages). Omit to show approval cards read-only. */
   onDecide?: DecideFn;
@@ -349,6 +355,9 @@ export function MessageItem({
   onBranch,
   onVersion,
   onUseAsDraft,
+  agentName,
+  onReply,
+  onJumpToMessage,
   waitingForApproval,
   onDecide,
   approvalAgentName,
@@ -458,7 +467,17 @@ export function MessageItem({
     );
   }
   if (message.role === "user")
-    return <UserItem message={message} onEdit={onEdit} onVersion={onVersion} onUseAsDraft={onUseAsDraft} />;
+    return (
+      <UserItem
+        message={message}
+        onEdit={onEdit}
+        onVersion={onVersion}
+        onUseAsDraft={onUseAsDraft}
+        agentName={agentName}
+        onReply={onReply}
+        onJumpToMessage={onJumpToMessage}
+      />
+    );
 
   return (
     <AssistantItem
@@ -470,6 +489,7 @@ export function MessageItem({
       outputTokensPerSecond={outputTokensPerSecond}
       waitingForApproval={waitingForApproval}
       onOpenPage={onOpenPage}
+      onReply={onReply}
     />
   );
 }
@@ -594,12 +614,16 @@ function UserItem({
   onEdit,
   onVersion,
   onUseAsDraft,
-}: Pick<ItemProps, "message" | "onEdit" | "onVersion" | "onUseAsDraft">) {
+  agentName,
+  onReply,
+  onJumpToMessage,
+}: Pick<ItemProps, "message" | "onEdit" | "onVersion" | "onUseAsDraft" | "agentName" | "onReply" | "onJumpToMessage">) {
   const surfaces = useSurfaceContext();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.text);
   const [draftMentions, setDraftMentions] = useState(message.mentions ?? []);
   const [draftSkills, setDraftSkills] = useState(message.selectedSkills ?? []);
+  const [draftReplyTo, setDraftReplyTo] = useState<MessageReference | null>(message.replyTo ?? null);
   const [busy, setBusy] = useState<"edit" | "version" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -624,7 +648,9 @@ function UserItem({
     if (!onEdit) return;
     const skills = message.selectedSkills?.length ? draftSkills : undefined;
     const mentions = message.mentions?.length ? draftMentions : undefined;
+    const clearReplyTo = message.replyTo && !draftReplyTo ? true : undefined;
     void run("edit", () => {
+      if (clearReplyTo) return onEdit(message.id, draft, mentions, skills, true);
       if (skills) return onEdit(message.id, draft, mentions, skills);
       if (mentions) return onEdit(message.id, draft, mentions);
       return onEdit(message.id, draft);
@@ -632,12 +658,21 @@ function UserItem({
   }
 
   const canEdit = !!message.editable && !!onEdit;
+  const canReply = !!onReply && canReferenceMessage(message);
   const via = message.surfaceAction ? (surfaces.titleOf?.(message.surfaceAction.surfaceId) ?? "a surface") : null;
   const trimmed = draft.trim() || !!message.attachments?.length;
   if (editing) {
     return (
       <li data-msg-id={message.id} className="msg msg-user flex flex-col items-end" data-status={message.status}>
         <div className="edit-box flex w-[min(100%,36rem)] flex-col gap-2">
+          {draftReplyTo && (
+            <ReplyQuote
+              reference={draftReplyTo}
+              author={replyAuthorLabel(draftReplyTo.role, agentName)}
+              variant="composer"
+              onClear={() => setDraftReplyTo(null)}
+            />
+          )}
           <Textarea
             ref={area}
             className="min-h-20 resize-y bg-card text-base md:text-base"
@@ -690,6 +725,14 @@ function UserItem({
     <li data-msg-id={message.id} className="msg msg-user flex flex-col items-end" data-status={message.status}>
       {via && <p className="msg-via m-0 mb-1 text-right text-xs text-muted-foreground">via {via}</p>}
       <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-secondary px-4 py-2.5 text-secondary-foreground max-md:max-w-[88%]">
+        {message.replyTo && (
+          <ReplyQuote
+            reference={message.replyTo}
+            author={replyAuthorLabel(message.replyTo.role, agentName)}
+            variant="bubble"
+            onJump={onJumpToMessage}
+          />
+        )}
         <MessageSkillChips skills={message.selectedSkills} />
         <UserText text={message.text} mentions={message.mentions} />
         <MessageAttachments sessionId={message.sessionId} attachments={message.attachments} />
@@ -749,25 +792,28 @@ function UserItem({
             </Tip>
           </>
         )}
+        {canReply && (
+          <IconButton
+            icon="reply"
+            label="Reply"
+            className="text-muted-foreground"
+            onClick={() => onReply(toMessageReference(message))}
+          />
+        )}
         {canEdit && (
-          <Tip label="Edit">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="text-muted-foreground"
-              aria-label="Edit"
-              disabled={busy !== null}
-              onClick={() => {
-                setDraft(message.text);
-                setDraftMentions(message.mentions ?? []);
-                setDraftSkills(message.selectedSkills ?? []);
-                setEditing(true);
-              }}
-            >
-              <Icon name="edit" />
-            </Button>
-          </Tip>
+          <IconButton
+            icon="edit"
+            label="Edit"
+            className="text-muted-foreground"
+            disabled={busy !== null}
+            onClick={() => {
+              setDraft(message.text);
+              setDraftMentions(message.mentions ?? []);
+              setDraftSkills(message.selectedSkills ?? []);
+              setDraftReplyTo(message.replyTo ?? null);
+              setEditing(true);
+            }}
+          />
         )}
         <CopyButton text={message.text} label="Copy message" />
       </div>
@@ -790,6 +836,7 @@ function AssistantItem({
   onOpenPage,
   workerResult,
   outputTokensPerSecond,
+  onReply,
 }: ItemProps) {
   // A reply cut at its approval cards still copies, branches and forks as one.
   const whole = (message as ReplyPiece).whole ?? message;
@@ -927,9 +974,17 @@ function AssistantItem({
           )}
         </div>
       )}
-      {done && message.text && (
+      {done && (message.text || whole.parts?.length || whole.attachments?.length) && (
         <div className={ACTIONS}>
-          <CopyButton text={whole.parts ? partsText(whole.parts) : whole.text} label="Copy reply" />
+          {message.text && <CopyButton text={whole.parts ? partsText(whole.parts) : whole.text} label="Copy reply" />}
+          {onReply && canReferenceMessage(whole) && (
+            <IconButton
+              icon="reply"
+              label="Reply"
+              className="text-muted-foreground"
+              onClick={() => onReply(toMessageReference(whole))}
+            />
+          )}
           {/* In Full mode "Fork from here" does the same and is a plain confirm. */}
           {message.forkable && onBranch && !full && (
             <Tip label="Branch in new chat">
@@ -1071,10 +1126,14 @@ export function PendingItem({
   pending,
   onRetry,
   sessionId = "",
+  agentName,
+  onJumpToMessage,
 }: {
   pending: PendingMessage;
   sessionId?: string;
   onRetry: (p: PendingMessage) => void;
+  agentName?: string | undefined;
+  onJumpToMessage?: ((messageId: string) => void) | undefined;
 }) {
   const arrival = useArrival("fade");
   return (
@@ -1084,6 +1143,14 @@ export function PendingItem({
       data-enter={arrival}
     >
       <div className="bubble max-w-[min(80%,36rem)] rounded-2xl bg-secondary px-4 py-2.5 text-secondary-foreground opacity-60 max-md:max-w-[88%]">
+        {pending.replyTo && (
+          <ReplyQuote
+            reference={pending.replyTo}
+            author={replyAuthorLabel(pending.replyTo.role, agentName)}
+            variant="bubble"
+            onJump={onJumpToMessage}
+          />
+        )}
         <MessageSkillChips skills={pending.selectedSkills} />
         <UserText text={pending.text} mentions={pending.mentions} />
         <MessageAttachments sessionId={sessionId} attachments={pending.attachments} />

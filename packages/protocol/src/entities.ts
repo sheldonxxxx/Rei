@@ -372,6 +372,16 @@ export interface MessageMention {
   end: number;
 }
 
+/** Another message in the same chat that this message replies to / references. */
+export interface MessageReference {
+  /** The referenced message's transcript item id in the same session. */
+  messageId: MessageId;
+  /** Who wrote the referenced message. */
+  role: "user" | "assistant";
+  /** Plain-text preview (up to 200 chars), captured when sent so it stays readable if the original moves to another version. */
+  preview: string;
+}
+
 export interface MessageContext {
   attachments?: Attachment[];
   mentions?: MessageMention[];
@@ -380,6 +390,8 @@ export interface MessageContext {
    * `mentions` (which are spans of `text`). The skill versions are frozen when the message is admitted.
    */
   selectedSkills?: import("./skills.ts").MessageSkill[];
+  /** Earlier user or assistant message in the same chat that this message replies to. */
+  replyTo?: MessageReference;
 }
 
 export interface Message extends MessageContext {

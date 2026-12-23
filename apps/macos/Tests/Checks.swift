@@ -47,6 +47,7 @@ struct Checks {
     }
     print("PASS address validation, snapshot, updates, order, removal, cursor and resync")
     try approvalPlacementChecks()
+    try replyReferenceChecks()
     // Tests/check.sh runs from apps/macos, two folders below the repository root.
     let fixture = "../../packages/protocol/fixtures/rendering.json"
     let fixtures = try JSONDecoder().decode(Value.self, from: Data(contentsOf: URL(fileURLWithPath: fixture)))
@@ -237,6 +238,41 @@ struct Checks {
       try await Task.sleep(for: .milliseconds(100))
     }
     throw ClientError.server("Timeout: \(model.messages.map { $0.status })")
+  }
+
+  static func replyReferenceChecks() throws {
+    let decoder = JSONDecoder()
+    let userJSON =
+      #"{"id":"u2","sessionId":"s","role":"user","runId":"r2","status":"complete","text":"Follow-up","createdAt":2,"replyTo":{"messageId":"a1","role":"assistant","preview":"Original reply"}}"#
+    let userMsg = try decoder.decode(Message.self, from: Data(userJSON.utf8))
+    precondition(userMsg.replyTo == MessageReference(messageId: "a1", role: "assistant", preview: "Original reply"))
+    precondition(userMsg.canReference)
+    precondition(userMsg.makeReference() == MessageReference(messageId: "u2", role: "user", preview: "Follow-up"))
+    precondition(userMsg.replyTo?.authorLabel(agentName: "Dot") == "Dot")
+    precondition(MessageReference(messageId: "u1", role: "user", preview: "Hi").authorLabel(agentName: "Dot") == "You")
+
+    let assistantJSON =
+      #"{"id":"a1~2","sessionId":"s","role":"assistant","runId":"r1","status":"complete","text":"**Bold** _italic_ message_id run_01 [link](https://example.com)","createdAt":1}"#
+    var assistantMsg = try decoder.decode(Message.self, from: Data(assistantJSON.utf8))
+    assistantMsg.replyID = "a1"
+    precondition(assistantMsg.canReference)
+    precondition(
+      assistantMsg.makeReference()
+        == MessageReference(messageId: "a1", role: "assistant", preview: "Bold italic message_id run_01 link"))
+
+    let streaming = try decoder.decode(
+      Message.self,
+      from: Data(#"{"id":"a2","sessionId":"s","role":"assistant","runId":"r2","status":"streaming","text":"Hi","createdAt":3}"#.utf8))
+    precondition(!streaming.canReference)
+    let brief = try decoder.decode(
+      Message.self,
+      from: Data(#"{"id":"u3","sessionId":"s","role":"user","runId":"r3","status":"complete","text":"Brief","createdAt":4,"from":{"sessionId":"p","title":"Parent"}}"#.utf8))
+    precondition(!brief.canReference)
+    let aborted = try decoder.decode(
+      Message.self,
+      from: Data(#"{"id":"u4","sessionId":"s","role":"user","runId":"r4","status":"aborted","text":"Stopped","createdAt":5}"#.utf8))
+    precondition(!aborted.canReference)
+    print("PASS message reply references")
   }
 
   /// Rei Link's frames against packages/protocol/fixtures/device-link.json, which the server checks against its schemas.

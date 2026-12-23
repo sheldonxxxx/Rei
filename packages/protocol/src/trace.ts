@@ -303,6 +303,8 @@ export interface EditMessageRequest {
   mentions?: import("./entities.ts").MessageMention[];
   /** The skills the new message carries. Absent: keep the original's (a Retry); `[]`: send without any. */
   selectedSkills?: import("./skills.ts").SelectedSkill[];
+  /** When true, drops the original message's replyTo reference on edit; omitted/false preserves it. */
+  clearReplyTo?: boolean;
   messageId: MessageId;
   text: string;
 }

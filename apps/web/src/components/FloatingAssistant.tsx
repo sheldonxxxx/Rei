@@ -1,4 +1,4 @@
-import type { Agent, Approval, Message, Session, Takeover } from "@rei/protocol";
+import type { Agent, Approval, Message, MessageContext, MessageReference, Session, Takeover } from "@rei/protocol";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils.ts";
 import { describeError } from "../api/client.ts";
 import { approvalGroups } from "../lib/approvals.ts";
 import { assistantStatus, firstLine, latestAssistant, waitingFor } from "../lib/assistant.ts";
+import { canReferenceMessage, replyAuthorLabel, toMessageReference } from "../lib/replyReference.ts";
 import { captureScrollAnchor, restoreScrollAnchor, type ScrollAnchor } from "../lib/scrollAnchor.ts";
 import { useStoredFlag } from "../lib/storage.ts";
 import type { PendingMessage } from "../state/session.ts";
@@ -15,7 +16,9 @@ import { ApprovalCard } from "./ApprovalCard.tsx";
 import { ApprovalGroupCard, type DecideGroupFn } from "./ApprovalGroupCard.tsx";
 import { Avatar } from "./Avatar.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { ReplyQuote } from "./ReplyQuote.tsx";
 import type { EndTakeoverFn } from "./TakeoverCard.tsx";
 import { TakeoverCard } from "./TakeoverCard.tsx";
 import { Thinking } from "./Thinking.tsx";
@@ -36,7 +39,7 @@ interface Props {
   onLoadEarlier?: ((options?: { beforeCommit?: () => void }) => Promise<void>) | undefined;
   running: boolean;
   stopping: boolean;
-  onSend: (text: string) => void;
+  onSend: (text: string, context?: MessageContext) => void;
   onStop: () => void;
   onDecide: DecideFn;
   onDecideGroup?: DecideGroupFn | undefined;
@@ -80,6 +83,25 @@ export function FloatingAssistant({
   const [minimized, setMinimized] = useStoredFlag(MINIMIZED_KEY);
   // Expanded: a taller, wider card showing the loaded conversation.
   const [expanded, setExpanded] = useStoredFlag(EXPANDED_KEY);
+  const [replyTo, setReplyTo] = useState<MessageReference | null>(null);
+  const [jumpTarget, setJumpTarget] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    void session.id;
+    setReplyTo(null);
+    setJumpTarget(null);
+  }, [session.id]);
+  const handleReply = useCallback((reference: MessageReference) => {
+    setReplyTo(reference);
+    inputRef.current?.focus();
+  }, []);
+  const handleJump = useCallback(
+    (messageId: string) => {
+      if (!expanded) setExpanded(true);
+      setJumpTarget(messageId);
+    },
+    [expanded, setExpanded],
+  );
   const name = agent?.name ?? "Assistant";
   const look = agent?.avatar ?? "bot:sprout";
 
@@ -229,6 +251,10 @@ export function FloatingAssistant({
         onEndTakeover={onEndTakeover}
         onTakeOver={onTakeOver}
         waitingKey={needKey}
+        onReply={handleReply}
+        onJumpToMessage={handleJump}
+        jumpTarget={jumpTarget}
+        onJumpHandled={() => setJumpTarget(null)}
       />
       {failed && (
         <p
@@ -249,7 +275,25 @@ export function FloatingAssistant({
           )}
         </p>
       )}
-      <MiniComposer name={name} running={running} stopping={stopping} onSend={onSend} onStop={onStop} />
+      <MiniComposer
+        name={name}
+        agentName={agent?.name}
+        running={running}
+        stopping={stopping}
+        replyTo={replyTo}
+        inputRef={inputRef}
+        onClearReply={() => {
+          setReplyTo(null);
+          inputRef.current?.focus();
+        }}
+        onJumpToMessage={handleJump}
+        onSend={(text, context) => {
+          if (context) onSend(text, context);
+          else onSend(text);
+          setReplyTo(null);
+        }}
+        onStop={onStop}
+      />
     </aside>
   );
 }
@@ -333,6 +377,10 @@ function Body({
   onEndTakeover,
   onTakeOver,
   waitingKey,
+  onReply,
+  onJumpToMessage,
+  jumpTarget,
+  onJumpHandled,
 }: {
   agent: Agent | undefined;
   latest: Message | undefined;
@@ -349,6 +397,10 @@ function Body({
   onEndTakeover: EndTakeoverFn;
   onTakeOver: () => void;
   waitingKey: string;
+  onReply: (reference: MessageReference) => void;
+  onJumpToMessage: (messageId: string) => void;
+  jumpTarget: string | null;
+  onJumpHandled: () => void;
 }) {
   const groups = useMemo(
     () => approvalGroups(history ? history.flatMap((m) => (m.approval ? [m.approval] : [])) : approvals),
@@ -359,9 +411,16 @@ function Body({
   const stick = useRef(true);
   const scrollAnchorRef = useRef<ScrollAnchor | null>(null);
   const loadingRef = useRef(false);
+  const jumpPages = useRef(0);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [earlierError, setEarlierError] = useState<string | null>(null);
   const bodyId = useId();
   const streaming = latest?.status === "streaming";
+
+  useEffect(() => () => clearTimeout(flashTimer.current), []);
+  useEffect(() => {
+    if (!jumpTarget) jumpPages.current = 0;
+  }, [jumpTarget]);
 
   const rows = useMemo(() => (history ?? []).filter((m) => m.approval || m.takeover || isTurn(m)), [history]);
   // The pending takeover can reach the browser stream before its transcript entry.
@@ -401,6 +460,29 @@ function Body({
       loadingRef.current = false;
     }
   }, [earlierCursor, onLoadEarlier, loadingEarlier, captureAnchor]);
+
+  useLayoutEffect(() => {
+    if (!jumpTarget || history === null) return;
+    const el = [...(scroller.current?.querySelectorAll<HTMLElement>(".float-history li[data-msg-id]") ?? [])].find(
+      (node) => node.dataset.msgId === jumpTarget,
+    );
+    if (el) {
+      stick.current = false;
+      el.scrollIntoView?.({ block: "center" });
+      el.setAttribute("data-flash", "true");
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => el.removeAttribute("data-flash"), 2400);
+      onJumpHandled();
+      return;
+    }
+    if (loadingEarlier || loadingRef.current) return;
+    if (earlierCursor && onLoadEarlier && !earlierError && jumpPages.current < 25) {
+      jumpPages.current += 1;
+      void loadEarlier();
+      return;
+    }
+    onJumpHandled();
+  }, [jumpTarget, history, loadingEarlier, earlierCursor, onLoadEarlier, earlierError, loadEarlier, onJumpHandled]);
 
   const canObserveEarlier =
     history !== null && Boolean(earlierCursor && onLoadEarlier && !loadingEarlier && !earlierError);
@@ -527,23 +609,51 @@ function Body({
             {rows.map((m) => {
               if (m.approval) return renderApproval(m.approval);
               if (m.takeover) return renderTakeover(m.takeover);
+              const referenceable = canReferenceMessage(m);
               return (
                 <li
                   key={m.id}
                   data-msg-id={m.id}
-                  data-role={m.role}
                   className={cn(
-                    "float-turn [overflow-wrap:anywhere] [&_.md]:text-[15px] [&_.md_p]:mb-[0.7em]",
-                    m.role === "user" &&
-                      "max-w-[80%] self-end rounded-2xl bg-secondary px-4 py-2.5 text-[15px] text-secondary-foreground",
-                    m.role !== "user" &&
-                      "max-w-[95%] self-start rounded-2xl rounded-bl-sm bg-muted px-3 py-2 [&_.md>:last-child]:mb-0 [&_.md_p:last-child]:mb-0",
+                    "float-turn-wrap flex flex-col gap-0.5 [overflow-wrap:anywhere] [&_.md]:text-[15px] [&_.md_p]:mb-[0.7em]",
+                    m.role === "user" ? "items-end" : "items-start",
                   )}
                 >
-                  {m.role === "user" ? (
-                    <span className="whitespace-pre-wrap">{m.text}</span>
-                  ) : (
-                    <Markdown text={m.text} streaming={m.status === "streaming"} inlineCitations />
+                  <div
+                    data-role={m.role}
+                    className={cn(
+                      "float-turn",
+                      m.role === "user" &&
+                        "max-w-[80%] rounded-2xl bg-secondary px-4 py-2.5 text-[15px] text-secondary-foreground",
+                      m.role !== "user" &&
+                        "max-w-[95%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2 [&_.md>:last-child]:mb-0 [&_.md_p:last-child]:mb-0",
+                    )}
+                  >
+                    {m.role === "user" ? (
+                      <>
+                        {m.replyTo && (
+                          <ReplyQuote
+                            reference={m.replyTo}
+                            author={replyAuthorLabel(m.replyTo.role, agent?.name)}
+                            variant="bubble"
+                            onJump={onJumpToMessage}
+                          />
+                        )}
+                        <span className="whitespace-pre-wrap">{m.text}</span>
+                      </>
+                    ) : (
+                      <Markdown text={m.text} streaming={m.status === "streaming"} inlineCitations />
+                    )}
+                  </div>
+                  {referenceable && (
+                    <div className="float-turn-actions flex gap-0.5 transition-opacity">
+                      <IconButton
+                        icon="reply"
+                        label="Reply"
+                        className="text-muted-foreground"
+                        onClick={() => onReply(toMessageReference(m))}
+                      />
+                    </div>
                   )}
                 </li>
               );
@@ -560,10 +670,20 @@ function Body({
         )
       ) : latest?.text ? (
         <div
-          className="float-reply [&_.md]:text-[15px] [&_.md]:leading-relaxed [&_.md_p]:mb-[0.7em]"
+          className="float-reply float-turn-wrap [&_.md]:text-[15px] [&_.md]:leading-relaxed [&_.md_p]:mb-[0.7em]"
           data-status={latest.status}
         >
           <Markdown text={latest.text} streaming={streaming} inlineCitations />
+          {canReferenceMessage(latest) && (
+            <div className="float-turn-actions mt-1 flex gap-0.5 transition-opacity">
+              <IconButton
+                icon="reply"
+                label="Reply"
+                className="text-muted-foreground"
+                onClick={() => onReply(toMessageReference(latest))}
+              />
+            </div>
+          )}
         </div>
       ) : streaming ? (
         <Thinking />
@@ -576,15 +696,25 @@ function Body({
 
 function MiniComposer({
   name,
+  agentName,
   running,
   stopping,
+  replyTo,
+  inputRef,
+  onClearReply,
+  onJumpToMessage,
   onSend,
   onStop,
 }: {
   name: string;
+  agentName: string | undefined;
   running: boolean;
   stopping: boolean;
-  onSend: (text: string) => void;
+  replyTo: MessageReference | null;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  onClearReply: () => void;
+  onJumpToMessage: (messageId: string) => void;
+  onSend: (text: string, context?: MessageContext) => void;
   onStop: () => void;
 }) {
   const [text, setText] = useState("");
@@ -593,51 +723,52 @@ function MiniComposer({
   const send = (e?: FormEvent) => {
     e?.preventDefault();
     if (empty) return;
-    onSend(text.trim());
+    if (replyTo) onSend(text.trim(), { replyTo });
+    else onSend(text.trim());
     setText("");
   };
   // Enter sends, but not the Enter that confirms an IME composition (Chinese, Japanese, Korean).
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape" && replyTo) {
+      e.preventDefault();
+      onClearReply();
+      return;
+    }
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     send();
   };
   return (
-    <form className="float-composer m-0 flex items-center gap-1.5 border-t px-2.5 pt-2 pb-2.5" onSubmit={send}>
-      <label htmlFor={inputId} className="sr-only">
-        Message {name}
-      </label>
-      <Input
-        id={inputId}
-        type="text"
-        className="h-9 flex-1 px-3.5"
-        value={text}
-        placeholder={`Message ${name}`}
-        autoComplete="off"
-        enterKeyHint="send"
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-      />
-      {running && (
-        <Tip label="Stop">
-          <Button
-            type="button"
-            variant="secondary"
-            size="icon-sm"
-            onClick={onStop}
-            disabled={stopping}
-            aria-label="Stop"
-          >
-            <Icon name="stop" />
-          </Button>
-        </Tip>
+    <form className="float-composer m-0 flex flex-col gap-1.5 border-t px-2.5 pt-2 pb-2.5" onSubmit={send}>
+      {replyTo && (
+        <ReplyQuote
+          reference={replyTo}
+          author={replyAuthorLabel(replyTo.role, agentName)}
+          variant="composer"
+          onJump={onJumpToMessage}
+          onClear={onClearReply}
+        />
       )}
-      <Tip label="Send">
-        <Button type="submit" size="icon-sm" disabled={empty} aria-label="Send message">
-          <Icon name="send" />
-        </Button>
-      </Tip>
+      <div className="flex items-center gap-1.5">
+        <label htmlFor={inputId} className="sr-only">
+          Message {name}
+        </label>
+        <Input
+          ref={inputRef}
+          id={inputId}
+          type="text"
+          className="h-9 flex-1 px-3.5"
+          value={text}
+          placeholder={`Message ${name}`}
+          autoComplete="off"
+          enterKeyHint="send"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        {running && <IconButton icon="stop" label="Stop" variant="secondary" onClick={onStop} disabled={stopping} />}
+        <IconButton type="submit" icon="send" label="Send message" tooltip="Send" variant="default" disabled={empty} />
+      </div>
     </form>
   );
 }
