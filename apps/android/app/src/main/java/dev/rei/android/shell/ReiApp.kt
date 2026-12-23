@@ -2,7 +2,9 @@ package dev.rei.android.shell
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -59,6 +61,7 @@ import dev.rei.android.di.AppContainer
 import dev.rei.android.feature.agents.NewAgentSheet
 import dev.rei.android.feature.chat.ChatViewModel
 import dev.rei.android.feature.knowledge.NewPageTarget
+import dev.rei.android.feature.offline.OfflineBanner
 import dev.rei.android.feature.offline.SyncIssuesBanner
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.LocalNotices
@@ -90,6 +93,7 @@ internal fun ReiApp(
     onOpenNotification: (NotificationTarget) -> Unit,
     onSignOut: () -> Unit,
     onDisconnect: () -> Unit,
+    onReconnect: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val nav = rememberNavController()
@@ -283,10 +287,17 @@ internal fun ReiApp(
                             snackbar,
                             Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = snackbarBottom),
                         )
-                        SyncIssuesBanner(
-                            container,
+                        Column(
                             Modifier.align(Alignment.TopCenter).padding(start = 12.dp, end = 12.dp, top = 72.dp),
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OfflineBanner(
+                                offline = currentEnv.state.offline,
+                                reconnecting = currentEnv.state.reconnecting,
+                                onReconnect = onReconnect,
+                            )
+                            SyncIssuesBanner(container)
+                        }
                     }
                 }
             }

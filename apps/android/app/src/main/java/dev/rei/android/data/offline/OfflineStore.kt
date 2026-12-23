@@ -4,10 +4,26 @@ import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.content.Context
+import dev.rei.android.data.ChatAgent
+import dev.rei.android.data.HistoryHit
+import dev.rei.android.data.KnowledgeHit
+import dev.rei.android.data.KnowledgeLink
 import dev.rei.android.data.KnowledgeNode
 import dev.rei.android.data.KnowledgePageData
+import dev.rei.android.data.LibraryDetail
 import dev.rei.android.data.LibraryFile
 import dev.rei.android.data.LibraryFolder
+import dev.rei.android.data.LibraryQuery
+import dev.rei.android.data.LibrarySort
+import dev.rei.android.data.LibraryTab
+import dev.rei.android.data.LibraryVersion
+import dev.rei.android.data.Message
+import dev.rei.android.data.Session
+import dev.rei.android.data.SpaceDetail
+import dev.rei.android.data.SpaceSummary
+import dev.rei.android.data.sortSpaces
+import dev.rei.android.feature.viewer.PreviewKind
+import dev.rei.android.feature.viewer.previewKind
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -20,7 +36,7 @@ import kotlinx.serialization.json.Json
  * The single SQLite entry point. Every method is synchronous and must run off the main thread; the worker, the provider
  * and the capture activities share it through [AppContainer][dev.rei.android.di.AppContainer].
  */
-class OfflineStore(context: Context) : SyncStore {
+class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
     private val helper = OfflineDatabase(context)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -105,10 +121,19 @@ class OfflineStore(context: Context) : SyncStore {
                         conflictServerBody = null,
                         conflictServerRevision = null,
                         fetchedAt = now(),
+                        nodeUpdatedAt = page.updatedAt,
                     ),
                 )
             } else if (!existing.localDirty) {
-                updateBody(existing.copy(body = page.body, tags = page.tags, baseRevision = page.revision, fetchedAt = now()))
+                updateBody(
+                    existing.copy(
+                        body = page.body,
+                        tags = page.tags,
+                        baseRevision = page.revision,
+                        fetchedAt = now(),
+                        nodeUpdatedAt = page.updatedAt,
+                    ),
+                )
             }
         }
         notifyChanged()
@@ -205,7 +230,7 @@ class OfflineStore(context: Context) : SyncStore {
             upsertNode(page.toCache())
             updateBody(
                 CachedKnowledgeBody(
-                    page.id, page.body, page.tags, page.revision, false, null, null, now(),
+                    page.id, page.body, page.tags, page.revision, false, null, null, now(), page.updatedAt,
                 ),
             )
         }
@@ -280,6 +305,7 @@ class OfflineStore(context: Context) : SyncStore {
         put("conflict_server_body", body.conflictServerBody)
         put("conflict_server_revision", body.conflictServerRevision)
         put("fetched_at", body.fetchedAt)
+        put("node_updated_at", body.nodeUpdatedAt)
     }
 
     private fun Cursor.toNode() = CachedKnowledgeNode(
@@ -304,12 +330,13 @@ class OfflineStore(context: Context) : SyncStore {
         conflictServerBody = nullableString("conflict_server_body"),
         conflictServerRevision = nullableInt("conflict_server_revision"),
         fetchedAt = long("fetched_at"),
+        nodeUpdatedAt = long("node_updated_at"),
     )
 
     // ---- Library -----------------------------------------------------------------------------------------------------
 
     @Synchronized
-    fun cacheLibrary(folders: List<LibraryFolder>, files: List<LibraryFile>, folderId: String?) {
+    override fun cacheLibrary(folders: List<LibraryFolder>, files: List<LibraryFile>, folderId: String?) {
         val serverIds = folders.filterNot { it.id.startsWith(LocalIdPrefix) }.mapTo(HashSet()) { it.id }
         val fileIds = files.filterNot { it.id.startsWith(LocalIdPrefix) }.mapTo(HashSet()) { it.id }
         transaction {
@@ -366,7 +393,7 @@ class OfflineStore(context: Context) : SyncStore {
 
     /** Folders plus any local placeholder folders, for Direct Share and the Library sheet. */
     @Synchronized
-    fun allLibraryFolders(): List<CachedLibraryFolder> =
+    override fun allLibraryFolders(): List<CachedLibraryFolder> =
         readable().query("cached_library_folders", null, null, null, null, null, "name COLLATE NOCASE").use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.toFolder()) }
         }.orEmpty()
@@ -947,6 +974,689 @@ class OfflineStore(context: Context) : SyncStore {
         updatedAt = long("updated_at"),
     )
 
+    // ---- Read-only offline caches (v2) ------------------------------------------------------------------------------
+
+    @Synchronized
+    override fun cacheChatCatalog(
+        agents: List<ChatAgent>,
+        defaultAgentId: String?,
+        sessions: List<Session>,
+        replaceSessions: Boolean,
+    ) {
+        val at = now()
+        transaction {
+            if (agents.isNotEmpty() || replaceSessions) {
+                val keepAgents = agents.mapTo(HashSet()) { it.id }
+                if (replaceSessions) {
+                    val existing = mutableListOf<String>()
+                    rawQuery("SELECT id FROM cached_agents", emptyArray()).use { cursor ->
+                        while (cursor.moveToNext()) existing += cursor.getString(0)
+                    }
+                    existing.filterNot { it in keepAgents }.forEach {
+                        execSQL("DELETE FROM cached_agents WHERE id = ?", arrayOf(it))
+                    }
+                }
+                for (agent in agents) {
+                    upsertAgent(agent, isDefault = agent.id == defaultAgentId, syncedAt = at)
+                }
+            }
+            if (replaceSessions) {
+                val keepSessions = sessions.mapTo(HashSet()) { it.id }
+                val existing = mutableListOf<String>()
+                rawQuery("SELECT id FROM cached_sessions", emptyArray()).use { cursor ->
+                    while (cursor.moveToNext()) existing += cursor.getString(0)
+                }
+                existing.filterNot { it in keepSessions }.forEach {
+                    execSQL("DELETE FROM cached_sessions WHERE id = ?", arrayOf(it))
+                }
+            }
+            for (session in sessions) {
+                upsertSession(session, syncedAt = at)
+            }
+        }
+    }
+
+    @Synchronized
+    override fun upsertCachedSession(session: Session) {
+        writable().upsertSession(session, now())
+    }
+
+    @Synchronized
+    override fun removeCachedSessions(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        transaction {
+            for (id in ids) {
+                execSQL("DELETE FROM cached_sessions WHERE id = ?", arrayOf(id))
+                execSQL("DELETE FROM cached_chat_transcripts WHERE session_id = ?", arrayOf(id))
+            }
+        }
+    }
+
+    @Synchronized
+    override fun upsertCachedAgent(agent: ChatAgent) {
+        val wasDefault = readable().query("cached_agents", arrayOf("is_default"), "id = ?", arrayOf(agent.id), null, null, null).use {
+            it.moveToFirst() && it.getInt(0) == 1
+        }
+        writable().upsertAgent(agent, isDefault = wasDefault, syncedAt = now())
+    }
+
+    @Synchronized
+    override fun removeCachedAgent(id: String) {
+        writable().delete("cached_agents", "id = ?", arrayOf(id))
+    }
+
+    @Synchronized
+    override fun cachedAgents(): Pair<List<ChatAgent>, String?> {
+        var defaultId: String? = null
+        val agents = readable().query("cached_agents", arrayOf("id", "is_default", "json"), null, null, null, null, "name COLLATE NOCASE").use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val agent = OfflineCacheCodecs.decodeAgent(cursor.getString(2).orEmpty()) ?: continue
+                    if (cursor.getInt(1) == 1) defaultId = cursor.getString(0)
+                    add(agent)
+                }
+            }
+        }
+        return agents to (defaultId ?: agents.firstOrNull()?.id)
+    }
+
+    @Synchronized
+    override fun cachedSessions(): List<Session> =
+        readable().query("cached_sessions", arrayOf("json"), null, null, null, null, "pinned DESC, updated_at DESC").use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    OfflineCacheCodecs.decodeSession(cursor.getString(0).orEmpty())?.let(::add)
+                }
+            }
+        }
+
+    @Synchronized
+    override fun cacheChatTranscript(sessionId: String, beforeCursor: String?, messages: List<Message>) {
+        val capped = messages.filterNot(Message::internal).takeLast(MaxMessagesPerTranscript)
+        val encoded = OfflineCacheCodecs.encodeMessages(capped)
+        val at = now()
+        transaction {
+            insertWithOnConflict(
+                "cached_chat_transcripts",
+                null,
+                ContentValues().apply {
+                    put("session_id", sessionId)
+                    put("before_cursor", beforeCursor)
+                    put("messages_json", encoded)
+                    put("fetched_at", at)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            // Keep Home & pinned chats first, then newest fetched_at, up to MaxCachedTranscripts.
+            val keep = mutableSetOf<String>()
+            rawQuery(
+                """
+                SELECT t.session_id
+                FROM cached_chat_transcripts t
+                LEFT JOIN cached_sessions s ON s.id = t.session_id
+                ORDER BY
+                    CASE WHEN s.origin = 'home' OR s.pinned = 1 THEN 1 ELSE 0 END DESC,
+                    t.fetched_at DESC
+                """.trimIndent(),
+                emptyArray(),
+            ).use { cursor ->
+                val toDelete = mutableListOf<String>()
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    if (keep.size < MaxCachedTranscripts) keep += id else toDelete += id
+                }
+                for (id in toDelete) {
+                    execSQL("DELETE FROM cached_chat_transcripts WHERE session_id = ?", arrayOf(id))
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    override fun cachedChatTranscript(sessionId: String): CachedChatTranscript? =
+        readable().query(
+            "cached_chat_transcripts",
+            arrayOf("session_id", "before_cursor", "messages_json", "fetched_at"),
+            "session_id = ?",
+            arrayOf(sessionId),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            CachedChatTranscript(
+                sessionId = cursor.string("session_id"),
+                beforeCursor = cursor.nullableString("before_cursor"),
+                messages = OfflineCacheCodecs.decodeMessages(cursor.string("messages_json")),
+                fetchedAt = cursor.long("fetched_at"),
+            )
+        }
+
+    @Synchronized
+    override fun cachedChatTranscriptTimestamp(sessionId: String): Long? =
+        readable().query(
+            "cached_chat_transcripts",
+            arrayOf("fetched_at"),
+            "session_id = ?",
+            arrayOf(sessionId),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+
+    @Synchronized
+    override fun searchCachedChats(query: String, agentId: String?, limit: Int): List<HistoryHit> {
+        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return emptyList()
+        val sessions = cachedSessions()
+            .filter { agentId == null || it.agentId == agentId }
+            .associateBy { it.id }
+        val results = mutableListOf<HistoryHit>()
+        readable().query(
+            "cached_chat_transcripts",
+            arrayOf("session_id", "messages_json"),
+            null,
+            null,
+            null,
+            null,
+            "fetched_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext() && results.size < limit) {
+                val sessionId = cursor.getString(0)
+                val session = sessions[sessionId] ?: continue
+                val messages = OfflineCacheCodecs.decodeMessages(cursor.getString(1).orEmpty())
+                for (message in messages.asReversed()) {
+                    if (results.size >= limit) break
+                    if (message.internal) continue
+                    val idx = message.text.lowercase().indexOf(needle)
+                    if (idx >= 0) {
+                        results += HistoryHit(
+                            id = "local:$sessionId:${message.id}",
+                            sessionId = sessionId,
+                            title = session.title,
+                            messageId = message.id,
+                            snippet = excerpt(message.text, idx, needle.length),
+                        )
+                    }
+                }
+            }
+        }
+        return results
+    }
+
+    private fun SQLiteDatabase.upsertAgent(agent: ChatAgent, isDefault: Boolean, syncedAt: Long) {
+        insertWithOnConflict(
+            "cached_agents",
+            null,
+            ContentValues().apply {
+                put("id", agent.id)
+                put("name", agent.name)
+                put("home_session_id", agent.homeSessionId)
+                put("is_default", if (isDefault) 1 else 0)
+                put("json", OfflineCacheCodecs.encodeAgent(agent))
+                put("synced_at", syncedAt)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    private fun SQLiteDatabase.upsertSession(session: Session, syncedAt: Long) {
+        insertWithOnConflict(
+            "cached_sessions",
+            null,
+            ContentValues().apply {
+                put("id", session.id)
+                put("agent_id", session.agentId)
+                put("title", session.title)
+                put("origin", session.origin)
+                put("pinned", if (session.pinned) 1 else 0)
+                put("updated_at", session.updatedAt)
+                put("json", OfflineCacheCodecs.encodeSession(session))
+                put("synced_at", syncedAt)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    @Synchronized
+    override fun cacheSpaces(status: String, spaces: List<SpaceSummary>) {
+        val at = now()
+        val keepIds = spaces.mapTo(HashSet()) { it.id }
+        transaction {
+            val stale = mutableListOf<String>()
+            rawQuery("SELECT id FROM cached_spaces WHERE status = ?", arrayOf(status)).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0)
+                    if (id !in keepIds) stale += id
+                }
+            }
+            for (id in stale) {
+                execSQL("DELETE FROM cached_spaces WHERE id = ?", arrayOf(id))
+            }
+            for (space in spaces) {
+                upsertSpace(space, at)
+            }
+        }
+    }
+
+    @Synchronized
+    override fun upsertCachedSpace(space: SpaceSummary) {
+        writable().upsertSpace(space, now())
+    }
+
+    @Synchronized
+    override fun removeCachedSpace(id: String) {
+        transaction {
+            execSQL("DELETE FROM cached_spaces WHERE id = ?", arrayOf(id))
+            execSQL("DELETE FROM cached_space_details WHERE space_id = ?", arrayOf(id))
+            execSQL("DELETE FROM cached_space_canvas_frames WHERE space_id = ?", arrayOf(id))
+        }
+    }
+
+    @Synchronized
+    override fun cachedSpaces(status: String?, query: String?, tag: String?): List<SpaceSummary> {
+        val selection = if (!status.isNullOrBlank()) "status = ?" else null
+        val args = if (!status.isNullOrBlank()) arrayOf(status) else null
+        val needle = query?.trim()?.lowercase().orEmpty()
+        val wantedTag = tag?.trim()?.lowercase().orEmpty()
+        val decoded = readable().query(
+            "cached_spaces",
+            arrayOf("json"),
+            selection,
+            args,
+            null,
+            null,
+            "pinned DESC, updated_at DESC",
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    OfflineCacheCodecs.decodeSpaceSummary(cursor.getString(0).orEmpty())?.let(::add)
+                }
+            }
+        }
+        return sortSpaces(
+            decoded.filter { space ->
+                val matchesQuery = needle.isEmpty() ||
+                    space.title.lowercase().contains(needle) ||
+                    space.description.lowercase().contains(needle) ||
+                    space.tags.any { it.lowercase().contains(needle) }
+                val matchesTag = wantedTag.isEmpty() || space.tags.any { it.lowercase() == wantedTag }
+                matchesQuery && matchesTag
+            },
+        )
+    }
+
+    @Synchronized
+    override fun cachedSpaceTags(): List<String> {
+        val seen = LinkedHashMap<String, String>()
+        for (space in cachedSpaces(status = null)) {
+            for (tag in space.tags) {
+                seen.putIfAbsent(tag.lowercase(), tag)
+            }
+        }
+        return seen.values.sortedBy { it.lowercase() }
+    }
+
+    @Synchronized
+    override fun cacheSpaceDetail(detail: SpaceDetail) {
+        val at = now()
+        transaction {
+            upsertSpace(detail.space, at)
+            insertWithOnConflict(
+                "cached_space_details",
+                null,
+                ContentValues().apply {
+                    put("space_id", detail.space.id)
+                    put("revision", detail.space.revision)
+                    put("json", OfflineCacheCodecs.encodeSpaceDetail(detail))
+                    put("fetched_at", at)
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            val toDelete = mutableListOf<String>()
+            var kept = 0
+            rawQuery(
+                """
+                SELECT d.space_id
+                FROM cached_space_details d
+                LEFT JOIN cached_spaces s ON s.id = d.space_id
+                ORDER BY COALESCE(s.pinned, 0) DESC, d.fetched_at DESC
+                """.trimIndent(),
+                emptyArray(),
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (kept < MaxCachedSpaceDetails) kept++ else toDelete += cursor.getString(0)
+                }
+            }
+            for (id in toDelete) {
+                execSQL("DELETE FROM cached_space_details WHERE space_id = ?", arrayOf(id))
+                execSQL("DELETE FROM cached_space_canvas_frames WHERE space_id = ?", arrayOf(id))
+            }
+        }
+    }
+
+    @Synchronized
+    override fun cachedSpaceDetail(spaceId: String): SpaceDetail? =
+        readable().query("cached_space_details", arrayOf("json"), "space_id = ?", arrayOf(spaceId), null, null, null).use { cursor ->
+            if (!cursor.moveToFirst()) null else OfflineCacheCodecs.decodeSpaceDetail(cursor.getString(0).orEmpty())
+        }
+
+    @Synchronized
+    override fun cacheSpaceCanvasFrame(spaceId: String, contentKey: String, nonce: String, html: String, csp: String?) {
+        writable().insertWithOnConflict(
+            "cached_space_canvas_frames",
+            null,
+            ContentValues().apply {
+                put("space_id", spaceId)
+                put("content_key", contentKey)
+                put("nonce", nonce)
+                put("html", html)
+                put("csp", csp)
+                put("fetched_at", now())
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    @Synchronized
+    override fun cachedSpaceCanvasFrame(spaceId: String, contentKey: String): CachedCanvasFrame? =
+        readable().query(
+            "cached_space_canvas_frames",
+            arrayOf("space_id", "content_key", "nonce", "html", "csp", "fetched_at"),
+            "space_id = ? AND content_key = ?",
+            arrayOf(spaceId, contentKey),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return@use null
+            CachedCanvasFrame(
+                spaceId = cursor.string("space_id"),
+                contentKey = cursor.string("content_key"),
+                nonce = cursor.string("nonce"),
+                html = cursor.string("html"),
+                csp = cursor.nullableString("csp"),
+                fetchedAt = cursor.long("fetched_at"),
+            )
+        }
+
+    private fun SQLiteDatabase.upsertSpace(space: SpaceSummary, syncedAt: Long) {
+        insertWithOnConflict(
+            "cached_spaces",
+            null,
+            ContentValues().apply {
+                put("id", space.id)
+                put("status", space.status.wire)
+                put("pinned", if (space.pinned) 1 else 0)
+                put("updated_at", space.updatedAt)
+                put("json", OfflineCacheCodecs.encodeSpaceSummary(space))
+                put("synced_at", syncedAt)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    @Synchronized
+    override fun knowledgePageIdsNeedingBody(limit: Int): List<String> =
+        readable().rawQuery(
+            """
+            SELECT n.id
+            FROM cached_knowledge_nodes n
+            LEFT JOIN cached_knowledge_bodies b ON b.page_id = n.id
+            WHERE b.page_id IS NULL
+               OR (b.local_dirty = 0 AND b.node_updated_at < CAST(n.updated_at AS INTEGER))
+            ORDER BY n.is_inbox DESC, n.pinned DESC, CAST(n.updated_at AS INTEGER) DESC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf(limit.toString()),
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
+
+    @Synchronized
+    override fun cachedKnowledgeAncestors(pageId: String): List<KnowledgeLink> {
+        val nodes = knowledgeTree().associateBy { it.id }
+        val result = mutableListOf<KnowledgeLink>()
+        val visited = mutableSetOf(pageId)
+        var currentParent = nodes[pageId]?.parentId
+        while (currentParent != null && visited.add(currentParent)) {
+            val node = nodes[currentParent] ?: break
+            result += KnowledgeLink(node.id, node.title)
+            currentParent = node.parentId
+        }
+        return result.asReversed()
+    }
+
+    @Synchronized
+    override fun cachedKnowledgeChildren(pageId: String): List<KnowledgeNode> {
+        val all = knowledgeTree()
+        val counts = all.groupingBy { it.parentId }.eachCount()
+        return all.filter { it.parentId == pageId }.map { node ->
+            KnowledgeNode(
+                id = node.id,
+                parentId = node.parentId,
+                title = node.title,
+                description = node.description,
+                updatedAt = node.updatedAt,
+                updatedBy = "",
+                locked = node.locked,
+                pinned = node.pinned,
+                inbox = node.inbox,
+                childCount = counts[node.id] ?: 0,
+                trashedAt = null,
+            )
+        }
+    }
+
+    @Synchronized
+    override fun searchCachedKnowledge(query: String, tags: List<String>, limit: Int): List<KnowledgeHit> {
+        val needle = query.trim().lowercase()
+        val requiredTags = tags.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (needle.isEmpty() && requiredTags.isEmpty()) return emptyList()
+        val nodes = knowledgeTree()
+        val nodeById = nodes.associateBy { it.id }
+        val bodies = mutableMapOf<String, CachedKnowledgeBody>()
+        readable().query("cached_knowledge_bodies", null, null, null, null, null, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val body = cursor.toBody()
+                bodies[body.pageId] = body
+            }
+        }
+        val hits = mutableListOf<KnowledgeHit>()
+        for (node in nodes) {
+            if (hits.size >= limit) break
+            val body = bodies[node.id]
+            val pageTags = body?.tags.orEmpty().map { it.lowercase() }.toSet()
+            if (!requiredTags.all { it in pageTags }) continue
+            val titleMatch = needle.isNotEmpty() && node.title.lowercase().contains(needle)
+            val descMatch = needle.isNotEmpty() && node.description.lowercase().contains(needle)
+            val bodyIdx = if (needle.isNotEmpty()) body?.body?.lowercase()?.indexOf(needle) ?: -1 else -1
+            if (needle.isNotEmpty() && !titleMatch && !descMatch && bodyIdx < 0) continue
+            val path = buildAncestorPath(node.id, nodeById)
+            val snippet = when {
+                bodyIdx >= 0 && body != null -> excerpt(body.body, bodyIdx, needle.length)
+                node.description.isNotBlank() -> node.description.take(180)
+                else -> body?.body?.take(180).orEmpty()
+            }
+            hits += KnowledgeHit(
+                pageId = node.id,
+                title = node.title,
+                path = path,
+                section = "",
+                snippet = snippet,
+                updatedAt = node.updatedAt,
+            )
+        }
+        return hits
+    }
+
+    private fun buildAncestorPath(pageId: String, nodes: Map<String, CachedKnowledgeNode>): String {
+        val parts = mutableListOf<String>()
+        val visited = mutableSetOf(pageId)
+        var parentId = nodes[pageId]?.parentId
+        while (parentId != null && visited.add(parentId)) {
+            val node = nodes[parentId] ?: break
+            parts += node.title
+            parentId = node.parentId
+        }
+        return parts.asReversed().joinToString(" / ")
+    }
+
+    @Synchronized
+    override fun cachedLibraryFiles(query: LibraryQuery): List<LibraryFile> {
+        val trashedFlag = if (query.tab == LibraryTab.Trash) 1 else 0
+        val all = readable().query("cached_library_files", null, "trashed = ?", arrayOf(trashedFlag.toString()), null, null, null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.toFile()) }
+        }
+        val needle = query.text.trim().lowercase()
+        val filtered = all.filter { file ->
+            if (query.tab == LibraryTab.Favorites && !file.favorite) return@filter false
+            val matchesFolder = when {
+                query.tab != LibraryTab.All -> query.folderId == null || file.folderId == query.folderId
+                query.filtered && query.folderId == null -> true
+                else -> file.folderId == query.folderId
+            }
+            if (!matchesFolder) return@filter false
+            if (needle.isNotEmpty() && !file.name.lowercase().contains(needle)) return@filter false
+            if (query.type.isNotEmpty() && !matchesLibraryType(file.name, file.mimeType, query.type)) return@filter false
+            true
+        }
+        val sorted = when (query.sort) {
+            LibrarySort.Recent -> filtered.sortedByDescending { it.updatedAt }
+            LibrarySort.Oldest -> filtered.sortedBy { it.updatedAt }
+            LibrarySort.Name -> filtered.sortedBy { it.name.lowercase() }
+        }
+        return sorted.map { it.toLibraryFile() }
+    }
+
+    @Synchronized
+    override fun cachedLibraryFileAsDetail(fileId: String): LibraryDetail? {
+        val cached = libraryFile(fileId) ?: return null
+        val file = cached.toLibraryFile()
+        val folderName = cached.folderId?.let { libraryFolder(it)?.name }
+        return LibraryDetail(
+            file = file,
+            versions = listOf(file.current),
+            folderName = folderName,
+            chats = emptyList(),
+        )
+    }
+
+    private fun CachedLibraryFile.toLibraryFile() = LibraryFile(
+        id = id,
+        name = name,
+        origin = "upload",
+        creator = "",
+        createdAt = updatedAt,
+        updatedAt = updatedAt,
+        favorite = favorite,
+        trashedAt = if (trashed) updatedAt else null,
+        current = LibraryVersion(
+            fileId = id,
+            versionId = latestVersionId,
+            number = 1,
+            name = name,
+            mediaType = mimeType,
+            size = sizeBytes,
+            createdAt = updatedAt,
+            creator = "",
+        ),
+        folderId = folderId,
+        localThumbPath = localThumbPath,
+        pendingUpload = id.startsWith(LocalIdPrefix),
+    )
+
+    private fun matchesLibraryType(name: String, mediaType: String, type: String): Boolean {
+        val kind = previewKind(name, mediaType)
+        return when (type.lowercase()) {
+            "image" -> kind == PreviewKind.Image
+            "pdf" -> kind == PreviewKind.Pdf
+            "office" -> kind == PreviewKind.Office
+            "markdown" -> kind == PreviewKind.Markdown
+            "text" -> kind == PreviewKind.Text
+            "csv" -> kind == PreviewKind.Csv
+            "html" -> kind == PreviewKind.Html
+            "audio" -> kind == PreviewKind.Audio
+            "video" -> kind == PreviewKind.Video
+            else -> true
+        }
+    }
+
+    @Synchronized
+    override fun clearReadCaches() {
+        transaction {
+            execSQL("DELETE FROM cached_agents")
+            execSQL("DELETE FROM cached_sessions")
+            execSQL("DELETE FROM cached_chat_transcripts")
+            execSQL("DELETE FROM cached_spaces")
+            execSQL("DELETE FROM cached_space_details")
+            execSQL("DELETE FROM cached_space_canvas_frames")
+            execSQL("DELETE FROM cached_knowledge_bodies WHERE local_dirty = 0")
+            execSQL("DELETE FROM cached_library_files WHERE id NOT LIKE ?", arrayOf("$LocalIdPrefix%"))
+            execSQL(
+                "DELETE FROM cached_library_folders WHERE id NOT LIKE ? AND id NOT IN (SELECT folder_id FROM cached_library_files WHERE folder_id IS NOT NULL)",
+                arrayOf("$LocalIdPrefix%"),
+            )
+            execSQL(
+                "UPDATE cached_library_files SET local_cache_path = NULL, local_cache_version_id = NULL, local_thumb_path = NULL WHERE id NOT LIKE ?",
+                arrayOf("$LocalIdPrefix%"),
+            )
+        }
+        notifyChanged()
+    }
+
+    @Synchronized
+    override fun pendingStagedAndPlaceholderPaths(): Set<String> {
+        val paths = mutableSetOf<String>()
+        readable().query(
+            "sync_outbox",
+            arrayOf("staged_file_path"),
+            "state != ? AND staged_file_path IS NOT NULL",
+            arrayOf(OutboxState.Done.wire),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) cursor.getString(0)?.takeIf { it.isNotBlank() }?.let(paths::add)
+        }
+        readable().query(
+            "cached_library_files",
+            arrayOf("local_cache_path", "local_thumb_path"),
+            "id LIKE ?",
+            arrayOf("$LocalIdPrefix%"),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                if (!cursor.isNull(0)) cursor.getString(0)?.takeIf { it.isNotBlank() }?.let(paths::add)
+                if (!cursor.isNull(1)) cursor.getString(1)?.takeIf { it.isNotBlank() }?.let(paths::add)
+            }
+        }
+        return paths
+    }
+
+    private fun excerpt(text: String, matchIndex: Int, matchLength: Int): String {
+        val start = (matchIndex - 50).coerceAtLeast(0)
+        val end = (matchIndex + matchLength + 110).coerceAtMost(text.length)
+        val snippet = text.substring(start, end).replace(Regex("\\s+"), " ").trim()
+        return buildString {
+            if (start > 0) append("…")
+            append(snippet)
+            if (end < text.length) append("…")
+        }
+    }
+
+    companion object {
+        const val MaxMessagesPerTranscript = 100
+        const val MaxCachedTranscripts = 50
+        const val MaxCachedSpaceDetails = 40
+    }
+
     // ---- Common ------------------------------------------------------------------------------------------------------
 
     /** Removes every cached row and queued change. Staged files are the caller's to delete. */
@@ -958,6 +1668,12 @@ class OfflineStore(context: Context) : SyncStore {
                 execSQL("DELETE FROM cached_knowledge_bodies")
                 execSQL("DELETE FROM cached_library_folders")
                 execSQL("DELETE FROM cached_library_files")
+                execSQL("DELETE FROM cached_agents")
+                execSQL("DELETE FROM cached_sessions")
+                execSQL("DELETE FROM cached_chat_transcripts")
+                execSQL("DELETE FROM cached_spaces")
+                execSQL("DELETE FROM cached_space_details")
+                execSQL("DELETE FROM cached_space_canvas_frames")
                 execSQL("DELETE FROM sync_outbox")
             }
             helper.wipe()

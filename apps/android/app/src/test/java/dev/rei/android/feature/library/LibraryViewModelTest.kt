@@ -179,4 +179,43 @@ class LibraryViewModelTest {
             }
         }
     }
+
+    @Test
+    fun offlineServesCachedFilesAndFoldersWithoutNetwork() = runBlocking {
+        val cache = dev.rei.android.data.offline.FakeOfflineReadCache()
+        val folder = dev.rei.android.data.LibraryFolder("fld1", "Docs", null)
+        val file = dev.rei.android.data.LibraryFile(
+            id = "f1",
+            name = "guide.pdf",
+            origin = "upload",
+            creator = "",
+            createdAt = 1L,
+            updatedAt = 2L,
+            favorite = false,
+            trashedAt = null,
+            current = dev.rei.android.data.LibraryVersion("f1", "v1", 1, "guide.pdf", "application/pdf", 128L, 2L, ""),
+            folderId = null,
+        )
+        cache.cacheLibrary(listOf(folder), listOf(file), folderId = null)
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        try {
+            val session = SessionRepository(
+                scope,
+                FakeCredentials(SavedConnection("http://127.0.0.1:1", "tok")),
+                dispatchers,
+                isNetworkAvailable = { false },
+                autoRestore = false,
+            )
+            val workspace = WorkspaceRepository(scope, { session.currentApi })
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn && it.offline } }
+            val vm = LibraryViewModel(session, workspace, SavedStateHandle(), dispatchers, readCache = cache).also { models += it }
+            val state = withTimeout(5_000) { vm.state.first { it.loaded } }
+            assertEquals(listOf("guide.pdf"), state.files.map { it.name })
+            assertEquals(listOf("Docs"), state.folders.map { it.name })
+            assertTrue(state.error == null)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

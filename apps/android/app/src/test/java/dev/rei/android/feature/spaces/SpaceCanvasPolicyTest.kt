@@ -378,6 +378,17 @@ class SpaceCanvasPolicyTest {
     }
 
     @Test
+    fun contentKeyIsStableAcrossAttemptsAndTracksHtmlCdnAndStatus() {
+        val html = "<div>hello</div>"
+        val contentKey = canvasContentKey(html, false, SpaceStatus.Active)
+        assertEquals("$contentKey-0", canvasFrameKey(html, false, SpaceStatus.Active, 0))
+        assertEquals("$contentKey-3", canvasFrameKey(html, false, SpaceStatus.Active, 3))
+        assertNotEquals(contentKey, canvasContentKey("<div>changed</div>", false, SpaceStatus.Active))
+        assertNotEquals(contentKey, canvasContentKey(html, true, SpaceStatus.Active))
+        assertNotEquals(contentKey, canvasContentKey(html, false, SpaceStatus.Archived))
+    }
+
+    @Test
     fun resizeHeightIsCeiledPlusPaddingAndClamped() {
         assertEquals(300, canvasFrameHeight(0.0))
         assertEquals(300, canvasFrameHeight(-100.0))

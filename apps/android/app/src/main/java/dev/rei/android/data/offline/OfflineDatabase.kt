@@ -5,7 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 
-/** The local cache and outbox. Version 1 is additive-only; a future version migrates in place. */
+/** The local cache and outbox. Additive migrations preserve cached work and queued edits across upgrades. */
 class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationContext, Name, null, Version) {
     private val appContext = context.applicationContext
 
@@ -45,7 +45,8 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
                 local_dirty INTEGER NOT NULL DEFAULT 0,
                 conflict_server_body TEXT,
                 conflict_server_revision INTEGER,
-                fetched_at INTEGER NOT NULL
+                fetched_at INTEGER NOT NULL,
+                node_updated_at INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent(),
         )
@@ -100,10 +101,92 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
         db.execSQL("CREATE INDEX index_library_folder ON cached_library_files(folder_id)")
         db.execSQL("CREATE INDEX index_library_trash ON cached_library_files(trashed)")
         db.execSQL("CREATE INDEX index_outbox_state ON sync_outbox(state, created_at)")
+        createV2Tables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first schema. Future versions add migrations here; never drop cached work.
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE cached_knowledge_bodies ADD COLUMN node_updated_at INTEGER NOT NULL DEFAULT 0")
+            }
+            createV2Tables(db)
+        }
+    }
+
+    private fun createV2Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_agents (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                home_session_id TEXT NOT NULL,
+                is_default INTEGER NOT NULL DEFAULT 0,
+                json TEXT NOT NULL,
+                synced_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_sessions (
+                id TEXT PRIMARY KEY,
+                agent_id TEXT NOT NULL,
+                title TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                json TEXT NOT NULL,
+                synced_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_sessions_updated ON cached_sessions(updated_at DESC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_chat_transcripts (
+                session_id TEXT PRIMARY KEY,
+                before_cursor TEXT,
+                messages_json TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_transcripts_fetched ON cached_chat_transcripts(fetched_at DESC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_spaces (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                updated_at INTEGER NOT NULL,
+                json TEXT NOT NULL,
+                synced_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_spaces_shelf ON cached_spaces(status, pinned DESC, updated_at DESC)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_space_details (
+                space_id TEXT PRIMARY KEY,
+                revision INTEGER NOT NULL,
+                json TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS cached_space_canvas_frames (
+                space_id TEXT PRIMARY KEY,
+                content_key TEXT NOT NULL,
+                nonce TEXT NOT NULL,
+                html TEXT NOT NULL,
+                csp TEXT,
+                fetched_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     /** Deletes the database and its WAL files so the next writer creates an empty schema. */
@@ -119,6 +202,6 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
 
     companion object {
         const val Name = "rei_offline.db"
-        const val Version = 1
+        const val Version = 2
     }
 }

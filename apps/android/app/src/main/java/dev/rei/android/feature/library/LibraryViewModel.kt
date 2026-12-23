@@ -34,6 +34,7 @@ import dev.rei.android.data.offline.LargeUploadBytes
 import dev.rei.android.data.offline.LibraryUploadPayload
 import dev.rei.android.data.offline.LocalIdPrefix
 import dev.rei.android.data.offline.OfflinePayloads
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.offline.OfflineStore
 import dev.rei.android.data.offline.OutboxOp
 import dev.rei.android.data.offline.localId
@@ -51,6 +52,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -108,6 +111,7 @@ class LibraryViewModel(
     private val behavior: dev.rei.android.data.AppBehaviorStore? = null,
     private val offlineStore: OfflineStore? = null,
     private val enqueueSync: (requiresUnmetered: Boolean) -> Unit = {},
+    private val readCache: OfflineReadCache? = offlineStore,
 ) : ViewModel() {
     private val initialText = savedStateHandle.get<String>(KeyText).orEmpty()
     private val initialFacets = LibraryQuery(
@@ -147,6 +151,11 @@ class LibraryViewModel(
             }
         }
         viewModelScope.launch { workspace.filesChanged.collect { refresh(quiet = true) } }
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().drop(1).collect { isOffline ->
+                if (!isOffline) refresh(quiet = true)
+            }
+        }
     }
 
     fun setText(value: String) {
@@ -212,11 +221,39 @@ class LibraryViewModel(
         } else {
             emptyList()
         }
-        if (local.isNotEmpty()) {
-            mutable.update { it.copy(files = (local + it.files).distinctBy(LibraryFile::id)) }
+        val cached = withContext(dispatchers.io) { loadCached(query) }
+        if (session.state.value.offline) {
+            val files = ((local + (cached?.second.orEmpty())).distinctBy(LibraryFile::id))
+            val folders = cached?.first.orEmpty()
+            mutable.update {
+                it.copy(
+                    files = files,
+                    folders = if (folders.isNotEmpty() || it.folders.isEmpty()) folders else it.folders,
+                    nextCursor = null,
+                    loaded = true,
+                    refreshing = false,
+                    loadFailed = false,
+                    error = null,
+                )
+            }
+            return
+        }
+        if (local.isNotEmpty() || (cached != null && (cached.second.isNotEmpty() || cached.first.isNotEmpty()))) {
+            mutable.update {
+                val merged = (local + (cached?.second.orEmpty()) + it.files).distinctBy(LibraryFile::id)
+                it.copy(
+                    files = if (it.files.isEmpty()) merged else (local + it.files).distinctBy(LibraryFile::id),
+                    folders = if (it.folders.isEmpty()) cached?.first.orEmpty() else it.folders,
+                )
+            }
         }
         try {
             val page = api.listLibrary(query)
+            if (query.tab == LibraryTab.All && !query.filtered) {
+                withContext(dispatchers.io) {
+                    readCache?.cacheLibrary(page.folders, page.files, query.folderId)
+                }
+            }
             if (query.folderId != null && page.folders.none { it.id == query.folderId }) openFolder(null)
             mutable.update {
                 it.copy(
@@ -230,15 +267,30 @@ class LibraryViewModel(
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
+            val fallback = cached ?: withContext(dispatchers.io) { loadCached(query) }
+            val fallbackFiles = (local + (fallback?.second.orEmpty())).distinctBy(LibraryFile::id)
+            val fallbackFolders = fallback?.first.orEmpty()
+            val hasCache = fallback != null && (fallbackFiles.isNotEmpty() || fallbackFolders.isNotEmpty() || query.tab != LibraryTab.Trash)
             mutable.update {
+                val shownFiles = if (it.files.isEmpty()) fallbackFiles else it.files
+                val shownFolders = if (it.folders.isEmpty()) fallbackFolders else it.folders
                 it.copy(
+                    files = shownFiles,
+                    folders = shownFolders,
                     loaded = true,
                     refreshing = false,
-                    loadFailed = it.files.isEmpty(),
-                    error = failure.asUiText(UiText.Resource(R.string.library_err_load)),
+                    loadFailed = shownFiles.isEmpty() && !hasCache,
+                    error = if (shownFiles.isNotEmpty() || hasCache) null else failure.asUiText(UiText.Resource(R.string.library_err_load)),
                 )
             }
         }
+    }
+
+    private fun loadCached(query: LibraryQuery): Pair<List<LibraryFolder>, List<LibraryFile>>? {
+        val cache = readCache ?: return null
+        val folders = cache.allLibraryFolders().map { LibraryFolder(it.id, it.name, it.parentId) }
+        val files = cache.cachedLibraryFiles(query)
+        return folders to files
     }
 
     fun loadMore() {

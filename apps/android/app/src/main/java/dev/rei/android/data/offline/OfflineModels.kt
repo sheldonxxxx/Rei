@@ -80,6 +80,7 @@ data class CachedKnowledgeBody(
     val conflictServerBody: String?,
     val conflictServerRevision: Int?,
     val fetchedAt: Long,
+    val nodeUpdatedAt: Long = 0L,
 )
 
 data class CachedLibraryFolder(

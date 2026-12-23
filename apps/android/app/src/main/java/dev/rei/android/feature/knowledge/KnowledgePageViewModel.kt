@@ -286,6 +286,28 @@ class KnowledgePageViewModel(
         val api = api ?: return
         load?.cancel()
         load = viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) { cachedPage(id) }
+            if (cached != null && mutable.value.page == null) {
+                mutable.update { current ->
+                    val preserveDraft = keepEditing && current.editing
+                    current.copy(
+                        page = cached,
+                        loading = false,
+                        error = null,
+                        editing = preserveDraft,
+                        draft = if (preserveDraft) current.draft else PageDraft(cached.title, cached.description, cached.body, cached.tags),
+                    )
+                }
+            }
+            if (session.state.value.offline) {
+                if (cached == null && mutable.value.page == null) {
+                    mutable.update {
+                        it.copy(loading = false, error = UiText.Resource(R.string.knowledge_page_err_offline_uncached))
+                    }
+                }
+                refreshSyncConflict()
+                return@launch
+            }
             try {
                 val page = api.knowledgePage(id)
                 val queuedLocal = withContext(Dispatchers.IO) {
@@ -315,16 +337,16 @@ class KnowledgePageViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                val cached = if (offlineFailure(failure)) withContext(Dispatchers.IO) { cachedPage(id) } else null
-                if (cached != null) {
+                val fallback = cached ?: if (offlineFailure(failure)) withContext(Dispatchers.IO) { cachedPage(id) } else null
+                if (fallback != null) {
                     mutable.update { current ->
                         val preserveDraft = keepEditing && current.editing
                         current.copy(
-                            page = cached,
+                            page = fallback,
                             loading = false,
                             error = null,
                             editing = preserveDraft,
-                            draft = if (preserveDraft) current.draft else PageDraft(cached.title, cached.description, cached.body, cached.tags),
+                            draft = if (preserveDraft) current.draft else PageDraft(fallback.title, fallback.description, fallback.body, fallback.tags),
                         )
                     }
                 } else {
@@ -352,8 +374,8 @@ class KnowledgePageViewModel(
             updatedAt = node.updatedAt,
             updatedBy = "",
             body = body.body,
-            ancestors = emptyList(),
-            children = emptyList(),
+            ancestors = store.cachedKnowledgeAncestors(id),
+            children = store.cachedKnowledgeChildren(id),
             inbox = node.inbox,
         )
     }
@@ -479,7 +501,7 @@ class KnowledgePageViewModel(
         val baseRevision = savedStateHandle.get<Int>(KeyBaseRevision) ?: current.page?.revision
         val queuedCreate = current.pageId == null && savedStateHandle.get<String>(KeyQueuedCreate) != null
         val queuedSave = current.pageId != null && current.queuedOffline
-        if (queuedCreate || queuedSave) {
+        if (queuedCreate || queuedSave || session.state.value.offline) {
             mutable.update { it.copy(saving = true, saveError = null) }
             viewModelScope.launch { saveOffline(current, draft, baseRevision) }
             return

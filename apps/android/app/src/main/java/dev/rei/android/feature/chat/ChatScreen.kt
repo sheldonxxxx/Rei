@@ -173,10 +173,11 @@ fun ChatScreen(
     onOpenAgentSettings: (String) -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    offline: Boolean = false,
 ) {
     if (sessionId == null) {
         val shell = LocalShell.current
-        ChatEmptyContent(historyLoaded = historyLoaded, onNewChat = shell::newChat, modifier = modifier)
+        ChatEmptyContent(historyLoaded = historyLoaded, onNewChat = shell::newChat, modifier = modifier, offline = offline)
         return
     }
     key(sessionId) {
@@ -462,19 +463,24 @@ private fun Conversation(
                         }
                     }
                     when {
+                        state.offline && !state.ready -> EmptyState(
+                            ReiIcons.Chat,
+                            stringResource(R.string.chat_offline_uncached_title),
+                            body = stringResource(R.string.chat_offline_uncached_body),
+                        )
                         !state.ready && state.streamError == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(Modifier.size(28.dp))
                         }
                         state.ready && items.isEmpty() -> EmptyChat(state)
                     }
                     Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (state.reconnecting) {
+                        if (!state.offline && state.reconnecting) {
                             StatusBanner(
                                 stringResource(R.string.chat_reconnecting),
                                 actionLabel = stringResource(R.string.common_retry),
                                 onAction = chat::retryStream,
                             )
-                        } else if (state.streamError != null) {
+                        } else if (!state.offline && state.streamError != null) {
                             StatusBanner(
                                 state.streamError?.asString().orEmpty(),
                                 kind = StatusKind.Error,
@@ -1084,14 +1090,29 @@ private fun JumpToLatest(newContent: Boolean, onClick: () -> Unit, modifier: Mod
 }
 
 @Composable
-internal fun ChatEmptyContent(historyLoaded: Boolean, onNewChat: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ChatEmptyContent(
+    historyLoaded: Boolean,
+    onNewChat: () -> Unit,
+    modifier: Modifier = Modifier,
+    offline: Boolean = false,
+) {
     Column(modifier.fillMaxSize()) {
         ReiTopBar(stringResource(R.string.chat_title))
         EmptyState(
-            icon = ReiIcons.Compose,
-            title = stringResource(if (historyLoaded) R.string.chat_empty_none_title else R.string.chat_empty_loading_title),
-            body = if (historyLoaded) stringResource(R.string.chat_empty_none_body) else null,
-            action = if (historyLoaded) {
+            icon = if (offline && !historyLoaded) ReiIcons.Chat else ReiIcons.Compose,
+            title = stringResource(
+                when {
+                    offline && !historyLoaded -> R.string.chat_offline_uncached_title
+                    historyLoaded -> R.string.chat_empty_none_title
+                    else -> R.string.chat_empty_loading_title
+                },
+            ),
+            body = when {
+                offline && !historyLoaded -> stringResource(R.string.chat_offline_uncached_body)
+                historyLoaded -> stringResource(R.string.chat_empty_none_body)
+                else -> null
+            },
+            action = if (historyLoaded && !offline) {
                 { Button(onClick = onNewChat, shape = ReiShapes.Pill) { Text(stringResource(R.string.drawer_new_chat)) } }
             } else null,
         )

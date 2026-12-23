@@ -95,6 +95,116 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun proxyErrorsEnterOfflineWhileOutdatedResponsesAreStillRejected() = runBlocking {
+        for (status in listOf(302, 403, 404, 503)) {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setResponseCode(status).setBody("proxy"))
+                val url = server.url("/").toString().removeSuffix("/")
+                val creds = FakeCredentials(SavedConnection(url, "saved-token"))
+                val scope = CoroutineScope(SupervisorJob() + mainThread)
+                val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+                repo.restore()
+                val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+                assertTrue("status=$status should stay signed in", state.signedIn)
+                assertTrue("status=$status should enter offline", state.offline)
+                scope.cancel()
+            }
+        }
+        MockWebServer().use { server ->
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":999}"""))
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "saved-token"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+            repo.restore()
+            val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            assertFalse(state.signedIn)
+            assertTrue(state.upgradeRequired)
+            scope.cancel()
+        }
+        MockWebServer().use { server ->
+            server.enqueue(json("""{"ok":true,"protocolVersion":1,"minClientProtocol":1}"""))
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "saved-token"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+            repo.restore()
+            val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            assertFalse(state.signedIn)
+            assertEquals("server_outdated", state.errorCode)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun offlineWithoutNetworkEntersImmediatelyAndReconnectRecoversOrSignsOut() = runBlocking {
+        var reconnectedCalls = 0
+        MockWebServer().use { server ->
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "saved-token"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                isNetworkAvailable = { false },
+                onReconnected = { reconnectedCalls++ },
+                autoRestore = false,
+            )
+
+            repo.restore()
+            val initial = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            assertTrue(initial.signedIn)
+            assertTrue(initial.offline)
+            assertEquals(0, server.requestCount)
+
+            // Reconnect while still failing stays offline.
+            server.enqueue(MockResponse().setResponseCode(503))
+            repo.reconnect(manual = true)
+            val stillOffline = withTimeout(5_000) {
+                repo.state.first { it.offline && !it.reconnecting && server.requestCount == 1 }
+            }
+            assertTrue(stillOffline.offline)
+            assertEquals(0, reconnectedCalls)
+
+            // Reconnect succeeds and starts global SSE.
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
+            server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
+            repo.reconnect(manual = true)
+            val online = withTimeout(5_000) { repo.state.first { !it.offline && !it.reconnecting } }
+            assertTrue(online.signedIn)
+            assertEquals(1, reconnectedCalls)
+            scope.cancel()
+        }
+
+        // Reconnect with revoked token signs out with wipeLocal = false.
+        MockWebServer().use { server ->
+            var wiped: Boolean? = null
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "revoked"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                isNetworkAvailable = { false },
+                onAccountCleared = { wiped = it },
+                autoRestore = false,
+            )
+            repo.restore()
+            withTimeout(5_000) { repo.state.first { it.offline } }
+
+            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
+            server.enqueue(json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}"""))
+            repo.reconnect(manual = true)
+            val signedOut = withTimeout(5_000) { repo.state.first { !it.signedIn } }
+            assertFalse(signedOut.offline)
+            assertEquals(false, wiped)
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun connectAndSignInPersistsTokenAndReports401Reset() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))

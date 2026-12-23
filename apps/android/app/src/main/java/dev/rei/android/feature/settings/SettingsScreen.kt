@@ -19,13 +19,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import androidx.annotation.Keep
 import androidx.annotation.StringRes
 import androidx.compose.ui.Alignment
@@ -38,11 +44,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import dev.rei.android.BuildConfig
 import dev.rei.android.R
+import dev.rei.android.ReiApplication
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.objects
+import dev.rei.android.data.offline.OfflineDatabase
 import dev.rei.android.data.optionalString
 import dev.rei.android.data.string
 import dev.rei.android.feature.chat.ShowDetailsStore
+import dev.rei.android.feature.viewer.fileBytes
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.LocalNotices
@@ -92,12 +101,16 @@ internal fun SettingsIndex(
     onOpen: (SettingsPage) -> Unit,
     onSignOut: () -> Unit,
     onDisconnect: () -> Unit,
+    offline: Boolean = false,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val container = remember(context) { (context.applicationContext as ReiApplication).container }
     val details = remember { ShowDetailsStore.get(context) }
     val showDetails by details.enabled.collectAsStateWithLifecycle()
-    val device = rememberResource("settings.device", api) {
-        api.request("GET", listOf("api", "devices")).objects("devices")
+    val device = rememberResource("settings.device", api to offline) {
+        if (offline) null
+        else api.request("GET", listOf("api", "devices")).objects("devices")
             .firstOrNull { it.optionalString("current") == "true" }?.string("label")
     }
     val updates = remember { UpdateManager.get(context) }
@@ -105,7 +118,17 @@ internal fun SettingsIndex(
     val behaviorStore = remember { dev.rei.android.data.AppBehaviorStore.get(context) }
     val behavior by behaviorStore.state.collectAsStateWithLifecycle()
     val notices = LocalNotices.current
-    androidx.compose.runtime.LaunchedEffect(updates, notices) {
+    val dbFile = remember(context) { context.getDatabasePath(OfflineDatabase.Name) }
+    val videoCacheDir = remember(context) { File(context.cacheDir, "viewer-video") }
+    var cacheSizeBytes by remember { mutableStateOf<Long?>(null) }
+    val clearedMessage = stringResource(R.string.settings_cache_cleared)
+    LaunchedEffect(container) {
+        cacheSizeBytes = withContext(Dispatchers.IO) {
+            val keep = container.offlineStore.pendingStagedAndPlaceholderPaths()
+            container.offlinePaths.readCacheSizeBytes(dbFile, keep, videoCacheDir)
+        }
+    }
+    LaunchedEffect(updates, notices) {
         updates.messages.collect { notices?.show(it) }
     }
     SettingsIndexContent(
@@ -128,6 +151,20 @@ internal fun SettingsIndex(
         onOpen = onOpen,
         onSignOut = onSignOut,
         onDisconnect = onDisconnect,
+        offline = offline,
+        cacheSizeBytes = cacheSizeBytes,
+        onClearCache = {
+            scope.launch {
+                val nextSize = withContext(Dispatchers.IO) {
+                    val keep = container.offlineStore.pendingStagedAndPlaceholderPaths()
+                    container.offlineStore.clearReadCaches()
+                    container.offlinePaths.clearReadCaches(keep, videoCacheDir)
+                    container.offlinePaths.readCacheSizeBytes(dbFile, keep, videoCacheDir)
+                }
+                cacheSizeBytes = nextSize
+                notices?.show(clearedMessage)
+            }
+        },
     )
 }
 
@@ -149,6 +186,9 @@ internal fun SettingsIndexContent(
     onOpen: (SettingsPage) -> Unit,
     onSignOut: () -> Unit,
     onDisconnect: () -> Unit,
+    offline: Boolean = false,
+    cacheSizeBytes: Long? = null,
+    onClearCache: () -> Unit = {},
 ) {
     var confirm by rememberSaveable { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
@@ -166,7 +206,7 @@ internal fun SettingsIndexContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(stringResource(R.string.settings_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-                AccountCard(host = hostOf(serverUrl), device = deviceName)
+                AccountCard(host = hostOf(serverUrl), device = deviceName, offline = offline)
 
                 SettingsGroup(title = stringResource(R.string.settings_group_app)) {
                     SettingsRow(
@@ -233,6 +273,16 @@ internal fun SettingsIndexContent(
                         dividerBelow = true,
                     )
                     SettingsRow(
+                        stringResource(R.string.settings_offline_cache),
+                        icon = ReiIcons.Disk,
+                        summary = cacheSizeBytes?.let {
+                            if (it <= 0L) stringResource(R.string.settings_offline_cache_empty)
+                            else fileBytes(it)
+                        } ?: stringResource(R.string.settings_offline_cache_calculating),
+                        onClick = { confirm = "clear_cache" },
+                        dividerBelow = true,
+                    )
+                    SettingsRow(
                         stringResource(R.string.settings_check_updates), icon = ReiIcons.Download,
                         summary = updateSummary(updatesEnabled, updateState).asString(),
                         onClick = if (updatesEnabled) onCheckUpdates else null,
@@ -286,6 +336,14 @@ internal fun SettingsIndexContent(
             onConfirm = { confirm = null; onDisconnect() },
             onDismiss = { confirm = null },
         )
+        "clear_cache" -> ConfirmDialog(
+            title = stringResource(R.string.settings_offline_cache_clear_title),
+            text = stringResource(R.string.settings_offline_cache_clear_body),
+            confirmLabel = stringResource(R.string.settings_offline_cache_clear_action),
+            destructive = true,
+            onConfirm = { confirm = null; onClearCache() },
+            onDismiss = { confirm = null },
+        )
     }
 }
 
@@ -307,7 +365,7 @@ internal fun updateSummary(enabled: Boolean, state: UpdateState, current: String
 
 /** The account header: the server's host and the name this device signed in with. */
 @Composable
-private fun AccountCard(host: String, device: String?) {
+private fun AccountCard(host: String, device: String?, offline: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     Surface(
         shape = ReiShapes.Card,
@@ -322,7 +380,12 @@ private fun AccountCard(host: String, device: String?) {
             Column(Modifier.weight(1f)) {
                 Text(host, style = MaterialTheme.typography.titleMedium, maxLines = 2)
                 Text(
-                    if (device != null) stringResource(R.string.settings_signed_in_device, device) else stringResource(R.string.settings_signed_in_this_device),
+                    when {
+                        offline && device != null -> stringResource(R.string.settings_offline_device, device)
+                        offline -> stringResource(R.string.settings_offline_mode)
+                        device != null -> stringResource(R.string.settings_signed_in_device, device)
+                        else -> stringResource(R.string.settings_signed_in_this_device)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )

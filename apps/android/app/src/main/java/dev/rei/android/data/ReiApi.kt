@@ -71,8 +71,8 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
     val serverUrl: String = base.toString().removeSuffix("/")
     val client: OkHttpClient get() = http
 
-    suspend fun health(): Health {
-        val body = request("GET", listOf("api", "health"))
+    suspend fun health(fast: Boolean = false): Health {
+        val body = request("GET", listOf("api", "health"), fast = fast)
         if (body.optionalString("ok") != "true") {
             throw ReiApiException(0, "invalid_response", "invalid_response", UiText.Resource(R.string.api_err_invalid_health))
         }
@@ -89,7 +89,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         return Health(protocolVersion, minClientProtocol)
     }
 
-    suspend fun authState(): AuthState = request("GET", listOf("api", "auth", "state")).authState()
+    suspend fun authState(fast: Boolean = false): AuthState = request("GET", listOf("api", "auth", "state"), fast = fast).authState()
 
     suspend fun login(password: String, totpCode: String? = null, deviceLabel: String = "Android"): String =
         request("POST", listOf("api", "auth", "login"), buildJsonObject {
@@ -278,47 +278,55 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         }
     }
 
-    fun globalStream(): Flow<GlobalEvent> = flow {
+    fun globalStream(connection: ((Boolean) -> Unit)? = null): Flow<GlobalEvent> = flow {
         var cursor: String? = null
         var backoff = 500L
         while (true) {
-            reconnectable {
-                frames(listOf("api", "stream"), cursor).collect { frame ->
-                    when (frame.type) {
-                        "snapshot" -> {
-                            val data = frame.payload()
-                            val agentId = data.string("defaultAgentId")
-                            val agents = data.objects("agents").map { it.chatAgent() }
-                            val homeId = agents.firstOrNull { it.id == agentId }
-                                ?.homeSessionId ?: data.obj("companion").string("homeSessionId")
-                            emit(
-                                GlobalEvent.Snapshot(
-                                    sessions = data.objects("sessions").map { it.session() },
-                                    defaultAgentId = agentId,
-                                    homeSessionId = homeId,
-                                    agents = agents,
-                                    approvals = data.objects("approvals").map { it.approval() },
-                                    takeoverSessionIds = data.objects("takeovers").map { it.string("sessionId") }.toSet(),
-                                ),
-                            )
+            var failed = false
+            reconnectable(isRetryable = { it.status !in fatalAuthStatuses }) {
+                try {
+                    frames(listOf("api", "stream"), cursor).collect { frame ->
+                        connection?.invoke(true)
+                        when (frame.type) {
+                            "snapshot" -> {
+                                val data = frame.payload()
+                                val agentId = data.string("defaultAgentId")
+                                val agents = data.objects("agents").map { it.chatAgent() }
+                                val homeId = agents.firstOrNull { it.id == agentId }
+                                    ?.homeSessionId ?: data.obj("companion").string("homeSessionId")
+                                emit(
+                                    GlobalEvent.Snapshot(
+                                        sessions = data.objects("sessions").map { it.session() },
+                                        defaultAgentId = agentId,
+                                        homeSessionId = homeId,
+                                        agents = agents,
+                                        approvals = data.objects("approvals").map { it.approval() },
+                                        takeoverSessionIds = data.objects("takeovers").map { it.string("sessionId") }.toSet(),
+                                    ),
+                                )
+                            }
+                            "session.upserted" -> emit(GlobalEvent.Upserted(frame.payload().obj("session").session()))
+                            "session.removed" -> emit(GlobalEvent.Removed(frame.payload().string("sessionId")))
+                            "approval.upserted" -> emit(GlobalEvent.ApprovalUpserted(frame.payload().obj("approval").approval()))
+                            "takeover.upserted" -> frame.payload().obj("takeover").let {
+                                emit(GlobalEvent.TakeoverUpserted(it.string("id"), it.string("sessionId"), it.string("status") in setOf("pending", "active")))
+                            }
+                            "agent.upserted" -> emit(GlobalEvent.AgentUpdated(frame.payload().obj("agent").chatAgent()))
+                            "agent.removed" -> emit(GlobalEvent.AgentRemoved(frame.payload().string("agentId")))
+                            "spaces.changed" -> emit(GlobalEvent.SpacesChanged(frame.payload().optionalString("spaceId")))
+                            "background.changed", "triggers.changed", "memory.changed", "knowledge.changed" -> emit(GlobalEvent.Changed(frame.type))
                         }
-                        "session.upserted" -> emit(GlobalEvent.Upserted(frame.payload().obj("session").session()))
-                        "session.removed" -> emit(GlobalEvent.Removed(frame.payload().string("sessionId")))
-                        "approval.upserted" -> emit(GlobalEvent.ApprovalUpserted(frame.payload().obj("approval").approval()))
-                        "takeover.upserted" -> frame.payload().obj("takeover").let {
-                            emit(GlobalEvent.TakeoverUpserted(it.string("id"), it.string("sessionId"), it.string("status") in setOf("pending", "active")))
+                        if (frame.id != null) {
+                            cursor = frame.id
+                            backoff = 500L
                         }
-                        "agent.upserted" -> emit(GlobalEvent.AgentUpdated(frame.payload().obj("agent").chatAgent()))
-                        "agent.removed" -> emit(GlobalEvent.AgentRemoved(frame.payload().string("agentId")))
-                        "spaces.changed" -> emit(GlobalEvent.SpacesChanged(frame.payload().optionalString("spaceId")))
-                        "background.changed", "triggers.changed", "memory.changed", "knowledge.changed" -> emit(GlobalEvent.Changed(frame.type))
                     }
-                    if (frame.id != null) {
-                        cursor = frame.id
-                        backoff = 500L
-                    }
+                } catch (failure: ReiApiException) {
+                    if (failure.status !in fatalAuthStatuses) failed = true
+                    throw failure
                 }
             }
+            if (failed) connection?.invoke(false)
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(8_000)
         }
@@ -349,6 +357,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         body: JsonObject? = null,
         query: Map<String, String> = emptyMap(),
         oneShot: Boolean = false,
+        fast: Boolean = false,
     ): JsonObject {
         val payload = (body ?: if (method in bodyMethods) JsonObject(emptyMap()) else null)
             ?.toString()?.toRequestBody(jsonMediaType)
@@ -362,7 +371,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             .header("Accept", "application/json")
             .method(method, requestBody)
             .build()
-        return execute(request)
+        return execute(request, if (fast) probeHttp else http)
     }
 
     /**
@@ -395,9 +404,9 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         }
     }
 
-    private suspend fun execute(request: Request): JsonObject =
+    private suspend fun execute(request: Request, client: OkHttpClient = http): JsonObject =
         suspendCancellableCoroutine { continuation ->
-            val call = http.newCall(request)
+            val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -447,11 +456,14 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         awaitClose { source.cancel() }
     }
 
-    private suspend inline fun reconnectable(block: () -> Unit) {
+    private suspend inline fun reconnectable(
+        isRetryable: (ReiApiException) -> Boolean = { it.status in retryable },
+        block: () -> Unit,
+    ) {
         try {
             block()
         } catch (failure: ReiApiException) {
-            if (failure.status !in retryable) throw failure
+            if (!isRetryable(failure)) throw failure
         }
     }
 
@@ -464,11 +476,17 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         val jsonMediaType = "application/json".toMediaType()
         val bodyMethods = setOf("POST", "PUT", "PATCH")
         val retryable = setOf(0, 502, 503, 504)
+        val fatalAuthStatuses = setOf(401, 426)
         val sessionEventTypes = setOf("snapshot", "patch", "resync_required", "session.removed")
 
         val http = OkHttpClient.Builder()
             .followRedirects(false)
             .readTimeout(45, TimeUnit.SECONDS)
+            .build()
+        val probeHttp = http.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
             .build()
         val sseHttp = http.newBuilder()
             .readTimeout(0, TimeUnit.MILLISECONDS)

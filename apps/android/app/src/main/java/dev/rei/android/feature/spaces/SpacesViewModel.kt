@@ -21,6 +21,7 @@ import dev.rei.android.data.SpaceSummary
 import dev.rei.android.data.SpaceViewKind
 import dev.rei.android.data.SpacesRepository
 import dev.rei.android.data.createSpace
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.parseSpaceTags
 import dev.rei.android.data.purgeSpace
 import dev.rei.android.data.restoreSpace
@@ -33,6 +34,7 @@ import dev.rei.android.di.AppContainer
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,8 +46,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The three Spaces shelves: live active Spaces, read-only archived Spaces, and the 30-day Trash. */
 enum class SpaceShelf(@StringRes val labelRes: Int, val statusParam: String?) {
@@ -133,6 +138,7 @@ class SpacesViewModel(
     private val spaces: SpacesRepository,
     private val catalog: ChatCatalogRepository? = null,
     private val savedStateHandle: SavedStateHandle,
+    private val offlineStore: OfflineReadCache? = null,
 ) : ViewModel() {
     private val initialShelf = savedStateHandle.get<String>(KeyShelf)
         ?.let { name -> SpaceShelf.entries.firstOrNull { it.name == name } } ?: SpaceShelf.Active
@@ -175,6 +181,11 @@ class SpacesViewModel(
         }
         viewModelScope.launch {
             spaces.changes.collect { activeCriteria?.let { key -> requestReload(key, quiet = true) } }
+        }
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().drop(1).collect { isOffline ->
+                if (!isOffline) activeCriteria?.let { key -> requestReload(key, quiet = true) }
+            }
         }
         catalog?.let { repository ->
             viewModelScope.launch {
@@ -248,6 +259,34 @@ class SpacesViewModel(
             if (quiet) it.copy(loading = true, error = null)
             else it.copy(loading = true, loaded = false, error = null)
         }
+        if (session.state.value.offline) {
+            if (key.shelf == SpaceShelf.Trash) {
+                mutable.update {
+                    it.copy(
+                        trash = emptyList(),
+                        loaded = true,
+                        loading = false,
+                        error = UiText.Resource(R.string.offline_unavailable_trash),
+                    )
+                }
+            } else {
+                val (cached, cachedTags) = withContext(Dispatchers.IO) {
+                    val items = offlineStore?.cachedSpaces(key.shelf.statusParam, key.query.ifBlank { null }, key.tag).orEmpty()
+                    val tags = offlineStore?.cachedSpaceTags().orEmpty()
+                    items to tags
+                }
+                mutable.update {
+                    it.copy(
+                        spaces = cached,
+                        tags = if (cachedTags.isNotEmpty() || it.tags.isEmpty()) cachedTags else it.tags,
+                        loaded = true,
+                        loading = false,
+                        error = null,
+                    )
+                }
+            }
+            return
+        }
         try {
             if (key.shelf == SpaceShelf.Trash) {
                 val trash = api.spaceTrash()
@@ -265,9 +304,18 @@ class SpacesViewModel(
                 val page = api.spaces(status = key.shelf.statusParam, query = key.query.ifBlank { null }, tag = key.tag)
                 val tags = loadTagsQuietly(api)
                 if (session.currentApi !== api || activeCriteria != key) return
+                val sorted = sortSpaces(page.spaces)
+                if (key.query.isBlank() && key.tag == null) {
+                    val statusParam = key.shelf.statusParam
+                    if (statusParam != null) {
+                        withContext(Dispatchers.IO) {
+                            offlineStore?.cacheSpaces(statusParam, sorted)
+                        }
+                    }
+                }
                 mutable.update {
                     it.copy(
-                        spaces = sortSpaces(page.spaces),
+                        spaces = sorted,
                         trashedCount = page.trashedCount,
                         tags = tags ?: it.tags,
                         loaded = true,
@@ -281,6 +329,25 @@ class SpacesViewModel(
         } catch (failure: Exception) {
             if (session.currentApi !== api) return
             if (failure is ReiApiException && failure.status in setOf(401, 426)) session.reportFailure(failure)
+            if (key.shelf != SpaceShelf.Trash) {
+                val (cached, cachedTags) = withContext(Dispatchers.IO) {
+                    val items = offlineStore?.cachedSpaces(key.shelf.statusParam, key.query.ifBlank { null }, key.tag).orEmpty()
+                    val tags = offlineStore?.cachedSpaceTags().orEmpty()
+                    items to tags
+                }
+                if (cached.isNotEmpty() || mutable.value.spaces.isNotEmpty()) {
+                    mutable.update {
+                        it.copy(
+                            spaces = if (cached.isNotEmpty()) cached else it.spaces,
+                            tags = if (cachedTags.isNotEmpty() && it.tags.isEmpty()) cachedTags else it.tags,
+                            loaded = true,
+                            loading = false,
+                            error = null,
+                        )
+                    }
+                    return
+                }
+            }
             mutable.update {
                 it.copy(
                     loading = false,
@@ -511,6 +578,7 @@ class SpacesViewModel(
                     spaces = container.spacesRepository,
                     catalog = container.chatCatalogRepository,
                     savedStateHandle = createSavedStateHandle(),
+                    offlineStore = container.offlineStore,
                 )
             }
         }

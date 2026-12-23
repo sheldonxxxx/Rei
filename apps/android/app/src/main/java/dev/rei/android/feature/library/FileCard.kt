@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.LibraryFile
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.offline.ThumbnailDiskCache
 import dev.rei.android.feature.viewer.PreviewKind
 import dev.rei.android.feature.viewer.fileBytes
 import dev.rei.android.feature.viewer.previewKind
@@ -52,6 +53,9 @@ import dev.rei.android.ui.icons.ReiIcons
 import dev.rei.android.ui.theme.ReiShapes
 import dev.rei.android.ui.theme.ReiTheme
 import dev.rei.android.ui.theme.tabular
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val sourceExtensions = setOf(
     "sh", "bash", "zsh", "py", "js", "jsx", "ts", "tsx", "css", "scss", "sql", "c", "h", "cpp", "hpp", "java", "go", "rs", "rb",
@@ -172,17 +176,31 @@ private fun FileCardText(file: LibraryFile, date: String, minLines: Int = 1) {
 @Composable
 private fun FileThumbnail(file: LibraryFile, api: ReiApi?) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val ext = file.name.substringAfterLast('.', "").lowercase()
     val wantsThumbnail = api != null && ext in thumbnailTypes && previewKind(file.name, file.current.mediaType) == PreviewKind.Image
     val key = "${file.id}@${file.current.versionId}"
+    val diskCache = remember(context) { ThumbnailDiskCache(File(context.cacheDir, "rei_thumbs")) }
     val local = remember(file.localThumbPath) {
         file.localThumbPath?.let { path ->
             runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
         }
     }
     val image by produceState(thumbnails.get(key) ?: local, key, api) {
+        if (value == null && file.current.versionId.isNotBlank() && ext in thumbnailTypes) {
+            val fromDisk = withContext(Dispatchers.IO) { diskCache.read(file.id, file.current.versionId) }
+            if (fromDisk != null) {
+                thumbnails.put(key, fromDisk)
+                value = fromDisk
+            }
+        }
         if (wantsThumbnail && value == null && !file.pendingUpload) {
-            value = loadPicture(api!!, "file:${file.id}@${file.current.versionId}", 480)?.also { thumbnails.put(key, it) }
+            val fetched = loadPicture(api!!, "file:${file.id}@${file.current.versionId}", 480)
+            if (fetched != null) {
+                thumbnails.put(key, fetched)
+                value = fetched
+                withContext(Dispatchers.IO) { diskCache.write(file.id, file.current.versionId, fetched) }
+            }
         }
     }
     val bitmap = image

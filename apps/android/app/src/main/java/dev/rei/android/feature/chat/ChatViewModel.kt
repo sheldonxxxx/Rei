@@ -46,6 +46,7 @@ import dev.rei.android.data.contextUsage
 import dev.rei.android.data.fileUploadBody
 import dev.rei.android.data.homeChatScope
 import dev.rei.android.data.models
+import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.offline.StagedFile
 import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.data.AppBehaviorStore
@@ -157,6 +158,10 @@ data class ChatUiState(
     val savingProfile: Boolean = false,
     /** Why the last change of level failed, for the permissions sheet. */
     val profileError: UiText? = null,
+    /** True while the server cannot be reached. */
+    val offline: Boolean = false,
+    /** True while the shown transcript came from the local cache. */
+    val fromCache: Boolean = false,
 ) {
     /** This chat's permission level. It follows the stream, so a change made on the web shows up here. */
     val profile: ChatProfile get() = profileChoice ?: (detail?.session ?: session)?.profile ?: ChatProfile.Standard
@@ -190,6 +195,7 @@ class ChatViewModel(
     private val linkedSessionId: String? = null,
     private val preprocessor: dev.rei.android.feature.media.MediaPreprocessor? = null,
     private val behavior: AppBehaviorStore? = null,
+    private val offlineStore: OfflineReadCache? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatUiState(showDetails = details.enabled.value))
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
@@ -208,6 +214,7 @@ class ChatViewModel(
     private var resolving = false
     /** The newest trace request wins: a slower earlier page must not overwrite fresher steps. */
     private var traceGeneration = 0
+    private var lastTranscriptPersistMs = 0L
     private var uploadJob: Job? = null
     private val current get() = mutableState.value
 
@@ -222,6 +229,11 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch { details.enabled.collect { value -> mutableState.update { it.copy(showDetails = value) } } }
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().collect { isOffline ->
+                mutableState.update { it.copy(offline = isOffline) }
+            }
+        }
         viewModelScope.launch {
             // The catalog is the fallback for what the stream has not delivered yet: title, pin, the agent.
             catalog.state.collect { shell ->
@@ -238,10 +250,11 @@ class ChatViewModel(
             val subjects = combine(session.api, selectedChat) { api, id ->
                 Subject(api, id)
             }.distinctUntilChanged()
+            val offlineFlow = session.state.map { it.offline }.distinctUntilChanged()
             var opened: Subject? = null
-            combine(subjects, session.inForeground, visible, retryTick) { subject, foreground, shown, tick ->
-                Run(subject, foreground && shown, tick)
-            }.distinctUntilChanged().collectLatest { (subject, active) ->
+            combine(subjects, session.inForeground, visible, retryTick, offlineFlow) { subject, foreground, shown, tick, isOffline ->
+                Run(subject, foreground && shown, tick, isOffline)
+            }.distinctUntilChanged().collectLatest { (subject, active, _, isOffline) ->
                 if (subject != opened) {
                     open(subject)
                     opened = subject
@@ -249,9 +262,10 @@ class ChatViewModel(
                 val api = subject.api
                 val id = subject.id
                 if (api == null || id == null || !active) {
-                    if (api != null && id != null) reportPresence(api, false)
+                    if (api != null && id != null && !isOffline) reportPresence(api, false)
                     return@collectLatest
                 }
+                if (isOffline) return@collectLatest
                 try {
                     run(api, id)
                 } catch (failure: CancellationException) {
@@ -269,7 +283,7 @@ class ChatViewModel(
         }
     }
 
-    private data class Run(val subject: Subject, val active: Boolean, val tick: Int)
+    private data class Run(val subject: Subject, val active: Boolean, val tick: Int, val offline: Boolean)
 
 
     /** The chat becomes the one on screen (or not). Streams and presence follow it. */
@@ -301,6 +315,7 @@ class ChatViewModel(
             session = session,
             agent = shell.agents.firstOrNull { it.id == session?.agentId },
             showDetails = details.enabled.value,
+            offline = this@ChatViewModel.session.state.value.offline,
         )
         if (api == null || id == null) {
             mutableState.value = fresh
@@ -327,14 +342,38 @@ class ChatViewModel(
                 )
             },
         )
-        viewModelScope.launch {
-            try {
-                val catalog = api.models()
-                mutableState.update { if (it.sessionId == id) it.copy(models = catalog) else it }
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (_: Exception) {
-                // The model chip falls back to the agent's own value.
+        lastTranscriptPersistMs = 0L
+        offlineStore?.let { store ->
+            viewModelScope.launch {
+                val cached = withContext(dispatchers.io) { store.cachedChatTranscript(id) } ?: return@launch
+                mutableState.update { chat ->
+                    if (chat.sessionId != id || chat.detail != null) return@update chat
+                    val fallbackSession = chat.session ?: Session(
+                        id = id,
+                        agentId = chat.agent?.id.orEmpty(),
+                        title = "",
+                        preview = "",
+                        origin = "chat",
+                        status = "idle",
+                        unread = 0,
+                    )
+                    chat.copy(
+                        detail = SessionDetail(fallbackSession, cached.messages, cached.beforeCursor, busy = false),
+                        fromCache = true,
+                    )
+                }
+            }
+        }
+        if (!this@ChatViewModel.session.state.value.offline) {
+            viewModelScope.launch {
+                try {
+                    val models = api.models()
+                    mutableState.update { if (it.sessionId == id) it.copy(models = models) else it }
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    // The model chip falls back to the agent's own value.
+                }
             }
         }
     }
@@ -343,6 +382,18 @@ class ChatViewModel(
     @OptIn(FlowPreview::class)
     private suspend fun run(api: ReiApi, id: String) = coroutineScope {
         mutableState.update { it.copy(streamError = null) }
+        if (current.models == null) {
+            launch {
+                try {
+                    val models = api.models()
+                    mutableState.update { if (it.sessionId == id) it.copy(models = models) else it }
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    // The model chip falls back to the agent's own value.
+                }
+            }
+        }
         launch {
             while (true) {
                 reportPresence(api, true)
@@ -377,8 +428,10 @@ class ChatViewModel(
                         val agent = catalog.state.value.agents.firstOrNull { it.id == detail.session.agentId }
                         mutableState.update {
                             it.copy(detail = detail, session = detail.session, agent = agent ?: it.agent, streamError = null,
-                                reconnecting = false, steeringRequests = if (detail.busy) it.steeringRequests else emptySet())
+                                reconnecting = false, fromCache = false,
+                                steeringRequests = if (detail.busy) it.steeringRequests else emptySet())
                         }
+                        persistTranscript(id, detail.busy)
                         reconcile(api, id, detail)
                         markLatestRead()
                         resolveTarget(api, id)
@@ -566,6 +619,7 @@ class ChatViewModel(
     }
 
     fun loadOlder() {
+        if (session.state.value.offline) return
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
         if (current.loadingOlder) return
@@ -578,6 +632,7 @@ class ChatViewModel(
                     if (it.sessionId != id) it
                     else it.copy(older = (page.items + it.older).distinctBy(Message::id), olderCursor = page.before, olderLoaded = true)
                 }
+                persistTranscript(id, busy = false, force = true)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
@@ -585,6 +640,20 @@ class ChatViewModel(
             } finally {
                 mutableState.update { if (it.sessionId == id) it.copy(loadingOlder = false) else it }
             }
+        }
+    }
+
+    private fun persistTranscript(id: String, busy: Boolean, force: Boolean = false) {
+        val store = offlineStore ?: return
+        val now = System.currentTimeMillis()
+        if (!force && busy && now - lastTranscriptPersistMs < LiveTracePollMs) return
+        lastTranscriptPersistMs = now
+        val snapshot = current
+        if (snapshot.sessionId != id) return
+        val messages = snapshot.messages
+        val before = snapshot.olderPageCursor
+        viewModelScope.launch(dispatchers.io) {
+            runCatching { store.cacheChatTranscript(id, before, messages) }
         }
     }
 
@@ -777,6 +846,10 @@ class ChatViewModel(
     fun send(whenBusy: BusySendMode? = null) {
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
+        if (session.state.value.offline) {
+            mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_offline_draft_saved)) }
+            return
+        }
         val text = typed.trim()
         val offset = typed.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
         val mentions = current.mentions.map { it.at(-offset) }
@@ -1210,6 +1283,7 @@ class ChatViewModel(
                     linkedSessionId = linkedSessionId,
                     preprocessor = container.mediaPreprocessor,
                     behavior = container.behaviorStore,
+                    offlineStore = container.offlineStore,
                 )
             }
         }

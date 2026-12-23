@@ -42,6 +42,10 @@ data class ReiUiState(
     val takeoverSessionIds: Set<String> = emptySet(),
     /** True until the saved sign-in has been checked, so the splash screen can wait and the connect screen never flashes. */
     val restoring: Boolean = false,
+    /** The saved credential is active, but the server cannot currently be reached. */
+    val offline: Boolean = false,
+    /** A reconnect attempt is currently in progress. */
+    val reconnecting: Boolean = false,
 )
 
 /** A message to scroll to (and briefly highlight) once its chat is open. */
@@ -75,6 +79,7 @@ class ReiViewModel(application: Application) : AndroidViewModel(application) {
     fun signInWithPasskey(activity: Activity, deviceLabel: String) = session.signInWithPasskey(activity, deviceLabel)
     fun signOut() = session.signOut()
     fun disconnect() = session.disconnect()
+    fun reconnect() = session.reconnect(manual = true)
     fun foreground(visible: Boolean) = session.foreground(visible)
     fun handleNotificationIntent(intent: Intent) = session.handleNotificationIntent(intent)
 
@@ -101,4 +106,6 @@ private fun SessionState.toUiState(cat: ChatCatalogState) = ReiUiState(
     waitingApprovals = cat.waitingApprovals,
     takeoverSessionIds = cat.takeoverSessionIds,
     restoring = restoring,
+    offline = offline,
+    reconnecting = reconnecting,
 )

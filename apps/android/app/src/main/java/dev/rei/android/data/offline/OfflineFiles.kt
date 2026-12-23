@@ -37,6 +37,34 @@ class OfflinePaths(context: Context) {
             }
         }
     }
+
+    /** Clears read caches on disk (Drive cache, video cache, thumbnails) while keeping [keepPaths] untouched. */
+    fun clearReadCaches(keepPaths: Set<String>, videoCacheDir: File? = null) {
+        driveCache.listFiles()?.forEach { file ->
+            if (file.isFile && file.absolutePath !in keepPaths) file.deleteQuietly()
+        }
+        thumbs.listFiles()?.forEach { file ->
+            if (file.isFile && file.absolutePath !in keepPaths) file.deleteQuietly()
+        }
+        videoCacheDir?.listFiles()?.forEach { file ->
+            if (file.isFile && file.absolutePath !in keepPaths) file.deleteQuietly()
+        }
+    }
+
+    /** Approximate size of cached read data (SQLite DB files + Drive cache + thumbnails + video cache), excluding [keepPaths]. */
+    fun readCacheSizeBytes(dbFile: File, keepPaths: Set<String>, videoCacheDir: File? = null): Long {
+        var total = 0L
+        for (suffix in listOf("", "-wal", "-shm")) {
+            val file = File(dbFile.path + suffix)
+            if (file.isFile) total += file.length()
+        }
+        for (dir in listOfNotNull(driveCache, thumbs, videoCacheDir)) {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.absolutePath !in keepPaths) total += file.length()
+            }
+        }
+        return total
+    }
 }
 
 /** A display name and media type read from a content URI, before its bytes are staged. */

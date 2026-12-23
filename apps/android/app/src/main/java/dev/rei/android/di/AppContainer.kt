@@ -3,6 +3,7 @@ package dev.rei.android.di
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.provider.DocumentsContract
 import dev.rei.android.ReiFirebase
@@ -101,6 +102,11 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             },
             onOutdated = { updateManager.onClientOutdated() },
             openNotificationIntent = { intent -> ReiNotifications.open(appContext, intent) },
+            isNetworkAvailable = ::isNetworkAvailable,
+            onReconnected = {
+                SyncScheduler.enqueue(appContext)
+                offlineCatalog.onReconnected()
+            },
         )
     }
 
@@ -110,6 +116,7 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             session = sessionRepository,
             preferences = chatPreferences,
             dispatchers = dispatchers,
+            offlineStore = offlineStore,
         )
     }
 
@@ -118,6 +125,7 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             scope = appScope,
             session = sessionRepository,
             dispatchers = dispatchers,
+            offlineStore = offlineStore,
         )
     }
 
@@ -158,11 +166,14 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             workspace = workspaceRepository,
             dispatchers = dispatchers,
             onLibraryRefreshed = { folderId -> notifyLibrary(folderId) },
+            chatCatalog = chatCatalogRepository,
+            spaces = spacesRepository,
         )
     }
 
     fun start() {
         UploadNotifications.ensureChannel(appContext)
+        registerNetworkCallback()
         // Start observing Spaces with the other application-scoped repositories, even if the drawer is not opened yet.
         spacesRepository
         // Opening or creating the SQLite store and deleting old staging files stays off the main thread.
@@ -192,6 +203,34 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                 }
             }
         }
+    }
+
+    private fun registerNetworkCallback() {
+        runCatching {
+            val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+            manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (sessionRepository.state.value.offline) {
+                        appScope.launch(dispatchers.main) { sessionRepository.reconnect() }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        sessionRepository.state.value.offline
+                    ) {
+                        appScope.launch(dispatchers.main) { sessionRepository.reconnect() }
+                    }
+                }
+            })
+        }
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return true
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     private fun isUnmetered(): Boolean {

@@ -53,12 +53,16 @@ fun newCanvasNonce(): String {
 private val secureCanvasRandom by lazy { SecureRandom() }
 private const val CanvasHexDigits = "0123456789abcdef"
 
+/** Stable content identity for caching a wrapped Canvas frame document across retries and restarts. */
+fun canvasContentKey(canvasHtml: String?, allowCdn: Boolean, status: SpaceStatus): String =
+    "${canvasHtml.orEmpty().hashCode()}-${if (allowCdn) "cdn" else "offline"}-${status.wire}"
+
 /**
  * The identity of one fetched Canvas document: the frame is fetched and loaded again only when one of these changes.
  * Data mutations and theme changes stay out of the key so they reach the running Canvas over the bridge instead.
  */
 fun canvasFrameKey(canvasHtml: String?, allowCdn: Boolean, status: SpaceStatus, attempt: Int): String =
-    "${canvasHtml.orEmpty().hashCode()}-${if (allowCdn) "cdn" else "offline"}-${status.wire}-$attempt"
+    "${canvasContentKey(canvasHtml, allowCdn, status)}-$attempt"
 
 /**
  * Decides what a request from the Canvas WebView may do: only `GET https://<expectedHost>/index.html` is the

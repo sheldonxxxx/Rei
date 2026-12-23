@@ -22,10 +22,14 @@ import dev.rei.android.data.UndoAction
 import dev.rei.android.data.WorkspaceRepository
 import dev.rei.android.data.downloadVersionTo
 import dev.rei.android.data.libraryDetail
+import dev.rei.android.data.offline.LocalIdPrefix
+import dev.rei.android.data.offline.OfflineReadCache
+import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.data.setFileFavorite
 import dev.rei.android.data.setFileTrashed
 import dev.rei.android.di.AppContainer
 import dev.rei.android.di.AppDispatchers
+import dev.rei.android.feature.drive.DriveCache
 import dev.rei.android.ui.ReiStateException
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
@@ -90,6 +94,7 @@ private const val MaxTextBytes = 1L * 1024 * 1024
 
 /** The same cap as web: videos are downloaded whole before playing, to a file rather than memory. */
 private const val MaxVideoBytes = 100L * 1024 * 1024
+private const val MaxCachedVideoBytes = 50L * 1024 * 1024
 
 /** Cache files older than this are left over from a viewer the process did not close, and are removed. */
 private const val StaleVideoMs = 24L * 60 * 60 * 1000
@@ -111,6 +116,8 @@ class FileViewerViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val dispatchers: AppDispatchers = AppDispatchers(),
     private val videoCacheDir: File? = null,
+    private val offlineStore: OfflineReadCache? = null,
+    private val driveCache: DriveCache? = null,
 ) : ViewModel() {
     private val initialCompatibility = savedStateHandle.get<Boolean>(KeyCompatibility) ?: false
     private val preferredVersionId = savedStateHandle.get<String>(KeyShownVersionId) ?: pinnedVersionId
@@ -125,6 +132,8 @@ class FileViewerViewModel(
 
     /** The cache file behind the shown [ViewerContent.Video], if any; only touched on the main thread. */
     private var videoFile: File? = null
+    /** True only for temp files created inside [videoCacheDir]; shared [DriveCache] files are never deleted on close. */
+    private var ownsVideoFile: Boolean = false
     private val api: ReiApi? get() = session.currentApi
 
     init {
@@ -140,6 +149,18 @@ class FileViewerViewModel(
         val api = api ?: return
         load?.cancel()
         load = viewModelScope.launch {
+            if (session.state.value.offline) {
+                val cached = withContext(dispatchers.io) { offlineStore?.cachedLibraryFileAsDetail(fileId) }
+                if (cached != null) {
+                    val chosen = cached.file.current
+                    savedStateHandle[KeyShownVersionId] = chosen.versionId
+                    mutable.update { it.copy(detail = cached, shown = chosen) }
+                    preview(api, chosen)
+                } else {
+                    mutable.update { it.copy(error = UiText.Resource(R.string.viewer_err_offline_uncached)) }
+                }
+                return@launch
+            }
             try {
                 val detail = api.libraryDetail(fileId)
                 val versions = detail.versions.sortedByDescending { it.number }
@@ -151,7 +172,15 @@ class FileViewerViewModel(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                mutable.update { it.copy(error = failure.asUiText(UiText.Resource(R.string.viewer_err_open))) }
+                val cached = withContext(dispatchers.io) { offlineStore?.cachedLibraryFileAsDetail(fileId) }
+                if (cached != null) {
+                    val chosen = cached.file.current
+                    savedStateHandle[KeyShownVersionId] = chosen.versionId
+                    mutable.update { it.copy(detail = cached, shown = chosen) }
+                    preview(api, chosen)
+                } else {
+                    mutable.update { it.copy(error = failure.asUiText(UiText.Resource(R.string.viewer_err_open))) }
+                }
             }
         }
     }
@@ -190,31 +219,56 @@ class FileViewerViewModel(
         discardVideo()
         val kind = previewKind(version.name, version.mediaType)
         val compat = mutable.value.compatibility && kind == PreviewKind.Office
+        var ownedVideo = false
         val content = try {
-            when (kind) {
+            val localFile = if (!compat) findLocalFile(version) else null
+            if (localFile != null) {
+                if (!version.fileId.startsWith(LocalIdPrefix)) {
+                    withContext(dispatchers.io) { driveCache?.touch(localFile) }
+                }
+                readLocalPreview(localFile, version, kind)
+            } else if (session.state.value.offline) {
+                ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_offline_uncached), retry = true)
+            } else when (kind) {
                 PreviewKind.Audio -> {
                     val (bytes, _) = fetch(api, version, MaxBytes, truncate = false, compat = false)
+                    persistToDriveCache(version, bytes)
                     ViewerContent.Audio(bytes, version.name)
                 }
                 PreviewKind.Video -> {
                     val dir = videoCacheDir
                     if (dir == null) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
-                    else ViewerContent.Video(fetchVideo(api, version, dir), version.size)
+                    else {
+                        val downloaded = fetchVideo(api, version, dir)
+                        val cached = promoteVideoToDriveCache(version, downloaded)
+                        if (cached != null) {
+                            ownedVideo = false
+                            ViewerContent.Video(cached, cached.length())
+                        } else {
+                            ownedVideo = true
+                            ViewerContent.Video(downloaded, version.size)
+                        }
+                    }
                 }
                 PreviewKind.Unsupported -> ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
                 PreviewKind.Text, PreviewKind.Markdown, PreviewKind.Html, PreviewKind.Csv -> {
                     val (bytes, cut) = fetch(api, version, MaxTextBytes, truncate = true, compat = false)
+                    if (!cut) persistToDriveCache(version, bytes)
                     ViewerContent.Words(bytes.decodeToString(), truncated = cut, markdown = kind == PreviewKind.Markdown)
                 }
                 PreviewKind.Image -> {
                     val (bytes, _) = fetch(api, version, MaxBytes, truncate = false, compat = false)
+                    persistToDriveCache(version, bytes)
                     val bitmap = withContext(dispatchers.default) { decodeImage(bytes) }
                     if (bitmap != null) ViewerContent.Picture(bitmap) else ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_image_decode))
                 }
                 PreviewKind.Pdf, PreviewKind.Office -> {
                     val (bytes, _) = fetch(api, version, MaxBytes, truncate = false, compat = compat)
                     if (compat) ViewerContent.Document(bytes, "preview.pdf", "application/pdf")
-                    else ViewerContent.Document(bytes, version.name, version.mediaType)
+                    else {
+                        persistToDriveCache(version, bytes)
+                        ViewerContent.Document(bytes, version.name, version.mediaType)
+                    }
                 }
             }
         } catch (failure: CancellationException) {
@@ -225,10 +279,105 @@ class FileViewerViewModel(
         // A newer choice may have replaced this version while the bytes were arriving.
         val current = mutable.value
         if (current.shown?.versionId == version.versionId && current.compatibility == compat) {
-            if (content is ViewerContent.Video) videoFile = content.file
+            if (content is ViewerContent.Video) {
+                videoFile = content.file
+                ownsVideoFile = ownedVideo
+            }
             mutable.value = current.copy(content = content, progress = null)
-        } else if (content is ViewerContent.Video) {
+        } else if (content is ViewerContent.Video && ownedVideo) {
             content.file.delete()
+        }
+    }
+
+    private suspend fun findLocalFile(version: LibraryVersion): File? = withContext(dispatchers.io) {
+        if (version.fileId.startsWith(LocalIdPrefix)) {
+            offlineStore?.libraryFile(version.fileId)?.localCachePath?.let(::File)?.takeIf { it.isFile }
+        } else if (version.versionId.isNotBlank()) {
+            driveCache?.fileFor(version.fileId, version.versionId)?.takeIf { it.isFile }
+        } else {
+            null
+        }
+    }
+
+    private suspend fun readLocalPreview(file: File, version: LibraryVersion, kind: PreviewKind): ViewerContent = when (kind) {
+        PreviewKind.Audio -> {
+            if (file.length() > MaxBytes) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_too_large))
+            else ViewerContent.Audio(withContext(dispatchers.io) { file.readBytes() }, version.name)
+        }
+        PreviewKind.Video -> ViewerContent.Video(file, file.length())
+        PreviewKind.Unsupported -> ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_no_preview))
+        PreviewKind.Text, PreviewKind.Markdown, PreviewKind.Html, PreviewKind.Csv -> {
+            val (bytes, cut) = withContext(dispatchers.io) {
+                val over = file.length() > MaxTextBytes
+                val buf = file.inputStream().use { input ->
+                    val max = minOf(MaxTextBytes, file.length()).toInt()
+                    val out = ByteArray(max)
+                    var read = 0
+                    while (read < max) {
+                        val n = input.read(out, read, max - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                    if (read == max) out else out.copyOf(read)
+                }
+                buf to over
+            }
+            ViewerContent.Words(bytes.decodeToString(), truncated = cut, markdown = kind == PreviewKind.Markdown)
+        }
+        PreviewKind.Image -> {
+            if (file.length() > MaxBytes) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_too_large))
+            else {
+                val bytes = withContext(dispatchers.io) { file.readBytes() }
+                val bitmap = withContext(dispatchers.default) { decodeImage(bytes) }
+                if (bitmap != null) ViewerContent.Picture(bitmap) else ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_image_decode))
+            }
+        }
+        PreviewKind.Pdf, PreviewKind.Office -> {
+            if (file.length() > MaxBytes) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_too_large))
+            else ViewerContent.Document(withContext(dispatchers.io) { file.readBytes() }, version.name, version.mediaType)
+        }
+    }
+
+    private suspend fun persistToDriveCache(version: LibraryVersion, bytes: ByteArray) {
+        val cache = driveCache ?: return
+        if (version.fileId.startsWith(LocalIdPrefix) || version.versionId.isBlank()) return
+        if (bytes.size > MaxBytes || !cache.fits(bytes.size.toLong())) return
+        withContext(dispatchers.io) {
+            runCatching {
+                val target = cache.fileFor(version.fileId, version.versionId)
+                val part = File(target.parentFile, "${target.name}.part")
+                part.writeBytes(bytes)
+                if (!part.renameTo(target)) {
+                    part.copyTo(target, overwrite = true)
+                    part.deleteQuietly()
+                }
+                cache.trim(keep = target)
+                val existingThumb = offlineStore?.libraryFile(version.fileId)?.localThumbPath
+                offlineStore?.setLocalPaths(version.fileId, target.absolutePath, version.versionId, existingThumb)
+            }
+        }
+    }
+
+    private suspend fun promoteVideoToDriveCache(version: LibraryVersion, tempFile: File): File? {
+        val cache = driveCache ?: return null
+        if (version.fileId.startsWith(LocalIdPrefix) || version.versionId.isBlank()) return null
+        val size = tempFile.length()
+        if (size > MaxCachedVideoBytes || !cache.fits(size)) return null
+        return withContext(dispatchers.io) {
+            runCatching {
+                val target = cache.fileFor(version.fileId, version.versionId)
+                val part = File(target.parentFile, "${target.name}.part")
+                tempFile.copyTo(part, overwrite = true)
+                if (!part.renameTo(target)) {
+                    part.copyTo(target, overwrite = true)
+                    part.deleteQuietly()
+                }
+                tempFile.deleteQuietly()
+                cache.trim(keep = target)
+                val existingThumb = offlineStore?.libraryFile(version.fileId)?.localThumbPath
+                offlineStore?.setLocalPaths(version.fileId, target.absolutePath, version.versionId, existingThumb)
+                target
+            }.getOrNull()
         }
     }
 
@@ -291,10 +440,11 @@ class FileViewerViewModel(
         }
     }
 
-    /** Deletes the shown video's cache file; a player that still has it open keeps reading it until it releases. */
+    /** Deletes the shown video's temp cache file; shared [DriveCache] files are preserved. */
     private fun discardVideo() {
-        videoFile?.delete()
+        if (ownsVideoFile) videoFile?.delete()
         videoFile = null
+        ownsVideoFile = false
     }
 
     override fun onCleared() {
@@ -393,7 +543,15 @@ class FileViewerViewModel(
                     }
                 withContext(dispatchers.io) {
                     val output = openOutput() ?: throw ReiStateException(UiText.Resource(R.string.viewer_err_write))
-                    output.use { api.downloadVersionTo(version.fileId, version.versionId, it, dispatchers.io) }
+                    val localFile = findLocalFile(version)
+                    output.use { dest ->
+                        if (localFile != null) {
+                            if (!version.fileId.startsWith(LocalIdPrefix)) driveCache?.touch(localFile)
+                            localFile.inputStream().use { it.copyTo(dest) }
+                        } else {
+                            api.downloadVersionTo(version.fileId, version.versionId, dest, dispatchers.io)
+                        }
+                    }
                 }
                 workspace.showNotice(UiText.Resource(R.string.viewer_notice_saved, version.name))
             } catch (failure: CancellationException) {
@@ -431,6 +589,8 @@ class FileViewerViewModel(
                     savedStateHandle = createSavedStateHandle(),
                     dispatchers = container.dispatchers,
                     videoCacheDir = File(container.appContext.cacheDir, "viewer-video"),
+                    offlineStore = container.offlineStore,
+                    driveCache = DriveCache(container.offlinePaths.driveCache),
                 )
             }
         }

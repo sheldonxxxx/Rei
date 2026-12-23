@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -140,6 +142,11 @@ class KnowledgeViewModel(
             }
         }
         viewModelScope.launch { workspace.pagesChanged.collect { refresh(quiet = true) } }
+        viewModelScope.launch {
+            session.state.map { it.offline }.distinctUntilChanged().drop(1).collect { isOffline ->
+                if (!isOffline) refresh(quiet = true)
+            }
+        }
     }
 
     fun setText(value: String) {
@@ -186,8 +193,46 @@ class KnowledgeViewModel(
 
     private suspend fun reload(api: ReiApi, text: String, tab: KnowledgeTab, tags: List<String>, refreshing: Boolean) {
         mutable.update { it.copy(refreshing = refreshing, error = null, loadFailed = false) }
+        val searching = text.isNotBlank() || tags.isNotEmpty()
+        if (session.state.value.offline) {
+            when {
+                searching -> {
+                    val hits = withContext(Dispatchers.IO) {
+                        offlineStore?.searchCachedKnowledge(text.trim(), tags).orEmpty()
+                    }
+                    mutable.update {
+                        it.copy(hits = hits, loaded = true, refreshing = false, loadFailed = false, error = null)
+                    }
+                }
+                tab == KnowledgeTab.Trash -> {
+                    mutable.update {
+                        it.copy(
+                            trash = emptyList(),
+                            loaded = true,
+                            refreshing = false,
+                            loadFailed = true,
+                            error = UiText.Resource(R.string.offline_unavailable_trash),
+                        )
+                    }
+                }
+                else -> {
+                    val cached = loadCachedTreeAndTags()
+                    mutable.update { old ->
+                        val tree = cached?.first ?: old.tree
+                        old.copy(
+                            tree = tree,
+                            allTags = cached?.second ?: old.allTags,
+                            loaded = true,
+                            refreshing = false,
+                            loadFailed = false,
+                            error = null,
+                        )
+                    }
+                }
+            }
+            return
+        }
         try {
-            val searching = text.isNotBlank() || tags.isNotEmpty()
             when {
                 searching -> {
                     val hits = api.searchKnowledge(text.trim(), tags)
@@ -209,27 +254,16 @@ class KnowledgeViewModel(
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
-            val cached = withContext(Dispatchers.IO) {
-                offlineStore?.let { store ->
-                    val nodes = store.knowledgeTree()
-                    val counts = nodes.groupingBy { it.parentId }.eachCount()
-                    nodes.map { node ->
-                        KnowledgeNode(
-                            id = node.id,
-                            parentId = node.parentId,
-                            title = node.title,
-                            description = node.description,
-                            updatedAt = node.updatedAt,
-                            updatedBy = "",
-                            locked = node.locked,
-                            pinned = node.pinned,
-                            inbox = node.inbox,
-                            childCount = counts[node.id] ?: 0,
-                            trashedAt = null,
-                        )
-                    } to store.knowledgeTags()
+            if (searching) {
+                val hits = withContext(Dispatchers.IO) {
+                    offlineStore?.searchCachedKnowledge(text.trim(), tags).orEmpty()
+                }
+                if (hits.isNotEmpty()) {
+                    mutable.update { it.copy(hits = hits, loaded = true, refreshing = false, loadFailed = false, error = null) }
+                    return
                 }
             }
+            val cached = loadCachedTreeAndTags()
             mutable.update { old ->
                 val tree = if (old.tree.isEmpty()) cached?.first.orEmpty() else old.tree
                 old.copy(
@@ -244,13 +278,42 @@ class KnowledgeViewModel(
         }
     }
 
-    /** Fetches a row's tags the first time it is shown; a few at a time so scrolling stays light. */
+    private suspend fun loadCachedTreeAndTags(): Pair<List<KnowledgeNode>, List<String>>? =
+        withContext(Dispatchers.IO) {
+            offlineStore?.let { store ->
+                val nodes = store.knowledgeTree()
+                val counts = nodes.groupingBy { it.parentId }.eachCount()
+                nodes.map { node ->
+                    KnowledgeNode(
+                        id = node.id,
+                        parentId = node.parentId,
+                        title = node.title,
+                        description = node.description,
+                        updatedAt = node.updatedAt,
+                        updatedBy = "",
+                        locked = node.locked,
+                        pinned = node.pinned,
+                        inbox = node.inbox,
+                        childCount = counts[node.id] ?: 0,
+                        trashedAt = null,
+                    )
+                } to store.knowledgeTags()
+            }
+        }
+
+    /** Fetches a row's tags the first time it is shown; checks the local cache first and skips network while offline. */
     fun ensureTags(id: String) {
-        val api = api ?: return
         if (id in mutable.value.tags || !pending.add(id)) return
         viewModelScope.launch {
             try {
-                val tags = gate.withPermit { api.knowledgePage(id).tags }
+                val cachedTags = withContext(Dispatchers.IO) { offlineStore?.knowledgeBody(id)?.tags }
+                if (cachedTags != null) {
+                    mutable.update { it.copy(tags = it.tags + (id to cachedTags)) }
+                    return@launch
+                }
+                val activeApi = api ?: return@launch
+                if (session.state.value.offline) return@launch
+                val tags = gate.withPermit { activeApi.knowledgePage(id).tags }
                 mutable.update { it.copy(tags = it.tags + (id to tags)) }
             } catch (failure: CancellationException) {
                 throw failure
