@@ -306,4 +306,23 @@ describe("persistent Library", () => {
     const raw = await s.client.raw("GET", url(file));
     expect(raw.headers.get("content-disposition")).toContain("attachment;");
   });
+  it("adds an inferred extension to content-disposition for extensionless files", async () => {
+    const s = await startSignedIn();
+    server = s;
+    const html = await upload(s, "Catalog Report (HTML)", "<h1>Report</h1>", "/api/files", "text/html");
+    const htmlRes = await s.client.raw("GET", url(html));
+    const htmlDisp = htmlRes.headers.get("content-disposition") ?? "";
+    expect(htmlDisp).toContain('filename="file.html"');
+    expect(htmlDisp).toContain(
+      `filename*=UTF-8''${encodeURIComponent("Catalog Report (HTML).html").replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
+    );
+
+    const pdf = await upload(s, "年度報告（PDF）", "%PDF-1.4", "/api/files", "application/pdf");
+    const pdfRes = await s.client.raw("GET", url(pdf));
+    const pdfDisp = pdfRes.headers.get("content-disposition") ?? "";
+    expect(pdfDisp).toContain('filename="file.pdf"');
+    expect(pdfDisp).toContain(
+      `filename*=UTF-8''${encodeURIComponent("年度報告（PDF）.pdf").replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
+    );
+  });
 });

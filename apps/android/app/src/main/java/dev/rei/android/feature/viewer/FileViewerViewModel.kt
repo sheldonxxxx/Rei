@@ -89,6 +89,8 @@ sealed interface ViewerEvent {
     data object Close : ViewerEvent
 }
 
+data class DownloadTarget(val fileName: String, val mimeType: String)
+
 private const val MaxBytes = 25L * 1024 * 1024
 private const val MaxTextBytes = 1L * 1024 * 1024
 
@@ -517,9 +519,11 @@ class FileViewerViewModel(
     }
 
     /** Records the chosen version across process death before opening Android's CreateDocument picker. */
-    fun prepareDownload(version: LibraryVersion): String {
+    fun prepareDownload(version: LibraryVersion): DownloadTarget {
         savedStateHandle[KeyPendingDownloadVersionId] = version.versionId
-        return version.name
+        val fileName = downloadFilename(version.name, version.mediaType)
+        val mimeType = downloadMimeType(fileName, version.mediaType)
+        return DownloadTarget(fileName, mimeType)
     }
 
     /** Completes a pending download once Android's CreateDocument picker returns [destination] (or clears if cancelled). */
@@ -553,7 +557,9 @@ class FileViewerViewModel(
                         }
                     }
                 }
-                workspace.showNotice(UiText.Resource(R.string.viewer_notice_saved, version.name))
+                workspace.showNotice(
+                    UiText.Resource(R.string.viewer_notice_saved, downloadFilename(version.name, version.mediaType)),
+                )
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {

@@ -1,4 +1,5 @@
 import type { Attachment, Message, MessageContext, MessagePart, MessageReference, SessionReport } from "@rei/protocol";
+import { downloadFilename } from "@rei/protocol";
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Card, CardContent } from "@/components/primitives/card.tsx";
@@ -259,7 +260,7 @@ export function MessageAttachments({
                         ? fileContentUrl({ fileId: file.fileId, versionId: file.versionId })
                         : attachmentUrl(sessionId, file.id)
                     }
-                    download={file.name}
+                    download={downloadFilename(file.name, file.mediaType)}
                     aria-label={`Download ${file.name}`}
                   >
                     <Icon name="download" />

@@ -82,6 +82,42 @@ describe("Library native tools", () => {
       "Worker deliverable",
     );
   });
+  it("preserves extensions and sanitizes slashes when publish_files receives display titles", async () => {
+    const s = await startExecServer({ socket: false, proxy: false });
+    server = s;
+    const id = await chat(s);
+    const cwd = join(s.root, workspaceOf(s, id));
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(cwd, "catalog.html"), "<h1>Catalog</h1>");
+    writeFileSync(join(cwd, "overview.png"), "PNG bytes");
+    writeFileSync(join(cwd, "page_01.jpg"), "JPG bytes");
+    writeFileSync(join(cwd, "notes.md"), "# Notes");
+    const lib = s.host.plane.adapter.attachments!.library!;
+    const retained = await lib.retainMedia(id, [{ type: "image", mimeType: "image/png", data: btoa("Retained PNG") }]);
+    await say(
+      s,
+      id,
+      tool("publish_files", {
+        files: [
+          { path: "catalog.html", name: "Catalog 2026 (HTML)", mediaType: "text/html" },
+          { path: "overview.png", name: "Overview Sheet" },
+          { path: "page_01.jpg", name: "Page 1/7: Summary", mediaType: "image/jpeg" },
+          { path: "notes.md", name: "custom-notes.md", mediaType: "text/markdown" },
+          { mediaId: retained[0]!.mediaId, name: "Generated Preview" },
+        ],
+      }),
+    );
+    const done = await settled(s, id);
+    expect(done.runs[0]?.status).toBe("completed");
+    const published = done.messages.find((m) => m.role === "assistant")?.attachments ?? [];
+    expect(published.map((f) => f.name)).toEqual([
+      "Catalog 2026 (HTML).html",
+      "Overview Sheet.png",
+      "Page 1-7: Summary.jpg",
+      "custom-notes.md",
+      "Generated Preview.png",
+    ]);
+  });
   it("rejects paths and symlinks outside the workspace", async () => {
     const s = (server = await startExecServer({ socket: false, proxy: false }));
     const id = await chat(s);

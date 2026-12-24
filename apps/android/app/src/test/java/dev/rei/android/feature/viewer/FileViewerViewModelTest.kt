@@ -115,7 +115,7 @@ class FileViewerViewModelTest {
             assertEquals("hello world", (previewState.content as ViewerContent.Words).text)
 
             val version = previewState.shown!!
-            assertEquals("readme.txt", vm.prepareDownload(version))
+            assertEquals(DownloadTarget("readme.txt", "text/plain"), vm.prepareDownload(version))
 
             // Simulate process death before CreateDocument picker returns.
             val recreated = model(session, workspace, savedState)
@@ -141,6 +141,53 @@ class FileViewerViewModelTest {
 
             collectNotices.cancel()
             collectEvents.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun appendsExtensionAndMimeTypeWhenDownloadingAnExtensionlessFile() = runBlocking {
+        val htmlDetail = """{"file":{"id":"f1","name":"Catalog (HTML)","origin":"agent","createdAt":1,"updatedAt":2,"favorite":false,
+            "current":{"fileId":"f1","versionId":"v1","number":1,"name":"Catalog (HTML)","mediaType":"text/html","size":16,"createdAt":1}},
+            "versions":[{"fileId":"f1","versionId":"v1","number":1,"name":"Catalog (HTML)","mediaType":"text/html","size":16,"createdAt":1}],
+            "chats":[]}"""
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> MockResponse().setBody(htmlDetail)
+                    "/api/files/f1/versions/v1/content" -> MockResponse().setBody("<h1>Catalog</h1>")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
+            val workspace = WorkspaceRepository(scope, { session.currentApi })
+            val savedState = SavedStateHandle()
+
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn } }
+
+            val vm = model(session, workspace, savedState)
+            val previewState = withTimeout(5_000) { vm.state.first { it.shown != null } }
+            val version = previewState.shown!!
+            assertEquals(DownloadTarget("Catalog (HTML).html", "text/html"), vm.prepareDownload(version))
+
+            val notices = mutableListOf<WorkspaceNotice>()
+            val collectNotices = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { workspace.notices.collect { notices += it } }
+            val out = ByteArrayOutputStream()
+            vm.completeDownload { out }
+            withTimeout(5_000) {
+                while (notices.isEmpty()) delay(10)
+            }
+            assertEquals("<h1>Catalog</h1>", out.toString("UTF-8"))
+            assertEquals(
+                UiText.Resource(R.string.viewer_notice_saved, "Catalog (HTML).html"),
+                notices.last().message,
+            )
+            collectNotices.cancel()
             scope.cancel()
         }
     }

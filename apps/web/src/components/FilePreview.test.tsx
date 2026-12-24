@@ -132,6 +132,21 @@ describe("file preview", () => {
     view.unmount();
     expect(signal.aborted).toBe(true);
   });
+  it("appends a matching extension to download links for extensionless files", async () => {
+    fetchText("<h1>Catalog</h1>");
+    render(
+      <MessageAttachments
+        sessionId="s1"
+        attachments={[{ id: "att_2", name: "Catalog Report", mediaType: "text/html", size: 16 }]}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Download Catalog Report" }).getAttribute("download")).toBe(
+      "Catalog Report.html",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Preview Catalog Report" }));
+    expect(await screen.findByRole("dialog", { name: "Catalog Report" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Download" }).getAttribute("download")).toBe("Catalog Report.html");
+  });
   it("parses multiline and escaped CSV cells and bounds wide/long data", () => {
     expect(previewRows('a,"b\nc","d""e"\r\n1,2,3', ",").rows).toEqual([
       ["a", "b\nc", 'd"e'],
