@@ -84,6 +84,81 @@ export function filePreview(file: { name: string; mediaType: string }): {
   }
   return { kind: mediaType.startsWith("text/") ? "text" : "unsupported", mediaType: "text/plain", extension };
 }
+
+const MEDIA_TYPE_EXTENSIONS: Record<string, string> = {
+  "text/html": "html",
+  "application/pdf": "pdf",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/bmp": "bmp",
+  "image/svg+xml": "svg",
+  "image/x-icon": "ico",
+  "image/vnd.microsoft.icon": "ico",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/csv": "csv",
+  "text/tab-separated-values": "tsv",
+  "text/css": "css",
+  "text/javascript": "js",
+  "application/javascript": "js",
+  "application/json": "json",
+  "application/xml": "xml",
+  "text/xml": "xml",
+  "application/zip": "zip",
+  "application/gzip": "gz",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/aac": "aac",
+  "audio/flac": "flac",
+  "audio/webm": "webm",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/ogg": "ogv",
+  "video/x-matroska": "mkv",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "application/vnd.oasis.opendocument.text": "odt",
+  "application/vnd.oasis.opendocument.spreadsheet": "ods",
+  "application/vnd.oasis.opendocument.presentation": "odp",
+  "application/rtf": "rtf",
+  "text/rtf": "rtf",
+  "application/wasm": "wasm",
+};
+
+function fileExtension(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot >= name.length - 1) return "";
+  const ext = name.slice(dot + 1);
+  return /^[a-z0-9]{1,10}$/i.test(ext) && /[a-z]/i.test(ext) ? ext.toLowerCase() : "";
+}
+
+function extensionForMediaType(mediaType: string | undefined): string {
+  const base = (mediaType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return Object.hasOwn(MEDIA_TYPE_EXTENSIONS, base) ? MEDIA_TYPE_EXTENSIONS[base]! : "";
+}
+
+/** Ensures a filename carries an extension, falling back to `fallbackName` and then `mediaType`. */
+export function downloadFilename(name: string, mediaType?: string, fallbackName?: string): string {
+  const trimmed = name.trim() || fallbackName?.trim() || "file";
+  if (fileExtension(trimmed)) return trimmed;
+  const ext = (fallbackName ? fileExtension(fallbackName.trim()) : "") || extensionForMediaType(mediaType);
+  if (!ext) return trimmed;
+  const stem = trimmed.replace(/\.+$/, "") || trimmed;
+  const maxStem = Math.max(1, 240 - ext.length - 1);
+  return `${stem.slice(0, maxStem)}.${ext}`;
+}
 export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 
 export const INLINE_IMAGE_MEDIA_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as const;

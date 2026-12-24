@@ -28,4 +28,22 @@ class PreviewKindTest {
         assertEquals("PDF", typeLabel("a.pdf"))
         assertEquals("FILE", typeLabel("noext"))
     }
+
+    @Test
+    fun downloadFilenamesAndMimeTypesPreserveExtensions() {
+        assertEquals("Catalog 2026 (HTML).html", downloadFilename("Catalog 2026 (HTML)", "text/html"))
+        assertEquals("年度報告（PDF）.pdf", downloadFilename("年度報告（PDF）", "application/pdf"))
+        assertEquals("Overview Sheet.png", downloadFilename("Overview Sheet", "image/png"))
+        assertEquals("Q1 Report v1.2.pdf", downloadFilename("Q1 Report v1.2", "application/pdf"))
+        assertEquals("report.pdf", downloadFilename("report.pdf", "text/plain"))
+        assertEquals("photo.JPG", downloadFilename("photo.JPG", "image/jpeg"))
+        assertEquals("mystery", downloadFilename("mystery", "application/octet-stream"))
+
+        assertEquals("text/html", downloadMimeType("Catalog 2026 (HTML).html", "text/html"))
+        assertEquals("application/pdf", downloadMimeType("report.pdf", "application/octet-stream"))
+        assertEquals("*/*", downloadMimeType("script.ts", "text/plain"))
+        assertEquals("*/*", downloadMimeType("config.yaml", "text/plain"))
+        assertEquals("image/png", downloadMimeType("photo", "image/png; charset=binary"))
+        assertEquals("*/*", downloadMimeType("mystery", "application/octet-stream"))
+    }
 }

@@ -4,7 +4,7 @@ import { defineExtension, section } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { arr, bool, int, nullable, num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { Attachment } from "@rei/protocol";
-import { ATTACHMENT_MAX_BYTES, MESSAGE_MAX_ATTACHMENT_BYTES } from "@rei/protocol";
+import { ATTACHMENT_MAX_BYTES, downloadFilename, MESSAGE_MAX_ATTACHMENT_BYTES } from "@rei/protocol";
 import type { UploadStream } from "../attachments/service.ts";
 import { MODEL_AND_SCRIPTS } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
@@ -70,6 +70,15 @@ const ReadLibraryFileOutput = obj({
 const WORKSPACE_READ_CHUNK = 1024 * 1024;
 /** How much of a text file `read_library_file` returns. */
 const TEXT_READ_BYTES = 32_000;
+
+function publishedFileName(requestedName: string | undefined, fallbackName: string, mediaType?: string): string {
+  const trimmed = requestedName?.trim();
+  if (trimmed) {
+    const cleaned = trimmed.replace(/[\\/]+/g, "-");
+    return downloadFilename(cleaned, mediaType, fallbackName);
+  }
+  return downloadFilename(fallbackName, mediaType);
+}
 
 /**
  * A workspace file, read through one open descriptor a chunk at a time: its size first (so a file over the limit is
@@ -254,7 +263,12 @@ export function createLibraryWriteExtension(treeId: string, library: LibraryServ
           obj({
             path: opt(str()),
             mediaId: opt(str()),
-            name: opt(str()),
+            name: opt(
+              str({
+                description:
+                  "Filename shown in the Library and used for downloads; include the file extension (e.g. report.pdf). Defaults to the source filename.",
+              }),
+            ),
             mediaType: opt(str()),
             fileId: opt(str()),
             baseVersionId: opt(str()),
@@ -298,7 +312,7 @@ export function createLibraryWriteExtension(treeId: string, library: LibraryServ
               if (total > MESSAGE_MAX_ATTACHMENT_BYTES) throw new Error("Files can total at most 2 GiB.");
               source = await library.attachments.source(
                 retained,
-                entry.name ?? retained.name,
+                publishedFileName(entry.name, retained.name, entry.mediaType ?? retained.media_type),
                 entry.mediaType ?? retained.media_type,
               );
             } else {
@@ -323,8 +337,9 @@ export function createLibraryWriteExtension(treeId: string, library: LibraryServ
                 );
               }
               release = file.close;
+              const sourceBase = resolved.value.split("/").pop() ?? "file";
               source = {
-                name: entry.name ?? resolved.value.split("/").pop() ?? "file",
+                name: publishedFileName(entry.name, sourceBase, entry.mediaType),
                 type: entry.mediaType ?? "application/octet-stream",
                 chunks: file.chunks,
               };

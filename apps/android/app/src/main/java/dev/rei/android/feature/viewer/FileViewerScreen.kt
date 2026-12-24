@@ -1,7 +1,11 @@
 package dev.rei.android.feature.viewer
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,13 +67,24 @@ import dev.rei.android.ui.theme.tabular
 import java.text.DateFormat
 import java.util.Date
 
+private class CreateLibraryDocument : ActivityResultContract<DownloadTarget, Uri?>() {
+    override fun createIntent(context: Context, input: DownloadTarget): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(input.mimeType)
+            .putExtra(Intent.EXTRA_TITLE, input.fileName)
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
+        intent.takeIf { resultCode == Activity.RESULT_OK }?.data
+}
+
 /** The full-screen viewer for one Library file. [versionId] pins a version (a chat attachment); [onClose] leaves it. */
 @Composable
 fun FileViewerScreen(container: AppContainer, api: ReiApi, fileId: String, versionId: String?, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val vm: FileViewerViewModel = viewModel(factory = FileViewerViewModel.factory(fileId, versionId, container))
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
+    val saver = rememberLauncherForActivityResult(CreateLibraryDocument()) { uri ->
         vm.completeDownload(context.contentResolver, uri)
     }
     LaunchedEffect(vm) {

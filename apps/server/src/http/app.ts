@@ -49,6 +49,7 @@ import {
   deviceCodeLookupRoute,
   deviceCodeStartRoute,
   deviceCodeTokenRoute,
+  downloadFilename,
   editLogRoute,
   editMessageRoute,
   endTakeoverRoute,
@@ -1225,9 +1226,14 @@ export function createApp(deps: AppDeps): Hono {
     const preview =
       query.preview === "1" && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(row.media_type);
     c.header("content-type", preview ? row.media_type : "application/octet-stream");
+    const name = downloadFilename(row.name, row.media_type);
+    const dot = name.lastIndexOf(".");
+    const ext = dot > 0 ? name.slice(dot) : "";
+    const asciiExt = /^\.[a-z0-9]{1,10}$/i.test(ext) ? ext : "";
+    const fallback = `attachment${asciiExt}`;
     c.header(
       "content-disposition",
-      `${preview ? "inline" : "attachment"}; filename="attachment"; filename*=UTF-8''${encodeURIComponent(row.name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
+      `${preview ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
     );
     c.header("content-security-policy", "default-src 'none'; sandbox");
     const { size, body } = await deps.attachments.open(row);

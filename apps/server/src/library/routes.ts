@@ -2,6 +2,7 @@ import {
   type Attachment,
   createLibraryFolderRoute,
   deleteLibraryFolderRoute,
+  downloadFilename,
   fileCompatibilityRoute,
   fileContentRoute,
   fileHtmlRoute,
@@ -67,9 +68,14 @@ export function libraryRoutes(app: Hono, deps: AppDeps, contract: ContractOption
     const image =
       thumbnail === "1" && ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(imageType);
     c.header("content-type", image ? imageType : "application/octet-stream");
+    const name = downloadFilename(a.name, a.mediaType);
+    const dot = name.lastIndexOf(".");
+    const ext = dot > 0 ? name.slice(dot) : "";
+    const asciiExt = /^\.[a-z0-9]{1,10}$/i.test(ext) ? ext : "";
+    const fallback = `file${asciiExt}`;
     c.header(
       "content-disposition",
-      `${image ? "inline" : "attachment"}; filename="file"; filename*=UTF-8''${encodeURIComponent(a.name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
+      `${image ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (x) => `%${x.charCodeAt(0).toString(16)}`)}`,
     );
     c.header("cache-control", "no-store");
     c.header("content-security-policy", "default-src 'none'; sandbox");

@@ -1,5 +1,5 @@
 import type { Attachment, FileReference, LibraryDetail } from "@rei/protocol";
-import { filePreview, TEXT_PREVIEW_MAX_BYTES } from "@rei/protocol";
+import { downloadFilename, filePreview, TEXT_PREVIEW_MAX_BYTES } from "@rei/protocol";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { NativeSelect } from "@/components/primitives/native-select.tsx";
@@ -193,7 +193,12 @@ export function FilePreview({
               onClick={() => setHistory(!history)}
             />
           )}
-          <IconButton icon="download" label="Download" href={contentUrl} download={file.name} />
+          <IconButton
+            icon="download"
+            label="Download"
+            href={contentUrl}
+            download={downloadFilename(file.name, file.mediaType)}
+          />
           {detail && library && !detail.file.trashedAt && (
             <IconButton
               icon="trash"
