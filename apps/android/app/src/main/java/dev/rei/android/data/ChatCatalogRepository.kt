@@ -14,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +55,7 @@ class ChatCatalogRepository(
     private val preferences: SharedPreferences,
     private val dispatchers: AppDispatchers = AppDispatchers(),
     private val offlineStore: OfflineReadCache? = null,
+    private val prefetcher: NotificationPrefetcher? = null,
 ) {
     private val mutableState = MutableStateFlow(ChatCatalogState())
     val state: StateFlow<ChatCatalogState> = mutableState.asStateFlow()
@@ -61,6 +63,7 @@ class ChatCatalogRepository(
     private val current get() = mutableState.value
     private var loadJob: Job? = null
     private var hydrateJob: Job? = null
+    private var pendingInitialJob: Job? = null
     private var hasOpenedInitialChat = false
     private var receivedSnapshot = false
     private var hadApi = false
@@ -70,6 +73,7 @@ class ChatCatalogRepository(
             session.api.collect { api ->
                 loadJob?.cancel()
                 hydrateJob?.cancel()
+                pendingInitialJob?.cancel()
                 hasOpenedInitialChat = false
                 receivedSnapshot = false
                 if (api == null) {
@@ -92,6 +96,28 @@ class ChatCatalogRepository(
                 applyGlobalEvent(api, event)
             }
         }
+        prefetcher?.let { targetPrefetcher ->
+            scope.launch(dispatchers.main) {
+                targetPrefetcher.updates.collect { prefetched ->
+                    if (session.currentApi?.serverUrl == prefetched.serverUrl) {
+                        upsertSession(prefetched.detail.session)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openInitialChat(api: ReiApi, fallbackHome: String?) {
+        if (hasOpenedInitialChat || session.currentApi !== api) return
+        val notification = session.pendingNotification.value?.takeIf { it.sessionId.isNotBlank() }
+        if (notification != null) {
+            openNotification(notification)
+            return
+        }
+        val saved = preferences.getString(lastKey(api), null)
+        hasOpenedInitialChat = true
+        val initial = current.sessionId ?: saved?.let(current::availableChatId) ?: fallbackHome
+        if (!initial.isNullOrBlank()) openChat(initial)
     }
 
     private fun hydrateFromCache(api: ReiApi) {
@@ -114,13 +140,12 @@ class ChatCatalogRepository(
                 )
             }
             if (!hasOpenedInitialChat) {
-                val saved = preferences.getString(lastKey(api), null)
-                val home = current.agents.firstOrNull { it.id == selected }?.homeSessionId
-                val initial = current.sessionId ?: saved?.let(current::availableChatId) ?: home
-                if (!initial.isNullOrBlank()) {
-                    hasOpenedInitialChat = true
-                    openChat(initial)
+                if (session.resolvingNotification.value) {
+                    session.resolvingNotification.first { !it }
+                    if (session.currentApi !== api || receivedSnapshot || hasOpenedInitialChat) return@launch
                 }
+                val home = current.agents.firstOrNull { it.id == selected }?.homeSessionId
+                openInitialChat(api, home)
             }
         }
     }
@@ -151,11 +176,16 @@ class ChatCatalogRepository(
                     }
                 }
                 if (!hasOpenedInitialChat) {
-                    val saved = preferences.getString(lastKey(api), null)
-                    hasOpenedInitialChat = true
                     val home = current.agents.firstOrNull { it.id == selected }?.homeSessionId ?: event.homeSessionId
-                    val initial = current.sessionId ?: saved?.let(current::availableChatId) ?: home
-                    if (initial.isNotBlank()) openChat(initial)
+                    if (session.resolvingNotification.value) {
+                        pendingInitialJob?.cancel()
+                        pendingInitialJob = scope.launch(dispatchers.main) {
+                            session.resolvingNotification.first { !it }
+                            openInitialChat(api, home)
+                        }
+                    } else {
+                        openInitialChat(api, home)
+                    }
                 }
             }
             is GlobalEvent.Upserted -> upsertSession(event.session)

@@ -46,6 +46,10 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            model.handleNotificationIntent(intent)
+            container.updateManager.checkAtLaunch()
+        }
         // Hold the splash until the saved sign-in has been checked, so the connect screen never flashes before the chat.
         // An unreachable server must not hold it for long, so it also gives up after a moment.
         splash.setKeepOnScreenCondition { !splashReady }
@@ -56,10 +60,6 @@ class MainActivity : ComponentActivity() {
                     if (!state.restoring) splashReady = true
                 }
             }
-        }
-        if (savedInstanceState == null) {
-            model.handleNotificationIntent(intent)
-            container.updateManager.checkAtLaunch()
         }
         val preference = container.themePreferenceStore.preference
         setContent {

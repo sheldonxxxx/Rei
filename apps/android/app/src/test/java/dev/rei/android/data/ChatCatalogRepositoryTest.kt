@@ -16,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -28,6 +29,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -156,9 +158,14 @@ class ChatCatalogRepositoryTest {
     @Test
     fun signOutClearsPreferencesAndResetsCatalog() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
-            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/auth/logout" -> MockResponse().setBody("""{"ok":true}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "tok"))
             val prefs = InMemoryPreferences()
@@ -304,5 +311,78 @@ class ChatCatalogRepositoryTest {
         assertEquals(listOf(cachedSession), hydrated.sessions)
         assertEquals("a1", hydrated.selectedAgentId)
         scope.cancel()
+    }
+
+    @Test
+    fun coldStartWithResolvingNotificationOpensNotifiedChatDirectlyAndUpsertsPrefetchMetadata() = runBlocking {
+        val cache = dev.rei.android.data.offline.FakeOfflineReadCache()
+        val cachedAgent = ChatAgent("a1", "Rei", "home-1")
+        val home = Session("home-1", "a1", "Home", "hi", "home", "idle", 0, updatedAt = 10L)
+        val notified = Session("notif-1", "a1", "Old Title", "old", "user", "idle", 1, updatedAt = 20L)
+        cache.cacheChatCatalog(listOf(cachedAgent), "a1", listOf(home, notified), replaceSessions = true)
+        val prefs = InMemoryPreferences()
+        val gate = kotlinx.coroutines.CompletableDeferred<dev.rei.android.NotificationTarget?>()
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val field = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = field.get(null)
+        val intent = unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, android.content.Intent::class.java) as android.content.Intent
+        val creds = FakeCredentials()
+        val session = SessionRepository(
+            scope = scope,
+            credentials = creds,
+            dispatchers = dispatchers,
+            isNetworkAvailable = { false },
+            isNotificationIntent = { true },
+            openNotificationIntent = { gate.await() },
+            autoRestore = false,
+        )
+        MockWebServer().use { server ->
+            val mockUrl = server.url("/").toString().removeSuffix("/")
+            creds.saved = SavedConnection(mockUrl, "tok")
+            prefs.edit().putString("last:$mockUrl", "home-1").apply()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/api/sessions/notif-1" -> MockResponse().setHeader("Content-Type", "application/json").setBody(
+                        """{"session":${sessionJson("notif-1", "Fresh Title")},"messages":[],"runs":[],"before":null,"live":null}""",
+                    )
+                    "/api/sessions/notif-1/trace" -> MockResponse().setHeader("Content-Type", "application/json").setBody("""{"runs":[],"next":null}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val prefetcher = NotificationPrefetcher(scope, cache, { session.currentApi }, creds, dispatchers = dispatchers)
+            val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers, offlineStore = cache, prefetcher = prefetcher)
+            val openedIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val watcher = launch(mainThread, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                catalog.state.collect { state -> state.sessionId?.let { if (openedIds.lastOrNull() != it) openedIds += it } }
+            }
+            try {
+                session.handleNotificationIntent(intent)
+                session.restore()
+                withTimeout(5_000) { session.state.first { it.signedIn && it.offline } }
+                withTimeout(5_000) { catalog.state.first { it.historyLoaded } }
+                // Must wait for the notification target instead of opening the saved last chat.
+                assertNull(catalog.state.value.sessionId)
+
+                gate.complete(dev.rei.android.NotificationTarget("notif-1", "m-7"))
+                withTimeout(5_000) { catalog.state.first { it.sessionId == "notif-1" } }
+                withTimeout(5_000) { session.messageTarget.first { it == dev.rei.android.MessageTarget("notif-1", "m-7") } }
+                withTimeout(5_000) {
+                    while (openedIds.lastOrNull() != "notif-1") kotlinx.coroutines.delay(10)
+                }
+                assertEquals(listOf("notif-1"), openedIds.toList())
+                assertEquals(dev.rei.android.MessageTarget("notif-1", "m-7"), session.messageTarget.value)
+
+                // Prefetch metadata updates upsert into the catalog.
+                assertNotNull(withTimeout(5_000) { prefetcher.prefetch("notif-1", "m-7", expectedServerUrl = mockUrl) })
+                val updated = withTimeout(5_000) {
+                    catalog.state.first { s -> s.sessions.any { it.id == "notif-1" && it.title == "Fresh Title" } }
+                }
+                assertEquals("Fresh Title", updated.sessions.first { it.id == "notif-1" }.title)
+            } finally {
+                watcher.cancel()
+                scope.cancel()
+            }
+        }
     }
 }

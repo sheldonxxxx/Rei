@@ -119,11 +119,13 @@ class SpacesRepositoryTest {
                 assertNull(state.error)
                 assertEquals(1, listCalls.get())
 
-                assertEquals("/api/health", server.takeRequest().requestUrl?.encodedPath)
-                assertEquals("/api/auth/state", server.takeRequest().requestUrl?.encodedPath)
-                val listRequest = server.takeRequest()
+                val requests = List(3) { server.takeRequest(5, TimeUnit.SECONDS)!! }
+                assertEquals(
+                    setOf("/api/health", "/api/auth/state", "/api/spaces"),
+                    requests.mapNotNull { it.requestUrl?.encodedPath }.toSet(),
+                )
+                val listRequest = requests.first { it.requestUrl?.encodedPath == "/api/spaces" }
                 assertEquals("GET", listRequest.method)
-                assertEquals("/api/spaces", listRequest.requestUrl?.encodedPath)
                 assertEquals("active", listRequest.requestUrl?.queryParameter("status"))
                 assertNull(listRequest.requestUrl?.queryParameter("q"))
                 assertNull(listRequest.requestUrl?.queryParameter("tag"))
@@ -295,6 +297,10 @@ class SpacesRepositoryTest {
                 assertEquals(3, loaded.trashedCount)
                 assertTrue(spaces.hasScheduledPins())
 
+                val initialPaths = List(3) { server.takeRequest(5, TimeUnit.SECONDS)!! }
+                    .mapNotNull { it.requestUrl?.encodedPath }.toSet()
+                assertEquals(setOf("/api/health", "/api/auth/state", "/api/spaces"), initialPaths)
+
                 session.disconnect()
                 withTimeout(5_000) { session.state.first { !it.signedIn } }
                 val reset = withTimeout(5_000) {
@@ -305,9 +311,6 @@ class SpacesRepositoryTest {
                 assertFalse(spaces.hasScheduledPins())
                 assertTrue(spaces.pinnedSpaces(epoch(LocalDate.of(2026, 3, 16), 12)).isEmpty())
 
-                assertEquals("/api/health", server.takeRequest().requestUrl?.encodedPath)
-                assertEquals("/api/auth/state", server.takeRequest().requestUrl?.encodedPath)
-                assertEquals("/api/spaces", server.takeRequest().requestUrl?.encodedPath)
                 val logout = server.takeRequest(5, TimeUnit.SECONDS)
                 assertEquals("POST", logout?.method)
                 assertEquals("/api/auth/logout", logout?.requestUrl?.encodedPath)

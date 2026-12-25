@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * piece of work. The device-wide default lives here (Settings → App → "Show details by default" reads and sets it);
  * the chat's own switch changes it for the device too, as on web.
  */
-class ShowDetailsStore private constructor(private val prefs: android.content.SharedPreferences) {
+class ShowDetailsStore internal constructor(private val prefs: android.content.SharedPreferences) {
     private val state = MutableStateFlow(prefs.getBoolean(Key, false))
     val enabled: StateFlow<Boolean> = state.asStateFlow()
 

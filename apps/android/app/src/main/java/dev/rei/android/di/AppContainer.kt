@@ -64,6 +64,16 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
     val syncProgress: MutableStateFlow<SyncProgress?> = MutableStateFlow(null)
     val mediaPreprocessor: MediaPreprocessor by lazy { MediaPreprocessor(appContext, offlinePaths) }
 
+    val notificationPrefetcher: dev.rei.android.data.NotificationPrefetcher by lazy {
+        dev.rei.android.data.NotificationPrefetcher(
+            scope = appScope,
+            offlineStore = offlineStore,
+            apiProvider = { sessionRepository.currentApi },
+            credentials = credentials,
+            dispatchers = dispatchers,
+        )
+    }
+
     val workspaceRepository: WorkspaceRepository by lazy {
         WorkspaceRepository(
             scope = appScope,
@@ -78,8 +88,12 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             credentials = credentials,
             dispatchers = dispatchers,
             onSyncPush = { ReiFirebase.sync(appContext) },
-            onSignedOut = { ReiNotifications.signedOut(appContext) },
+            onSignedOut = {
+                notificationPrefetcher.clear()
+                ReiNotifications.signedOut(appContext)
+            },
             onAccountCleared = { wipeLocal ->
+                notificationPrefetcher.clear()
                 kotlinx.coroutines.withContext(dispatchers.io) {
                     runCatching {
                         if (wipeLocal) {
@@ -101,7 +115,7 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                 }
             },
             onOutdated = { updateManager.onClientOutdated() },
-            openNotificationIntent = { intent -> ReiNotifications.open(appContext, intent) },
+            openNotificationIntent = { intent -> ReiNotifications.open(appContext, intent, sessionRepository.currentApi?.serverUrl) },
             isNetworkAvailable = ::isNetworkAvailable,
             onReconnected = {
                 SyncScheduler.enqueue(appContext)
@@ -117,6 +131,7 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             preferences = chatPreferences,
             dispatchers = dispatchers,
             offlineStore = offlineStore,
+            prefetcher = notificationPrefetcher,
         )
     }
 

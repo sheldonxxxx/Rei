@@ -520,11 +520,14 @@ export class NotificationService {
         open++;
         continue;
       }
-      const result = await this.#sendPush(
-        dest.sub,
-        payload,
-        payload.event === "approval" || payload.event === "takeover" || payload.ring === true,
-      );
+      // Android FCM delivers replies and trigger reports as visible notifications and prefetches the session in
+      // onMessageReceived; high priority avoids Doze batching and grants the temporary background network window.
+      const urgent =
+        payload.event === "approval" ||
+        payload.event === "takeover" ||
+        payload.ring === true ||
+        (dest.sub.kind === "fcm" && (payload.event === "session_done" || payload.event === "trigger_report"));
+      const result = await this.#sendPush(dest.sub, payload, urgent);
       // A device can rotate or revoke its channel while the gateway request is in flight.
       if (!this.#db.get("SELECT id FROM push_subscriptions WHERE id = ?", dest.sub.id)) {
         if (this.#subscriptions().some((current) => !destinations.some(({ sub }) => sub.id === current.id))) open++;
