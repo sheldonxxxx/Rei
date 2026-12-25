@@ -16,6 +16,7 @@ import android.os.Build
 import androidx.core.content.edit
 import dev.rei.android.data.CredentialStore
 import dev.rei.android.data.ReiApi
+import dev.rei.android.data.SavedConnection
 import dev.rei.android.data.optionalString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 data class NotificationTarget(val sessionId: String, val messageId: String?)
+
+/** Info returned after posting a push notification so FCM can prefetch the session without re-reading the Keystore. */
+internal data class ShownNotification(
+    val sessionId: String,
+    val messageId: String?,
+    val savedConnection: SavedConnection,
+)
 
 /** What a push message shows. The title falls back to the app name; the body can be empty when previews are off. */
 internal data class NotificationContent(val id: Int, val title: String, val body: String, val ring: Boolean = false) {
@@ -205,19 +213,36 @@ internal object ReiNotifications {
         prefs.edit { remove(ChannelId) }
     }
 
-    private fun matchesDevice(context: Context, device: String?): Boolean =
-        device != null && device == preferences(context).getString(Device, null) &&
-            CredentialStore(context).load()?.let { it.token != null && it.serverUrl == preferences(context).getString(Server, null) } == true
+    internal fun isOpenIntent(intent: Intent): Boolean = intent.action == Open
 
-    suspend fun open(context: Context, intent: Intent): NotificationTarget? {
-        if (intent.action != Open) return null
+    private fun verifiedConnection(
+        context: Context,
+        device: String?,
+        activeServerUrl: String? = null,
+    ): SavedConnection? {
+        if (device == null) return null
+        val prefs = preferences(context)
+        if (device != prefs.getString(Device, null)) return null
+        val expectedServer = prefs.getString(Server, null) ?: return null
+        if (activeServerUrl != null) {
+            return if (activeServerUrl == expectedServer) SavedConnection(activeServerUrl, null) else null
+        }
+        return CredentialStore(context).load()?.takeIf { it.token != null && it.serverUrl == expectedServer }
+    }
+
+    suspend fun open(context: Context, intent: Intent, activeServerUrl: String? = null): NotificationTarget? {
+        if (!isOpenIntent(intent)) return null
         // Tapping a notification action button does not auto-cancel the notification, so dismiss it right away.
         if (intent.hasExtra(NotificationId)) {
             val id = intent.getIntExtra(NotificationId, 0)
             cancelNotification(context, id)
         }
         val device = intent.getStringExtra(Device)
-        val matched = withContext(Dispatchers.IO) { matchesDevice(context, device) }
+        val matched = if (activeServerUrl != null) {
+            verifiedConnection(context, device, activeServerUrl) != null
+        } else {
+            withContext(Dispatchers.IO) { verifiedConnection(context, device) != null }
+        }
         if (!matched) return null
         val session = intent.getStringExtra(Session).orEmpty()
         return NotificationTarget(session, intent.getStringExtra(Message))
@@ -309,8 +334,9 @@ internal object ReiNotifications {
         return true
     }
 
-    fun show(context: Context, data: Map<String, String>) {
-        if (!enabled(context) || !hasPermission(context) || !matchesDevice(context, data["deviceId"])) return
+    fun show(context: Context, data: Map<String, String>): ShownNotification? {
+        if (!enabled(context) || !hasPermission(context)) return null
+        val saved = verifiedConnection(context, data["deviceId"]) ?: return null
         val manager = context.getSystemService(NotificationManager::class.java)
         ensureChannel(context)
         val deviceId = data["deviceId"]
@@ -345,5 +371,6 @@ internal object ReiNotifications {
                 .setContentIntent(action)
                 .build())
         }
+        return if (session.isNotBlank()) ShownNotification(session, message, saved) else null
     }
 }

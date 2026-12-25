@@ -5,6 +5,7 @@ import android.content.Intent
 import dev.rei.android.MessageTarget
 import dev.rei.android.NotificationTarget
 import dev.rei.android.R
+import dev.rei.android.ReiNotifications
 import dev.rei.android.authenticateWithPasskey
 import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.HasUiText
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +60,7 @@ class SessionRepository(
     private val onAccountCleared: suspend (wipeLocal: Boolean) -> Unit = {},
     private val onOutdated: () -> Unit = {},
     private val openNotificationIntent: suspend (Intent) -> NotificationTarget? = { null },
+    private val isNotificationIntent: (Intent) -> Boolean = ReiNotifications::isOpenIntent,
     private val isNetworkAvailable: () -> Boolean = { true },
     private val onReconnected: () -> Unit = {},
     autoRestore: Boolean = true,
@@ -81,12 +84,17 @@ class SessionRepository(
     private val pendingNotificationState = MutableStateFlow<NotificationTarget?>(null)
     val pendingNotification: StateFlow<NotificationTarget?> = pendingNotificationState.asStateFlow()
 
+    private val resolvingNotificationState = MutableStateFlow(false)
+    val resolvingNotification: StateFlow<Boolean> = resolvingNotificationState.asStateFlow()
+    private var resolvingNotificationCount = 0
+
     private val messageTargetState = MutableStateFlow<MessageTarget?>(null)
     val messageTarget: StateFlow<MessageTarget?> = messageTargetState.asStateFlow()
 
     private var globalJob: Job? = null
     private var authOperation: Job? = null
     private var reconnectJob: Job? = null
+    private var verifyJob: Job? = null
     private val current get() = mutableState.value
 
     init {
@@ -99,8 +107,13 @@ class SessionRepository(
                 val saved = withContext(dispatchers.io) { credentials.load() } ?: return@runAuthOperation
                 mutableState.update { it.copy(serverUrl = saved.serverUrl) }
                 val candidate = apiFactory(saved.serverUrl, saved.token)
-                if (saved.token != null && !isNetworkAvailable()) {
-                    enter(candidate, offline = true)
+                if (saved.token != null) {
+                    if (!isNetworkAvailable()) {
+                        enter(candidate, offline = true)
+                    } else {
+                        enter(candidate, offline = false)
+                        verifyRestoredSession(candidate)
+                    }
                     return@runAuthOperation
                 }
                 try {
@@ -108,12 +121,8 @@ class SessionRepository(
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (failure: Exception) {
-                    if (saved.token != null && offlineFailure(failure)) {
-                        enter(candidate, offline = true)
-                    } else {
-                        // Record error/errorCode/upgradeRequired before clearing restoring in finally.
-                        handleFailure(failure)
-                    }
+                    // Record error/errorCode/upgradeRequired before clearing restoring in finally.
+                    handleFailure(failure)
                 }
             } finally {
                 mutableState.update { it.copy(restoring = false) }
@@ -142,9 +151,16 @@ class SessionRepository(
         }
     }
 
+    private suspend fun probeParallel(candidate: ReiApi, fast: Boolean): Pair<Health, AuthState> = coroutineScope {
+        val healthDeferred = async { suspendRunCatching { candidate.health(fast = fast) } }
+        val authDeferred = async { suspendRunCatching { candidate.authState(fast = fast) } }
+        val health = healthDeferred.await().getOrThrow()
+        val auth = authDeferred.await().getOrThrow()
+        health to auth
+    }
+
     private suspend fun probe(candidate: ReiApi, wipeLocalOnSuccess: Boolean = false, fast: Boolean = false) {
-        candidate.health(fast = fast)
-        val auth = candidate.authState(fast = fast)
+        val (_, auth) = probeParallel(candidate, fast = fast)
         if (wipeLocalOnSuccess) {
             withContext(dispatchers.io) { credentials.clear() }
             onSignedOut()
@@ -155,6 +171,46 @@ class SessionRepository(
         } else {
             withContext(dispatchers.io) { credentials.save(candidate.serverUrl, null) }
             mutableState.update { it.copy(auth = auth, serverUrl = candidate.serverUrl, signedIn = false) }
+        }
+    }
+
+    private fun verifyRestoredSession(candidate: ReiApi) {
+        verifyJob?.cancel()
+        verifyJob = scope.launch {
+            try {
+                val (_, auth) = probeParallel(candidate, fast = true)
+                if (currentApi !== candidate) return@launch
+                if (auth.signedIn) {
+                    val wasOffline = current.offline
+                    if (wasOffline || current.reconnecting) {
+                        mutableState.update { it.copy(offline = false, reconnecting = false, error = null) }
+                    }
+                    if (foregroundState.value && globalJob?.isActive != true) {
+                        observeGlobal(candidate)
+                    }
+                    if (wasOffline) onReconnected()
+                } else {
+                    reset(candidate.serverUrl, UiText.Resource(R.string.session_err_signed_out), wipeLocal = false)
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                if (currentApi !== candidate) return@launch
+                val apiError = failure as? ReiApiException
+                when {
+                    apiError?.status == 426 -> {
+                        onOutdated()
+                        reset(candidate.serverUrl, apiError.uiText, errorCode = apiError.code, upgrade = true, wipeLocal = false)
+                    }
+                    apiError?.code == "server_outdated" -> {
+                        reset(candidate.serverUrl, apiError.uiText, errorCode = apiError.code, wipeLocal = false, clearCredentials = false)
+                    }
+                    offlineFailure(failure) -> {
+                        mutableState.update { it.copy(offline = true, reconnecting = false) }
+                    }
+                    else -> handleFailure(failure)
+                }
+            }
         }
     }
 
@@ -222,21 +278,32 @@ class SessionRepository(
         failure is ReiApiException && failure.status == 401
     }
 
-    private suspend fun reset(serverUrl: String = "", error: UiText? = null, upgrade: Boolean = false, wipeLocal: Boolean = true) {
+    private suspend fun reset(
+        serverUrl: String = "",
+        error: UiText? = null,
+        errorCode: String? = null,
+        upgrade: Boolean = false,
+        wipeLocal: Boolean = true,
+        clearCredentials: Boolean = true,
+    ) {
         val caller = currentCoroutineContext()[Job]
-        listOf(globalJob, reconnectJob).filter { it != caller }.forEach { it?.cancel() }
+        listOf(globalJob, reconnectJob, verifyJob).filter { it != caller }.forEach { it?.cancel() }
         globalJob = null
         reconnectJob = null
+        verifyJob = null
         pendingNotificationState.value = null
         messageTargetState.value = null
         apiState.value = null
-        withContext(dispatchers.io) { credentials.clear() }
-        onSignedOut()
+        if (clearCredentials) {
+            withContext(dispatchers.io) { credentials.clear() }
+            onSignedOut()
+        }
         onAccountCleared(wipeLocal)
         mutableState.value = SessionState(
             serverUrl = serverUrl,
             signedIn = false,
             error = error,
+            errorCode = errorCode,
             upgradeRequired = upgrade,
             restoring = false,
         )
@@ -274,8 +341,7 @@ class SessionRepository(
         reconnectJob = scope.launch {
             mutableState.update { it.copy(reconnecting = true) }
             try {
-                activeApi.health(fast = true)
-                val auth = activeApi.authState(fast = true)
+                val (_, auth) = probeParallel(activeApi, fast = true)
                 if (currentApi !== activeApi) return@launch
                 if (auth.signedIn) {
                     mutableState.update { it.copy(offline = false, reconnecting = false, error = null) }
@@ -294,7 +360,7 @@ class SessionRepository(
                 if (status == 426) {
                     onOutdated()
                     val message = (failure as? ReiApiException)?.uiText ?: UiText.Resource(R.string.api_err_client_outdated)
-                    reset(activeApi.serverUrl, message, upgrade = true, wipeLocal = false)
+                    reset(activeApi.serverUrl, message, errorCode = (failure as? ReiApiException)?.code, upgrade = true, wipeLocal = false)
                 } else {
                     mutableState.update { it.copy(offline = true, reconnecting = false) }
                 }
@@ -303,10 +369,18 @@ class SessionRepository(
     }
 
     fun handleNotificationIntent(intent: Intent) {
+        if (!isNotificationIntent(intent)) return
+        resolvingNotificationCount++
+        resolvingNotificationState.value = true
         scope.launch {
-            val target = openNotificationIntent(intent)
-            if (target != null && target.sessionId.isNotBlank()) {
-                pendingNotificationState.value = target
+            try {
+                val target = openNotificationIntent(intent)
+                if (target != null && target.sessionId.isNotBlank()) {
+                    pendingNotificationState.value = target
+                }
+            } finally {
+                resolvingNotificationCount = (resolvingNotificationCount - 1).coerceAtLeast(0)
+                resolvingNotificationState.value = resolvingNotificationCount > 0
             }
         }
     }
@@ -390,6 +464,8 @@ class SessionRepository(
     }
 
     private fun runAuthOperation(block: suspend () -> Unit) {
+        verifyJob?.cancel()
+        verifyJob = null
         authOperation?.cancel()
         authOperation = scope.launch {
             mutableState.update { it.copy(working = true, error = null, errorCode = null, upgradeRequired = false) }

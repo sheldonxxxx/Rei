@@ -387,6 +387,7 @@ describe("Firebase delivery", () => {
     const push = await until(() => gw.sent("/notify/fcm/send")[0]?.body, 10_000, "the chat reply push to Android");
     expect(push).toMatchObject({
       token: "test-android-token",
+      urgency: "high",
       data: {
         sessionId: id,
         event: "session_done",
@@ -421,6 +422,7 @@ describe("Firebase delivery", () => {
     expect(gw.sent("/notify/fcm/send").map((call) => call.body)).toMatchObject([
       {
         token: "test-current-token",
+        urgency: "high",
         data: {
           deviceId: device,
           sessionId: "ses_abc",
@@ -781,6 +783,7 @@ describe("delivery", () => {
     await s.client.call("PUT", "/api/notifications/preview", { body: { preview: true } });
     queue(s, { event: "trigger_report", title: "Brief", body: "Three meetings today", dedupe: "k2" });
     await deliver(s);
+    expect(gw.sent("/notify/webpush/send")[1]!.body).toMatchObject({ urgency: "normal" });
     expect(JSON.parse(gw.sent("/notify/webpush/send")[1]!.body.payload).body).toBe("Three meetings today");
   });
 

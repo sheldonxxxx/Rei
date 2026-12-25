@@ -6,6 +6,7 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import dev.rei.android.data.NotificationPrefetcher
 import dev.rei.android.data.string
 import dev.rei.android.data.suspendRunCatching
 import kotlinx.coroutines.CoroutineScope
@@ -65,6 +66,19 @@ class ReiFirebaseService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        ReiNotifications.show(applicationContext, message.data)
+        val shown = ReiNotifications.show(applicationContext, message.data) ?: return
+        val app = applicationContext as? ReiApplication ?: return
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(NotificationPrefetcher.DefaultTimeoutMs) {
+                suspendRunCatching {
+                    app.container.notificationPrefetcher.prefetch(
+                        sessionId = shown.sessionId,
+                        messageId = shown.messageId,
+                        expectedServerUrl = shown.savedConnection.serverUrl,
+                        savedConnection = shown.savedConnection,
+                    )
+                }
+            }
+        }
     }
 }

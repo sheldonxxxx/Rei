@@ -33,6 +33,8 @@ import dev.rei.android.data.updateMentions
 import dev.rei.android.data.ContextUsage
 import dev.rei.android.data.Message
 import dev.rei.android.data.ModelCatalog
+import dev.rei.android.data.NotificationPrefetcher
+import dev.rei.android.data.PrefetchedChat
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.ReiApproval
@@ -196,6 +198,8 @@ class ChatViewModel(
     private val preprocessor: dev.rei.android.feature.media.MediaPreprocessor? = null,
     private val behavior: AppBehaviorStore? = null,
     private val offlineStore: OfflineReadCache? = null,
+    private val prefetcher: NotificationPrefetcher? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ChatUiState(showDetails = details.enabled.value))
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
@@ -215,6 +219,9 @@ class ChatViewModel(
     /** The newest trace request wins: a slower earlier page must not overwrite fresher steps. */
     private var traceGeneration = 0
     private var lastTranscriptPersistMs = 0L
+    private var lastLiveDetailAt = 0L
+    private var lastLiveTraceAt = 0L
+    private var prefetchAttachJob: Job? = null
     private var uploadJob: Job? = null
     private val current get() = mutableState.value
 
@@ -231,7 +238,23 @@ class ChatViewModel(
         viewModelScope.launch { details.enabled.collect { value -> mutableState.update { it.copy(showDetails = value) } } }
         viewModelScope.launch {
             session.state.map { it.offline }.distinctUntilChanged().collect { isOffline ->
-                mutableState.update { it.copy(offline = isOffline) }
+                mutableState.update { it.copy(offline = isOffline, reconnecting = if (isOffline) false else it.reconnecting) }
+            }
+        }
+        viewModelScope.launch {
+            session.messageTarget.collect { target ->
+                if (target != null && target.sessionId == current.sessionId) {
+                    resolveLocalTarget(target.sessionId)
+                }
+            }
+        }
+        prefetcher?.let { targetPrefetcher ->
+            viewModelScope.launch {
+                targetPrefetcher.updates.collect { prefetched ->
+                    if (prefetched.sessionId == current.sessionId && prefetched.serverUrl == session.currentApi?.serverUrl) {
+                        applyPrefetched(prefetched)
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -258,6 +281,8 @@ class ChatViewModel(
                 if (subject != opened) {
                     open(subject)
                     opened = subject
+                } else if (active && subject.api != null && subject.id != null) {
+                    attachPrefetch(subject.api, subject.id)
                 }
                 val api = subject.api
                 val id = subject.id
@@ -301,9 +326,71 @@ class ChatViewModel(
         if (value) markLatestRead()
     }
 
+    private fun attachPrefetch(api: ReiApi, id: String, applyPeek: Boolean = true) {
+        if (applyPeek) prefetcher?.peek(id, api.serverUrl)?.let(::applyPrefetched)
+        prefetchAttachJob?.cancel()
+        prefetchAttachJob = prefetcher?.let { targetPrefetcher ->
+            viewModelScope.launch {
+                targetPrefetcher.awaitInFlight(id, api.serverUrl)?.let { prefetched ->
+                    if (current.sessionId == id && session.currentApi?.serverUrl == api.serverUrl) {
+                        applyPrefetched(prefetched)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyPrefetched(prefetched: PrefetchedChat) {
+        if (current.sessionId != prefetched.sessionId) return
+        val canApplyDetail = current.detail == null || current.fromCache || prefetched.startedAt >= lastLiveDetailAt
+        val canApplyTrace = prefetched.trace != null && (!current.traceLoaded || prefetched.startedAt >= lastLiveTraceAt)
+        if (!canApplyDetail && !canApplyTrace) return
+        val trace = prefetched.trace
+        mutableState.update { chat ->
+            if (chat.sessionId != prefetched.sessionId) return@update chat
+            val nextDetail = if (canApplyDetail) prefetched.detail else chat.detail
+            val nextSession = if (canApplyDetail) prefetched.detail.session else chat.session
+            val nextAgent = if (canApplyDetail) {
+                catalog.state.value.agents.firstOrNull { it.id == prefetched.detail.session.agentId } ?: chat.agent
+            } else chat.agent
+            val nextRuns = if (canApplyTrace && trace != null) {
+                val newest = trace.runs.map { it.runId }.toSet()
+                val keptOlder = chat.runs.filter { it.runId !in newest }
+                (keptOlder + trace.runs).distinctBy { it.runId }
+            } else chat.runs
+            val nextTraceOlder = if (canApplyTrace && trace != null) {
+                if (chat.traceOlder != null && chat.runs.size > trace.runs.size) chat.traceOlder else trace.next
+            } else chat.traceOlder
+            chat.copy(
+                detail = nextDetail,
+                session = nextSession,
+                agent = nextAgent,
+                fromCache = if (canApplyDetail) true else chat.fromCache,
+                steeringRequests = if (canApplyDetail && !prefetched.detail.busy) emptySet() else chat.steeringRequests,
+                runs = nextRuns,
+                traceLoaded = chat.traceLoaded || canApplyTrace,
+                traceOlder = nextTraceOlder,
+            )
+        }
+        resolveLocalTarget(prefetched.sessionId)
+    }
+
+    private fun resolveLocalTarget(id: String) {
+        val target = session.messageTarget.value?.takeIf { it.sessionId == id } ?: return
+        if (current.sessionId != id || current.detail == null) return
+        if (current.messages.any { it.id == target.messageId }) {
+            mutableState.update { it.copy(focus = target.messageId) }
+            session.consumeMessageTarget(target)
+        }
+    }
+
     private fun open(subject: Subject) {
         uploadJob?.cancel()
         uploadJob = null
+        prefetchAttachJob?.cancel()
+        prefetchAttachJob = null
+        lastLiveDetailAt = 0L
+        lastLiveTraceAt = 0L
         lastRead = null
         homeClearPrompt.value = null
         val api = subject.api
@@ -324,7 +411,15 @@ class ChatViewModel(
         val key = chatDraftKey(api.serverUrl, id)
         val request = local.getString("$key:request", null)
         typed = local.getString(key, "").orEmpty()
+        val prefetched = prefetcher?.peek(id, api.serverUrl)
         mutableState.value = fresh.copy(
+            session = prefetched?.detail?.session ?: fresh.session,
+            agent = prefetched?.detail?.session?.let { s -> shell.agents.firstOrNull { it.id == s.agentId } } ?: fresh.agent,
+            detail = prefetched?.detail,
+            runs = prefetched?.trace?.runs.orEmpty(),
+            traceLoaded = prefetched?.trace != null,
+            traceOlder = prefetched?.trace?.next,
+            fromCache = prefetched != null,
             draft = typed,
             draftEpoch = current.draftEpoch + 1,
             attachments = loadAttachments(key),
@@ -343,27 +438,33 @@ class ChatViewModel(
             },
         )
         lastTranscriptPersistMs = 0L
-        offlineStore?.let { store ->
-            viewModelScope.launch {
-                val cached = withContext(dispatchers.io) { store.cachedChatTranscript(id) } ?: return@launch
-                mutableState.update { chat ->
-                    if (chat.sessionId != id || chat.detail != null) return@update chat
-                    val fallbackSession = chat.session ?: Session(
-                        id = id,
-                        agentId = chat.agent?.id.orEmpty(),
-                        title = "",
-                        preview = "",
-                        origin = "chat",
-                        status = "idle",
-                        unread = 0,
-                    )
-                    chat.copy(
-                        detail = SessionDetail(fallbackSession, cached.messages, cached.beforeCursor, busy = false),
-                        fromCache = true,
-                    )
+        if (prefetched != null) {
+            resolveLocalTarget(id)
+        } else {
+            offlineStore?.let { store ->
+                viewModelScope.launch {
+                    val cached = withContext(dispatchers.io) { store.cachedChatTranscript(id) } ?: return@launch
+                    mutableState.update { chat ->
+                        if (chat.sessionId != id || chat.detail != null) return@update chat
+                        val fallbackSession = chat.session ?: Session(
+                            id = id,
+                            agentId = chat.agent?.id.orEmpty(),
+                            title = "",
+                            preview = "",
+                            origin = "chat",
+                            status = "idle",
+                            unread = 0,
+                        )
+                        chat.copy(
+                            detail = SessionDetail(fallbackSession, cached.messages, cached.beforeCursor, busy = false),
+                            fromCache = true,
+                        )
+                    }
+                    resolveLocalTarget(id)
                 }
             }
         }
+        attachPrefetch(api, id, applyPeek = false)
         if (!this@ChatViewModel.session.state.value.offline) {
             viewModelScope.launch {
                 try {
@@ -381,7 +482,7 @@ class ChatViewModel(
     /** One live session: the stream, presence, the trace and the context meter, until cancelled. */
     @OptIn(FlowPreview::class)
     private suspend fun run(api: ReiApi, id: String) = coroutineScope {
-        mutableState.update { it.copy(streamError = null) }
+        mutableState.update { it.copy(streamError = null, reconnecting = false) }
         if (current.models == null) {
             launch {
                 try {
@@ -424,6 +525,9 @@ class ChatViewModel(
                 when (event) {
                     SessionEvent.Removed -> unavailableChat(id)
                     is SessionEvent.Updated -> {
+                        val liveAt = clock()
+                        lastLiveDetailAt = liveAt
+                        prefetcher?.invalidateOlderThan(id, liveAt)
                         val detail = event.detail
                         val agent = catalog.state.value.agents.firstOrNull { it.id == detail.session.agentId }
                         mutableState.update {
@@ -453,9 +557,11 @@ class ChatViewModel(
 
     private suspend fun refreshTrace(api: ReiApi, id: String) {
         val generation = ++traceGeneration
+        val startedAt = clock()
         try {
             val page = api.trace(id)
             if (generation != traceGeneration) return
+            lastLiveTraceAt = maxOf(lastLiveTraceAt, startedAt)
             mutableState.update { chat ->
                 if (chat.sessionId != id) return@update chat
                 val newest = page.runs.map { it.runId }.toSet()
@@ -1284,6 +1390,7 @@ class ChatViewModel(
                     preprocessor = container.mediaPreprocessor,
                     behavior = container.behaviorStore,
                     offlineStore = container.offlineStore,
+                    prefetcher = container.notificationPrefetcher,
                 )
             }
         }

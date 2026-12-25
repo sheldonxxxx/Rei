@@ -1,9 +1,16 @@
 package dev.rei.android.data
 
-import dev.rei.android.di.AppDispatchers
-import java.util.concurrent.Executors
+import android.content.Intent
+import dev.rei.android.NotificationTarget
 import dev.rei.android.R
+import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.UiText
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,8 +23,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,15 +63,40 @@ class SessionRepositoryTest {
         }
     }
 
+    private fun stubIntent(): Intent {
+        val field = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe").apply { isAccessible = true }
+        val unsafe = field.get(null)
+        return unsafe.javaClass.getMethod("allocateInstance", Class::class.java)
+            .invoke(unsafe, Intent::class.java) as Intent
+    }
+
     private fun json(body: String) = MockResponse()
         .setHeader("Content-Type", "application/json")
         .setBody(body)
 
+    private fun pathDispatcher(handler: (RecordedRequest, String) -> MockResponse): Dispatcher = object : Dispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse =
+            handler(request, request.requestUrl?.encodedPath.orEmpty())
+    }
+
     @Test
     fun restoreWithSavedTokenEntersSignedInState() = runBlocking {
+        val healthCalls = AtomicInteger()
+        val authCalls = AtomicInteger()
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> {
+                        healthCalls.incrementAndGet()
+                        json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    }
+                    "/api/auth/state" -> {
+                        authCalls.incrementAndGet()
+                        json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
             val scope = CoroutineScope(SupervisorJob() + mainThread)
@@ -70,14 +104,85 @@ class SessionRepositoryTest {
 
             repo.restore()
             val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
-
             assertTrue(state.signedIn)
             assertNotNull(repo.currentApi)
             assertEquals(url, state.serverUrl)
+            withTimeout(5_000) {
+                while (healthCalls.get() == 0 || authCalls.get() == 0) delay(10)
+            }
+            assertFalse(repo.state.value.offline)
             scope.cancel()
         }
     }
 
+    @Test
+    fun optimisticRestoreEntersImmediatelyWhileBackgroundVerifyChecksServer() = runBlocking {
+        val probeStarted = CountDownLatch(2)
+        val releaseProbe = CountDownLatch(1)
+        val signedInReply = AtomicBoolean(true)
+        MockWebServer().use { server ->
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> {
+                        probeStarted.countDown()
+                        releaseProbe.await(5, TimeUnit.SECONDS)
+                        json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    }
+                    "/api/auth/state" -> {
+                        probeStarted.countDown()
+                        releaseProbe.await(5, TimeUnit.SECONDS)
+                        json("""{"setupRequired":false,"signedIn":${signedInReply.get()},"totpEnabled":false}""")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "saved-token"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+
+            repo.restore()
+            val immediate = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            assertTrue(immediate.signedIn)
+            assertFalse(immediate.offline)
+            assertTrue(probeStarted.await(5, TimeUnit.SECONDS))
+            releaseProbe.countDown()
+            delay(50)
+            assertTrue(repo.state.value.signedIn)
+            assertFalse(repo.state.value.offline)
+            scope.cancel()
+        }
+
+        // Revoked token during background verify signs out while preserving queued local work (wipeLocal = false).
+        signedInReply.set(false)
+        MockWebServer().use { server ->
+            var wiped: Boolean? = null
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val creds = FakeCredentials(SavedConnection(url, "revoked"))
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                onAccountCleared = { wiped = it },
+                autoRestore = false,
+            )
+
+            repo.restore()
+            val signedOut = withTimeout(5_000) { repo.state.first { !it.restoring && !it.signedIn } }
+            assertEquals(false, wiped)
+            assertEquals(UiText.Resource(R.string.session_err_signed_out), signedOut.error)
+            assertNull(creds.current)
+            scope.cancel()
+        }
+    }
 
     @Test
     fun aSavedTokenStaysSignedInWhenTheServerIsUnreachable() = runBlocking {
@@ -86,7 +191,7 @@ class SessionRepositoryTest {
         val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
 
         repo.restore()
-        val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+        val state = withTimeout(5_000) { repo.state.first { !it.restoring && it.offline } }
 
         assertTrue(state.signedIn)
         assertTrue(state.offline)
@@ -98,40 +203,57 @@ class SessionRepositoryTest {
     fun proxyErrorsEnterOfflineWhileOutdatedResponsesAreStillRejected() = runBlocking {
         for (status in listOf(302, 403, 404, 503)) {
             MockWebServer().use { server ->
-                server.enqueue(MockResponse().setResponseCode(status).setBody("proxy"))
+                server.dispatcher = pathDispatcher { _, _ ->
+                    MockResponse().setResponseCode(status).setBody("proxy")
+                }
                 val url = server.url("/").toString().removeSuffix("/")
                 val creds = FakeCredentials(SavedConnection(url, "saved-token"))
                 val scope = CoroutineScope(SupervisorJob() + mainThread)
                 val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
                 repo.restore()
-                val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+                val state = withTimeout(5_000) { repo.state.first { !it.restoring && it.offline } }
                 assertTrue("status=$status should stay signed in", state.signedIn)
                 assertTrue("status=$status should enter offline", state.offline)
                 scope.cancel()
             }
         }
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":999}"""))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":999}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
             val scope = CoroutineScope(SupervisorJob() + mainThread)
             val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
             repo.restore()
-            val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            val state = withTimeout(5_000) { repo.state.first { !it.restoring && !it.signedIn } }
             assertFalse(state.signedIn)
             assertTrue(state.upgradeRequired)
+            assertNull(creds.current)
             scope.cancel()
         }
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":1,"minClientProtocol":1}"""))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":1,"minClientProtocol":1}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
             val scope = CoroutineScope(SupervisorJob() + mainThread)
             val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
             repo.restore()
-            val state = withTimeout(5_000) { repo.state.first { !it.restoring } }
+            val state = withTimeout(5_000) { repo.state.first { !it.restoring && !it.signedIn } }
             assertFalse(state.signedIn)
             assertEquals("server_outdated", state.errorCode)
+            // Keep saved credentials when the server itself is outdated so a server upgrade recovers cleanly.
+            assertNotNull(creds.current)
             scope.cancel()
         }
     }
@@ -139,7 +261,18 @@ class SessionRepositoryTest {
     @Test
     fun offlineWithoutNetworkEntersImmediatelyAndReconnectRecoversOrSignsOut() = runBlocking {
         var reconnectedCalls = 0
+        val healthy = AtomicBoolean(false)
         MockWebServer().use { server ->
+            server.dispatcher = pathDispatcher { _, path ->
+                if (!healthy.get()) {
+                    MockResponse().setResponseCode(503)
+                } else when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/stream" -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": ping\n\n")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
             val scope = CoroutineScope(SupervisorJob() + mainThread)
@@ -159,17 +292,15 @@ class SessionRepositoryTest {
             assertEquals(0, server.requestCount)
 
             // Reconnect while still failing stays offline.
-            server.enqueue(MockResponse().setResponseCode(503))
             repo.reconnect(manual = true)
             val stillOffline = withTimeout(5_000) {
-                repo.state.first { it.offline && !it.reconnecting && server.requestCount == 1 }
+                repo.state.first { it.offline && !it.reconnecting && server.requestCount >= 2 }
             }
             assertTrue(stillOffline.offline)
             assertEquals(0, reconnectedCalls)
 
             // Reconnect succeeds and starts global SSE.
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
+            healthy.set(true)
             repo.reconnect(manual = true)
             val online = withTimeout(5_000) { repo.state.first { !it.offline && !it.reconnecting } }
             assertTrue(online.signedIn)
@@ -180,6 +311,13 @@ class SessionRepositoryTest {
         // Reconnect with revoked token signs out with wipeLocal = false.
         MockWebServer().use { server ->
             var wiped: Boolean? = null
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "revoked"))
             val scope = CoroutineScope(SupervisorJob() + mainThread)
@@ -194,8 +332,6 @@ class SessionRepositoryTest {
             repo.restore()
             withTimeout(5_000) { repo.state.first { it.offline } }
 
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}"""))
             repo.reconnect(manual = true)
             val signedOut = withTimeout(5_000) { repo.state.first { !it.signedIn } }
             assertFalse(signedOut.offline)
@@ -207,9 +343,14 @@ class SessionRepositoryTest {
     @Test
     fun connectAndSignInPersistsTokenAndReports401Reset() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}"""))
-            server.enqueue(json("""{"ok":true,"token":"fresh-token","deviceId":"d1"}"""))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    "/api/auth/login" -> json("""{"ok":true,"token":"fresh-token","deviceId":"d1"}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials()
             var signedOutCalls = 0
@@ -244,8 +385,13 @@ class SessionRepositoryTest {
     @Test
     fun outdated426TriggersCallbackAndUpgradeRequired() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "tok"))
             var outdatedCalls = 0
@@ -272,9 +418,14 @@ class SessionRepositoryTest {
     @Test
     fun backgroundCancelsGlobalSseJobAndForegroundRestartsIt() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}"""))
-            server.enqueue(json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}"""))
-            server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": ping\n\n"))
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/stream" -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": ping\n\n")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "tok"))
             val scopeJob = SupervisorJob()
@@ -283,6 +434,9 @@ class SessionRepositoryTest {
 
             repo.restore()
             withTimeout(5_000) { repo.state.first { it.signedIn } }
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
+            }
             assertEquals(0, scopeJob.children.count { it.isActive })
 
             repo.foreground(true)
@@ -296,6 +450,34 @@ class SessionRepositoryTest {
                 while (scopeJob.children.any { it.isActive }) delay(10)
             }
             assertFalse(repo.inForeground.value)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun handleNotificationIntentTracksResolvingSynchronouslyAndSetsPendingTarget() = runBlocking {
+        val gate = CompletableDeferred<NotificationTarget?>()
+        val creds = FakeCredentials()
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val repo = SessionRepository(
+            scope = scope,
+            credentials = creds,
+            dispatchers = dispatchers,
+            isNotificationIntent = { true },
+            openNotificationIntent = { gate.await() },
+            autoRestore = false,
+        )
+        try {
+            repo.handleNotificationIntent(stubIntent())
+            assertTrue(repo.resolvingNotification.value)
+            assertNull(repo.pendingNotification.value)
+
+            gate.complete(NotificationTarget("s-notif", "m-9"))
+            val resolved = withTimeout(5_000) { repo.pendingNotification.first { it != null } }
+            assertEquals(NotificationTarget("s-notif", "m-9"), resolved)
+            withTimeout(5_000) { repo.resolvingNotification.first { !it } }
+            assertFalse(repo.resolvingNotification.value)
+        } finally {
             scope.cancel()
         }
     }

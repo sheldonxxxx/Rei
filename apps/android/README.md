@@ -28,7 +28,7 @@ Text follows the system font size, including 200%. Screens, controls and dialogs
 | Library in Files | The Library appears in the system Files app and other Storage Access Framework pickers, where folders and files can be browsed, opened, edited and created. Files go to Trash; deleting a folder removes it and moves its contents to the Library root. |
 | Background Activity | Three segments. **Needs you** holds pending approvals, which use the same approval card as chat, and failed jobs with Retry. **Running** shows queued and running jobs with an indeterminate progress line and elapsed time. **Done** lists trigger reports and memory changes with Undo. A row opens its chat. Pull to refresh, and the lists update live. |
 | Settings | App, Security, Workspace, Models & Providers, Capabilities and Session groups open native screens; Appearance and Notifications open screens, while other App preferences act inline. Secrets such as provider API keys and connector tokens are entered over the signed-in connection and never shown again. Provider and connector sign-in open the provider's own page in the system browser. Skills and plugins export as a ZIP through the system file picker. |
-| Notifications | Optional Firebase Cloud Messaging can open the relevant chat and message. The standard build works without a Firebase project. |
+| Notifications | Optional Firebase Cloud Messaging can prefetch the notified chat reply and trace in the background and open directly to the relevant chat and message. The standard build works without a Firebase project. |
 
 ## Development tools
 
