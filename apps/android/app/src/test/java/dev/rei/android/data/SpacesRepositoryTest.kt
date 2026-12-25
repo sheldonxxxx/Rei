@@ -297,6 +297,10 @@ class SpacesRepositoryTest {
                 assertEquals(3, loaded.trashedCount)
                 assertTrue(spaces.hasScheduledPins())
 
+                val initialPaths = List(3) { server.takeRequest(5, TimeUnit.SECONDS)!! }
+                    .mapNotNull { it.requestUrl?.encodedPath }.toSet()
+                assertEquals(setOf("/api/health", "/api/auth/state", "/api/spaces"), initialPaths)
+
                 session.disconnect()
                 withTimeout(5_000) { session.state.first { !it.signedIn } }
                 val reset = withTimeout(5_000) {
@@ -307,13 +311,9 @@ class SpacesRepositoryTest {
                 assertFalse(spaces.hasScheduledPins())
                 assertTrue(spaces.pinnedSpaces(epoch(LocalDate.of(2026, 3, 16), 12)).isEmpty())
 
-                val requests = List(4) { server.takeRequest(5, TimeUnit.SECONDS)!! }
-                assertEquals(
-                    setOf("/api/health", "/api/auth/state", "/api/spaces", "/api/auth/logout"),
-                    requests.mapNotNull { it.requestUrl?.encodedPath }.toSet(),
-                )
-                val logout = requests.first { it.requestUrl?.encodedPath == "/api/auth/logout" }
-                assertEquals("POST", logout.method)
+                val logout = server.takeRequest(5, TimeUnit.SECONDS)
+                assertEquals("POST", logout?.method)
+                assertEquals("/api/auth/logout", logout?.requestUrl?.encodedPath)
             } finally {
                 scope.cancel()
             }

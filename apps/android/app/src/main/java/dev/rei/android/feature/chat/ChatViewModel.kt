@@ -379,8 +379,8 @@ class ChatViewModel(
         val target = session.messageTarget.value?.takeIf { it.sessionId == id } ?: return
         if (current.sessionId != id || current.detail == null) return
         if (current.messages.any { it.id == target.messageId }) {
-            mutableState.update { it.copy(focus = target.messageId) }
             session.consumeMessageTarget(target)
+            mutableState.update { it.copy(focus = target.messageId) }
         }
     }
 
@@ -645,13 +645,18 @@ class ChatViewModel(
     private suspend fun resolveTarget(api: ReiApi, id: String) {
         val target = session.messageTarget.value?.takeIf { it.sessionId == id } ?: return
         if (resolving || current.detail == null) return
+        if (current.fromCache) {
+            resolveLocalTarget(id)
+            return
+        }
         resolving = true
         try {
             var cursor = if (current.olderLoaded) current.olderCursor else current.detail?.before
             while (current.sessionId == id && session.messageTarget.value == target) {
                 if (current.messages.any { it.id == target.messageId }) {
+                    session.consumeMessageTarget(target)
                     mutableState.update { it.copy(focus = target.messageId) }
-                    break
+                    return
                 }
                 val before = cursor ?: break
                 val page = api.transcript(id, before)

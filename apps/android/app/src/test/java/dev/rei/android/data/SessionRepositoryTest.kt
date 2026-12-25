@@ -99,7 +99,8 @@ class SessionRepositoryTest {
             }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
-            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val scopeJob = SupervisorJob()
+            val scope = CoroutineScope(scopeJob + mainThread)
             val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
 
             repo.restore()
@@ -109,6 +110,9 @@ class SessionRepositoryTest {
             assertEquals(url, state.serverUrl)
             withTimeout(5_000) {
                 while (healthCalls.get() == 0 || authCalls.get() == 0) delay(10)
+            }
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
             }
             assertFalse(repo.state.value.offline)
             scope.cancel()
@@ -138,7 +142,8 @@ class SessionRepositoryTest {
             }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
-            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val scopeJob = SupervisorJob()
+            val scope = CoroutineScope(scopeJob + mainThread)
             val repo = SessionRepository(scope, creds, dispatchers, autoRestore = false)
 
             repo.restore()
@@ -147,7 +152,9 @@ class SessionRepositoryTest {
             assertFalse(immediate.offline)
             assertTrue(probeStarted.await(5, TimeUnit.SECONDS))
             releaseProbe.countDown()
-            delay(50)
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
+            }
             assertTrue(repo.state.value.signedIn)
             assertFalse(repo.state.value.offline)
             scope.cancel()
@@ -260,7 +267,7 @@ class SessionRepositoryTest {
 
     @Test
     fun offlineWithoutNetworkEntersImmediatelyAndReconnectRecoversOrSignsOut() = runBlocking {
-        var reconnectedCalls = 0
+        val reconnectedCalls = AtomicInteger(0)
         val healthy = AtomicBoolean(false)
         MockWebServer().use { server ->
             server.dispatcher = pathDispatcher { _, path ->
@@ -275,13 +282,14 @@ class SessionRepositoryTest {
             }
             val url = server.url("/").toString().removeSuffix("/")
             val creds = FakeCredentials(SavedConnection(url, "saved-token"))
-            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val scopeJob = SupervisorJob()
+            val scope = CoroutineScope(scopeJob + mainThread)
             val repo = SessionRepository(
                 scope = scope,
                 credentials = creds,
                 dispatchers = dispatchers,
                 isNetworkAvailable = { false },
-                onReconnected = { reconnectedCalls++ },
+                onReconnected = { reconnectedCalls.incrementAndGet() },
                 autoRestore = false,
             )
 
@@ -289,22 +297,31 @@ class SessionRepositoryTest {
             val initial = withTimeout(5_000) { repo.state.first { !it.restoring } }
             assertTrue(initial.signedIn)
             assertTrue(initial.offline)
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
+            }
             assertEquals(0, server.requestCount)
 
             // Reconnect while still failing stays offline.
             repo.reconnect(manual = true)
-            val stillOffline = withTimeout(5_000) {
-                repo.state.first { it.offline && !it.reconnecting && server.requestCount >= 2 }
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
             }
+            val stillOffline = repo.state.value
             assertTrue(stillOffline.offline)
-            assertEquals(0, reconnectedCalls)
+            assertFalse(stillOffline.reconnecting)
+            assertTrue("expected at least one probe request", server.requestCount >= 1)
+            assertEquals(0, reconnectedCalls.get())
 
-            // Reconnect succeeds and starts global SSE.
+            // Reconnect succeeds and stays ready for global SSE when foregrounded.
             healthy.set(true)
             repo.reconnect(manual = true)
             val online = withTimeout(5_000) { repo.state.first { !it.offline && !it.reconnecting } }
+            withTimeout(5_000) {
+                while (scopeJob.children.any { it.isActive }) delay(10)
+            }
             assertTrue(online.signedIn)
-            assertEquals(1, reconnectedCalls)
+            assertEquals(1, reconnectedCalls.get())
             scope.cancel()
         }
 

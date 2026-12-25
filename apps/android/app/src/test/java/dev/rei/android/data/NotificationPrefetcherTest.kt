@@ -144,8 +144,8 @@ class NotificationPrefetcherTest {
                 dispatchers = dispatchers,
             )
             try {
-                val collected = mutableListOf<PrefetchedChat>()
-                val collector = launch {
+                val collected = java.util.concurrent.CopyOnWriteArrayList<PrefetchedChat>()
+                val collector = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                     prefetcher.updates.collect { collected += it }
                 }
                 val result = withTimeout(5_000) { prefetcher.prefetch("s1", "m1", expectedServerUrl = url) }
@@ -160,8 +160,9 @@ class NotificationPrefetcherTest {
                 assertEquals("cur-1", cache.cachedChatTranscript("s1")?.beforeCursor)
                 assertEquals(result, prefetcher.peek("s1", url))
                 withTimeout(2_000) {
-                    prefetcher.updates
-                    while (collected.isEmpty()) kotlinx.coroutines.delay(5)
+                    while (collected.none { it.sessionId == "s1" && it.trace?.runs?.singleOrNull()?.runId == "r1" }) {
+                        kotlinx.coroutines.delay(5)
+                    }
                 }
                 assertTrue(collected.any { it.sessionId == "s1" && it.trace?.runs?.singleOrNull()?.runId == "r1" })
                 collector.cancel()
@@ -197,8 +198,11 @@ class NotificationPrefetcherTest {
                 traceGraceMs = 2_000L,
             )
             try {
-                val job = async { prefetcher.prefetch("s1", "m1", expectedServerUrl = url) }
-                val firstUpdate = withTimeout(3_000) { prefetcher.updates.first() }
+                val firstUpdateDeferred = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    prefetcher.updates.first()
+                }
+                val job = async(Dispatchers.IO) { prefetcher.prefetch("s1", "m1", expectedServerUrl = url) }
+                val firstUpdate = withTimeout(3_000) { firstUpdateDeferred.await() }
                 assertEquals("m1", firstUpdate.detail.messages.single().id)
                 assertNull(firstUpdate.trace)
                 assertEquals(listOf("m1"), cache.cachedChatTranscript("s1")?.messages?.map { it.id })
@@ -280,9 +284,12 @@ class NotificationPrefetcherTest {
             try {
                 val first = async(Dispatchers.IO) { prefetcher.prefetch("s1", "m1", expectedServerUrl = url) }
                 assertTrue(m1Started.await(3, TimeUnit.SECONDS))
-                val coalesced = async(Dispatchers.IO) { prefetcher.prefetch("s1", "m1", expectedServerUrl = url) }
-                val awaited = async(Dispatchers.IO) { prefetcher.awaitInFlight("s1", url) }
-                kotlinx.coroutines.delay(30)
+                val coalesced = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    prefetcher.prefetch("s1", "m1", expectedServerUrl = url)
+                }
+                val awaited = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    prefetcher.awaitInFlight("s1", url)
+                }
 
                 // A newer messageId cancels the stale fetch and starts a fresh one.
                 val second = async(Dispatchers.IO) { prefetcher.prefetch("s1", "m2", expectedServerUrl = url) }

@@ -352,8 +352,8 @@ class ChatCatalogRepositoryTest {
             }
             val prefetcher = NotificationPrefetcher(scope, cache, { session.currentApi }, creds, dispatchers = dispatchers)
             val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers, offlineStore = cache, prefetcher = prefetcher)
-            val openedIds = mutableListOf<String>()
-            val watcher = launch(mainThread) {
+            val openedIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val watcher = launch(mainThread, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 catalog.state.collect { state -> state.sessionId?.let { if (openedIds.lastOrNull() != it) openedIds += it } }
             }
             try {
@@ -366,7 +366,11 @@ class ChatCatalogRepositoryTest {
 
                 gate.complete(dev.rei.android.NotificationTarget("notif-1", "m-7"))
                 withTimeout(5_000) { catalog.state.first { it.sessionId == "notif-1" } }
-                assertEquals(listOf("notif-1"), openedIds)
+                withTimeout(5_000) { session.messageTarget.first { it == dev.rei.android.MessageTarget("notif-1", "m-7") } }
+                withTimeout(5_000) {
+                    while (openedIds.lastOrNull() != "notif-1") kotlinx.coroutines.delay(10)
+                }
+                assertEquals(listOf("notif-1"), openedIds.toList())
                 assertEquals(dev.rei.android.MessageTarget("notif-1", "m-7"), session.messageTarget.value)
 
                 // Prefetch metadata updates upsert into the catalog.
