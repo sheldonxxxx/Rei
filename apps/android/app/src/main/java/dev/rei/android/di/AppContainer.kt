@@ -27,13 +27,20 @@ import dev.rei.android.data.offline.SyncStatusRepository
 import dev.rei.android.data.offline.UploadNotifications
 import dev.rei.android.feature.chat.ShowDetailsStore
 import dev.rei.android.feature.media.MediaPreprocessor
+import dev.rei.android.feature.widgets.WidgetStore
+import dev.rei.android.feature.widgets.WidgetUpdater
 import dev.rei.android.ui.theme.ThemePreferenceStore
 import dev.rei.android.update.UpdateManager
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Dispatchers injected across repositories and ViewModels so tests can override them deterministically. */
@@ -91,9 +98,13 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             onSignedOut = {
                 notificationPrefetcher.clear()
                 ReiNotifications.signedOut(appContext)
+                WidgetStore.clearAccountData(appContext, wipeLocal = true)
+                WidgetUpdater.refreshAllAsync(appContext)
             },
             onAccountCleared = { wipeLocal ->
                 notificationPrefetcher.clear()
+                WidgetStore.clearAccountData(appContext, wipeLocal = wipeLocal)
+                WidgetUpdater.refreshAllAsync(appContext)
                 kotlinx.coroutines.withContext(dispatchers.io) {
                     runCatching {
                         if (wipeLocal) {
@@ -186,9 +197,11 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
         )
     }
 
+    @OptIn(FlowPreview::class)
     fun start() {
         UploadNotifications.ensureChannel(appContext)
         registerNetworkCallback()
+        WidgetUpdater.syncPeriodicScheduleAsync(appContext)
         // Start observing Spaces with the other application-scoped repositories, even if the drawer is not opened yet.
         spacesRepository
         // Opening or creating the SQLite store and deleting old staging files stays off the main thread.
@@ -201,6 +214,19 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                 syncStatusRepository.start()
                 offlineCatalog.start()
                 appScope.launch(dispatchers.main) {
+                    combine(
+                        sessionRepository.state.map { it.restoring }.distinctUntilChanged(),
+                        sessionRepository.api,
+                    ) { restoring, api -> restoring to (api != null) }
+                        .distinctUntilChanged()
+                        .collect { (restoring, hasApi) ->
+                            if (!restoring) {
+                                WidgetStore.setSignedIn(appContext, hasApi)
+                                WidgetUpdater.refreshAllAsync(appContext)
+                            }
+                        }
+                }
+                appScope.launch(dispatchers.main) {
                     sessionRepository.api.collect { api ->
                         if (api != null) {
                             SyncScheduler.enqueue(appContext)
@@ -209,6 +235,11 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                             }
                             notifyLibrary(null)
                         }
+                    }
+                }
+                appScope.launch(dispatchers.main) {
+                    offlineStore.changes.debounce(600).collect {
+                        WidgetUpdater.refreshDataWidgetsAsync(appContext)
                     }
                 }
                 appScope.launch(dispatchers.main) {

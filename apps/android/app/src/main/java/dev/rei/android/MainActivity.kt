@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        model.handleNotificationIntent(intent)
+        model.handleLaunchIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            model.handleNotificationIntent(intent)
+            model.handleLaunchIntent(intent)
             container.updateManager.checkAtLaunch()
         }
         // Hold the splash until the saved sign-in has been checked, so the connect screen never flashes before the chat.
@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
             val state by model.state.collectAsStateWithLifecycle()
             val api by model.api.collectAsStateWithLifecycle()
             val pendingNotification by model.pendingNotification.collectAsStateWithLifecycle()
+            val pendingLaunch by model.pendingLaunch.collectAsStateWithLifecycle()
             val theme by preference.collectAsStateWithLifecycle(ThemePreference.System)
             ReiTheme(theme) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -84,6 +85,8 @@ class MainActivity : ComponentActivity() {
                             onSignOut = model::signOut,
                             onDisconnect = model::disconnect,
                             onReconnect = model::reconnect,
+                            launchTarget = pendingLaunch,
+                            onConsumeLaunch = model::consumePendingLaunch,
                         )
                         else -> ConnectScreen(state, model::connect, model::signIn, model::disconnect, onPasskey = model::signInWithPasskey)
                     }

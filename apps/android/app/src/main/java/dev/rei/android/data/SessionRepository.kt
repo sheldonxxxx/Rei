@@ -8,6 +8,8 @@ import dev.rei.android.R
 import dev.rei.android.ReiNotifications
 import dev.rei.android.authenticateWithPasskey
 import dev.rei.android.di.AppDispatchers
+import dev.rei.android.feature.widgets.WidgetLaunchTarget
+import dev.rei.android.feature.widgets.parseWidgetLaunchIntent
 import dev.rei.android.ui.HasUiText
 import dev.rei.android.ui.ReiInputException
 import dev.rei.android.ui.UiText
@@ -83,6 +85,9 @@ class SessionRepository(
 
     private val pendingNotificationState = MutableStateFlow<NotificationTarget?>(null)
     val pendingNotification: StateFlow<NotificationTarget?> = pendingNotificationState.asStateFlow()
+
+    private val pendingLaunchState = MutableStateFlow<WidgetLaunchTarget?>(null)
+    val pendingLaunch: StateFlow<WidgetLaunchTarget?> = pendingLaunchState.asStateFlow()
 
     private val resolvingNotificationState = MutableStateFlow(false)
     val resolvingNotification: StateFlow<Boolean> = resolvingNotificationState.asStateFlow()
@@ -292,6 +297,7 @@ class SessionRepository(
         reconnectJob = null
         verifyJob = null
         pendingNotificationState.value = null
+        pendingLaunchState.value = null
         messageTargetState.value = null
         apiState.value = null
         if (clearCredentials) {
@@ -366,6 +372,19 @@ class SessionRepository(
                 }
             }
         }
+    }
+
+    fun handleLaunchIntent(intent: Intent) {
+        val target = parseWidgetLaunchIntent(intent)
+        if (target != null) {
+            pendingLaunchState.value = target
+            return
+        }
+        handleNotificationIntent(intent)
+    }
+
+    fun consumePendingLaunch(target: WidgetLaunchTarget) {
+        pendingLaunchState.update { if (it == target) null else it }
     }
 
     fun handleNotificationIntent(intent: Intent) {

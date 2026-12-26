@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.rei.android.ReiApplication
+import dev.rei.android.feature.widgets.WidgetUpdater
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -49,6 +50,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         } finally {
             container.syncProgress.value = null
+            WidgetUpdater.refreshAllAsync(applicationContext)
         }
 
         return when {

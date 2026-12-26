@@ -2648,4 +2648,87 @@
     <string name="trigger_target_space_clear">Clear target Space</string>
     <string name="trigger_target_space_selected">Target Space: %1$s</string>
 
+    <!-- Home-screen widgets -->
+    <string name="widget_sign_in">Sign in to Rei</string>
+    <string name="widget_sign_in_hint">Open Rei to connect your workspace.</string>
+    <string name="widget_refresh_cd">Refresh widget</string>
+
+    <string name="widget_quick_ask_label">Quick Ask</string>
+    <string name="widget_quick_ask_desc">Start a chat, clip a note to Knowledge, or upload to Library.</string>
+    <string name="widget_quick_ask_prompt">Ask Rei…</string>
+    <string name="widget_quick_ask_agent_prompt">Ask %1$s…</string>
+    <string name="widget_quick_note_cd">Quick note to Knowledge</string>
+    <string name="widget_quick_upload_cd">Upload to Library</string>
+    <string name="widget_chip_new_chat">Chat</string>
+    <string name="widget_chip_note">Note</string>
+    <string name="widget_chip_upload">Upload</string>
+    <string name="widget_chip_activity">Activity</string>
+
+    <string name="widget_note_title">Quick note</string>
+    <string name="widget_note_append_title">Add to %1$s</string>
+    <string name="widget_note_placeholder">Write a note or task…</string>
+    <string name="widget_note_checklist_toggle">Add as checklist item</string>
+    <string name="widget_note_saved">Saved to Knowledge</string>
+    <string name="widget_upload_title">Upload to Library</string>
+    <string name="widget_upload_hint">Files are staged on this phone and synced cleanly.</string>
+    <string name="widget_upload_media">Photos &amp; videos</string>
+    <string name="widget_upload_files">Files</string>
+
+    <string name="widget_activity_label">Activity</string>
+    <string name="widget_activity_short_title">Activity</string>
+    <string name="widget_activity_desc">Pending approvals, running work, and recent reports.</string>
+    <string name="widget_activity_needs_label">need you</string>
+    <string name="widget_activity_needs_count">%1$d need you</string>
+    <string name="widget_activity_running_count">%1$d running</string>
+    <string name="widget_activity_all_clear">All clear</string>
+    <string name="widget_activity_all_clear_hint">Nothing needs your attention right now.</string>
+    <string name="widget_activity_tag_approval">Approve</string>
+    <string name="widget_activity_tag_takeover">Browser</string>
+    <string name="widget_activity_tag_failed">Failed</string>
+    <string name="widget_activity_tag_waiting">Waiting</string>
+    <string name="widget_activity_tag_running">Running</string>
+    <string name="widget_activity_tag_report">Report</string>
+
+    <string name="widget_space_label">Pinned Space</string>
+    <string name="widget_space_desc">Pin a Space to view its metrics, status, and summary on your home screen.</string>
+    <string name="widget_space_choose_title">Choose a Space</string>
+    <string name="widget_space_choose_hint">Tap to pick a Space.</string>
+    <string name="widget_space_unavailable">Space unavailable</string>
+    <string name="widget_space_updated_badge">Updated</string>
+
+    <string name="widget_agents_chats_label">Agents &amp; Chats</string>
+    <string name="widget_agents_chats_desc">Jump straight into your agents and pinned chats.</string>
+    <string name="widget_agents_title">Agents</string>
+    <string name="widget_chats_title">Chats</string>
+    <string name="widget_agents_chats_title">Agents &amp; Chats</string>
+    <string name="widget_agents_empty_title">No agents cached yet</string>
+    <string name="widget_agents_empty_hint">Open Rei to sync your agents and chats.</string>
+    <string name="widget_chats_empty">No pinned or recent chats yet.</string>
+
+    <string name="widget_knowledge_label">Pinned Knowledge</string>
+    <string name="widget_knowledge_desc">Pin a Knowledge page or checklist to view, check off, and append notes.</string>
+    <string name="widget_knowledge_choose_title">Choose a page</string>
+    <string name="widget_knowledge_choose_hint">Tap to pick a Knowledge page.</string>
+    <string name="widget_knowledge_unavailable">Page unavailable</string>
+    <string name="widget_knowledge_loading_hint">Open or refresh to load this page.</string>
+    <string name="widget_knowledge_empty_page">Empty page</string>
+    <string name="widget_knowledge_add_cd">Append note</string>
+    <string name="widget_knowledge_waiting_sync">Waiting to sync</string>
+    <string name="widget_knowledge_conflict">Sync conflict — tap to review</string>
+
+    <string name="widget_config_quick_ask_title">Quick Ask agent</string>
+    <string name="widget_config_quick_ask_hint">Choose which agent starts when you tap the search bar.</string>
+    <string name="widget_config_default_agent">Default agent</string>
+    <string name="widget_config_space_title">Choose a Space</string>
+    <string name="widget_config_space_empty">No active Spaces found yet. Open Rei to sync your Spaces.</string>
+    <string name="widget_config_agents_chats_title">Agents &amp; Chats settings</string>
+    <string name="widget_config_mode_both">Agents and chats</string>
+    <string name="widget_config_mode_agents">Agents only</string>
+    <string name="widget_config_mode_chats">Pinned and recent chats</string>
+    <string name="widget_config_show_previews">Show message previews</string>
+    <string name="widget_config_show_previews_hint">Off by default to keep snippets private on your home screen.</string>
+    <string name="widget_config_knowledge_title">Choose a Knowledge page</string>
+    <string name="widget_config_knowledge_search">Search pages</string>
+    <string name="widget_config_inbox_badge">Inbox</string>
+
 </resources>
