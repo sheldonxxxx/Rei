@@ -80,5 +80,6 @@ class ReiFirebaseService : FirebaseMessagingService() {
                 }
             }
         }
+        dev.rei.android.feature.widgets.WidgetUpdater.enqueueImmediateRefresh(applicationContext)
     }
 }

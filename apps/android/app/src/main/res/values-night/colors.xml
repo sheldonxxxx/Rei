@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="rei_canvas">#1C1A19</color>
+    <color name="widget_preview_card">#302C29</color>
+    <color name="widget_preview_inset">#242120</color>
+    <color name="widget_preview_fg">#EEE9E2</color>
+    <color name="widget_preview_supporting">#B3AAA1</color>
+    <color name="widget_preview_primary">#AE9680</color>
+    <color name="widget_preview_attention_soft">#3A3027</color>
+    <color name="widget_preview_attention_text">#DABD95</color>
 </resources>

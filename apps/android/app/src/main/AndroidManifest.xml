@@ -40,6 +40,100 @@
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".feature.widgets.QuickAskWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_quick_ask_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_ask" />
+        </receiver>
+        <receiver
+            android:name=".feature.widgets.ActivityWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_activity_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_activity" />
+        </receiver>
+        <receiver
+            android:name=".feature.widgets.PinnedSpaceWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_space_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pinned_space" />
+        </receiver>
+        <receiver
+            android:name=".feature.widgets.AgentsChatsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_agents_chats_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_agents_chats" />
+        </receiver>
+        <receiver
+            android:name=".feature.widgets.PinnedKnowledgeWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_knowledge_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_pinned_knowledge" />
+        </receiver>
+        <activity
+            android:name=".feature.widgets.WidgetCaptureActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@style/Theme.Rei.Translucent"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".feature.widgets.QuickAskConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Rei">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".feature.widgets.SpaceWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Rei">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".feature.widgets.AgentsChatsConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Rei">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".feature.widgets.KnowledgeWidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Rei">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

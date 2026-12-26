@@ -66,6 +66,7 @@ class ActivityStore(
     private val session: SessionRepository,
     private val catalog: ChatCatalogRepository,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val onFeedUpdated: ((ActivityFeed, Map<String, String>) -> Unit)? = null,
 ) {
     private val fetched = MutableStateFlow(Fetched())
     private val flags = MutableStateFlow(Flags())
@@ -74,14 +75,19 @@ class ActivityStore(
 
     val state: StateFlow<ActivityUiState> = combine(catalog.state, fetched, flags, notice) { live, data, flag, note ->
         val titles = live.sessions.associate { it.id to it.title }
+        val feed = buildActivity(live.waitingApprovals, live.takeoverSessionIds, titles, data.jobs, data.triggers, data.changes, clock())
+        val agentNames = live.agents.associate { it.id to it.name }
+        if (data.loaded && session.currentApi != null) {
+            onFeedUpdated?.invoke(feed, agentNames)
+        }
         ActivityUiState(
-            feed = buildActivity(live.waitingApprovals, live.takeoverSessionIds, titles, data.jobs, data.triggers, data.changes, clock()),
+            feed = feed,
             loaded = data.loaded,
             refreshing = flag.refreshing,
             error = flag.error ?: data.error,
             busy = flag.busy,
             notice = note,
-            agentNames = live.agents.associate { it.id to it.name },
+            agentNames = agentNames,
         )
     }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), ActivityUiState())
 

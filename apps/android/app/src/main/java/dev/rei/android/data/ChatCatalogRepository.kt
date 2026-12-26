@@ -300,9 +300,12 @@ class ChatCatalogRepository(
         }
     }
 
-    fun newChat() = launchMutation { api ->
-        val agentId = current.selectedAgentId ?: current.agents.firstOrNull()?.id
-        val created = api.createSession(agentId)
+    fun newChat(agentId: String? = null) = launchMutation { api ->
+        val resolvedAgentId = agentId?.takeIf { id -> current.agents.any { it.id == id } }
+            ?: agentId
+            ?: current.selectedAgentId
+            ?: current.agents.firstOrNull()?.id
+        val created = api.createSession(resolvedAgentId)
         mutableState.update { it.copy(sessions = (listOf(created) + it.sessions).distinctBy(Session::id)) }
         openChat(created.id)
     }

@@ -13,6 +13,7 @@ import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApproval
 import dev.rei.android.data.Session
 import dev.rei.android.data.SessionState
+import dev.rei.android.feature.widgets.WidgetLaunchTarget
 import dev.rei.android.ui.UiText
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +74,7 @@ class ReiViewModel(application: Application) : AndroidViewModel(application) {
 
     val api: StateFlow<ReiApi?> = session.api
     val pendingNotification: StateFlow<NotificationTarget?> = session.pendingNotification
+    val pendingLaunch: StateFlow<WidgetLaunchTarget?> = session.pendingLaunch
 
     fun connect(serverUrl: String) = session.connect(serverUrl)
     fun signIn(password: String, code: String, deviceLabel: String) = session.signIn(password, code, deviceLabel)
@@ -81,12 +83,15 @@ class ReiViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() = session.disconnect()
     fun reconnect() = session.reconnect(manual = true)
     fun foreground(visible: Boolean) = session.foreground(visible)
+    fun handleLaunchIntent(intent: Intent) = session.handleLaunchIntent(intent)
     fun handleNotificationIntent(intent: Intent) = session.handleNotificationIntent(intent)
 
     fun openNotification(target: NotificationTarget) {
         catalog.openNotification(target)
         session.consumePendingNotification(target)
     }
+
+    fun consumePendingLaunch(target: WidgetLaunchTarget) = session.consumePendingLaunch(target)
 }
 
 private fun SessionState.toUiState(cat: ChatCatalogState) = ReiUiState(

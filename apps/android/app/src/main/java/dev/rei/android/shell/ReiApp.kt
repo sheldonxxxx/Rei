@@ -51,6 +51,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import androidx.window.core.layout.WindowSizeClass
+import dev.rei.android.MessageTarget
 import dev.rei.android.NotificationTarget
 import dev.rei.android.R
 import dev.rei.android.ReiUiState
@@ -61,6 +62,7 @@ import dev.rei.android.feature.chat.ChatViewModel
 import dev.rei.android.feature.knowledge.NewPageTarget
 import dev.rei.android.feature.offline.OfflineBanner
 import dev.rei.android.feature.offline.SyncIssuesBanner
+import dev.rei.android.feature.widgets.WidgetLaunchTarget
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.LocalNotices
 import dev.rei.android.ui.components.LocalSnackbarClearance
@@ -92,6 +94,8 @@ internal fun ReiApp(
     onSignOut: () -> Unit,
     onDisconnect: () -> Unit,
     onReconnect: () -> Unit = {},
+    launchTarget: WidgetLaunchTarget? = null,
+    onConsumeLaunch: (WidgetLaunchTarget) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val nav = rememberNavController()
@@ -239,6 +243,35 @@ internal fun ReiApp(
         val target = notificationTarget ?: return@LaunchedEffect
         navigateTopLevel(Destination.Chat)
         onOpenNotification(target)
+    }
+
+    LaunchedEffect(launchTarget, state.agents, state.historyLoaded) {
+        val target = launchTarget ?: return@LaunchedEffect
+        when (target) {
+            is WidgetLaunchTarget.NewChat -> {
+                if (target.agentId != null && state.agents.isEmpty() && !state.offline && !state.historyLoaded) return@LaunchedEffect
+                target.agentId?.let { id -> state.agents.firstOrNull { it.id == id } }?.let(shell::selectAgent)
+                shell.newChat(target.agentId)
+                navigateTopLevel(Destination.Chat)
+            }
+            is WidgetLaunchTarget.OpenChat -> {
+                navigateTopLevel(Destination.Chat)
+                shell.openChat(target.sessionId)
+                target.messageId?.let { msgId ->
+                    container.sessionRepository.setMessageTarget(MessageTarget(target.sessionId, msgId))
+                }
+            }
+            is WidgetLaunchTarget.OpenAgent -> {
+                if (state.agents.isEmpty() && !state.offline && !state.historyLoaded) return@LaunchedEffect
+                state.agents.firstOrNull { it.id == target.agentId }?.let(shell::selectAgent)
+                navigateTopLevel(Destination.Chat)
+            }
+            WidgetLaunchTarget.OpenActivity -> navigateTopLevel(Destination.Activity)
+            is WidgetLaunchTarget.OpenSpace -> opener.openSpace(target.spaceId)
+            is WidgetLaunchTarget.OpenKnowledgePage -> opener.openPage(target.pageId)
+            WidgetLaunchTarget.OpenLibrary -> navigateTopLevel(Destination.Library)
+        }
+        onConsumeLaunch(target)
     }
 
     val actions = remember(shell, controller, mode, opener) {

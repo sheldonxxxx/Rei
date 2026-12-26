@@ -4,6 +4,8 @@ import android.content.Context
 import android.provider.DocumentsContract
 import dev.rei.android.BuildConfig
 import dev.rei.android.feature.share.DirectShareManager
+import dev.rei.android.feature.widgets.WidgetStore
+import dev.rei.android.feature.widgets.WidgetUpdater
 
 /** Everything that belongs to the signed-in account and must disappear when it is disconnected. */
 object OfflineCleanup {
@@ -15,6 +17,8 @@ object OfflineCleanup {
         OfflinePaths(context).purge()
         DirectShareManager.clear(context)
         handoff?.clear()
+        WidgetStore.clearAccountData(context, wipeLocal = true)
+        WidgetUpdater.refreshAllAsync(context)
         runCatching {
             context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(Authority), null)
         }

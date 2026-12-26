@@ -21,6 +21,7 @@ import dev.rei.android.data.offline.OfflineReadCache
 import dev.rei.android.data.pinnedSpacesAt
 import dev.rei.android.data.searchHistory
 import dev.rei.android.di.AppContainer
+import dev.rei.android.feature.activity.ActivityFeed
 import dev.rei.android.feature.activity.ActivityStore
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.theme.ThemePreference
@@ -88,6 +89,7 @@ class ShellViewModel(
     private val savedStateHandle: SavedStateHandle,
     spaces: SpacesRepository? = null,
     private val offlineStore: OfflineReadCache? = null,
+    private val onActivityUpdated: ((ActivityFeed, Map<String, String>) -> Unit)? = null,
 ) : ViewModel() {
     private val showTriggers = MutableStateFlow(false)
     private val openSpace = MutableStateFlow<String?>(null)
@@ -101,7 +103,7 @@ class ShellViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), searchState.value)
 
     /** Background Activity's data: here so the drawer badge counts everything in "Needs you" before the page is opened. */
-    val activity = ActivityStore(viewModelScope, session, catalog)
+    val activity = ActivityStore(viewModelScope, session, catalog, onFeedUpdated = onActivityUpdated)
 
     /**
      * Minute ticks while any pinned Space has a pin schedule, so scheduled pins enter and leave the drawer at their
@@ -156,7 +158,7 @@ class ShellViewModel(
     fun setOpenSpaceId(spaceId: String?) { openSpace.value = spaceId }
 
     // Chats: the drawer acts on the signed-in catalog through the catalog repository.
-    fun newChat() = catalog.newChat()
+    fun newChat(agentId: String? = null) = catalog.newChat(agentId)
     fun openChat(id: String) = catalog.openChat(id)
     fun selectAgent(agent: ChatAgent) = catalog.selectAgent(agent)
     fun refreshChats() = catalog.refreshChats()
@@ -268,6 +270,17 @@ class ShellViewModel(
                     savedStateHandle = createSavedStateHandle(),
                     spaces = container.spacesRepository,
                     offlineStore = container.offlineStore,
+                    onActivityUpdated = { feed, agentNames ->
+                        val app = container.appContext
+                        val snapshot = dev.rei.android.feature.widgets.buildActivityWidgetSnapshot(
+                            feed = feed,
+                            agentNames = agentNames,
+                            resolveText = { it.asString(app) },
+                            nowMs = System.currentTimeMillis(),
+                        )
+                        dev.rei.android.feature.widgets.WidgetStore.saveActivitySnapshot(app, snapshot)
+                        dev.rei.android.feature.widgets.WidgetUpdater.refreshActivityAsync(app)
+                    },
                 )
             }
         }
