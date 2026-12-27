@@ -45,7 +45,7 @@ export function createLocationExtension(deps: LocationExtensionDeps) {
       name: "get_location",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Request the user's current device location from an active client (Web, Android, or Mac). Asks the user once per chat (or fulfills automatically in YOLO / after chat grant). Not available in trigger runs. Returns { latitude, longitude, accuracyMeters, precision, capturedAt }.",
+        "Request the user's current device location from an active client (Web, Android, or Mac). Asks the user once per chat (or fulfills automatically in YOLO / after chat grant). Not available in trigger runs. Returns { latitude, longitude, accuracyMeters, precision, capturedAt }. To share these coordinates with a website in the browser, pass them to browser_open's geolocation parameter (or instruct a browser worker to do so).",
       parameters: obj({
         purpose: str({
           minLength: 1,

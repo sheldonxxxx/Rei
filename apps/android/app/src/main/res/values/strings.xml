@@ -2733,6 +2733,7 @@
 
     <string name="location_attach">Attach current location</string>
     <string name="location_refresh">Refresh location</string>
+    <string name="location_attach_summary">Attach your GPS coordinates to this message</string>
     <string name="location_request_title">Location requested</string>
     <string name="location_approximate">Approximate (~1 km)</string>
     <string name="location_share_once">Share once</string>

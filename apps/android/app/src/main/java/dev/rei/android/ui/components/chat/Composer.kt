@@ -212,7 +212,6 @@ fun Composer(
     onBusySend: ((BusySendMode) -> Unit)? = null,
     onClearReply: (() -> Unit)? = null,
     onJumpToReply: ((String) -> Unit)? = null,
-    onAttachLocation: (() -> Unit)? = null,
     onRemoveLocation: (() -> Unit)? = null,
     replyFocusTick: Int = 0,
 ) {
@@ -494,7 +493,7 @@ fun Composer(
                 color = colors.onSurfaceVariant,
             )
         }
-        if (state.modelLabel != null || state.profile != null || state.contextPercent != null || onAttachLocation != null) {
+        if (state.modelLabel != null || state.profile != null || state.contextPercent != null) {
             val chipScroll = rememberScrollState()
             Box(Modifier.actionRow().fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Row(
@@ -518,14 +517,6 @@ fun Composer(
                         .horizontalScroll(chipScroll),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    onAttachLocation?.let { attachLoc ->
-                        ReiIconButton(
-                            ReiIcons.MapPin,
-                            stringResource(if (state.attachedLocation != null) R.string.location_refresh else R.string.location_attach),
-                            attachLoc,
-                            enabled = state.enabled,
-                        )
-                    }
                     state.modelLabel?.let { model ->
                         val effort = state.effortLabel
                         QuietChip(
