@@ -1,9 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { clockText, savedTimeZone, saveTimeZone } from "../src/pi/clock-context.ts";
-import { formatInputTimestamp, localTimestamp, stripInputTimestamp } from "../src/util/time.ts";
+import { formatDateTime, formatInputTimestamp, localTimestamp, stripInputTimestamp } from "../src/util/time.ts";
+import { tool } from "./helpers/approvals.ts";
+import { startSignedIn, TestClock, type TestServer } from "./helpers/server.ts";
+import { chat, homeChat, say, settled, stepPayloads } from "./helpers/sessions.ts";
+import { toolResults } from "./helpers/web.ts";
 
 // 16:30 UTC on 7 November 2026: still the 7th in New York, already the 8th in Macau.
 const instant = Date.UTC(2026, 10, 7, 16, 30);
+
+let server: TestServer | undefined;
+afterEach(async () => {
+  await server?.destroy();
+  server = undefined;
+});
+
+function offered(payload: string): Set<string> {
+  const request = JSON.parse(payload) as {
+    messages: { role: string; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] }[];
+  };
+  const names = new Set<string>();
+  for (const m of request.messages) {
+    if (m.role !== "system") continue;
+    for (const t of m.toolsRemoved ?? []) names.delete(t.name);
+    for (const t of m.toolsAdded ?? []) names.add(t.name);
+  }
+  return names;
+}
+
+const scriptOutput = (text: string): string => {
+  expect(text).toMatch(/^Script completed/);
+  return text.slice(text.indexOf("Output:\n") + "Output:\n".length).trim();
+};
 
 const memoryStore = () => {
   const meta = new Map<string, string>();
@@ -39,6 +67,72 @@ describe("clock prompt section", () => {
   });
 });
 
+describe("formatDateTime", () => {
+  it("formats UTC, standard, DST, half-hour, 45-minute, and midnight instants accurately", () => {
+    const fixed = Date.UTC(2026, 10, 7, 16, 30, 45);
+    expect(formatDateTime(fixed, "UTC")).toEqual({
+      iso: "2026-11-07T16:30:45+00:00",
+      utc: "2026-11-07T16:30:45.000Z",
+      date: "2026-11-07",
+      time: "16:30:45",
+      weekday: "Saturday",
+      timeZone: "UTC",
+      utcOffset: "+00:00",
+      epochMs: fixed,
+    });
+    expect(formatDateTime(fixed, "America/New_York")).toEqual({
+      iso: "2026-11-07T11:30:45-05:00",
+      utc: "2026-11-07T16:30:45.000Z",
+      date: "2026-11-07",
+      time: "11:30:45",
+      weekday: "Saturday",
+      timeZone: "America/New_York",
+      utcOffset: "-05:00",
+      epochMs: fixed,
+    });
+    const summer = Date.UTC(2026, 6, 7, 16, 30, 45);
+    expect(formatDateTime(summer, "America/New_York")).toMatchObject({
+      iso: "2026-07-07T12:30:45-04:00",
+      date: "2026-07-07",
+      time: "12:30:45",
+      weekday: "Tuesday",
+      utcOffset: "-04:00",
+    });
+    expect(formatDateTime(fixed, "Asia/Macau")).toMatchObject({
+      iso: "2026-11-08T00:30:45+08:00",
+      date: "2026-11-08",
+      time: "00:30:45",
+      weekday: "Sunday",
+      timeZone: "Asia/Macau",
+      utcOffset: "+08:00",
+    });
+    // Preserves requested IANA alias (Asia/Kolkata instead of ICU's Asia/Calcutta).
+    expect(formatDateTime(fixed, "Asia/Kolkata")).toMatchObject({
+      iso: "2026-11-07T22:00:45+05:30",
+      timeZone: "Asia/Kolkata",
+      utcOffset: "+05:30",
+    });
+    expect(formatDateTime(fixed, "Pacific/Chatham")).toMatchObject({
+      iso: "2026-11-08T06:15:45+13:45",
+      timeZone: "Pacific/Chatham",
+      utcOffset: "+13:45",
+    });
+    expect(formatDateTime(summer, "Pacific/Chatham")).toMatchObject({
+      iso: "2026-07-08T05:15:45+12:45",
+      timeZone: "Pacific/Chatham",
+      utcOffset: "+12:45",
+    });
+    const midnight = Date.UTC(2026, 11, 22, 16, 0, 0);
+    expect(formatDateTime(midnight, "Asia/Macau")).toMatchObject({
+      iso: "2026-12-23T00:00:00+08:00",
+      date: "2026-12-23",
+      time: "00:00:00",
+      weekday: "Wednesday",
+      utcOffset: "+08:00",
+    });
+  });
+});
+
 describe("input timestamp helpers", () => {
   it("formats local timestamps with 24-hour clock including midnight 00:00 and zone conversion", () => {
     expect(localTimestamp(instant, "America/New_York")).toBe("2026-11-07 Sat 11:30");
@@ -68,5 +162,107 @@ describe("saved time zone", () => {
     expect(savedTimeZone(store)).toBe("Asia/Macau");
     store.metaSet("user_time_zone", "Not/AZone");
     expect(savedTimeZone(store)).toBeNull();
+  });
+});
+
+describe("current_datetime tool", () => {
+  it("is offered by default in home and worker chats, respects time zone precedence, validates zones, and runs under strict", async () => {
+    const fixed = Date.UTC(2026, 10, 7, 16, 30, 45);
+    const clock = new TestClock();
+    clock.now = () => fixed;
+    server = await startSignedIn({ clock });
+
+    const home = homeChat(server);
+    await say(server, home, "hello");
+    await settled(server, home, 1);
+    expect(offered(stepPayloads(server, home).at(-1)!).has("current_datetime")).toBe(true);
+
+    const id = await chat(server);
+    await server.client.call("PATCH", `/api/sessions/${id}`, { body: { profile: "strict" } });
+    await say(server, id, tool("current_datetime", {}));
+    await settled(server, id, 1);
+    expect(offered(stepPayloads(server, id).at(-1)!).has("current_datetime")).toBe(true);
+    const serverRes = toolResults(server, id).at(-1)!;
+    expect(serverRes.isError).toBe(false);
+    const fromServer = JSON.parse(serverRes.text);
+    expect(fromServer).toMatchObject({
+      timeZoneSource: "server",
+      utc: "2026-11-07T16:30:45.000Z",
+      epochMs: fixed,
+    });
+
+    const save = await server.client.call("PUT", "/api/settings/time-zone", { body: { timeZone: "Asia/Macau" } });
+    expect(save.status).toBe(200);
+    await say(server, id, tool("current_datetime", {}));
+    await settled(server, id, 2);
+    const fromUser = JSON.parse(toolResults(server, id).at(-1)!.text);
+    expect(fromUser).toEqual({
+      iso: "2026-11-08T00:30:45+08:00",
+      utc: "2026-11-07T16:30:45.000Z",
+      date: "2026-11-08",
+      time: "00:30:45",
+      weekday: "Sunday",
+      timeZone: "Asia/Macau",
+      utcOffset: "+08:00",
+      timeZoneSource: "user",
+      epochMs: fixed,
+    });
+
+    await say(server, id, tool("current_datetime", { timeZone: "America/New_York" }));
+    await settled(server, id, 3);
+    const requested = JSON.parse(toolResults(server, id).at(-1)!.text);
+    expect(requested).toEqual({
+      iso: "2026-11-07T11:30:45-05:00",
+      utc: "2026-11-07T16:30:45.000Z",
+      date: "2026-11-07",
+      time: "11:30:45",
+      weekday: "Saturday",
+      timeZone: "America/New_York",
+      utcOffset: "-05:00",
+      timeZoneSource: "requested",
+      epochMs: fixed,
+    });
+
+    await say(server, id, tool("current_datetime", { timeZone: "Not/AZone" }));
+    await settled(server, id, 4);
+    const bad = toolResults(server, id).at(-1)!;
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toContain("IANA time zone");
+  });
+
+  it("returns structured objects to codemode scripts and exposes the clock namespace via api()", async () => {
+    const fixed = Date.UTC(2026, 10, 7, 16, 30, 45);
+    const clock = new TestClock();
+    clock.now = () => fixed;
+    server = await startSignedIn({ clock });
+    const id = await chat(server);
+    await say(
+      server,
+      id,
+      tool("codemode", {
+        code: `const clockApi = String(await api("clock"));
+const direct = await tools.current_datetime({});
+const zoned = await tools.current_datetime({ timeZone: "UTC" });
+return JSON.stringify({ hasApi: clockApi.includes("tools.current_datetime"), directType: typeof direct, zonedType: typeof zoned, zoned });`,
+      }),
+    );
+    await settled(server, id, 1);
+    const out = JSON.parse(scriptOutput(toolResults(server, id).at(-1)!.text));
+    expect(out).toEqual({
+      hasApi: true,
+      directType: "object",
+      zonedType: "object",
+      zoned: {
+        iso: "2026-11-07T16:30:45+00:00",
+        utc: "2026-11-07T16:30:45.000Z",
+        date: "2026-11-07",
+        time: "16:30:45",
+        weekday: "Saturday",
+        timeZone: "UTC",
+        utcOffset: "+00:00",
+        timeZoneSource: "requested",
+        epochMs: fixed,
+      },
+    });
   });
 });

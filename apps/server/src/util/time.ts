@@ -3,6 +3,7 @@
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 const timestampFormats = new Map<string, Intl.DateTimeFormat>();
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 
 function dayFormat(timeZone: string | undefined): Intl.DateTimeFormat {
   const key = timeZone ?? "";
@@ -53,6 +54,59 @@ export function knownTimeZone(timeZone: unknown): string | undefined {
 /** The date of `ms` as YYYY-MM-DD in `timeZone`, or in the process zone. */
 export function localDay(ms: number, timeZone?: string): string {
   return dayFormat(timeZone).format(ms);
+}
+
+function dateTimeFormat(timeZone: string): Intl.DateTimeFormat {
+  let f = dateTimeFormats.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-US", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      weekday: "long",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZone,
+    });
+    dateTimeFormats.set(timeZone, f);
+  }
+  return f;
+}
+
+/** Formatted current date and time in a validated IANA time zone. */
+export function formatDateTime(ms: number, timeZone: string) {
+  const parts = dateTimeFormat(timeZone).formatToParts(ms);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  const year = part("year");
+  const month = part("month");
+  const day = part("day");
+  const weekday = part("weekday");
+  const rawHour = part("hour");
+  const hour = rawHour === "24" ? "00" : rawHour;
+  const minute = part("minute");
+  const second = part("second");
+  const date = `${year}-${month}-${day}`;
+  const time = `${hour}:${minute}:${second}`;
+  const utcSeconds = Math.floor(ms / 1000);
+  const wallSeconds = Math.floor(
+    Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)) / 1000,
+  );
+  const offsetMinutes = Math.round((wallSeconds - utcSeconds) / 60);
+  const sign = offsetMinutes < 0 ? "-" : "+";
+  const absMinutes = Math.abs(offsetMinutes);
+  const utcOffset = `${sign}${String(Math.floor(absMinutes / 60)).padStart(2, "0")}:${String(absMinutes % 60).padStart(2, "0")}`;
+  return {
+    iso: `${date}T${time}${utcOffset}`,
+    utc: new Date(ms).toISOString(),
+    date,
+    time,
+    weekday,
+    timeZone,
+    utcOffset,
+    epochMs: ms,
+  };
 }
 
 /** Local timestamp `YYYY-MM-DD ddd HH:MM` (24-hour clock) in `timeZone`, or in the process zone. */

@@ -18,7 +18,7 @@ import { VectorCache } from "./vectors.ts";
 export const TOOL_RESULT_MIN_CHARS = 40;
 export const TOOL_RESULT_MAX_CHARS = 20_000;
 /** Tools whose results are about memory or sessions, not about the world; indexing them would make search find itself. */
-const SKIPPED_TOOLS = /^(search_history|history_context|read_chat|memory_.*|list_sessions)$/;
+const SKIPPED_TOOLS = /^(search_history|history_context|read_chat|memory_.*|list_sessions|current_datetime)$/;
 
 export type EntryKind = "user" | "assistant" | "report" | "tool";
 

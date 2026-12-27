@@ -267,6 +267,7 @@ describe("per-agent capability enforcement", () => {
       expect(homeTools.has(removed), removed).toBe(false);
     }
     // Delegation cannot be turned off: the home chat is a front desk that hands work to workers.
+    expect(homeTools.has("current_datetime")).toBe(true);
     expect(homeTools.has("start_session")).toBe(true);
     expect(homeTools.has("dismiss_event")).toBe(true);
     expect(homeTools.has("search_capabilities")).toBe(true);

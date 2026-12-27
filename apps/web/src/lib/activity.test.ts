@@ -1,7 +1,7 @@
 import type { ConversationLive } from "@rei/protocol";
 import { describe, expect, it } from "vitest";
 import { toolStep } from "../test/fixtures.ts";
-import { activityStatus, isParkedStep, parkedCalls } from "./activity.ts";
+import { activityIcon, activityStatus, isParkedStep, parkedCalls } from "./activity.ts";
 
 describe("parked tool calls", () => {
   it("takes the sleeping and waiting slots of the live run as parked", () => {
@@ -27,5 +27,11 @@ describe("parked tool calls", () => {
     ).toBe("Waiting for approval");
     expect(activityStatus(toolStep({ status: "running", toolCallId: "b" }), undefined, false, parked)).toBe("Running");
     expect(isParkedStep(toolStep({ status: "ok", toolCallId: "a" }), parked)).toBe(false);
+  });
+});
+
+describe("activityIcon", () => {
+  it("uses the clock icon for current_datetime", () => {
+    expect(activityIcon(toolStep({ toolName: "current_datetime" }))).toBe("clock");
   });
 });
