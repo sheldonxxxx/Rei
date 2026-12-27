@@ -17,6 +17,7 @@ export const GLOBAL_TYPES = [
   "session.removed",
   "approval.upserted",
   "takeover.upserted",
+  "location_request.upserted",
   "companion.changed",
 ] as const;
 /** Global events that change no app state: the pages that show them refetch. */

@@ -107,6 +107,22 @@
           ],
           "additionalProperties": false
         },
+        "location_request.upserted": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "location_request.upserted"
+            },
+            "request": {
+              "$ref": "#/$defs/LocationRequest"
+            }
+          },
+          "required": [
+            "type",
+            "request"
+          ],
+          "additionalProperties": false
+        },
         "memory.changed": {
           "type": "object",
           "properties": {
@@ -1341,6 +1357,12 @@
           "items": {
             "$ref": "#/$defs/Takeover"
           }
+        },
+        "locationRequests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocationRequest"
+          }
         }
       },
       "required": [
@@ -1355,6 +1377,123 @@
       ],
       "additionalProperties": false,
       "title": "GlobalSnapshot"
+    },
+    "LocationPoint": {
+      "type": "object",
+      "properties": {
+        "latitude": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "longitude": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "accuracyMeters": {
+          "type": "number",
+          "minimum": 0
+        },
+        "capturedAt": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "precision": {
+          "enum": [
+            "coarse",
+            "fine"
+          ]
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude",
+        "accuracyMeters",
+        "capturedAt",
+        "precision"
+      ],
+      "additionalProperties": false,
+      "title": "LocationPoint"
+    },
+    "LocationRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "runId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "callId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "precision": {
+          "enum": [
+            "coarse",
+            "fine"
+          ]
+        },
+        "autoFulfill": {
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "resolved",
+            "denied",
+            "expired",
+            "cancelled"
+          ]
+        },
+        "createdAt": {
+          "type": "number"
+        },
+        "resolvedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "runId",
+        "callId",
+        "purpose",
+        "precision",
+        "autoFulfill",
+        "status",
+        "createdAt",
+        "resolvedAt"
+      ],
+      "additionalProperties": false,
+      "title": "LocationRequest"
     },
     "McpProviderPreview": {
       "type": "object",
@@ -1635,6 +1774,9 @@
         },
         "replyTo": {
           "$ref": "#/$defs/MessageReference"
+        },
+        "location": {
+          "$ref": "#/$defs/LocationPoint"
         },
         "internal": {
           "type": "boolean"

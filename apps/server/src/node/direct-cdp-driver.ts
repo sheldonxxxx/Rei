@@ -8,6 +8,7 @@ import { OFFLINE_REASON } from "../browser/device-tab-source.ts";
 import type {
   ActionFailure,
   BrowserDriver,
+  BrowserGeolocation,
   BrowserScroll,
   BrowserSnapshot,
   BrowserUploadFile,
@@ -1027,6 +1028,20 @@ export class DirectCdpDriver implements BrowserDriver {
     );
     this.#chain.current = next.catch(() => undefined);
     return next;
+  }
+
+  async setGeolocation(key: string, location: BrowserGeolocation | null): Promise<void> {
+    const win = this.#wins.get(key);
+    if (!win || win.closing) return;
+    if (location === null) {
+      await this.#send(win, "Emulation.clearGeolocationOverride").catch(this.#tolerated);
+      return;
+    }
+    await this.#send(win, "Emulation.setGeolocationOverride", {
+      latitude: location.latitude,
+      longitude: location.longitude,
+      accuracy: location.accuracyMeters ?? 50,
+    });
   }
 
   async closeWindow(key: string): Promise<void> {

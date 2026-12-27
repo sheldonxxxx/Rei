@@ -433,6 +433,9 @@ fun UserBubble(
                         message.skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
                     }
                 }
+                message.location?.let { loc ->
+                    AttachmentLabel(loc.formatSummary(), null, ReiIcons.MapPin)
+                }
                 if (message.text.isNotBlank()) ClampedText(body, message.id)
                 if (extraMentions.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

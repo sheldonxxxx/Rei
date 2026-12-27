@@ -108,6 +108,12 @@ struct Composer: View {
         )
       }
       if !files.isEmpty || !skills.isEmpty { chips }
+      if let loc = model.attachedLocation[id] {
+        ComposerChip(text: loc.formatSummary(), systemImage: "location.fill") {
+          model.attachedLocation[id] = nil
+        }
+        .help(loc.formatCoords())
+      }
       HStack(alignment: .bottom, spacing: 6) {
         Button {
           if picker?.source == .plus {
@@ -203,6 +209,22 @@ struct Composer: View {
       Spacer(minLength: 0)
       // The folder chip is often hidden, so it and its neighbors bring their own space.
       HStack(spacing: 0) {
+        Button {
+          Task {
+            do {
+              let loc = try await DeviceLocationManager.shared.requestLocation(precision: "fine")
+              model.attachedLocation[id] = loc
+            } catch {
+              model.report(error)
+            }
+          }
+        } label: {
+          Image(systemName: model.attachedLocation[id] == nil ? "location" : "location.fill")
+            .foregroundStyle(model.attachedLocation[id] == nil ? Ink.support : Ink.accent)
+        }
+        .help(model.attachedLocation[id] == nil ? "Attach current location" : "Refresh location")
+        .accessibilityLabel(model.attachedLocation[id] == nil ? "Attach current location" : "Refresh location")
+        .padding(.trailing, 12)
         ComposerModelMenu(model: model, room: room)
         profileMenu.padding(.leading, 14)
         ComposerWorkspaceChip(model: model, id: id, session: view.session)

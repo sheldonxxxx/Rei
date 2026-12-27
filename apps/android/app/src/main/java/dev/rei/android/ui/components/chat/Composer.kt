@@ -159,6 +159,7 @@ data class ComposerState(
     val enabled: Boolean = true,
     val mentions: List<MessageMention> = emptyList(),
     val replyTo: MessageReference? = null,
+    val attachedLocation: dev.rei.android.data.LocationFix? = null,
     val draftCursor: Int? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val referenceError: UiText? = null,
@@ -211,6 +212,8 @@ fun Composer(
     onBusySend: ((BusySendMode) -> Unit)? = null,
     onClearReply: (() -> Unit)? = null,
     onJumpToReply: ((String) -> Unit)? = null,
+    onAttachLocation: (() -> Unit)? = null,
+    onRemoveLocation: (() -> Unit)? = null,
     replyFocusTick: Int = 0,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -386,12 +389,16 @@ fun Composer(
                     modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp),
                 )
             }
-            if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.uploading) {
+            if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.attachedLocation != null || state.uploading) {
                 FlowRow(
                     Modifier.fillMaxWidth().heightIn(max = 124.dp).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    state.attachedLocation?.let { loc ->
+                        val label = loc.formatSummary()
+                        RemovableChip(ReiIcons.MapPin, label, stringResource(R.string.composer_remove_target, label), { onRemoveLocation?.invoke() })
+                    }
                     state.attachments.forEach { file ->
                         RemovableChip(ReiIcons.File, file.name, stringResource(R.string.composer_remove_target, file.name), { onRemoveAttachment(file) })
                     }
@@ -487,7 +494,7 @@ fun Composer(
                 color = colors.onSurfaceVariant,
             )
         }
-        if (state.modelLabel != null || state.profile != null || state.contextPercent != null) {
+        if (state.modelLabel != null || state.profile != null || state.contextPercent != null || onAttachLocation != null) {
             val chipScroll = rememberScrollState()
             Box(Modifier.actionRow().fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 Row(
@@ -511,6 +518,14 @@ fun Composer(
                         .horizontalScroll(chipScroll),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    onAttachLocation?.let { attachLoc ->
+                        ReiIconButton(
+                            ReiIcons.MapPin,
+                            stringResource(if (state.attachedLocation != null) R.string.location_refresh else R.string.location_attach),
+                            attachLoc,
+                            enabled = state.enabled,
+                        )
+                    }
                     state.modelLabel?.let { model ->
                         val effort = state.effortLabel
                         QuietChip(

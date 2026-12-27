@@ -13,6 +13,8 @@ import type {
   ErrorInfo,
   Grant,
   GrantLength,
+  LocationPoint,
+  LocationRequest,
   Message,
   MessageId,
   ProfileInput,
@@ -419,10 +421,22 @@ export interface SendMessageRequest {
   whenBusy?: SendWhenBusy;
   /** Transcript item id of an earlier user or assistant message in this session that this message replies to. */
   replyTo?: MessageId;
+  /** Optional device location fix attached to this message. */
+  location?: LocationPoint;
 }
 export interface SendMessageResponse {
   messageId: MessageId;
   runId: RunId;
+}
+
+/** POST /api/sessions/:id/location-requests/:requestId */
+export interface ResolveLocationRequest {
+  decision: "allow_once" | "allow_chat" | "deny";
+  location?: LocationPoint;
+  error?: string;
+}
+export interface ResolveLocationResponse {
+  request: LocationRequest;
 }
 
 /** Where a manual compaction stands. Only `applied` means a compaction entry is in the transcript. */

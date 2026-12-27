@@ -176,6 +176,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         mentions: List<MessageMention> = emptyList(),
         whenBusy: BusySendMode? = null,
         replyTo: String? = null,
+        location: LocationFix? = null,
     ) {
         val body = buildJsonObject {
             put("requestId", requestId)
@@ -190,6 +191,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             if (mentions.isNotEmpty()) put("mentions", mentionsJson(mentions))
             if (whenBusy != null) put("whenBusy", whenBusy.wire)
             if (replyTo != null) put("replyTo", replyTo)
+            if (location != null) put("location", location.toWireJson())
         }
         for (attempt in 0..3) {
             try {
@@ -200,6 +202,21 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                 delay(500L shl attempt)
             }
         }
+    }
+
+    suspend fun resolveLocationRequest(
+        sessionId: String,
+        requestId: String,
+        decision: String,
+        location: LocationFix? = null,
+        error: String? = null,
+    ) {
+        val body = buildJsonObject {
+            put("decision", decision)
+            if (location != null) put("location", location.toWireJson())
+            if (error != null) put("error", error)
+        }
+        request("POST", sessionPath(sessionId) + "location-requests" + requestId, body)
     }
 
     suspend fun forkSession(sessionId: String, messageId: String): Session =
@@ -302,6 +319,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                                         agents = agents,
                                         approvals = data.objects("approvals").map { it.approval() },
                                         takeoverSessionIds = data.objects("takeovers").map { it.string("sessionId") }.toSet(),
+                                        locationRequests = data.objects("locationRequests").map { it.locationRequestInfo() },
                                     ),
                                 )
                             }
@@ -311,6 +329,9 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
                             "takeover.upserted" -> frame.payload().obj("takeover").let {
                                 emit(GlobalEvent.TakeoverUpserted(it.string("id"), it.string("sessionId"), it.string("status") in setOf("pending", "active")))
                             }
+                            "location_request.upserted" -> emit(
+                                GlobalEvent.LocationRequestUpserted(frame.payload().obj("request").locationRequestInfo()),
+                            )
                             "agent.upserted" -> emit(GlobalEvent.AgentUpdated(frame.payload().obj("agent").chatAgent()))
                             "agent.removed" -> emit(GlobalEvent.AgentRemoved(frame.payload().string("agentId")))
                             "spaces.changed" -> emit(GlobalEvent.SpacesChanged(frame.payload().optionalString("spaceId")))

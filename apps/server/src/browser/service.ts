@@ -13,6 +13,7 @@ import type { DeviceDownload } from "./device-tab-source.ts";
 import {
   BrowserActionError,
   type BrowserDriver,
+  type BrowserGeolocation,
   type BrowserSnapshot,
   type CapturedDownload,
   type ConsoleEntry,
@@ -152,6 +153,8 @@ interface Win {
   notes: string[];
   /** Document generation where a transient interstitial already had its one bounded settle wait. */
   transientSettledGeneration: number | undefined;
+  /** Origin currently granted a per-window geolocation override (cleared on cross-origin navigation). */
+  geolocationOrigin: string | null;
 }
 
 const LOST: Record<Extract<DriverEvent, { type: "closed" }>["reason"], string> = {
@@ -263,6 +266,23 @@ export class BrowserService {
 
   // ---- events --------------------------------------------------------------------------------------------------------
 
+  geolocationOrigin(sessionId: string): string | null {
+    return this.#wins.get(sessionId)?.geolocationOrigin ?? null;
+  }
+
+  async setGeolocation(sessionId: string, location: BrowserGeolocation | null, origin?: string): Promise<void> {
+    const win = this.#wins.get(sessionId);
+    if (!win) return;
+    if (location === null) {
+      win.geolocationOrigin = null;
+      await this.driver.setGeolocation?.(sessionId, null);
+      return;
+    }
+    const targetOrigin = origin ?? null;
+    win.geolocationOrigin = targetOrigin;
+    await this.driver.setGeolocation?.(sessionId, location, targetOrigin ?? undefined);
+  }
+
   /** Every driver event, for the live view; `key` is the session id. */
   onEvent(listener: (event: DriverEvent) => void): () => void {
     this.#listeners.add(listener);
@@ -276,6 +296,19 @@ export class BrowserService {
         if (win) {
           win.url = event.url;
           win.title = event.title;
+          if (win.geolocationOrigin) {
+            let nextOrigin: string | null = null;
+            try {
+              const parsed = new URL(event.url);
+              if (parsed.protocol === "http:" || parsed.protocol === "https:") nextOrigin = parsed.origin;
+            } catch {
+              nextOrigin = null;
+            }
+            if (nextOrigin !== win.geolocationOrigin) {
+              win.geolocationOrigin = null;
+              void this.driver.setGeolocation?.(event.key, null)?.catch(() => undefined);
+            }
+          }
           this.#pushPage(event.key, win);
           this.onPage?.(event.key, { url: event.url, title: event.title });
         }
@@ -947,6 +980,7 @@ export class BrowserService {
           timer: undefined,
           notes: [],
           transientSettledGeneration: undefined,
+          geolocationOrigin: null,
         };
         this.#wins.set(sessionId, win);
         this.#lost.delete(sessionId);

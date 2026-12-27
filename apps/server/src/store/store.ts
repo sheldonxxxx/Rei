@@ -46,6 +46,7 @@ import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { AgentStore } from "./agents.ts";
 import { type EventLog, GLOBAL_STREAM, sessionStream } from "./events.ts";
+import { LocationRequestStore } from "./location-requests.ts";
 import { ManualCompactionStore } from "./manual-compactions.ts";
 import { SessionStore } from "./sessions.ts";
 import { parseWorkspace } from "./workspace.ts";
@@ -220,6 +221,7 @@ export class AppStore {
   /** The runs of open trees (Pi submissions plus the Rei command ledger), kept current by the conversation layer. */
   readonly runs = new RunRegistry();
   readonly manualCompactions: ManualCompactionStore;
+  readonly locationRequests: LocationRequestStore;
   /** Agents, their settings and the companion pick (see `AgentStore`). */
   readonly agents = new AgentStore(this);
   /** Session reads and simple per-session settings (see `SessionStore`). */
@@ -240,6 +242,7 @@ export class AppStore {
     this.clock = clock;
     this.events = events;
     this.manualCompactions = new ManualCompactionStore(db, clock, (sessionId) => this.viewChanged(sessionId));
+    this.locationRequests = new LocationRequestStore(this);
   }
 
   /** Set by the adapter: called (soon after the commit) when a report row was written to the outbox. */
@@ -2042,6 +2045,7 @@ export class AppStore {
         this.db.run("DELETE FROM outbox WHERE session_id = ?", id);
         this.db.run("DELETE FROM grants WHERE session_id = ?", id);
         this.db.run("DELETE FROM approvals WHERE session_id = ?", id);
+        this.db.run("DELETE FROM location_requests WHERE session_id = ?", id);
         this.db.run("DELETE FROM web_documents WHERE session_id = ?", id);
         this.db.run("DELETE FROM web_calls WHERE session_id = ?", id);
         this.db.run(

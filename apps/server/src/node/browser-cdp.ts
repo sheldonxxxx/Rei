@@ -25,6 +25,7 @@ import {
 import type {
   ActionFailure,
   BrowserDriver,
+  BrowserGeolocation,
   BrowserScroll,
   BrowserSnapshot,
   BrowserUploadFile,
@@ -181,6 +182,8 @@ interface Win {
   downloadsFromPage: PageDownloadReceiver;
   /** Recent Path B CORS-fallback hints for Path C response matching. */
   downloadHints: DownloadHint[];
+  /** Origin for which this window holds a ref-counted geolocation permission grant. */
+  geoOrigin?: string | null;
   /** When Path C last intercepted a response, for the goto() ERR_ABORTED message. */
   lastInterceptedDownloadAt?: number;
   lastInterceptedDownloadName?: string;
@@ -314,6 +317,8 @@ export class CdpBrowserDriver implements BrowserDriver {
   #ownDownloadDir = false;
   /** Browser-level CDP download events (guid → url, progress), shared across all windows. */
   readonly #downloads = new Map<string, CdpDownloadState>();
+  /** Ref-counted per-origin geolocation permissions granted for active container windows. */
+  readonly #geoOriginCounts = new Map<string, number>();
   #connecting: Promise<void> | undefined;
   /** Window creation is one at a time (parallel Target.createTarget calls confuse the page matching). */
   #chain: Promise<unknown> = Promise.resolve();
@@ -919,6 +924,56 @@ export class CdpBrowserDriver implements BrowserDriver {
     return win;
   }
 
+  async #releaseGeoOrigin(win: Win): Promise<void> {
+    const prev = win.geoOrigin;
+    if (!prev) return;
+    win.geoOrigin = null;
+    const next = (this.#geoOriginCounts.get(prev) ?? 1) - 1;
+    if (next <= 0) {
+      this.#geoOriginCounts.delete(prev);
+      await this.#bcdp
+        ?.send("Browser.setPermission", {
+          permission: { name: "geolocation" },
+          setting: "prompt",
+          origin: prev,
+        })
+        .catch(this.#tolerated);
+    } else {
+      this.#geoOriginCounts.set(prev, next);
+    }
+  }
+
+  async setGeolocation(key: string, location: BrowserGeolocation | null, origin?: string): Promise<void> {
+    const win = this.#wins.get(key);
+    if (!win || win.closing) return;
+    if (win.geoOrigin && win.geoOrigin !== (location ? (origin ?? null) : null)) {
+      await this.#releaseGeoOrigin(win);
+    }
+    if (location === null) {
+      await win.cdp.send("Emulation.clearGeolocationOverride").catch(this.#tolerated);
+      return;
+    }
+    await win.cdp.send("Emulation.setGeolocationOverride", {
+      latitude: location.latitude,
+      longitude: location.longitude,
+      accuracy: location.accuracyMeters ?? 50,
+    });
+    if (origin && !win.device && win.geoOrigin !== origin) {
+      const count = this.#geoOriginCounts.get(origin) ?? 0;
+      this.#geoOriginCounts.set(origin, count + 1);
+      win.geoOrigin = origin;
+      if (count === 0) {
+        await this.#bcdp
+          ?.send("Browser.setPermission", {
+            permission: { name: "geolocation" },
+            setting: "granted",
+            origin,
+          })
+          .catch(this.#tolerated);
+      }
+    }
+  }
+
   async closeWindow(key: string): Promise<void> {
     const win = this.#wins.get(key);
     if (!win) return;
@@ -927,6 +982,8 @@ export class CdpBrowserDriver implements BrowserDriver {
     this.#wakeNetQuiet(win);
     this.#stopScreencast(win);
     await this.#dropInspection(win, true);
+    await this.#releaseGeoOrigin(win);
+    await win.cdp.send("Emulation.clearGeolocationOverride").catch(this.#tolerated);
     win.downloadsFromPage.clear();
     win.downloadHints = [];
     if (win.dialog) await win.dialog.dismiss().catch(this.#tolerated);
@@ -2519,8 +2576,10 @@ export class CdpBrowserDriver implements BrowserDriver {
       win.closing = true;
       this.#stopScreencast(win);
       void this.#dropInspection(win, false);
+      void this.#releaseGeoOrigin(win);
     }
     this.#wins.clear();
+    this.#geoOriginCounts.clear();
     this.#finishDownloads("canceled");
     const browser = this.#browser;
     this.#browser = undefined;

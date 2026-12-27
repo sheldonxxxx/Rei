@@ -23,6 +23,7 @@ import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.BusySendMode
+import dev.rei.android.data.LocationFix
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessageReference
 import dev.rei.android.data.busySendMode
@@ -110,6 +111,7 @@ data class PendingSend(
     val mentions: List<MessageMention> = emptyList(),
     val whenBusy: BusySendMode? = null,
     val replyTo: MessageReference? = null,
+    val location: LocationFix? = null,
 )
 
 @Immutable
@@ -132,6 +134,7 @@ data class ChatUiState(
     val draftCursor: Int? = null,
     val mentions: List<MessageMention> = emptyList(),
     val replyTo: MessageReference? = null,
+    val attachedLocation: LocationFix? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val steeringRequests: Set<String> = emptySet(),
     val referenceError: UiText? = null,
@@ -837,6 +840,15 @@ class ChatViewModel(
     /** Clears the active reply reference from the composer draft. */
     fun clearReplyTo() = updateReplyTo(null)
 
+    fun setAttachedLocation(location: LocationFix?) {
+        mutableState.update { it.copy(attachedLocation = location) }
+    }
+
+    suspend fun resolveLocationRequest(sessionId: String, requestId: String, decision: String, location: LocationFix?) {
+        val api = session.currentApi ?: return
+        api.resolveLocationRequest(sessionId, requestId, decision, location)
+    }
+
     private fun updateReplyTo(reference: MessageReference?) {
         val api = session.currentApi ?: return
         val id = current.sessionId ?: return
@@ -977,7 +989,8 @@ class ChatViewModel(
         val request = UUID.randomUUID().toString()
         val mode = (whenBusy ?: current.busySendMode).takeIf { current.busy }
         val replyTo = current.replyTo
-        val send = PendingSend(request, text, attachments, current.selectedSkills, mentions = mentions, whenBusy = mode, replyTo = replyTo)
+        val location = current.attachedLocation
+        val send = PendingSend(request, text, attachments, current.selectedSkills, mentions = mentions, whenBusy = mode, replyTo = replyTo, location = location)
         // Saved before the call, so an interrupted send can be checked and retried with the same request id.
         local.edit().putString("$key:request", request).putString("$key:request:text", text)
             .putString("$key:request:attachments", attachmentsJson(attachments))
@@ -989,7 +1002,7 @@ class ChatViewModel(
         typed = ""
         mutableState.update {
             it.copy(pending = send, draft = "", draftEpoch = it.draftEpoch + 1, draftCursor = null,
-                attachments = emptyList(), selectedSkills = emptyList(), mentions = emptyList(), replyTo = null, referenceError = null,
+                attachments = emptyList(), selectedSkills = emptyList(), mentions = emptyList(), replyTo = null, attachedLocation = null, referenceError = null,
                 steeringRequests = if (mode == BusySendMode.Steer) it.steeringRequests + request else it.steeringRequests)
         }
         deliver(api, id, send)
@@ -1029,7 +1042,7 @@ class ChatViewModel(
         mutableState.update { it.copy(sending = true) }
         viewModelScope.launch {
             try {
-                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills, send.mentions, send.whenBusy, send.replyTo?.messageId)
+                api.sendMessage(id, send.requestId, send.text, send.attachments, send.skills, send.mentions, send.whenBusy, send.replyTo?.messageId, send.location)
                 clearPersisted(api, id, send.requestId)
             } catch (failure: CancellationException) {
                 throw failure

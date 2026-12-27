@@ -5,6 +5,7 @@ import type {
   Connector,
   ConversationLive,
   KnowledgeTreeNode,
+  LocationPoint,
   Message,
   MessageContext,
   MessageMention,
@@ -41,12 +42,14 @@ import {
   slashQuery,
 } from "../lib/composer.ts";
 import { type DraftFile, type DraftSkill, loadComposerDraft, saveComposerDraft } from "../lib/composerDraft.ts";
+import { formatLocationCoords, formatLocationSummary, getBrowserLocation } from "../lib/location.ts";
 import { replyAuthorLabel } from "../lib/replyReference.ts";
 import { useDismiss } from "../lib/useDismiss.ts";
 import { ContextUsage } from "./ContextUsage.tsx";
 import { DraftAttachments } from "./DraftAttachments.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
 import { LibraryPicker } from "./LibraryPicker.tsx";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { Tip } from "./Tip.tsx";
@@ -148,6 +151,8 @@ export function Composer({
   const [notice, setNotice] = useState("");
   const [selectedSkills, setSelectedSkills] = useState<DraftSkill[]>([]);
   const [replyTo, setReplyTo] = useState<MessageReference | null>(null);
+  const [attachedLocation, setAttachedLocation] = useState<LocationPoint | null>(null);
+  const [locating, setLocating] = useState(false);
   const [skillOptions, setSkillOptions] = useState<SessionSkillOption[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
@@ -693,14 +698,17 @@ export function Composer({
         ? { selectedSkills: selectedSkills.map(({ id, version, name }) => ({ id, version, name })) }
         : {}),
       ...(replyTo ? { replyTo } : {}),
+      ...(attachedLocation ? { location: attachedLocation } : {}),
     };
-    const rich = mentions.length || files.length || selectedSkills.length || Boolean(replyTo);
+    const rich =
+      mentions.length || files.length || selectedSkills.length || Boolean(replyTo) || Boolean(attachedLocation);
     const key = JSON.stringify([
       text,
       mentions,
       files.map((f) => f.attachment?.id),
       selectedSkills,
       replyTo?.messageId ?? "",
+      attachedLocation?.capturedAt ?? "",
     ]);
     if (selectedSkills.length) {
       const id = requestId(key);
@@ -725,6 +733,7 @@ export function Composer({
     setFiles([]);
     setSelectedSkills([]);
     setReplyTo(null);
+    setAttachedLocation(null);
     filesRef.current = [];
     setNotice("");
     setPicker(null);
@@ -1178,7 +1187,51 @@ export function Composer({
             </Tip>
           </div>
         </div>
+        {attachedLocation && (
+          <div className="mb-1.5 flex flex-wrap gap-1.5 px-1">
+            <Tip label={formatLocationCoords(attachedLocation)}>
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-secondary px-2.5 py-0.5 text-xs text-secondary-foreground">
+                <Icon name="mapPin" size="xs" />
+                <span className="truncate">{formatLocationSummary(attachedLocation)}</span>
+                <button
+                  type="button"
+                  className="-me-1 inline-grid size-5 place-items-center rounded-full hover:bg-foreground/10"
+                  aria-label="Remove location"
+                  onClick={() => {
+                    setAttachedLocation(null);
+                    ref.current?.focus();
+                  }}
+                >
+                  <Icon name="close" size="xs" />
+                </button>
+              </span>
+            </Tip>
+          </div>
+        )}
         <div className="composer-toolbar mt-1 flex min-h-8 flex-wrap items-center justify-end gap-0.5 text-muted-foreground">
+          <IconButton
+            icon="mapPin"
+            size="icon-sm"
+            variant="ghost"
+            className={cn(attachedLocation && "text-primary")}
+            disabled={locating}
+            label={attachedLocation ? "Refresh location" : "Attach current location"}
+            pressed={Boolean(attachedLocation)}
+            onClick={() => {
+              setLocating(true);
+              setNotice("");
+              void getBrowserLocation("fine")
+                .then((loc) => {
+                  if (mounted.current) setAttachedLocation(loc);
+                })
+                .catch((e) => {
+                  if (mounted.current) setNotice(describeError(e));
+                })
+                .finally(() => {
+                  if (mounted.current) setLocating(false);
+                });
+            }}
+          />
           {settings}
           <ContextUsage api={api} sessionId={sessionId} revision={contextRevision} running={running} />
         </div>

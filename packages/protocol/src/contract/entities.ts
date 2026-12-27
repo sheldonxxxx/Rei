@@ -24,6 +24,8 @@ import type {
   DeviceWorkspace,
   ErrorInfo,
   ForkPoint,
+  LocationPoint,
+  LocationRequest,
   McpProviderPreview,
   Message,
   MessageMention,
@@ -469,6 +471,39 @@ export const TriggerMessageSchema = named(
 );
 true satisfies Same<Static<typeof TriggerMessageSchema>, TriggerMessage>;
 
+export const LocationPrecisionSchema = oneOf(["coarse", "fine"]);
+
+export const LocationPointSchema = named(
+  "LocationPoint",
+  obj({
+    latitude: num({ minimum: -90, maximum: 90 }),
+    longitude: num({ minimum: -180, maximum: 180 }),
+    accuracyMeters: num({ minimum: 0 }),
+    capturedAt: int({ minimum: 0 }),
+    precision: LocationPrecisionSchema,
+  }),
+);
+true satisfies Same<Static<typeof LocationPointSchema>, LocationPoint>;
+
+export const LocationRequestStatusSchema = oneOf(["pending", "resolved", "denied", "expired", "cancelled"]);
+
+export const LocationRequestSchema = named(
+  "LocationRequest",
+  obj({
+    id: id(),
+    sessionId: id(),
+    runId: nullable(id()),
+    callId: nullable(str()),
+    purpose: str(),
+    precision: LocationPrecisionSchema,
+    autoFulfill: bool(),
+    status: LocationRequestStatusSchema,
+    createdAt: at(),
+    resolvedAt: nullable(at()),
+  }),
+);
+true satisfies Same<Static<typeof LocationRequestSchema>, LocationRequest>;
+
 export const MessageSchema = named(
   "Message",
   obj({
@@ -476,6 +511,7 @@ export const MessageSchema = named(
     mentions: opt(arr(MessageMentionSchema)),
     selectedSkills: opt(arr(MessageSkillSchema)),
     replyTo: opt(MessageReferenceSchema),
+    location: opt(LocationPointSchema),
     internal: opt(bool()),
     id: id(),
     sessionId: id(),

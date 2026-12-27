@@ -1,4 +1,4 @@
-import type { Agent, Approval, Companion, GlobalEvent, Session, Takeover } from "@rei/protocol";
+import type { Agent, Approval, Companion, GlobalEvent, LocationRequest, Session, Takeover } from "@rei/protocol";
 import { isOpenTakeover } from "../lib/browser.ts";
 import { effectiveStatus } from "../lib/policy.ts";
 import { isStale } from "./cursor.ts";
@@ -20,6 +20,8 @@ export interface GlobalState {
   approvals: Approval[];
   /** Takeovers pending (the agent waits for you) or active, oldest first. A finished one is dropped. */
   takeovers: Takeover[];
+  /** Pending device location requests across sessions, oldest first. */
+  locationRequests: LocationRequest[];
 }
 
 export const initialGlobalState: GlobalState = {
@@ -31,6 +33,7 @@ export const initialGlobalState: GlobalState = {
   sessions: [],
   approvals: [],
   takeovers: [],
+  locationRequests: [],
 };
 
 export type GlobalAction =
@@ -78,6 +81,7 @@ export function globalReducer(state: GlobalState, action: GlobalAction): GlobalS
       sidebarSessionIds: event.sessions.map((s) => s.id),
       approvals: (event.approvals ?? []).filter((a) => a.status === "pending"),
       takeovers: (event.takeovers ?? []).filter(isOpenTakeover),
+      locationRequests: (event.locationRequests ?? []).filter((r) => r.status === "pending"),
     };
   }
   if (isStale(state.cursor, action.cursor)) return state;
@@ -94,6 +98,7 @@ export function globalReducer(state: GlobalState, action: GlobalAction): GlobalS
         sessions: state.sessions.filter((s) => !gone.has(s.id)),
         approvals: state.approvals.filter((a) => !gone.has(a.sessionId)),
         takeovers: state.takeovers.filter((t) => !gone.has(t.sessionId)),
+        locationRequests: state.locationRequests.filter((r) => !gone.has(r.sessionId)),
       };
     }
     case "session.upserted":
@@ -111,6 +116,7 @@ export function globalReducer(state: GlobalState, action: GlobalAction): GlobalS
         sessions: state.sessions.filter((s) => s.id !== event.sessionId),
         approvals: state.approvals.filter((a) => a.sessionId !== event.sessionId),
         takeovers: state.takeovers.filter((t) => t.sessionId !== event.sessionId),
+        locationRequests: state.locationRequests.filter((r) => r.sessionId !== event.sessionId),
       };
     case "approval.upserted":
       return {
@@ -128,6 +134,15 @@ export function globalReducer(state: GlobalState, action: GlobalAction): GlobalS
         takeovers: isOpenTakeover(event.takeover)
           ? upsert(state.takeovers, event.takeover)
           : state.takeovers.filter((t) => t.id !== event.takeover.id),
+      };
+    case "location_request.upserted":
+      return {
+        ...state,
+        cursor,
+        locationRequests:
+          event.request.status === "pending"
+            ? upsert(state.locationRequests, event.request)
+            : state.locationRequests.filter((r) => r.id !== event.request.id),
       };
     case "companion.changed":
       return { ...state, cursor, companion: event.companion };
@@ -180,4 +195,9 @@ export function selectPendingInSession(state: GlobalState, sessionId: string): A
 /** Agent requests waiting for you to take over the browser, oldest first (an active one is you, already there). */
 export function selectPendingTakeovers(state: GlobalState): Takeover[] {
   return state.takeovers.filter((t) => t.status === "pending");
+}
+
+/** Pending device location requests (all sessions, or one session). */
+export function selectPendingLocationRequests(state: GlobalState, sessionId?: string): LocationRequest[] {
+  return sessionId ? state.locationRequests.filter((r) => r.sessionId === sessionId) : state.locationRequests;
 }

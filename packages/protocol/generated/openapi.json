@@ -4154,6 +4154,123 @@
         "additionalProperties": false,
         "title": "LibraryVersion"
       },
+      "LocationPoint": {
+        "type": "object",
+        "properties": {
+          "latitude": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "longitude": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180
+          },
+          "accuracyMeters": {
+            "type": "number",
+            "minimum": 0
+          },
+          "capturedAt": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "precision": {
+            "enum": [
+              "coarse",
+              "fine"
+            ]
+          }
+        },
+        "required": [
+          "latitude",
+          "longitude",
+          "accuracyMeters",
+          "capturedAt",
+          "precision"
+        ],
+        "additionalProperties": false,
+        "title": "LocationPoint"
+      },
+      "LocationRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "callId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "precision": {
+            "enum": [
+              "coarse",
+              "fine"
+            ]
+          },
+          "autoFulfill": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "resolved",
+              "denied",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "createdAt": {
+            "type": "number"
+          },
+          "resolvedAt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "sessionId",
+          "runId",
+          "callId",
+          "purpose",
+          "precision",
+          "autoFulfill",
+          "status",
+          "createdAt",
+          "resolvedAt"
+        ],
+        "additionalProperties": false,
+        "title": "LocationRequest"
+      },
       "McpProviderPreview": {
         "type": "object",
         "properties": {
@@ -4594,6 +4711,9 @@
           },
           "replyTo": {
             "$ref": "#/components/schemas/MessageReference"
+          },
+          "location": {
+            "$ref": "#/components/schemas/LocationPoint"
           },
           "internal": {
             "type": "boolean"
@@ -30808,6 +30928,9 @@
                   "clearReplyTo": {
                     "type": "boolean"
                   },
+                  "clearLocation": {
+                    "type": "boolean"
+                  },
                   "messageId": {
                     "type": "string"
                   },
@@ -31078,6 +31201,155 @@
         "x-rei-protocol": 3
       }
     },
+    "/api/sessions/{id}/location-requests/{requestId}": {
+      "post": {
+        "tags": [
+          "chat"
+        ],
+        "summary": "Resolve a pending device location request (share once, share for this chat, or deny).",
+        "description": "Errors: \"not_found\", \"already_resolved\", \"bad_location\".",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "request": {
+                      "$ref": "#/components/schemas/LocationRequest"
+                    }
+                  },
+                  "required": [
+                    "request"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "description": "Stable machine-readable code, e.g. bad_request, unauthenticated, not_found."
+                        },
+                        "message": {
+                          "type": "string",
+                          "description": "One sentence for the user."
+                        },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "message": {
+                                "type": "string"
+                              },
+                              "line": {
+                                "type": "integer",
+                                "description": "One-based source line, when known."
+                              },
+                              "column": {
+                                "type": "integer",
+                                "description": "One-based source column, when known."
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "message"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "description": "Present on validation failures."
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "x-rei-protocol": 3,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "decision": {
+                    "enum": [
+                      "allow_once",
+                      "allow_chat",
+                      "deny"
+                    ]
+                  },
+                  "location": {
+                    "$ref": "#/components/schemas/LocationPoint"
+                  },
+                  "error": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "decision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sessions/{id}/messages": {
       "post": {
         "tags": [
@@ -31236,6 +31508,9 @@
                     "minLength": 1,
                     "maxLength": 200,
                     "description": "Transcript item id of an earlier user or assistant message in this session that this message replies to."
+                  },
+                  "location": {
+                    "$ref": "#/components/schemas/LocationPoint"
                   }
                 },
                 "required": [

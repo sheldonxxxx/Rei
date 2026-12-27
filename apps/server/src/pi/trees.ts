@@ -45,6 +45,8 @@ import type { ImageWorker } from "../images/worker.ts";
 import type { KnowledgeService } from "../knowledge/service.ts";
 import { createKnowledgeExtension, createKnowledgeWriteExtension } from "../knowledge/tools.ts";
 import { createLibraryExtension, createLibraryWriteExtension } from "../library/tools.ts";
+import type { LocationService } from "../location/service.ts";
+import { createLocationExtension } from "../location/tools.ts";
 import { CONNECTOR_TOOLS, type ConnectorToolDirectory, createConnectorToolsExtension } from "../mcp/connector-tools.ts";
 import type { McpService } from "../mcp/service.ts";
 import type { MediaWorker } from "../media/types.ts";
@@ -158,6 +160,8 @@ export interface TreeManagerDeps {
   deviceWorkspaces?: DeviceWorkspaces;
   /** The browser tools; not installed when it is off. */
   browser?: BrowserRef;
+  /** Device location service (ref populated after TreeManager construction). */
+  location?: { current: LocationService | undefined };
   /** How long a pending approval lives. */
   approvalTtlMs: number;
   /** Per-run limits on model calls; a run over either is refused its next call. */
@@ -594,6 +598,8 @@ export class TreeManager {
       ? d.workspaces!.forTree(treeId)
       : (d.exec?.workspaces?.forTree(treeId) ?? d.exec?.backend);
     install(createClockExtension(d.store, d.catalog));
+    if (d.location?.current)
+      install(createLocationExtension({ treeId, store: d.store, catalog: d.catalog, location: d.location.current }));
     install(createSessionRoleExtension(treeId, d.store));
     install(createChatContextExtension(treeId, d.store, d.catalog));
     install(

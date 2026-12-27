@@ -146,6 +146,8 @@ export class PiAdapter implements SessionHost {
   readonly approvals: ApprovalService;
   /** Called with the ids of sessions about to be deleted, before they are hidden (the browser closes their windows). */
   onSessionsDeleting: ((ids: string[]) => void) | undefined;
+  /** Called before a session's active run is cancelled (e.g. to cancel pending location requests). */
+  onSessionCancelling: ((sessionId: string) => void) | undefined;
 
   constructor(
     store: AppStore,
@@ -420,6 +422,7 @@ export class PiAdapter implements SessionHost {
         ...(input.selectedSkills?.length ? { selectedSkills: input.selectedSkills } : {}),
         ...(input.replyTo ? { replyTo: input.replyTo } : {}),
         ...(input.replyToModelBlock ? { replyToModelBlock: input.replyToModelBlock } : {}),
+        ...(input.location ? { location: input.location } : {}),
         ...(input.openingRewind ? { openingRewind: input.openingRewind } : {}),
         whenBusy: input.whenBusy ?? behaviorSettings(this.#store, CONFIGLESS).chat.whenBusy,
       },
@@ -495,6 +498,7 @@ export class PiAdapter implements SessionHost {
   async cancel(sessionId: string): Promise<{ cancelledRunId: string | null }> {
     const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) return { cancelledRunId: null };
+    this.onSessionCancelling?.(sessionId);
     return this.commands.cancel(sessionId);
   }
 
@@ -591,6 +595,7 @@ export class PiAdapter implements SessionHost {
     editedMentions?: MessageMention[],
     editedSkills?: SelectedSkill[],
     clearReplyTo?: boolean,
+    clearLocation?: boolean,
   ): Promise<EditMessageResponse> {
     const row = this.#store.sessions.getSessionRow(sessionId);
     if (!row) throw notFound("That session does not exist.");
@@ -650,6 +655,7 @@ export class PiAdapter implements SessionHost {
       // Retry keeps the skills, each at the version the message was sent with; Edit may drop them or keep a subset.
       const skills = editedSkills ?? original.selectedSkills?.map(({ id, version }) => ({ id, version }));
       const keptReply = !clearReplyTo && original.replyTo ? original.replyTo : undefined;
+      const keptLocation = !clearLocation && original.location ? original.location : undefined;
       const replyTarget = keptReply ? await this.views.findItem(sessionId, keptReply.messageId) : undefined;
       const replyToModelBlock = keptReply ? formatReplyModelBlock(sessionId, keptReply, replyTarget) : undefined;
       const previousAnnounced = row.workspace_announced;
@@ -666,6 +672,7 @@ export class PiAdapter implements SessionHost {
             ...(mentions ? { mentions } : {}),
             ...(skills?.length ? { selectedSkills: skills } : {}),
             ...(keptReply ? { replyTo: keptReply, ...(replyToModelBlock ? { replyToModelBlock } : {}) } : {}),
+            ...(keptLocation ? { location: keptLocation } : {}),
             // Keep the displayed title until a successful retry can replace the first-message placeholder.
             ...(first ? { openingRewind: retryOpeningTitle ? "retry" : "keep" } : {}),
           },

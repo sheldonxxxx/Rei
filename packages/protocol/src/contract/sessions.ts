@@ -158,6 +158,7 @@ export const EditMessageRequestSchema = obj({
   mentions: opt(arr(MessageMentionSchema)),
   selectedSkills: opt(arr(SelectedSkillSchema)),
   clearReplyTo: opt(bool()),
+  clearLocation: opt(bool()),
   messageId: str(),
   text: str(),
 });

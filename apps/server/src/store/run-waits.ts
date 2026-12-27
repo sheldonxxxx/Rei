@@ -2,6 +2,7 @@
 // browser calls parked while the user controlled the window. Both come from SQLite rows, so a restart keeps them.
 
 import { approvalWaitSpans } from "./approvals.ts";
+import { locationRequestWaitSpans } from "./location-requests.ts";
 import type { AppStore } from "./store.ts";
 
 /** The browser's tools are the calls that park on a takeover (`browser_open`, `browser_click`, ...). */
@@ -30,7 +31,11 @@ function takeoverWaitSpans(db: AppStore["db"], runId: string): [number, number][
 
 /** Milliseconds the run waited for a person, with time that two waits cover at once counted once. */
 export function runWaitTime(db: AppStore["db"], runId: string): number {
-  const spans = [...approvalWaitSpans(db, runId), ...takeoverWaitSpans(db, runId)]
+  const spans = [
+    ...approvalWaitSpans(db, runId),
+    ...takeoverWaitSpans(db, runId),
+    ...locationRequestWaitSpans(db, runId),
+  ]
     .filter(([from, to]) => to > from)
     .sort((a, b) => a[0] - b[0]);
   let total = 0;

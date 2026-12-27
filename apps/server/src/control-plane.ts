@@ -31,6 +31,7 @@ import { KnowledgeMcpTokenStore } from "./knowledge/mcp-tokens.ts";
 import { KNOWLEDGE_FUSION, KnowledgeMeaning } from "./knowledge/meaning.ts";
 import { KnowledgeService } from "./knowledge/service.ts";
 import { LibraryService } from "./library/service.ts";
+import { LocationService } from "./location/service.ts";
 import { ConnectorToolDirectory } from "./mcp/connector-tools.ts";
 import { DEFAULT_MCP_CALL_TIMEOUT_MS, McpService } from "./mcp/service.ts";
 import type { MediaWorker } from "./media/types.ts";
@@ -290,6 +291,8 @@ export interface ControlPlane {
   workspaces: WorkspaceManager | undefined;
   /** The browser and its takeovers and live view; undefined when it is off. */
   browser: { service: BrowserService; takeovers: TakeoverService; live: LiveHub } | undefined;
+  /** Device location requests for `get_location`. */
+  location: LocationService;
   /** The profile docs, the history index and search. */
   memory: MemoryService;
   /** Knowledge: shared long-term pages. */
@@ -433,6 +436,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   );
   const sessionHost: SessionHostRef = { current: undefined };
   const browserRef: BrowserRef = { current: undefined };
+  const locationRef: { current: LocationService | undefined } = { current: undefined };
   const takeoverStore = new TakeoverStore(store);
   const savedEmbeddingJson = db.get<{ value: string }>("SELECT value FROM meta WHERE key = 'embedding_setup'")?.value;
   const savedEmbedding = savedEmbeddingJson
@@ -516,6 +520,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     approvals,
     catalog,
     browser: browserRef,
+    location: locationRef,
     ...(deps.images ? { images: deps.images } : {}),
     ...(deps.media ? { media: deps.media } : {}),
     memory,
@@ -575,6 +580,14 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     attachments,
     new SkillPreparer({ skills: skillStore, plugins, workspaces }),
   );
+  const locationService = new LocationService({ store, approvals, trees, log });
+  locationRef.current = locationService;
+  adapter.onSessionCancelling = (id) => {
+    void locationService.cancelPending(id);
+  };
+  adapter.onSessionsDeleting = (ids) => {
+    void locationService.cancelPendingForSessions(ids);
+  };
   const spaceFeeds = new SpaceFeedRunner({
     store,
     spaces,
@@ -731,6 +744,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     // The proxy lets the browser out only while someone is using it.
     egress.setBrowserGate(() => service.inUse());
     adapter.onSessionsDeleting = (ids) => {
+      void locationService.cancelPendingForSessions(ids);
       takeovers.cancelForSessions(ids);
       for (const id of ids) void service.closeSession(id);
     };
@@ -882,6 +896,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     androidPasskeyOrigins: config.androidPasskeyOrigins,
     ...(deps.web ? { web: deps.web } : {}),
     ...(browser ? { browser: { service: browser.service, takeovers: browser.takeovers } } : {}),
+    location: locationService,
     ...(config.ssePingMs ? { ssePingMs: config.ssePingMs } : {}),
     ...(config.checkContract ? { checkContract: true } : {}),
   });
@@ -898,6 +913,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     egress,
     workspaces,
     browser,
+    location: locationService,
     memory,
     knowledge,
     knowledgeMcpTokens,

@@ -583,6 +583,7 @@ export function createApi(options: ApiOptions = {}) {
           ? { selectedSkills: context.selectedSkills.map(({ id, version }) => ({ id, version })) }
           : {}),
         ...(context.replyTo ? { replyTo: context.replyTo.messageId } : {}),
+        ...(context.location ? { location: context.location } : {}),
         ...(sendOptions.whenBusy ? { whenBusy: sendOptions.whenBusy } : {}),
       };
       return post<SendMessageResponse>(`/api/sessions/${enc(sessionId)}/messages`, req, {
@@ -635,6 +636,15 @@ export function createApi(options: ApiOptions = {}) {
       post<DecideApprovalResponse>(`/api/approvals/${enc(approvalId)}/decide`, req),
     decideApprovalGroup: (groupId: string, req: DecideApprovalGroupRequest) =>
       post<ApprovalsResponse>(`/api/approval-groups/${enc(groupId)}/decide`, req),
+    resolveLocationRequest: (
+      sessionId: string,
+      requestId: string,
+      req: import("@rei/protocol").ResolveLocationRequest,
+    ) =>
+      post<import("@rei/protocol").ResolveLocationResponse>(
+        `/api/sessions/${enc(sessionId)}/location-requests/${enc(requestId)}`,
+        req,
+      ),
     listGrants: () => request<GrantsResponse>("GET", "/api/grants"),
     revokeGrant: (grantId: string) => request<OkResponse>("DELETE", `/api/grants/${enc(grantId)}`),
 

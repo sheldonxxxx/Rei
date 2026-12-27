@@ -761,6 +761,30 @@ enum APIModels {
     let creator: String
   }
 
+  struct LocationPoint: Decodable, Sendable {
+    let latitude: Double
+    let longitude: Double
+    let accuracyMeters: Double
+    let capturedAt: Int
+    /// One of: coarse, fine.
+    let precision: String
+  }
+
+  struct LocationRequest: Decodable, Sendable {
+    let id: String
+    let sessionId: String
+    let runId: String?
+    let callId: String?
+    let purpose: String
+    /// One of: coarse, fine.
+    let precision: String
+    let autoFulfill: Bool
+    /// One of: pending, resolved, denied, expired, cancelled.
+    let status: String
+    let createdAt: Double
+    let resolvedAt: Double?
+  }
+
   struct McpProviderPreview: Decodable, Sendable {
     let kind: String
     let connectorId: String
@@ -846,6 +870,7 @@ enum APIModels {
     let mentions: [MessageMention]?
     let selectedSkills: [MessageSkill]?
     let replyTo: MessageReference?
+    let location: LocationPoint?
     let `internal`: Bool?
     let id: String
     let sessionId: String

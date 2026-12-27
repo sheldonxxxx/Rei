@@ -13,7 +13,18 @@
 //   it replays them (no snapshot); otherwise it sends a fresh snapshot. Clients must handle both.
 // - The server sends `ping` every 15 s so proxies keep the connection open.
 import type { Takeover } from "./browser.ts";
-import type { Agent, Approval, ErrorInfo, Message, MessageId, Run, RunId, Session, SessionId } from "./entities.ts";
+import type {
+  Agent,
+  Approval,
+  ErrorInfo,
+  LocationRequest,
+  Message,
+  MessageId,
+  Run,
+  RunId,
+  Session,
+  SessionId,
+} from "./entities.ts";
 
 export type Cursor = string;
 
@@ -36,6 +47,8 @@ export interface GlobalSnapshot {
   approvals: Approval[];
   /** Pending and active takeovers in every session, oldest first. */
   takeovers: Takeover[];
+  /** Pending device location requests in every session, oldest first. */
+  locationRequests?: LocationRequest[];
 }
 export interface AgentUpserted {
   type: "agent.upserted";
@@ -63,6 +76,11 @@ export interface ApprovalUpserted {
 export interface TakeoverUpserted {
   type: "takeover.upserted";
   takeover: Takeover;
+}
+/** A device location request was created or changed; once no longer pending, clients drop it. */
+export interface LocationRequestUpserted {
+  type: "location_request.upserted";
+  request: LocationRequest;
 }
 /** Profile docs or the index changed; the Memory page refetches GET /api/memory (and the index status). */
 export interface MemoryChanged {
@@ -106,6 +124,7 @@ export type GlobalEvent =
   | SessionRemoved
   | ApprovalUpserted
   | TakeoverUpserted
+  | LocationRequestUpserted
   | MemoryChanged
   | TriggersChanged
   | SkillsChanged

@@ -1,5 +1,10 @@
 package dev.rei.android.feature.chat
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import dev.rei.android.data.fetchDeviceLocation
+import dev.rei.android.data.hasLocationPermission
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -117,6 +122,7 @@ import dev.rei.android.ui.components.chat.EditMessageSheet
 import dev.rei.android.ui.components.chat.ImageViewer
 import dev.rei.android.ui.components.chat.LibraryAttachmentSheet
 import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
+import dev.rei.android.ui.components.chat.LocationRequestCard
 import dev.rei.android.ui.components.chat.MessageSheet
 import dev.rei.android.ui.components.chat.MessageSheetActions
 import dev.rei.android.ui.components.chat.ModelSheet
@@ -506,12 +512,39 @@ private fun Conversation(
                     }
                 }
             }
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .onSizeChanged { setClearance(with(density) { it.height.toDp() }) },
-                contentAlignment = Alignment.BottomCenter,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                val catalogState by chat.chats.collectAsStateWithLifecycle()
+                val activeSessionId = state.sessionId
+                val pendingLocations = remember(catalogState.locationRequests, activeSessionId) {
+                    catalogState.locationRequests.filter { it.sessionId == activeSessionId && it.status == "pending" }
+                }
+                pendingLocations.forEach { req ->
+                    LocationRequestCard(
+                        request = req,
+                        onResolve = { decision, location ->
+                            chat.resolveLocationRequest(req.sessionId, req.id, decision, location)
+                        },
+                        modifier = Modifier.widthIn(max = ReadingColumn),
+                    )
+                }
+                val locationScope = rememberCoroutineScope()
+                val locationPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { grants ->
+                    if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                    ) {
+                        locationScope.launch {
+                            runCatching { fetchDeviceLocation(context, "fine") }
+                                .onSuccess { chat.setAttachedLocation(it) }
+                        }
+                    }
+                }
                 val catalog = state.models
                 Composer(
                     state = ComposerState(
@@ -533,6 +566,7 @@ private fun Conversation(
                         enabled = state.ready,
                         mentions = state.mentions,
                         replyTo = state.replyTo,
+                        attachedLocation = state.attachedLocation,
                         draftCursor = state.draftCursor,
                         busySendMode = state.busySendMode,
                         referenceError = state.referenceError,
@@ -561,6 +595,22 @@ private fun Conversation(
                     onRemoveContext = chat::removeContext,
                     onClearReply = chat::clearReplyTo,
                     onJumpToReply = chat::focusMessage,
+                    onAttachLocation = {
+                        if (hasLocationPermission(context, "fine")) {
+                            locationScope.launch {
+                                runCatching { fetchDeviceLocation(context, "fine") }
+                                    .onSuccess { chat.setAttachedLocation(it) }
+                            }
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                ),
+                            )
+                        }
+                    },
+                    onRemoveLocation = { chat.setAttachedLocation(null) },
                     replyFocusTick = replyFocusTick,
                     onJumpToApproval = {
                         val pendingId = state.messages.firstOrNull { it.approval?.status == "pending" }?.id

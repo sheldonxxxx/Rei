@@ -699,6 +699,41 @@ export class ApprovalStore {
 
   // ---- standing grants ---------------------------------------------------------------------------------------------
 
+  /** Creates a chat-scoped standing grant (for non-approval consents such as device location). */
+  grantSession(input: {
+    connector: string;
+    operation: string;
+    destination: string | null;
+    sessionId: string;
+    agentId: string;
+    approvalId: string;
+  }): Grant {
+    return this.app.tx(() => {
+      const now = this.#now;
+      this.#db.run(
+        "UPDATE grants SET revoked_at = ? WHERE connector = ? AND operation = ? AND destination IS ? AND length = 'session' AND session_id = ? AND revoked_at IS NULL",
+        now,
+        input.connector,
+        input.operation,
+        input.destination,
+        input.sessionId,
+      );
+      const gid = newId("gnt", now);
+      this.#db.run(
+        "INSERT INTO grants (id, connector, operation, destination, length, session_id, agent_id, expires_at, approval_id, created_at) VALUES (?, ?, ?, ?, 'session', ?, ?, NULL, ?, ?)",
+        gid,
+        input.connector,
+        input.operation,
+        input.destination,
+        input.sessionId,
+        input.agentId,
+        input.approvalId,
+        now,
+      );
+      return toGrant(this.#db.get<GrantRow>("SELECT * FROM grants WHERE id = ?", gid)!);
+    });
+  }
+
   /** A grant in force for this session that covers connector + operation + destination (null matches null). */
   findGrant(input: {
     connector: string;

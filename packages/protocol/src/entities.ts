@@ -392,6 +392,36 @@ export interface MessageContext {
   selectedSkills?: import("./skills.ts").MessageSkill[];
   /** Earlier user or assistant message in the same chat that this message replies to. */
   replyTo?: MessageReference;
+  /** Optional device location attached by the user when sending this message. */
+  location?: LocationPoint;
+}
+
+/** Precision level for a device location point. */
+export type LocationPrecision = "coarse" | "fine";
+
+/** A single device location fix attached to a message or returned to get_location. */
+export interface LocationPoint {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  capturedAt: number;
+  precision: LocationPrecision;
+}
+
+export type LocationRequestStatus = "pending" | "resolved" | "denied" | "expired" | "cancelled";
+
+/** A parked agent request asking an active client for the user's current device location. */
+export interface LocationRequest {
+  id: string;
+  sessionId: SessionId;
+  runId: RunId | null;
+  callId: string | null;
+  purpose: string;
+  precision: LocationPrecision;
+  autoFulfill: boolean;
+  status: LocationRequestStatus;
+  createdAt: number;
+  resolvedAt: number | null;
 }
 
 export interface Message extends MessageContext {

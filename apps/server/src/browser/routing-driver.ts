@@ -7,6 +7,7 @@ import type { Logger } from "../util/log.ts";
 import type { DeviceDownload, DeviceDownloadStart } from "./device-tab-source.ts";
 import type {
   BrowserDriver,
+  BrowserGeolocation,
   BrowserScroll,
   BrowserSnapshot,
   BrowserUploadTarget,
@@ -236,6 +237,10 @@ export class RoutingBrowserDriver implements BrowserDriver {
   }
   focusedField(key: string): Promise<{ role: string; name: string } | null> {
     return this.#for(key).focusedField(key);
+  }
+
+  setGeolocation(key: string, location: BrowserGeolocation | null, origin?: string): Promise<void> {
+    return this.#for(key).setGeolocation?.(key, location, origin) ?? Promise.resolve();
   }
 
   startInspection(key: string, kind: InspectionKind): Promise<() => Promise<void>> {
