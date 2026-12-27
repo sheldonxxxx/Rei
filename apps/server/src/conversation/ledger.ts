@@ -9,6 +9,7 @@ import { defineDoc, type JsonObject } from "@earendil-works/pi-durable";
 import type {
   Attachment,
   ErrorInfo,
+  LocationPoint,
   MessageMention,
   MessageReference,
   MessageSkill,
@@ -101,6 +102,8 @@ export interface InputData {
   selectedSkills?: MessageSkill[];
   /** Earlier user or assistant message in the same session that this message replies to. */
   replyTo?: MessageReference;
+  /** Optional device location attached to this message. */
+  location?: LocationPoint;
   from?: { sessionId: string; title: string };
   surfaceAction?: SurfaceActionRef;
   trigger?: TriggerMessage;

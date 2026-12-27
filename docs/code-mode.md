@@ -38,6 +38,7 @@ Every built-in tool names its callers explicitly (`apps/server/src/pi/callers.ts
 | Namespace | Tools |
 | --- | --- |
 | `clock` | `current_datetime` |
+| `location` | `get_location` |
 | `memory` | memory and history search and edit tools (`search_history`, `history_context`, `memory_add`, `memory_confirm`, …) |
 | `knowledge` | `knowledge_search`, `knowledge_read` and the page-writing tools |
 | `library` | `search_library`, `read_library_file`, `publish_files` and the other library tools |
@@ -62,6 +63,7 @@ Tools with a structured output schema give a script an object, not prose. Everyt
 | Tool | A script gets |
 | --- | --- |
 | `current_datetime` | `{ iso, utc, date, time, weekday, timeZone, utcOffset, timeZoneSource, epochMs }` |
+| `get_location` | `{ latitude, longitude, accuracyMeters, precision, capturedAt }` |
 | `search_history` | `{ hits: [...], note }` |
 | `history_context` | `{ sessionId, title, messages: [...] }` |
 | `knowledge_search` | `{ hits: [...], note? }` |

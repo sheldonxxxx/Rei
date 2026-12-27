@@ -16,6 +16,9 @@ export const ApprovalWake: WakeSignal = defineSignal({ name: "rei.approval", ver
 /** Wakes a browser call parked while the user controls the window: the key is the takeover ID. */
 export const TakeoverEnded: WakeSignal = defineSignal({ name: "rei.takeover", version: 1, schema: obj({}) });
 
+/** Wakes a `get_location` tool call parked waiting for a client to share (or decline) device location. */
+export const LocationWake: WakeSignal = defineSignal({ name: "rei.location", version: 1, schema: obj({}) });
+
 /**
  * What a delivery came to: `ok` (the task holds the wake now, or held one already), `ended` (the call is over, or there
  * is no such task), `invalid` (Pi refused the value), `unavailable` (the tree is not open, or could not be opened).

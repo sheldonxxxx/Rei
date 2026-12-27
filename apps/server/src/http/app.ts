@@ -102,6 +102,7 @@ import {
   removeProviderRoute,
   renameDeviceRoute,
   renamePasskeyRoute,
+  resolveLocationRequestRoute,
   revokeDeviceRoute,
   revokeGrantRoute,
   type SandboxNetworkSettings,
@@ -180,6 +181,7 @@ import { KNOWLEDGE_MCP_ENDPOINT_PATH, type KnowledgeMcpTokenStore } from "../kno
 import { knowledgeRoutes } from "../knowledge/routes.ts";
 import type { KnowledgeService } from "../knowledge/service.ts";
 import { libraryRoutes } from "../library/routes.ts";
+import { type LocationService, validateLocationPoint } from "../location/service.ts";
 import { connectorRoutes } from "../mcp/routes.ts";
 import type { McpService } from "../mcp/service.ts";
 import type { BackgroundMemoryReview } from "../memory/background-review.ts";
@@ -260,6 +262,8 @@ export interface AppDeps {
   storageUsage: StorageUsageService;
   /** The agent computer's browser; absent when it is off: no window, no takeovers. */
   browser?: { service: BrowserService; takeovers: TakeoverService };
+  /** Coordinates device location requests (`POST /api/sessions/:id/location-requests/:requestId`). */
+  location?: LocationService;
   /** The models an agent can be set to (GET /api/models). */
   modelCatalog?: ModelCatalog;
   /** Image models for Settings → Providers → Images (the gateway's GET /image/models). */
@@ -1319,6 +1323,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       selected = { ...selected, attachments: all };
     }
+    const location = b.location !== undefined ? validateLocationPoint(b.location) : undefined;
     const result = await adapter.send({
       sessionId: id,
       requestId,
@@ -1326,6 +1331,7 @@ export function createApp(deps: AppDeps): Hono {
       ...selected,
       ...(selectedSkills.length ? { selectedSkills } : {}),
       ...(replyTo ? { replyTo, ...(replyToModelBlock ? { replyToModelBlock } : {}) } : {}),
+      ...(location ? { location } : {}),
       ...(b.whenBusy ? { whenBusy: b.whenBusy } : {}),
     });
     return { messageId: result.messageId, runId: result.runId };
@@ -1377,7 +1383,7 @@ export function createApp(deps: AppDeps): Hono {
       const kept = original?.selectedSkills?.map(({ id, version }) => ({ id, version })) ?? [];
       await adapter.checkSkills(param(c, "id"), kept);
     }
-    return adapter.editMessage(param(c, "id"), b.messageId, b.text, mentions, skills, b.clearReplyTo);
+    return adapter.editMessage(param(c, "id"), b.messageId, b.text, mentions, skills, b.clearReplyTo, b.clearLocation);
   });
   mountRoute(app, switchVersionRoute, contract, async (c, { body }) => {
     await adapter.switchVersion(param(c, "id"), body);
@@ -1466,6 +1472,10 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, decideApprovalGroupRoute, contract, async (c, { body }) => ({
     approvals: await adapter.approvals.decideGroup(param(c, "id"), body),
   }));
+  mountRoute(app, resolveLocationRequestRoute, contract, async (c, { body }) => {
+    if (!deps.location) throw new HttpError(503, "unavailable", "Device location is unavailable.");
+    return { request: await deps.location.resolve(param(c, "id"), param(c, "requestId"), body) };
+  });
   mountRoute(app, grantsRoute, contract, () => ({ grants: adapter.approvals.grants() }));
   mountRoute(app, revokeGrantRoute, contract, (c) => {
     adapter.approvals.revokeGrant(param(c, "id"));
@@ -1488,6 +1498,7 @@ export function createApp(deps: AppDeps): Hono {
         sessions: query.paged === "1" ? store.sessions.sessionSeed() : store.sessions.listSessions(),
         approvals: adapter.approvals.list(),
         takeovers: deps.browser?.takeovers.list() ?? [],
+        locationRequests: store.locationRequests.listPending(),
       }),
     }),
   );

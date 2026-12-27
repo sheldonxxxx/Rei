@@ -38,6 +38,11 @@ export interface Viewport {
   width: number;
   height: number;
 }
+export interface BrowserGeolocation {
+  latitude: number;
+  longitude: number;
+  accuracyMeters?: number;
+}
 export interface HtmlPreviewOptions {
   html: string;
   width: number;
@@ -285,6 +290,8 @@ export interface BrowserDriver {
   setDownloadLimitBytes?(limit: () => number): void;
   /** Refuse navigations (documents and frames) for which this returns false; null: no guard. */
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void;
+  /** Override (or clear with null) geolocation for this window only; optional origin grants permission in container Chromium. */
+  setGeolocation?(key: string, location: BrowserGeolocation | null, origin?: string): Promise<void>;
 
   // ---- live view and takeover -----------------------------------------------------------------------------------
   /** JPEG frames of the window's page area; the returned function stops it. Frames are acknowledged by the driver. */

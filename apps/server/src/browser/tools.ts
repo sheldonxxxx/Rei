@@ -6,7 +6,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, section } from "@earendil-works/pi-durable";
-import { arr, bool, int, lit, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
+import { arr, bool, int, lit, nullable, num, obj, opt, type Static, str, union } from "@earendil-works/pi-schema";
 import type { ActionClass, TaintLabel } from "@rei/protocol";
 import type { WorkspaceManager } from "../exec/workspaces.ts";
 import type { LibraryService } from "../library/service.ts";
@@ -585,12 +585,16 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
         const found = deviceFor(a);
         return found && !("error" in found) ? { deviceId: found.deviceId } : found;
       },
-      // The URL can carry private data out. Strict still evaluates this as a send after a private read.
-      classFor: (_a: unknown, taint: readonly TaintLabel[]) => (taint.includes("private") ? "send" : "read_external"),
-      summary: (a: { url?: string; on?: string }) => {
+      // The URL or explicit geolocation override can carry private data out. Strict evaluates both as a send.
+      classFor: (a: { geolocation?: unknown }, taint: readonly TaintLabel[]) =>
+        taint.includes("private") || a.geolocation != null ? "send" : "read_external",
+      summary: (a: { url?: string; on?: string; geolocation?: unknown }) => {
         const found = deviceFor(a);
         const where = found && !("error" in found) ? `${found.browser} on ${found.label}` : "the browser";
-        return a.url ? `Open ${clip(String(a.url), 250)} in ${where}` : `Use the tab lent in ${where}`;
+        const locNote = a.geolocation != null ? " (with location)" : "";
+        return a.url
+          ? `Open ${clip(String(a.url), 250)} in ${where}${locNote}`
+          : `Use the tab lent in ${where}${locNote}`;
       },
     }),
     {
@@ -612,6 +616,15 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             maxLength: 120,
           }),
         ),
+        geolocation: opt(
+          nullable(
+            obj({
+              latitude: num({ minimum: -90, maximum: 90 }),
+              longitude: num({ minimum: -180, maximum: 180 }),
+              accuracy_m: opt(num({ minimum: 0 })),
+            }),
+          ),
+        ),
       }),
       execute: async (args, api, abort) => {
         const session = sessionOf(api.conversationId);
@@ -621,11 +634,27 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
           if (!args.url) {
             if (!device) throw new BrowserError("Give a url, or on with the device whose tab the user lent you.");
             await browser.acquire(sessionId, abort.abortSignal, device.deviceId, true);
+            if (args.geolocation === null) {
+              await browser.setGeolocation(sessionId, null);
+            }
             return look(sessionId, 0, abort.abortSignal, undefined, "text");
           }
           const url = parseFetchUrl(args.url);
           await browser.acquire(sessionId, abort.abortSignal, device?.deviceId);
           browser.allowHost(sessionId, hostOf(url));
+          if (args.geolocation) {
+            await browser.setGeolocation(
+              sessionId,
+              {
+                latitude: args.geolocation.latitude,
+                longitude: args.geolocation.longitude,
+                ...(args.geolocation.accuracy_m !== undefined ? { accuracyMeters: args.geolocation.accuracy_m } : {}),
+              },
+              url.origin,
+            );
+          } else if (args.geolocation === null || browser.geolocationOrigin(sessionId) !== url.origin) {
+            await browser.setGeolocation(sessionId, null);
+          }
           await browser.run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, url.href));
           return look(sessionId, 0, abort.abortSignal, undefined, "text");
         });

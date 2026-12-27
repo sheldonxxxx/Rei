@@ -1573,12 +1573,38 @@ function addSpaceFeedBackoff(db: Db): void {
   if (!columns.has("next_attempt_at")) db.exec("ALTER TABLE space_feeds ADD COLUMN next_attempt_at INTEGER");
 }
 
+/** Pending and resolved device location requests for `get_location`. */
+function addLocationRequests(db: Db): void {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS location_requests (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  session_id TEXT NOT NULL,
+  run_id TEXT,
+  call_id TEXT,
+  task_id TEXT,
+  purpose TEXT NOT NULL,
+  precision TEXT NOT NULL,
+  auto_fulfill INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL,
+  location_json TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS location_requests_session_status ON location_requests (session_id, status);
+CREATE INDEX IF NOT EXISTS location_requests_task ON location_requests (session_id, task_id);
+`);
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
   { id: 3, name: "an agent's home chat model", up: addAgentHomeModel },
   { id: 4, name: "indexes to find which steps use a trace file", up: addTraceBlobIndexes },
   { id: 5, name: "waits between the tries of a failing Space feed", up: addSpaceFeedBackoff },
+  { id: 6, name: "device location requests", up: addLocationRequests },
 ];
 
 /**

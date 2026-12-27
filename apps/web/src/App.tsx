@@ -347,8 +347,11 @@ export function Main({
     if (sessionId && global.removedSessionIds?.includes(sessionId)) handleRemoved(sessionId);
   }, [global.removedSessionIds, sessionId, handleRemoved]);
 
-  // Keep pending approvals and takeovers visible in the browser tab.
-  const waiting = global.approvals.length + global.takeovers.filter((t) => t.status === "pending").length;
+  // Keep pending approvals, takeovers, and location requests visible in the browser tab.
+  const waiting =
+    global.approvals.length +
+    global.takeovers.filter((t) => t.status === "pending").length +
+    global.locationRequests.length;
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ${APP_TITLE}` : APP_TITLE;
   }, [waiting]);
@@ -509,6 +512,7 @@ export function Main({
                   focusMessageId={messageId}
                   knowledgeRev={pageRev.knowledge}
                   onKnowledgeOpenChange={setKnowledgePreviewOpen}
+                  locationRequests={global.locationRequests}
                 />
               ) : (
                 <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center">

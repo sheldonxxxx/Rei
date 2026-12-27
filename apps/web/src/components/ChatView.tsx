@@ -2,6 +2,7 @@ import type {
   Agent,
   DecideApprovalRequest,
   EndTakeoverRequest,
+  LocationRequest,
   Message,
   MessageContext,
   MessageReference,
@@ -57,6 +58,7 @@ import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
 import { KnowledgeQuickView } from "./KnowledgeQuickView.tsx";
+import { LocationRequestCard } from "./LocationRequestCard.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow } from "./MemoryCards.tsx";
 import type { FullHandlers, MemoryHandlers } from "./MessageItem.tsx";
@@ -98,6 +100,8 @@ interface Props {
   knowledgeRev?: number | undefined;
   /** Called synchronously when the Knowledge quick-view panel opens or closes. */
   onKnowledgeOpenChange?: ((open: boolean) => void) | undefined;
+  /** Pending device location requests for this session (from the global stream). */
+  locationRequests?: LocationRequest[] | undefined;
 }
 
 const BOTTOM_SLACK = 80;
@@ -155,6 +159,7 @@ export function ChatView({
   focusMessageId,
   knowledgeRev,
   onKnowledgeOpenChange,
+  locationRequests,
 }: Props) {
   const { state, dispatch, status, loadEarlier, loadingEarlier } = useSessionStream(api, sessionId, onUnauthorized);
   const [continuing, setContinuing] = useState(false);
@@ -1365,6 +1370,17 @@ export function ChatView({
               )}
               {/* Anchored to the composer's top edge, so it clears the composer whatever height the composer is. */}
               <div className="relative">
+                {(locationRequests ?? [])
+                  .filter((r) => r.sessionId === sessionId && r.status === "pending")
+                  .map((req) => (
+                    <LocationRequestCard
+                      key={req.id}
+                      request={req}
+                      onResolve={async (requestId, body) => {
+                        await api.resolveLocationRequest(sessionId, requestId, body);
+                      }}
+                    />
+                  ))}
                 {showJump && (
                   <Tip label="Jump to latest">
                     <Button

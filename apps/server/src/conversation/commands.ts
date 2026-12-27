@@ -8,6 +8,7 @@ import type { JsonValue } from "@earendil-works/chord/json";
 import { InboxDoc, type InboxState, type UserInput } from "@earendil-works/pi-durable";
 import type {
   Attachment,
+  LocationPoint,
   MessageMention,
   MessageReference,
   MessageSender,
@@ -20,6 +21,7 @@ import type {
 } from "@rei/protocol";
 import type { AttachmentService } from "../attachments/service.ts";
 import { sameWorkspaceFolder, workspaceNoticeText } from "../devices/exec-backend.ts";
+import { formatLocationModelBlock } from "../location/service.ts";
 import { resolveTimeZone } from "../pi/clock-context.ts";
 import type { OpenTree, TreeManager, TreeSession } from "../pi/trees.ts";
 import type { SkillPreparer } from "../skills/prepare.ts";
@@ -66,6 +68,8 @@ export interface AdmitInput {
   replyTo?: MessageReference;
   /** Preformatted quote block prepended to model input when `replyTo` is set. */
   replyToModelBlock?: string;
+  /** Optional device location attached by the user when sending this message. */
+  location?: LocationPoint;
   from?: MessageSender;
   surfaceAction?: SurfaceActionRef;
   trigger?: TriggerMessage;
@@ -213,6 +217,7 @@ export class ConversationCommands {
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(skills.length ? { selectedSkills: skills } : {}),
         ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        ...(input.location ? { location: input.location } : {}),
         ...(input.from ? { from: input.from } : {}),
         ...(input.surfaceAction ? { surfaceAction: input.surfaceAction } : {}),
         ...(input.trigger ? { trigger: input.trigger } : {}),
@@ -271,6 +276,16 @@ export class ConversationCommands {
           });
           return { runId, messageId: userItemId(runId), created: true };
         }
+      }
+      if (input.location) {
+        store.sessions.addTaint(row.id, ["private"]);
+        const block = formatLocationModelBlock(input.location);
+        content =
+          typeof content === "string"
+            ? `${content}\n\n${block}`
+            : content[0]?.type === "text"
+              ? [...content, { type: "text", text: `\n\n${block}` }]
+              : [...content, { type: "text", text: block }];
       }
       if (input.replyToModelBlock) {
         const prefix = `${input.replyToModelBlock}\n\n`;

@@ -305,6 +305,8 @@ export interface EditMessageRequest {
   selectedSkills?: import("./skills.ts").SelectedSkill[];
   /** When true, drops the original message's replyTo reference on edit; omitted/false preserves it. */
   clearReplyTo?: boolean;
+  /** When true, drops the original message's attached location on edit; omitted/false preserves it. */
+  clearLocation?: boolean;
   messageId: MessageId;
   text: string;
 }

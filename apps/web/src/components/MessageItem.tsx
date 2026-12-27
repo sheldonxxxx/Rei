@@ -10,6 +10,7 @@ import type { ReplyPiece } from "../lib/approvals.ts";
 import { attachmentUrl, changedDraft, isPreviewImage } from "../lib/composer.ts";
 import { fileContentUrl, libraryHref, versionAttachment } from "../lib/library.ts";
 import { linkify } from "../lib/linkify.ts";
+import { formatLocationCoords, formatLocationSummary } from "../lib/location.ts";
 import { imageEmbeds } from "../lib/markdown.ts";
 import { useArrival } from "../lib/motion.tsx";
 import { isApprovalEcho } from "../lib/policy.ts";
@@ -735,6 +736,14 @@ function UserItem({
           />
         )}
         <MessageSkillChips skills={message.selectedSkills} />
+        {message.location && (
+          <Tip label={formatLocationCoords(message.location)}>
+            <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-current/15 px-2 py-0.5 text-xs opacity-85">
+              <Icon name="mapPin" size="xs" />
+              <span>{formatLocationSummary(message.location)}</span>
+            </div>
+          </Tip>
+        )}
         <UserText text={message.text} mentions={message.mentions} />
         <MessageAttachments sessionId={message.sessionId} attachments={message.attachments} />
       </div>

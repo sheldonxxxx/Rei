@@ -844,6 +844,32 @@ data class LibraryVersion(
 )
 
 @Serializable
+data class LocationPoint(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Double,
+    val capturedAt: Long,
+    /** One of: coarse, fine. */
+    val precision: String,
+)
+
+@Serializable
+data class LocationRequest(
+    val id: String,
+    val sessionId: String,
+    val runId: String?,
+    val callId: String?,
+    val purpose: String,
+    /** One of: coarse, fine. */
+    val precision: String,
+    val autoFulfill: Boolean,
+    /** One of: pending, resolved, denied, expired, cancelled. */
+    val status: String,
+    val createdAt: Double,
+    val resolvedAt: Double?,
+)
+
+@Serializable
 data class McpProviderPreview(
     val kind: String,
     val connectorId: String,
@@ -936,6 +962,7 @@ data class Message(
     val mentions: List<MessageMention>? = null,
     val selectedSkills: List<MessageSkill>? = null,
     val replyTo: MessageReference? = null,
+    val location: LocationPoint? = null,
     val internal: Boolean? = null,
     val id: String,
     val sessionId: String,

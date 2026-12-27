@@ -31,6 +31,8 @@ final class Workspace: Identifiable {
   var skills: [String: [Value]] = [:]
   var mentions: [String: [Value]] = [:]
   var replyTo: [String: MessageReference] = [:]
+  var attachedLocation: [String: LocationPointData] = [:]
+  var locationRequests: [LocationRequestItem] = []
   var generation = UUID()
   var conversation: Conversation?
   var history: [Message] = []
@@ -206,6 +208,7 @@ final class Workspace: Identifiable {
       if !valid.isEmpty { payload["mentions"] = .array(valid) }
     }
     if let ref = replyTo[id] { payload["replyTo"] = .string(ref.messageId) }
+    if let loc = attachedLocation[id] { payload["location"] = loc.toValue() }
     let requestID = retry[id].flatMap { $0.payload == payload ? $0.id : nil } ?? UUID().uuidString
     retry[id] = (payload, requestID)
     payload["requestId"] = .string(requestID)
@@ -215,9 +218,21 @@ final class Workspace: Identifiable {
       skills[id] = nil
       mentions[id] = nil
       replyTo[id] = nil
+      attachedLocation[id] = nil
       retry[id] = nil
       await refresh()
     }
+  }
+
+  func resolveLocationRequest(
+    sessionId: String,
+    requestId: String,
+    decision: String,
+    location: LocationPointData?
+  ) async throws {
+    var body: Value = ["decision": .string(decision)]
+    if let location { body["location"] = location.toValue() }
+    _ = try await api.call("sessions/\(sessionId)/location-requests/\(requestId)", method: "POST", body: body)
   }
 
   func upload(_ urls: [URL], to id: String) async {
@@ -282,6 +297,9 @@ final class Workspace: Identifiable {
         runningSessions = Set(all.filter { $0.status == "running" }.map(\.id))
       }
       if let all = try? event["agents"].decoded([Agent].self) { agents = all }
+      if let all = try? event["locationRequests"].decoded([LocationRequestItem].self) {
+        locationRequests = all.filter { $0.status == "pending" }
+      }
     case "session.upserted":
       guard let chat = try? event["session"].decoded(Chat.self) else { return }
       // The foreground stream may have already updated the sidebar row.
@@ -301,6 +319,7 @@ final class Workspace: Identifiable {
       let id = event["sessionId"].text
       runningSessions.remove(id)
       chats.removeAll { $0.id == id }
+      locationRequests.removeAll { $0.sessionId == id }
       if selection == id { selection = agent?.homeSessionId }
     case "approval.upserted":
       if categories["approvals"] != .bool(false) && event["approval"]["status"] == "pending" {
@@ -309,6 +328,16 @@ final class Workspace: Identifiable {
     case "takeover.upserted":
       if categories["takeovers"] != .bool(false) && event["takeover"]["status"] == "pending" {
         notify(event["takeover"]["sessionId"].text, "Browser takeover requested")
+      }
+    case "location_request.upserted":
+      if let item = try? event["request"].decoded(LocationRequestItem.self) {
+        locationRequests.removeAll { $0.id == item.id }
+        if item.status == "pending" {
+          locationRequests.append(item)
+          if categories["approvals"] != .bool(false) && !item.autoFulfill {
+            notify(item.sessionId, "Location requested")
+          }
+        }
       }
     case "spaces.changed": Task { await loadPins() }
     case "agent.upserted":

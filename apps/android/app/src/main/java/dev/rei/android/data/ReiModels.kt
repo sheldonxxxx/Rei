@@ -98,6 +98,8 @@ data class Message(
     val skills: List<SkillOption> = emptyList(),
     /** Earlier user or assistant message in the same chat that this message replies to. */
     val replyTo: MessageReference? = null,
+    /** Optional device location attached to this message. */
+    val location: LocationFix? = null,
     /** True when written by another session's agent (brief/follow-up) rather than the user. */
     val isBrief: Boolean = false,
 )
@@ -200,6 +202,16 @@ data class MessageVersions(val index: Int, val count: Int)
 
 data class TakeoverInfo(val id: String, val status: String, val reason: String?, val title: String?, val url: String?)
 
+data class LocationRequestInfo(
+    val id: String,
+    val sessionId: String,
+    val purpose: String,
+    val precision: String,
+    val autoFulfill: Boolean,
+    val status: String,
+    val createdAt: Long,
+)
+
 sealed interface MessagePart {
     /** [at] is when the agent began writing it, if the server says. */
     data class Text(val text: String, val at: Long? = null) : MessagePart
@@ -290,6 +302,8 @@ sealed interface GlobalEvent {
         val approvals: List<ReiApproval> = emptyList(),
         /** Sessions with a browser takeover waiting for the user. */
         val takeoverSessionIds: Set<String> = emptySet(),
+        /** Pending device location requests across sessions. */
+        val locationRequests: List<LocationRequestInfo> = emptyList(),
     ) : GlobalEvent
 
     /** An approval was created or changed; once it is no longer pending it leaves the waiting list. */
@@ -297,6 +311,9 @@ sealed interface GlobalEvent {
 
     /** A takeover was created or changed; [open] while it is pending or active. */
     data class TakeoverUpserted(val id: String, val sessionId: String, val open: Boolean) : GlobalEvent
+
+    /** A device location request was created or changed; once no longer pending it leaves the list. */
+    data class LocationRequestUpserted(val request: LocationRequestInfo) : GlobalEvent
 
     /**
      * A change notice with no payload: `background.changed`, `triggers.changed`, `memory.changed`. Pages that show those
@@ -385,6 +402,7 @@ internal fun ApiMessage.toMessage() = Message(
     mentions = mentions.orEmpty().mapNotNull { it.toMention() },
     skills = selectedSkills.orEmpty().map { SkillOption(it.id, it.name, "", it.version.toInt()) },
     replyTo = replyTo?.let { MessageReference(it.messageId, it.role, it.preview) },
+    location = location?.let { LocationFix(it.latitude, it.longitude, it.accuracyMeters, it.capturedAt.toLong(), it.precision) },
     isBrief = from != null,
 )
 

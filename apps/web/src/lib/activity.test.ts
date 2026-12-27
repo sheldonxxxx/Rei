@@ -34,4 +34,7 @@ describe("activityIcon", () => {
   it("uses the clock icon for current_datetime", () => {
     expect(activityIcon(toolStep({ toolName: "current_datetime" }))).toBe("clock");
   });
+  it("uses the mapPin icon for get_location", () => {
+    expect(activityIcon(toolStep({ toolName: "get_location" }))).toBe("mapPin");
+  });
 });

@@ -36,6 +36,16 @@ struct ConversationView: View {
       if let view = model.conversation {
         ChatOrigin(model: model, session: view.session)
         Transcript(model: model, room: room)
+        ForEach(model.locationRequests.filter { $0.sessionId == id && $0.status == "pending" }) { req in
+          LocationRequestCard(request: req) { decision, location in
+            try await model.resolveLocationRequest(
+              sessionId: req.sessionId,
+              requestId: req.id,
+              decision: decision,
+              location: location
+            )
+          }
+        }
         Composer(model: model, id: id, view: view, room: room)
       } else {
         ProgressView("Opening chat…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -465,6 +475,12 @@ private struct ChatMessageRow: View {
               )
             }
             skillChips
+            if let loc = LocationPointData.from(message.location) {
+              Label(loc.formatSummary(), systemImage: "location.fill")
+                .font(.caption)
+                .foregroundStyle(Ink.support)
+                .help(loc.formatCoords())
+            }
             if !message.text.isEmpty { ChatPlainText(text: message.text, mentions: message.mentions ?? [], model: model) }
             attachments
           }

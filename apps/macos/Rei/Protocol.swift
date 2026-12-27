@@ -110,6 +110,80 @@ struct Approval: Decodable, Identifiable {
   }
 }
 
+struct LocationPointData: Codable, Equatable {
+  let latitude: Double
+  let longitude: Double
+  let accuracyMeters: Double
+  let capturedAt: Int64
+  let precision: String  // "coarse" or "fine"
+
+  func roundCoarse() -> LocationPointData {
+    let lat = (latitude * 100).rounded() / 100
+    let lon = (longitude * 100).rounded() / 100
+    return LocationPointData(
+      latitude: lat,
+      longitude: lon,
+      accuracyMeters: max(1000, accuracyMeters),
+      capturedAt: capturedAt,
+      precision: "coarse"
+    )
+  }
+
+  func formatSummary() -> String {
+    let acc: String
+    if accuracyMeters >= 1000 {
+      let km = ((accuracyMeters / 100).rounded()) / 10
+      acc = "~\(km) km"
+    } else {
+      acc = "~\(Int(accuracyMeters.rounded()))m"
+    }
+    return precision == "coarse" ? "Approx. location · \(acc)" : "Location · \(acc)"
+  }
+
+  func formatCoords() -> String {
+    let format = precision == "coarse" ? "%.2f, %.2f (±%.0fm)" : "%.5f, %.5f (±%.0fm)"
+    return String(format: format, latitude, longitude, accuracyMeters)
+  }
+
+  func toValue() -> Value {
+    [
+      "latitude": .number(latitude),
+      "longitude": .number(longitude),
+      "accuracyMeters": .number(accuracyMeters),
+      "capturedAt": .number(Double(capturedAt)),
+      "precision": .string(precision),
+    ]
+  }
+
+  static func from(_ value: Value?) -> LocationPointData? {
+    guard let value,
+      case .number(let lat) = value["latitude"],
+      case .number(let lon) = value["longitude"],
+      case .number(let acc) = value["accuracyMeters"]
+    else { return nil }
+    let capturedAt: Int64
+    if case .number(let ts) = value["capturedAt"] {
+      capturedAt = Int64(ts)
+    } else {
+      capturedAt = 0
+    }
+    let precision = value["precision"].text.isEmpty ? "fine" : value["precision"].text
+    return LocationPointData(
+      latitude: lat,
+      longitude: lon,
+      accuracyMeters: max(0, acc),
+      capturedAt: capturedAt,
+      precision: precision
+    )
+  }
+}
+
+struct LocationRequestItem: Decodable, Identifiable, Equatable {
+  let id, sessionId, purpose, precision, status: String
+  let autoFulfill: Bool
+  let createdAt: Double?
+}
+
 struct MessageReference: Decodable, Equatable {
   let messageId, role, preview: String
 
@@ -157,6 +231,7 @@ struct Message: Decodable, Identifiable {
   var thinking: [String]?
   let mentions, selectedSkills: [Value]?
   let replyTo: MessageReference?
+  let location: Value?
   let from, report, trigger, memory, surfaceAction: Value?
   /// On a piece of a reply cut at its approval cards: the reply's own id, which Branch and Fork act on.
   var replyID: String?
@@ -207,7 +282,8 @@ struct Message: Decodable, Identifiable {
   }
 
   private enum RawKeys: String, CodingKey {
-    case approval, parts, versions, takeover, mentions, selectedSkills, from, report, trigger, memory, surfaceAction
+    case approval, parts, versions, takeover, mentions, selectedSkills, location, from, report, trigger, memory,
+      surfaceAction
   }
 
   /// Read with the generated contract model (`APIModels.Message`), so a field the contract requires must be there and
@@ -244,6 +320,7 @@ struct Message: Decodable, Identifiable {
     replyTo = message.replyTo.map {
       MessageReference(messageId: $0.messageId, role: $0.role, preview: $0.preview)
     }
+    location = try raw.decodeIfPresent(Value.self, forKey: .location)
     from = try raw.decodeIfPresent(Value.self, forKey: .from)
     report = try raw.decodeIfPresent(Value.self, forKey: .report)
     trigger = try raw.decodeIfPresent(Value.self, forKey: .trigger)

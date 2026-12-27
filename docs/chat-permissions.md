@@ -10,6 +10,7 @@ The same three levels and the same table apply to every kind of session: a chat,
 | Search the web or fetch public pages, including after reading private data | Ask | Automatic | Automatic |
 | Open a URL in the browser, including after reading private data | Ask | Automatic | Automatic |
 | Use your own browser on a linked device | Ask once per chat | Ask once per chat | Automatic |
+| Share device location | Ask once per chat | Ask once per chat | Automatic |
 | Read files in a folder a linked device lends | Automatic | Automatic | Automatic |
 | Write or edit files there, or run a command in the device's sandbox | Ask | Automatic | Automatic |
 | Run a command outside the device's sandbox | Ask | Ask | Automatic |

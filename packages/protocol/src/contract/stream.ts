@@ -14,6 +14,7 @@ import {
   AgentSchema,
   ApprovalSchema,
   ErrorInfoSchema,
+  LocationRequestSchema,
   MessageSchema,
   RunSchema,
   SessionSchema,
@@ -43,6 +44,7 @@ export const GlobalSnapshotSchema = named(
     sessions: arr(SessionSchema),
     approvals: arr(ApprovalSchema),
     takeovers: arr(TakeoverSchema),
+    locationRequests: opt(arr(LocationRequestSchema)),
   }),
 );
 
@@ -56,6 +58,7 @@ export const GlobalEventSchema = union([
   SessionRemovedSchema,
   obj({ type: lit("approval.upserted"), approval: ApprovalSchema }),
   obj({ type: lit("takeover.upserted"), takeover: TakeoverSchema }),
+  obj({ type: lit("location_request.upserted"), request: LocationRequestSchema }),
   obj({ type: lit("memory.changed"), what: oneOf(["lines", "index"]) }),
   obj({ type: lit("triggers.changed"), triggerId: nullable(str()) }),
   obj({ type: lit("skills.changed") }),

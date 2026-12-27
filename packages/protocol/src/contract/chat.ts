@@ -22,6 +22,8 @@ import type {
   PushUnsubscribeRequest,
   ReadMarker,
   ReadMarkerResponse,
+  ResolveLocationRequest,
+  ResolveLocationResponse,
   SendMessageRequest,
   SendMessageResponse,
   SessionDetailResponse,
@@ -40,6 +42,8 @@ import {
   DeviceWorkspaceSchema,
   FileReferenceSchema,
   GrantLengthSchema,
+  LocationPointSchema,
+  LocationRequestSchema,
   MessageMentionSchema,
   MessageSchema,
   ProfileInputSchema,
@@ -121,10 +125,20 @@ export const SendMessageRequestSchema = obj({
         "Transcript item id of an earlier user or assistant message in this session that this message replies to.",
     }),
   ),
+  location: opt(LocationPointSchema),
 });
 true satisfies Same<Static<typeof SendMessageRequestSchema>, SendMessageRequest>;
 export const SendMessageResponseSchema = obj({ messageId: str(), runId: str() });
 true satisfies Same<Static<typeof SendMessageResponseSchema>, SendMessageResponse>;
+
+export const ResolveLocationRequestSchema = obj({
+  decision: oneOf(["allow_once", "allow_chat", "deny"]),
+  location: opt(LocationPointSchema),
+  error: opt(str({ maxLength: 300 })),
+});
+true satisfies Same<Static<typeof ResolveLocationRequestSchema>, ResolveLocationRequest>;
+export const ResolveLocationResponseSchema = obj({ request: LocationRequestSchema });
+true satisfies Same<Static<typeof ResolveLocationResponseSchema>, ResolveLocationResponse>;
 
 export const CancelResponseSchema = obj({ cancelledRunId: nullable(str()) });
 true satisfies Same<Static<typeof CancelResponseSchema>, CancelResponse>;
@@ -460,6 +474,16 @@ export const testNotificationsRoute = defineRoute({
   status: 204,
 });
 
+export const resolveLocationRequestRoute = defineRoute({
+  method: "POST",
+  path: "/api/sessions/:id/location-requests/:requestId",
+  tag: "chat",
+  summary: "Resolve a pending device location request (share once, share for this chat, or deny).",
+  description: 'Errors: "not_found", "already_resolved", "bad_location".',
+  body: ResolveLocationRequestSchema,
+  response: ResolveLocationResponseSchema,
+});
+
 export const chatRoutes = [
   listAgentsRoute,
   updateCompanionRoute,
@@ -482,6 +506,7 @@ export const chatRoutes = [
   listApprovalsRoute,
   decideApprovalRoute,
   decideApprovalGroupRoute,
+  resolveLocationRequestRoute,
   pushKeyRoute,
   pushSubscribeRoute,
   pushUnsubscribeRoute,

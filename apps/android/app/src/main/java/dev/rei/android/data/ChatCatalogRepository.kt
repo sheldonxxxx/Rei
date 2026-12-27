@@ -29,6 +29,7 @@ data class ChatCatalogState(
     val sessionId: String? = null,
     val waitingApprovals: List<ReiApproval> = emptyList(),
     val takeoverSessionIds: Set<String> = emptySet(),
+    val locationRequests: List<LocationRequestInfo> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
     val removedSessionIds: Set<String> = emptySet(),
@@ -168,6 +169,7 @@ class ChatCatalogRepository(
                         historyLoaded = true,
                         waitingApprovals = event.approvals.filterNot { approval -> approval.sessionId in it.removedSessionIds },
                         takeoverSessionIds = event.takeoverSessionIds - it.removedSessionIds,
+                        locationRequests = event.locationRequests.filterNot { req -> req.sessionId in it.removedSessionIds },
                     )
                 }
                 offlineStore?.let { store ->
@@ -199,6 +201,11 @@ class ChatCatalogRepository(
                     takeoverSessionIds = if (event.open && event.sessionId !in state.removedSessionIds) state.takeoverSessionIds + event.sessionId
                     else state.takeoverSessionIds - event.sessionId,
                 )
+            }
+            is GlobalEvent.LocationRequestUpserted -> mutableState.update { state ->
+                val others = state.locationRequests.filterNot { it.id == event.request.id }
+                val pending = event.request.status == "pending" && event.request.sessionId !in state.removedSessionIds
+                state.copy(locationRequests = if (pending) others + event.request else others)
             }
             is GlobalEvent.Removed -> {
                 val home = current.sessions.firstOrNull { it.id == event.id && it.origin == "home" }
