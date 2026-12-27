@@ -2695,6 +2695,10 @@
     <string name="widget_space_choose_hint">Tap to pick a Space.</string>
     <string name="widget_space_unavailable">Space unavailable</string>
     <string name="widget_space_updated_badge">Updated</string>
+    <string name="widget_space_canvas_badge">Canvas</string>
+    <string name="widget_space_open_canvas">Interactive Canvas · Tap to open</string>
+    <string name="widget_space_syncing_hint">Tap to open and sync this Space.</string>
+    <string name="widget_space_open_hint">Tap to open Space</string>
 
     <string name="widget_agents_chats_label">Agents &amp; Chats</string>
     <string name="widget_agents_chats_desc">Jump straight into your agents and pinned chats.</string>

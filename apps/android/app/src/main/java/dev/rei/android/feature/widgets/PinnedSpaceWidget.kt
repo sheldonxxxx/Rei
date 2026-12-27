@@ -3,8 +3,9 @@ package dev.rei.android.feature.widgets
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -15,14 +16,14 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.AndroidRemoteViews
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -40,48 +41,89 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import dev.rei.android.R
 import dev.rei.android.ReiApplication
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import dev.rei.android.data.SpaceDetail
+import dev.rei.android.data.SpaceViewKind
 
 /**
- * Widget 3: Pinned Space Widget (`2×2`, `4×2`, `4×4`).
- * Projects an A2UI Space's metrics, meters, checklists, tables, or Canvas fallback cleanly onto Glance.
+ * Widget 3: Pinned Space Widget (`2×2`, `4×2`, `4×4`, `4×6`, etc.).
+ * Uses `SizeMode.Exact` so Canvas Spaces render HTML/CSS/JS at the widget's exact dimensions via an
+ * offscreen WebView snapshot served over `FileProvider` + `AndroidRemoteViews` (`setImageViewUri`),
+ * keeping A2UI projection and structured fallback instant when a snapshot is not yet ready.
  */
+private data class PinnedSpaceWidgetState(
+    val revision: Long,
+    val signedIn: Boolean,
+    val config: SpaceWidgetConfig?,
+    val projection: SpaceWidgetProjection?,
+    val canvasDetail: SpaceDetail?,
+    val darkTheme: Boolean,
+    val fingerprint: String?,
+)
+
 class PinnedSpaceWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(
-        setOf(
-            DpSize(140.dp, 110.dp),
-            DpSize(250.dp, 110.dp),
-            DpSize(250.dp, 220.dp),
-        ),
-    )
+    override val sizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val signedIn = WidgetStore.isSignedIn(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
-        val config = if (appWidgetId >= 0) WidgetStore.loadSpaceConfig(context, appWidgetId) else null
-
-        val projection = if (signedIn && config != null) {
-            withContext(Dispatchers.IO) {
-                val app = context.applicationContext as? ReiApplication
-                val store = app?.container?.offlineStore
-                val summary = store?.cachedSpaces(status = null)?.firstOrNull { it.id == config.spaceId }
-                val detail = store?.cachedSpaceDetail(config.spaceId)
-                val resolvedSummary = summary ?: detail?.space ?: return@withContext null
-                projectSpaceForWidget(resolvedSummary, detail)
-            }
-        } else {
-            null
-        }
-
-        provideContent {
-            ReiWidgetTheme {
-                when {
-                    !signedIn -> SignedOutWidgetView(compact = false)
-                    config == null -> SpaceUnconfiguredView(appWidgetId)
-                    projection == null -> SpaceMissingView(appWidgetId)
-                    else -> SpaceProjectionContent(config.spaceId, projection)
+        provideReactiveWidgetContent(
+            load = {
+                val signedIn = WidgetStore.isSignedIn(context)
+                val config = if (appWidgetId >= 0) WidgetStore.loadSpaceConfig(context, appWidgetId) else null
+                var projection: SpaceWidgetProjection? = null
+                var canvasDetail: SpaceDetail? = null
+                var fingerprint: String? = null
+                val dark = isSystemDarkTheme(context)
+                if (signedIn && config != null) {
+                    val app = context.applicationContext as? ReiApplication
+                    val store = app?.container?.offlineStore
+                    val summary = store?.cachedSpaces(status = null)?.firstOrNull { it.id == config.spaceId }
+                    val detail = store?.cachedSpaceDetail(config.spaceId)
+                    val resolvedSummary = summary ?: detail?.space
+                    projection = resolvedSummary?.let { projectSpaceForWidget(it, detail) }
+                    if (projection != null &&
+                        projection.viewKind == SpaceViewKind.Canvas &&
+                        detail != null &&
+                        !detail.canvasHtml.isNullOrBlank()
+                    ) {
+                        canvasDetail = detail
+                        fingerprint = canvasSnapshotFingerprint(detail)
+                        // Warm the snapshot for the launcher-reported viewport immediately when load() runs.
+                        val fallbackViewport = resolveWidgetCanvasViewport(context, appWidgetId)
+                        val existing = CanvasWidgetSnapshotter.loadCachedSnapshot(
+                            context,
+                            detail.space.id,
+                            dark,
+                            fallbackViewport,
+                            fingerprint,
+                        )
+                        if (existing == null || !existing.isExactMatch) {
+                            CanvasWidgetSnapshotter.ensureRenderedAsync(context, detail, fallbackViewport)
+                        }
+                    }
                 }
+                PinnedSpaceWidgetState(
+                    revision = WidgetUpdater.revision.value,
+                    signedIn = signedIn,
+                    config = config,
+                    projection = projection,
+                    canvasDetail = canvasDetail,
+                    darkTheme = dark,
+                    fingerprint = fingerprint,
+                )
+            },
+        ) { state ->
+            when {
+                !state.signedIn -> SignedOutWidgetView(compact = false)
+                state.config == null -> SpaceUnconfiguredView(appWidgetId)
+                state.projection == null -> SpaceMissingView(appWidgetId)
+                else -> SpaceProjectionContent(
+                    spaceId = state.config.spaceId,
+                    projection = state.projection,
+                    canvasDetail = state.canvasDetail,
+                    darkTheme = state.darkTheme,
+                    fingerprint = state.fingerprint,
+                    snapshotRevision = state.revision,
+                )
             }
         }
     }
@@ -123,14 +165,43 @@ private fun SpaceMissingView(appWidgetId: Int) {
 
 @Composable
 @GlanceComposable
-private fun SpaceProjectionContent(spaceId: String, projection: SpaceWidgetProjection) {
+private fun SpaceProjectionContent(
+    spaceId: String,
+    projection: SpaceWidgetProjection,
+    canvasDetail: SpaceDetail?,
+    darkTheme: Boolean,
+    fingerprint: String?,
+    snapshotRevision: Long,
+) {
     val context = LocalContext.current
     val size = LocalSize.current
     val openSpace = actionStartActivity(widgetLaunchIntent(context, WidgetLaunchTarget.OpenSpace(spaceId)))
     val compact = size.width < 220.dp
-    val tall = size.height >= 200.dp
+    val tall = size.height >= 260.dp
 
-    WidgetCard(onClick = openSpace) {
+    val liveViewport = if (canvasDetail != null) canvasBodyViewportDp(size.width.value, size.height.value) else null
+    val liveSnapshot = if (canvasDetail != null && liveViewport != null) {
+        val snap = remember(canvasDetail.space.id, darkTheme, liveViewport, fingerprint, snapshotRevision) {
+            CanvasWidgetSnapshotter.loadCachedSnapshot(
+                context = context,
+                spaceId = canvasDetail.space.id,
+                darkTheme = darkTheme,
+                viewport = liveViewport,
+                expectedFingerprint = fingerprint,
+            )
+        }
+        if (snap == null || !snap.isExactMatch) {
+            CanvasWidgetSnapshotter.ensureRenderedAsync(context, canvasDetail, liveViewport)
+        }
+        snap
+    } else {
+        null
+    }
+
+    val cardPadding = if (liveSnapshot != null) 10.dp else 12.dp
+    val headerGap = if (liveSnapshot != null) 6.dp else 8.dp
+
+    WidgetCard(padding = cardPadding, onClick = openSpace) {
         WidgetHeader(
             iconRes = R.drawable.ic_widget_space,
             title = projection.title,
@@ -139,128 +210,173 @@ private fun SpaceProjectionContent(spaceId: String, projection: SpaceWidgetProje
             onTitleClick = openSpace,
             refreshKind = RefreshWidgetAction.KindSpace,
         )
-        Spacer(GlanceModifier.height(8.dp))
+        Spacer(GlanceModifier.height(headerGap))
 
-        if (projection.metrics.isNotEmpty()) {
-            val metricsToShow = when {
-                compact -> projection.metrics.take(2)
-                tall -> projection.metrics.take(4)
-                else -> projection.metrics.take(2)
+        if (liveSnapshot != null) {
+            val rv = RemoteViews(context.packageName, R.layout.widget_canvas_image).apply {
+                setImageViewUri(R.id.widget_canvas_image, liveSnapshot.uri)
             }
-            if (compact) {
-                metricsToShow.forEachIndexed { idx, metric ->
-                    if (idx > 0) Spacer(GlanceModifier.height(6.dp))
-                    MetricTile(metric, GlanceModifier.fillMaxWidth())
+            Box(
+                modifier = GlanceModifier
+                    .defaultWeight()
+                    .fillMaxWidth()
+                    .cornerRadius(14.dp),
+            ) {
+                AndroidRemoteViews(
+                    remoteViews = rv,
+                    modifier = GlanceModifier.fillMaxSize(),
+                )
+            }
+        } else {
+            if (projection.metrics.isNotEmpty()) {
+                val metricsToShow = when {
+                    compact -> projection.metrics.take(2)
+                    tall -> projection.metrics.take(4)
+                    else -> projection.metrics.take(2)
                 }
-            } else {
-                metricsToShow.chunked(2).forEachIndexed { rowIdx, pair ->
-                    if (rowIdx > 0) Spacer(GlanceModifier.height(6.dp))
-                    Row(modifier = GlanceModifier.fillMaxWidth()) {
-                        MetricTile(pair[0], GlanceModifier.defaultWeight())
-                        Spacer(GlanceModifier.width(6.dp))
-                        if (pair.size > 1) {
-                            MetricTile(pair[1], GlanceModifier.defaultWeight())
-                        } else {
-                            Spacer(GlanceModifier.defaultWeight())
-                        }
+                if (compact) {
+                    metricsToShow.forEachIndexed { idx, metric ->
+                        if (idx > 0) Spacer(GlanceModifier.height(6.dp))
+                        MetricTile(metric, GlanceModifier.fillMaxWidth())
                     }
-                }
-            }
-            Spacer(GlanceModifier.height(6.dp))
-        }
-
-        if (projection.meters.isNotEmpty() && (!compact || projection.metrics.isEmpty())) {
-            val meter = projection.meters.first()
-            Column(modifier = GlanceModifier.fillMaxWidth()) {
-                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = meter.label.ifBlank { meter.status },
-                        style = TextStyle(color = ReiWidgetColors.foreground, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                        modifier = GlanceModifier.defaultWeight(),
-                        maxLines = 1,
-                    )
-                    meter.percent?.let { pct ->
-                        Text(
-                            text = "$pct%",
-                            style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 11.sp),
-                            maxLines = 1,
-                        )
-                    }
-                }
-                meter.percent?.let { pct ->
-                    Spacer(GlanceModifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = (pct / 100f).coerceIn(0f, 1f),
-                        modifier = GlanceModifier.fillMaxWidth().height(6.dp),
-                        color = ReiWidgetColors.primary,
-                        backgroundColor = ReiWidgetColors.inset,
-                    )
-                }
-            }
-            Spacer(GlanceModifier.height(6.dp))
-        }
-
-        val maxLines = when {
-            compact && projection.metrics.isNotEmpty() -> 0
-            tall && projection.metrics.isNotEmpty() -> 4
-            tall -> 6
-            projection.metrics.isNotEmpty() -> 2
-            else -> 4
-        }
-        if (maxLines > 0 && projection.lines.isNotEmpty()) {
-            Column(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
-                projection.lines.take(maxLines).forEachIndexed { idx, line ->
-                    if (idx > 0) Spacer(GlanceModifier.height(3.dp))
-                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (line.checked != null) {
-                            Image(
-                                provider = ImageProvider(
-                                    if (line.checked) R.drawable.ic_widget_check_on else R.drawable.ic_widget_check_off,
-                                ),
-                                contentDescription = null,
-                                modifier = GlanceModifier.size(13.dp),
-                                colorFilter = ColorFilter.tint(
-                                    if (line.checked) ReiWidgetColors.supporting else ReiWidgetColors.primary,
-                                ),
-                            )
+                } else {
+                    metricsToShow.chunked(2).forEachIndexed { rowIdx, pair ->
+                        if (rowIdx > 0) Spacer(GlanceModifier.height(6.dp))
+                        Row(modifier = GlanceModifier.fillMaxWidth()) {
+                            MetricTile(pair[0], GlanceModifier.defaultWeight())
                             Spacer(GlanceModifier.width(6.dp))
+                            if (pair.size > 1) {
+                                MetricTile(pair[1], GlanceModifier.defaultWeight())
+                            } else {
+                                Spacer(GlanceModifier.defaultWeight())
+                            }
                         }
+                    }
+                }
+                Spacer(GlanceModifier.height(6.dp))
+            }
+
+            if (projection.meters.isNotEmpty() && (!compact || projection.metrics.isEmpty())) {
+                val meter = projection.meters.first()
+                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = line.text,
-                            style = TextStyle(
-                                color = if (line.checked == true) ReiWidgetColors.supporting else ReiWidgetColors.foreground,
-                                fontSize = 12.sp,
-                            ),
+                            text = meter.label.ifBlank { meter.status },
+                            style = TextStyle(color = ReiWidgetColors.foreground, fontSize = 11.sp, fontWeight = FontWeight.Medium),
                             modifier = GlanceModifier.defaultWeight(),
                             maxLines = 1,
                         )
-                        if (line.secondary.isNotBlank()) {
-                            Spacer(GlanceModifier.width(6.dp))
+                        meter.percent?.let { pct ->
                             Text(
-                                text = line.secondary,
+                                text = "$pct%",
                                 style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 11.sp),
                                 maxLines = 1,
                             )
                         }
                     }
+                    meter.percent?.let { pct ->
+                        Spacer(GlanceModifier.height(4.dp))
+                        LinearProgressIndicator(
+                            progress = (pct / 100f).coerceIn(0f, 1f),
+                            modifier = GlanceModifier.fillMaxWidth().height(6.dp),
+                            color = ReiWidgetColors.primary,
+                            backgroundColor = ReiWidgetColors.inset,
+                        )
+                    }
                 }
+                Spacer(GlanceModifier.height(6.dp))
             }
-        } else if (projection.metrics.isEmpty() && projection.meters.isEmpty() && projection.fallbackText.isNotBlank()) {
-            Box(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
-                Text(
-                    text = projection.fallbackText,
-                    style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 12.sp),
-                    maxLines = if (tall) 6 else 3,
-                )
+
+            val maxLines = when {
+                compact && projection.metrics.size >= 2 -> 0
+                compact && projection.metrics.size == 1 -> 2
+                tall && projection.metrics.isNotEmpty() -> 4
+                tall -> 6
+                projection.metrics.isNotEmpty() -> 2
+                else -> 4
             }
-        } else {
-            Spacer(GlanceModifier.defaultWeight())
+            if (maxLines > 0 && projection.lines.isNotEmpty()) {
+                Column(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
+                    projection.lines.take(maxLines).forEachIndexed { idx, line ->
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth().padding(top = if (idx > 0) 3.dp else 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (line.checked != null) {
+                                Image(
+                                    provider = ImageProvider(
+                                        if (line.checked) R.drawable.ic_widget_check_on else R.drawable.ic_widget_check_off,
+                                    ),
+                                    contentDescription = null,
+                                    modifier = GlanceModifier.size(13.dp),
+                                    colorFilter = ColorFilter.tint(
+                                        if (line.checked) ReiWidgetColors.supporting else ReiWidgetColors.primary,
+                                    ),
+                                )
+                                Spacer(GlanceModifier.width(6.dp))
+                            }
+                            Text(
+                                text = line.text,
+                                style = TextStyle(
+                                    color = if (line.checked == true) ReiWidgetColors.supporting else ReiWidgetColors.foreground,
+                                    fontSize = 12.sp,
+                                ),
+                                modifier = GlanceModifier.defaultWeight(),
+                                maxLines = 1,
+                            )
+                            if (line.secondary.isNotBlank()) {
+                                Spacer(GlanceModifier.width(6.dp))
+                                Text(
+                                    text = line.secondary,
+                                    style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 11.sp),
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (projection.metrics.isEmpty() && projection.meters.isEmpty() && projection.fallbackText.isNotBlank()) {
+                Box(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
+                    Text(
+                        text = projection.fallbackText,
+                        style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 12.sp),
+                        maxLines = if (tall) 6 else 3,
+                    )
+                }
+            } else if (projection.metrics.isEmpty() && projection.meters.isEmpty()) {
+                val hintRes = when {
+                    projection.viewKind == SpaceViewKind.Canvas && projection.hasDetail -> R.string.widget_space_open_canvas
+                    !projection.hasDetail -> R.string.widget_space_syncing_hint
+                    else -> R.string.widget_space_open_hint
+                }
+                Box(
+                    modifier = GlanceModifier.defaultWeight().fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = context.getString(hintRes),
+                        style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 12.sp),
+                        maxLines = 2,
+                    )
+                }
+            } else {
+                Spacer(GlanceModifier.defaultWeight())
+            }
         }
 
-        projection.lastSyncedAt?.let { synced ->
+        val footerParts = buildList {
+            if (projection.viewKind == SpaceViewKind.Canvas) {
+                add(context.getString(R.string.widget_space_canvas_badge))
+            }
+            projection.lastSyncedAt?.let { synced ->
+                val age = formatRelativeAge(synced)
+                if (age.isNotBlank()) add(age)
+            }
+        }
+        if (footerParts.isNotEmpty()) {
             Spacer(GlanceModifier.height(4.dp))
             Text(
-                text = formatRelativeAge(synced),
+                text = footerParts.joinToString(" · "),
                 style = TextStyle(color = ReiWidgetColors.supporting, fontSize = 10.sp),
                 maxLines = 1,
             )

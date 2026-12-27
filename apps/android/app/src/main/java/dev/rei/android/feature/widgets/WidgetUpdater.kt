@@ -1,6 +1,9 @@
 package dev.rei.android.feature.widgets
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
+import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
 import androidx.work.Constraints
@@ -10,11 +13,19 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import dev.rei.android.data.ReiApi
+import dev.rei.android.di.AppContainer
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Coordinates Glance widget redraws and WorkManager periodic/on-demand background refreshes.
@@ -23,9 +34,18 @@ object WidgetUpdater {
     private const val PeriodicWorkName = "rei_widget_refresh"
     private const val ImmediateWorkName = "rei_widget_refresh_now"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val revisionState = MutableStateFlow(0L)
+
+    /** Monotonically incremented before widget redraws so active Glance sessions reload fresh data. */
+    val revision: StateFlow<Long> = revisionState.asStateFlow()
+
+    fun bumpRevision() {
+        revisionState.update { it + 1L }
+    }
 
     suspend fun refreshAll(context: Context) {
         val app = context.applicationContext
+        bumpRevision()
         runCatching { QuickAskWidget().updateAll(app) }
         runCatching { ActivityWidget().updateAll(app) }
         runCatching { PinnedSpaceWidget().updateAll(app) }
@@ -35,6 +55,7 @@ object WidgetUpdater {
 
     suspend fun refreshDataWidgets(context: Context) {
         val app = context.applicationContext
+        bumpRevision()
         runCatching { PinnedSpaceWidget().updateAll(app) }
         runCatching { AgentsChatsWidget().updateAll(app) }
         runCatching { PinnedKnowledgeWidget().updateAll(app) }
@@ -53,6 +74,7 @@ object WidgetUpdater {
     fun refreshActivityAsync(context: Context) {
         val app = context.applicationContext
         scope.launch {
+            bumpRevision()
             runCatching { ActivityWidget().updateAll(app) }
             runCatching { QuickAskWidget().updateAll(app) }
         }
@@ -61,6 +83,7 @@ object WidgetUpdater {
     fun refreshKnowledgeAsync(context: Context) {
         val app = context.applicationContext
         scope.launch {
+            bumpRevision()
             runCatching { PinnedKnowledgeWidget().updateAll(app) }
         }
     }
@@ -68,6 +91,7 @@ object WidgetUpdater {
     fun refreshSpacesAsync(context: Context) {
         val app = context.applicationContext
         scope.launch {
+            bumpRevision()
             runCatching { PinnedSpaceWidget().updateAll(app) }
         }
     }
@@ -75,13 +99,48 @@ object WidgetUpdater {
     fun refreshAgentsChatsAsync(context: Context) {
         val app = context.applicationContext
         scope.launch {
+            bumpRevision()
             runCatching { AgentsChatsWidget().updateAll(app) }
             runCatching { QuickAskWidget().updateAll(app) }
         }
     }
 
+    /**
+     * Re-triggers a widget redraw shortly after `ACTION_APPWIDGET_CONFIGURE` finishes so launchers that
+     * ignore updates sent before `RESULT_OK` (or finalize widget dimensions afterwards) still show fresh content.
+     */
+    fun schedulePostConfigRefresh(
+        context: Context,
+        appWidgetId: Int,
+        updateWidget: suspend (Context, GlanceId) -> Unit,
+    ) {
+        val app = context.applicationContext
+        scope.launch {
+            delay(350L)
+            bumpRevision()
+            runCatching {
+                val glanceId = GlanceAppWidgetManager(app).getGlanceIdBy(appWidgetId)
+                updateWidget(app, glanceId)
+            }
+        }
+    }
+
     suspend fun hasAnyWidgets(context: Context): Boolean {
-        val manager = GlanceAppWidgetManager(context.applicationContext)
+        val app = context.applicationContext
+        val hasAppWidgets = runCatching {
+            val awm = AppWidgetManager.getInstance(app)
+            val receivers = listOf(
+                QuickAskWidgetReceiver::class.java,
+                ActivityWidgetReceiver::class.java,
+                PinnedSpaceWidgetReceiver::class.java,
+                AgentsChatsWidgetReceiver::class.java,
+                PinnedKnowledgeWidgetReceiver::class.java,
+            )
+            receivers.any { cls -> awm.getAppWidgetIds(ComponentName(app, cls)).isNotEmpty() }
+        }.getOrDefault(false)
+        if (hasAppWidgets) return true
+
+        val manager = GlanceAppWidgetManager(app)
         return runCatching {
             manager.getGlanceIds(QuickAskWidget::class.java).isNotEmpty() ||
                 manager.getGlanceIds(ActivityWidget::class.java).isNotEmpty() ||
@@ -137,4 +196,15 @@ object WidgetUpdater {
             )
         }
     }
+}
+
+/**
+ * Returns the live session API if restored, or constructs one from saved credentials on cold start
+ * (for example when a widget config activity launches before `SessionRepository.restore()` finishes).
+ */
+internal suspend fun resolveWidgetApi(container: AppContainer): ReiApi? {
+    container.sessionRepository.currentApi?.let { return it }
+    val saved = withContext(Dispatchers.IO) { runCatching { container.credentials.load() }.getOrNull() }
+    val token = saved?.token ?: return null
+    return ReiApi(saved.serverUrl, token)
 }

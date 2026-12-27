@@ -1,8 +1,10 @@
 package dev.rei.android.feature.widgets
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,6 +22,7 @@ import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.KnowledgeNode
 import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.Session
+import dev.rei.android.data.SpaceDetail
 import dev.rei.android.data.SpaceStatus
 import dev.rei.android.data.SpaceSummary
 import dev.rei.android.data.SpaceViewKind
@@ -27,6 +30,10 @@ import dev.rei.android.data.offline.OfflineCleanup
 import dev.rei.android.data.offline.OfflinePayloads
 import dev.rei.android.data.offline.OutboxOp
 import dev.rei.android.data.offline.ShareHandoffStore
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -287,6 +294,233 @@ class WidgetsInstrumentedTest {
                 runCatching { compose.onNodeWithText("Grocery List").assertIsDisplayed() }.isSuccess
             }
         }
+    }
+
+    @Test
+    fun spaceConfigActivitySelectsCanvasSpaceAndBumpsRevision() {
+        val store = appStore
+        WidgetStore.setSignedIn(context, true)
+        val canvasSpace = SpaceSummary(
+            id = "sp-canvas-1",
+            title = "Trip Budget",
+            description = "Shared trip expenses",
+            tags = listOf("travel"),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.Canvas,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 3,
+            lastViewedRevision = 2,
+            hasUnreadChanges = true,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 100L,
+            updatedAt = 2_000L,
+            trashedAt = null,
+        )
+        store.cacheSpaces("active", listOf(canvasSpace))
+
+        val appWidgetId = 9992
+        val startRevision = WidgetUpdater.revision.value
+        val intent = Intent(context, SpaceWidgetConfigActivity::class.java)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+
+        ActivityScenario.launchActivityForResult<SpaceWidgetConfigActivity>(intent).use { scenario ->
+            compose.waitUntil(timeoutMillis = 5_000L) {
+                runCatching { compose.onNodeWithText("Trip Budget").assertIsDisplayed() }.isSuccess
+            }
+            compose.onNodeWithText("Canvas").assertIsDisplayed()
+            compose.onNodeWithText("Trip Budget").performClick()
+
+            compose.waitUntil(timeoutMillis = 5_000L) {
+                WidgetStore.loadSpaceConfig(context, appWidgetId)?.spaceId == canvasSpace.id &&
+                    WidgetUpdater.revision.value > startRevision
+            }
+            assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
+            assertEquals(
+                appWidgetId,
+                scenario.result.resultData?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID),
+            )
+        }
+    }
+
+    @Test
+    fun pinnedSpaceProjectsCachedCanvasWithAndWithoutDetail() {
+        val store = appStore
+        val canvasSpace = SpaceSummary(
+            id = "sp-canvas-proj",
+            title = "Budget Canvas",
+            description = "",
+            tags = emptyList(),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.Canvas,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 2,
+            lastViewedRevision = 1,
+            hasUnreadChanges = true,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 100L,
+            updatedAt = 5_000L,
+            trashedAt = null,
+        )
+        store.cacheSpaces("active", listOf(canvasSpace))
+
+        val missingDetailProjection = projectSpaceForWidget(
+            store.cachedSpaces(status = null).first { it.id == canvasSpace.id },
+            store.cachedSpaceDetail(canvasSpace.id),
+        )
+        assertFalse(missingDetailProjection.hasDetail)
+        assertEquals("Budget Canvas", missingDetailProjection.title)
+
+        val detail = SpaceDetail(
+            space = canvasSpace,
+            catalogId = "rei/catalog/1",
+            protocolVersion = "1.0",
+            components = emptyList(),
+            dataModel = buildJsonObject {
+                put("travelers", 2)
+                put("budgetUsd", 1800)
+                put("expenses", buildJsonArray {
+                    add(buildJsonObject {
+                        put("label", "Rail pass")
+                        put("usd", 420)
+                    })
+                })
+            },
+            canvasHtml = "<div><p>Syncing…</p></div>",
+            fallback = "",
+            revisions = emptyList(),
+            feeds = emptyList(),
+        )
+        store.cacheSpaceDetail(detail)
+
+        val hydrated = projectSpaceForWidget(
+            store.cachedSpaces(status = null).first { it.id == canvasSpace.id },
+            store.cachedSpaceDetail(canvasSpace.id),
+        )
+        assertTrue(hydrated.hasDetail)
+        assertEquals(2, hydrated.metrics.size)
+        assertEquals("$1,800", hydrated.metrics[1].value)
+        assertEquals("Rail pass", hydrated.lines[0].text)
+        assertEquals("$420", hydrated.lines[0].secondary)
+    }
+
+    @Test
+    fun canvasSnapshotterRendersHtmlCssJsToNonBlankBitmap() {
+        CanvasWidgetSnapshotter.clearCache(context)
+        val viewport = CanvasViewportDp(widthDp = 336, heightDp = 544)
+        val space = SpaceSummary(
+            id = "sp-canvas-snap",
+            title = "Live HTML",
+            description = "",
+            tags = emptyList(),
+            status = SpaceStatus.Active,
+            pinned = true,
+            pinScheduleJson = null,
+            viewKind = SpaceViewKind.Canvas,
+            canvasAllowCdn = false,
+            canvasCdnHosts = emptyList(),
+            revision = 1,
+            lastViewedRevision = 0,
+            hasUnreadChanges = true,
+            taint = emptyList(),
+            pairedAgentId = null,
+            pairedSessionId = null,
+            createdAt = 100L,
+            updatedAt = 200L,
+            trashedAt = null,
+        )
+        val detail = SpaceDetail(
+            space = space,
+            catalogId = "rei/catalog/1",
+            protocolVersion = "1.0",
+            components = emptyList(),
+            dataModel = buildJsonObject {
+                put("metric", "98%")
+                put("accent", "#d9534f")
+            },
+            canvasHtml = """
+                <style>
+                  body { margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 14px; }
+                  .hero { background: #1e3a5f; color: #ffffff; padding: 20px; border-radius: 12px; font-size: 24px; font-weight: bold; }
+                  .bar { height: 24px; background: #2e8b57; width: 85%; border-radius: 6px; }
+                  .day { background: #5c4033; color: #fff; padding: 16px; border-radius: 10px; font-size: 16px; }
+                </style>
+                <div class="hero" id="metric">Loading</div>
+                <div class="bar"></div>
+                <canvas id="c" width="280" height="80"></canvas>
+                <div class="day">Day 1 · 台北車站 → 松山</div>
+                <div class="day">Day 2 · 大巨蛋 18:00 演出</div>
+                <div class="day">Day 3 · 陽明山賞鳥攝影</div>
+                <div class="day">Day 4 · 桃園 T1 回程</div>
+                <script>
+                  window.rei.onData(function(d) {
+                    document.getElementById("metric").textContent = "Trip " + d.metric;
+                    var ctx = document.getElementById("c").getContext("2d");
+                    ctx.fillStyle = d.accent;
+                    ctx.fillRect(0, 10, 240, 60);
+                  });
+                </script>
+            """.trimIndent(),
+            fallback = "",
+            revisions = emptyList(),
+            feeds = emptyList(),
+        )
+
+        val rendered = runBlocking {
+            CanvasWidgetSnapshotter.renderAndCache(context, detail, viewport, renderBothThemes = false)
+        }
+        assertTrue("Expected offscreen WebView render to succeed", rendered)
+
+        val dark = isSystemDarkTheme(context)
+        val fp = canvasSnapshotFingerprint(detail)
+        val snapshot = CanvasWidgetSnapshotter.loadCachedSnapshot(context, space.id, dark, viewport, fp)
+        assertNotNull("Expected cached snapshot to load", snapshot)
+        assertTrue(snapshot!!.isExactMatch)
+        assertEquals("content", snapshot.uri.scheme)
+        assertEquals("${context.packageName}.widgetfiles", snapshot.uri.authority)
+        assertTrue("Snapshot file must exist", snapshot.file.isFile && snapshot.file.length() > 0L)
+
+        val bmp = BitmapFactory.decodeFile(snapshot.file.absolutePath)
+        assertNotNull("Expected PNG to decode", bmp)
+        assertEquals(Bitmap.Config.ARGB_8888, bmp.config)
+        assertTrue("Expected crisp width >= 600, got ${bmp.width}", bmp.width >= 600)
+        assertTrue("Expected tall height >= 1000, got ${bmp.height}", bmp.height >= 1000)
+
+        val topHalf = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height / 2)
+        val bottomHalf = Bitmap.createBitmap(bmp, 0, bmp.height / 2, bmp.width, bmp.height / 2)
+        val topColors = distinctSampleColors(topHalf)
+        val bottomColors = distinctSampleColors(bottomHalf)
+        assertTrue("Expected rendered colors in top hero, found $topColors", topColors.size >= 3)
+        assertTrue("Expected rendered colors in lower itinerary, found $bottomColors", bottomColors.size >= 2)
+        topHalf.recycle()
+        bottomHalf.recycle()
+        bmp.recycle()
+
+        CanvasWidgetSnapshotter.clearCache(context)
+    }
+
+    private fun distinctSampleColors(bitmap: Bitmap): Set<Int> {
+        val out = HashSet<Int>()
+        val stepX = (bitmap.width / 20).coerceAtLeast(1)
+        val stepY = (bitmap.height / 20).coerceAtLeast(1)
+        for (y in 0 until bitmap.height step stepY) {
+            for (x in 0 until bitmap.width step stepX) {
+                val c = bitmap.getPixel(x, y)
+                // Quantize slightly so anti-aliasing doesn't inflate color counts.
+                val q = ((Color.red(c) / 16) shl 8) or ((Color.green(c) / 16) shl 4) or (Color.blue(c) / 16)
+                out += q
+            }
+        }
+        return out
     }
 
     private fun hasOpaquePixel(bitmap: Bitmap): Boolean {

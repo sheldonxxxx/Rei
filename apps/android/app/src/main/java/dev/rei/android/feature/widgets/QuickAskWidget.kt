@@ -21,7 +21,6 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -39,8 +38,6 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import dev.rei.android.R
 import dev.rei.android.ReiApplication
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Widget 1: Quick Ask & Capture Bar (`4×1` compact pill, `4×2` with action chips).
@@ -54,34 +51,32 @@ class QuickAskWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val signedIn = WidgetStore.isSignedIn(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
-        val config = if (appWidgetId >= 0) WidgetStore.loadQuickAskConfig(context, appWidgetId) else QuickAskConfig()
-        val data = if (signedIn) {
-            withContext(Dispatchers.IO) {
-                val app = context.applicationContext as? ReiApplication
-                val agents = runCatching { app?.container?.offlineStore?.cachedAgents()?.first.orEmpty() }.getOrDefault(emptyList())
-                val agent = config.agentId?.let { targetId -> agents.firstOrNull { it.id == targetId } }
-                val avatarBitmap = agent?.avatar?.let { runCatching { WidgetAvatarBitmap.render(it, 72) }.getOrNull() }
-                val needsCount = WidgetStore.loadActivitySnapshot(context)?.needsCount ?: 0
-                QuickAskData(
-                    agentId = agent?.id ?: config.agentId,
-                    agentName = agent?.name,
-                    avatarBitmap = avatarBitmap,
-                    needsCount = needsCount,
-                )
-            }
-        } else {
-            null
-        }
-
-        provideContent {
-            ReiWidgetTheme {
-                if (!signedIn || data == null) {
-                    SignedOutWidgetView(compact = LocalSize.current.height < 96.dp)
+        provideReactiveWidgetContent(
+            load = {
+                val signedIn = WidgetStore.isSignedIn(context)
+                val config = if (appWidgetId >= 0) WidgetStore.loadQuickAskConfig(context, appWidgetId) else QuickAskConfig()
+                if (!signedIn) {
+                    null
                 } else {
-                    QuickAskContent(data)
+                    val app = context.applicationContext as? ReiApplication
+                    val agents = runCatching { app?.container?.offlineStore?.cachedAgents()?.first.orEmpty() }.getOrDefault(emptyList())
+                    val agent = config.agentId?.let { targetId -> agents.firstOrNull { it.id == targetId } }
+                    val avatarBitmap = agent?.avatar?.let { runCatching { WidgetAvatarBitmap.render(it, 72) }.getOrNull() }
+                    val needsCount = WidgetStore.loadActivitySnapshot(context)?.needsCount ?: 0
+                    QuickAskData(
+                        agentId = agent?.id ?: config.agentId,
+                        agentName = agent?.name,
+                        avatarBitmap = avatarBitmap,
+                        needsCount = needsCount,
+                    )
                 }
+            },
+        ) { data ->
+            if (data == null) {
+                SignedOutWidgetView(compact = LocalSize.current.height < 96.dp)
+            } else {
+                QuickAskContent(data)
             }
         }
     }

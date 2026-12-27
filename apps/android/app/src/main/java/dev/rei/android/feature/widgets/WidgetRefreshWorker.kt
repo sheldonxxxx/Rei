@@ -1,11 +1,14 @@
 package dev.rei.android.feature.widgets
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import dev.rei.android.ReiApplication
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
+import dev.rei.android.data.SpaceViewKind
 import dev.rei.android.data.chatAgent
 import dev.rei.android.data.knowledgePage
 import dev.rei.android.data.knowledgeTree
@@ -127,10 +130,37 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 spacesResult.getOrNull()?.let { page ->
                     runCatching { store.cacheSpaces("active", page.spaces) }
                 }
+                val spaceViewports = mutableMapOf<String, MutableSet<CanvasViewportDp>>()
+                runCatching {
+                    val awm = AppWidgetManager.getInstance(applicationContext)
+                    val ids = awm.getAppWidgetIds(ComponentName(applicationContext, PinnedSpaceWidgetReceiver::class.java))
+                    for (wid in ids) {
+                        val spaceId = WidgetStore.loadSpaceConfig(applicationContext, wid)?.spaceId ?: continue
+                        spaceViewports.getOrPut(spaceId) { LinkedHashSet() }
+                            .add(resolveWidgetCanvasViewport(applicationContext, wid))
+                    }
+                }
                 for (spaceId in WidgetStore.configuredSpaceIds(applicationContext)) {
                     suspendRunCatching { api.space(spaceId) }
                         .getOrNull()
-                        ?.let { detail -> runCatching { store.cacheSpaceDetail(detail) } }
+                        ?.let { detail ->
+                            runCatching { store.cacheSpaceDetail(detail) }
+                            if (detail.space.viewKind == SpaceViewKind.Canvas && !detail.canvasHtml.isNullOrBlank()) {
+                                val viewports = spaceViewports[spaceId]
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: setOf(canvasBodyViewportDp(340f, 220f))
+                                for (viewport in viewports) {
+                                    runCatching {
+                                        CanvasWidgetSnapshotter.renderAndCache(
+                                            applicationContext,
+                                            detail,
+                                            viewport,
+                                            renderBothThemes = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                 }
 
                 treeResult.getOrNull()?.let { tree ->
