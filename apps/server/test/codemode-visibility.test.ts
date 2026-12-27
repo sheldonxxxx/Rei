@@ -157,7 +157,18 @@ return JSON.stringify({ described, found, all: JSON.stringify(ALL_TOOLS) });`,
     await say(server, id, "hello");
     await settled(server, id, 1);
     const section = codemodeSection(server, id);
-    for (const name of ["memory", "knowledge", "library", "web", "browser", "sandbox", "plugins", "skills", "triggers"])
+    for (const name of [
+      "clock",
+      "memory",
+      "knowledge",
+      "library",
+      "web",
+      "browser",
+      "sandbox",
+      "plugins",
+      "skills",
+      "triggers",
+    ])
       expect(section, name).toContain(`- ${name}:`);
   });
 

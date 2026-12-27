@@ -29,6 +29,7 @@ export function activityIcon(step: StepSummary, outcomes?: ApprovalOutcomes): Ic
   if (step.type === "capabilities.changed") return "puzzle";
   const name = step.toolName ?? "";
   if (name === "codemode") return "code";
+  if (name === "current_datetime") return "clock";
   if (name === "bash") return "terminal";
   if (name === "show_surface" || name === "update_surface") return "grid";
   if (name === "read" || name === "read_skill_file" || name === "use_skill") return "memory";

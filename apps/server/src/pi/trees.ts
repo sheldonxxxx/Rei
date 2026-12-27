@@ -593,7 +593,7 @@ export class TreeManager {
     const execBackend = bound
       ? d.workspaces!.forTree(treeId)
       : (d.exec?.workspaces?.forTree(treeId) ?? d.exec?.backend);
-    install(createClockExtension(d.store));
+    install(createClockExtension(d.store, d.catalog));
     install(createSessionRoleExtension(treeId, d.store));
     install(createChatContextExtension(treeId, d.store, d.catalog));
     install(

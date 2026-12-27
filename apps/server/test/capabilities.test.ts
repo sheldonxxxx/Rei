@@ -39,6 +39,7 @@ const lastOffered = (s: TestServer, id: string): Set<string> => offered(stepPayl
 
 // The core groups this test server has (no sandbox, so no bash): memory, library, knowledge, skills, web.
 const CORE_WORKER = [
+  "current_datetime",
   "memory_add",
   "search_history",
   "search_library",
@@ -52,6 +53,7 @@ const CORE_WORKER = [
 ];
 // What the front desk keeps of the core groups.
 const FRONT_DESK = [
+  "current_datetime",
   "memory_add",
   "search_history",
   "search_library",
