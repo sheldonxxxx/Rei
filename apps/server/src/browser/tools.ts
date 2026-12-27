@@ -24,6 +24,7 @@ import { WebError } from "../web/types.ts";
 import { challengeNote, classifyChallenge, TRANSIENT_SETTLE_TIMEOUT_MS } from "./challenge.ts";
 import {
   BrowserActionError,
+  type BrowserGeolocation,
   type BrowserScroll,
   type BrowserUploadFile,
   type BrowserUploadTarget,
@@ -63,6 +64,7 @@ export const BROWSER_NOTE = [
   "Don't buy, pay, delete or send anything the user didn't ask for.",
   "After an action that loads or updates a page, use browser_wait for the expected text, address or element. Refs like p3e12 belong to the document they came from.",
   "When debugging a web app, browser_network shows recent requests with redacted headers/bodies and filters, and browser_console shows redacted console/log entries. Their capture starts on first use for a window, so reproduce the request or error and call again if nothing is listed yet.",
+  "The built-in browser denies geolocation prompts by default; when a site needs the user's location, pass coordinates via browser_open's geolocation parameter (call get_location first if not already attached).",
   "For downloads, use browser_download (with a ref to click, or a url to capture) or browser_wait with download=true to wait for a download to reach the Library.",
   "Use browser_check to set a checkbox, browser_scroll for content that loads as you scroll, and browser_hover for menus. Use slowly with browser_type when a field ignores ordinary typing.",
 ].join("\n");
@@ -271,6 +273,50 @@ function formatConsoleEntry(entry: ConsoleEntry, index: number): string {
 
 const KEY = /^[A-Za-z0-9+_ -]{1,40}$/;
 const CAPTURE_SCHEMES = new Set(["http:", "https:", "blob:", "data:"]);
+const COMMON_SECOND_LEVEL_PUBLIC_SUFFIXES = new Set([
+  "co",
+  "com",
+  "org",
+  "net",
+  "gov",
+  "edu",
+  "ac",
+  "mil",
+  "ne",
+  "or",
+  "go",
+  "gr",
+  "lg",
+]);
+const IPV4_LITERAL = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+const normalizeHost = (host: string): string => host.toLowerCase().replace(/\.$/, "");
+const bareHost = (host: string): string => host.replace(/^www\./, "");
+const isIpLiteral = (host: string): boolean => host.includes(":") || host.includes("[") || IPV4_LITERAL.test(host);
+
+/**
+ * Whether an initial `browser_open(..., geolocation)` redirect landed on another origin of the same site
+ * (e.g. `maps.example.com` -> `www.example.com`, `example.com` -> `www.example.com`, or `http:` -> `https:`),
+ * so the geolocation override and permission grant can follow it without leaking to third-party origins.
+ */
+export function isSameSiteGeolocationRedirect(initial: URL, landed: URL): boolean {
+  if (landed.protocol !== "https:" && landed.protocol !== "http:") return false;
+  if (initial.protocol === "https:" && landed.protocol !== "https:") return false;
+  if (initial.origin === landed.origin) return false;
+  const a = normalizeHost(initial.hostname);
+  const b = normalizeHost(landed.hostname);
+  if (isIpLiteral(a) || isIpLiteral(b)) return a === b;
+  if (bareHost(a) === bareHost(b)) return true;
+  if (a.endsWith(`.${b}`) || b.endsWith(`.${a}`)) return true;
+  const aLabels = a.split(".");
+  const bLabels = b.split(".");
+  if (aLabels.length < 3 || bLabels.length < 3) return false;
+  const aParent = a.slice(a.indexOf(".") + 1);
+  const bParent = b.slice(b.indexOf(".") + 1);
+  if (aParent !== bParent) return false;
+  if (aLabels.length === 3 && COMMON_SECOND_LEVEL_PUBLIC_SUFFIXES.has(aLabels[1]!)) return false;
+  return true;
+}
 
 /** What the policy hook learns before a call: the host of the page the window shows now (the destination of a send). */
 interface BrowserFacts {
@@ -618,11 +664,17 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
         ),
         geolocation: opt(
           nullable(
-            obj({
-              latitude: num({ minimum: -90, maximum: 90 }),
-              longitude: num({ minimum: -180, maximum: 180 }),
-              accuracy_m: opt(num({ minimum: 0 })),
-            }),
+            obj(
+              {
+                latitude: num({ minimum: -90, maximum: 90 }),
+                longitude: num({ minimum: -180, maximum: 180 }),
+                accuracy_m: opt(num({ minimum: 0 })),
+              },
+              {
+                description:
+                  "Inject GPS coordinates (from get_location or attached to the user's message) for this page's origin, granting geolocation permission before load. Pass null to clear.",
+              },
+            ),
           ),
         ),
       }),
@@ -642,20 +694,37 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
           const url = parseFetchUrl(args.url);
           await browser.acquire(sessionId, abort.abortSignal, device?.deviceId);
           browser.allowHost(sessionId, hostOf(url));
-          if (args.geolocation) {
-            await browser.setGeolocation(
-              sessionId,
-              {
+          const geo: BrowserGeolocation | null = args.geolocation
+            ? {
                 latitude: args.geolocation.latitude,
                 longitude: args.geolocation.longitude,
                 ...(args.geolocation.accuracy_m !== undefined ? { accuracyMeters: args.geolocation.accuracy_m } : {}),
-              },
-              url.origin,
-            );
+              }
+            : null;
+          if (geo) {
+            await browser.setGeolocation(sessionId, geo, url.origin);
           } else if (args.geolocation === null || browser.geolocationOrigin(sessionId) !== url.origin) {
             await browser.setGeolocation(sessionId, null);
           }
-          await browser.run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, url.href));
+          const landed = await browser.run(sessionId, abort.abortSignal, () =>
+            browser.driver.goto(sessionId, url.href),
+          );
+          if (geo) {
+            let landedUrl: URL | null = null;
+            try {
+              landedUrl = new URL(landed.url);
+            } catch {
+              landedUrl = null;
+            }
+            if (!landedUrl || landedUrl.origin !== url.origin) {
+              if (landedUrl && isSameSiteGeolocationRedirect(url, landedUrl)) {
+                await browser.setGeolocation(sessionId, geo, landedUrl.origin);
+                await browser.run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, landedUrl.href));
+              } else {
+                await browser.setGeolocation(sessionId, null);
+              }
+            }
+          }
           return look(sessionId, 0, abort.abortSignal, undefined, "text");
         });
       },

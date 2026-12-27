@@ -209,22 +209,6 @@ struct Composer: View {
       Spacer(minLength: 0)
       // The folder chip is often hidden, so it and its neighbors bring their own space.
       HStack(spacing: 0) {
-        Button {
-          Task {
-            do {
-              let loc = try await DeviceLocationManager.shared.requestLocation(precision: "fine")
-              model.attachedLocation[id] = loc
-            } catch {
-              model.report(error)
-            }
-          }
-        } label: {
-          Image(systemName: model.attachedLocation[id] == nil ? "location" : "location.fill")
-            .foregroundStyle(model.attachedLocation[id] == nil ? Ink.support : Ink.accent)
-        }
-        .help(model.attachedLocation[id] == nil ? "Attach current location" : "Refresh location")
-        .accessibilityLabel(model.attachedLocation[id] == nil ? "Attach current location" : "Refresh location")
-        .padding(.trailing, 12)
         ComposerModelMenu(model: model, room: room)
         profileMenu.padding(.leading, 14)
         ComposerWorkspaceChip(model: model, id: id, session: view.session)
@@ -435,6 +419,13 @@ struct Composer: View {
     if picker.source == .plus {
       out.append(
         .init(kind: .library, id: "library", label: "Choose from Library", detail: "Files saved in your Library", systemImage: "books.vertical"))
+      out.append(
+        .init(
+          kind: .location, id: "location",
+          label: model.attachedLocation[id] == nil ? "Attach Current Location" : "Refresh Location",
+          detail: model.attachedLocation[id].map { "Attached: \($0.formatSummary())" }
+            ?? "Share your GPS coordinates with this message",
+          systemImage: "location"))
     }
     for connector in pickerData.connectors {
       let status = connector["status"].text
@@ -480,6 +471,16 @@ struct Composer: View {
     case .library:
       clearToken(picker)
       library = true
+    case .location:
+      clearToken(picker)
+      Task {
+        do {
+          let loc = try await DeviceLocationManager.shared.requestLocation(precision: "fine")
+          model.attachedLocation[id] = loc
+        } catch {
+          model.report(error)
+        }
+      }
     case .command:
       let edit = ChatDraftText.replace(text, mentions, picker.start, picker.end, "/compact ")
       model.drafts[id] = edit.text
@@ -584,7 +585,7 @@ private struct ComposerPickerRegionProbe: NSViewRepresentable {
 }
 
 struct ComposerChoice: Identifiable {
-  enum Kind: Equatable { case upload, library, command, skill, mention(String) }
+  enum Kind: Equatable { case upload, library, location, command, skill, mention(String) }
   let kind: Kind
   let id: String
   let label: String

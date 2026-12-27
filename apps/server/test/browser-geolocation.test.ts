@@ -1,18 +1,24 @@
+import type { ToolRegistration } from "@earendil-works/pi-durable";
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserDriver, BrowserGeolocation, DriverEvent } from "../src/browser/driver.ts";
 import { BrowserService } from "../src/browser/service.ts";
+import { BROWSER_NOTE, createBrowserExtension, isSameSiteGeolocationRedirect } from "../src/browser/tools.ts";
 import { initializeDatabase } from "../src/db/schema.ts";
+import { createLocationExtension } from "../src/location/tools.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
+import { ToolCatalog } from "../src/pi/policy-ext.ts";
 import { BROWSER_SKILL_NAME, browserSkill } from "../src/skills/builtins.ts";
 import { ApprovalStore } from "../src/store/approvals.ts";
 import { EventLog } from "../src/store/events.ts";
 import { AppStore } from "../src/store/store.ts";
 import { TakeoverStore } from "../src/store/takeovers.ts";
+import { nullLogger } from "../src/util/log.ts";
 import { TestClock } from "./helpers/server.ts";
 
-function fakeDriver() {
+function fakeDriver(gotoImpl?: (key: string, url: string) => Promise<{ url: string; title: string }>) {
   let listener: ((event: DriverEvent) => void) | undefined;
   const calls: { key: string; location: BrowserGeolocation | null; origin?: string }[] = [];
+  const gotoUrls: string[] = [];
   const driver: BrowserDriver = {
     onEvent(l) {
       listener = l;
@@ -23,9 +29,12 @@ function fakeDriver() {
     openWindow: vi.fn(async () => ({ url: "about:blank", title: "" })),
     closeWindow: vi.fn(async () => undefined),
     hasWindow: vi.fn(() => true),
-    pageInfo: vi.fn(async () => ({ url: "https://a.example/", title: "A" })),
+    pageInfo: vi.fn(async () => ({ url: gotoUrls.at(-1) ?? "https://a.example/", title: "A" })),
     viewport: vi.fn(async () => ({ width: 1280, height: 800 })),
-    goto: vi.fn(async (_k, url) => ({ url, title: "" })),
+    goto: vi.fn(async (k, url) => {
+      gotoUrls.push(url);
+      return gotoImpl ? gotoImpl(k, url) : { url, title: "" };
+    }),
     snapshot: vi.fn(async () => ({ raw: "", generation: 1, prefixes: new Map() })),
     wait: vi.fn(async () => true),
     describe: vi.fn(async () => null),
@@ -63,26 +72,45 @@ function fakeDriver() {
     release: vi.fn(async () => undefined),
     close: vi.fn(async () => undefined),
   };
-  return { driver, calls, emit: (e: DriverEvent) => listener?.(e) };
+  return { driver, calls, gotoUrls, emit: (e: DriverEvent) => listener?.(e) };
+}
+
+function makeHarness(gotoImpl?: (key: string, url: string) => Promise<{ url: string; title: string }>) {
+  const db = openSqliteDb(":memory:");
+  initializeDatabase(db);
+  const clock = new TestClock();
+  const store = new AppStore(db, clock, new EventLog(clock));
+  const { session } = store.seedDefaultAgent();
+  const row = store.sessions.getSessionRow(session.id)!;
+  const conversationId = row.pi_conversation_id ?? "c1";
+  if (!row.pi_conversation_id) {
+    store.db.run("UPDATE sessions SET pi_conversation_id = ? WHERE id = ?", conversationId, session.id);
+  }
+  const approvals = new ApprovalStore(store);
+  const takeovers = new TakeoverStore(store);
+  const fake = fakeDriver(gotoImpl);
+  const service = new BrowserService({
+    driver: fake.driver,
+    store,
+    approvals,
+    takeovers,
+    clock,
+    log: nullLogger,
+  });
+  const ext = createBrowserExtension({
+    treeId: row.tree_id,
+    store,
+    catalog: new ToolCatalog(),
+    log: nullLogger,
+    browser: service,
+    takeovers: { openFor: () => undefined, park: () => undefined } as never,
+  });
+  return { store, session: row, conversationId, service, fake, ext };
 }
 
 describe("browser per-page geolocation override", () => {
   it("tracks origin per window and clears automatically on cross-origin navigation", async () => {
-    const db = openSqliteDb(":memory:");
-    initializeDatabase(db);
-    const clock = new TestClock();
-    const store = new AppStore(db, clock, new EventLog(clock));
-    const approvals = new ApprovalStore(store);
-    const takeovers = new TakeoverStore(store);
-    const fake = fakeDriver();
-    const service = new BrowserService({
-      driver: fake.driver,
-      store,
-      approvals,
-      takeovers,
-      clock,
-      log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as never,
-    });
+    const { service, fake } = makeHarness();
 
     await service.acquire("s1");
     await service.setGeolocation("s1", { latitude: 35.65, longitude: 139.7, accuracyMeters: 20 }, "https://a.example");
@@ -104,12 +132,101 @@ describe("browser per-page geolocation override", () => {
     expect(fake.calls.at(-1)).toEqual({ key: "s1", location: null });
   });
 
-  it("mentions geolocation override and get_location in the rei-browser skill without Google Maps instructions", () => {
+  it("classifies same-site geolocation redirects conservatively", () => {
+    const check = (from: string, to: string) => isSameSiteGeolocationRedirect(new URL(from), new URL(to));
+    expect(check("https://maps.example.com/", "https://www.example.com/maps")).toBe(true);
+    expect(check("https://example.com/maps", "https://www.example.com/maps")).toBe(true);
+    expect(check("http://example.com/", "https://www.example.com/")).toBe(true);
+    expect(check("https://example.com/", "http://www.example.com/")).toBe(false);
+    expect(check("https://maps.example.co.jp/", "https://www.example.co.jp/maps")).toBe(true);
+    expect(check("https://a.co.uk/", "https://b.co.uk/")).toBe(false);
+    expect(check("https://maps.example.com/", "https://other.example/")).toBe(false);
+    expect(check("https://www.example.com/a", "https://www.example.com/b")).toBe(false);
+    expect(check("http://127.0.0.1/", "https://127.0.0.1/")).toBe(true);
+    expect(check("https://127.0.0.1/", "https://127.0.0.2/")).toBe(false);
+  });
+
+  it("re-applies geolocation and reloads once on same-site redirect during browser_open", async () => {
+    const { session, conversationId, service, fake, ext } = makeHarness(async (_k, url) => {
+      if (url === "https://maps.example.com/") return { url: "https://www.example.com/maps", title: "Maps" };
+      return { url, title: "Maps" };
+    });
+    const open = (ext.tools as ToolRegistration[]).find((t) => t.name === "browser_open")!;
+    const result = await open.execute(
+      { url: "https://maps.example.com/", geolocation: { latitude: 25.08, longitude: 121.24, accuracy_m: 100 } },
+      { conversationId, memo: async () => ({}) } as never,
+      { abortSignal: new AbortController().signal } as never,
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(service.geolocationOrigin(session.id)).toBe("https://www.example.com");
+    expect(fake.calls).toEqual([
+      {
+        key: session.id,
+        location: { latitude: 25.08, longitude: 121.24, accuracyMeters: 100 },
+        origin: "https://maps.example.com",
+      },
+      {
+        key: session.id,
+        location: { latitude: 25.08, longitude: 121.24, accuracyMeters: 100 },
+        origin: "https://www.example.com",
+      },
+    ]);
+    expect(fake.gotoUrls).toEqual(["https://maps.example.com/", "https://www.example.com/maps"]);
+  });
+
+  it("clears geolocation without reloading on cross-site redirect during browser_open", async () => {
+    const { session, conversationId, service, fake, ext } = makeHarness(async (_k, url) => {
+      if (url === "https://a.example/") return { url: "https://b.example/", title: "Other" };
+      return { url, title: "Other" };
+    });
+    const open = (ext.tools as ToolRegistration[]).find((t) => t.name === "browser_open")!;
+    const result = await open.execute(
+      { url: "https://a.example/", geolocation: { latitude: 25.08, longitude: 121.24 } },
+      { conversationId, memo: async () => ({}) } as never,
+      { abortSignal: new AbortController().signal } as never,
+    );
+
+    expect(result.isError).not.toBe(true);
+    expect(service.geolocationOrigin(session.id)).toBeNull();
+    expect(fake.calls).toEqual([
+      { key: session.id, location: { latitude: 25.08, longitude: 121.24 }, origin: "https://a.example" },
+      { key: session.id, location: null },
+    ]);
+    expect(fake.gotoUrls).toEqual(["https://a.example/"]);
+  });
+
+  it("documents geolocation override across skill, browser note, get_location, and browser_open schema", () => {
     const skill = browserSkill();
     expect(skill.skill.name).toBe(BROWSER_SKILL_NAME);
     const md = skill.files.find((f) => f.path === "SKILL.md")?.content ?? "";
     expect(md).toContain("get_location");
     expect(md).toContain("geolocation");
     expect(md.toLowerCase()).not.toContain("google map");
+
+    expect(BROWSER_NOTE).toContain("get_location");
+    expect(BROWSER_NOTE).toContain("browser_open");
+    expect(BROWSER_NOTE).toContain("geolocation");
+
+    const { store, session, ext } = makeHarness();
+    const locExt = createLocationExtension({
+      treeId: session.tree_id,
+      store,
+      catalog: new ToolCatalog(),
+      location: {} as never,
+    });
+    const getLoc = (locExt.tools as ToolRegistration[]).find((t) => t.name === "get_location")!;
+    expect(getLoc.description).toContain("browser_open");
+    expect(getLoc.description).toContain("geolocation");
+
+    const open = (ext.tools as ToolRegistration[]).find((t) => t.name === "browser_open")!;
+    const params = open.parameters as {
+      properties?: { geolocation?: { anyOf?: { description?: string }[]; description?: string } };
+    };
+    const geoSchema = params.properties?.geolocation;
+    const desc =
+      geoSchema?.description ??
+      geoSchema?.anyOf?.find((variant) => typeof variant.description === "string")?.description;
+    expect(desc?.length ?? 0).toBeGreaterThan(0);
   });
 });

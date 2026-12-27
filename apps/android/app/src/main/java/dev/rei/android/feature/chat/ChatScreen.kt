@@ -222,6 +222,19 @@ private fun Conversation(
     val motionScale = LocalMotionScale.current
     val agentName = state.agent?.name ?: stringResource(R.string.app_name)
     val pickers = rememberAttachmentPickers(sessionId, chat)
+    val locationScope = rememberCoroutineScope()
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        ) {
+            locationScope.launch {
+                runCatching { fetchDeviceLocation(context, "fine") }
+                    .onSuccess { chat.setAttachedLocation(it) }
+            }
+        }
+    }
 
     val pendingHandoff by (handoff?.pending?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) })
     LaunchedEffect(pendingHandoff, sessionId, active, state.uploading) {
@@ -532,19 +545,6 @@ private fun Conversation(
                         modifier = Modifier.widthIn(max = ReadingColumn),
                     )
                 }
-                val locationScope = rememberCoroutineScope()
-                val locationPermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions(),
-                ) { grants ->
-                    if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-                    ) {
-                        locationScope.launch {
-                            runCatching { fetchDeviceLocation(context, "fine") }
-                                .onSuccess { chat.setAttachedLocation(it) }
-                        }
-                    }
-                }
                 val catalog = state.models
                 Composer(
                     state = ComposerState(
@@ -595,21 +595,6 @@ private fun Conversation(
                     onRemoveContext = chat::removeContext,
                     onClearReply = chat::clearReplyTo,
                     onJumpToReply = chat::focusMessage,
-                    onAttachLocation = {
-                        if (hasLocationPermission(context, "fine")) {
-                            locationScope.launch {
-                                runCatching { fetchDeviceLocation(context, "fine") }
-                                    .onSuccess { chat.setAttachedLocation(it) }
-                            }
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ),
-                            )
-                        }
-                    },
                     onRemoveLocation = { chat.setAttachedLocation(null) },
                     replyFocusTick = replyFocusTick,
                     onJumpToApproval = {
@@ -750,6 +735,23 @@ private fun Conversation(
             onLibrary = { attach = false; library = true },
             onSlashCommands = { attach = false; skills = true; chat.loadSkills() },
             onContext = { attach = false; addContext = true },
+            hasLocation = state.attachedLocation != null,
+            onLocation = {
+                attach = false
+                if (hasLocationPermission(context, "fine")) {
+                    locationScope.launch {
+                        runCatching { fetchDeviceLocation(context, "fine") }
+                            .onSuccess { chat.setAttachedLocation(it) }
+                    }
+                } else {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                    )
+                }
+            },
             attachmentsFull = state.attachments.size >= AttachmentRef.MaxCount,
         )
     }

@@ -69,6 +69,8 @@ fun AttachmentSheet(
     onSlashCommands: () -> Unit,
     attachmentsFull: Boolean = false,
     onContext: (() -> Unit)? = null,
+    hasLocation: Boolean = false,
+    onLocation: (() -> Unit)? = null,
 ) {
     val fileLimitSummary = if (attachmentsFull) stringResource(R.string.composer_attach_limit, AttachmentRef.MaxCount) else null
     val rowAlpha = Modifier.alpha(if (attachmentsFull) 0.5f else 1f)
@@ -76,6 +78,14 @@ fun AttachmentSheet(
         SettingsRow(stringResource(R.string.composer_attach_files), modifier = rowAlpha, icon = ReiIcons.File, summary = fileLimitSummary, onClick = if (attachmentsFull) null else onDeviceFiles)
         SettingsRow(stringResource(R.string.composer_attach_photos), modifier = rowAlpha, icon = ReiIcons.Image, summary = fileLimitSummary, onClick = if (attachmentsFull) null else onPhotos)
         SettingsRow(stringResource(R.string.composer_attach_library), modifier = rowAlpha, icon = ReiIcons.Library, summary = fileLimitSummary, onClick = if (attachmentsFull) null else onLibrary)
+        if (onLocation != null) {
+            SettingsRow(
+                stringResource(if (hasLocation) R.string.location_refresh else R.string.location_attach),
+                icon = ReiIcons.MapPin,
+                summary = stringResource(R.string.location_attach_summary),
+                onClick = onLocation,
+            )
+        }
         SettingsRow(stringResource(R.string.composer_attach_skills), icon = ReiIcons.Terminal, onClick = onSlashCommands, summary = stringResource(R.string.composer_attach_skills_summary))
         if (onContext != null) SettingsRow(stringResource(R.string.composer_add_context), icon = ReiIcons.Chat, onClick = onContext)
     }

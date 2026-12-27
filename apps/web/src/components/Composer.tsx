@@ -49,7 +49,6 @@ import { ContextUsage } from "./ContextUsage.tsx";
 import { DraftAttachments } from "./DraftAttachments.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
-import { IconButton } from "./IconButton.tsx";
 import { LibraryPicker } from "./LibraryPicker.tsx";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { Tip } from "./Tip.tsx";
@@ -103,7 +102,7 @@ interface Props {
   allowedSpaceIds?: string[] | null;
 }
 interface Choice {
-  kind: "upload" | "library" | "connector" | "chat" | "page" | "space" | "command" | "skill";
+  kind: "upload" | "library" | "location" | "connector" | "chat" | "page" | "space" | "command" | "skill";
   /** A skill choice carries the option it adds. */
   skill?: SessionSkillOption;
   id: string;
@@ -446,6 +445,21 @@ export function Composer({
           },
         ]
       : []),
+    ...(picker?.source === "plus"
+      ? [
+          {
+            kind: "location" as const,
+            id: "location",
+            label: attachedLocation ? "Refresh location" : "Attach current location",
+            detail: locating
+              ? "Getting your location…"
+              : attachedLocation
+                ? `Attached: ${formatLocationSummary(attachedLocation)}`
+                : "Share your GPS coordinates with this message",
+            disabled: locating,
+          },
+        ]
+      : []),
     ...connectors
       .filter((c) => allowedConnectorIds == null || allowedConnectorIds.includes(c.id))
       .map(
@@ -571,6 +585,22 @@ export function Composer({
     if (choice.kind === "library") {
       close();
       setLibraryPicker(true);
+      return;
+    }
+    if (choice.kind === "location") {
+      close();
+      setLocating(true);
+      setNotice("");
+      void getBrowserLocation("fine")
+        .then((loc) => {
+          if (mounted.current) setAttachedLocation(loc);
+        })
+        .catch((e) => {
+          if (mounted.current) setNotice(describeError(e));
+        })
+        .finally(() => {
+          if (mounted.current) setLocating(false);
+        });
       return;
     }
     const label = choice.label.slice(0, 240);
@@ -856,9 +886,12 @@ export function Composer({
             >
               {choices.map((choice, index) => (
                 <div key={`${choice.kind}:${choice.id}`}>
-                  {(index === 0 || (choices[index - 1]?.kind !== choice.kind && choice.kind !== "library")) && (
+                  {(index === 0 ||
+                    (choices[index - 1]?.kind !== choice.kind &&
+                      choice.kind !== "library" &&
+                      choice.kind !== "location")) && (
                     <div className="context-heading px-3 pb-1 pt-2.5 text-xs font-medium text-muted-foreground">
-                      {choice.kind === "upload" || choice.kind === "library"
+                      {choice.kind === "upload" || choice.kind === "library" || choice.kind === "location"
                         ? "Attachments"
                         : choice.kind === "command"
                           ? "Commands"
@@ -894,17 +927,19 @@ export function Composer({
                           ? "upload"
                           : choice.kind === "library"
                             ? "memory"
-                            : choice.kind === "command"
-                              ? "collapse"
-                              : choice.kind === "skill"
-                                ? "sparkle"
-                                : choice.kind === "connector"
-                                  ? "globe"
-                                  : choice.kind === "page"
-                                    ? "page"
-                                    : choice.kind === "space"
-                                      ? "spaces"
-                                      : "chat"
+                            : choice.kind === "location"
+                              ? "mapPin"
+                              : choice.kind === "command"
+                                ? "collapse"
+                                : choice.kind === "skill"
+                                  ? "sparkle"
+                                  : choice.kind === "connector"
+                                    ? "globe"
+                                    : choice.kind === "page"
+                                      ? "page"
+                                      : choice.kind === "space"
+                                        ? "spaces"
+                                        : "chat"
                       }
                       size="lg"
                     />
@@ -1209,29 +1244,6 @@ export function Composer({
           </div>
         )}
         <div className="composer-toolbar mt-1 flex min-h-8 flex-wrap items-center justify-end gap-0.5 text-muted-foreground">
-          <IconButton
-            icon="mapPin"
-            size="icon-sm"
-            variant="ghost"
-            className={cn(attachedLocation && "text-primary")}
-            disabled={locating}
-            label={attachedLocation ? "Refresh location" : "Attach current location"}
-            pressed={Boolean(attachedLocation)}
-            onClick={() => {
-              setLocating(true);
-              setNotice("");
-              void getBrowserLocation("fine")
-                .then((loc) => {
-                  if (mounted.current) setAttachedLocation(loc);
-                })
-                .catch((e) => {
-                  if (mounted.current) setNotice(describeError(e));
-                })
-                .finally(() => {
-                  if (mounted.current) setLocating(false);
-                });
-            }}
-          />
           {settings}
           <ContextUsage api={api} sessionId={sessionId} revision={contextRevision} running={running} />
         </div>
