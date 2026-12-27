@@ -30,13 +30,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,7 +55,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
@@ -500,24 +510,32 @@ private fun ClampedText(text: AnnotatedString, key: String) {
 @Composable
 private fun UserActionRow(message: Message, actions: UserActions) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.actionRow(), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .padding(top = 4.dp)
+            .actionRow(trim = MessageActionRowTrim)
+            .offset(x = MessageActionEdgeOffset),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val versions = message.versions
         val switch = actions.onSwitchVersion
         if (versions != null) {
-            if (switch != null) ReiIconButton(
+            if (switch != null) MessageActionButton(
                 ReiIcons.Back, stringResource(R.string.chat_msg_version_prev), { switch(false) },
-                enabled = versions.index > 1, tint = quiet, iconSize = 16.dp,
+                enabled = versions.index > 1, tint = quiet,
             )
             val versionDesc = stringResource(R.string.chat_msg_version_of, versions.index, versions.count)
             Text(
                 stringResource(R.string.chat_msg_version_ratio, versions.index, versions.count),
-                Modifier.semantics { contentDescription = versionDesc },
+                Modifier
+                    .padding(start = if (switch != null) 2.dp else 0.dp, end = if (switch != null) 2.dp else 8.dp)
+                    .semantics { contentDescription = versionDesc },
                 style = MaterialTheme.typography.bodySmall.tabular(),
                 color = quiet,
             )
-            if (switch != null) ReiIconButton(
+            if (switch != null) MessageActionButton(
                 ReiIcons.Forward, stringResource(R.string.chat_msg_version_next), { switch(true) },
-                enabled = versions.index < versions.count, tint = quiet, iconSize = 16.dp,
+                enabled = versions.index < versions.count, tint = quiet,
             )
         }
         actions.onUseDraft?.let { use ->
@@ -525,8 +543,8 @@ private fun UserActionRow(message: Message, actions: UserActions) {
                 Text(stringResource(R.string.chat_msg_use_draft), color = quiet)
             }
         }
-        actions.onReply?.let { ReiIconButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet, iconSize = 16.dp) }
-        actions.onEdit?.let { ReiIconButton(ReiIcons.Edit, stringResource(R.string.common_edit), it, tint = quiet, iconSize = 16.dp) }
+        actions.onReply?.let { MessageActionButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet) }
+        actions.onEdit?.let { MessageActionButton(ReiIcons.Edit, stringResource(R.string.common_edit), it, tint = quiet) }
         if (message.text.isNotBlank()) CopyButton(actions.onCopy)
     }
 }
@@ -792,14 +810,20 @@ private fun ReplyFooter(message: Message, actions: ReplyActions?, outputTokensPe
                 color = colors.onSurfaceVariant,
             )
         }
-        // Moved back by the button's own inset, so the first icon lines up with the time above it.
-        if (actions != null) Row(Modifier.actionRow().offset(x = (-12).dp)) {
+        // Moved back by the slot's extra inset, so the first icon lines up with the time above it.
+        if (actions != null) Row(
+            Modifier
+                .padding(top = if (finished != null) 2.dp else 0.dp)
+                .actionRow(trim = MessageActionRowTrim)
+                .offset(x = -MessageActionEdgeOffset),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             val quiet = colors.onSurfaceVariant
             if (message.text.isNotBlank()) CopyButton(actions.onCopy)
-            actions.onReply?.let { ReiIconButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet, iconSize = 16.dp) }
-            actions.onBranch?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_branch), it, tint = quiet, iconSize = 16.dp) }
-            actions.onFork?.let { ReiIconButton(ReiIcons.Branch, stringResource(R.string.chat_msg_fork), it, tint = quiet, iconSize = 16.dp) }
-            actions.onInspect?.let { ReiIconButton(ReiIcons.Eye, stringResource(R.string.chat_msg_inspect), it, tint = quiet, iconSize = 16.dp) }
+            actions.onReply?.let { MessageActionButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet) }
+            actions.onBranch?.let { MessageActionButton(ReiIcons.Branch, stringResource(R.string.chat_msg_branch), it, tint = quiet) }
+            actions.onFork?.let { MessageActionButton(ReiIcons.Branch, stringResource(R.string.chat_msg_fork), it, tint = quiet) }
+            actions.onInspect?.let { MessageActionButton(ReiIcons.Eye, stringResource(R.string.chat_msg_inspect), it, tint = quiet) }
         }
     }
 }
@@ -829,7 +853,7 @@ private fun CopyButton(onCopy: () -> Unit) {
             copied = false
         }
     }
-    ReiIconButton(
+    MessageActionButton(
         icon = if (copied) ReiIcons.Check else ReiIcons.Copy,
         contentDescription = stringResource(if (copied) R.string.common_copied else R.string.common_copy),
         onClick = {
@@ -837,9 +861,49 @@ private fun CopyButton(onCopy: () -> Unit) {
             copied = true
         },
         tint = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        iconSize = 16.dp,
     )
 }
+
+/** Compact icon action for message footers: keeps icons close and aligned with bubble text without inflating row gaps. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MessageActionButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = Color.Unspecified,
+) {
+    val baseTint = if (tint == Color.Unspecified) LocalContentColor.current else tint
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(contentDescription) } },
+        state = rememberTooltipState(),
+    ) {
+        Box(
+            modifier = modifier
+                .size(MessageActionSlotSize)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) baseTint else baseTint.copy(alpha = 0.38f),
+                modifier = Modifier.size(MessageActionIconSize),
+            )
+        }
+    }
+}
+
+internal val MessageActionSlotSize = 36.dp
+private val MessageActionIconSize = 16.dp
+/** Trims the 36dp footer slot to 20dp in layout while keeping its full touch height. */
+private val MessageActionRowTrim = 16.dp
+/** Shifts the 16dp icon from its 10dp slot inset to 4dp inside the bubble edge, matching footer text. */
+private val MessageActionEdgeOffset = 6.dp
 
 /** A system line in the transcript. [divider] sets it between hairlines: compaction and reset split the chat in two. */
 @Composable
@@ -920,11 +984,11 @@ private fun Modifier.mineWidth(): Modifier = layout { measurable, constraints ->
     layout(bubble.width, bubble.height) { bubble.placeRelative(0, 0) }
 }
 
-/** A row of 48dp icon targets drawn as a 36dp one, so quiet actions do not push the messages apart. The targets keep their size. */
-internal fun Modifier.actionRow(): Modifier = layout { measurable, constraints ->
+/** Trims [trim] of vertical dead space from an action row so quiet controls do not push messages apart. Targets keep their size. */
+internal fun Modifier.actionRow(trim: Dp = 12.dp): Modifier = layout { measurable, constraints ->
     val row = measurable.measure(constraints.copy(minHeight = 0))
-    val trim = minOf(12.dp.roundToPx(), row.height)
-    layout(row.width, row.height - trim) { row.placeRelative(0, -trim / 2) }
+    val cut = minOf(trim.roundToPx(), row.height)
+    layout(row.width, row.height - cut) { row.placeRelative(0, -cut / 2) }
 }
 
 /** 1 while a bubble is the target of a notification or search hit, easing back to 0. */
