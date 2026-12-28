@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -47,6 +49,7 @@ import dev.rei.android.ui.theme.ThemePreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Configuration screen for [PinnedSpaceWidget]. */
 class SpaceWidgetConfigActivity : ComponentActivity() {
@@ -71,6 +74,7 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
             val scope = rememberCoroutineScope()
             var spaces by remember { mutableStateOf<List<SpaceSummary>>(emptyList()) }
             var loading by remember { mutableStateOf(true) }
+            var savingSpaceId by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(Unit) {
                 spaces = withContext(Dispatchers.IO) {
@@ -78,8 +82,9 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
                         .sortedWith(compareByDescending<SpaceSummary> { it.pinned }.thenBy { it.title.lowercase() })
                 }
                 loading = false
-                val api = container.sessionRepository.currentApi
+                val api = resolveWidgetApi(container)
                 if (api != null) {
+                    WidgetStore.setSignedIn(this@SpaceWidgetConfigActivity, true)
                     val fresh = withContext(Dispatchers.IO) {
                         suspendRunCatching { api.spaces(status = "active").spaces }.getOrNull()
                     }
@@ -101,7 +106,10 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(stringResource(R.string.widget_config_space_title), style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { finish() }) { Text(stringResource(R.string.common_cancel)) }
+                            TextButton(
+                                onClick = { finish() },
+                                enabled = savingSpaceId == null,
+                            ) { Text(stringResource(R.string.common_cancel)) }
                         }
                         if (!loading && spaces.isEmpty()) {
                             Text(
@@ -113,30 +121,61 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(spaces, key = { it.id }) { space ->
                                     val selected = current?.spaceId == space.id
+                                    val isSaving = savingSpaceId == space.id
                                     Surface(
-                                        modifier = Modifier.fillMaxWidth().clickable {
-                                            WidgetStore.saveSpaceConfig(
-                                                this@SpaceWidgetConfigActivity,
-                                                appWidgetId,
-                                                SpaceWidgetConfig(space.id),
-                                            )
+                                        modifier = Modifier.fillMaxWidth().clickable(enabled = savingSpaceId == null) {
+                                            savingSpaceId = space.id
                                             scope.launch {
-                                                val api = container.sessionRepository.currentApi
+                                                val appContext = applicationContext
+                                                withContext(Dispatchers.IO) {
+                                                    runCatching { container.offlineStore.upsertCachedSpace(space) }
+                                                }
+                                                WidgetStore.saveSpaceConfig(
+                                                    appContext,
+                                                    appWidgetId,
+                                                    SpaceWidgetConfig(space.id),
+                                                )
+                                                val api = resolveWidgetApi(container)
+                                                var effectiveDetail = withContext(Dispatchers.IO) {
+                                                    container.offlineStore.cachedSpaceDetail(space.id)
+                                                }
                                                 if (api != null) {
-                                                    withContext(Dispatchers.IO) {
-                                                        if (container.offlineStore.cachedSpaceDetail(space.id) == null) {
-                                                            suspendRunCatching { api.space(space.id) }
-                                                                .getOrNull()
-                                                                ?.let { container.offlineStore.cacheSpaceDetail(it) }
+                                                    WidgetStore.setSignedIn(appContext, true)
+                                                    if (effectiveDetail == null || effectiveDetail.space.revision < space.revision) {
+                                                        val fetched = withContext(Dispatchers.IO) {
+                                                            withTimeoutOrNull(4_000L) {
+                                                                suspendRunCatching { api.space(space.id) }.getOrNull()
+                                                            }?.also { container.offlineStore.cacheSpaceDetail(it) }
                                                         }
+                                                        if (fetched != null) effectiveDetail = fetched
                                                     }
                                                 }
-                                                runCatching {
-                                                    val glanceId = GlanceAppWidgetManager(this@SpaceWidgetConfigActivity).getGlanceIdBy(appWidgetId)
-                                                    PinnedSpaceWidget().update(this@SpaceWidgetConfigActivity, glanceId)
+                                                val canvasDetail = effectiveDetail
+                                                if (canvasDetail != null &&
+                                                    canvasDetail.space.viewKind == SpaceViewKind.Canvas &&
+                                                    !canvasDetail.canvasHtml.isNullOrBlank()
+                                                ) {
+                                                    val viewport = resolveWidgetCanvasViewport(appContext, appWidgetId)
+                                                    withTimeoutOrNull(4_500L) {
+                                                        CanvasWidgetSnapshotter.renderAndCache(
+                                                            appContext,
+                                                            canvasDetail,
+                                                            viewport,
+                                                            renderBothThemes = false,
+                                                        )
+                                                    }
+                                                    CanvasWidgetSnapshotter.ensureRenderedAsync(appContext, canvasDetail, viewport)
                                                 }
-                                                WidgetUpdater.schedulePeriodicRefresh(this@SpaceWidgetConfigActivity)
-                                                WidgetUpdater.enqueueImmediateRefresh(this@SpaceWidgetConfigActivity)
+                                                WidgetUpdater.bumpRevision()
+                                                runCatching {
+                                                    val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(appWidgetId)
+                                                    PinnedSpaceWidget().update(appContext, glanceId)
+                                                }
+                                                WidgetUpdater.schedulePeriodicRefresh(appContext)
+                                                WidgetUpdater.enqueueImmediateRefresh(appContext)
+                                                WidgetUpdater.schedulePostConfigRefresh(appContext, appWidgetId) { ctx, gid ->
+                                                    PinnedSpaceWidget().update(ctx, gid)
+                                                }
                                                 setResult(
                                                     RESULT_OK,
                                                     Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),
@@ -151,7 +190,7 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
                                         Row(
                                             Modifier.padding(14.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                                 Text(space.title, style = MaterialTheme.typography.bodyLarge)
@@ -164,11 +203,18 @@ class SpaceWidgetConfigActivity : ComponentActivity() {
                                                     )
                                                 }
                                             }
-                                            Text(
-                                                if (space.viewKind == SpaceViewKind.A2ui) "A2UI" else "Canvas",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                            if (isSaving) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(16.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                            } else {
+                                                Text(
+                                                    if (space.viewKind == SpaceViewKind.A2ui) "A2UI" else "Canvas",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
                                         }
                                     }
                                 }

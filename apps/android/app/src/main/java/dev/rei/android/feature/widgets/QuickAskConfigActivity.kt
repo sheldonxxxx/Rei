@@ -93,11 +93,16 @@ class QuickAskConfigActivity : ComponentActivity() {
                         fun pick(agentId: String?) {
                             WidgetStore.saveQuickAskConfig(this@QuickAskConfigActivity, appWidgetId, QuickAskConfig(agentId))
                             scope.launch {
+                                val appContext = applicationContext
+                                WidgetUpdater.bumpRevision()
                                 runCatching {
-                                    val glanceId = GlanceAppWidgetManager(this@QuickAskConfigActivity).getGlanceIdBy(appWidgetId)
-                                    QuickAskWidget().update(this@QuickAskConfigActivity, glanceId)
+                                    val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(appWidgetId)
+                                    QuickAskWidget().update(appContext, glanceId)
                                 }
-                                WidgetUpdater.schedulePeriodicRefresh(this@QuickAskConfigActivity)
+                                WidgetUpdater.schedulePeriodicRefresh(appContext)
+                                WidgetUpdater.schedulePostConfigRefresh(appContext, appWidgetId) { ctx, gid ->
+                                    QuickAskWidget().update(ctx, gid)
+                                }
                                 setResult(
                                     RESULT_OK,
                                     Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),

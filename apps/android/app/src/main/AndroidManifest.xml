@@ -13,6 +13,12 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Lets an install session ask to make Rei the update owner (Android 14+); a normal permission with no prompt. -->
     <uses-permission android:name="android.permission.ENFORCE_UPDATE_OWNERSHIP" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
     <application
         android:name=".ReiApplication"
         android:allowBackup="false"
@@ -172,6 +178,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.widgetfiles"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/widget_file_paths" />
+        </provider>
         <provider
             android:name=".feature.drive.ReiDocumentsProvider"
             android:authorities="${applicationId}.documents"

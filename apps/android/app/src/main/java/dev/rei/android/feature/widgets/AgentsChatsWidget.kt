@@ -20,7 +20,6 @@ import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -38,8 +37,6 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import dev.rei.android.R
 import dev.rei.android.ReiApplication
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Widget 4: Agents & Pinned Chats Dock (`2×2` agent grid, `4×2` and `4×3+` agents + pinned/recent chats).
@@ -55,39 +52,36 @@ class AgentsChatsWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val signedIn = WidgetStore.isSignedIn(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
-        val config = if (appWidgetId >= 0) WidgetStore.loadAgentsChatsConfig(context, appWidgetId) else AgentsChatsWidgetConfig()
-
-        val rendered = if (signedIn) {
-            withContext(Dispatchers.IO) {
-                val app = context.applicationContext as? ReiApplication
-                val store = app?.container?.offlineStore
-                val agents = runCatching { store?.cachedAgents()?.first.orEmpty() }.getOrDefault(emptyList())
-                val sessions = runCatching { store?.cachedSessions().orEmpty() }.getOrDefault(emptyList())
-                val snapshot = buildAgentsChatsSnapshot(
-                    agents = agents,
-                    sessions = sessions,
-                    showPreviews = config.showPreviews,
-                    maxAgents = 4,
-                    maxChats = 5,
-                )
-                val avatars = snapshot.agents.associate { agent ->
-                    agent.id to runCatching { WidgetAvatarBitmap.render(agent.avatar, 88) }.getOrNull()
-                }
-                snapshot to avatars
-            }
-        } else {
-            null
-        }
-
-        provideContent {
-            ReiWidgetTheme {
-                if (!signedIn || rendered == null) {
-                    SignedOutWidgetView(compact = false)
+        provideReactiveWidgetContent(
+            load = {
+                val signedIn = WidgetStore.isSignedIn(context)
+                val config = if (appWidgetId >= 0) WidgetStore.loadAgentsChatsConfig(context, appWidgetId) else AgentsChatsWidgetConfig()
+                if (!signedIn) {
+                    null
                 } else {
-                    AgentsChatsContent(config, rendered.first, rendered.second)
+                    val app = context.applicationContext as? ReiApplication
+                    val store = app?.container?.offlineStore
+                    val agents = runCatching { store?.cachedAgents()?.first.orEmpty() }.getOrDefault(emptyList())
+                    val sessions = runCatching { store?.cachedSessions().orEmpty() }.getOrDefault(emptyList())
+                    val snapshot = buildAgentsChatsSnapshot(
+                        agents = agents,
+                        sessions = sessions,
+                        showPreviews = config.showPreviews,
+                        maxAgents = 4,
+                        maxChats = 5,
+                    )
+                    val avatars = snapshot.agents.associate { agent ->
+                        agent.id to runCatching { WidgetAvatarBitmap.render(agent.avatar, 88) }.getOrNull()
+                    }
+                    Triple(config, snapshot, avatars)
                 }
+            },
+        ) { rendered ->
+            if (rendered == null) {
+                SignedOutWidgetView(compact = false)
+            } else {
+                AgentsChatsContent(rendered.first, rendered.second, rendered.third)
             }
         }
     }

@@ -90,22 +90,30 @@ class KnowledgeWidgetConfigActivity : ComponentActivity() {
                     KnowledgeWidgetConfig(targetId),
                 )
                 scope.launch {
-                    val api = container.sessionRepository.currentApi
-                    if (api != null && realPageId != null) {
-                        withContext(Dispatchers.IO) {
-                            if (container.offlineStore.knowledgeBody(realPageId) == null) {
-                                suspendRunCatching { api.knowledgePage(realPageId) }
-                                    .getOrNull()
-                                    ?.let { container.offlineStore.cacheKnowledgePage(it) }
+                    val appContext = applicationContext
+                    val api = resolveWidgetApi(container)
+                    if (api != null) {
+                        WidgetStore.setSignedIn(appContext, true)
+                        if (realPageId != null) {
+                            withContext(Dispatchers.IO) {
+                                if (container.offlineStore.knowledgeBody(realPageId) == null) {
+                                    suspendRunCatching { api.knowledgePage(realPageId) }
+                                        .getOrNull()
+                                        ?.let { container.offlineStore.cacheKnowledgePage(it) }
+                                }
                             }
                         }
                     }
+                    WidgetUpdater.bumpRevision()
                     runCatching {
-                        val glanceId = GlanceAppWidgetManager(this@KnowledgeWidgetConfigActivity).getGlanceIdBy(appWidgetId)
-                        PinnedKnowledgeWidget().update(this@KnowledgeWidgetConfigActivity, glanceId)
+                        val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(appWidgetId)
+                        PinnedKnowledgeWidget().update(appContext, glanceId)
                     }
-                    WidgetUpdater.schedulePeriodicRefresh(this@KnowledgeWidgetConfigActivity)
-                    WidgetUpdater.enqueueImmediateRefresh(this@KnowledgeWidgetConfigActivity)
+                    WidgetUpdater.schedulePeriodicRefresh(appContext)
+                    WidgetUpdater.enqueueImmediateRefresh(appContext)
+                    WidgetUpdater.schedulePostConfigRefresh(appContext, appWidgetId) { ctx, gid ->
+                        PinnedKnowledgeWidget().update(ctx, gid)
+                    }
                     setResult(
                         RESULT_OK,
                         Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),

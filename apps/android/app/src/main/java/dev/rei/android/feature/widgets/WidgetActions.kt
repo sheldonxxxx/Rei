@@ -1,10 +1,14 @@
 package dev.rei.android.feature.widgets
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.ActionCallback
 import dev.rei.android.ReiApplication
+import dev.rei.android.data.SpaceViewKind
 import dev.rei.android.data.offline.KnowledgeWritePayload
 import dev.rei.android.data.offline.OfflinePayloads
 import dev.rei.android.data.offline.OutboxOp
@@ -22,10 +26,40 @@ class RefreshWidgetAction : ActionCallback {
         parameters: ActionParameters,
     ) {
         WidgetUpdater.enqueueImmediateRefresh(context)
+        WidgetUpdater.bumpRevision()
         val kind = parameters[KindKey] ?: KindAll
         when (kind) {
             KindActivity -> ActivityWidget().update(context, glanceId)
-            KindSpace -> PinnedSpaceWidget().update(context, glanceId)
+            KindSpace -> {
+                val app = context.applicationContext as? ReiApplication
+                if (app != null) {
+                    val widgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(glanceId) }.getOrDefault(-1)
+                    val targets = withContext(Dispatchers.IO) {
+                        val awm = AppWidgetManager.getInstance(context)
+                        val placedIds = awm.getAppWidgetIds(ComponentName(context, PinnedSpaceWidgetReceiver::class.java))
+                        val ids = if (widgetId >= 0) listOf(widgetId) else placedIds.toList()
+                        val pairs = mutableListOf<Pair<dev.rei.android.data.SpaceDetail, CanvasViewportDp>>()
+                        for (wid in ids) {
+                            val spaceId = WidgetStore.loadSpaceConfig(context, wid)?.spaceId ?: continue
+                            val detail = app.container.offlineStore.cachedSpaceDetail(spaceId) ?: continue
+                            pairs += detail to resolveWidgetCanvasViewport(context, wid)
+                        }
+                        if (pairs.isEmpty()) {
+                            for (spaceId in WidgetStore.configuredSpaceIds(context)) {
+                                val detail = app.container.offlineStore.cachedSpaceDetail(spaceId) ?: continue
+                                pairs += detail to canvasBodyViewportDp(340f, 220f)
+                            }
+                        }
+                        pairs
+                    }
+                    targets.forEach { (detail, viewport) ->
+                        if (detail.space.viewKind == SpaceViewKind.Canvas && !detail.canvasHtml.isNullOrBlank()) {
+                            CanvasWidgetSnapshotter.ensureRenderedAsync(context, detail, viewport)
+                        }
+                    }
+                }
+                PinnedSpaceWidget().update(context, glanceId)
+            }
             KindChats -> AgentsChatsWidget().update(context, glanceId)
             KindKnowledge -> PinnedKnowledgeWidget().update(context, glanceId)
             else -> WidgetUpdater.refreshAll(context)
@@ -90,6 +124,7 @@ class ToggleKnowledgeTaskAction : ActionCallback {
         }
         if (changed) {
             SyncScheduler.enqueue(context)
+            WidgetUpdater.bumpRevision()
             PinnedKnowledgeWidget().update(context, glanceId)
         }
     }

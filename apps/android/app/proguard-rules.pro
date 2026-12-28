@@ -35,7 +35,8 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Home-screen widgets (Jetpack Glance instantiates ActionCallback subclasses by reflection).
+# Home-screen widgets (Jetpack Glance instantiates ActionCallback subclasses and GlanceAppWidget classes by reflection).
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget { *; }
 -keep class * implements androidx.glance.appwidget.action.ActionCallback { *; }
 -keep class dev.rei.android.feature.widgets.**Receiver { *; }
 -keep class dev.rei.android.feature.widgets.**Activity { *; }

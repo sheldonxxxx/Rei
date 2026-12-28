@@ -19,7 +19,6 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -51,16 +50,19 @@ class ActivityWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val signedIn = WidgetStore.isSignedIn(context)
-        val snapshot = if (signedIn) WidgetStore.loadActivitySnapshot(context) ?: WidgetActivitySnapshot() else null
-
-        provideContent {
-            ReiWidgetTheme {
-                if (!signedIn || snapshot == null) {
-                    SignedOutWidgetView(compact = false)
+        provideReactiveWidgetContent(
+            load = {
+                if (WidgetStore.isSignedIn(context)) {
+                    WidgetStore.loadActivitySnapshot(context) ?: WidgetActivitySnapshot()
                 } else {
-                    ActivityWidgetContent(snapshot)
+                    null
                 }
+            },
+        ) { snapshot ->
+            if (snapshot == null) {
+                SignedOutWidgetView(compact = false)
+            } else {
+                ActivityWidgetContent(snapshot)
             }
         }
     }

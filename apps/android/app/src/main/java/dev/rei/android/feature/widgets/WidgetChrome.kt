@@ -2,6 +2,8 @@ package dev.rei.android.feature.widgets
 
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -15,9 +17,11 @@ import androidx.glance.action.Action
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -37,6 +41,34 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import dev.rei.android.MainActivity
 import dev.rei.android.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.withContext
+
+/**
+ * Runs [load] initially and re-runs it whenever [WidgetUpdater.revision] advances, so updates received
+ * while a Glance `AppWidgetSession` is still active immediately recompose fresh data instead of showing
+ * stale values captured outside `provideContent`.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun <T> GlanceAppWidget.provideReactiveWidgetContent(
+    load: suspend () -> T,
+    content: @GlanceComposable @Composable (T) -> Unit,
+) {
+    val startRevision = WidgetUpdater.revision.value
+    val initial = withContext(Dispatchers.IO) { load() }
+    val updates = WidgetUpdater.revision
+        .filter { it != startRevision }
+        .mapLatest { withContext(Dispatchers.IO) { load() } }
+    provideContent {
+        val state by updates.collectAsState(initial = initial)
+        ReiWidgetTheme {
+            content(state)
+        }
+    }
+}
 
 @Composable
 @GlanceComposable
@@ -93,6 +125,7 @@ fun WidgetHeader(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                 ),
+                modifier = GlanceModifier.defaultWeight(),
                 maxLines = 1,
             )
             if (!badgeText.isNullOrBlank()) {

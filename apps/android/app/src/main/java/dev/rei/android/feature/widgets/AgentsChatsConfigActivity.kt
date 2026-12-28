@@ -129,11 +129,16 @@ class AgentsChatsConfigActivity : ComponentActivity() {
                                     AgentsChatsWidgetConfig(mode = mode, showPreviews = showPreviews),
                                 )
                                 scope.launch {
+                                    val appContext = applicationContext
+                                    WidgetUpdater.bumpRevision()
                                     runCatching {
-                                        val glanceId = GlanceAppWidgetManager(this@AgentsChatsConfigActivity).getGlanceIdBy(appWidgetId)
-                                        AgentsChatsWidget().update(this@AgentsChatsConfigActivity, glanceId)
+                                        val glanceId = GlanceAppWidgetManager(appContext).getGlanceIdBy(appWidgetId)
+                                        AgentsChatsWidget().update(appContext, glanceId)
                                     }
-                                    WidgetUpdater.schedulePeriodicRefresh(this@AgentsChatsConfigActivity)
+                                    WidgetUpdater.schedulePeriodicRefresh(appContext)
+                                    WidgetUpdater.schedulePostConfigRefresh(appContext, appWidgetId) { ctx, gid ->
+                                        AgentsChatsWidget().update(ctx, gid)
+                                    }
                                     setResult(
                                         RESULT_OK,
                                         Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId),

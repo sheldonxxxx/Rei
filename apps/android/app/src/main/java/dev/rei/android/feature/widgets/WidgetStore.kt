@@ -55,7 +55,7 @@ object WidgetStore {
     }
 
     fun setSignedIn(context: Context, signedIn: Boolean) {
-        prefs(context).edit { putBoolean(KeySignedIn, signedIn) }
+        prefs(context).edit(commit = true) { putBoolean(KeySignedIn, signedIn) }
     }
 
     // ---- Activity snapshot ----
@@ -73,7 +73,7 @@ object WidgetStore {
     // ---- Quick Ask config ----
 
     fun saveQuickAskConfig(context: Context, appWidgetId: Int, config: QuickAskConfig) {
-        prefs(context).edit {
+        prefs(context).edit(commit = true) {
             putString("$PrefixQuickAsk$appWidgetId", json.encodeToString(QuickAskConfig.serializer(), config))
         }
     }
@@ -90,7 +90,7 @@ object WidgetStore {
     // ---- Space widget config ----
 
     fun saveSpaceConfig(context: Context, appWidgetId: Int, config: SpaceWidgetConfig) {
-        prefs(context).edit {
+        prefs(context).edit(commit = true) {
             putString("$PrefixSpace$appWidgetId", json.encodeToString(SpaceWidgetConfig.serializer(), config))
         }
     }
@@ -119,7 +119,7 @@ object WidgetStore {
     // ---- Knowledge widget config ----
 
     fun saveKnowledgeConfig(context: Context, appWidgetId: Int, config: KnowledgeWidgetConfig) {
-        prefs(context).edit {
+        prefs(context).edit(commit = true) {
             putString("$PrefixKnowledge$appWidgetId", json.encodeToString(KnowledgeWidgetConfig.serializer(), config))
         }
     }
@@ -148,7 +148,7 @@ object WidgetStore {
     // ---- Agents & Chats widget config ----
 
     fun saveAgentsChatsConfig(context: Context, appWidgetId: Int, config: AgentsChatsWidgetConfig) {
-        prefs(context).edit {
+        prefs(context).edit(commit = true) {
             putString("$PrefixAgentsChats$appWidgetId", json.encodeToString(AgentsChatsWidgetConfig.serializer(), config))
         }
     }
@@ -174,6 +174,7 @@ object WidgetStore {
      */
     fun clearAccountData(context: Context, wipeLocal: Boolean) {
         WidgetAvatarBitmap.clearCache()
+        CanvasWidgetSnapshotter.clearCache(context)
         val p = prefs(context)
         p.edit {
             putBoolean(KeySignedIn, false)

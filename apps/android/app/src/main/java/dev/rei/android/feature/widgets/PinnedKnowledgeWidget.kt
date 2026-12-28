@@ -24,7 +24,6 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.provideContent
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -43,8 +42,6 @@ import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import dev.rei.android.R
 import dev.rei.android.ReiApplication
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * Widget 5: Pinned Knowledge Page / Checklist (`2×2`, `4×2`, `4×3+`).
@@ -60,42 +57,44 @@ class PinnedKnowledgeWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val signedIn = WidgetStore.isSignedIn(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
-        val config = if (appWidgetId >= 0) WidgetStore.loadKnowledgeConfig(context, appWidgetId) else null
-
-        val data = if (signedIn && config != null) {
-            withContext(Dispatchers.IO) {
-                val app = context.applicationContext as? ReiApplication
-                val store = app?.container?.offlineStore ?: return@withContext null
-                val node = if (config.pageId == KNOWLEDGE_INBOX_SENTINEL) {
-                    store.inboxNode()
+        provideReactiveWidgetContent(
+            load = {
+                val signedIn = WidgetStore.isSignedIn(context)
+                val config = if (appWidgetId >= 0) WidgetStore.loadKnowledgeConfig(context, appWidgetId) else null
+                val data = if (signedIn && config != null) {
+                    val app = context.applicationContext as? ReiApplication
+                    val store = app?.container?.offlineStore
+                    val node = if (config.pageId == KNOWLEDGE_INBOX_SENTINEL) {
+                        store?.inboxNode()
+                    } else {
+                        store?.knowledgeNode(config.pageId)
+                    }
+                    if (node == null) {
+                        null
+                    } else {
+                        val body = store?.knowledgeBody(node.id)
+                        val content = body?.let { parseKnowledgeForWidget(it.body, maxTasks = 7, maxPreviewLines = 6) }
+                        KnowledgeWidgetData(
+                            pageId = node.id,
+                            title = node.title.ifBlank { context.getString(R.string.share_knowledge_inbox) },
+                            locked = node.locked,
+                            dirty = body?.localDirty == true,
+                            hasConflict = body?.conflictServerBody != null,
+                            content = content,
+                        )
+                    }
                 } else {
-                    store.knowledgeNode(config.pageId)
-                } ?: return@withContext null
-                val body = store.knowledgeBody(node.id)
-                val content = body?.let { parseKnowledgeForWidget(it.body, maxTasks = 7, maxPreviewLines = 6) }
-                KnowledgeWidgetData(
-                    pageId = node.id,
-                    title = node.title.ifBlank { context.getString(R.string.share_knowledge_inbox) },
-                    locked = node.locked,
-                    dirty = body?.localDirty == true,
-                    hasConflict = body?.conflictServerBody != null,
-                    content = content,
-                )
-            }
-        } else {
-            null
-        }
-
-        provideContent {
-            ReiWidgetTheme {
-                when {
-                    !signedIn -> SignedOutWidgetView(compact = false)
-                    config == null -> KnowledgeUnconfiguredView(appWidgetId)
-                    data == null -> KnowledgeMissingView(appWidgetId)
-                    else -> KnowledgeWidgetContent(data)
+                    null
                 }
+                Triple(signedIn, config, data)
+            },
+        ) { (signedIn, config, data) ->
+            when {
+                !signedIn -> SignedOutWidgetView(compact = false)
+                config == null -> KnowledgeUnconfiguredView(appWidgetId)
+                data == null -> KnowledgeMissingView(appWidgetId)
+                else -> KnowledgeWidgetContent(data)
             }
         }
     }
