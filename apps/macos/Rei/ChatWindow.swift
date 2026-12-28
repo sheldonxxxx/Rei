@@ -99,7 +99,6 @@ struct ChatWindow: View {
       if let id = note.object as? String, model.chats.contains(where: { $0.id == id }) { model.openChat(id) }
     }
     .task(id: model.generation) { await model.watch() }
-    .task { await model.listen { Alerts.send(id: $0, title: $1) } }
   }
 }
 

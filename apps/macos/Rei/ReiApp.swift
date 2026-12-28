@@ -17,6 +17,7 @@ struct ReiApp: App {
     .commands {
       SidebarCommands()
       SettingsCommand()
+      BuddyCommands()
     }
 
     Window("Settings", id: "settings") {
@@ -31,8 +32,47 @@ private struct SettingsCommand: Commands {
   @Environment(\.openWindow) private var openWindow
   var body: some Commands {
     CommandGroup(replacing: .appSettings) {
-      Button("Settings…") { openWindow(id: "settings") }.keyboardShortcut(",")
+      Button("Settings…") {
+        AppModel.shared.openSettingsWindow = { openWindow(id: "settings") }
+        AppModel.shared.openMainWindow = { openWindow(id: "main") }
+        openWindow(id: "settings")
+      }.keyboardShortcut(",")
     }
+  }
+}
+
+private struct BuddyCommands: Commands {
+  @Environment(\.openWindow) private var openWindow
+  var body: some Commands {
+    CommandMenu("Buddy") {
+      Button("Summon Buddy") {
+        bindWindows()
+        BuddyController.shared.summonCard()
+      }
+      .disabled(AppModel.shared.workspace == nil)
+      Button(BuddyController.shared.preferences.enabled ? "Hide Floating Buddy" : "Show Floating Buddy") {
+        bindWindows()
+        BuddyController.shared.toggleEnabled()
+      }
+      Button(BuddyController.shared.preferences.snoozed ? "Wake Buddy" : "Snooze Buddy") {
+        BuddyController.shared.preferences.snoozed.toggle()
+      }
+      .disabled(AppModel.shared.workspace == nil)
+      Divider()
+      Button("Open Main Window") {
+        bindWindows()
+        AppModel.shared.showMainWindow()
+      }
+      Button("Buddy Settings…") {
+        bindWindows()
+        AppModel.shared.openBuddySettings()
+      }
+    }
+  }
+
+  private func bindWindows() {
+    AppModel.shared.openMainWindow = { openWindow(id: "main") }
+    AppModel.shared.openSettingsWindow = { openWindow(id: "settings") }
   }
 }
 

@@ -1,0 +1,588 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Floating quick-chat card anchored beside Buddy with cross-session triage, live transcript, attachments, and capture.
+struct BuddyCardView: View {
+  @Bindable var controller: BuddyController
+  let model: Workspace
+  @FocusState private var composerFocused: Bool
+  @State private var following = true
+  @State private var scrollAnchor = TopScrollAnchor()
+  @State private var replyTo: MessageReference?
+  @State private var captureError: String?
+  @State private var hoveredTurn: String?
+  @State private var sending = false
+  @State private var stopping = false
+  @State private var sendError: String?
+  @State private var isDropTargeted = false
+
+  private var sessionID: String? { controller.activeSessionID }
+  private var activeChat: Chat? { model.chats.first { $0.id == sessionID } }
+  private var agent: Agent? {
+    model.agents.first { $0.id == (activeChat?.agentId ?? "") } ?? controller.companionAgent
+  }
+  private var name: String { agent?.name ?? "Assistant" }
+  private var messages: [Message] { controller.feed.messages }
+  private var latest: Message? { messages.last { $0.role == "assistant" } }
+  private var running: Bool { sending || controller.feed.conversation?.busy == true }
+  private var stateOutput: BuddyStateOutput { controller.stateOutput }
+  private var expanded: Bool { controller.isCardExpanded }
+
+  private var triageApprovals: [Approval] { model.pendingApprovals }
+  private var triageTakeovers: [Value] {
+    model.chats.compactMap { chat in
+      let takeover = chat.browser?["takeover"]
+      guard let takeover, takeover != .null, takeover["status"] == "pending", takeover["requestedBy"] == "agent" else {
+        return nil
+      }
+      var copy = takeover
+      if copy["sessionId"] == .null || copy["sessionId"].text.isEmpty {
+        copy["sessionId"] = .string(chat.id)
+      }
+      return copy
+    }
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      header
+      Divider()
+      if !triageApprovals.isEmpty || !triageTakeovers.isEmpty {
+        ScrollView {
+          triageSection
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .frame(maxHeight: 280)
+        .fixedSize(horizontal: false, vertical: true)
+        Divider()
+      }
+      conversationBody
+      if let err = sendError ?? captureError ?? controller.uploadError {
+        HStack(spacing: 8) {
+          Text(err).font(.caption).foregroundStyle(Ink.error).lineLimit(2)
+          Spacer(minLength: 4)
+          Button("Dismiss") {
+            sendError = nil
+            captureError = nil
+            controller.uploadError = nil
+          }
+          .buttonStyle(.link).font(.caption)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+      }
+      Divider()
+      composer
+    }
+    .frame(width: expanded ? 560 : 368)
+    .foregroundStyle(Ink.primary)
+    .tint(Ink.accent)
+    .background(Ink.card, in: RoundedRectangle(cornerRadius: 22))
+    .overlay {
+      RoundedRectangle(cornerRadius: 22)
+        .strokeBorder(isDropTargeted ? Ink.accent : Ink.divider, lineWidth: isDropTargeted ? 2 : 1)
+        .allowsHitTesting(false)
+    }
+    .shadow(color: .black.opacity(0.24), radius: 20, y: 8)
+    .onDrop(of: [.fileURL, .image, .url, .plainText], isTargeted: $isDropTargeted) { providers in
+      controller.handleDrop(providers: providers, openCardIfClosed: false)
+    }
+    .onAppear {
+      composerFocused = true
+    }
+    .onChange(of: controller.focusSignal) {
+      composerFocused = true
+    }
+    .onChange(of: controller.isCardOpen) { _, open in
+      if open { composerFocused = true }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("\(name) quick chat")
+  }
+
+  // MARK: Header
+
+  private var header: some View {
+    HStack(spacing: 8) {
+      AgentAvatar(value: agent?.avatar, size: 30)
+      VStack(alignment: .leading, spacing: 1) {
+        HStack(spacing: 4) {
+          Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+          sessionSwitcherMenu
+        }
+        Text(stateOutput.statusLabel)
+          .font(.caption)
+          .foregroundStyle(stateOutput.mood == .needsYou ? Ink.attentionText : Ink.support)
+          .lineLimit(1)
+      }
+      Spacer(minLength: 4)
+      if let sessionID {
+        IconButton("Open in Rei", systemImage: "arrow.up.forward.square") {
+          controller.closeCard(restoreFocus: false)
+          AppModel.shared.openChatInMainWindow(sessionID)
+        }
+      }
+      IconButton(
+        expanded ? "Collapse Conversation" : "Expand Conversation",
+        systemImage: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+      ) {
+        controller.toggleExpanded()
+      }
+      IconButton("Close", systemImage: "xmark") {
+        controller.closeCard(restoreFocus: true)
+      }
+    }
+    .padding(.leading, 12)
+    .padding(.trailing, 8)
+    .padding(.vertical, 9)
+  }
+
+  private var sessionSwitcherMenu: some View {
+    Menu {
+      if let home = controller.companionAgent?.homeSessionId, !home.isEmpty {
+        Button {
+          controller.selectSession(home)
+        } label: {
+          if sessionID == home {
+            Label("\(controller.companionAgent?.name ?? "Companion") Home", systemImage: "checkmark")
+          } else {
+            Text("\(controller.companionAgent?.name ?? "Companion") Home")
+          }
+        }
+      }
+      let recent = model.chats
+        .filter { $0.id != controller.companionAgent?.homeSessionId && $0.hideInList != true }
+        .sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
+        .prefix(8)
+      if !recent.isEmpty {
+        Divider()
+        ForEach(Array(recent)) { chat in
+          let badge = (chat.pendingApprovals ?? 0) > 0 ? " (Needs you)" : ((chat.unread ?? 0) > 0 ? " •" : "")
+          Button {
+            controller.selectSession(chat.id)
+          } label: {
+            if sessionID == chat.id {
+              Label(chat.name + badge, systemImage: "checkmark")
+            } else {
+              Text(chat.name + badge)
+            }
+          }
+        }
+      }
+    } label: {
+      Image(systemName: "chevron.down")
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(Ink.support)
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Switch chat")
+    .accessibilityLabel("Switch chat")
+  }
+
+  // MARK: Conversation & Triage
+
+  private var conversationBody: some View {
+    let maxBodyHeight: CGFloat = expanded ? 390 : (triageApprovals.isEmpty && triageTakeovers.isEmpty ? 220 : 120)
+    return ScrollViewReader { proxy in
+      Scroller {
+        VStack(alignment: .leading, spacing: 10) {
+          if expanded {
+            historyRows
+          } else {
+            compactReply
+          }
+          Color.clear.frame(height: 1).id("buddy-end")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .followsBottom($following)
+        .loadsOlderAtTop(
+          anchor: scrollAnchor,
+          enabled: expanded && controller.feed.cursor != nil && !controller.feed.loadingEarlier
+            && controller.feed.earlierError == nil,
+          threshold: 140
+        ) {
+          Task {
+            await controller.feed.loadEarlier(api: model.api, beforeInsert: { scrollAnchor.preparePrepend() })
+          }
+        }
+      }
+      .defaultScrollAnchor(.bottom)
+      .frame(height: expanded ? 340 : nil)
+      .frame(maxHeight: maxBodyHeight)
+      .fixedSize(horizontal: false, vertical: !expanded)
+      .onAppear { proxy.scrollTo("buddy-end", anchor: .bottom) }
+      .onChange(of: messages.last?.id) {
+        if following { proxy.scrollTo("buddy-end", anchor: .bottom) }
+      }
+      .onChange(of: latest?.text) {
+        if !expanded { proxy.scrollTo("buddy-end", anchor: .bottom) }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var triageSection: some View {
+    let count = triageApprovals.count + triageTakeovers.count
+    if count > 0 {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 6) {
+          Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(Ink.attention)
+          Text(count == 1 ? "1 request waiting" : "\(count) requests waiting")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Ink.attentionText)
+          Spacer()
+        }
+        ForEach(groupedApprovals(triageApprovals), id: \.id) { group in
+          if group.items.count > 1 {
+            ApprovalGroupCard(
+              id: group.id,
+              approvals: group.items,
+              model: model,
+              chatID: sessionID
+            )
+          } else if let approval = group.items.first {
+            ApprovalCard(approval: approval, model: model, chatID: sessionID) {
+              Task { await model.refreshPendingApprovals() }
+            }
+          }
+        }
+        ForEach(triageTakeovers.indices, id: \.self) { index in
+          let takeover = triageTakeovers[index]
+          let targetSession = takeover["sessionId"].text
+          TakeoverCard(
+            takeover: takeover,
+            model: model,
+            chatID: sessionID,
+            takeOver: { openTakeover(sessionID: targetSession, takeOver: true) },
+            openBrowser: { openTakeover(sessionID: targetSession, takeOver: false) }
+          )
+        }
+      }
+      .padding(8)
+      .background(Ink.attentionSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
+    }
+  }
+
+  private struct ApprovalBlock {
+    let id: String
+    let items: [Approval]
+  }
+
+  private func groupedApprovals(_ list: [Approval]) -> [ApprovalBlock] {
+    var blocks: [ApprovalBlock] = []
+    for approval in list {
+      if let group = approval.groupId, let index = blocks.firstIndex(where: { $0.id == group }) {
+        blocks[index] = ApprovalBlock(id: group, items: blocks[index].items + [approval])
+      } else {
+        blocks.append(ApprovalBlock(id: approval.groupId ?? approval.id, items: [approval]))
+      }
+    }
+    return blocks
+  }
+
+  private func openTakeover(sessionID: String, takeOver: Bool) {
+    guard !sessionID.isEmpty else { return }
+    let room = ChatRoom.open(sessionID)
+    if takeOver { room.takeoverSignal += 1 }
+    room.browserOpen = true
+    controller.closeCard(restoreFocus: false)
+    AppModel.shared.openChatInMainWindow(sessionID)
+  }
+
+  @ViewBuilder
+  private var compactReply: some View {
+    if let latest, !latest.text.isEmpty {
+      VStack(alignment: .leading, spacing: 4) {
+        Reading(text: latest.text, model: model, attachments: latest.attachments ?? [])
+          .font(.system(size: 14))
+        if latest.canReference {
+          IconButton("Reply", systemImage: "arrowshape.turn.up.left") {
+            replyTo = latest.makeReference()
+            composerFocused = true
+          }
+          .foregroundStyle(Ink.support)
+        }
+      }
+    } else if latest?.status == "streaming" || running {
+      ChatThinking()
+    } else if triageApprovals.isEmpty && triageTakeovers.isEmpty {
+      Text("Ask \(name) anything, or drop a file or screenshot here.")
+        .font(.callout)
+        .foregroundStyle(Ink.support)
+        .padding(.vertical, 6)
+    }
+  }
+
+  @ViewBuilder
+  private var historyRows: some View {
+    let rows = Message.waitingCardsLast(messages).filter { FloatingChat.isTurn($0) }
+    if controller.feed.loadingEarlier {
+      HStack(spacing: 8) {
+        Spacer()
+        ProgressView().controlSize(.small)
+        Text("Loading earlier messages…").font(.caption).foregroundStyle(Ink.support)
+        Spacer()
+      }
+    }
+    if rows.isEmpty && !running {
+      Text("Nothing here yet.").font(.callout).foregroundStyle(Ink.support)
+    }
+    ForEach(rows) { message in
+      if message.role == "user" {
+        ChatTrailing {
+          VStack(alignment: .leading, spacing: 6) {
+            if let ref = message.replyTo {
+              ReplyQuoteView(
+                reference: ref,
+                author: ref.authorLabel(agentName: agent?.name),
+                onJump: {}
+              )
+            }
+            Text(message.text).font(.system(size: 14)).textSelection(.enabled)
+          }
+          .mineBubble(onCard: true, compact: true)
+        }
+        .id(message.id)
+      } else {
+        VStack(alignment: .leading, spacing: 2) {
+          Reading(text: message.text, model: model, fits: true, attachments: message.attachments ?? [])
+            .font(.system(size: 14))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(Ink.reply, in: RoundedRectangle(cornerRadius: ChatMetrics.corner))
+          if message.canReference {
+            IconButton("Reply", systemImage: "arrowshape.turn.up.left") {
+              replyTo = message.makeReference()
+              composerFocused = true
+            }
+            .foregroundStyle(Ink.support)
+            .opacity(hoveredTurn == message.id ? 1 : 0.0001)
+          }
+        }
+        .onHover { hoveredTurn = $0 ? message.id : (hoveredTurn == message.id ? nil : hoveredTurn) }
+        .id(message.id)
+      }
+    }
+    if latest?.status == "streaming" && (latest?.text ?? "").isEmpty {
+      ChatThinking()
+    }
+  }
+
+  // MARK: Composer
+
+  private var composer: some View {
+    VStack(spacing: 6) {
+      if let ref = replyTo {
+        ComposerReplyBar(
+          reference: ref,
+          author: ref.authorLabel(agentName: agent?.name),
+          onJump: {},
+          onClear: {
+            replyTo = nil
+            composerFocused = true
+          }
+        )
+      }
+
+      if !controller.stagedAttachments.isEmpty || controller.uploadingAttachments {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 6) {
+            ForEach(controller.stagedAttachments) { item in
+              HStack(spacing: 5) {
+                Image(systemName: "paperclip").font(.caption2).foregroundStyle(Ink.support)
+                Text(item.name).font(.caption).lineLimit(1)
+                Button {
+                  controller.removeAttachment(item.id)
+                } label: {
+                  Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(Ink.support)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(item.name)")
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(Ink.inset, in: Capsule())
+            }
+            if controller.uploadingAttachments {
+              HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("Uploading…").font(.caption).foregroundStyle(Ink.support)
+              }
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+            }
+          }
+        }
+      }
+
+      HStack(spacing: 6) {
+        captureMenu
+        TextField("Message \(name)", text: $controller.stagedDraft)
+          .textFieldStyle(.plain)
+          .padding(.horizontal, 11)
+          .frame(height: 34)
+          .background(Ink.inset, in: Capsule())
+          .focused($composerFocused)
+          .onSubmit { submit() }
+          .onExitCommand {
+            if replyTo != nil {
+              replyTo = nil
+            } else {
+              controller.closeCard(restoreFocus: true)
+            }
+          }
+          .onPasteCommand(of: [.png, .tiff, .image]) { providers in
+            controller.handlePasteProviders(providers)
+          }
+          .accessibilityLabel("Message \(name)")
+
+        if running {
+          Button {
+            Task { await stop() }
+          } label: {
+            Image(systemName: "stop.fill")
+              .font(.system(size: 11, weight: .semibold))
+              .foregroundStyle(Ink.primary)
+              .frame(width: 28, height: 28)
+              .background(Ink.inset, in: Circle())
+              .overlay { Circle().strokeBorder(Ink.divider, lineWidth: 1) }
+          }
+          .buttonStyle(.plain)
+          .disabled(stopping || sessionID == nil)
+          .help("Stop")
+          .accessibilityLabel("Stop")
+        }
+
+        Button {
+          submit()
+        } label: {
+          Image(systemName: "arrow.up")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(cannotSend ? Ink.support : Ink.canvas)
+            .frame(width: 28, height: 28)
+            .background(cannotSend ? Ink.inset : Ink.accent, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(cannotSend)
+        .help("Send")
+        .accessibilityLabel("Send message")
+      }
+    }
+    .padding(.horizontal, 10)
+    .padding(.vertical, 9)
+  }
+
+  private var cannotSend: Bool {
+    sending
+      || controller.uploadingAttachments
+      || (controller.stagedDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && controller.stagedAttachments.isEmpty)
+  }
+
+  private var captureMenu: some View {
+    Menu {
+      if let app = controller.activeAppSnapshot {
+        Button("Capture \(app.name) Window", systemImage: "macwindow") {
+          Task { await runCapture { try await BuddyCapture.captureWindow(pid: app.pid) } }
+        }
+      }
+      Button("Capture Region…", systemImage: "crop") {
+        Task { await runCapture { try await BuddyCapture.captureRegion() } }
+      }
+      Button("Pick Window or Screen…", systemImage: "rectangle.on.rectangle") {
+        Task { await runCapture { try await BuddyCapture.captureWithSystemPicker() } }
+      }
+      Divider()
+      Button("Attach File…", systemImage: "paperclip") {
+        attachFile()
+      }
+    } label: {
+      Image(systemName: "camera.viewfinder")
+        .font(.system(size: 14))
+        .foregroundStyle(Ink.support)
+        .frame(width: 28, height: 28)
+        .contentShape(Circle())
+    }
+    .menuStyle(.borderlessButton)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Capture screen or attach file")
+    .accessibilityLabel("Capture screen or attach file")
+  }
+
+  private func runCapture(_ action: @escaping @MainActor () async throws -> URL) async {
+    captureError = nil
+    let wasOpen = controller.isCardOpen
+    if wasOpen { controller.setCardTemporarilyHidden(true) }
+    try? await Task.sleep(for: .milliseconds(120))
+    defer {
+      if wasOpen { controller.setCardTemporarilyHidden(false) }
+      composerFocused = true
+    }
+    do {
+      let url = try await action()
+      await controller.uploadAttachments([url])
+    } catch BuddyCaptureError.cancelled {
+      return
+    } catch {
+      captureError = error.localizedDescription
+    }
+  }
+
+  private func attachFile() {
+    let panel = NSOpenPanel()
+    panel.allowsMultipleSelection = true
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    guard panel.runModal() == .OK else { return }
+    let urls = panel.urls
+    Task { await controller.uploadAttachments(urls) }
+  }
+
+  private func submit() {
+    let text = controller.stagedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let files = controller.stagedAttachments
+    guard (!text.isEmpty || !files.isEmpty), !sending, !controller.uploadingAttachments else { return }
+    let ref = replyTo
+    controller.stagedDraft = ""
+    controller.stagedAttachments = []
+    replyTo = nil
+    sendError = nil
+    sending = true
+    Task {
+      defer { sending = false }
+      guard let session = sessionID else {
+        sendError = "No active chat selected."
+        controller.stagedDraft = text
+        controller.stagedAttachments = files
+        return
+      }
+      var body: Value = ["text": .string(text), "requestId": .string(UUID().uuidString)]
+      if !files.isEmpty {
+        body["files"] = .array(files.map { ["fileId": $0.fileId, "versionId": $0.versionId] })
+      }
+      if let ref { body["replyTo"] = .string(ref.messageId) }
+      do {
+        try await model.api.call("sessions/\(session.segment)/messages", method: "POST", body: body)
+        controller.markActivity()
+      } catch {
+        sendError = "Not sent. \(error.localizedDescription)"
+        controller.stagedDraft = text
+        controller.stagedAttachments = files
+      }
+    }
+  }
+
+  private func stop() async {
+    guard let sessionID else { return }
+    stopping = true
+    defer { stopping = false }
+    _ = try? await model.api.call("sessions/\(sessionID.segment)/cancel", method: "POST")
+  }
+}

@@ -1,19 +1,63 @@
+import AppKit
 import SwiftUI
 
-/// State shared by the chat window and the Settings window: the signed-in workspace and where Settings is open.
+/// State shared by the chat window, Settings window and Floating Buddy: the signed-in workspace, app-lifetime event
+/// listening, and where Settings is open.
 @MainActor @Observable
 final class AppModel {
   static let shared = AppModel()
-  var workspace: Workspace?
+  var workspace: Workspace? {
+    didSet {
+      guard oldValue !== workspace else { return }
+      listenTask?.cancel()
+      listenTask = nil
+      presenceTask?.cancel()
+      presenceTask = nil
+      if let workspace {
+        listenTask = Task { @MainActor in
+          await workspace.listen { Alerts.send(id: $0, title: $1) }
+        }
+        Task { @MainActor in
+          await workspace.refreshPendingApprovals()
+        }
+        BuddyController.shared.attach(workspace: workspace)
+      } else {
+        BuddyController.shared.detach()
+      }
+    }
+  }
   var settings: SettingsSection = .general
   /// The open item inside a Settings section, such as a trigger, skill, connector or provider tab id.
   var settingsItem: String?
+  var openMainWindow: (() -> Void)?
+  var openSettingsWindow: (() -> Void)?
+
+  private var listenTask: Task<Void, Never>?
+  private var presenceTask: Task<Void, Never>?
 
   /// Opens Settings at a section, and optionally one item in it.
   func showSettings(_ section: SettingsSection, item: String? = nil, open: OpenWindowAction) {
     settings = section
     settingsItem = item
     open(id: "settings")
+  }
+
+  /// Opens a chat inside the main Rei window, reopening that window if it was closed while Buddy stayed visible.
+  func openChatInMainWindow(_ id: String) {
+    workspace?.openChat(id)
+    showMainWindow()
+  }
+
+  func showMainWindow() {
+    openMainWindow?()
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
+  func openBuddySettings() {
+    settings = .general
+    settingsItem = GeneralTab.buddy.rawValue
+    openSettingsWindow?()
+    NSApp.activate(ignoringOtherApps: true)
   }
 }
 
