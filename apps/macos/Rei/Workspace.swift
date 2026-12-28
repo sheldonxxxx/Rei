@@ -7,7 +7,11 @@ final class Workspace: Identifiable {
   let api: API
   var agents: [Agent]
   var agentID: String
+  var companionAgentID: String
   var chats: [Chat]
+  var pendingApprovals: [Approval] = []
+  var pendingTakeoverSessions: Set<String> = []
+  var lastCompletion: (sessionId: String, agentId: String, failed: Bool, at: Date)?
   var selection: String? {
     didSet {
       if oldValue != selection {
@@ -56,10 +60,13 @@ final class Workspace: Identifiable {
     self.chats = chats
     let agent = directory.agents.first { $0.id == directory.companion.agentId } ?? directory.agents.first
     agentID = agent?.id ?? ""
+    companionAgentID = directory.companion.agentId.isEmpty ? (agent?.id ?? "") : directory.companion.agentId
     selection = agent?.homeSessionId
   }
 
   var agent: Agent? { agents.first { $0.id == agentID } }
+  var companionAgent: Agent? { agents.first { $0.id == companionAgentID } ?? agent ?? agents.first }
+  var runningSessionCount: Int { runningSessions.count }
   var messages: [Message] {
     let recent = conversation?.items ?? []
     let ids = Set(recent.map(\.id))
@@ -264,6 +271,14 @@ final class Workspace: Identifiable {
     }
   }
 
+  func refreshPendingApprovals() async {
+    guard let result = try? await api.call("approvals") else { return }
+    let pending = result["approvals"].list.filter { $0["status"] == .null || $0["status"] == "pending" }
+    if let decoded = try? Value.array(pending).decoded([Approval].self) {
+      pendingApprovals = decoded
+    }
+  }
+
   func loadPins() async {
     guard let result = try? await api.call("spaces") else { return }
     pinnedSpaces = result["spaces"].list.filter { $0["pinned"].flag }
@@ -288,6 +303,11 @@ final class Workspace: Identifiable {
     }
   }
 
+  private static func hasPendingAgentTakeover(_ takeover: Value?) -> Bool {
+    guard let takeover, takeover != .null else { return false }
+    return takeover["status"] == "pending" && takeover["requestedBy"] == "agent"
+  }
+
   func update(_ event: Value, notify: @MainActor @Sendable (String, String) -> Void = { _, _ in }) {
     catalogVersion &+= 1
     switch event["type"].text {
@@ -295,20 +315,31 @@ final class Workspace: Identifiable {
       if let all = try? event["sessions"].decoded([Chat].self) {
         chats = all
         runningSessions = Set(all.filter { $0.status == "running" }.map(\.id))
+        pendingTakeoverSessions = Set(
+          all.filter { Self.hasPendingAgentTakeover($0.browser?["takeover"]) }.map(\.id))
       }
       if let all = try? event["agents"].decoded([Agent].self) { agents = all }
       if let all = try? event["locationRequests"].decoded([LocationRequestItem].self) {
         locationRequests = all.filter { $0.status == "pending" }
       }
+      Task { await self.refreshPendingApprovals() }
     case "session.upserted":
       guard let chat = try? event["session"].decoded(Chat.self) else { return }
       // The foreground stream may have already updated the sidebar row.
       if chat.status == "running" {
         runningSessions.insert(chat.id)
       } else if ["idle", "completed", "failed"].contains(chat.status),
-        runningSessions.remove(chat.id) != nil, categories["replies"] != .bool(false)
+        runningSessions.remove(chat.id) != nil
       {
-        notify(chat.id, chat.status == "failed" ? "Reply failed" : "Reply ready")
+        lastCompletion = (chat.id, chat.agentId, chat.status == "failed", Date())
+        if categories["replies"] != .bool(false) {
+          notify(chat.id, chat.status == "failed" ? "Reply failed" : "Reply ready")
+        }
+      }
+      if Self.hasPendingAgentTakeover(chat.browser?["takeover"]) {
+        pendingTakeoverSessions.insert(chat.id)
+      } else {
+        pendingTakeoverSessions.remove(chat.id)
       }
       if let index = chats.firstIndex(where: { $0.id == chat.id }) {
         chats[index] = chat
@@ -318,16 +349,44 @@ final class Workspace: Identifiable {
     case "session.removed":
       let id = event["sessionId"].text
       runningSessions.remove(id)
+      pendingTakeoverSessions.remove(id)
+      pendingApprovals.removeAll { $0.sessionId == id }
       chats.removeAll { $0.id == id }
       locationRequests.removeAll { $0.sessionId == id }
       if selection == id { selection = agent?.homeSessionId }
     case "approval.upserted":
-      if categories["approvals"] != .bool(false) && event["approval"]["status"] == "pending" {
-        notify(event["approval"]["sessionId"].text, "Approval needed")
+      let raw = event["approval"]
+      if let approval = try? raw.decoded(Approval.self) {
+        if approval.status == "pending" {
+          if let index = pendingApprovals.firstIndex(where: { $0.id == approval.id }) {
+            pendingApprovals[index] = approval
+          } else {
+            pendingApprovals.insert(approval, at: 0)
+          }
+        } else {
+          pendingApprovals.removeAll { $0.id == approval.id }
+        }
+      } else {
+        let id = raw["id"].text
+        if !id.isEmpty, raw["status"].text != "pending" {
+          pendingApprovals.removeAll { $0.id == id }
+        }
+      }
+      if categories["approvals"] != .bool(false) && raw["status"] == "pending" {
+        notify(raw["sessionId"].text, "Approval needed")
       }
     case "takeover.upserted":
-      if categories["takeovers"] != .bool(false) && event["takeover"]["status"] == "pending" {
-        notify(event["takeover"]["sessionId"].text, "Browser takeover requested")
+      let raw = event["takeover"]
+      let sessionId = raw["sessionId"].text
+      if !sessionId.isEmpty {
+        if raw["status"] == "pending" && raw["requestedBy"] == "agent" {
+          pendingTakeoverSessions.insert(sessionId)
+        } else if raw["status"] != "pending" {
+          pendingTakeoverSessions.remove(sessionId)
+        }
+      }
+      if categories["takeovers"] != .bool(false) && raw["status"] == "pending" {
+        notify(sessionId, "Browser takeover requested")
       }
     case "location_request.upserted":
       if let item = try? event["request"].decoded(LocationRequestItem.self) {

@@ -4,6 +4,7 @@ import UserNotifications
 struct ContentView: View {
   @AppStorage("server") private var server = ""
   @Environment(AppModel.self) private var app
+  @Environment(\.openWindow) private var openWindow
   private var workspace: Workspace? { app.workspace }
   @State private var busy = false
   @State private var error: String?
@@ -34,6 +35,10 @@ struct ContentView: View {
     .appearance()
     .windowOpensSmoothly()
     .disabled(busy && !restoring)
+    .onAppear {
+      AppModel.shared.openMainWindow = { openWindow(id: "main") }
+      AppModel.shared.openSettingsWindow = { openWindow(id: "settings") }
+    }
     .task {
       UNUserNotificationCenter.current().delegate = Alerts.shared
       if !server.isEmpty { await connect(server) }

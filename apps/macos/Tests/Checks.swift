@@ -70,6 +70,7 @@ struct Checks {
     try folderAndSandboxChecks()
     try await workspacePaginationChecks()
     try workspaceAgentOrderChecks()
+    try buddyChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)
@@ -96,6 +97,14 @@ struct Checks {
     let api = try API(address, token: token)
     let workspace = try await Workspace(api: api, directory: api.directory(), chats: api.chats())
     guard let home = workspace.selection else { fatalError("No home") }
+    guard workspace.companionAgent?.homeSessionId == home else {
+      throw ClientError.server("Companion agent homeSessionId mismatch")
+    }
+    let companionReply = try await api.call(
+      "settings/companion", method: "PUT", body: ["agentId": .string(workspace.companionAgentID)])
+    guard companionReply["companion"]["agentId"].text == workspace.companionAgentID else {
+      throw ClientError.server("Companion setting round-trip mismatch")
+    }
     let events = Task { await workspace.listen { _, _ in } }
     defer { events.cancel() }
     for path in [
@@ -164,6 +173,12 @@ struct Checks {
       workspace.messages.contains { $0.role == "assistant" && $0.status == "complete" && !$0.text.isEmpty }
         && !workspace.conversation!.busy
     }
+    try await wait(workspace) { workspace.lastCompletion?.sessionId == id }
+    let happyAfterTurn = BuddyState.resolve(
+      BuddyStateInput(recentCompletionSucceeded: true, secondsSinceCompletion: 0.5))
+    guard happyAfterTurn.mood == .happy else {
+      throw ClientError.server("Expected happy mood right after completion, got \(happyAfterTurn)")
+    }
     precondition(workspace.drafts[home] == "keep" && workspace.drafts[id] == nil)
     print("PASS sign-in, Home, create, send, streamed reply, draft isolation")
     let last = workspace.messages.last!
@@ -215,11 +230,24 @@ struct Checks {
     workspace.drafts[id] = "/demo trigger"
     await workspace.send()
     try await wait(workspace) { workspace.messages.contains { $0.approval?.status == "pending" } }
+    try await wait(workspace) { !workspace.pendingApprovals.isEmpty }
+    let wakeState = BuddyState.resolve(
+      BuddyStateInput(pendingApprovals: workspace.pendingApprovals.count, isSnoozed: true))
+    guard wakeState.mood == .needsYou && wakeState.badgeCount >= 1 else {
+      throw ClientError.server("Expected needsYou wake from snooze, got \(wakeState)")
+    }
     let pending = workspace.messages.compactMap(\.approval).first { $0.status == "pending" }!
     precondition(pending.lengths.contains("once"))
     await workspace.action("approvals/\(pending.id)/decide", ["decision": "deny"])
     try await wait(workspace) { workspace.messages.contains { $0.approval?.status == "denied" } }
+    try await wait(workspace) { workspace.pendingApprovals.isEmpty }
+    let settledState = BuddyState.resolve(
+      BuddyStateInput(pendingApprovals: workspace.pendingApprovals.count))
+    guard settledState.mood != .needsYou else {
+      throw ClientError.server("Expected Buddy to leave needsYou after denial")
+    }
     print("PASS strict approval receipt and denial")
+    print("PASS live buddy companion, completion, and cross-session approval SSE triage")
     stream.cancel()
     await stream.value
     try await api.post("auth/logout")
@@ -1241,6 +1269,241 @@ extension Checks {
       }
     }
     print("PASS \(older) answers from \(versions.count) older server(s) decode with the generated models")
+  }
+}
+
+/// Offline checks for Rei Buddy: state resolution, perching geometry, bot rig metadata, shortcuts, and Workspace signals.
+extension Checks {
+  @MainActor
+  static func buddyChecks() throws {
+    // 1. BuddyState: all 8 moods and tool prop mappings.
+    var input = BuddyStateInput()
+    let idle = BuddyState.resolve(input)
+    guard idle.mood == .idle && idle.prop == .none && idle.badgeCount == 0 else {
+      throw ClientError.server("Expected idle state, got \(idle)")
+    }
+
+    input.isSnoozed = true
+    let sleeping = BuddyState.resolve(input)
+    guard sleeping.mood == .sleeping else {
+      throw ClientError.server("Expected sleeping state when snoozed, got \(sleeping)")
+    }
+
+    // Idle nap threshold.
+    input.isSnoozed = false
+    input.sleepThresholdSeconds = 300
+    input.secondsSinceActivity = 300
+    guard BuddyState.resolve(input).mood == .sleeping else {
+      throw ClientError.server("Expected sleeping state at sleep threshold")
+    }
+
+    // Needs-you wakes from sleep and sets badgeCount.
+    input.pendingApprovals = 2
+    input.pendingTakeovers = 1
+    let needs = BuddyState.resolve(input)
+    guard needs.mood == .needsYou && needs.badgeCount == 3 else {
+      throw ClientError.server("Expected needsYou with badge 3, got \(needs)")
+    }
+
+    // Dragging over has highest priority even over needsYou.
+    input.isDraggingOver = true
+    let dragging = BuddyState.resolve(input)
+    guard dragging.mood == .attentive && dragging.badgeCount == 3 else {
+      throw ClientError.server("Expected attentive drag state, got \(dragging)")
+    }
+
+    // Working / thinking / props.
+    input = BuddyStateInput(activeFeedBusy: true)
+    let thinking = BuddyState.resolve(input)
+    guard thinking.mood == .thinking && thinking.prop == .none else {
+      throw ClientError.server("Expected thinking state, got \(thinking)")
+    }
+
+    let writing = BuddyState.resolve(BuddyStateInput(activeFeedBusy: true, activeFeedStreamingText: true))
+    guard writing.mood == .working && writing.prop == .writing else {
+      throw ClientError.server("Expected writing prop, got \(writing)")
+    }
+
+    let browsing = BuddyState.resolve(BuddyStateInput(activeFeedBusy: true, activeBrowserHost: "example.com"))
+    guard browsing.mood == .working && browsing.prop == .browsing && browsing.statusLabel.contains("example.com") else {
+      throw ClientError.server("Expected browsing prop, got \(browsing)")
+    }
+
+    let coding = BuddyState.resolve(BuddyStateInput(linkBusy: true, linkFoldersActive: true))
+    guard coding.mood == .working && coding.prop == .coding else {
+      throw ClientError.server("Expected coding prop, got \(coding)")
+    }
+
+    let reading = BuddyState.resolve(BuddyStateInput(runningSessions: 2))
+    guard reading.mood == .working && reading.prop == .reading else {
+      throw ClientError.server("Expected reading prop, got \(reading)")
+    }
+
+    let openCard = BuddyState.resolve(BuddyStateInput(isCardOpen: true))
+    guard openCard.mood == .attentive else {
+      throw ClientError.server("Expected attentive when card open, got \(openCard)")
+    }
+
+    let err = BuddyState.resolve(BuddyStateInput(recentCompletionFailed: true, secondsSinceCompletion: 1.0))
+    guard err.mood == .error else {
+      throw ClientError.server("Expected error state on recent failure, got \(err)")
+    }
+
+    let happy = BuddyState.resolve(BuddyStateInput(recentCompletionSucceeded: true, secondsSinceCompletion: 1.0))
+    guard happy.mood == .happy else {
+      throw ClientError.server("Expected happy state on recent success, got \(happy)")
+    }
+
+    // 2. BuddyPerchEngine: coordinate flip, titlebar placement, fullscreen, card flipping, display clamp.
+    let flipped = BuddyPerchEngine.quartzToAppKit(CGRect(x: 100, y: 50, width: 800, height: 600), primaryHeight: 1080)
+    guard flipped == CGRect(x: 100, y: 430, width: 800, height: 600) else {
+      throw ClientError.server("Unexpected quartzToAppKit rect: \(flipped)")
+    }
+
+    let primary = ScreenBox(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 50, width: 1440, height: 825))
+    let secondary = ScreenBox(frame: CGRect(x: 1440, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: 1440, y: 0, width: 1920, height: 1055))
+    let spriteSize = CGSize(width: 78, height: 78)
+
+    // Standard window perched on top-right clearing traffic lights.
+    let normalWin = WindowCandidate(ownerPID: 42, layer: 0, alpha: 1, frame: CGRect(x: 200, y: 120, width: 900, height: 600))
+    let selfWin = WindowCandidate(ownerPID: 99, layer: 0, alpha: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+    let tinyWin = WindowCandidate(ownerPID: 42, layer: 0, alpha: 1, frame: CGRect(x: 100, y: 100, width: 80, height: 40))
+    let perched = BuddyPerchEngine.activeWindowPerch(
+      windows: [selfWin, tinyWin, normalWin],
+      frontmostPID: 42,
+      selfPID: 99,
+      screens: [primary, secondary],
+      spriteSize: spriteSize,
+      hideInFullscreen: true
+    )
+    guard case .point(let pt) = perched,
+      pt.x >= normalWin.frame.minX + BuddyPerchEngine.trafficLightClearance,
+      pt.x + spriteSize.width <= normalWin.frame.maxX
+    else {
+      throw ClientError.server("Unexpected activeWindowPerch result: \(perched)")
+    }
+
+    // Fullscreen window hides when enabled, falls back to corner when disabled.
+    let fullWin = WindowCandidate(ownerPID: 55, layer: 0, alpha: 1, frame: primary.frame)
+    let hiddenResult = BuddyPerchEngine.activeWindowPerch(
+      windows: [fullWin], frontmostPID: 55, selfPID: 99, screens: [primary], spriteSize: spriteSize, hideInFullscreen: true
+    )
+    guard hiddenResult == .hiddenForFullscreen else {
+      throw ClientError.server("Expected hiddenForFullscreen, got \(hiddenResult)")
+    }
+    let fallbackResult = BuddyPerchEngine.activeWindowPerch(
+      windows: [fullWin], frontmostPID: 55, selfPID: 99, screens: [primary], spriteSize: spriteSize, hideInFullscreen: false
+    )
+    guard case .point = fallbackResult else {
+      throw ClientError.server("Expected corner fallback for fullscreen, got \(fallbackResult)")
+    }
+
+    // Card frame clamps and flips near all four screen edges.
+    let cardSize = CGSize(width: 368, height: 320)
+    for spriteOrigin in [
+      CGPoint(x: 4, y: 54),
+      CGPoint(x: 1350, y: 54),
+      CGPoint(x: 4, y: 780),
+      CGPoint(x: 1350, y: 780),
+    ] {
+      let frame = BuddyPerchEngine.cardFrame(
+        anchoredTo: CGRect(origin: spriteOrigin, size: spriteSize),
+        cardSize: cardSize,
+        in: primary.visibleFrame
+      )
+      guard primary.visibleFrame.contains(frame) else {
+        throw ClientError.server("Card frame \(frame) escaped visibleFrame \(primary.visibleFrame) for sprite \(spriteOrigin)")
+      }
+    }
+
+    // Clamping recovers pinned point from unplugged display.
+    let recovered = BuddyPerchEngine.clamp(CGPoint(x: 2400, y: 500), size: spriteSize, to: [primary])
+    guard primary.visibleFrame.contains(CGRect(origin: recovered, size: spriteSize)) else {
+      throw ClientError.server("Recovered point \(recovered) outside primary screen")
+    }
+
+    // 3. BuddyPose: every BotArt bot has matching rig metadata and eye indices.
+    for (id, shapes) in BotArt.shapes {
+      guard let rig = BuddyPose.rigs[id] else {
+        throw ClientError.server("Missing BuddyPose rig for bot \(id)")
+      }
+      guard rig.parts.count == shapes.count else {
+        throw ClientError.server("Bot \(id) rig parts count \(rig.parts.count) != shapes count \(shapes.count)")
+      }
+      for (index, shape) in shapes.enumerated() {
+        let partIsEye = rig.parts[index] == .eyes
+        guard partIsEye == shape.eye else {
+          throw ClientError.server("Bot \(id) shape \(index) eye mismatch: rig=\(partIsEye) art=\(shape.eye)")
+        }
+      }
+      let eyes = BuddyPose.eyes(for: id)
+      guard !eyes.isEmpty, eyes.allSatisfy({ $0.rx > 0 && $0.ry > 0 }) else {
+        throw ClientError.server("Bot \(id) has invalid extracted eyes: \(eyes)")
+      }
+    }
+
+    // 4. BuddyShortcut formatting & Codable round-trip.
+    guard BuddyShortcut.summon.label == "⌥Space", BuddyShortcut.toggleVisibility.label == "⌥⌘B" else {
+      throw ClientError.server("Unexpected shortcut labels: \(BuddyShortcut.summon.label), \(BuddyShortcut.toggleVisibility.label)")
+    }
+    let encodedShortcut = try JSONEncoder().encode(BuddyShortcut.summon)
+    let decodedShortcut = try JSONDecoder().decode(BuddyShortcut.self, from: encodedShortcut)
+    guard decodedShortcut == BuddyShortcut.summon else {
+      throw ClientError.server("BuddyShortcut Codable round-trip failed")
+    }
+
+    // 5. Workspace signals: approval.upserted & session.upserted lastCompletion.
+    let api = try API("http://127.0.0.1:8787")
+    let dirJSON = #"{"agents":[{"id":"a1","name":"Rei","homeSessionId":"h1","model":"m1"}],"companion":{"agentId":"a1"}}"#
+    let directory = try JSONDecoder().decode(Directory.self, from: Data(dirJSON.utf8))
+    let ws = Workspace(api: api, directory: directory, chats: [])
+    guard ws.companionAgentID == "a1" && ws.companionAgent?.id == "a1" else {
+      throw ClientError.server("Companion agent mismatch")
+    }
+
+    let pendingApproval: Value = [
+      "type": "approval.upserted",
+      "approval": [
+        "id": "ap1", "number": .number(1), "sessionId": "h1", "sessionTitle": "Home", "agentId": "a1",
+        "tool": "mail", "connector": "mail", "operation": "send", "actionClass": "send",
+        "summary": "Send email", "argsPreview": "{}", "taint": .array([]), "lengths": .array(["once"]),
+        "status": "pending", "createdAt": .number(1), "expiresAt": .number(9999),
+      ],
+    ]
+    ws.update(pendingApproval)
+    guard ws.pendingApprovals.count == 1 && ws.pendingApprovals[0].id == "ap1" else {
+      throw ClientError.server("Expected pending approval ap1, got \(ws.pendingApprovals.map(\.id))")
+    }
+    var decidedApproval = pendingApproval
+    decidedApproval["approval"]["status"] = "approved"
+    ws.update(decidedApproval)
+    guard ws.pendingApprovals.isEmpty else {
+      throw ClientError.server("Expected decided approval removed")
+    }
+
+    let runningSession: Value = [
+      "type": "session.upserted",
+      "session": [
+        "id": "s1", "agentId": "a1", "origin": "chat", "pinned": .bool(false), "title": "Work", "status": "running",
+        "preview": "", "parentSessionId": .null, "forkedFrom": .null, "depth": .number(0), "profile": "standard",
+        "taint": .array([]), "pendingApprovals": .number(0), "unread": .number(0), "browser": .null,
+        "createdAt": .number(1), "updatedAt": .number(1),
+      ],
+    ]
+    ws.update(runningSession)
+    guard ws.runningSessionCount == 1 else {
+      throw ClientError.server("Expected 1 running session")
+    }
+    var completedSession = runningSession
+    completedSession["session"]["status"] = "idle"
+    ws.update(completedSession)
+    guard ws.runningSessionCount == 0, let completion = ws.lastCompletion,
+      completion.sessionId == "s1" && !completion.failed
+    else {
+      throw ClientError.server("Expected lastCompletion for s1")
+    }
+
+    print("PASS buddy state, perch engine, bot poses, shortcuts and workspace signals")
   }
 }
 

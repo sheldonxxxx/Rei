@@ -12,6 +12,21 @@ final class Delivery: NSObject, NSApplicationDelegate {
     Self.current = self
     UNUserNotificationCenter.current().delegate = Alerts.shared
     OutsideClick.install()
+    NSApp.servicesProvider = BuddyServicesProvider.shared
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    let hasStandardWindow = sender.windows.contains {
+      $0.isVisible && !($0 is BuddySpritePanel) && !($0 is BuddyCardPanel) && $0.level == .normal
+    }
+    if !hasStandardWindow {
+      AppModel.shared.showMainWindow()
+    }
+    return true
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    BuddyController.shared.teardown()
   }
 
   /// When "Quit Rei Link with Rei" is on, close the helper before Rei exits so both quit together.

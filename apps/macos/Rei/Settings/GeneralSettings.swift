@@ -12,6 +12,7 @@ struct GeneralSettings: View {
       switch tab {
       case .appearance: GeneralAppearance()
       case .assistant: GeneralAssistant(model: model)
+      case .buddy: BuddySettingsView()
       case .account: AccountSettings(model: model)
       }
     }
@@ -20,11 +21,12 @@ struct GeneralSettings: View {
 }
 
 enum GeneralTab: String, CaseIterable, Hashable {
-  case appearance, assistant, account
+  case appearance, assistant, buddy, account
   var title: String {
     switch self {
     case .appearance: "Appearance"
     case .assistant: "Assistant"
+    case .buddy: "Buddy"
     case .account: "Account"
     }
   }
@@ -114,7 +116,9 @@ private struct GeneralCompanion: View {
       defer { busy = false }
       do {
         let reply = try await model.api.call("settings/companion", method: "PUT", body: ["agentId": .string(id)])
-        agentID = reply["companion"]["agentId"].text
+        let next = reply["companion"]["agentId"].text
+        agentID = next
+        if !next.isEmpty { model.companionAgentID = next }
       } catch {
         agentID = previous
         self.error = model.generalMessage(error)

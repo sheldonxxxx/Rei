@@ -22,7 +22,7 @@ struct AgentBot: Identifiable, Hashable {
 }
 
 /// Web's built-in bot colours (`--bot-*` in `apps/web/src/index.css`) and sRGB mixes (`apps/web/src/styles/app.css`).
-private enum BotPalette {
+enum BotPalette {
   static let ink = rgb(0x292725)
   static let paper = rgb(0xede5d8)
   static let tints: [String: (CGFloat, CGFloat, CGFloat)] = [
