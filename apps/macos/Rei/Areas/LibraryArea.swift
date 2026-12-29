@@ -16,7 +16,6 @@ struct LibraryArea: View {
   @State private var type: LibraryPreviewKind?
   @State private var origin = ""
   @AppStorage("library.sort") private var sort = "recent"
-  @AppStorage("library.folders") private var showFolders = true
 
   @State private var list: LibraryList?
   @State private var loadError: String?
@@ -59,10 +58,12 @@ struct LibraryArea: View {
       let wide = geometry.size.width >= 920
       let roomForFolders = geometry.size.width >= 640
       VStack(spacing: 0) {
-        header(roomForFolders: roomForFolders)
-        Divider()
+        if type != nil || !origin.isEmpty {
+          filterChips
+          Divider()
+        }
         HStack(spacing: 0) {
-          if showFolders && roomForFolders {
+          if roomForFolders {
             LibraryFolderPane(
               folders: folders, scope: $scope, busy: busy,
               newFolder: { parent in nameSheet = .newFolder(parent: parent) },
@@ -75,7 +76,7 @@ struct LibraryArea: View {
             Divider()
           }
           VStack(spacing: 0) {
-            if !roomForFolders || !showFolders { compactScope }
+            if !roomForFolders { compactScope }
             fileList(wide: wide)
             if !selection.isEmpty && (selection.count > 1 || !wide) { selectionBar(wide: wide) }
           }
@@ -89,6 +90,63 @@ struct LibraryArea: View {
             .id(file.id)
             .frame(width: 340)
           }
+        }
+      }
+      .navigationTitle("Library")
+      .navigationSubtitle(scopeTitle)
+      .searchable(text: $query, placement: .toolbar, prompt: "Search library")
+      .toolbar {
+        ToolbarItem(placement: .automatic) {
+          Menu {
+            Picker("Type", selection: $type) {
+              Text("All types").tag(LibraryPreviewKind?.none)
+              ForEach(LibraryPreviewKind.filters, id: \.self) { kind in Text(kind.label).tag(Optional(kind)) }
+            }
+            Picker("Origin", selection: $origin) {
+              Text("All origins").tag("")
+              Text("Uploaded").tag("upload")
+              Text("Agent-created").tag("agent")
+            }
+            if type != nil || !origin.isEmpty {
+              Divider()
+              Button("Reset Filters") {
+                type = nil
+                origin = ""
+              }
+            }
+          } label: {
+            Label(
+              "Filter",
+              systemImage: type != nil || !origin.isEmpty
+                ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+          }
+          .help("Filter by type or origin")
+        }
+        ToolbarItem(placement: .automatic) {
+          Menu {
+            Picker("Sort by", selection: $sort) {
+              Text("Recently updated").tag("recent")
+              Text("Oldest updated").tag("oldest")
+              Text("Name").tag("name")
+            }.pickerStyle(.inline)
+            Divider()
+            Button("Refresh") { reload() }.keyboardShortcut("r")
+          } label: {
+            Label("View options", systemImage: "arrow.up.arrow.down")
+          }
+          .help("Sort and refresh")
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Menu {
+            Button("Upload Files…", systemImage: "square.and.arrow.up") { startUpload(into: currentFolder?.id) }
+            Button("New Folder…", systemImage: "folder.badge.plus") { nameSheet = .newFolder(parent: currentFolder) }
+          } label: {
+            Label("New", systemImage: "plus")
+          } primaryAction: {
+            startUpload(into: currentFolder?.id)
+          }
+          .disabled(busy || scope == .trash)
+          .help("Upload files, or choose New Folder")
         }
       }
     }
@@ -147,74 +205,15 @@ struct LibraryArea: View {
     }
   }
 
-  // MARK: Header
+  // MARK: Filters
 
-  private func header(roomForFolders: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 10) {
-        if roomForFolders {
-          IconButton(showFolders ? "Hide Folders" : "Show Folders", systemImage: "sidebar.left") {
-            showFolders.toggle()
-          }
-        }
-        VStack(alignment: .leading, spacing: 1) {
-          Text("Library").font(.title2.bold())
-          Text(scopeTitle).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
-        }.layoutPriority(1)
-        Spacer(minLength: 8)
-        SearchField(prompt: "Search library", text: $query).frame(minWidth: 120, maxWidth: 240)
-        Menu {
-          Picker("Type", selection: $type) {
-            Text("All types").tag(LibraryPreviewKind?.none)
-            ForEach(LibraryPreviewKind.filters, id: \.self) { kind in Text(kind.label).tag(Optional(kind)) }
-          }
-          Picker("Origin", selection: $origin) {
-            Text("All origins").tag("")
-            Text("Uploaded").tag("upload")
-            Text("Agent-created").tag("agent")
-          }
-          if type != nil || !origin.isEmpty {
-            Divider()
-            Button("Reset Filters") {
-              type = nil
-              origin = ""
-            }
-          }
-        } label: {
-          Label("Filter", systemImage: type != nil || !origin.isEmpty
-            ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        }
-        .menuIndicator(.hidden).fixedSize().labelStyle(.iconOnly).help("Filter by type or origin")
-        Menu {
-          Picker("Sort by", selection: $sort) {
-            Text("Recently updated").tag("recent")
-            Text("Oldest updated").tag("oldest")
-            Text("Name").tag("name")
-          }.pickerStyle(.inline)
-          Divider()
-          Button("Refresh") { reload() }.keyboardShortcut("r")
-        } label: {
-          Label("View options", systemImage: "arrow.up.arrow.down")
-        }
-        .menuIndicator(.hidden).fixedSize().labelStyle(.iconOnly).help("Sort and refresh")
-        Menu {
-          Button("Upload Files…", systemImage: "square.and.arrow.up") { startUpload(into: currentFolder?.id) }
-          Button("New Folder…", systemImage: "folder.badge.plus") { nameSheet = .newFolder(parent: currentFolder) }
-        } label: {
-          Label("New", systemImage: "plus")
-        } primaryAction: {
-          startUpload(into: currentFolder?.id)
-        }
-        .fixedSize().disabled(busy || scope == .trash).help("Upload files, or choose New Folder")
-      }
-      if type != nil || !origin.isEmpty {
-        HStack(spacing: 6) {
-          if let type { chip("Type: \(type.label)") { self.type = nil } }
-          if !origin.isEmpty { chip("Origin: \(origin == "upload" ? "Uploaded" : "Agent-created")") { origin = "" } }
-        }
-      }
+  private var filterChips: some View {
+    HStack(spacing: 6) {
+      if let type { chip("Type: \(type.label)") { self.type = nil } }
+      if !origin.isEmpty { chip("Origin: \(origin == "upload" ? "Uploaded" : "Agent-created")") { origin = "" } }
+      Spacer()
     }
-    .padding(.horizontal, 20).padding(.vertical, 12)
+    .padding(.horizontal, 20).padding(.vertical, 8)
   }
 
   private func chip(_ text: String, remove: @escaping () -> Void) -> some View {

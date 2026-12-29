@@ -26,7 +26,6 @@ struct KnowledgeArea: View {
   @State private var trashing: KnowledgeNode?
   @State private var quick: KnowledgeQuickTarget?
   @State private var error: String?
-  @AppStorage("knowledge.tree") private var showTree = true
   @Environment(\.openWindow) private var openWindow
 
   private var tree: KnowledgeTree { KnowledgeTree(nodes ?? []) }
@@ -35,20 +34,82 @@ struct KnowledgeArea: View {
     if case .page(let id) = place { return id }
     return nil
   }
+  private var placeSubtitle: String {
+    switch place {
+    case .overview: ""
+    case .trash: "Trash"
+    case .page(let id): tree.byID[id]?.title ?? ""
+    }
+  }
 
   var body: some View {
     GeometryReader { geometry in
       let roomForTree = geometry.size.width >= 700
       let wide = geometry.size.width >= 1000
       VStack(spacing: 0) {
-        header(roomForTree: roomForTree)
-        Divider()
+        if !filterTags.isEmpty {
+          tagChips
+          Divider()
+        }
         HStack(spacing: 0) {
-          if showTree && roomForTree {
+          if roomForTree {
             treePane.frame(width: 250)
             Divider()
           }
-          main(wide: wide, treeShown: showTree && roomForTree).frame(maxWidth: .infinity, maxHeight: .infinity)
+          main(wide: wide, treeShown: roomForTree).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+      .navigationTitle("Knowledge")
+      .navigationSubtitle(placeSubtitle)
+      .searchable(text: $query, placement: .toolbar, prompt: "Search pages")
+      .onSubmit(of: .search) {
+        if let first = hits?.first { open(first.pageId, anchor: nil) }
+      }
+      .toolbar {
+        if !roomForTree && place != .overview {
+          ToolbarItem(placement: .navigation) {
+            Button {
+              query = ""
+              filterTags = []
+              place = .overview
+            } label: {
+              Label("Overview", systemImage: "chevron.left")
+            }
+            .help("Knowledge overview")
+          }
+        }
+        ToolbarItem(placement: .automatic) {
+          Menu {
+            if allTags.isEmpty { Text("No tags yet") }
+            ForEach(allTags, id: \.self) { tag in
+              Toggle(tag, isOn: Binding(
+                get: { filterTags.contains { KnowledgeTags.key($0) == KnowledgeTags.key(tag) } },
+                set: { on in
+                  filterTags.removeAll { KnowledgeTags.key($0) == KnowledgeTags.key(tag) }
+                  if on { filterTags.append(tag) }
+                }))
+            }
+            if !filterTags.isEmpty {
+              Divider()
+              Button("Clear Tags") { filterTags = [] }
+            }
+          } label: {
+            Label("Tags", systemImage: filterTags.isEmpty ? "tag" : "tag.fill")
+          }
+          .help("Filter pages by tag")
+        }
+        ToolbarItem(placement: .automatic) {
+          Button("MCP access", systemImage: "point.3.connected.trianglepath.dotted") {
+            AppModel.shared.showSettings(.mcp, open: openWindow)
+          }
+          .help("MCP access")
+        }
+        ToolbarItem(placement: .primaryAction) {
+          Button("New Page", systemImage: "plus") {
+            creating = KnowledgeNewRequest(parent: currentPage.flatMap { tree.byID[$0] })
+          }
+          .keyboardShortcut("n", modifiers: [.command, .shift])
+          .help("New page (⇧⌘N)")
         }
       }
     }
@@ -97,72 +158,26 @@ struct KnowledgeArea: View {
     }
   }
 
-  // MARK: Header
+  // MARK: Filters
 
-  private func header(roomForTree: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      HStack(spacing: 10) {
-        if roomForTree {
-          IconButton(showTree ? "Hide Pages" : "Show Pages", systemImage: "sidebar.left") { showTree.toggle() }
-        }
+  private var tagChips: some View {
+    HStack(spacing: 6) {
+      Text("Tagged").font(.caption).foregroundStyle(Ink.support)
+      ForEach(filterTags, id: \.self) { tag in
         Button {
-          query = ""
-          filterTags = []
-          place = .overview
+          filterTags.removeAll { $0 == tag }
         } label: {
-          Text("Knowledge").font(.title2.bold())
-        }.buttonStyle(.plain).help("Knowledge overview").layoutPriority(1)
-        Spacer(minLength: 8)
-        SearchField(prompt: "Search pages", text: $query).frame(minWidth: 120, maxWidth: 260)
-          .onSubmit {
-            if let first = hits?.first { open(first.pageId, anchor: nil) }
+          HStack(spacing: 4) {
+            Text(tag)
+            Image(systemName: "xmark")
           }
-        Menu {
-          if allTags.isEmpty { Text("No tags yet") }
-          ForEach(allTags, id: \.self) { tag in
-            Toggle(tag, isOn: Binding(
-              get: { filterTags.contains { KnowledgeTags.key($0) == KnowledgeTags.key(tag) } },
-              set: { on in
-                filterTags.removeAll { KnowledgeTags.key($0) == KnowledgeTags.key(tag) }
-                if on { filterTags.append(tag) }
-              }))
-          }
-          if !filterTags.isEmpty {
-            Divider()
-            Button("Clear Tags") { filterTags = [] }
-          }
-        } label: {
-          Label("Tags", systemImage: filterTags.isEmpty ? "tag" : "tag.fill")
-        }
-        .menuIndicator(.hidden).labelStyle(.iconOnly).fixedSize().help("Filter pages by tag")
-        IconButton("MCP access", systemImage: "point.3.connected.trianglepath.dotted") {
-          AppModel.shared.showSettings(.mcp, open: openWindow)
-        }
-        Button("New Page", systemImage: "plus") {
-          creating = KnowledgeNewRequest(parent: currentPage.flatMap { tree.byID[$0] })
-        }
-        .buttonStyle(.borderedProminent).keyboardShortcut("n", modifiers: [.command, .shift])
-        .help("New page (⇧⌘N)")
+          .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
+          .background(Ink.selected, in: Capsule())
+        }.buttonStyle(.plain).accessibilityLabel("Remove tag filter \(tag)")
       }
-      if !filterTags.isEmpty {
-        HStack(spacing: 6) {
-          Text("Tagged").font(.caption).foregroundStyle(Ink.support)
-          ForEach(filterTags, id: \.self) { tag in
-            Button {
-              filterTags.removeAll { $0 == tag }
-            } label: {
-              HStack(spacing: 4) {
-                Text(tag)
-                Image(systemName: "xmark")
-              }
-              .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 3)
-              .background(Ink.selected, in: Capsule())
-            }.buttonStyle(.plain).accessibilityLabel("Remove tag filter \(tag)")
-          }
-        }
-      }
+      Spacer()
     }
-    .padding(.horizontal, 20).padding(.vertical, 12)
+    .padding(.horizontal, 20).padding(.vertical, 8)
   }
 
   // MARK: Tree

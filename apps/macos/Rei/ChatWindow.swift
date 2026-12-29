@@ -37,16 +37,18 @@ struct ChatWindow: View {
           MainArea(id: area.id, model: model).id(area.id)
         } else if let id = model.selection {
           ChatArea(model: model, id: id).id(id)
+            .navigationTitle(model.conversation?.session.name ?? "Rei")
+            .navigationSubtitle(chatSubtitle)
         } else {
           ContentUnavailableView(
             "Select a chat", systemImage: "bubble.left.and.bubble.right",
             description: Text("Press ⌘N to start a chat."))
+            .navigationTitle("Rei")
+            .navigationSubtitle("")
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Ink.canvas.ignoresSafeArea())
-      .navigationTitle(area?.name ?? model.conversation?.session.name ?? "Rei")
-      .navigationSubtitle(area == nil ? chatSubtitle : "")
       .toolbar {
         if area == nil {
           Button("Browser", systemImage: "globe") {
@@ -67,9 +69,9 @@ struct ChatWindow: View {
             model.connected = false
             Task { await model.refresh() }
           }.keyboardShortcut("r").help("Refresh")
+          Button("New Chat", systemImage: "square.and.pencil") { Task { await model.create() } }
+            .disabled(model.working).help("New chat (⌘N)")
         }
-        Button("New Chat", systemImage: "square.and.pencil") { Task { await model.create() } }
-          .keyboardShortcut("n").disabled(model.working).help("New chat")
       }
       .inspector(isPresented: Binding(get: { inspectorShown }, set: { inspecting = $0 })) {
         if let id = model.selection {

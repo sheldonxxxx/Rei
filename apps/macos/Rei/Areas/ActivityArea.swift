@@ -56,7 +56,7 @@ struct ActivityArea: View {
       Picker("Status", selection: $status) {
         ForEach(Self.statuses, id: \.self) { Text($0.isEmpty ? "All statuses" : Self.label($0)).tag($0) }
       }.fixedSize()
-      IconButton("Refresh", systemImage: "arrow.clockwise") { reload += 1 }
+      Button("Refresh", systemImage: "arrow.clockwise") { reload += 1 }.help("Refresh")
     } content: {
       InlineError(message: error)
       if let jobs {
@@ -160,9 +160,7 @@ private struct ActivityDetail: View {
   @State private var busy = false
 
   var body: some View {
-    AreaPage(title: "Background Task") {
-      Button("All Activity", systemImage: "chevron.left", action: close)
-    } content: {
+    AreaPage(title: "Background Task", back: close) {
       InlineError(message: error)
       if let detail {
         let job = detail["job"]

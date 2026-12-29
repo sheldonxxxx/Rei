@@ -10,33 +10,35 @@ struct AreaPage<Actions: View, Content: View>: View {
   let title: String
   var subtitle: String? = nil
   var width: CGFloat = 960
+  var back: (() -> Void)? = nil
   @ViewBuilder var actions: () -> Actions
   @ViewBuilder var content: () -> Content
 
   var body: some View {
-    VStack(spacing: 0) {
-      HStack(alignment: .firstTextBaseline, spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title).font(.title2.bold())
-          if let subtitle { Text(subtitle).font(.callout).foregroundStyle(Ink.support) }
-        }
-        Spacer(minLength: 12)
-        HStack(spacing: 8) { actions() }.controlSize(.regular)
-      }
-      .padding(.horizontal, 24).padding(.vertical, 14)
-      Divider()
-      Scroller {
-        VStack(alignment: .leading, spacing: 14) { content() }
-          .padding(24).frame(maxWidth: width, alignment: .leading).frame(maxWidth: .infinity)
-      }
+    Scroller {
+      VStack(alignment: .leading, spacing: 14) { content() }
+        .padding(24).frame(maxWidth: width, alignment: .leading).frame(maxWidth: .infinity)
     }
     .background(Ink.canvas)
+    .navigationTitle(title)
+    .navigationSubtitle(subtitle ?? "")
+    .toolbar {
+      if let back {
+        ToolbarItem(placement: .navigation) {
+          Button("Back", systemImage: "chevron.left", action: back).help("Back")
+        }
+      }
+    }
+    .toolbar { actions() }
   }
 }
 
 extension AreaPage where Actions == EmptyView {
-  init(title: String, subtitle: String? = nil, width: CGFloat = 960, @ViewBuilder content: @escaping () -> Content) {
-    self.init(title: title, subtitle: subtitle, width: width, actions: { EmptyView() }, content: content)
+  init(
+    title: String, subtitle: String? = nil, width: CGFloat = 960, back: (() -> Void)? = nil,
+    @ViewBuilder content: @escaping () -> Content
+  ) {
+    self.init(title: title, subtitle: subtitle, width: width, back: back, actions: { EmptyView() }, content: content)
   }
 }
 

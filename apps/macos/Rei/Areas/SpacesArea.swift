@@ -99,7 +99,6 @@ struct SpacesArea: View {
 
   private var list: some View {
     AreaPage(title: "Spaces", subtitle: "Boards, trackers and dashboards you and your agents keep up to date.") {
-      SearchField(prompt: "Search Spaces", text: $query).frame(width: 220)
       if !tags.isEmpty {
         Menu {
           Button("All Tags") { tag = nil }
@@ -109,9 +108,9 @@ struct SpacesArea: View {
           }
         } label: {
           Label(tag ?? "Tags", systemImage: tag == nil ? "tag" : "tag.fill")
-        }.fixedSize().help("Filter by tag")
+        }.help("Filter by tag")
       }
-      Button("New Space", systemImage: "plus") { creating = true }.buttonStyle(.borderedProminent)
+      Button("New Space", systemImage: "plus") { creating = true }
     } content: {
       Picker("Show", selection: $shelf) {
         Text("Spaces").tag(Shelf.active)
@@ -135,6 +134,7 @@ struct SpacesArea: View {
         ProgressView().frame(maxWidth: .infinity, minHeight: 160)
       }
     }
+    .searchable(text: $query, placement: .toolbar, prompt: "Search Spaces")
   }
 
   private func tile(_ space: SpaceSummary) -> some View {
@@ -233,13 +233,20 @@ struct SpaceView: View {
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
-    VStack(spacing: 0) {
-      header
-      Divider()
+    let space = detail?.space
+    let archived = space?.status == "archived"
+    let title = space?.title ?? ""
+    let pinned = space?.pinned ?? false
+    Group {
       if let detail {
         Scroller {
           VStack(alignment: .leading, spacing: 14) {
             InlineError(message: error)
+            if !detail.space.tags.isEmpty {
+              HStack(spacing: 6) {
+                ForEach(Array(detail.space.tags.prefix(3)), id: \.self) { Badge(text: $0) }
+              }
+            }
             if !detail.space.description.isEmpty {
               Text(detail.space.description).foregroundStyle(Ink.support)
             }
@@ -271,6 +278,41 @@ struct SpaceView: View {
         ProgressView("Opening Space…").frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .navigationTitle(title.isEmpty ? "Space" : title)
+    .navigationSubtitle(
+      space.map { "Revision \($0.revision) · updated \(Format.relative($0.updatedAt))" } ?? "")
+    .toolbar {
+      ToolbarItem(placement: .navigation) {
+        Button("All Spaces", systemImage: "chevron.left", action: close).help("All Spaces")
+      }
+      if detail != nil {
+        ToolbarItem(placement: .automatic) {
+          Button(pinned ? "Unpin" : "Pin to sidebar", systemImage: pinned ? "pin.slash" : "pin") {
+            Task { await update(["pinned": .bool(!pinned)]) }
+          }.help(pinned ? "Unpin" : "Pin to sidebar")
+        }
+        ToolbarItem(placement: .automatic) {
+          Button("History", systemImage: "clock.arrow.circlepath") { history = true }.help("History")
+        }
+        ToolbarItem(placement: .automatic) {
+          Menu {
+            Button("Edit Details…", systemImage: "pencil") { editing = true }.disabled(archived)
+            Button("Agent Access…", systemImage: "person.2") { access = true }
+            Button("Feeds…", systemImage: "arrow.triangle.2.circlepath") { feeds = true }.disabled(archived)
+            Divider()
+            Button("Export Markdown…", systemImage: "square.and.arrow.down") { export("md") }
+            Button("Export HTML…", systemImage: "square.and.arrow.down") { export("html") }
+            Divider()
+            Button(archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
+              Task { await update(["status": .string(archived ? "active" : "archived")]) }
+            }
+            Button("Move to Trash…", systemImage: "trash", role: .destructive) { trashing = true }
+          } label: {
+            Label("More", systemImage: "ellipsis.circle")
+          }.help("More actions")
+        }
+      }
+    }
     .task { await load() }
     .sheet(isPresented: $editing) {
       if let detail { SpaceEditSheet(space: detail.raw["space"], model: model) { apply($0) } }
@@ -293,47 +335,6 @@ struct SpaceView: View {
     } message: {
       Text("You can restore it from Trash.")
     }
-  }
-
-  private var header: some View {
-    let space = detail?.space
-    let archived = space?.status == "archived"
-    let title = space?.title ?? ""
-    let pinned = space?.pinned ?? false
-    return HStack(spacing: 10) {
-      IconButton("All Spaces", systemImage: "chevron.left", action: close)
-      VStack(alignment: .leading, spacing: 1) {
-        Text(title.isEmpty ? "Space" : title).font(.title2.bold()).lineLimit(1)
-        if let space {
-          Text("Revision \(space.revision) · updated \(Format.relative(space.updatedAt))")
-            .font(.caption).foregroundStyle(Ink.support)
-        }
-      }
-      ForEach(Array((space?.tags ?? []).prefix(3)), id: \.self) { Badge(text: $0) }
-      Spacer(minLength: 8)
-      if detail != nil {
-        IconButton(pinned ? "Unpin" : "Pin to sidebar", systemImage: pinned ? "pin.slash" : "pin") {
-          Task { await update(["pinned": .bool(!pinned)]) }
-        }
-        IconButton("History", systemImage: "clock.arrow.circlepath") { history = true }
-        Menu {
-          Button("Edit Details…", systemImage: "pencil") { editing = true }.disabled(archived)
-          Button("Agent Access…", systemImage: "person.2") { access = true }
-          Button("Feeds…", systemImage: "arrow.triangle.2.circlepath") { feeds = true }.disabled(archived)
-          Divider()
-          Button("Export Markdown…", systemImage: "square.and.arrow.down") { export("md") }
-          Button("Export HTML…", systemImage: "square.and.arrow.down") { export("html") }
-          Divider()
-          Button(archived ? "Unarchive" : "Archive", systemImage: "archivebox") {
-            Task { await update(["status": .string(archived ? "active" : "archived")]) }
-          }
-          Button("Move to Trash…", systemImage: "trash", role: .destructive) { trashing = true }
-        } label: {
-          Label("More", systemImage: "ellipsis.circle")
-        }.menuIndicator(.hidden).labelStyle(.iconOnly).fixedSize().help("More actions")
-      }
-    }
-    .padding(.horizontal, 20).padding(.vertical, 12)
   }
 
   private func content(_ detail: SpaceDetailData) -> AnyView {
