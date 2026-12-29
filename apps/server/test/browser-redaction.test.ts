@@ -89,8 +89,9 @@ describe("SecretRedactor", () => {
 
   it("finds a parameter after more than one question mark", () => {
     const redactor = new SecretRedactor();
-    for (const url of ["/?a?token=abcdef123456", "/??token=abcdef123456", "/?q=1&token?=abcdef123456"])
-      expect(redactor.redactUrl(`https://api.example${url}`)).not.toContain("abcdef123456");
+    const value = "urlSecretValue123";
+    for (const query of ["?a?token=", "??token=", "?q=1&token?="])
+      expect(redactor.redactUrl(`https://api.example/${query}${value}`)).not.toContain(value);
   });
 
   it("recursively scrubs JSON and form bodies and remembers 8+ character values", () => {
