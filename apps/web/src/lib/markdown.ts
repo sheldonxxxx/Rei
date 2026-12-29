@@ -50,7 +50,8 @@ export type Block =
   | { t: "footnotes"; items: { n: number; uses: number; blocks: Block[] }[] };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)/;
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
+/** The start of a heading: its marks, then a space or the end of the line. A line of more than six marks is one too. */
+const HEADING = /^ {0,3}(#{1,6})(?=\s|#*\s*$)/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:[ \t]+(.*))?$/;
@@ -194,11 +195,24 @@ const FILE_REF = /^file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?$/;
 const PAGE_REF = /^page:([A-Za-z0-9_-]+)(?:#(.*))?$/;
 const SPACE_REF = /^space:([A-Za-z0-9_-]+)$/;
 
+/** A `#` heading and its text, without the closing marks. Walks back from the end once, so a long line stays quick. */
+function parseHeading(line: string): { level: 1 | 2 | 3 | 4 | 5 | 6; source: string } | null {
+  const marks = HEADING.exec(line);
+  if (!marks) return null;
+  const rest = line.slice(marks[0].length).trim();
+  let end = rest.length;
+  while (end > 0 && rest[end - 1] === "#") end--;
+  const source = rest.slice(0, end).trimEnd();
+  // A stray carriage return or line separator inside: not one line of text.
+  if (/[\r\u2028\u2029]/.test(source)) return null;
+  return { level: marks[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, source };
+}
+
 function startsBlock(lines: string[], i: number): boolean {
   const line = lines[i] ?? "";
   return (
     FENCE.test(line) ||
-    HEADING.test(line) ||
+    parseHeading(line) !== null ||
     RULE.test(line) ||
     QUOTE.test(line) ||
     ITEM.test(line) ||
@@ -267,12 +281,12 @@ function parseBlocks(lines: string[], place: Place = {}): Block[] {
       continue;
     }
 
-    const heading = HEADING.exec(line);
+    const heading = parseHeading(line);
     if (heading) {
-      const source = heading[2] ?? "";
+      const { level, source } = heading;
       const block: Extract<Block, { t: "h" }> = {
         t: "h",
-        level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6,
+        level,
         children: parseInline(source),
       };
       heads?.push({ block, source });

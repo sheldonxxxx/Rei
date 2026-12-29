@@ -10,6 +10,28 @@ describe("parseMarkdown", () => {
     ]);
   });
 
+  it("reads a heading's text without its closing marks, and an empty heading", () => {
+    const text = (line: string) => {
+      const [block] = parseMarkdown(line);
+      return block?.t === "h"
+        ? [block.level, block.children.map((c) => (c.t === "text" ? c.text : c.t)).join("")]
+        : null;
+    };
+    expect(text("# Plan ##  ")).toEqual([1, "Plan"]);
+    expect(text("   ###   C# and F#")).toEqual([3, "C# and F"]);
+    expect(text("## a # #")).toEqual([2, "a #"]);
+    expect(text("##")).toEqual([2, ""]);
+    expect(text("# ##")).toEqual([1, ""]);
+    expect(text("########")).toEqual([6, ""]);
+    for (const line of ["#tag", "####### seven", "    # code"]) expect(text(line), line).toBeNull();
+  });
+
+  it("reads a long line of spaces after a heading mark quickly", () => {
+    const start = performance.now();
+    for (const filler of [" ", "#", " #", "# "]) parseMarkdown(`# a${filler.repeat(50_000)}b`);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("reads bullet and ordered lists, with nesting and a start number", () => {
     const [list, ol] = parseMarkdown("- one\n  - inner\n- two\n\n3. three\n4. four");
     expect(list).toMatchObject({ t: "list", ordered: false });
