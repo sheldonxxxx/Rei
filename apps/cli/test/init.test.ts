@@ -98,6 +98,27 @@ describe("rei init", () => {
     expect(value(text, "REI_EVENTS_KEY")).toMatch(/^[0-9a-f]{64}$/);
     // An empty line is a missing value, so a new one is made.
     expect(value(text, "GARAGE_ADMIN_TOKEN")).toMatch(/^[0-9a-f]{32}$/);
+    // Rewriting an existing non-empty file keeps a private backup of the previous contents.
+    expect(r.host.files.get(`${SECRETS}.bak`)).toEqual({ text: without, mode: 0o600 });
+  });
+
+  it("refuses to overwrite an unreadable secrets.env or legacy secret file", async () => {
+    const r = makeRig();
+    r.host.unreadable.add(SECRETS);
+    const lines: string[] = [];
+    expect(await initSecrets(r.ctx, (l) => lines.push(l))).toBe(1);
+    expect(r.host.writes).toEqual([]);
+    expect(r.host.readText(SECRETS)).toBeUndefined();
+    expect(r.host.files.get(SECRETS)?.text).toBe(SET_UP_SECRETS);
+    expect(lines.join("\n")).toContain(SECRETS);
+
+    const legacy = fresh();
+    legacy.host.files.set(`${DIR}/standin`, { text: "old-standin-value\n", mode: 0o600 });
+    legacy.host.unreadable.add(`${DIR}/standin`);
+    expect(await legacy.run()).toBe(1);
+    expect(legacy.host.files.has(SECRETS)).toBe(false);
+    expect(legacy.host.files.has(`${DIR}/standin`)).toBe(true);
+    expect(legacy.lines.join("\n")).toContain(`${DIR}/standin`);
   });
 
   it("migrates the one-file-per-value layout: the same values, then the old files are removed", async () => {

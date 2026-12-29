@@ -61,6 +61,26 @@ for destination in control:8787 gateway:8780 $net.235.2:8780 $net.234.2:8781 $ne
   out=$(control_ssh "timeout 6 bash -c 'exec 3<>/dev/tcp/${destination%:*}/${destination#*:}' >/dev/null 2>&1 && echo reached || echo blocked")
   report "exec cannot reach $destination directly" "$([[ $out == blocked ]] && echo ok)"
 done
+exec_pod_id=$("${compose[@]}" ps -q exec-pod 2>/dev/null)
+exec_cidr=$([[ -n $exec_pod_id ]] && docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}/{{.IPPrefixLen}}{{"\n"}}{{end}}' "$exec_pod_id" 2>/dev/null | awk 'NF{print; exit}')
+exec_gw=$([[ $exec_cidr == */* ]] && "${compose[@]}" exec -T control node -e '
+  const [ipStr, prefixStr] = (process.argv[1] ?? "").split("/");
+  const octets = (ipStr ?? "").split(".").map(Number);
+  const prefix = Number(prefixStr);
+  if (octets.length !== 4 || octets.some((o) => Number.isNaN(o) || o < 0 || o > 255) || !(prefix >= 1 && prefix <= 30)) process.exit(1);
+  const ip = (((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0);
+  const mask = (0xffffffff << (32 - prefix)) >>> 0;
+  const gw = ((ip & mask) + 1) >>> 0;
+  console.log(`${(gw >>> 24) & 255}.${(gw >>> 16) & 255}.${(gw >>> 8) & 255}.${gw & 255}`);
+' "$exec_cidr" 2>/dev/null | tr -d '\r')
+if [[ -n $exec_gw ]]; then
+  for port in 22 3128; do
+    out=$(control_ssh "timeout 6 bash -c 'exec 3<>/dev/tcp/$exec_gw/$port' >/dev/null 2>&1 && echo reached || echo blocked")
+    report "exec cannot reach the exec-net bridge gateway ($exec_gw:$port)" "$([[ $out == blocked ]] && echo ok)"
+  done
+else
+  report "could not determine the exec-net bridge gateway address" fail
+fi
 
 # The exec shim: outside names get fake addresses, the proxy's own name its real one, other stack names none.
 out=$(control_ssh 'getent ahostsv4 example.com | head -n 1 | cut -d" " -f1')

@@ -45,6 +45,8 @@ export interface Launch {
 export interface Child {
   readonly pid: number | undefined;
   write(data: Uint8Array): void;
+  pauseStdout(): void;
+  resumeStdout(): void;
   /** Ends stdin, then kills the group: TERM, and KILL after a grace period. */
   stop(graceMs?: number): void;
   /** Kills the group at once. */
@@ -105,6 +107,12 @@ export function startChild(
     },
     write: (data) => {
       if (!exited) child.stdin?.write(data);
+    },
+    pauseStdout: () => {
+      child.stdout?.pause();
+    },
+    resumeStdout: () => {
+      child.stdout?.resume();
     },
     stop: (graceMs = 2000) => {
       child.stdin?.end();

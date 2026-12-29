@@ -23,14 +23,19 @@ id=$("${compose[@]}" ps -q browser 2>/dev/null)
 health=$([[ -n $id ]] && docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
 report "the browser container is healthy (display and forwarder up; the check does not wake Chromium)" "$([[ $health == healthy ]] && echo ok)"
 
-# On demand: start from a stopped Chromium (stop it the way the idle stop does, if a client left it running).
+# On demand: if Chromium is already running, leave it alone so active work and sign-ins are never disrupted.
 stop_s=$("${compose[@]}" exec -T browser printenv BROWSER_IDLE_STOP_S 2>/dev/null | tr -d '\r'); stop_s=${stop_s:-60}
-in_browser 'pkill -TERM -f "remote-debugging-port=922[2]"; sleep 3; pgrep -f "remote-debugging-port=922[2]" >/dev/null && echo up || echo down' >/dev/null
-out=$(in_browser 'pgrep -c -f "remote-debugging-port=922[2]"; true')
-report "chromium is not running while nobody is connected" "$([[ ${out:-0} == 0 ]] && echo ok)"
-sleep 12
-health=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
-report "the browser container stays healthy with no Chromium" "$([[ $health == healthy ]] && echo ok)"
+was_running=$(in_browser 'pgrep -c -f "remote-debugging-port=922[2]" 2>/dev/null || true' | tr -d '[:space:]')
+if [[ $was_running =~ ^[1-9][0-9]*$ ]]; then
+  echo "SKIP  chromium is already running; skipped restart and idle-stop checks to avoid disrupting active work"
+else
+  in_browser 'pkill -TERM -f "remote-debugging-port=922[2]"; sleep 3; pgrep -f "remote-debugging-port=922[2]" >/dev/null && echo up || echo down' >/dev/null
+  out=$(in_browser 'pgrep -c -f "remote-debugging-port=922[2]"; true')
+  report "chromium is not running while nobody is connected" "$([[ ${out:-0} == 0 ]] && echo ok)"
+  sleep 12
+  health=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
+  report "the browser container stays healthy with no Chromium" "$([[ $health == healthy ]] && echo ok)"
+fi
 
 # Hardening, seen from inside.
 out=$(in_browser 'echo "$(id -un):$(id -u)"')
@@ -81,28 +86,30 @@ done
 out=$(in_browser "exec 3<>/dev/tcp/$net.232.3/3128 && printf 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n' >&3 && timeout 8 head -n1 <&3")
 report "the token proxy gives the browser no tunnel without a token" "$([[ $out == HTTP/1.1\ 407* ]] && echo ok)"
 
-# Idle stop and persistence: set a cookie over DevTools, close the connection, wait out the idle stop, wake Chromium
-# again and read the cookie back. The DevTools helper runs in the control container (it has node and the route).
-cdp() { # method, params-json -> the result as JSON on stdout
-  in_control "node -e '
-    const dns=require(\"node:dns\").promises;
-    (async()=>{
-      const {address}=await dns.lookup(\"browser\",{family:4});
-      const v=await (await fetch(\"http://\"+address+\":9223/json/version\")).json();
-      const ws=new WebSocket(v.webSocketDebuggerUrl.replace(/ws:\\/\\/[^/]+/,\"ws://\"+address+\":9223\"));
-      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:process.argv[1],params:JSON.parse(process.argv[2])}));
-      ws.onmessage=(m)=>{const d=JSON.parse(m.data);if(d.id===1){console.log(JSON.stringify(d.result||d.error));ws.close();process.exit(0);}};
-      setTimeout(()=>process.exit(1),15000);
-    })();
-  ' '$1' '$2'"
-}
-cdp Storage.setCookies '{"cookies":[{"name":"smoke","value":"kept","url":"https://smoke.invalid/","expires":4102444800}]}' >/dev/null
-sleep $((stop_s + 15))
-out=$(in_browser 'pgrep -c -f "remote-debugging-port=922[2]"; true')
-report "chromium stops after ${stop_s} s with no client" "$([[ ${out:-1} == 0 ]] && echo ok)"
-out=$(cdp Storage.getCookies '{}')
-report "a cookie set before the stop is still there after the next start" "$([[ $out == *'"name":"smoke"'* && $out == *'"value":"kept"'* ]] && echo ok)"
-cdp Storage.clearCookies '{}' >/dev/null
+if [[ ! $was_running =~ ^[1-9][0-9]*$ ]]; then
+  # Idle stop and persistence: set a cookie over DevTools, close the connection, wait out the idle stop, wake Chromium
+  # again and read the cookie back, removing only the test cookie afterward.
+  cdp() { # method, params-json -> the result as JSON on stdout
+    in_control "node -e '
+      const dns=require(\"node:dns\").promises;
+      (async()=>{
+        const {address}=await dns.lookup(\"browser\",{family:4});
+        const v=await (await fetch(\"http://\"+address+\":9223/json/version\")).json();
+        const ws=new WebSocket(v.webSocketDebuggerUrl.replace(/ws:\\/\\/[^/]+/,\"ws://\"+address+\":9223\"));
+        ws.onopen=()=>ws.send(JSON.stringify({id:1,method:process.argv[1],params:JSON.parse(process.argv[2])}));
+        ws.onmessage=(m)=>{const d=JSON.parse(m.data);if(d.id===1){console.log(JSON.stringify(d.result||d.error));ws.close();process.exit(0);}};
+        setTimeout(()=>process.exit(1),15000);
+      })();
+    ' '$1' '$2'"
+  }
+  cdp Storage.setCookies '{"cookies":[{"name":"smoke","value":"kept","url":"https://smoke.invalid/","expires":4102444800}]}' >/dev/null
+  sleep $((stop_s + 15))
+  out=$(in_browser 'pgrep -c -f "remote-debugging-port=922[2]"; true')
+  report "chromium stops after ${stop_s} s with no client" "$([[ ${out:-1} == 0 ]] && echo ok)"
+  out=$(cdp Storage.getCookies '{}')
+  report "a cookie set before the stop is still there after the next start" "$([[ $out == *'"name":"smoke"'* && $out == *'"value":"kept"'* ]] && echo ok)"
+  cdp Network.deleteCookies '{"name":"smoke","url":"https://smoke.invalid/"}' >/dev/null
+fi
 
 echo
 if ((failures)); then echo "$failures check(s) failed"; exit 1; fi

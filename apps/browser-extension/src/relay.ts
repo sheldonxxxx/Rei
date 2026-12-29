@@ -145,6 +145,8 @@ export class TabRelay {
   /** Tabs Rei is closing or giving back: their removal is not reported as the owner's. */
   readonly #leaving = new Set<number>();
   #blocked: string[] = [];
+  /** The tab currently active in Chrome, used to avoid attributing the owner's own downloads to Rei. */
+  #activeTabId: number | undefined;
   /** CDP `downloadWillBegin` events seen, waiting for their `chrome.downloads` items. */
   #cdpDownloads: CdpDownload[] = [];
   /** Download item id → the tab it came from (mirrored in `chrome.storage.session`). */
@@ -190,6 +192,7 @@ export class TabRelay {
     const onEvent = (source: DebuggeeTarget, method: string, params?: object) => this.#onEvent(source, method, params);
     const onDetach = (source: DebuggeeTarget, reason: string) => this.#onDetach(source, reason);
     const onRemoved = (tabId: number) => {
+      if (this.#activeTabId === tabId) this.#activeTabId = undefined;
       this.#rejectInflight(tabId, "The tab was closed.");
       this.#gone(tabId, "The tab was closed.");
     };
@@ -205,13 +208,18 @@ export class TabRelay {
         void this.#release(tabId, "The owner took the tab back.", true);
         return;
       }
-      if (typeof change.url === "string") held.url = change.url;
+      if (typeof change.url === "string") {
+        held.url = change.url;
+        this.#closeIfBlocked(tabId, change.url);
+      }
     };
     const onDownload = (item: DownloadItem) => this.#onDownload(item);
     const onChanged = (delta: { id: number; state?: { current?: string }; error?: { current?: string } }) =>
       void this.#onDownloadChanged(delta);
-    const onActivated = (info: { tabId: number; windowId: number }) =>
+    const onActivated = (info: { tabId: number; windowId: number }) => {
+      this.#activeTabId = info.tabId;
       void this.#groups.onActivated(info).catch(() => undefined);
+    };
     const onNotificationClicked = (id: string) => {
       const tabId = takeoverTabId(id);
       if (tabId !== undefined && this.#tabs.has(tabId)) void this.#focusTab(tabId);
@@ -331,6 +339,10 @@ export class TabRelay {
         if (typeof record.tabId !== "number" || !Number.isSafeInteger(record.tabId)) continue;
         const chromeTab = await this.#chrome.tabs.get(record.tabId).catch(() => undefined);
         if (!chromeTab) continue;
+        if (this.#blockedBy(chromeTab.url ?? "") || this.#blockedBy(chromeTab.pendingUrl ?? "")) {
+          await this.#chrome.debugger.detach({ tabId: record.tabId }).catch(() => undefined);
+          continue;
+        }
         const lent = record.lent === true;
         let groupId: number | undefined;
         if (!lent) {
@@ -975,17 +987,31 @@ export class TabRelay {
     const url = tab.pendingUrl ?? tab.url ?? "";
     // A popup to a restricted or foreign extension page is not Rei's: skip it before Chrome refuses the attach.
     if (restrictedSchemeOf(url)) return;
+    if (this.#blockedBy(url)) {
+      await this.#chrome.tabs.remove(tabId).catch(() => undefined);
+      return;
+    }
     try {
       await this.#attach(tabId);
     } catch {
       return;
     }
+    const liveTab = await this.#chrome.tabs.get(tabId).catch(() => undefined);
+    const liveCandidates = liveTab ? [liveTab.pendingUrl, liveTab.url, url] : [url];
+    if (
+      liveCandidates.some((candidate) => candidate && (restrictedSchemeOf(candidate) || this.#blockedBy(candidate)))
+    ) {
+      await this.#chrome.debugger.detach({ tabId }).catch(() => undefined);
+      if (liveTab) await this.#chrome.tabs.remove(tabId).catch(() => undefined);
+      return;
+    }
+    const finalUrl = liveTab?.pendingUrl || liveTab?.url || url;
     const now = this.#now();
     const placement = this.#tabPlacement;
     const inTakeover = this.#tabs.get(opener)?.takeover === true;
     const held: Tab = {
       lent: false,
-      url,
+      url: finalUrl,
       actedAt: now,
       lastUsedAt: now,
       takeover: false,
@@ -1005,7 +1031,7 @@ export class TabRelay {
     this.#emit({
       type: "tab.opened",
       tabId: String(tabId),
-      url,
+      url: finalUrl,
       title: tab.title ?? "",
       openerTabId: String(opener),
     });
@@ -1036,6 +1062,13 @@ export class TabRelay {
     now: number,
   ): { tabId: number; suggestedFilename?: string; totalBytes?: number } | undefined {
     this.#cdpDownloads = this.#cdpDownloads.filter((d) => now - d.at < MATCH_MS);
+    if (
+      (item.url && this.#blockedBy(item.url)) ||
+      (item.finalUrl && this.#blockedBy(item.finalUrl)) ||
+      (item.referrer && this.#blockedBy(item.referrer))
+    ) {
+      return undefined;
+    }
     const itemName = baseName(item.filename);
     const urls = new Set([item.url, item.finalUrl].filter((u): u is string => !!u));
     let found = -1;
@@ -1051,6 +1084,8 @@ export class TabRelay {
     }
     if (found >= 0) {
       const [entry] = this.#cdpDownloads.splice(found, 1);
+      const tab = entry ? this.#tabs.get(entry.tabId) : undefined;
+      if (!tab || (tab.url && this.#blockedBy(tab.url))) return undefined;
       return {
         tabId: entry!.tabId,
         ...(entry!.suggestedFilename ? { suggestedFilename: entry!.suggestedFilename } : {}),
@@ -1070,10 +1105,13 @@ export class TabRelay {
           .sort((a, b) => b[1].actedAt - a[1].actedAt)[0];
         if (byReferrer) return { tabId: byReferrer[0] };
       }
+      return undefined;
     }
     const takeover = [...this.#tabs].filter(([, tab]) => tab.takeover).sort((a, b) => b[1].actedAt - a[1].actedAt)[0];
-    if (takeover) return { tabId: takeover[0] };
-    // No signal named it: the tab Rei acted in last, if that was a moment ago.
+    if (takeover && (this.#activeTabId === undefined || this.#activeTabId === takeover[0]))
+      return { tabId: takeover[0] };
+    // No signal named it: the tab Rei acted in last, if that was a moment ago and the owner is not on another tab.
+    if (this.#activeTabId !== undefined && !this.#tabs.has(this.#activeTabId)) return undefined;
     const recent = [...this.#tabs]
       .filter(([, tab]) => now - tab.actedAt < FALLBACK_MS)
       .sort((a, b) => b[1].actedAt - a[1].actedAt);

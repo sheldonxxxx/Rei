@@ -129,6 +129,8 @@ export interface EnvDeps {
   home?: string;
 }
 
+const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+const LOW_BUFFERED_BYTES = 1 * 1024 * 1024;
 const validToken = (token: unknown): token is string =>
   typeof token === "string" && token.length > 0 && token.length <= 128 && /^[0-9a-f]+$/.test(token);
 const validStream = (stream: unknown): stream is string => typeof stream === "string" && /^[0-9a-f]{32}$/.test(stream);
@@ -189,6 +191,12 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
     finish(run, now);
     context.changed();
   };
+  const yieldEnvForOutside = () => {
+    const envRun = running.get("env");
+    if (!envRun) return;
+    envRun.guard?.pause();
+    if (envRun.sniffer.activeCount === 0) stopChannel("env");
+  };
   const guardState = join(paths.state, "git-guard.json");
   const onQuarantine = (moved: Quarantined) => {
     quarantined.push(moved);
@@ -247,6 +255,7 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
       const stream = p.stream;
       const token = p.token;
       if (running.has(channel)) stopChannel(channel);
+      if (channel === "env-outside") yieldEnvForOutside();
       ensurePrivateDir(paths.sandboxCache);
       ensurePrivateDir(tempDir);
       const env: Record<string, string> = {
@@ -294,6 +303,7 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
             `Rei Link cannot watch the writable folders for new git repositories (${(error as Error).message}). On a large tree, raise fs.inotify.max_user_watches, or lend the folder read only.`,
           );
         }
+        if ((running.get("env-outside")?.sniffer.activeCount ?? 0) > 0) guard.pause();
         executable = "bwrap";
         args = [
           ...bwrapArgs({
@@ -319,6 +329,7 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
       const sniffer = new PiEnvFrameSniffer(token);
       const childLog = new RotatingLog(join(paths.state, `${channel}.log`));
       childLog.note(`started ${channel}`);
+      let paused = false;
       const child = startChild(
         { executable, args, env, cwd: home },
         {
@@ -326,13 +337,26 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
           onStdout: (data) => {
             const before = sniffer.activeCount;
             sniffer.feedStdout(data);
-            link.send(stream, data);
-            if (sniffer.activeCount !== before) context.changed();
+            link.send(stream, data, () => {
+              if (paused && link.bufferedAmount < LOW_BUFFERED_BYTES) {
+                paused = false;
+                running.get(channel)?.child.resumeStdout();
+              }
+            });
+            if (!paused && link.bufferedAmount > MAX_BUFFERED_BYTES) {
+              paused = true;
+              running.get(channel)?.child.pauseStdout();
+            }
+            if (sniffer.activeCount !== before) {
+              if (channel === "env-outside" && sniffer.activeCount === 0) running.get("env")?.guard?.resumeAndRescan();
+              context.changed();
+            }
           },
           onExit: () => {
             const run = running.get(channel);
             if (run?.stream !== stream) return;
             running.delete(channel);
+            if (channel === "env-outside") running.get("env")?.guard?.resumeAndRescan();
             link.closeStream(stream);
             finish(run);
             context.changed();
@@ -345,6 +369,7 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
           const before = sniffer.activeCount;
           sniffer.feedStdin(data);
           if (sniffer.activeCount !== before) {
+            if (channel === "env-outside" && before === 0 && sniffer.activeCount > 0) yieldEnvForOutside();
             const latest = sniffer.latest();
             if (latest && sniffer.activeCount > before)
               log.info("env.command", { channel, folder: folderName(latest.cwd, folders, home) });
@@ -356,6 +381,7 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
           const run = running.get(channel);
           if (run?.stream !== stream) return;
           running.delete(channel);
+          if (channel === "env-outside") running.get("env")?.guard?.resumeAndRescan();
           finish(run);
           context.changed();
         },
