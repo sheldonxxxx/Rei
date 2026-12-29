@@ -26,8 +26,6 @@ export interface LiveViewer {
 export const FRAME_BACKLOG_BYTES = 512 * 1024;
 const MAX_TEXT = 10_000;
 const MAX_URL = 2_000;
-/** Per window: whether the last Backspace press became "back" (so its release is not forwarded to the page). */
-const backspaces = new Map<string, Promise<boolean>>();
 
 const finite = (v: unknown, min: number, max: number): v is number =>
   typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
@@ -145,6 +143,7 @@ interface Feed {
   stop: (() => Promise<void>) | undefined;
   starting: Promise<void> | undefined;
   select: SelectOption[];
+  queue: Promise<void>;
 }
 
 class Viewer {
@@ -209,14 +208,26 @@ export class LiveHub {
     });
     let feed = this.#feeds.get(sessionId);
     if (!feed) {
-      feed = { viewers: new Set(), frame: undefined, stop: undefined, starting: undefined, select: [] };
+      feed = {
+        viewers: new Set(),
+        frame: undefined,
+        stop: undefined,
+        starting: undefined,
+        select: [],
+        queue: Promise.resolve(),
+      };
       this.#feeds.set(sessionId, feed);
     }
     feed.viewers.add(viewer);
     if (feed.frame) viewer.conn.sendFrame(feed.frame);
     await this.#ensureScreencast(sessionId, feed);
     return {
-      message: (text) => void this.#message(sessionId, feed!, text),
+      message: (text) => {
+        feed!.queue = feed!.queue.then(
+          () => this.#message(sessionId, feed!, text),
+          () => this.#message(sessionId, feed!, text),
+        );
+      },
       closed: () => void this.#detach(sessionId, feed!, viewer),
     };
   }
@@ -326,23 +337,6 @@ export class LiveHub {
           await this.#driver.input(key, message);
           break;
         case "key":
-          // Backspace with nothing being edited is "back", as in a browser; in a field it deletes as usual.
-          if (message.key === "Backspace" && !(message.modifiers & (1 | 2 | 4 | 8))) {
-            if (message.action === "down") {
-              const decision = this.#driver
-                .focusedField(key)
-                .catch(() => ({ role: "", name: "" }))
-                .then((field) => field === null);
-              backspaces.set(key, decision);
-              if (await decision) {
-                await this.#driver.navigate(key, "back");
-                break;
-              }
-            } else if (await backspaces.get(key)) {
-              backspaces.delete(key); // its press became "back"; the release goes nowhere
-              break;
-            }
-          }
           // A key that types a character counts as one typed character (never its value); Enter and shortcuts do not.
           if (
             message.action === "down" &&

@@ -370,4 +370,71 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     const taint = JSON.parse(server.host.plane.store.sessions.getSessionRow(sessionId)!.taint) as string[];
     expect(taint.sort()).toEqual(["external", "private"]);
   });
+
+  it("accepts button actions inside repeated templates and rejects forged contexts", async () => {
+    server = await startSignedIn();
+    const created = await server.client.post("/api/spaces", {
+      title: "Repeated List",
+      components: [
+        { id: "root", component: "Column", children: ["list"] },
+        { id: "list", component: "Column", children: { componentId: "pick", path: "/items" } },
+        {
+          id: "pick",
+          component: "Button",
+          child: "lbl",
+          action: { event: { name: "pick", context: { id: { "@path": "id" }, idx: { "@call": "@index" } } } },
+        },
+        { id: "lbl", component: "Text", text: { "@path": "name" } },
+      ],
+      dataModel: {
+        items: [
+          { id: "a", name: "Alpha" },
+          { id: "b", name: "Beta" },
+        ],
+      },
+    });
+    const spaceId = created.body.space.space.id as string;
+    const ok = await server.client.post(`/api/spaces/${spaceId}/actions`, {
+      requestId: "act_repeat_ok",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "pick",
+          surfaceId: spaceId,
+          sourceComponentId: "pick",
+          timestamp: new Date().toISOString(),
+          context: { id: "b", idx: 1 },
+        },
+      },
+      dataModel: {
+        items: [
+          { id: "a", name: "Alpha" },
+          { id: "b", name: "Beta" },
+        ],
+      },
+    });
+    expect(ok.status).toBe(200);
+    const bad = await server.client.post(`/api/spaces/${spaceId}/actions`, {
+      requestId: "act_repeat_bad",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "pick",
+          surfaceId: spaceId,
+          sourceComponentId: "pick",
+          timestamp: new Date().toISOString(),
+          context: { id: "b", idx: 0 },
+        },
+      },
+      dataModel: {
+        items: [
+          { id: "a", name: "Alpha" },
+          { id: "b", name: "Beta" },
+        ],
+      },
+    });
+    expect(bad.status).toBe(400);
+  });
 });

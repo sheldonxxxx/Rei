@@ -15,6 +15,7 @@ export interface TakeoverRow {
   status: string;
   url: string | null;
   title: string | null;
+  device_id: string | null;
   note: string | null;
   created_at: number;
   started_at: number | null;
@@ -131,6 +132,7 @@ export class TakeoverStore {
     reason: string | null;
     url: string | null;
     title: string | null;
+    deviceId?: string | null;
     runId: string | null;
     ttlMs: number;
   }): { takeover: Takeover; created: boolean } {
@@ -141,8 +143,8 @@ export class TakeoverStore {
       const id = newId("tko", now);
       const status = input.requestedBy === "user" ? "active" : "pending";
       this.#db.run(
-        `INSERT INTO takeovers (id, session_id, requested_by, reason, status, url, title, created_at, started_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO takeovers (id, session_id, requested_by, reason, status, url, title, device_id, created_at, started_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         input.session.id,
         input.requestedBy,
@@ -150,6 +152,7 @@ export class TakeoverStore {
         status,
         input.url,
         input.title,
+        input.deviceId ?? null,
         now,
         status === "active" ? now : null,
         status === "pending" ? now + input.ttlMs : null,

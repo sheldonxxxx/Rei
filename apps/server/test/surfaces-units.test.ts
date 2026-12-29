@@ -1,5 +1,6 @@
 import {
   type A2uiComponent,
+  componentEvalContexts,
   failingChecks,
   pointerSet,
   resolveContext,
@@ -269,5 +270,32 @@ describe("catalogNote", () => {
     const note = catalogNote();
     expect(note).toContain("images: {url, caption?, link?}[]|binding");
     expect(note).toContain("links: {url, title, description?, site?, image?}[]|binding");
+  });
+});
+
+describe("componentEvalContexts", () => {
+  it("resolves static, repeated, nested and empty template scopes", () => {
+    const components: A2uiComponent[] = [
+      { id: "root", component: "Column", children: ["groups"] },
+      { id: "groups", component: "Column", children: { componentId: "group", path: "/groups" } },
+      { id: "group", component: "Column", children: { componentId: "btn", path: "items" } },
+      { id: "btn", component: "Button", child: "lbl" },
+      { id: "lbl", component: "Text", text: "Select" },
+    ];
+    expect(
+      componentEvalContexts(components, { groups: [{ items: [{ id: "a" }, { id: "b" }] }, { items: [] }] }, "btn"),
+    ).toEqual([
+      {
+        data: { groups: [{ items: [{ id: "a" }, { id: "b" }] }, { items: [] }] },
+        scope: "/groups/0/items/0",
+        index: 0,
+      },
+      {
+        data: { groups: [{ items: [{ id: "a" }, { id: "b" }] }, { items: [] }] },
+        scope: "/groups/0/items/1",
+        index: 1,
+      },
+    ]);
+    expect(componentEvalContexts(components, { groups: [] }, "btn")).toEqual([]);
   });
 });

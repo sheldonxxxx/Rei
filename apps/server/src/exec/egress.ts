@@ -50,8 +50,8 @@ export class EgressService {
   readonly #blocks = new Map<string, EgressBlock[]>();
   /** Blocks dropped from the front of a run's list so far, so marks stay valid. */
   readonly #dropped = new Map<string, number>();
-  /** Whether the agent computer's browser is in use (a window with a running run, a takeover, recent work); unset: never. */
-  #browserInUse: (() => boolean) | undefined;
+  /** Whether the agent computer's browser is in use for this host (a window in use, or an active CDN preview); unset: never. */
+  #browserInUse: ((host: string) => boolean) | undefined;
 
   constructor(deps: EgressDeps) {
     this.#d = deps;
@@ -87,7 +87,7 @@ export class EgressService {
   }
 
   /** The browser feature sets this: the browser listener's connections are allowed only while it returns true. */
-  setBrowserGate(inUse: () => boolean): void {
+  setBrowserGate(inUse: (host: string) => boolean): void {
     this.#browserInUse = inUse;
   }
 
@@ -105,7 +105,7 @@ export class EgressService {
       log.info("egress.denied", { ...fields, reason: "port" });
       return { decision: "deny", message: "Only ports 80 and 443 are allowed." };
     }
-    if (!this.#browserInUse?.()) {
+    if (!this.#browserInUse?.(host)) {
       log.info("egress.denied", { ...fields, reason: "idle" });
       return { decision: "deny", message: BROWSER_IDLE };
     }

@@ -3,9 +3,11 @@
 
 import {
   type A2uiComponent,
+  componentEvalContexts,
   createSpaceFeedRoute,
   createSpaceRoute,
   deleteSpaceFeedRoute,
+  type EvalContext,
   ensureSpacePairedSessionRoute,
   exportSpaceRoute,
   failingChecks,
@@ -68,12 +70,12 @@ function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComp
   return out;
 }
 
-function labelOf(components: readonly A2uiComponent[], id: string, data: Json): string {
+function labelOf(components: readonly A2uiComponent[], id: string, ctx: EvalContext): string {
   const byId = new Map(components.map((c) => [c.id, c]));
   const walk = (cid: string, depth: number): string => {
     const c = byId.get(cid);
     if (!c || depth > 4) return "";
-    if (c.component === "Text") return resolveText(c.text, { data });
+    if (c.component === "Text") return resolveText(c.text, ctx);
     if (typeof c.child === "string") return walk(c.child, depth + 1);
     if (Array.isArray(c.children))
       return c.children
@@ -377,17 +379,30 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       }
 
       const data = body.dataModel;
-      const scope = subtree(detail.components, source.id);
-      const failures = scope.flatMap((comp) => failingChecks(comp as Json, { data }).map((m) => `${comp.id}: ${m}`));
-      if (failures.length > 0) {
-        throw badRequest("bad_action", `Checks failed: ${failures.slice(0, 3).join("; ")}`);
-      }
-      resolved = resolveContext(event.context, { data });
-      if (canonicalJson(resolved) !== canonicalJson(action.context)) {
+      const candidates = componentEvalContexts(detail.components, data, source.id);
+      const matched = candidates.filter(
+        (ctx) => canonicalJson(resolveContext(event.context, ctx)) === canonicalJson(action.context),
+      );
+      if (matched.length === 0) {
         throw badRequest("bad_action", "The action's values do not match its data model.");
       }
+      const scope = subtree(detail.components, source.id);
+      let evalCtx: EvalContext | undefined;
+      let firstFailures: string[] = [];
+      for (const candidate of matched) {
+        const failures = scope.flatMap((comp) => failingChecks(comp as Json, candidate).map((m) => `${comp.id}: ${m}`));
+        if (failures.length === 0) {
+          evalCtx = candidate;
+          break;
+        }
+        if (firstFailures.length === 0) firstFailures = failures;
+      }
+      if (!evalCtx) {
+        throw badRequest("bad_action", `Checks failed: ${firstFailures.slice(0, 3).join("; ")}`);
+      }
+      resolved = resolveContext(event.context, evalCtx);
 
-      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, { data }).trim() : "";
+      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, evalCtx).trim() : "";
       const isForm = source.component === "Steps";
       const values = Object.entries(resolved)
         .map(([k, v]) => `${k}: ${valueText(v)}`)
@@ -396,7 +411,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
         userMessage ||
         (isForm
           ? `Submitted "${detail.space.title}"${values ? `: ${values}` : ""}`
-          : `Pressed "${labelOf(detail.components, source.id, data) || action.name}" in "${detail.space.title}"`);
+          : `Pressed "${labelOf(detail.components, source.id, evalCtx) || action.name}" in "${detail.space.title}"`);
       if (text.length > MAX_ACTION_TEXT) text = `${text.slice(0, MAX_ACTION_TEXT - 1)}…`;
       sourceComponentId = source.id;
     }

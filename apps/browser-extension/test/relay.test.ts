@@ -1169,4 +1169,23 @@ describe("TabRelay", () => {
     t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(24)!);
     expect(t.events.at(-1)).toMatchObject({ type: "download.started", tabId: agent.tabId, downloadId: 24 });
   });
+
+  it("lets popups opened during takeover run natively without attaching or emitting tab.opened", async () => {
+    const t = setup();
+    const agent = await t.open("https://app.example/login");
+    await t.relay.call("tab.takeover", { tabId: agent.tabId, active: true });
+    t.events.length = 0;
+
+    t.chrome.tabsById.set(99, {
+      id: 99,
+      windowId: 1,
+      openerTabId: Number(agent.tabId),
+      url: "https://accounts.example/oauth",
+      title: "Sign in",
+    });
+    t.chrome.onCreated.fire(t.chrome.tabsById.get(99)!);
+    await t.flush();
+    expect(t.events.some((e) => e.type === "tab.opened" && e.tabId === "99")).toBe(false);
+    expect(t.chrome.attached.has(99)).toBe(false);
+  });
 });

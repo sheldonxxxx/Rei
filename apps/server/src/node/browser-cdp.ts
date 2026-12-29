@@ -193,8 +193,12 @@ interface Win {
         viewport: Viewport | undefined;
         timer: NodeJS.Timeout | undefined;
         frames: number;
+        cdp: CDPSession;
+        detachFrame: () => void;
       }
     | undefined;
+  /** Popups opened during human takeover (e.g. OAuth flows), newest on top. */
+  popups: { page: Page; cdp: CDPSession }[];
   url: string;
   title: string;
   /** We are closing it: its close event is not news. */
@@ -320,6 +324,7 @@ export class CdpBrowserDriver implements BrowserDriver {
   /** Ref-counted per-origin geolocation permissions granted for active container windows. */
   readonly #geoOriginCounts = new Map<string, number>();
   #connecting: Promise<void> | undefined;
+  #activePreviews = 0;
   /** Window creation is one at a time (parallel Target.createTarget calls confuse the page matching). */
   #chain: Promise<unknown> = Promise.resolve();
   #poll: NodeJS.Timeout | undefined;
@@ -486,12 +491,15 @@ export class CdpBrowserDriver implements BrowserDriver {
     this.#poll = undefined;
     const keys = [...this.#wins.keys()];
     for (const win of this.#wins.values()) {
+      win.geoOrigin = null;
+      win.popups = [];
       this.#stopScreencast(win);
       void this.#dropInspection(win, false);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
     }
     this.#wins.clear();
+    this.#geoOriginCounts.clear();
     this.#finishDownloads("canceled");
     if (this.#releasing) {
       this.#opts.log.info("browser.released", {});
@@ -814,6 +822,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       downloadsFromPage,
       downloadHints: [],
       screencast: undefined,
+      popups: [],
       url: page.url(),
       title: "",
       closing: false,
@@ -853,9 +862,11 @@ export class CdpBrowserDriver implements BrowserDriver {
       setTimeout(() => {
         if (win.closing || this.#wins.get(key) !== win) return;
         this.#wins.delete(key);
+        win.popups = [];
         this.#wakeNetQuiet(win);
         this.#stopScreencast(win);
         void this.#dropInspection(win, false);
+        void this.#releaseGeoOrigin(win);
         win.downloadsFromPage.clear();
         win.downloadHints = [];
         const detail = this.#opts.closedReason?.(targetId);
@@ -866,9 +877,11 @@ export class CdpBrowserDriver implements BrowserDriver {
       if (this.#wins.get(key) !== win) return;
       this.#wins.delete(key);
       win.closing = true;
+      win.popups = [];
       this.#wakeNetQuiet(win);
       this.#stopScreencast(win);
       void this.#dropInspection(win, false);
+      void this.#releaseGeoOrigin(win);
       win.downloadsFromPage.clear();
       win.downloadHints = [];
       void this.#bcdp?.send("Target.closeTarget", { targetId }).catch(this.#tolerated);
@@ -891,7 +904,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
     page.on("download", (download) => {
       if (this.#opts.device) return;
-      if (!isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
+      if (win.dialogMode !== "ask" && !isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
         void download.cancel().catch(this.#tolerated);
         this.#emit({
           type: "note",
@@ -960,17 +973,16 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
     if (origin && !win.device && win.geoOrigin !== origin) {
       const count = this.#geoOriginCounts.get(origin) ?? 0;
+      if (count === 0) {
+        if (!this.#bcdp) return;
+        await this.#bcdp.send("Browser.setPermission", {
+          permission: { name: "geolocation" },
+          setting: "granted",
+          origin,
+        });
+      }
       this.#geoOriginCounts.set(origin, count + 1);
       win.geoOrigin = origin;
-      if (count === 0) {
-        await this.#bcdp
-          ?.send("Browser.setPermission", {
-            permission: { name: "geolocation" },
-            setting: "granted",
-            origin,
-          })
-          .catch(this.#tolerated);
-      }
     }
   }
 
@@ -979,6 +991,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!win) return;
     win.closing = true;
     this.#wins.delete(key);
+    this.#closePopups(win, false);
     this.#wakeNetQuiet(win);
     this.#stopScreencast(win);
     await this.#dropInspection(win, true);
@@ -1263,20 +1276,25 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async viewport(key: string): Promise<Viewport> {
     const win = this.#win(key);
+    const { page } = this.#activeTarget(win);
     const [width, height] = await this.#guard(
       "read size",
-      () => win.page.evaluate("[window.innerWidth, window.innerHeight]") as Promise<[number, number]>,
+      () => page.evaluate("[window.innerWidth, window.innerHeight]") as Promise<[number, number]>,
     );
     return { width, height };
   }
 
   // ---- dialogs and popups --------------------------------------------------------------------------------------------
 
+  #activeTarget(win: Win): { page: Page; cdp: CDPSession } {
+    return win.popups.at(-1) ?? { page: win.page, cdp: win.cdp };
+  }
+
   async #onDialog(win: Win, dialog: Dialog): Promise<void> {
     const kind = dialog.type() as DialogKind;
     const message = dialog.message();
     if (win.dialogMode === "auto") {
-      const accepted = kind === "alert";
+      const accepted = kind === "alert" || kind === "beforeunload";
       await (accepted ? dialog.accept() : dialog.dismiss()).catch(this.#tolerated);
       this.#emit({ type: "dialog", key: win.key, kind, message, defaultPrompt: null, handled: true, accepted });
       return;
@@ -1369,11 +1387,16 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (mode === "ask")
       win.downloadsFromPage.abortActive("The download stopped because the user took over the browser.");
     void this.#updateFetch(win);
-    // Leaving a takeover with a dialog still open: answer it the way "auto" would.
-    if (mode === "auto" && win.dialog) {
-      const dialog = win.dialog;
-      win.dialog = undefined;
-      void (dialog.type() === "alert" ? dialog.accept() : dialog.dismiss()).catch(this.#tolerated);
+    // Leaving a takeover with a dialog or popup still open: answer/close them cleanly.
+    if (mode === "auto") {
+      this.#closePopups(win, true);
+      if (win.dialog) {
+        const dialog = win.dialog;
+        win.dialog = undefined;
+        void (dialog.type() === "alert" || dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(
+          this.#tolerated,
+        );
+      }
     }
   }
 
@@ -1385,7 +1408,77 @@ export class CdpBrowserDriver implements BrowserDriver {
     await this.#guard("answer dialog", () => (accept ? dialog.accept(text) : dialog.dismiss())).catch(this.#tolerated);
   }
 
+  #closePopups(win: Win, notifyLive: boolean): void {
+    const popups = win.popups.splice(0);
+    if (popups.length === 0) return;
+    for (const entry of popups) {
+      void entry.cdp.detach().catch(this.#tolerated);
+      void entry.page.close().catch(this.#tolerated);
+    }
+    if (notifyLive && !win.closing && this.#wins.get(win.key) === win) {
+      void this.#switchScreencast(win);
+    }
+  }
+
+  async #emitTargetState(win: Win, page: Page): Promise<void> {
+    if (win.closing || this.#wins.get(win.key) !== win || page.isClosed()) return;
+    const url = page.url();
+    const title = await page.title().catch(() => "");
+    this.#emit({ type: "page", key: win.key, url, title });
+    const size = (await page.evaluate("[window.innerWidth, window.innerHeight]").catch(() => null)) as
+      | [number, number]
+      | null;
+    if (size) this.#emit({ type: "viewport", key: win.key, width: size[0], height: size[1] });
+  }
+
   async #onPopup(win: Win, popup: Page): Promise<void> {
+    if (
+      win.dialogMode === "ask" &&
+      !win.closing &&
+      this.#wins.get(win.key) === win &&
+      win.popups.length < 5 &&
+      this.#context
+    ) {
+      let cdp: CDPSession | undefined;
+      try {
+        cdp = await this.#context.newCDPSession(popup);
+      } catch {
+        // Popup may have closed immediately (e.g. silent SSO probe).
+        return;
+      }
+      if (popup.isClosed() || win.dialogMode !== "ask" || win.closing || this.#wins.get(win.key) !== win) {
+        await cdp.detach().catch(this.#tolerated);
+        if (win.dialogMode !== "ask") await popup.close().catch(this.#tolerated);
+        return;
+      }
+      const entry = { page: popup, cdp };
+      win.popups.push(entry);
+      const notifyPopupPage = () => {
+        if (win.popups.at(-1) !== entry || popup.isClosed()) return;
+        void popup
+          .title()
+          .catch(() => "")
+          .then((title) => {
+            if (win.popups.at(-1) === entry && !popup.isClosed())
+              this.#emit({ type: "page", key: win.key, url: popup.url(), title });
+          });
+      };
+      popup.on("dialog", (dialog) => void this.#onDialog(win, dialog));
+      popup.on("popup", (child) => void this.#onPopup(win, child));
+      popup.on("framenavigated", (frame) => {
+        if (frame === popup.mainFrame()) notifyPopupPage();
+      });
+      popup.on("load", notifyPopupPage);
+      popup.on("close", () => {
+        const idx = win.popups.indexOf(entry);
+        if (idx === -1) return;
+        win.popups.splice(idx, 1);
+        void cdp?.detach().catch(this.#tolerated);
+        if (!win.closing && this.#wins.get(win.key) === win) void this.#switchScreencast(win);
+      });
+      await this.#switchScreencast(win);
+      return;
+    }
     await sleep(250);
     const url = popup.url();
     await popup.close().catch(this.#tolerated);
@@ -1630,31 +1723,69 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async wait(key: string, condition: BrowserWait, timeoutMs: number): Promise<boolean> {
     const win = this.#win(key);
-    return this.#guard("wait for the page", async () => {
-      if (condition.target === "ref") {
-        return (await within(this.#waitRef(win, condition, timeoutMs), timeoutMs)) ?? false;
-      }
-      try {
-        if (condition.target === "url") {
+    return this.#guard(
+      "wait for the page",
+      async () => {
+        if (condition.target === "ref") {
+          return (await within(this.#waitRef(win, condition, timeoutMs), timeoutMs)) ?? false;
+        }
+        if (condition.target === "text") {
+          return await this.#waitText(win, condition, timeoutMs);
+        }
+        try {
           const match = condition.value.includes("*")
             ? condition.value
             : (url: URL) => url.href.includes(condition.value);
           await win.page.waitForURL(match, { waitUntil: "commit", timeout: timeoutMs });
-        } else {
-          await win.page
-            .getByText(condition.value)
-            .first()
-            .waitFor({
-              state: condition.gone ? "hidden" : "visible",
-              timeout: timeoutMs,
-            });
+        } catch (error) {
+          if (error instanceof errors.TimeoutError) return false;
+          throw error;
         }
-      } catch (error) {
-        if (error instanceof errors.TimeoutError) return false;
-        throw error;
+        return true;
+      },
+      Math.max(this.#opts.guardMs, timeoutMs + 5_000),
+    );
+  }
+
+  async #waitText(win: Win, condition: BrowserWait, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    do {
+      let present = false;
+      let uncertain = false;
+      for (const frame of win.page.frames()) {
+        if (frame.isDetached()) continue;
+        const left = deadline - Date.now();
+        if (left <= 0) break;
+        try {
+          if (frame !== win.page.mainFrame()) {
+            const el = await within(frame.frameElement(), Math.max(100, left));
+            if (el) {
+              try {
+                const visible = await within(el.isVisible(), Math.max(100, deadline - Date.now()));
+                if (!visible) continue;
+              } finally {
+                await el.dispose().catch(this.#tolerated);
+              }
+            }
+          }
+          const count = await within(
+            frame.getByText(condition.value).filter({ visible: true }).count(),
+            Math.max(100, deadline - Date.now()),
+          );
+          if ((count ?? 0) > 0) {
+            present = true;
+            break;
+          }
+        } catch {
+          if (frame === win.page.mainFrame()) uncertain = true;
+        }
       }
-      return true;
-    });
+      if (!uncertain && present !== condition.gone) return true;
+      const left = deadline - Date.now();
+      if (left <= 0) return false;
+      await sleep(Math.min(left, 75));
+    } while (Date.now() < deadline);
+    return false;
   }
 
   async #waitRef(win: Win, condition: BrowserWait, timeoutMs: number): Promise<boolean> {
@@ -1689,7 +1820,8 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (ref === null)
       return this.#guard(
         "describe",
-        () => win.page.evaluate(`(${DESCRIBE})(document.activeElement)`) as Promise<ElementInfo | null>,
+        () =>
+          this.#activeTarget(win).page.evaluate(`(${DESCRIBE})(document.activeElement)`) as Promise<ElementInfo | null>,
         5_000,
       );
     return this.#guard(
@@ -2147,25 +2279,26 @@ export class CdpBrowserDriver implements BrowserDriver {
   async startScreencast(key: string, onFrame: (jpeg: Uint8Array) => void): Promise<() => Promise<void>> {
     const win = this.#win(key);
     if (win.screencast) this.#stopScreencast(win);
+    const { page, cdp } = this.#activeTarget(win);
     const state = {
       onFrame,
       viewport: undefined as Viewport | undefined,
       timer: undefined as NodeJS.Timeout | undefined,
       frames: 0,
+      cdp,
+      detachFrame: () => {},
     };
     win.screencast = state;
-    win.cdp.on(
-      "Page.screencastFrame",
-      (e: { data: string; sessionId: number; metadata: { deviceWidth?: number; deviceHeight?: number } }) => {
-        if (win.screencast !== state) return;
-        state.frames++;
-        void win.cdp.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(this.#tolerated);
-        this.#noteViewport(win, state);
-        state.onFrame(Buffer.from(e.data, "base64"));
-      },
-    );
+    state.detachFrame = listenCdp(cdp, "Page.screencastFrame", (raw) => {
+      const e = raw as { data: string; sessionId: number; metadata: { deviceWidth?: number; deviceHeight?: number } };
+      if (win.screencast !== state || state.cdp !== cdp) return;
+      state.frames++;
+      void cdp.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(this.#tolerated);
+      this.#noteViewport(win, state);
+      state.onFrame(Buffer.from(e.data, "base64"));
+    });
     await this.#guard("start screencast", () =>
-      win.cdp.send("Page.startScreencast", {
+      cdp.send("Page.startScreencast", {
         format: "jpeg",
         quality: 60,
         maxWidth: 1280,
@@ -2176,34 +2309,75 @@ export class CdpBrowserDriver implements BrowserDriver {
     // An idle page sends no frame: give a new viewer one anyway.
     state.timer = setTimeout(() => {
       if (win.screencast !== state || state.frames > 0) return;
-      void win.page.screenshot({ type: "jpeg", quality: 60, timeout: 5_000 }).then(
+      void page.screenshot({ type: "jpeg", quality: 60, timeout: 5_000 }).then(
         (b) => win.screencast === state && state.onFrame(b),
         () => undefined,
       );
     }, 500);
     return async () => {
       if (win.screencast === state) {
+        const currentCdp = state.cdp;
         this.#stopScreencast(win);
-        await win.cdp.send("Page.stopScreencast").catch(this.#tolerated);
+        await currentCdp.send("Page.stopScreencast").catch(this.#tolerated);
       }
     };
   }
 
-  /** The page area can change (the browser's own UI, a resize); tell the service when it did. */
-  #noteViewport(win: Win, state: NonNullable<Win["screencast"]>): void {
-    void win.page.evaluate("[window.innerWidth, window.innerHeight]").then(
-      (v) => {
-        const [width, height] = v as [number, number];
-        if (win.screencast !== state || (state.viewport?.width === width && state.viewport.height === height)) return;
-        if (state.viewport) this.#emit({ type: "viewport", key: win.key, width, height });
-        state.viewport = { width, height };
-      },
+  async #switchScreencast(win: Win): Promise<void> {
+    const { page, cdp } = this.#activeTarget(win);
+    await this.#emitTargetState(win, page);
+    const state = win.screencast;
+    if (!state) return;
+    const prevCdp = state.cdp;
+    if (prevCdp !== cdp) {
+      state.detachFrame();
+      await prevCdp.send("Page.stopScreencast").catch(this.#tolerated);
+      if (win.screencast !== state || this.#wins.get(win.key) !== win) return;
+      state.cdp = cdp;
+      state.frames = 0;
+      state.viewport = undefined;
+      state.detachFrame = listenCdp(cdp, "Page.screencastFrame", (raw) => {
+        const e = raw as { data: string; sessionId: number; metadata: { deviceWidth?: number; deviceHeight?: number } };
+        if (win.screencast !== state || state.cdp !== cdp) return;
+        state.frames++;
+        void cdp.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(this.#tolerated);
+        this.#noteViewport(win, state);
+        state.onFrame(Buffer.from(e.data, "base64"));
+      });
+      await cdp
+        .send("Page.startScreencast", {
+          format: "jpeg",
+          quality: 60,
+          maxWidth: 1280,
+          maxHeight: 900,
+          everyNthFrame: 1,
+        })
+        .catch(this.#tolerated);
+    }
+    void page.screenshot({ type: "jpeg", quality: 60, timeout: 5_000 }).then(
+      (b) => win.screencast === state && state.onFrame(b),
       () => undefined,
     );
   }
 
+  /** The page area can change (the browser's own UI, a resize); tell the service when it did. */
+  #noteViewport(win: Win, state: NonNullable<Win["screencast"]>): void {
+    void this.#activeTarget(win)
+      .page.evaluate("[window.innerWidth, window.innerHeight]")
+      .then(
+        (v) => {
+          const [width, height] = v as [number, number];
+          if (win.screencast !== state || (state.viewport?.width === width && state.viewport.height === height)) return;
+          if (state.viewport) this.#emit({ type: "viewport", key: win.key, width, height });
+          state.viewport = { width, height };
+        },
+        () => undefined,
+      );
+  }
+
   #stopScreencast(win: Win): void {
     if (win.screencast?.timer) clearTimeout(win.screencast.timer);
+    win.screencast?.detachFrame();
     win.screencast = undefined;
   }
 
@@ -2226,33 +2400,35 @@ export class CdpBrowserDriver implements BrowserDriver {
   }
 
   async #dispatch(win: Win, message: PointerInput): Promise<void> {
+    const { cdp } = this.#activeTarget(win);
     switch (message.type) {
       case "mouse":
-        await win.cdp.send("Input.dispatchMouseEvent", win.mapper.mouse(message));
+        await cdp.send("Input.dispatchMouseEvent", win.mapper.mouse(message));
         win.pointer = { x: Math.round(message.x), y: Math.round(message.y) };
         if (message.action === "up") await this.#offerSelect(win);
         break;
       case "wheel":
-        await win.cdp.send("Input.dispatchMouseEvent", win.mapper.wheel(message));
+        await cdp.send("Input.dispatchMouseEvent", win.mapper.wheel(message));
         break;
       case "key":
-        await win.cdp.send("Input.dispatchKeyEvent", win.mapper.key(message));
+        await cdp.send("Input.dispatchKeyEvent", win.mapper.key(message));
         break;
       case "text":
-        await win.cdp.send("Input.insertText", { text: message.text });
+        await cdp.send("Input.insertText", { text: message.text });
         break;
     }
   }
 
   /** After a click: a <select> now has focus, so the PWA shows its own picker (the native one is not in the screencast). */
   async #offerSelect(win: Win): Promise<void> {
-    const state = (await win.page.evaluate(SELECT_STATE).catch(() => null)) as {
+    const { page, cdp } = this.#activeTarget(win);
+    const state = (await page.evaluate(SELECT_STATE).catch(() => null)) as {
       multiple: boolean;
       options: SelectOption[];
     } | null;
     if (!state) return;
     // Close the native popup that opened, so it does not eat the next click.
-    await win.cdp
+    await cdp
       .send("Input.dispatchKeyEvent", {
         type: "rawKeyDown",
         key: "Escape",
@@ -2261,7 +2437,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         nativeVirtualKeyCode: 27,
       })
       .catch(this.#tolerated);
-    await win.cdp
+    await cdp
       .send("Input.dispatchKeyEvent", {
         type: "keyUp",
         key: "Escape",
@@ -2275,18 +2451,21 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async setSelectValues(key: string, values: string[]): Promise<void> {
     const win = this.#win(key);
-    await this.#guard("select", () => win.page.evaluate(`(${SET_SELECT})(${JSON.stringify(values.slice(0, 200))})`));
+    await this.#guard("select", () =>
+      this.#activeTarget(win).page.evaluate(`(${SET_SELECT})(${JSON.stringify(values.slice(0, 200))})`),
+    );
   }
 
   async navigate(key: string, action: "back" | "forward" | "reload"): Promise<void> {
     const win = this.#win(key);
+    const { page } = this.#activeTarget(win);
     const opts = { waitUntil: "domcontentloaded" as const, timeout: NAV_MS };
     await this.#guard(
       "navigate",
       async () => {
-        if (action === "back") await win.page.goBack(opts);
-        else if (action === "forward") await win.page.goForward(opts);
-        else await win.page.reload(opts);
+        if (action === "back") await page.goBack(opts);
+        else if (action === "forward") await page.goForward(opts);
+        else await page.reload(opts);
       },
       NAV_MS + 5_000,
     ).catch(this.#tolerated);
@@ -2295,8 +2474,8 @@ export class CdpBrowserDriver implements BrowserDriver {
   async elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null> {
     const win = this.#win(key);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    const info = (await win.page
-      .evaluate(`(${DESCRIBE})(document.elementFromPoint(${Math.round(x)}, ${Math.round(y)}))`)
+    const info = (await this.#activeTarget(win)
+      .page.evaluate(`(${DESCRIBE})(document.elementFromPoint(${Math.round(x)}, ${Math.round(y)}))`)
       .catch(() => null)) as ElementInfo | null;
     return info ? { role: info.role, name: info.name } : null;
   }
@@ -2430,7 +2609,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     const run = async (): Promise<void> => {
       await this.#connecting?.catch(() => undefined);
       const browser = this.#browser;
-      if (!browser || this.#wins.size > 0) return;
+      if (!browser || this.#wins.size > 0 || this.#activePreviews > 0) return;
       this.#releasing = true;
       try {
         await browser.close().catch(this.#tolerated);
@@ -2446,22 +2625,25 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   /** Renders isolated self-contained HTML inside a disposable incognito context and captures screenshot + diagnostics. */
   async previewHtml(opts: HtmlPreviewOptions): Promise<HtmlPreviewResult> {
-    await this.#ensure();
-    const browser = this.#browser;
-    if (!browser) throw new Error("The browser is not reachable.");
-    const allowSet = new Set(opts.allowOrigins ?? []);
-    const timeoutMs = opts.timeoutMs ?? 12_000;
-    const ctx = await browser.newContext({
-      viewport: { width: opts.width, height: opts.height },
-      deviceScaleFactor: 1,
-      javaScriptEnabled: true,
-    });
-    const consoleErrors: string[] = [];
-    const pageErrors: string[] = [];
-    const blockedRequests: string[] = [];
-    const failedRequests: string[] = [];
-
+    this.#activePreviews++;
+    let ctx: BrowserContext | undefined;
     try {
+      await this.#chain.catch(() => undefined);
+      await this.#ensure();
+      const browser = this.#browser;
+      if (!browser) throw new Error("The browser is not reachable.");
+      const allowSet = new Set(opts.allowOrigins ?? []);
+      const timeoutMs = opts.timeoutMs ?? 12_000;
+      ctx = await browser.newContext({
+        viewport: { width: opts.width, height: opts.height },
+        deviceScaleFactor: 1,
+        javaScriptEnabled: true,
+      });
+      const consoleErrors: string[] = [];
+      const pageErrors: string[] = [];
+      const blockedRequests: string[] = [];
+      const failedRequests: string[] = [];
+
       const page = await ctx.newPage();
       page.on("console", (msg) => {
         const kind = msg.type();
@@ -2563,8 +2745,9 @@ export class CdpBrowserDriver implements BrowserDriver {
         failedRequests,
       };
     } finally {
-      await ctx.close().catch(this.#tolerated);
-      if (this.#wins.size === 0) void this.release();
+      await ctx?.close().catch(this.#tolerated);
+      this.#activePreviews--;
+      if (this.#wins.size === 0 && this.#activePreviews === 0) void this.release();
     }
   }
 
@@ -2574,6 +2757,7 @@ export class CdpBrowserDriver implements BrowserDriver {
     this.#poll = undefined;
     for (const win of this.#wins.values()) {
       win.closing = true;
+      this.#closePopups(win, false);
       this.#stopScreencast(win);
       void this.#dropInspection(win, false);
       void this.#releaseGeoOrigin(win);

@@ -691,7 +691,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             }
             return look(sessionId, 0, abort.abortSignal, undefined, "text");
           }
-          const url = parseFetchUrl(args.url);
+          const url = parseFetchUrl(args.url, { keepHash: true });
           await browser.acquire(sessionId, abort.abortSignal, device?.deviceId);
           browser.allowHost(sessionId, hostOf(url));
           const geo: BrowserGeolocation | null = args.geolocation

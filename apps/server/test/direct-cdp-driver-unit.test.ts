@@ -1005,8 +1005,40 @@ describe("DirectCdpDriver over a fake TabSource", () => {
   it("reports closes, popups, offline and lent-tab reasons", async () => {
     const { source, driver, events } = await setup();
     await driver.openWindow("w", "http://example.test/form");
+    // Auto mode accepts beforeunload and closes popups; ask mode keeps popups and disables file-chooser interception.
+    source.emit("TAB1", "Page.javascriptDialogOpening", { type: "beforeunload", message: "Leave?" });
+    await expect
+      .poll(() =>
+        source.sent.some((call) => call.method === "Page.handleJavaScriptDialog" && call.params?.accept === true),
+      )
+      .toBe(true);
+
     source.popup("TAB1", "http://popup.test/");
     await expect.poll(() => events.some((e) => e.type === "popup" && e.url === "http://popup.test/")).toBe(true);
+
+    const popupCountBeforeAsk = events.filter((e) => e.type === "popup").length;
+    driver.setDialogMode("w", "ask");
+    await expect
+      .poll(() =>
+        source.sent.some(
+          (call) => call.method === "Page.setInterceptFileChooserDialog" && call.params?.enabled === false,
+        ),
+      )
+      .toBe(true);
+    source.popup("TAB1", "http://oauth.test/");
+    source.emit("TAB1", "Page.fileChooserOpened", { backendNodeId: 7 });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(events.filter((e) => e.type === "popup")).toHaveLength(popupCountBeforeAsk);
+    expect(events.some((e) => e.type === "note" && e.text.includes("browser_upload"))).toBe(false);
+    driver.setDialogMode("w", "auto");
+    await expect
+      .poll(() =>
+        source.sent.some(
+          (call) => call.method === "Page.setInterceptFileChooserDialog" && call.params?.enabled === true,
+        ),
+      )
+      .toBe(true);
+
     source.emit("TAB1", "Page.frameNavigated", {
       frame: { id: "TAB1", loaderId: "L9", url: "http://example.test/next" },
     });

@@ -16,7 +16,8 @@ const BROWSER = (host: string, port = 443) => ({ source: "browser", host, port }
 describe("browser traffic through the egress proxy", () => {
   it("is refused while the browser is idle, allowed while it is in use, and refused again after a minute", async () => {
     const fake = new FakeBrowser();
-    const s = (server = await startExecServer({ browserDriver: fake }));
+    server = await startExecServer({ browserDriver: fake });
+    const s = server;
     expect(await ask(s, BROWSER("example.com"))).toMatchObject({
       status: 200,
       json: { decision: "deny", message: "The browser is not in use right now." },
@@ -66,5 +67,54 @@ describe("browser traffic through the egress proxy", () => {
       message: "The browser is not in use right now.",
     });
     expect((await ask(s, { token: "nope", host: "example.com", port: 443 })).json).toMatchObject({ decision: "deny" });
+  });
+
+  it("opens egress only for an active Canvas preview's allowed CDN hosts", async () => {
+    const fake = new FakeBrowser();
+    let releasePreview: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      releasePreview = resolve;
+    });
+    let entered: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    fake.previewHtml = async () => {
+      entered?.();
+      await gate;
+      return {
+        screenshotBase64: "",
+        mimeType: "image/jpeg",
+        viewportWidth: 800,
+        viewportHeight: 600,
+        scrollWidth: 800,
+        scrollHeight: 600,
+        hasHorizontalOverflow: false,
+        bodyText: "",
+        emptyBody: false,
+        consoleErrors: [],
+        pageErrors: [],
+        blockedRequests: [],
+        failedRequests: [],
+      };
+    };
+    server = await startExecServer({ browserDriver: fake });
+    const s = server;
+    const id = await chat(s);
+    const created = await s.client.post("/api/spaces", {
+      title: "CDN Preview",
+      viewKind: "canvas",
+      canvasHtml: '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><canvas></canvas>',
+      canvasAllowCdn: true,
+      dataModel: {},
+    });
+    const spaceId = created.body.space.space.id as string;
+    const previewCall = callTool(s, id, "space_preview", { spaceId });
+    await started;
+    expect((await ask(s, BROWSER("cdn.jsdelivr.net"))).json).toEqual({ decision: "allow", localNetworks: "all" });
+    expect((await ask(s, BROWSER("example.com"))).json).toMatchObject({ decision: "deny" });
+    releasePreview!();
+    await previewCall;
+    expect((await ask(s, BROWSER("cdn.jsdelivr.net"))).json).toMatchObject({ decision: "deny" });
   });
 });

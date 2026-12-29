@@ -137,6 +137,9 @@ export interface DeviceBrowserEntry {
   browser: string;
 }
 
+/** Per-window page note backlog cap; oldest notes are dropped with a summary line. */
+export const MAX_WINDOW_NOTES = 50;
+
 interface Win {
   /** The linked device whose browser the window is in; undefined for Rei's own browser. */
   device: string | undefined;
@@ -151,6 +154,7 @@ interface Win {
   timer: ReturnType<typeof setTimeout> | undefined;
   /** What the page did since the agent's last call (a dialog, a blocked navigation), told with the next result. */
   notes: string[];
+  droppedNotes: number;
   /** Document generation where a transient interstitial already had its one bounded settle wait. */
   transientSettledGeneration: number | undefined;
   /** Origin currently granted a per-window geolocation override (cleared on cross-origin navigation). */
@@ -341,21 +345,24 @@ export class BrowserService {
       }
       case "dialog":
         if (win && event.handled)
-          win.notes.push(
+          this.#pushNote(
+            win,
             `The page showed ${event.kind === "alert" ? "an alert" : `a ${event.kind} dialog`} "${clip(event.message, 200)}"; it was ${event.accepted ? "accepted" : "dismissed"}.`,
           );
         break;
       case "popup":
-        if (win)
-          win.notes.push(
+        if (win && !this.#control.has(event.key))
+          this.#pushNote(
+            win,
             `The page tried to open a new window: ${clip(event.url, 200)}. It was closed. Open the address with browser_open if you need it.`,
           );
         break;
       case "blocked":
-        if (win) win.notes.push(`Navigation to ${event.host} was blocked: use browser_open to open it explicitly.`);
+        if (win)
+          this.#pushNote(win, `Navigation to ${event.host} was blocked: use browser_open to open it explicitly.`);
         break;
       case "note":
-        if (win) win.notes.push(event.text);
+        if (win) this.#pushNote(win, event.text);
         break;
       case "takeoverContinue":
         if (win) this.onTakeoverContinue?.(event.key);
@@ -694,9 +701,19 @@ export class BrowserService {
     return this.#wins.get(sessionId)?.device;
   }
 
+  #pushNote(win: Win, text: string): void {
+    win.notes.push(clip(text, 500));
+    const overflow = win.notes.length - MAX_WINDOW_NOTES;
+    if (overflow > 0) {
+      win.notes.splice(0, overflow);
+      win.droppedNotes += overflow;
+    }
+  }
+
   /** Something the agent should hear with its next browser call (a download from a device window). */
   note(sessionId: string, text: string): void {
-    this.#wins.get(sessionId)?.notes.push(text);
+    const win = this.#wins.get(sessionId);
+    if (win) this.#pushNote(win, text);
   }
 
   /**
@@ -710,7 +727,11 @@ export class BrowserService {
   takeNotes(sessionId: string): string[] {
     const win = this.#wins.get(sessionId);
     if (!win) return [];
-    return win.notes.splice(0);
+    const notes = win.notes.splice(0);
+    const dropped = win.droppedNotes;
+    win.droppedNotes = 0;
+    if (dropped > 0) notes.unshift(`${dropped} earlier page note${dropped === 1 ? "" : "s"} omitted.`);
+    return notes;
   }
 
   /** Claims the one bounded transient-interstitial settle wait for a document generation of this window. */
@@ -979,6 +1000,7 @@ export class BrowserService {
           lastEmit: Number.NEGATIVE_INFINITY,
           timer: undefined,
           notes: [],
+          droppedNotes: 0,
           transientSettledGeneration: undefined,
           geolocationOrigin: null,
         };
@@ -1196,8 +1218,8 @@ export class BrowserService {
   }
 
   /** Opens a window for a pending takeover whose window is gone, at the page it was on. */
-  async reopen(sessionId: string, url: string | null): Promise<void> {
-    await this.acquire(sessionId);
+  async reopen(sessionId: string, url: string | null, device?: string): Promise<void> {
+    await this.acquire(sessionId, undefined, device);
     if (url && /^https?:/i.test(url)) {
       const host = new URL(url).hostname;
       this.allowHost(sessionId, host);
