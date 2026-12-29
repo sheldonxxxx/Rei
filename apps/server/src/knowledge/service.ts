@@ -1029,6 +1029,8 @@ export class KnowledgeService {
       if (w.actor !== "user" && page.locked === 1)
         throw new Invalid("The user locked this page for agents; it cannot be trashed.");
       const pages = [page, ...this.#descendants(page.id)];
+      if (w.actor !== "user" && pages.some((p) => p.locked === 1))
+        throw new Invalid("A locked page cannot be moved to Trash by an agent.");
       validateSubtree?.(pages);
       if (pages.some((p) => p.system === INBOX)) throw new Invalid("Inbox cannot be moved to Trash.");
       const now = this.#now();

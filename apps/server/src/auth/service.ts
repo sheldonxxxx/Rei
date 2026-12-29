@@ -569,7 +569,7 @@ export class AuthService {
    * The live device a credential belongs to, or undefined; slides its 30-day expiry. `label` names a device that has
    * none yet (a sign-in from before devices existed, or a browser that sent no label), once.
    */
-  async device(token: string | undefined, label?: string): Promise<DeviceRecord | undefined> {
+  async device(token: string | undefined, label?: string, onSlide?: () => void): Promise<DeviceRecord | undefined> {
     if (!token) return undefined;
     const hash = await sha256Hex(token);
     const row = this.#db.get<DeviceRow>("SELECT * FROM auth_sessions WHERE token_hash = ?", hash);
@@ -584,6 +584,7 @@ export class AuthService {
           hash,
         );
         row.last_seen_at = now;
+        onSlide?.();
       }
       if (row.label === "" && label) {
         row.label = label.slice(0, 60);

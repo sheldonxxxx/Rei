@@ -409,6 +409,11 @@ export function createApp(deps: AppDeps): Hono {
       secure: secureFor(c),
     });
   };
+  const refreshCookie = (c: Context): (() => void) | undefined => {
+    if (bearer(c) !== undefined) return undefined;
+    const cookie = getCookie(c, SESSION_COOKIE);
+    return cookie ? () => issue(c, cookie) : undefined;
+  };
 
   // ---- every request: log ids only, never bodies ---------------------------------------------------------------------
   // Each request gets its own id for its log lines. An id a request arrives with is ignored, and ids never authorize.
@@ -497,7 +502,7 @@ export function createApp(deps: AppDeps): Hono {
       throw new HttpError(403, "csrf", `Missing ${CSRF_HEADER} header.`);
     }
     if (!OPEN.has(`${c.req.method} ${new URL(c.req.url).pathname.replace(/\/+$/, "")}`)) {
-      const device = await auth.device(credential(c), labelFor(c));
+      const device = await auth.device(credential(c), labelFor(c), refreshCookie(c));
       if (!device) throw unauthenticated();
       devices.set(c.req.raw, device);
     }
@@ -524,7 +529,7 @@ export function createApp(deps: AppDeps): Hono {
 
   // ---- auth and devices (ADR 0011) ----------------------------------------------------------------------------------
   mountRoute(app, authStateRoute, contract, async (c) => {
-    const device = await auth.device(credential(c));
+    const device = await auth.device(credential(c), undefined, refreshCookie(c));
     return {
       setupRequired: !auth.hasAccount(),
       signedIn: device !== undefined,

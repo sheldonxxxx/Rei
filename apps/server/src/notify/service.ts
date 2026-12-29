@@ -329,8 +329,44 @@ export class NotificationService {
   }
   #subscriptions(): SubRow[] {
     return this.#db
-      .all<SubRow>("SELECT * FROM push_subscriptions ORDER BY id")
+      .all<SubRow>(
+        `SELECT ps.* FROM push_subscriptions ps
+         WHERE ps.device_id IS NULL
+            OR EXISTS (
+              SELECT 1 FROM auth_sessions a
+              WHERE a.id = ps.device_id AND a.revoked_at IS NULL AND a.expires_at > ?
+            )
+         ORDER BY ps.id`,
+        this.#now,
+      )
       .filter((row) => this.#canSend(row.kind));
+  }
+
+  #pruneExpiredDevices(): void {
+    const now = this.#now;
+    const stale = this.#db.all<{ device_id: string }>(
+      `SELECT DISTINCT device_id FROM (
+         SELECT device_id FROM push_subscriptions WHERE device_id IS NOT NULL
+         UNION
+         SELECT device_id FROM device_notification_muted
+         UNION
+         SELECT device_id FROM device_presence
+       ) d
+       WHERE NOT EXISTS (
+         SELECT 1 FROM auth_sessions a
+         WHERE a.id = d.device_id AND a.revoked_at IS NULL AND a.expires_at > ?
+       )`,
+      now,
+    );
+    if (stale.length === 0) return;
+    this.#d.store.tx(() => {
+      for (const { device_id } of stale) {
+        for (const row of this.#db.all<SubRow>("SELECT * FROM push_subscriptions WHERE device_id = ?", device_id))
+          this.#removeSubscription(row);
+        this.#db.run("DELETE FROM device_notification_muted WHERE device_id = ?", device_id);
+        this.#db.run("DELETE FROM device_presence WHERE device_id = ?", device_id);
+      }
+    });
   }
 
   /**
@@ -382,7 +418,16 @@ export class NotificationService {
   async state(origin?: string): Promise<NotificationsResponse> {
     this.#recordOrigin(origin);
     const devices =
-      this.#db.get<{ n: number }>("SELECT COUNT(*) AS n FROM push_subscriptions WHERE kind = 'webpush'")?.n ?? 0;
+      this.#db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM push_subscriptions ps
+         WHERE ps.kind = 'webpush'
+           AND (ps.device_id IS NULL
+             OR EXISTS (
+               SELECT 1 FROM auth_sessions a
+               WHERE a.id = ps.device_id AND a.revoked_at IS NULL AND a.expires_at > ?
+             ))`,
+        this.#now,
+      )?.n ?? 0;
     return { devices, preview: this.#preview() };
   }
 
@@ -481,6 +526,7 @@ export class NotificationService {
 
   async #pass(): Promise<void> {
     if (this.#stopped) return;
+    this.#pruneExpiredDevices();
     const rows = this.#d.store.pendingOutbox("notify");
     if (rows.length === 0 || !this.#d.gatewayUrl) return;
     for (const row of rows) {

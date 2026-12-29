@@ -134,4 +134,14 @@ describe("approvals of spawned sessions", () => {
     expect(p.session.pendingApprovals).toBe(0);
     expect(p.messages.filter((m) => m.role === "approval" && m.approval?.status === "pending")).toEqual([]);
   });
+
+  it("a spawned worker inherits its parent's taint labels", async () => {
+    server = await startSignedIn();
+    const parent = homeChat(server);
+    server.host.plane.store.sessions.addTaint(parent, ["external", "private"]);
+    const child = await spawn(server, parent, tool("demo_send_message", { to: "ana@example.test", text: "hi" }));
+    expect((await sessionOf(server, child)).taint.sort()).toEqual(["external", "private"]);
+    const [ask] = await waitPending(server, child);
+    expect(ask?.tool).toBe("demo_send_message");
+  });
 });

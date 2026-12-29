@@ -2696,6 +2696,9 @@
     <string name="widget_space_unavailable">Space unavailable</string>
     <string name="widget_space_updated_badge">Updated</string>
     <string name="widget_space_canvas_badge">Canvas</string>
+    <string name="space_canvas_open_link_title">Open external link?</string>
+    <string name="space_canvas_open_link_body">This Canvas wants to open an external address:\n\n%1$s</string>
+    <string name="space_canvas_open_link_confirm">Open</string>
     <string name="widget_space_open_canvas">Interactive Canvas · Tap to open</string>
     <string name="widget_space_syncing_hint">Tap to open and sync this Space.</string>
     <string name="widget_space_open_hint">Tap to open Space</string>

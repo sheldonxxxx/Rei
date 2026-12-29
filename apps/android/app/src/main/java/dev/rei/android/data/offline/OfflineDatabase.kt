@@ -102,6 +102,7 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
         db.execSQL("CREATE INDEX index_library_trash ON cached_library_files(trashed)")
         db.execSQL("CREATE INDEX index_outbox_state ON sync_outbox(state, created_at)")
         createV2Tables(db)
+        createV3Tables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -111,6 +112,20 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
             }
             createV2Tables(db)
         }
+        if (oldVersion < 3) {
+            createV3Tables(db)
+        }
+    }
+
+    private fun createV3Tables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS offline_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+            """.trimIndent(),
+        )
     }
 
     private fun createV2Tables(db: SQLiteDatabase) {
@@ -202,6 +217,6 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
 
     companion object {
         const val Name = "rei_offline.db"
-        const val Version = 2
+        const val Version = 3
     }
 }

@@ -47,14 +47,30 @@ const REPLY_BUBBLE = "min-w-0 w-fit max-w-full rounded-2xl bg-muted px-4 py-3 sm
 const THINKING_BUBBLE = "min-w-0 w-fit max-w-full rounded-2xl bg-muted px-3 py-2";
 
 /** A reply's parts in order: surfaces the run showed, then its text. */
-function MessageParts({ parts, streaming, refs }: { parts: MessagePart[]; streaming: boolean; refs?: MarkdownRefs }) {
+function MessageParts({
+  parts,
+  streaming,
+  refs,
+  deferWebImages,
+}: {
+  parts: MessagePart[];
+  streaming: boolean;
+  refs?: MarkdownRefs;
+  deferWebImages?: boolean | undefined;
+}) {
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {parts.map((p, i) =>
         p.type === "text" ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: a message's parts are fixed and positional once written.
           <div key={i} className={REPLY_BUBBLE}>
-            <Markdown text={p.text} streaming={streaming && i === parts.length - 1} inlineCitations refs={refs} />
+            <Markdown
+              text={p.text}
+              streaming={streaming && i === parts.length - 1}
+              inlineCitations
+              refs={refs}
+              deferWebImages={deferWebImages}
+            />
           </div>
         ) : (
           <SurfaceView key={p.surface.surfaceId} surface={p.surface} />
@@ -346,6 +362,8 @@ interface ItemProps {
   /** The newest reply in the chat: its actions stay visible where others show on hover. */
   latest?: boolean;
   outputTokensPerSecond?: number | undefined;
+  /** Defer external web images until clicked (Strict chats). */
+  deferWebImages?: boolean | undefined;
 }
 
 export function MessageItem({
@@ -370,6 +388,7 @@ export function MessageItem({
   onOpenPage,
   latest,
   outputTokensPerSecond,
+  deferWebImages,
 }: ItemProps) {
   // Both kinds this component can need, called before any branch: an arrival is decided once, at mount.
   const rise = useArrival("rise");
@@ -423,7 +442,8 @@ export function MessageItem({
     );
   }
   if (message.role === "trigger" && message.trigger) {
-    if (!message.runId) return <TriggerLine trigger={message.trigger} onOpenPage={onOpenPage} />;
+    if (!message.runId)
+      return <TriggerLine trigger={message.trigger} onOpenPage={onOpenPage} deferWebImages={deferWebImages} />;
     if (!full) return null;
     return (
       <li className="msg msg-trigger text-sm text-muted-foreground" data-msg-id={message.id} data-enter={fade}>
@@ -447,7 +467,13 @@ export function MessageItem({
         </li>
       ) : null;
     return (
-      <ReportItem sessionId={message.sessionId} report={report} agentName={memory?.agentName} onOpenPage={onOpenPage} />
+      <ReportItem
+        sessionId={message.sessionId}
+        report={report}
+        agentName={memory?.agentName}
+        onOpenPage={onOpenPage}
+        deferWebImages={deferWebImages}
+      />
     );
   }
   if (message.role === "user" && message.from) {
@@ -462,7 +488,11 @@ export function MessageItem({
                 {message.from.title}
               </a>
             </p>
-            <Markdown text={message.text} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
+            <Markdown
+              text={message.text}
+              refs={onOpenPage ? { openPage: onOpenPage } : undefined}
+              deferWebImages={deferWebImages}
+            />
           </CardContent>
         </Card>
       </li>
@@ -492,6 +522,7 @@ export function MessageItem({
       waitingForApproval={waitingForApproval}
       onOpenPage={onOpenPage}
       onReply={onReply}
+      deferWebImages={deferWebImages}
     />
   );
 }
@@ -503,9 +534,11 @@ export function MessageItem({
 function TriggerLine({
   trigger: t,
   onOpenPage,
+  deferWebImages,
 }: {
   trigger: NonNullable<Message["trigger"]>;
   onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
+  deferWebImages?: boolean | undefined;
 }) {
   const fade = useArrival("fade");
   const icon = (
@@ -549,7 +582,11 @@ function TriggerLine({
         </p>
         <div className="trigger-text m-0 min-w-0">
           {t.kind === "report" ? (
-            <Markdown text={t.text} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
+            <Markdown
+              text={t.text}
+              refs={onOpenPage ? { openPage: onOpenPage } : undefined}
+              deferWebImages={deferWebImages}
+            />
           ) : (
             <p className="m-0 whitespace-pre-wrap">{t.text}</p>
           )}
@@ -847,6 +884,7 @@ function AssistantItem({
   workerResult,
   outputTokensPerSecond,
   onReply,
+  deferWebImages,
 }: ItemProps) {
   // A reply cut at its approval cards still copies, branches and forks as one.
   const whole = (message as ReplyPiece).whole ?? message;
@@ -935,16 +973,22 @@ function AssistantItem({
           <div className="mt-2 border-l-2 border-border pl-3">
             {message.thinking.map((block, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: the blocks are fixed text in a fixed order
-              <Markdown key={i} text={block} />
+              <Markdown key={i} text={block} deferWebImages={deferWebImages} />
             ))}
           </div>
         </details>
       ) : null}
       {message.parts ? (
-        <MessageParts parts={message.parts} streaming={streaming} refs={refs} />
+        <MessageParts parts={message.parts} streaming={streaming} refs={refs} deferWebImages={deferWebImages} />
       ) : message.text ? (
         <div className={REPLY_BUBBLE}>
-          <Markdown text={message.text} streaming={streaming} inlineCitations refs={refs} />
+          <Markdown
+            text={message.text}
+            streaming={streaming}
+            inlineCitations
+            refs={refs}
+            deferWebImages={deferWebImages}
+          />
         </div>
       ) : streaming && !waitingForApproval ? (
         <div className={THINKING_BUBBLE}>
@@ -1053,11 +1097,13 @@ function ReportItem({
   agentName,
   sessionId,
   onOpenPage,
+  deferWebImages,
 }: {
   sessionId: string;
   report: SessionReport;
   agentName: MemoryHandlers["agentName"];
   onOpenPage?: ((pageId: string, anchor: string | null) => void) | undefined;
+  deferWebImages?: boolean | undefined;
 }) {
   const { icon, verb } = OUTCOME[report.outcome];
   const bodyId = useId();
@@ -1099,7 +1145,11 @@ function ReportItem({
         </div>
         {summary && expanded && (
           <div id={bodyId} className="report-body mt-2 text-[15px] text-foreground/80 [&_.md]:text-inherit">
-            <Markdown text={summary} refs={onOpenPage ? { openPage: onOpenPage } : undefined} />
+            <Markdown
+              text={summary}
+              refs={onOpenPage ? { openPage: onOpenPage } : undefined}
+              deferWebImages={deferWebImages}
+            />
             {report.resultChars !== undefined && report.resultChars > report.summary.length && (
               <p className="report-cut m-0 mt-1 text-xs text-muted-foreground">
                 Showing the start of the result. Open the session for the rest.

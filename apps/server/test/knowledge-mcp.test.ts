@@ -497,4 +497,32 @@ describe("Knowledge MCP server and admin REST API", () => {
 
     await client.close();
   });
+
+  it("does not leak page text to write-only tokens in conflict errors or edit responses", async () => {
+    server = await startSignedIn();
+    const root = k().create({ parentId: null, title: "Write Only Root" }, USER);
+    const page = k().create({ parentId: root.id, title: "Secret Note", body: "TOP-SECRET-BODY-TEXT" }, USER);
+    const created = await server.client.post("/api/knowledge/mcp/tokens", { name: "Write Only" });
+    const { token, secret } = created.body as { token: { id: string }; secret: string };
+    await server.client.call("PATCH", `/api/knowledge/mcp/tokens/${token.id}`, {
+      body: { permissions: { read: false, write: true }, allowedPageIds: [root.id] },
+    });
+
+    const conflict = await callTool(secret, "knowledge_edit", {
+      pageId: page.id,
+      baseRevision: 0,
+      ops: [{ op: "append", text: "appended line" }],
+    });
+    expect(conflict.isError).toBe(true);
+    expect(conflict.content[0]!.text).toContain("Retry with baseRevision: 1.");
+    expect(conflict.content[0]!.text).not.toContain("TOP-SECRET-BODY-TEXT");
+
+    const edited = await callTool(secret, "knowledge_edit", {
+      pageId: page.id,
+      baseRevision: 1,
+      ops: [{ op: "append", text: "appended line" }],
+    });
+    expect(edited.isError).toBeUndefined();
+    expect(edited.content[0]!.text).not.toContain("TOP-SECRET-BODY-TEXT");
+  });
 });

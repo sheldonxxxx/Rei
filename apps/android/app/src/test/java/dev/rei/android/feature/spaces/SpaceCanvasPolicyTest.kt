@@ -663,4 +663,27 @@ class SpaceCanvasPolicyTest {
             }
         }
     }
+
+    @Test
+    fun externalCanvasLinksAreValidatedBoundedAndSingleQueued() {
+        assertEquals("https://example.com/a?b=1", parseCanvasExternalUrl("  https://example.com/a?b=1  "))
+        assertEquals("http://example.com/", parseCanvasExternalUrl("http://example.com"))
+        assertNull(parseCanvasExternalUrl("javascript:alert(1)"))
+        assertNull(parseCanvasExternalUrl("https://example.com/has space"))
+        assertNull(parseCanvasExternalUrl("https://example.com/\nfoo"))
+        assertNull(parseCanvasExternalUrl("file:///etc/passwd"))
+
+        val longUrl = "https://example.com/" + "a".repeat(320)
+        val preview = formatCanvasExternalLinkPreview(longUrl)
+        assertEquals(301, preview.length)
+        assertTrue(preview.endsWith("…"))
+        assertEquals("https://example.com", formatCanvasExternalLinkPreview("https://example.com"))
+
+        // Anti-swap: once a confirmation dialog is open, subsequent requests do not replace its target.
+        assertEquals("https://first.example/", enqueuePendingCanvasExternalUrl(null, "https://first.example/"))
+        assertEquals(
+            "https://first.example/",
+            enqueuePendingCanvasExternalUrl("https://first.example/", "https://second.example/"),
+        )
+    }
 }

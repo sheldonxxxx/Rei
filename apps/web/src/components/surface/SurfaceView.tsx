@@ -189,6 +189,7 @@ interface Engine {
   openFile?: ((fileId: string, versionId: string | null) => void) | undefined;
   openPage?: ((pageId: string, anchor: string | null) => void) | undefined;
   openSpace?: ((spaceId: string) => void) | undefined;
+  deferWebImages?: boolean | undefined;
   /** Inputs whose check messages show: touched by the reader, or revealed by Next or Submit. */
   shown: ReadonlySet<string>;
   touch: (ids: readonly string[]) => void;
@@ -245,6 +246,7 @@ function SurfaceBody({ surface }: { surface: Surface }) {
     openFile: ctx.openFile,
     openPage: ctx.openPage,
     openSpace: ctx.openSpace,
+    deferWebImages: ctx.deferWebImages,
     shown,
     base,
     set: (path, value) => setData((d) => pointerSet(d, path, value)),
@@ -380,7 +382,7 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
         </p>
       ) : (
         <div className="srf-text" style={style}>
-          <Markdown text={t} />
+          <Markdown text={t} deferWebImages={e.deferWebImages} />
         </div>
       );
     }
@@ -485,6 +487,7 @@ function Node({ id, scope, index, depth = 0 }: NodeProps) {
         <div className="srf-text" style={style}>
           <Markdown
             text={text(c.text) ?? ""}
+            deferWebImages={e.deferWebImages}
             refs={{
               directFileImages: true,
               ...(e.openFile ? { openFile: e.openFile } : {}),

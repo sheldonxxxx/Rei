@@ -421,6 +421,9 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     }
 
     const { sessionId } = ensurePairedSession(spaceId);
+    if (detail.space.taint.length > 0) {
+      deps.store.sessions.addTaint(sessionId, detail.space.taint);
+    }
     const modelText = `${text}\n\n<space_action>${JSON.stringify({
       spaceId,
       revision: detail.space.revision,

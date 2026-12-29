@@ -314,6 +314,35 @@ details[open] > summary.md-callout-title::after {
   border-radius: var(--radius-2xl);
   border: 1px solid var(--border);
 }
+.md-webimage-defer {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 100%;
+  margin: 0.25em 0;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  font-size: 0.875rem;
+}
+.md-webimage-load {
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.md-webimage-load:hover {
+  background: var(--muted);
+}
+.md-webimage-load:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 /* Embedded Library images. Widths are fixed lengths capped at 100% so a fit-content reply bubble grows to hold them. */
 .md-gallery {
   display: grid;

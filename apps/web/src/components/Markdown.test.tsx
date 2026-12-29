@@ -299,6 +299,35 @@ describe("web images", () => {
     expect(screen.queryByRole("link")).toBeNull();
     expect(container.textContent).toBe("tracker");
   });
+
+  it("defers web images until explicitly loaded when deferWebImages is true", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Markdown deferWebImages text="Look: ![Secret](https://tracker.example/px.png)" />);
+    expect(screen.queryByRole("img")).toBeNull();
+    const loadBtn = screen.getByRole("button", { name: "Load image from tracker.example" });
+    await user.click(loadBtn);
+    expect(screen.getByRole("img", { name: "Secret" }).getAttribute("src")).toBe("https://tracker.example/px.png");
+
+    // Changing the image URL requires a new explicit click.
+    rerender(<Markdown deferWebImages text="Look: ![Other](https://other.example/new.png)" />);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByRole("button", { name: "Load image from other.example" })).toBeTruthy();
+  });
+
+  it("defers web images inside inline citations when deferWebImages is true", async () => {
+    render(
+      <Markdown
+        inlineCitations
+        deferWebImages
+        text={"Claim.[^a]\n\n[^a]: ![Figure 2](https://cdn.example.net/fig2.png)"}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.hover(screen.getByRole("button", { name: "cdn.example.net" }));
+    const card = await screen.findByRole("dialog", { name: "cdn.example.net" });
+    expect(within(card).queryByRole("img")).toBeNull();
+    expect(within(card).getByRole("button", { name: "Load image from cdn.example.net" })).toBeTruthy();
+  });
 });
 
 describe("underlined headings and indented code", () => {

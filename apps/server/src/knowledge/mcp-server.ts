@@ -68,8 +68,11 @@ function hasFlag(token: AuthenticatedMcpToken, flag: ToolFlag): boolean {
   }
 }
 
-function formatError(error: unknown): ToolAnswer {
+function formatError(error: unknown, canRead = false): ToolAnswer {
   if (error instanceof KnowledgeConflict) {
+    if (!canRead) {
+      return errText(`${error.message}\nRetry with baseRevision: ${error.revision}.`);
+    }
     return errText(
       `${error.message}\n---\n${KNOWLEDGE_CLIP(error.current, 3_000)}\n---\nRetry with baseRevision: ${error.revision}.`,
     );
@@ -219,7 +222,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
           });
           return okText(formatted.textOutput);
         } catch (error) {
-          return formatError(error);
+          return formatError(error, true);
         }
       },
     },
@@ -252,7 +255,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
               .join("\n"),
           );
         } catch (error) {
-          return formatError(error);
+          return formatError(error, true);
         }
       },
     },
@@ -262,7 +265,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
       description: "Create a new Knowledge page under an allowed parent page. Top-level creation is not permitted.",
       schema: CreateSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      execute: (args, { scope, writer }) => {
+      execute: (args, { token, scope, writer }) => {
         const parentId = typeof args.parentId === "string" ? args.parentId.trim() : "";
         if (!parentId || parentId === "top") {
           return errText("Creating top-level pages is not permitted; pass an allowed parentId.");
@@ -313,7 +316,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
           }
           return okText(answer);
         } catch (error) {
-          return formatError(error);
+          return formatError(error, token.canRead);
         }
       },
     },
@@ -324,7 +327,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
         "Edit an allowed Knowledge page using structured ops or full-source replacement. Respects baseRevision conflicts and locked pages (append-only).",
       schema: EditSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      execute: (args, { scope, writer }) => {
+      execute: (args, { token, scope, writer }) => {
         const pageId = String(args.pageId);
         if (!scope.allowedPageIds.has(pageId)) return errText(inaccessible(pageId));
         const beforePage = knowledge.page(pageId);
@@ -382,10 +385,10 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
           );
           let answer = `Saved ${knowledge.scopedPath(result.page.id, scope.allowedPageIds)} (${result.page.id}) · revision ${result.page.revision}.`;
           answer += formatLinkReport(result.page.id, beforePage.body, knowledge, scope.allowedPageIds);
-          if (result.changed) answer += `\n---\n${KNOWLEDGE_CLIP(result.changed, 800)}`;
+          if (token.canRead && result.changed) answer += `\n---\n${KNOWLEDGE_CLIP(result.changed, 800)}`;
           return okText(answer);
         } catch (error) {
-          return formatError(error);
+          return formatError(error, token.canRead);
         }
       },
     },
@@ -395,7 +398,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
       description: "Move a non-root page inside an allowed folder to another allowed parent page.",
       schema: MoveSchema,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
-      execute: (args, { scope, writer }) => {
+      execute: (args, { token, scope, writer }) => {
         const pageId = String(args.pageId);
         const parentId = typeof args.parentId === "string" ? args.parentId.trim() : "";
         if (!scope.allowedPageIds.has(pageId)) return errText(inaccessible(pageId));
@@ -410,7 +413,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
           const page = knowledge.move(pageId, parentId, writer);
           return okText(`Moved to ${knowledge.scopedPath(page.id, scope.allowedPageIds)} (${page.id}).`);
         } catch (error) {
-          return formatError(error);
+          return formatError(error, token.canRead);
         }
       },
     },
@@ -421,7 +424,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
         "Move a descendant page inside an allowed folder (and its subtree) to Trash. Granted root folders, Inbox, and locked pages cannot be deleted.",
       schema: DeleteSchema,
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
-      execute: (args, { scope, writer }) => {
+      execute: (args, { token, scope, writer }) => {
         const pageId = String(args.pageId);
         if (!scope.allowedPageIds.has(pageId)) return errText(inaccessible(pageId));
         if (scope.grantedRootIds.has(pageId)) {
@@ -443,7 +446,7 @@ function createKnowledgeTools(deps: { knowledge: KnowledgeService; clock: Clock 
             `Moved "${page.title}"${n > 1 ? ` and ${n - 1} page${n === 2 ? "" : "s"} under it` : ""} to Trash. It can be restored for 30 days.`,
           );
         } catch (error) {
-          return formatError(error);
+          return formatError(error, token.canRead);
         }
       },
     },

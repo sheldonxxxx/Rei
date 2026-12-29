@@ -471,3 +471,57 @@ it("refuses a call when the connector changed the tool after the tree registered
   expect((await f.before())?.block).toContain("changed the tool act since it was loaded");
   await f.blocked();
 });
+
+it("allows sibling parallel MCP read_external calls in an untainted chat without stale denial", async () => {
+  const f = await setup();
+  await f.trust();
+  const { beforeTool: hook } = createPolicyExtension({
+    treeId: f.session.tree_id,
+    store: f.store,
+    approvals: f.approvals,
+    catalog: f.catalog,
+    log: nullLogger,
+    approvalTtlMs: 60_000,
+  }).hooks![0]!.handlers as {
+    beforeTool: (call: unknown, api: unknown, context: unknown) => Promise<{ block?: string } | undefined>;
+  };
+  const makeApi = (taskId: string) => {
+    const memos = new Map<string, unknown>();
+    return {
+      conversationId: "fixture-conversation",
+      taskId,
+      memo: async (key: string, ...values: unknown[]) => {
+        if (values.length === 2 && !memos.has(key)) memos.set(key, structuredClone(values[0]));
+        return memos.get(key);
+      },
+    };
+  };
+  const api1 = makeApi("task-1");
+  const api2 = makeApi("task-2");
+  expect(await hook({ id: "call-1", name: "fixture__act", arguments: { q: "one" } }, api1, {})).toBeUndefined();
+  expect((JSON.parse(f.store.sessions.getSessionRow(f.id)!.taint) as string[]).sort()).toEqual(["external", "private"]);
+  // A sibling read with its own taskId proceeds cleanly after taint moved from [] to ["external","private"].
+  expect(await hook({ id: "call-2", name: "fixture__act", arguments: { q: "two" } }, api2, {})).toBeUndefined();
+  // And racing the DB update inside letThrough (between inspect and taint commit) also allows a sibling read.
+  f.store.db.run("UPDATE sessions SET taint = '[]' WHERE id = ?", f.id);
+  const origGet = f.store.sessions.getSessionRow.bind(f.store.sessions);
+  let injected = false;
+  const api3 = makeApi("task-3");
+  let reads = 0;
+  f.store.sessions.getSessionRow = (id: string) => {
+    reads++;
+    const row = origGet(id);
+    // On the letThrough re-read (after initial inspect reads), inject sibling read taint.
+    if (!injected && reads >= 3 && id === f.id) {
+      injected = true;
+      f.store.sessions.addTaint(f.id, ["external", "private"]);
+    }
+    return row;
+  };
+  try {
+    expect(await hook({ id: "call-3", name: "fixture__act", arguments: { q: "three" } }, api3, {})).toBeUndefined();
+    expect(injected).toBe(true);
+  } finally {
+    f.store.sessions.getSessionRow = origGet;
+  }
+});

@@ -498,4 +498,83 @@ class SessionRepositoryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun switchingServersAfterForcedSignOutWipesPreviousServerDataEvenAcrossRestartAndFailedProbe() = runBlocking {
+        val cleared = mutableListOf<Boolean>()
+        var owner: String? = "https://server-a.example"
+        MockWebServer().use { serverB ->
+            val failOnce = AtomicBoolean(true)
+            serverB.dispatcher = pathDispatcher { _, path ->
+                if (failOnce.get()) MockResponse().setResponseCode(503)
+                else when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val urlB = serverB.url("/").toString().removeSuffix("/")
+            // Simulated restart after forced sign-out: credentials are empty, but owner stays Server A.
+            val creds = FakeCredentials(null)
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                onAccountCleared = { cleared += it },
+                localOwnerServerUrl = { owner },
+                onBindLocalOwner = { owner = it },
+                autoRestore = false,
+            )
+            try {
+                // First connect attempt to Server B fails transiently; previous owner stays A.
+                repo.connect(urlB)
+                withTimeout(5_000) { repo.state.first { !it.working && it.error != null } }
+                assertTrue(cleared.isEmpty())
+
+                // Retry connect to Server B now succeeds and MUST wipe Server A's local data.
+                failOnce.set(false)
+                repo.connect(urlB)
+                withTimeout(5_000) { repo.state.first { !it.working && it.auth != null } }
+                assertEquals(listOf(true), cleared)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun reconnectingToSameServerAfterForcedSignOutPreservesQueuedWork() = runBlocking {
+        val cleared = mutableListOf<Boolean>()
+        var owner: String? = null
+        MockWebServer().use { serverA ->
+            serverA.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val urlA = serverA.url("/").toString().removeSuffix("/")
+            owner = urlA
+            val creds = FakeCredentials(null)
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                onAccountCleared = { cleared += it },
+                localOwnerServerUrl = { owner },
+                onBindLocalOwner = { owner = it },
+                autoRestore = false,
+            )
+            try {
+                repo.connect(urlA)
+                withTimeout(5_000) { repo.state.first { !it.working && it.auth != null } }
+                assertTrue(cleared.isEmpty())
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
 }

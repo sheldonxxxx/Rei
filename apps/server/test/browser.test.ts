@@ -417,6 +417,25 @@ describe("the browser tools", () => {
     expect(await pending(s)).toEqual([]);
   });
 
+  it("refuses pressing character keys into a focused password field while allowing Tab and Escape", async () => {
+    const s = await start();
+    s.fake.page(SHOP, { snapshot: '- textbox "Password" [ref=e2]' });
+    const id = await chat(s);
+    await callTool(s, id, "browser_open", { url: SHOP });
+    s.fake.focusedElement = el("textbox", "Password", { editable: true, type: "password" });
+    const blocked = (await callTool(s, id, "browser_press", { key: "a" })).last!;
+    expect(blocked).toEqual({
+      isError: true,
+      text: "Never type passwords, codes or card numbers: call browser_takeover so the user does it.",
+    });
+    const actBlocked = (await callTool(s, id, "browser_act", { steps: [{ kind: "press", key: "1" }] })).last!;
+    expect(actBlocked.isError).toBe(true);
+    expect(s.fake.count("press")).toBe(0);
+    expect((await callTool(s, id, "browser_press", { key: "Tab" })).last!.isError).toBeFalsy();
+    expect((await callTool(s, id, "browser_press", { key: "Escape" })).last!.isError).toBeFalsy();
+    expect(s.fake.count("press")).toBe(2);
+  });
+
   it("asks before typing in Strict after reading private data and scopes approval to the field's site", async () => {
     const s = await start();
     withShop(s.fake);

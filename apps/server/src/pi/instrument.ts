@@ -25,7 +25,7 @@ import {
 } from "./errors.ts";
 import { createGatewayFetch, deadlineMessage, derivedBase } from "./gateway-fetch.ts";
 import type { Deadlines } from "./model-config.ts";
-import { NATIVE_SEARCH_REPLACES, withNativeSearch } from "./native-search.ts";
+import { isNativeSearchEvent, NATIVE_SEARCH_REPLACES, withNativeSearch } from "./native-search.ts";
 import { classifyProviderFailure, type ProviderFailure } from "./retry-policy.ts";
 import { type CompleteSimple, splitLargeSummaries } from "./split-summary.ts";
 import type { StepHandle, StepRecorder } from "./steps.ts";
@@ -45,6 +45,8 @@ export interface InstrumentDeps {
   maxOutputTokens?: number;
   /** Set and true: OpenAI Responses calls search with OpenAI's built-in tool, and web_search is not offered. */
   nativeSearch?: (info: CallInfo) => boolean;
+  /** Called once per model call when an OpenAI Responses stream reports built-in web search ran. */
+  onNativeSearch?: (info: CallInfo) => void;
   recorder: StepRecorder;
   /** Called for every model call; the tree this wrapper belongs to knows its session and the run in flight. */
   resolveCall(options: Record<string, unknown>, completion: boolean): CallInfo;
@@ -240,11 +242,16 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
         audioSupported && audioConfig
           ? countAuthorizedAudioMarkers(context, audioConfig.attachments, info.sessionId)
           : 0;
+      let nativeSearchNoted = false;
       const callOptions: Record<string, unknown> = {
         ...options,
         onProviderStreamEvent: async (event: unknown, m: unknown) => {
           const evidence = usageEvidenceFromEvent(event, (m as { api?: string } | undefined)?.api);
           if (evidence !== undefined) step.usageEvidence = evidence;
+          if (native && !nativeSearchNoted && isNativeSearchEvent(event)) {
+            nativeSearchNoted = true;
+            deps.onNativeSearch?.(info);
+          }
           await callerOnProviderEvent?.(event, m);
         },
         onPayload: async (payload: unknown, m: unknown) => {

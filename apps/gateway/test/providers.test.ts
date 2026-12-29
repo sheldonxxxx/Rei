@@ -192,6 +192,59 @@ describe("decision providers", () => {
     expect(JSON.stringify(await providers.list())).not.toContain(native.apiKey);
   });
 
+  it("refuses to reuse a saved openai-compatible API key when its base URL changes", async () => {
+    const saved = await providers.save({
+      id: "compat-keyed",
+      kind: "openai-compatible",
+      name: "Compat",
+      baseUrl: "https://one.example/v1",
+      apiKey: "sk-compat-secret",
+      models: ["m1"],
+    });
+    // Same base URL without apiKey keeps the stored key.
+    await providers.save({
+      id: saved.id,
+      kind: "openai-compatible",
+      name: "Compat Renamed",
+      baseUrl: "https://one.example/v1",
+      models: ["m1"],
+    });
+    // Changed base URL without apiKey is refused.
+    await expect(
+      providers.save({
+        id: saved.id,
+        kind: "openai-compatible",
+        name: "Compat Renamed",
+        baseUrl: "https://two.example/v1",
+        models: ["m1"],
+      }),
+    ).rejects.toThrow("again");
+    // Changed base URL with a new apiKey succeeds.
+    await providers.save({
+      id: saved.id,
+      kind: "openai-compatible",
+      name: "Compat Moved",
+      baseUrl: "https://two.example/v1",
+      apiKey: "sk-new-secret",
+      models: ["m1"],
+    });
+    // Keyless openai-compatible endpoints can still change base URL freely.
+    const keyless = await providers.save({
+      id: "compat-keyless",
+      kind: "openai-compatible",
+      name: "Local",
+      baseUrl: "https://local-1.example/v1",
+      models: ["m1"],
+    });
+    await providers.save({
+      id: keyless.id,
+      kind: "openai-compatible",
+      name: "Local",
+      baseUrl: "https://local-2.example/v1",
+      models: ["m1"],
+    });
+  });
+
   it("keeps native Workers AI inference behind the decision adapter and allows Cloudflare chat", async () => {
     await providers.save({
       id: "old-workers-ai",

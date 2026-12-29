@@ -577,6 +577,9 @@ export class TreeManager {
       scrub: (text) => d.runtime.scrub(text),
       nativeSearch: (info) =>
         d.runtime.nativeSearch() && (info.agentId ? d.store.agents.agentCapabilities(info.agentId).web : true),
+      onNativeSearch: (info) => {
+        if (info.sessionId) d.store.sessions.addTaint(info.sessionId, ["external"]);
+      },
       ...(d.attachments
         ? {
             audioInput: {
