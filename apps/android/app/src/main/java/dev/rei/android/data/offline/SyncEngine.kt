@@ -47,6 +47,7 @@ data class KnowledgeSyncConflict(
 object SyncErrors {
     const val FileMissing = "file_missing"
     const val FolderMissing = "folder_missing"
+    const val EarlierSignIn = "earlier_sign_in"
 }
 
 /** The item belongs in a folder that was made offline and is not on the server yet. */

@@ -92,6 +92,7 @@ private fun SyncIssuesSheet(container: AppContainer, onDismiss: () -> Unit) {
                                 item.state == OutboxState.Conflict -> stringResource(R.string.sync_conflict_knowledge)
                                 item.lastError == SyncErrors.FileMissing -> stringResource(R.string.sync_failed_file_missing)
                                 item.lastError == SyncErrors.FolderMissing -> stringResource(R.string.sync_failed_folder_missing)
+                                item.lastError == SyncErrors.EarlierSignIn -> stringResource(R.string.sync_failed_earlier_sign_in)
                                 else -> item.lastError ?: stringResource(R.string.sync_item_change)
                             },
                             style = MaterialTheme.typography.bodySmall,

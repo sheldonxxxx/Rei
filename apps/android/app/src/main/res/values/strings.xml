@@ -2275,6 +2275,7 @@
     <string name="sync_conflict_knowledge">A newer Knowledge page exists.</string>
     <string name="sync_conflict_library">The file changed on the server.</string>
     <string name="sync_failed_file_missing">The copy of this file kept for upload is gone from this phone.</string>
+    <string name="sync_failed_earlier_sign_in">This was made before you signed in again. Retry sends it to this server.</string>
     <string name="sync_failed_folder_missing">The folder for this was never made on the server.</string>
     <string name="sync_saved_copy">Saved as a new copy.</string>
     <string name="knowledge_saved_offline">Saved on this phone. It will sync when a connection returns.</string>
