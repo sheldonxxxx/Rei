@@ -3,10 +3,16 @@ import WebKit
 
 /// Runs a Canvas Space's own HTML in an isolated web view, with the same message bridge web's sandboxed iframe uses.
 ///
-/// Isolation: a non-persistent data store, no base URL (an opaque origin, so no cookies or storage shared with
-/// anything), the server's Content-Security-Policy applied as a meta tag (no network except approved CDNs), and every
-/// navigation refused. The document never sees the device token: Library files it asks for are fetched here and handed
-/// over as bytes. Messages are accepted only with this frame's nonce and a known type, as in web.
+/// Isolation: a non-persistent data store, a unique `rei-canvas://` origin served by a `WKURLSchemeHandler` with a real
+/// HTTP `Content-Security-Policy` header (including `sandbox allow-scripts`), and every navigation refused. The
+/// document never sees the device token: Library files it asks for are fetched here and handed over as bytes. Messages
+/// are accepted only with this frame's nonce and a known type, as in web.
+struct CanvasDocument: Equatable {
+  let url: URL
+  let html: String
+  let csp: String
+}
+
 struct SpaceCanvas: View {
   let detail: Value
   let model: Workspace
@@ -16,7 +22,8 @@ struct SpaceCanvas: View {
   let action: @MainActor (String, Value) async throws -> Void
   let openLink: @MainActor (String) -> Void
 
-  @State private var document: String?
+  @State private var document: CanvasDocument?
+  @State private var pendingExternalURL: URL?
   @State private var loadError: String?
   @State private var runtimeError: String?
   @State private var height: CGFloat = 420
@@ -54,7 +61,11 @@ struct SpaceCanvas: View {
         SpaceCanvasWeb(
           document: document, nonce: nonce, scheme: scheme == .dark ? "dark" : "light",
           data: detail["dataModel"], revision: space["revision"].numeric, model: model,
-          height: $height, painted: $painted, error: $runtimeError, mutate: mutate, action: action, openLink: openLink
+          height: $height, painted: $painted, error: $runtimeError, mutate: mutate, action: action,
+          openLink: openLink,
+          confirmExternalLink: { url in
+            if pendingExternalURL == nil { pendingExternalURL = url }
+          }
         )
         .frame(height: height)
         .overlay { if !painted { ProgressView("Loading Canvas…").frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.canvas) } }
@@ -72,6 +83,20 @@ struct SpaceCanvas: View {
       }.foregroundStyle(Ink.support)
     }
     .task(id: frameKey) { await load() }
+    .alert(
+      "Open external link?",
+      isPresented: Binding(get: { pendingExternalURL != nil }, set: { if !$0 { pendingExternalURL = nil } }),
+      presenting: pendingExternalURL
+    ) { url in
+      Button("Cancel", role: .cancel) { pendingExternalURL = nil }
+      Button("Open") {
+        pendingExternalURL = nil
+        NSWorkspace.shared.open(url)
+      }
+    } message: { url in
+      let text = url.absoluteString
+      Text(text.count > 300 ? String(text.prefix(300)) + "…" : text)
+    }
   }
 
   private var fallback: some View {
@@ -89,27 +114,32 @@ struct SpaceCanvas: View {
         "spaces/\(space["id"].text.segment)/canvas",
         query: ["nonce": nonce, "k": String(abs(frameKey.hashValue)), "scheme": scheme == .dark ? "dark" : "light"])
       try Task.checkCancellation()
-      document = Self.applyPolicy(reply.text, csp: reply.headers["content-security-policy"] ?? Self.strictCSP)
+      document = CanvasDocument(
+        url: URL(string: "rei-canvas://\(UUID().uuidString.lowercased())/index.html")!,
+        html: reply.text,
+        csp: Self.policyHeader(reply.headers["content-security-policy"]))
     } catch {
       if !Task.isCancelled { loadError = error.localizedDescription }
     }
   }
 
   static let strictCSP =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'"
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
 
-  /// Puts the server's policy first in the head, so WebKit enforces it for a document loaded from a string. Directives
-  /// a meta tag cannot carry (sandbox, frame-ancestors) are dropped; isolation for those comes from the web view.
-  static func applyPolicy(_ html: String, csp: String) -> String {
-    let directives = csp.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
-      .filter { d in !["sandbox", "frame-ancestors", "report-uri", "report-to"].contains { d.hasPrefix($0) } }
-      .joined(separator: "; ")
-    let escaped = directives.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-    let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(escaped)\">"
-    if let range = html.range(of: #"<head\b[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-      return html.replacingCharacters(in: range, with: html[range] + meta)
+  /// Builds the real HTTP `Content-Security-Policy` header served to WebKit (dropping `frame-ancestors`, which only
+  /// applies to embedded frames, and ensuring `sandbox allow-scripts` is enforced).
+  static func policyHeader(_ raw: String?) -> String {
+    let cleaned = (raw ?? "")
+      .replacingOccurrences(of: "[\r\n\0]", with: " ", options: .regularExpression)
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let directives = cleaned.split(separator: ";")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { d in !d.isEmpty && !d.lowercased().hasPrefix("frame-ancestors") }
+    guard !directives.isEmpty else { return strictCSP }
+    if directives.contains(where: { $0.lowercased().hasPrefix("sandbox") }) {
+      return directives.joined(separator: "; ")
     }
-    return "<!doctype html><html><head>\(meta)</head><body>\(html)</body></html>"
+    return (["sandbox allow-scripts"] + directives).joined(separator: "; ")
   }
 
   static func makeNonce() -> String {
@@ -120,8 +150,34 @@ struct SpaceCanvas: View {
   }
 }
 
+@MainActor
+private final class CanvasSchemeHandler: NSObject, WKURLSchemeHandler {
+  var document: CanvasDocument?
+
+  func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+    guard let doc = document, urlSchemeTask.request.url == doc.url,
+      let response = HTTPURLResponse(
+        url: doc.url, statusCode: 200, httpVersion: "HTTP/1.1",
+        headerFields: [
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Security-Policy": doc.csp,
+          "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+        ])
+    else {
+      urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+      return
+    }
+    urlSchemeTask.didReceive(response)
+    urlSchemeTask.didReceive(Data(doc.html.utf8))
+    urlSchemeTask.didFinish()
+  }
+
+  func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
+}
+
 private struct SpaceCanvasWeb: NSViewRepresentable {
-  let document: String
+  let document: CanvasDocument
   let nonce: String
   let scheme: String
   let data: Value
@@ -133,6 +189,7 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
   let mutate: @MainActor (Value) async throws -> Double
   let action: @MainActor (String, Value) async throws -> Void
   let openLink: @MainActor (String) -> Void
+  let confirmExternalLink: @MainActor (URL) -> Void
 
   /// Makes `window.parent.postMessage` reach the app and lets the app deliver messages as `message` events.
   private static let shim = """
@@ -163,13 +220,15 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
     controller.addUserScript(WKUserScript(source: Self.shim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     controller.add(context.coordinator, name: "rei")
     config.userContentController = controller
+    config.setURLSchemeHandler(context.coordinator.schemeHandler, forURLScheme: "rei-canvas")
+    context.coordinator.schemeHandler.document = document
     let view = CanvasWebView(frame: .zero, configuration: config)
     view.navigationDelegate = context.coordinator
     view.uiDelegate = context.coordinator
     view.setValue(false, forKey: "drawsBackground")
     view.allowsMagnification = true
     context.coordinator.webView = view
-    view.loadHTMLString(document, baseURL: nil)
+    view.load(URLRequest(url: document.url))
     return view
   }
 
@@ -178,8 +237,9 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
     coordinator.parent = self
     if coordinator.loaded != document {
       coordinator.loaded = document
+      coordinator.schemeHandler.document = document
       coordinator.ready = false
-      view.loadHTMLString(document, baseURL: nil)
+      view.load(URLRequest(url: document.url))
       return
     }
     if coordinator.ready {
@@ -197,7 +257,8 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
   final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     var parent: SpaceCanvasWeb
     weak var webView: CanvasWebView?
-    var loaded: String
+    let schemeHandler = CanvasSchemeHandler()
+    var loaded: CanvasDocument
     var ready = false
     var sentScheme: String?
     var sentRevision: Double?
@@ -208,13 +269,16 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
       loaded = parent.document
     }
 
-    // Every navigation after the first load is refused; links go through `rei:open-link`.
+    // Only the initial main-frame load of the active document URL is allowed; links go through `rei:open-link`.
     func webView(
       _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
       decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-      let url = action.request.url?.absoluteString ?? ""
-      decisionHandler(url == "about:blank" || url.isEmpty ? .allow : .cancel)
+      let allowed =
+        action.targetFrame?.isMainFrame == true
+        && action.navigationType == .other
+        && action.request.url == loaded.url
+      decisionHandler(allowed ? .allow : .cancel)
     }
 
     func webView(
@@ -258,8 +322,11 @@ private struct SpaceCanvasWeb: NSViewRepresentable {
         if case .string(let text) = msg["message"] { parent.error = text }
       case "rei:open-link":
         let url = msg["url"].text.trimmingCharacters(in: .whitespaces)
-        if url.lowercased().hasPrefix("https://") || url.lowercased().hasPrefix("http://") {
-          if let target = URL(string: url) { NSWorkspace.shared.open(target) }
+        if let components = URLComponents(string: url),
+          let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
+          let host = components.host, !host.isEmpty, let target = components.url
+        {
+          parent.confirmExternalLink(target)
         } else if url.hasPrefix("space:") || url.hasPrefix("page:") || url.hasPrefix("file:") {
           parent.openLink(url)
         }

@@ -59,6 +59,40 @@ final class LinkHelper {
     updateStatus(await send(LinkRequest(op: .update, settings: settings), retries: settings.lend ? 10 : 0))
   }
 
+  /// Reads Rei Link's live settings, applies `edit`, and sends them back so concurrent or cold-start edits never wipe
+  /// previously saved folders, MCP servers, or blocked sites.
+  @discardableResult
+  func mutate(
+    server: String, startIfNeeded: Bool = false, _ edit: @MainActor (inout LinkSettings) -> Void
+  ) async -> LinkStatus? {
+    problem = nil
+    guard available else {
+      problem = "Lending needs a team-signed build of Rei."
+      return nil
+    }
+    var current = await send(LinkRequest(op: .status))
+    if current == nil {
+      guard startIfNeeded else {
+        problem = "Rei Link is not running."
+        return nil
+      }
+      guard await open() else {
+        problem = "Rei Link did not start."
+        return nil
+      }
+      current = await send(LinkRequest(op: .signedIn, server: server), retries: 10)
+      if current == nil { current = await send(LinkRequest(op: .status), retries: 5) }
+    }
+    guard var settings = current?.settings else {
+      problem = "Rei Link did not report its saved settings."
+      return nil
+    }
+    edit(&settings)
+    let updated = await send(LinkRequest(op: .update, settings: settings), retries: settings.lend ? 10 : 0)
+    updateStatus(updated)
+    return updated
+  }
+
   /// Opens browser pairing; the status then carries the code.
   func pairBrowser() async {
     updateStatus(await send(LinkRequest(op: .pairBrowser)))

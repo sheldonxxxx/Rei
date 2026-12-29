@@ -28,6 +28,40 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
   }
 }
 
+/// Splits UTF-8 SSE byte streams on ASCII CR/LF only, keeping U+2028, U+2029 and U+0085 intact inside data lines.
+struct SSELineSplitter: Sendable {
+  private var buffer: [UInt8] = []
+  private var skipLF = false
+
+  mutating func feed(_ byte: UInt8) -> String? {
+    if skipLF {
+      skipLF = false
+      if byte == 0x0A { return nil }
+    }
+    if byte == 0x0D {
+      skipLF = true
+      return drain()
+    }
+    if byte == 0x0A {
+      return drain()
+    }
+    buffer.append(byte)
+    return nil
+  }
+
+  mutating func finish() -> String? {
+    skipLF = false
+    guard !buffer.isEmpty else { return nil }
+    return drain()
+  }
+
+  private mutating func drain() -> String {
+    let line = String(decoding: buffer, as: UTF8.self)
+    buffer.removeAll(keepingCapacity: true)
+    return line
+  }
+}
+
 struct API: Sendable {
   let origin: URL
   private let token: String?
@@ -64,11 +98,13 @@ struct API: Sendable {
   private func check(_ response: URLResponse, data: Data = Data()) throws {
     struct Problem: Decodable { let error: Message.Failure }
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    if status == 401 && token != nil { throw ClientError.expired }
+    let failure = try? JSONDecoder().decode(Problem.self, from: data).error
+    if status == 401 && token != nil && (failure?.code == nil || failure?.code == "unauthenticated") {
+      throw ClientError.expired
+    }
     if status == 426 { throw ClientError.incompatible }
     guard (200..<300).contains(status) else {
-      let message = try? JSONDecoder().decode(Problem.self, from: data).error.message
-      throw ClientError.server(message ?? "Rei returned HTTP \(status). Check the server address.")
+      throw ClientError.server(failure?.message ?? "Rei returned HTTP \(status). Check the server address.")
     }
   }
 
@@ -150,7 +186,8 @@ struct API: Sendable {
     try check(response)
     var state = StreamState()
     var event = ""
-    for try await line in bytes.lines {
+    var splitter = SSELineSplitter()
+    func handleLine(_ line: String) async throws {
       try Task.checkCancellation()
       if line.hasPrefix("event:") {
         event = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
@@ -160,6 +197,10 @@ struct API: Sendable {
         await update(view)
       }
     }
+    for try await byte in bytes {
+      if let line = splitter.feed(byte) { try await handleLine(line) }
+    }
+    if let tail = splitter.finish() { try await handleLine(tail) }
     throw ClientError.resync
   }
 }
@@ -266,9 +307,17 @@ extension API {
     let (bytes, response) = try await Self.session.bytes(for: req)
     defer { bytes.task.cancel() }
     try check(response)
-    for try await line in bytes.lines where line.hasPrefix("data:") {
+    var splitter = SSELineSplitter()
+    for try await byte in bytes {
+      guard let line = splitter.feed(byte) else { continue }
       try Task.checkCancellation()
+      guard line.hasPrefix("data:") else { continue }
       let event = try JSONDecoder().decode(Value.self, from: Data(line.dropFirst(5).utf8))
+      if !event["type"].text.isEmpty { await receive(event) }
+    }
+    if let tail = splitter.finish(), tail.hasPrefix("data:") {
+      try Task.checkCancellation()
+      let event = try JSONDecoder().decode(Value.self, from: Data(tail.dropFirst(5).utf8))
       if !event["type"].text.isEmpty { await receive(event) }
     }
     throw ClientError.resync

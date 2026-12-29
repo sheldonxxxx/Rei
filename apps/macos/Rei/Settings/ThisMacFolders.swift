@@ -8,6 +8,7 @@ struct ThisMacFolders: View {
   @State private var removing: FolderConfig?
   @State private var newReadable = ""
   @State private var newCache = ""
+  @State private var folderError: String?
 
   var body: some View {
     let settings = linkSettings()
@@ -55,6 +56,7 @@ struct ThisMacFolders: View {
           )
         }
         Button("Add Folder…", systemImage: "folder.badge.plus") { addFolders() }
+        InlineError(message: folderError)
         InlineError(message: LinkHelper.shared.problem)
       } header: {
         Text("Folders")
@@ -163,16 +165,28 @@ struct ThisMacFolders: View {
     panel.message = "Choose folders that Rei's agents can work in."
     guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
     let urls = panel.urls
+    var accepted: [(name: String, path: String, resolvedPath: String)] = []
+    var refused: [String] = []
+    for url in urls {
+      let path = url.path
+      if let reason = FolderConfig.refusal(for: path) {
+        refused.append(reason)
+        continue
+      }
+      let display = url.lastPathComponent.isEmpty ? path : url.lastPathComponent
+      accepted.append((name: display, path: path, resolvedPath: FolderConfig.resolve(path)))
+    }
+    folderError = refused.first
+    guard !accepted.isEmpty else { return }
     changeLinkSettings(model) { settings in
       var taken = Set(settings.folders.map(\.key))
       let existingPaths = Set(settings.folders.map(\.path))
-      for url in urls {
-        let path = url.path
-        guard !existingPaths.contains(path) else { continue }
-        let display = url.lastPathComponent.isEmpty ? path : url.lastPathComponent
-        let key = FolderConfig.newKey(display, taken: taken)
+      for item in accepted {
+        guard !existingPaths.contains(item.path) else { continue }
+        let key = FolderConfig.newKey(item.name, taken: taken)
         taken.insert(key)
-        settings.folders.append(FolderConfig(key: key, name: display, path: path))
+        settings.folders.append(
+          FolderConfig(key: key, name: item.name, path: item.path, readOnly: false, resolvedPath: item.resolvedPath))
       }
       if !settings.folders.isEmpty { settings.foldersEnabled = true }
     }

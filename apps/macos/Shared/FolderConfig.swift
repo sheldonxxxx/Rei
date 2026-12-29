@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Defaults for the macOS device sandbox (ADR 0033 §4.4, ticket 09).
@@ -38,14 +39,17 @@ struct FolderConfig: Codable, Equatable, Hashable, Sendable, Identifiable {
   var name: String
   var path: String
   var readOnly = false
+  /// Real resolved path captured when the folder was added; mismatches refuse to start the sandbox.
+  var resolvedPath: String?
 
   var id: String { key }
 
-  init(key: String, name: String, path: String, readOnly: Bool = false) {
+  init(key: String, name: String, path: String, readOnly: Bool = false, resolvedPath: String? = nil) {
     self.key = key
     self.name = name
     self.path = path
     self.readOnly = readOnly
+    self.resolvedPath = resolvedPath
   }
 
   init(from decoder: Decoder) throws {
@@ -54,6 +58,91 @@ struct FolderConfig: Codable, Equatable, Hashable, Sendable, Identifiable {
     name = try c.decode(String.self, forKey: .name)
     path = try c.decode(String.self, forKey: .path)
     readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+    resolvedPath = try c.decodeIfPresent(String.self, forKey: .resolvedPath)
+  }
+
+  /// Sensitive locations that are never permitted to be lent or added to `extraReadable` / `buildCaches`.
+  static func deniedPrefixes(home: String = NSHomeDirectory()) -> [String] {
+    let resolvedHome = resolve(home, home: home)
+    return [
+      "/.ssh",
+      "/.gnupg",
+      "/.aws",
+      "/Library/Keychains",
+      "/Library/Mail",
+      "/Library/Messages",
+      "/Library/Cookies",
+      "/Library/Containers",
+      "/Library/Group Containers",
+      "/Library/Safari",
+      "/Library/Application Support/Rei",
+      "/Library/Application Support/Google/Chrome",
+      "/Library/Application Support/Firefox",
+      "/Library/Application Support/Arc",
+      "/Library/Application Support/BraveSoftware",
+    ].map { resolvedHome + $0 }
+  }
+
+  /// Expands `~` and resolves symlinks via `realpath(3)`, walking up to the deepest existing ancestor.
+  static func resolve(_ raw: String, home: String = NSHomeDirectory()) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let expanded: String
+    if trimmed == "~" {
+      expanded = home
+    } else if trimmed.hasPrefix("~/") {
+      expanded = home + String(trimmed.dropFirst(1))
+    } else {
+      expanded = trimmed
+    }
+    if expanded.isEmpty { return "" }
+    if let real = realpath(expanded, nil) {
+      defer { free(real) }
+      return String(cString: real)
+    }
+    let url = URL(fileURLWithPath: expanded).standardized
+    var missing: [String] = []
+    var cursor = url
+    while cursor.path != "/" {
+      if let real = realpath(cursor.path, nil) {
+        defer { free(real) }
+        var base = URL(fileURLWithPath: String(cString: real))
+        for component in missing.reversed() { base.appendPathComponent(component) }
+        return base.path
+      }
+      missing.append(cursor.lastPathComponent)
+      cursor.deleteLastPathComponent()
+    }
+    return url.path
+  }
+
+  /// Explains why `raw` cannot be lent or permitted in the sandbox, or nil when allowed.
+  static func refusal(for raw: String, home: String = NSHomeDirectory()) -> String? {
+    let resolved = resolve(raw, home: home)
+    let resolvedHome = resolve(home, home: home)
+    if resolved.isEmpty || resolved == "/" {
+      return "The whole drive cannot be lent."
+    }
+    if resolved == resolvedHome {
+      return "Your home folder cannot be lent. Pick a subfolder inside it instead."
+    }
+    if resolved == resolvedHome + "/Library" {
+      return "Your Library folder cannot be lent."
+    }
+    for prefix in deniedPrefixes(home: home) {
+      if resolved == prefix || resolved.hasPrefix(prefix + "/") {
+        return "That folder holds private credentials or app data and cannot be lent."
+      }
+      if prefix.hasPrefix(resolved + "/") {
+        return "That folder contains protected credentials or app data and cannot be lent."
+      }
+    }
+    return nil
+  }
+
+  /// True when the folder's pinned real path no longer matches where `path` resolves now.
+  func pathChanged(home: String = NSHomeDirectory()) -> Bool {
+    guard let pinned = resolvedPath, !pinned.isEmpty else { return false }
+    return Self.resolve(path, home: home) != pinned
   }
 
   var valid: Bool {

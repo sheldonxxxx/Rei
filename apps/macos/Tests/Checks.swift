@@ -69,6 +69,8 @@ struct Checks {
     try await mcpServerChecks()
     try folderAndSandboxChecks()
     try await workspacePaginationChecks()
+    try await apiAndSSEChecks()
+    try knowledgeSourceChecks()
     try workspaceAgentOrderChecks()
     try buddyChecks()
     let catalog = try JSONDecoder().decode(
@@ -856,6 +858,46 @@ struct Checks {
     precondition(profileOff.contains(#"weird\"quote\\slash"#))
     precondition(!profileOff.contains("\n(allow file-read* (subpath \"/\"))"))
     precondition(!profileOff.contains("(allow network-outbound)"))
+    precondition(!profileOff.contains("(allow network* (local unix-socket))"))
+
+    // M01-2: resolvedPath round-trip and symlink swap exclusion.
+    let pinnedFolder = FolderConfig(
+      key: "pin-1", name: "Pinned", path: symTarget.path, readOnly: false, resolvedPath: SandboxProfile.resolve(realTarget.path))
+    let pinnedRoundTrip = try JSONDecoder().decode(FolderConfig.self, from: JSONEncoder().encode(pinnedFolder))
+    precondition(pinnedRoundTrip == pinnedFolder && !pinnedRoundTrip.pathChanged())
+    let swappedFolder = FolderConfig(
+      key: "swap-1", name: "Swapped", path: symTarget.path, readOnly: false, resolvedPath: "/nonexistent/other")
+    precondition(swappedFolder.pathChanged())
+    let swappedProfile = SandboxProfile.generate(
+      folders: [swappedFolder], extraReadable: [], buildCaches: [], sandboxNetwork: false,
+      piEnvBinary: "/bin/sh", cacheRoot: home + "/Library/Caches/org.rei.link/sandbox", home: home,
+      tempDir: tempRoot.path, user: "example")
+    precondition(!swappedProfile.contains("(subpath \"\(SandboxProfile.resolve(symTarget.path))\")"))
+
+    // M01-9: sensitive locations, home, Library, drive root and parents of denied prefixes are refused.
+    for bad in ["/", home, home + "/Library", home + "/.ssh", "/Users", home + "/Library/Application Support"] {
+      precondition(FolderConfig.refusal(for: bad, home: home) != nil, "expected refusal for \(bad)")
+    }
+    precondition(FolderConfig.refusal(for: home + "/Projects/app", home: home) == nil)
+    let refusedProfile = SandboxProfile.generate(
+      folders: [FolderConfig(key: "home-1", name: "Home", path: home, readOnly: false)],
+      extraReadable: [], buildCaches: [], sandboxNetwork: false, piEnvBinary: "/bin/sh",
+      cacheRoot: home + "/Library/Caches/org.rei.link/sandbox", home: home, tempDir: tempRoot.path, user: "example")
+    precondition(!refusedProfile.contains("(allow file-read* file-write* file-map-executable (subpath \"\(home)\"))"))
+
+    // M01-1: git rules cover temp, private/tmp, cacheRoot and buildCaches, and writable folder roots forbid unlink.
+    let resolvedTmp = SandboxProfile.resolve(tempRoot.path)
+    precondition(profileOff.contains(SandboxProfile.gitRule(writableFolder: resolvedTmp)))
+    precondition(profileOff.contains(SandboxProfile.gitRule(writableFolder: "/private/tmp")))
+    precondition(profileOff.contains(SandboxProfile.gitRule(writableFolder: home + "/Library/Caches/org.rei.link/sandbox")))
+    precondition(profileOff.contains("(deny file-write-unlink (literal \"\(SandboxProfile.escape(resolvedReal))\"))"))
+
+    // M01-3: profile directory sits outside NSTemporaryDirectory(), and normal profiles pass inline via -p.
+    let profileDir = SandboxProfile.profileDirectory(home: home)
+    precondition(profileDir.path.hasPrefix(home + "/Library/Application Support/Rei/"))
+    precondition(!profileDir.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    let inlineArgs = try EnvStreams.sandboxArguments(profile: "(version 1)(allow default)", binary: "/bin/sh", token: "ab")
+    precondition(inlineArgs.arguments.first == "-p" && inlineArgs.profileURL == nil)
 
     // Shared caches hold code that runs later with no sandbox: none is writable by default, the private root is.
     precondition(FolderDefaults.buildCaches.isEmpty)
@@ -875,7 +917,9 @@ struct Checks {
     precondition(profileOff.contains(SandboxProfile.gitRule(writableFolder: resolvedReal)))
     precondition(!profileOff.contains(SandboxProfile.gitRule(writableFolder: resolvedWeird)))
     let gitRules = profileOff.components(separatedBy: "\n").firstIndex { $0.hasPrefix("(deny file-write* (regex") }
-    let lastAllow = profileOff.components(separatedBy: "\n").lastIndex { $0.contains("(subpath \"\(resolvedReal)\")") }
+    let lastAllow = profileOff.components(separatedBy: "\n").lastIndex {
+      $0.hasPrefix("(allow file-") && $0.contains("(subpath \"\(resolvedReal)\")")
+    }
     precondition(gitRules != nil && lastAllow != nil && gitRules! > lastAllow!, "git denials must follow the folder allows")
     precondition(SandboxProfile.regexEscape("/a.b (c)+[d]") == #"/a\.b \(c\)\+\[d\]"#)
     let gitPatterns = try SandboxProfile.gitPatterns(writableFolder: "/w/my.repo").map { try NSRegularExpression(pattern: $0) }
@@ -915,7 +959,11 @@ struct Checks {
       tempDir: tempRoot.path,
       user: "example"
     )
-    precondition(profileOn.contains("(allow network-outbound)"))
+    precondition(profileOn.contains("(allow network-outbound (remote ip \"*:*\"))"))
+    precondition(
+      profileOn.contains("(allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\")))"))
+    precondition(!profileOn.contains("(allow network-outbound)\n"))
+    precondition(!profileOn.contains("(allow network* (local unix-socket))"))
 
     // PiEnvFrameSniffer: tracks active exec command and clears on result.
     let sniffer = PiEnvFrameSniffer(token: "abc123")
@@ -965,26 +1013,37 @@ struct Checks {
     let lent = tempRoot.appending(path: "lent")
     try files.createDirectory(at: lent.appending(path: ".git/hooks"), withIntermediateDirectories: true)
     try Data("[core]\n".utf8).write(to: lent.appending(path: ".git/config"))
+    let subRepo = lent.appending(path: "sub")
+    try files.createDirectory(at: subRepo.appending(path: ".git/hooks"), withIntermediateDirectories: true)
     let cache = tempRoot.appending(path: "cache")
     let shared = files.homeDirectoryForCurrentUser.appending(path: "Library/Caches/rei-sandbox-check-\(UUID().uuidString)")
-    defer { try? files.removeItem(at: shared) }
-    let profile = try SandboxProfile.writeTempFile(
-      SandboxProfile.generate(
-        folders: [FolderConfig(key: "lent", name: "Lent", path: lent.path)],
-        extraReadable: [],
-        buildCaches: [],
-        sandboxNetwork: false,
-        piEnvBinary: "/bin/sh",
-        cacheRoot: cache.path
-      ))
+    let movedTarget = tempRoot.appending(path: "moved-sub-\(UUID().uuidString)")
+    let tmpEvil = URL(fileURLWithPath: "/private/tmp/rei-sb-tmp-\(UUID().uuidString)")
+    defer {
+      try? files.removeItem(at: shared)
+      try? files.removeItem(at: movedTarget)
+      try? files.removeItem(at: tmpEvil)
+    }
+    let profileText = SandboxProfile.generate(
+      folders: [FolderConfig(key: "lent", name: "Lent", path: lent.path)],
+      extraReadable: [],
+      buildCaches: [],
+      sandboxNetwork: false,
+      piEnvBinary: "/bin/sh",
+      cacheRoot: cache.path
+    )
+    let profile = try SandboxProfile.writeTempFile(profileText)
     defer { try? files.removeItem(at: profile) }
-    func sandboxed(_ script: String) throws -> Bool {
-      try run(["-f", profile.path, "/bin/sh", "-c", script], in: lent) == 0
+    precondition(profile.path.hasPrefix(SandboxProfile.profileDirectory().path))
+    precondition(!profile.path.hasPrefix(files.temporaryDirectory.path))
+    func sandboxed(_ script: String, profilePath: String = profile.path) throws -> Bool {
+      try run(["-f", profilePath, "/bin/sh", "-c", script], in: lent) == 0
     }
     let loads = try sandboxed("true")
     precondition(loads, "the generated Seatbelt profile does not load")
     for script in [
       "echo x > notes.txt",
+      "echo x > sub/notes.txt",
       "echo ref > .git/HEAD",
       "mkdir -p .git/objects/ab && echo x > .git/objects/ab/cd",
       "mkdir -p '\(cache.path)/npm' && echo x > '\(cache.path)/npm/x'",
@@ -1000,15 +1059,73 @@ struct Checks {
       "echo x > .git/commondir",
       "mkdir -p sub && mkdir sub/.GIT",
       "mkdir -p sub && echo 'gitdir: /tmp' > sub/.git",
+      "mv sub '\(movedTarget.path)'",
+      "mkdir -p '\(tmpEvil.path)/.git/hooks'",
+      "cat '\(profile.path)' >/dev/null",
+      "echo '(version 1)(allow default)' > '\(profile.path)'",
       "echo x > '\(shared.path)'",
     ] {
       let wrote = try sandboxed(script)
       precondition(!wrote, "the sandbox allowed a write it must refuse: \(script)")
     }
     precondition(!files.fileExists(atPath: lent.appending(path: ".git/hooks/pre-push").path))
+    precondition(!files.fileExists(atPath: movedTarget.path))
+    precondition(files.fileExists(atPath: subRepo.path))
     let config = try String(contentsOf: lent.appending(path: ".git/config"), encoding: .utf8)
     precondition(config == "[core]\n", "the sandbox changed .git/config")
-    print("PASS Seatbelt runtime: profile loads, git hooks and config stay read-only, shared caches stay closed")
+
+    // M01-8 runtime: with sandboxNetwork on, a sandboxed process still cannot connect to an arbitrary Unix socket.
+    let netProfile = try SandboxProfile.writeTempFile(
+      SandboxProfile.generate(
+        folders: [FolderConfig(key: "lent", name: "Lent", path: lent.path)],
+        extraReadable: [],
+        buildCaches: [],
+        sandboxNetwork: true,
+        piEnvBinary: "/bin/sh",
+        cacheRoot: cache.path
+      ))
+    defer { try? files.removeItem(at: netProfile) }
+    let sockPath = "/tmp/rei-sb-\(UUID().uuidString.prefix(8)).sock"
+    defer { try? files.removeItem(atPath: sockPath) }
+    let sockFD = socket(AF_UNIX, SOCK_STREAM, 0)
+    precondition(sockFD >= 0)
+    defer { close(sockFD) }
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let sockBytes = Array(sockPath.utf8CString)
+    precondition(sockBytes.count <= MemoryLayout.size(ofValue: addr.sun_path))
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+      raw.copyBytes(from: sockBytes.map { UInt8(bitPattern: $0) })
+    }
+    let bindOK = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        bind(sockFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    precondition(bindOK == 0 && listen(sockFD, 1) == 0)
+    let connectedOff = try sandboxed(
+      "python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' '\(sockPath)'"
+    )
+    precondition(!connectedOff, "sandbox with network off allowed connecting to an arbitrary Unix socket")
+    let connectedOn = try sandboxed(
+      "python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])' '\(sockPath)'",
+      profilePath: netProfile.path
+    )
+    precondition(!connectedOn, "sandboxNetwork allowed connecting to an arbitrary Unix socket")
+    let ownSock = lent.appending(path: "o.sock").path
+    if ownSock.utf8.count < 100 {
+      defer { try? files.removeItem(atPath: ownSock) }
+      let ownOK = try sandboxed(
+        "python3 -c 'import socket,sys; p=sys.argv[1]; s=socket.socket(socket.AF_UNIX); s.bind(p); s.listen(1); c=socket.socket(socket.AF_UNIX); c.connect(p)' '\(ownSock)'"
+      )
+      precondition(ownOK, "sandbox refused a Unix socket inside the lent folder")
+    } else {
+      let pairOK = try sandboxed(
+        "python3 -c 'import socket; a,b=socket.socketpair(socket.AF_UNIX); a.send(b\"x\"); assert b.recv(1)==b\"x\"'"
+      )
+      precondition(pairOK, "sandbox refused socketpair(AF_UNIX)")
+    }
+    print("PASS Seatbelt runtime: profile loads, git/move/profile/unix-socket rules hold, shared caches stay closed")
   }
 
   @MainActor static func workspacePaginationChecks() async throws {
@@ -1559,6 +1676,152 @@ extension Checks {
 
 /// The health answer decides whether this app and a server can work together (docs/contract.md#versions).
 extension Checks {
+  @MainActor static func apiAndSSEChecks() async throws {
+    // M01-4: SSELineSplitter splits only on CR/LF and preserves U+2028, U+2029, U+0085.
+    var splitter = SSELineSplitter()
+    let sample = "data: a\u{2028}b\u{2029}c\u{0085}d\r\ndata: second\rdata: third\ntail"
+    var lines: [String] = []
+    for byte in sample.utf8 {
+      if let line = splitter.feed(byte) { lines.append(line) }
+    }
+    if let tail = splitter.finish() { lines.append(tail) }
+    precondition(
+      lines == ["data: a\u{2028}b\u{2029}c\u{0085}d", "data: second", "data: third", "tail"],
+      "unexpected SSE lines: \(lines)")
+
+    let queue = DispatchQueue(label: "rei.checks.sse")
+    let listener = try NWListener(using: .tcp, on: .any)
+    listener.newConnectionHandler = { connection in
+      connection.start(queue: queue)
+      connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+        let request = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let firstLine = request.split(separator: "\r\n").first.map(String.init) ?? ""
+        let contentType: String
+        let status: String
+        let body: String
+        if firstLine.contains("/stream") {
+          status = "200 OK"
+          contentType = "text/event-stream"
+          let payload =
+            #"{"epoch":"e1","rev":1,"view":{"session":{"id":"s1","agentId":"a1","origin":"home","pinned":false,"title":"","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1},"items":[{"id":"m1","sessionId":"s1","role":"assistant","runId":null,"status":"complete","text":"line1"#
+            + "\u{2028}line2\u{2029}line3\u{0085}line4"
+            + #"","createdAt":1}],"before":null,"runs":[],"live":{}}}"#
+          body = "event: snapshot\ndata: \(payload)\n\n"
+        } else if firstLine.contains("bad-password") {
+          status = "401 Unauthorized"
+          contentType = "application/json"
+          body = #"{"error":{"code":"bad_credentials","message":"The password or code is wrong."}}"#
+        } else if firstLine.contains("unauth-code") {
+          status = "401 Unauthorized"
+          contentType = "application/json"
+          body = #"{"error":{"code":"unauthenticated","message":"Your session expired."}}"#
+        } else {
+          status = "401 Unauthorized"
+          contentType = "application/json"
+          body = ""
+        }
+        let header =
+          "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n"
+        connection.send(
+          content: Data((header + body).utf8),
+          completion: .contentProcessed { _ in connection.cancel() }
+        )
+      }
+    }
+    let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+      final class Once: @unchecked Sendable { var resumed = false }
+      let once = Once()
+      listener.stateUpdateHandler = { state in
+        guard !once.resumed else { return }
+        switch state {
+        case .ready:
+          once.resumed = true
+          continuation.resume(returning: listener.port?.rawValue ?? 0)
+        case .failed(let error):
+          once.resumed = true
+          continuation.resume(throwing: error)
+        default: break
+        }
+      }
+      listener.start(queue: queue)
+    }
+    defer { listener.cancel() }
+
+    let api = try API("http://127.0.0.1:\(port)", token: "tok_test")
+    actor Seen {
+      var text: String?
+      func set(_ value: String?) { text = value }
+    }
+    let seen = Seen()
+    do {
+      try await api.stream("s1") { view in
+        await seen.set(view.items.first?.text)
+      }
+    } catch ClientError.resync {
+      // Expected after EOF.
+    }
+    let seenText = await seen.text
+    precondition(seenText == "line1\u{2028}line2\u{2029}line3\u{0085}line4", "got \(String(describing: seenText))")
+
+    // M01-6: bad_credentials 401 surfaces .server error; unauthenticated or empty 401 throws .expired.
+    do {
+      _ = try await api.call("bad-password", method: "POST")
+      fatalError("expected bad_credentials error")
+    } catch ClientError.server(let message) {
+      precondition(message == "The password or code is wrong.")
+    }
+    for path in ["unauth-code", "empty-401"] {
+      do {
+        _ = try await api.call(path)
+        fatalError("expected expired error for \(path)")
+      } catch ClientError.expired {}
+    }
+    print("PASS SSE Unicode line separator preservation and 401 error code classification")
+  }
+
+  static func knowledgeSourceChecks() throws {
+    let base = try JSONDecoder().decode(
+      KnowledgeDetail.self,
+      from: Data(
+        #"{"page":{"id":"p1","parentId":null,"title":"Initial","description":"Desc","metadata":{"tags":["one"]},"revision":1,"locked":false,"pinned":false,"inbox":false,"external":false,"createdBy":{"kind":"user","id":"u1","name":"Owner"},"createdAt":1,"updatedBy":{"kind":"user","id":"u1","name":"Owner"},"updatedAt":1,"trashedAt":null},"body":"Hello","ancestors":[],"children":[],"backlinks":[],"files":[],"revisions":[]}"#.utf8))
+    var draft = KnowledgeDraft(base)
+    precondition(!draft.differs(from: base))
+    draft.source = draft.serialized
+    precondition(!draft.differs(from: base))
+    try draft.applySource(draft.serialized)
+    precondition(draft.source == nil && draft.title == "Initial" && draft.description == "Desc" && draft.tags == ["one"] && draft.body == "Hello")
+
+    // Flow tags, Unicode, quoted strings and body.
+    try draft.applySource("---\ntitle: \"Q&A: 知識\"\ndescription: 'It''s fine'\ntags: [alpha, \"beta, two\", 'it''s']\n---\nUpdated body\nline 2")
+    precondition(draft.title == "Q&A: 知識")
+    precondition(draft.description == "It's fine")
+    precondition(draft.tags == ["alpha", "beta, two", "it's"])
+    precondition(draft.body == "Updated body\nline 2")
+
+    // Block tags.
+    try draft.applySource("---\ntitle: Block\ntags:\n  - first\n  - \"second\"\n---\nBody")
+    precondition(draft.title == "Block" && draft.description == "" && draft.tags == ["first", "second"] && draft.body == "Body")
+
+    // Invalid sources throw without mutating existing fields.
+    for invalid in [
+      "no header",
+      "---\ntitle: X\nstatus: curated\n---\nBody",
+      "---\ntitle: X\ntitle: Y\n---\nBody",
+      "---\ntitle: &a X\n---\nBody",
+      "---\ndescription: Only desc\n---\nBody",
+    ] {
+      let before = draft
+      var threw = false
+      do {
+        try draft.applySource(invalid)
+      } catch {
+        threw = true
+      }
+      precondition(threw && draft == before, "invalid source was accepted or mutated draft: \(invalid)")
+    }
+    print("PASS Knowledge Markdown source parsing round-trip and validation")
+  }
+
   static func versionChecks() throws {
     let current = APIModels.protocolVersion
     guard case .serverOutdated? = API.problem(protocolVersion: nil, minClientProtocol: nil),
