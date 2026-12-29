@@ -74,9 +74,10 @@ export function deviceLinkUpgrade(deps: DeviceLinkDeps): UpgradeHandler {
         const device = await deps.auth.device(bearer);
         if (!device || !NATIVE_CLIENT_KINDS.includes(device.kind)) return deny();
         if (ws.readyState !== ws.OPEN) return;
-        unwatchRevocation = deps.auth.watchDeviceRevocation(device.id, () =>
-          deps.links.close(device.id, LINK_CLOSE_REVOKED, "revoked"),
-        );
+        unwatchRevocation = deps.auth.watchDeviceRevocation(device.id, () => {
+          deps.links.close(device.id, LINK_CLOSE_REVOKED, "revoked");
+          ws.close(LINK_CLOSE_REVOKED, "revoked");
+        });
         if (!unwatchRevocation) return deny();
         connection = deps.links.attach(device, {
           sendText: (text) => ws.readyState === ws.OPEN && ws.send(text),

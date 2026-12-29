@@ -171,7 +171,13 @@ export class DeviceCdpRelay {
     const address = req.socket.remoteAddress ?? "";
     if (!(address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1")) return 403;
     if (req.headers.origin !== undefined) return 403;
-    if (new URL(req.url ?? "/", "http://relay").pathname !== this.#path) return 404;
+    let pathname: string;
+    try {
+      pathname = new URL(req.url ?? "/", "http://relay").pathname;
+    } catch {
+      return 400;
+    }
+    if (pathname !== this.#path) return 404;
     if (this.#accepted || this.#closed) return 409;
     this.#accepted = true;
     return undefined;

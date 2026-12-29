@@ -6,6 +6,11 @@ import type { ConsoleEntry, NetworkEntry } from "./driver.ts";
 export const REDACTED = "[REDACTED]";
 export const MIN_CACHED_SECRET = 8;
 export const MAX_CACHED_SECRETS = 256;
+const MAX_URL_CHARS = 16_384;
+const MAX_HEADER_CHARS = 16_384;
+
+const KEY_VALUE_PATTERN =
+  /(?:"([A-Za-z0-9_.-]{1,128})"|'([A-Za-z0-9_.-]{1,128})'|(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,128}))([ \t]{0,32}[:=][ \t]{0,32})(?:(Bearer|Basic|Token)[ \t]+)?(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\[REDACTED\]|(?!\[REDACTED\])[^\s,;&]+))/gi;
 
 const COOKIE_ATTRIBUTES = new Set([
   "domain",
@@ -122,9 +127,9 @@ export class SecretRedactor {
   }
 
   #redactKeyValues(text: string): string {
-    const pattern =
-      /(?:"([A-Za-z0-9_.-]+)"|'([A-Za-z0-9_.-]+)'|([A-Za-z0-9_.-]+))(\s*[:=]\s*)(?:(Bearer|Basic|Token)\s+)?(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\[REDACTED\]|(?!\[REDACTED\])[^\s,;&]+))/gi;
-    return text.replace(pattern, (match, dqKey, sqKey, bareKey, sep, scheme, dqValue, sqValue, bareValue) => {
+    if (!text.includes(":") && !text.includes("=")) return text;
+    KEY_VALUE_PATTERN.lastIndex = 0;
+    return text.replace(KEY_VALUE_PATTERN, (match, dqKey, sqKey, bareKey, sep, scheme, dqValue, sqValue, bareValue) => {
       const key = (dqKey ?? sqKey ?? bareKey) as string | undefined;
       if (key === undefined || !isSensitiveKey(key)) return match;
       const value = (dqValue ?? sqValue ?? bareValue ?? "") as string;
@@ -148,7 +153,8 @@ export class SecretRedactor {
 
   /** Redacts sensitive query parameters and userinfo, then any remembered secret anywhere in the URL. */
   redactUrl(value: string): string {
-    let out = value.replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/i, (_match, scheme: string, auth: string) => {
+    const bounded = value.length > MAX_URL_CHARS ? value.slice(0, MAX_URL_CHARS) : value;
+    let out = bounded.replace(/^([a-z][a-z0-9+.-]*:\/\/)([^/@\s]+)@/i, (_match, scheme: string, auth: string) => {
       const colon = auth.indexOf(":");
       if (colon >= 0) this.#remember(auth.slice(colon + 1));
       this.#remember(auth);
@@ -170,7 +176,8 @@ export class SecretRedactor {
     const out: Record<string, string> = {};
     if (!headers) return out;
     for (const [name, raw] of Object.entries(headers)) {
-      const value = Array.isArray(raw) ? raw.join(", ") : raw === undefined ? "" : String(raw);
+      const joined = Array.isArray(raw) ? raw.join(", ") : raw === undefined ? "" : String(raw);
+      const value = joined.length > MAX_HEADER_CHARS ? joined.slice(0, MAX_HEADER_CHARS) : joined;
       if (isSensitiveKey(name)) {
         this.#rememberSensitive(name, value);
         out[name] = REDACTED;

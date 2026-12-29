@@ -126,15 +126,20 @@ function resolve(href: string, base: string | undefined): string | undefined {
 /** Collapses whitespace in text; newlines placed by <br> (as \u0001) survive. */
 const squash = (text: string): string => text.replace(/[ \t\r\n\f ]+/g, " ");
 
+function trimAsciiSpaces(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === " ") start++;
+  while (end > start && text[end - 1] === " ") end--;
+  return start === 0 && end === text.length ? text : text.slice(start, end);
+}
+
 function tidy(text: string): string {
-  return (
-    text
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: \u0001 is the serializer's own line-break marker
-      .replace(/ *\u0001 */g, "\n")
-      .replace(/[ \t]{2,}/g, " ")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim()
-  );
+  const withBreaks = text.includes("\u0001") ? text.split("\u0001").map(trimAsciiSpaces).join("\n") : text;
+  return withBreaks
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function wrap(inner: string, mark: string): string {
@@ -296,7 +301,7 @@ class Serializer {
   }
 
   #pre(node: DomNode): string {
-    const text = (node.textContent ?? "").replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
+    const text = (node.textContent ?? "").replace(/\r\n?/g, "\n").replace(/^\n+/, "").trimEnd();
     if (text.trim() === "") return "";
     let lang = "";
     for (const el of [node, ...Array.from(node.childNodes).filter(isElement)]) {

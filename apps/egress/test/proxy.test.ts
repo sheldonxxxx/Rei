@@ -770,4 +770,28 @@ describe("the local-network scope", () => {
     expect((await connectVia(r.port, "exfil-data.test:443")).status).toBe(403);
     expect(r.resolveCalls).toEqual([]);
   });
+
+  it("handles a malformed upstream status line without crashing the proxy", async () => {
+    const badUpstream = net.createServer((sock) => {
+      sock.once("data", () => {
+        sock.end("HTTP/1.1 200 OK\x01Bad\r\nContent-Length: 2\r\nConnection: close\r\n\r\nhi");
+      });
+    });
+    await new Promise<void>((resolve) => badUpstream.listen(0, "127.0.0.1", resolve));
+    const badPort = (badUpstream.address() as net.AddressInfo).port;
+    cleanups.push(() => new Promise<void>((resolve) => badUpstream.close(() => resolve())));
+
+    const r = await rig({ connectHost: () => net.connect({ host: "127.0.0.1", port: badPort }) });
+    const first = await requestVia(r.port, "http://example.test/bad", {
+      headers: { "proxy-authorization": basic(TOKEN, "x") },
+    });
+    expect(first.status).toBe(200);
+    expect(first.body).toBe("hi");
+    // Proxy stays alive for subsequent requests.
+    const second = await requestVia(r.port, "http://example.test/bad2", {
+      headers: { "proxy-authorization": basic(TOKEN, "x") },
+    });
+    expect(second.status).toBe(200);
+    expect(second.body).toBe("hi");
+  });
 });

@@ -105,6 +105,18 @@ describe("footnote definitions", () => {
   });
 });
 
+describe("linear heading and table-separator parsing", () => {
+  it("handles pathological whitespace runs without backtracking", () => {
+    const start = performance.now();
+    const evilHeading = `# ${" ".repeat(20_000)}x\ry`;
+    const evilTable = `h1 | h2\n:---${" ".repeat(20_000)}x`;
+    expect(sections(evilHeading)).toHaveLength(1);
+    expect(sections(evilTable)).toHaveLength(1);
+    expect(sections("# Title ###   \r\nBody\n\n## Sub\r\nText").map((s) => s.heading)).toEqual(["", "Title", "Sub"]);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+});
+
 describe("underlined headings", () => {
   const body = ["Intro", "", "Plan", "====", "Goals", "", "Two", "lines", "---", "Detail", "", "## Plan", "x"].join(
     "\n",

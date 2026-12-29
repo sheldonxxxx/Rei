@@ -17,6 +17,7 @@ import {
 } from "@rei/protocol";
 import type { ConversationCommands } from "../conversation/commands.ts";
 import type { TreeManager } from "../pi/trees.ts";
+import { canonicalJson } from "../policy/decision.ts";
 import type { AppStore } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import { HttpError, notFound } from "../util/errors.ts";
@@ -53,7 +54,7 @@ function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComp
   return out;
 }
 
-const deepEqual = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+const deepEqual = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
 
 /** The visible label of a component (a Button's child text), for the message the action writes. */
 function labelOf(components: readonly A2uiComponent[], id: string, data: Json): string {
@@ -92,6 +93,8 @@ export class SurfaceActions {
     if (!ts) throw notFound("That session does not exist.");
     const conv = ts.conv;
     const action = request.action.action;
+    if (request.requestId.startsWith("approval:"))
+      throw new HttpError(400, "bad_action", "Reserved request ID prefix.");
     if (JSON.stringify(request.dataModel).length > SURFACE_LIMITS.dataBytes)
       throw new HttpError(400, "bad_action", "The data model is too large.");
     if (!actionValidator().check(request.action))

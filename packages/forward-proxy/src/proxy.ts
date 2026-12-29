@@ -509,7 +509,39 @@ export function createEgressProxy(options: EgressOptions): http.Server {
         if (!HOP_BY_HOP.includes(name) && !hop.includes(name)) out[name] = value;
       }
       out.connection = "close";
-      res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.statusMessage, out);
+      const rawStatus = upstreamRes.statusCode;
+      const statusCode =
+        typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599
+          ? rawStatus
+          : 502;
+      const rawMessage = upstreamRes.statusMessage;
+      const statusMessage =
+        typeof rawMessage === "string"
+          ? rawMessage
+              .split("")
+              .filter((ch) => {
+                const code = ch.charCodeAt(0);
+                return code === 0x09 || (code >= 0x20 && code <= 0x7e);
+              })
+              .join("")
+          : undefined;
+      try {
+        if (statusMessage) res.writeHead(statusCode, statusMessage, out);
+        else res.writeHead(statusCode, out);
+      } catch {
+        upstreamRes.destroy();
+        done("egress.error", "upstream");
+        if (!res.headersSent) {
+          res.writeHead(
+            502,
+            replyHeaders({ status: 502, message: "The upstream response was invalid.", event: "egress.error" }),
+          );
+          res.end("The upstream response was invalid.");
+        } else {
+          res.destroy();
+        }
+        return;
+      }
       upstreamRes.on("data", (chunk: Buffer) => {
         bytesDown += chunk.length;
         spend(budget, chunk.length);

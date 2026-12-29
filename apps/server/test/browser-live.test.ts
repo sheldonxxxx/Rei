@@ -172,6 +172,25 @@ describe("the live socket's checks", () => {
     await new Promise<void>((r) => ws.on("error", () => r()));
   });
 
+  it("drops malformed upgrade targets and invalid percent-encoding without crashing", async () => {
+    const { s, port, id } = await boot();
+    const net = await import("node:net");
+    const wsKey = Buffer.alloc(16, 1).toString("base64");
+    for (const target of ["/api/sessions/%ZZ/browser/live", "http://[invalid/"]) {
+      await new Promise<void>((resolve) => {
+        const socket = net.connect(port, "127.0.0.1", () => {
+          socket.write(
+            `GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${wsKey}\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+          );
+        });
+        socket.on("close", () => resolve());
+        socket.on("error", () => resolve());
+      });
+    }
+    const valid = connect(port, id, authed(s, port));
+    await waitFor(() => msgs(valid, "hello").length === 1);
+  });
+
   it("parses the cookie and compares origins", () => {
     expect(cookieValue(`a=1; ${SESSION_COOKIE}=abc%20d; b=2`, SESSION_COOKIE)).toBe("abc d");
     expect(cookieValue("a=1", SESSION_COOKIE)).toBeUndefined();

@@ -76,12 +76,18 @@ export function browserLiveUpgrade(deps: BrowserLiveDeps): UpgradeHandler {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
 
   const handle = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const match = PATH.exec(new URL(req.url ?? "/", "http://x").pathname);
-    if (!match) {
+    let sessionId: string;
+    try {
+      const match = PATH.exec(new URL(req.url ?? "/", "http://x").pathname);
+      if (!match) {
+        socket.destroy();
+        return;
+      }
+      sessionId = decodeURIComponent(match[1]!);
+    } catch {
       socket.destroy();
       return;
     }
-    const sessionId = decodeURIComponent(match[1]!);
     wss.handleUpgrade(req, socket, head, (ws) => {
       // Messages that arrive while the checks run wait for them.
       const queued: string[] = [];
