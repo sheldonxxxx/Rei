@@ -151,6 +151,15 @@ final class LinkController {
   func update(_ next: LinkSettings) {
     var settings = next
     settings.server = store.settings.server
+    for i in settings.folders.indices where settings.folders[i].valid && settings.folders[i].resolvedPath == nil {
+      let path = settings.folders[i].path
+      var isDir: ObjCBool = false
+      if FolderConfig.refusal(for: path) == nil,
+        FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue
+      {
+        settings.folders[i].resolvedPath = FolderConfig.resolve(path)
+      }
+    }
     store.save(settings)
     apply()
   }

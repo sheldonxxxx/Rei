@@ -95,7 +95,10 @@ final class EnvStreams {
   }
 
   var lendableFolders: [FolderConfig] {
-    (lending && settings.foldersEnabled) ? settings.folders.filter(\.valid) : []
+    guard lending, settings.foldersEnabled else { return [] }
+    return settings.folders.filter {
+      $0.valid && FolderConfig.refusal(for: $0.path) == nil && !$0.pathChanged()
+    }
   }
 
   /// What `offers.workspace` reports on the link; `.null` when folders are off or empty.
@@ -152,7 +155,16 @@ final class EnvStreams {
       throw LinkCallError(code: "failed", message: "The request named no valid stream or token.")
     }
     let path = await loginPath.value
-    guard lending, settings.foldersEnabled, !lendableFolders.isEmpty else {
+    guard lending, settings.foldersEnabled else {
+      throw LinkCallError(code: "unavailable", message: "This Mac does not lend folders now.")
+    }
+    if let changed = settings.folders.first(where: { $0.valid && $0.pathChanged() }) {
+      throw LinkCallError(
+        code: "refused",
+        message:
+          "The folder \"\(changed.name)\" now points to a different location than when it was added. Remove and re-add it in Settings → This Mac → Folders.")
+    }
+    guard !lendableFolders.isEmpty else {
       throw LinkCallError(code: "unavailable", message: "This Mac does not lend folders now.")
     }
     let binary = Self.binaryPath()
@@ -173,10 +185,10 @@ final class EnvStreams {
         piEnvBinary: binary
       )
       do {
-        let written = try SandboxProfile.writeTempFile(profile)
-        profileURL = written
+        let prepared = try Self.sandboxArguments(profile: profile, binary: binary, token: token)
+        profileURL = prepared.profileURL
         executable = "/usr/bin/sandbox-exec"
-        arguments = ["-f", written.path, binary, "serve", "--token", token]
+        arguments = prepared.arguments
       } catch {
         throw LinkCallError(code: "failed", message: "Could not prepare the Mac sandbox profile.")
       }
@@ -232,6 +244,18 @@ final class EnvStreams {
     return .object([:])
   }
 
+  /// Passes the Seatbelt profile inline via `-p` when small enough, otherwise writes it into the private `0700`
+  /// profile directory outside temp folders.
+  static func sandboxArguments(profile: String, binary: String, token: String) throws -> (
+    arguments: [String], profileURL: URL?
+  ) {
+    if profile.utf8.count < 128 * 1024 {
+      return (["-p", profile, binary, "serve", "--token", token], nil)
+    }
+    let written = try SandboxProfile.writeTempFile(profile)
+    return (["-f", written.path, binary, "serve", "--token", token], written)
+  }
+
   static func validToken(_ token: String) -> Bool {
     !token.isEmpty && token.count <= 128 && token.unicodeScalars.allSatisfy {
       ("0"..."9").contains($0) || ("a"..."f").contains($0)
@@ -283,12 +307,22 @@ final class EnvStreams {
     probeTask?.cancel()
     probeGeneration += 1
     let gen = probeGeneration
-    let targets = folders.map { (key: $0.key, path: $0.path) }
+    let targets = folders.map { (key: $0.key, path: $0.path, resolvedPath: $0.resolvedPath) }
     probeTask = Task.detached { [weak self] in
       var results: [String: FolderStatus] = [:]
       let fm = FileManager.default
       for item in targets {
         if Task.isCancelled { return }
+        if let reason = FolderConfig.refusal(for: item.path) {
+          results[item.key] = FolderStatus(key: item.key, readable: false, error: reason)
+          continue
+        }
+        if FolderConfig(key: item.key, name: "", path: item.path, resolvedPath: item.resolvedPath).pathChanged() {
+          results[item.key] = FolderStatus(
+            key: item.key, readable: false,
+            error: "This folder now points to a different location than when it was added. Remove and re-add it.")
+          continue
+        }
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: item.path, isDirectory: &isDir), isDir.boolValue else {
           results[item.key] = FolderStatus(key: item.key, readable: false, error: "This folder no longer exists.")

@@ -44,24 +44,26 @@ func linkSettings() -> LinkSettings {
 }
 
 @MainActor
-func changeLinkSettings(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
-  var settings = linkSettings()
-  edit(&settings)
-  Task { await LinkHelper.shared.update(settings, server: model.api.origin.absoluteString) }
+func changeLinkSettings(
+  _ model: Workspace, startIfNeeded: Bool = false, _ edit: @escaping @MainActor (inout LinkSettings) -> Void
+) {
+  Task {
+    await LinkHelper.shared.mutate(server: model.api.origin.absoluteString, startIfNeeded: startIfNeeded, edit)
+  }
 }
 
 @MainActor
-private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void) {
+private func change(_ model: Workspace, _ edit: @escaping @MainActor (inout LinkSettings) -> Void) {
   changeLinkSettings(model, edit)
 }
 
 /// Saves a settings change, waits for Rei Link to take it, then sends environment values for the servers it names.
 /// Rei Link ignores values for a server it does not have yet, so the update comes first.
 @MainActor
-private func change(_ model: Workspace, _ edit: (inout LinkSettings) -> Void, secrets: [String: [String: String]]) async {
-  var settings = linkSettings()
-  edit(&settings)
-  await LinkHelper.shared.update(settings, server: model.api.origin.absoluteString)
+private func change(
+  _ model: Workspace, _ edit: @escaping @MainActor (inout LinkSettings) -> Void, secrets: [String: [String: String]]
+) async {
+  guard await LinkHelper.shared.mutate(server: model.api.origin.absoluteString, edit) != nil else { return }
   for key in secrets.keys.sorted() {
     if let values = secrets[key], !values.isEmpty { await LinkHelper.shared.setMcpSecrets(key, values) }
   }
@@ -76,7 +78,7 @@ private struct ThisMacLending: View {
     Form {
       Section {
         // Follows Rei Link's own state, so a start that failed shows as off.
-        Toggle(isOn: Binding(get: { settings.lend }, set: { on in change(model) { $0.lend = on } })) {
+        Toggle(isOn: Binding(get: { settings.lend }, set: { on in changeLinkSettings(model, startIfNeeded: on) { $0.lend = on } })) {
           GeneralLabel(
             "Lend from this Mac",
             help: "Rei Link keeps this Mac linked to Rei while lending. Only what you turn on is lent.")
@@ -129,6 +131,7 @@ private struct ThisMacLending: View {
         } label: {
           GeneralLabel("Stop lending shortcut", help: "Works in any app while lending is on.")
         }
+        .disabled(!link.available || !settings.lend)
         Button("Stop Lending", role: .destructive) { Task { await link.stopLending() } }
           .disabled(!settings.lend)
       } header: {

@@ -418,11 +418,15 @@ private struct KnowledgePageEditor: View {
   }
 
   private func toggleSource() {
-    if draft.source == nil {
-      draft.source = draft.serialized
+    error = nil
+    if let source = draft.source {
+      do {
+        try draft.applySource(source)
+      } catch {
+        self.error = error.localizedDescription
+      }
     } else {
-      // The server parses the source on save; switching back keeps the fields as they were.
-      draft.source = nil
+      draft.source = draft.serialized
     }
   }
 

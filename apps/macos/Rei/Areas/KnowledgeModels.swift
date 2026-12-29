@@ -130,8 +130,20 @@ struct KnowledgeDraft: Equatable {
   }
 
   func differs(from detail: KnowledgeDetail) -> Bool {
-    source != nil || title != detail.page.title || description != detail.page.description || body != detail.body
+    if let source { return source != KnowledgeDraft(detail).serialized }
+    return title != detail.page.title || description != detail.page.description || body != detail.body
       || tags != detail.page.metadata.tags
+  }
+
+  /// Parses raw Markdown source with its YAML header back into the editable fields, throwing without mutating `self`
+  /// when the header is invalid.
+  mutating func applySource(_ source: String) throws {
+    let parsed = try KnowledgeSourceParser.parse(source)
+    title = parsed.title
+    description = parsed.description
+    tags = parsed.tags
+    body = parsed.body
+    self.source = nil
   }
 
   /// The page as one Markdown file with a YAML header, as web's "Edit Markdown source" writes it. JSON strings are
@@ -145,6 +157,210 @@ struct KnowledgeDraft: Equatable {
     if !description.isEmpty { header += "description: \(quote(description))\n" }
     header += "tags: [" + tags.map(quote).joined(separator: ", ") + "]\n"
     return "---\n" + header + "---\n" + body
+  }
+}
+
+enum KnowledgeSourceParser {
+  struct Parsed: Equatable {
+    let title: String
+    let description: String
+    let tags: [String]
+    let body: String
+  }
+
+  private static let maxHeaderBytes = 16 * 1024
+
+  static func parse(_ source: String) throws -> Parsed {
+    let text = source.replacingOccurrences(of: "\r\n", with: "\n")
+    guard text.hasPrefix("---\n") else {
+      throw ClientError.server("sourceMarkdown: Start with a YAML header delimited by --- and containing title.")
+    }
+    let afterOpen = text.index(text.startIndex, offsetBy: 4)
+    guard let closeRange = text.range(of: "\n---", range: afterOpen..<text.endIndex) else {
+      throw ClientError.server("sourceMarkdown: Close the YAML header with --- on its own line.")
+    }
+    let afterClose = closeRange.upperBound
+    guard afterClose == text.endIndex || text[afterClose] == "\n" else {
+      throw ClientError.server("sourceMarkdown: Close the YAML header with --- on its own line.")
+    }
+    let header = String(text[afterOpen..<closeRange.lowerBound])
+    guard header.utf8.count <= maxHeaderBytes else {
+      throw ClientError.server("sourceMarkdown: The YAML header must be at most 16 KiB.")
+    }
+
+    let lines = header.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var values: [String: String] = [:]
+    var rawTags: [String]?
+    var seen = Set<String>()
+    var i = 0
+    while i < lines.count {
+      let line = lines[i]
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if trimmed.isEmpty || trimmed.hasPrefix("#") {
+        i += 1
+        continue
+      }
+      if line.first == " " || line.first == "\t" {
+        throw ClientError.server("sourceMarkdown: Unexpected indentation in YAML header (line \(i + 2)).")
+      }
+      guard let colon = line.firstIndex(of: ":") else {
+        throw ClientError.server("sourceMarkdown: Expected a key: value entry (line \(i + 2)).")
+      }
+      let key = line[..<colon].trimmingCharacters(in: .whitespaces)
+      guard ["title", "description", "tags"].contains(key) else {
+        throw ClientError.server("\(key): Supported fields: title, description, tags.")
+      }
+      guard seen.insert(key).inserted else {
+        throw ClientError.server("\(key): Duplicate field in YAML header.")
+      }
+      let rest = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
+      if key == "tags" {
+        if rest.isEmpty {
+          var list: [String] = []
+          var j = i + 1
+          while j < lines.count {
+            let sub = lines[j]
+            let subTrim = sub.trimmingCharacters(in: .whitespaces)
+            if subTrim.isEmpty || subTrim.hasPrefix("#") {
+              j += 1
+              continue
+            }
+            if subTrim == "-" || subTrim.hasPrefix("- ") {
+              let itemText = subTrim == "-" ? "" : String(subTrim.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+              list.append(try parseScalar(itemText, field: "tags"))
+              j += 1
+              continue
+            }
+            break
+          }
+          rawTags = list
+          i = j
+          continue
+        } else {
+          rawTags = try parseFlowList(rest)
+        }
+      } else {
+        values[key] = try parseScalar(rest, field: key)
+      }
+      i += 1
+    }
+
+    let rawTitle = values["title"] ?? ""
+    try checkTextField(rawTitle, field: "title", max: 200)
+    let title = collapseWhitespace(rawTitle)
+    guard !title.isEmpty else {
+      throw ClientError.server("title: A title is required.")
+    }
+    let rawDescription = values["description"] ?? ""
+    if !rawDescription.isEmpty {
+      try checkTextField(rawDescription, field: "description", max: 300)
+    }
+    let description = collapseWhitespace(rawDescription)
+    var tags: [String] = []
+    for entry in rawTags ?? [] {
+      tags = try KnowledgeTags.adding(entry, to: tags)
+    }
+    let bodyStart = afterClose < text.endIndex ? text.index(after: afterClose) : afterClose
+    return Parsed(title: title, description: description, tags: tags, body: String(text[bodyStart...]))
+  }
+
+  private static func parseScalar(_ raw: String, field: String) throws -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty else { return "" }
+    if trimmed.hasPrefix("\"") {
+      guard let decoded = try? JSONDecoder().decode(String.self, from: Data(trimmed.utf8)) else {
+        throw ClientError.server("\(field): Invalid double-quoted string in YAML header.")
+      }
+      return decoded
+    }
+    if trimmed.hasPrefix("'") {
+      guard trimmed.count >= 2, trimmed.hasSuffix("'") else {
+        throw ClientError.server("\(field): Invalid single-quoted string in YAML header.")
+      }
+      let inner = trimmed.dropFirst().dropLast()
+      var out = ""
+      var idx = inner.startIndex
+      while idx < inner.endIndex {
+        let ch = inner[idx]
+        if ch == "'" {
+          let next = inner.index(after: idx)
+          if next < inner.endIndex, inner[next] == "'" {
+            out.append("'")
+            idx = inner.index(after: next)
+            continue
+          }
+          throw ClientError.server("\(field): Unescaped single quote in YAML header.")
+        }
+        out.append(ch)
+        idx = inner.index(after: idx)
+      }
+      return out
+    }
+    if let first = trimmed.first, "&*!".contains(first) {
+      throw ClientError.server("\(field): YAML anchors, aliases and explicit tags are not supported.")
+    }
+    return trimmed
+  }
+
+  private static func parseFlowList(_ raw: String) throws -> [String] {
+    let trimmed = raw.trimmingCharacters(in: .whitespaces)
+    if let first = trimmed.first, "&*!".contains(first) {
+      throw ClientError.server("tags: YAML anchors, aliases and explicit tags are not supported.")
+    }
+    guard trimmed.hasPrefix("["), trimmed.hasSuffix("]") else {
+      throw ClientError.server("tags: Use a list of strings.")
+    }
+    let inner = String(trimmed.dropFirst().dropLast())
+    if inner.trimmingCharacters(in: .whitespaces).isEmpty { return [] }
+    var items: [String] = []
+    var current = ""
+    var quote: Character?
+    var escaped = false
+    for ch in inner {
+      if let q = quote {
+        current.append(ch)
+        if q == "\"" {
+          if escaped {
+            escaped = false
+          } else if ch == "\\" {
+            escaped = true
+          } else if ch == "\"" {
+            quote = nil
+          }
+        } else if ch == "'" {
+          quote = nil
+        }
+        continue
+      }
+      if ch == "\"" || ch == "'" {
+        quote = ch
+        current.append(ch)
+      } else if ch == "," {
+        items.append(try parseScalar(current, field: "tags"))
+        current = ""
+      } else {
+        current.append(ch)
+      }
+    }
+    if quote != nil {
+      throw ClientError.server("tags: Unclosed quote in tag list.")
+    }
+    items.append(try parseScalar(current, field: "tags"))
+    return items
+  }
+
+  private static func checkTextField(_ value: String, field: String, max: Int) throws {
+    let hasControl = value.unicodeScalars.contains {
+      $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
+    }
+    if hasControl || value.count > max {
+      throw ClientError.server("\(field): Use one line of at most \(max) characters.")
+    }
+  }
+
+  private static func collapseWhitespace(_ value: String) -> String {
+    value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+      .trimmingCharacters(in: .whitespaces)
   }
 }
 
