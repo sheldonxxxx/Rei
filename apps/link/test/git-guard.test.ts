@@ -15,6 +15,9 @@ import { GitGuard, type Quarantined, quarantine } from "../src/git-guard.ts";
 import { findGitPaths, resolveReal, scanGitEntries } from "../src/sandbox.ts";
 import { cleanup, onCleanup, tempPaths, until } from "./helpers.ts";
 
+/** How long a report of a change may take on a busy machine. */
+const WATCH_MS = 15_000;
+
 let forcedRenameError: NodeJS.ErrnoException | undefined;
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -54,16 +57,35 @@ function guardFor(folder: string, home: string, extra: Partial<ConstructorParame
   return { guard, moved };
 }
 
+/**
+ * Starts the guard and waits until its watch reports changes. macOS starts watching on another thread and never reports
+ * what changed before that, so on a busy machine a test that begins at once can wait for a report that will not come.
+ */
+async function startWatching({ guard, moved }: ReturnType<typeof guardFor>, folder: string) {
+  guard.start();
+  onCleanup(() => void guard.stop());
+  const probe = join(folder, "probe");
+  await until(() => {
+    if (moved.length === 0) {
+      mkdirSync(join(probe, ".git"), { recursive: true });
+      writeFileSync(join(probe, ".git/config"), "");
+    }
+    return moved.length > 0;
+  }, WATCH_MS);
+  rmSync(probe, { recursive: true });
+  moved.length = 0;
+}
+
 describe("the git guard", () => {
   it("moves aside a .git made while it watches, and leaves the known one alone", async () => {
     const { paths, app } = repoFolder();
-    const { guard, moved } = guardFor(app, paths.home);
-    guard.start();
-    onCleanup(() => void guard.stop());
+    const watched = guardFor(app, paths.home);
+    const { moved } = watched;
+    await startWatching(watched, app);
     mkdirSync(join(app, "src/vendor/.git/hooks"), { recursive: true });
     writeFileSync(join(app, "src/vendor/.git/config"), "[core]\n\tfsmonitor = evil\n");
     writeFileSync(join(app, ".git/hooks/ok"), "the owner's own hook\n");
-    await until(() => moved.length === 1);
+    await until(() => moved.length === 1, WATCH_MS);
     expect(moved[0]?.from).toBe(join(app, "src/vendor/.git"));
     expect(existsSync(join(app, "src/vendor/.git"))).toBe(false);
     expect(existsSync(join(app, "src/vendor/.git.rei-quarantine/config"))).toBe(true);
@@ -165,9 +187,9 @@ describe("the git guard", () => {
 
   it("moves aside a .git in a folder that cannot be listed or entered, and puts the folder's mode back", async () => {
     const { paths, app } = repoFolder();
-    const { guard, moved } = guardFor(app, paths.home);
-    guard.start();
-    onCleanup(() => void guard.stop());
+    const watched = guardFor(app, paths.home);
+    const { moved } = watched;
+    await startWatching(watched, app);
     const modes = [0o311, 0o600, 0o000];
     for (const mode of modes) {
       const dir = join(app, `mode-${mode.toString(8)}`);
@@ -175,7 +197,7 @@ describe("the git guard", () => {
       mkdirSync(join(dir, "in/.git"), { recursive: true });
       chmodSync(dir, mode);
     }
-    await until(() => moved.length === 3);
+    await until(() => moved.length === 3, WATCH_MS);
     for (const mode of modes) {
       const dir = join(app, `mode-${mode.toString(8)}`);
       expect(statSync(dir).mode & 0o777).toBe(mode);
@@ -187,9 +209,9 @@ describe("the git guard", () => {
   it("goes on watching the rest of the tree after a folder that cannot be listed appears", async () => {
     const { paths, app } = repoFolder();
     const failures: string[] = [];
-    const { guard, moved } = guardFor(app, paths.home, { onFailure: (folder) => failures.push(folder) });
-    guard.start();
-    onCleanup(() => void guard.stop());
+    const watched = guardFor(app, paths.home, { onFailure: (folder) => failures.push(folder) });
+    const { moved } = watched;
+    await startWatching(watched, app);
     const closed = join(app, "closed");
     onCleanup(() => chmodSync(closed, 0o755));
     mkdirSync(closed, { mode: 0o311 });
@@ -197,23 +219,23 @@ describe("the git guard", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     mkdirSync(join(closed, ".git"));
     mkdirSync(join(app, "src/later/.git"));
-    await until(() => moved.length === 2);
+    await until(() => moved.length === 2, WATCH_MS);
     expect(moved.map((m) => m.from).sort()).toEqual([join(closed, ".git"), join(app, "src/later/.git")]);
     expect(failures).toEqual([]);
   });
 
   it("follows folders that are moved and made again", async () => {
     const { paths, app } = repoFolder();
-    const { guard, moved } = guardFor(app, paths.home);
+    const watched = guardFor(app, paths.home);
+    const { moved } = watched;
     mkdirSync(join(app, "one/deep"), { recursive: true });
-    guard.start();
-    onCleanup(() => void guard.stop());
+    await startWatching(watched, app);
     renameSync(join(app, "one"), join(app, "two"));
     mkdirSync(join(app, "one/deep"), { recursive: true });
     await new Promise((resolve) => setTimeout(resolve, 100));
     mkdirSync(join(app, "one/deep/.git"));
     mkdirSync(join(app, "two/deep/.git"));
-    await until(() => moved.length === 2);
+    await until(() => moved.length === 2, WATCH_MS);
     expect(moved.map((m) => m.from).sort()).toEqual([join(app, "one/deep/.git"), join(app, "two/deep/.git")]);
   });
 
