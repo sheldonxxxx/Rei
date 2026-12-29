@@ -16,6 +16,7 @@ struct ReiApp: App {
     .defaultSize(width: 1200, height: 780)
     .commands {
       SidebarCommands()
+      NewChatCommand()
       SettingsCommand()
       BuddyCommands()
     }
@@ -25,6 +26,23 @@ struct ReiApp: App {
     }
     .defaultSize(width: 980, height: 680)
     .windowResizability(.contentMinSize)
+  }
+}
+
+private struct NewChatCommand: Commands {
+  @Environment(\.openWindow) private var openWindow
+  var body: some Commands {
+    CommandGroup(replacing: .newItem) {
+      Button("New Chat") {
+        AppModel.shared.openMainWindow = { openWindow(id: "main") }
+        AppModel.shared.openSettingsWindow = { openWindow(id: "settings") }
+        guard let workspace = AppModel.shared.workspace, !workspace.working else { return }
+        AppModel.shared.showMainWindow()
+        Task { await workspace.create() }
+      }
+      .keyboardShortcut("n")
+      .disabled(AppModel.shared.workspace == nil || AppModel.shared.workspace?.working == true)
+    }
   }
 }
 

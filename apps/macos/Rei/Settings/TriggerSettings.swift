@@ -38,8 +38,7 @@ struct TriggerSettings: View {
 
   private var list: some View {
     AreaPage(title: "Triggers", subtitle: "What agents do on their own, on a schedule or when an outside event arrives.") {
-      SearchField(prompt: "Search triggers", text: $query).frame(width: 200)
-      Button("New Trigger", systemImage: "plus") { creating = true }.buttonStyle(.borderedProminent)
+      Button("New Trigger", systemImage: "plus") { creating = true }
         .disabled(model.agents.isEmpty)
     } content: {
       InlineError(message: error)
@@ -69,6 +68,7 @@ struct TriggerSettings: View {
         ProgressView().frame(maxWidth: .infinity, minHeight: 160)
       }
     }
+    .searchable(text: $query, placement: .toolbar, prompt: "Search triggers")
   }
 
   @ViewBuilder private func filters(_ triggers: [APIModels.Trigger]) -> some View {
@@ -239,13 +239,15 @@ private struct TriggerDetail: View {
   @State private var withChats = false
 
   var body: some View {
-    VStack(spacing: 0) {
+    Group {
       if let trigger {
-        header(trigger)
-        Divider()
         Scroller {
           VStack(alignment: .leading, spacing: 14) {
             InlineError(message: error)
+            HStack {
+              TriggerStatusBadge(trigger: trigger)
+              Spacer()
+            }
             if trigger.pausedReason == "failures" {
               Label(
                 "Paused after \(trigger.failures) failed runs in a row. Check the runs below, then resume it.",
@@ -268,6 +270,38 @@ private struct TriggerDetail: View {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .navigationTitle(trigger?.name ?? "Trigger")
+    .navigationSubtitle(trigger?.startText ?? "")
+    .toolbar {
+      ToolbarItem(placement: .navigation) {
+        Button("All triggers", systemImage: "chevron.left", action: close).help("All triggers")
+      }
+      if let t = trigger {
+        if t.status != "done" {
+          ToolbarItem(placement: .automatic) {
+            Button(t.status == "paused" ? "Resume" : "Pause") {
+              Task { await patch(["paused": .bool(t.status != "paused")]) }
+            }.disabled(busy)
+          }
+        }
+        ToolbarItem(placement: .automatic) {
+          Button("Run Now") { Task { await runNow() } }.disabled(busy)
+        }
+        ToolbarItem(placement: .automatic) {
+          Button("Edit…") { editing = true }
+        }
+        ToolbarItem(placement: .automatic) {
+          Menu {
+            if let ongoing = t.ongoingSessionId, !ongoing.isEmpty {
+              Button("Open Ongoing Chat") { model.openChat(ongoing) }
+            }
+            Button("Delete…", role: .destructive) { deleting = true }
+          } label: {
+            Label("More", systemImage: "ellipsis.circle")
+          }
+        }
+      }
+    }
     .task { await load() }
     .task(id: runs.contains { ["queued", "running"].contains($0.status) }) {
       guard runs.contains(where: { ["queued", "running"].contains($0.status) }) else { return }
@@ -288,34 +322,6 @@ private struct TriggerDetail: View {
     } message: {
       Text("Its run history is deleted. You can keep the chats its runs made, or delete them too. This can’t be undone.")
     }
-  }
-
-  private func header(_ t: APIModels.Trigger) -> some View {
-    HStack(spacing: 10) {
-      IconButton("All triggers", systemImage: "chevron.left", action: close)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(t.name).font(.title2.bold()).lineLimit(1)
-        Text(t.startText).font(.callout).foregroundStyle(Ink.support).lineLimit(1)
-      }
-      TriggerStatusBadge(trigger: t)
-      Spacer()
-      if t.status != "done" {
-        Button(t.status == "paused" ? "Resume" : "Pause") {
-          Task { await patch(["paused": .bool(t.status != "paused")]) }
-        }.disabled(busy)
-      }
-      Button("Run Now") { Task { await runNow() } }.disabled(busy)
-      Button("Edit…") { editing = true }
-      Menu {
-        if let ongoing = t.ongoingSessionId, !ongoing.isEmpty {
-          Button("Open Ongoing Chat") { model.openChat(ongoing) }
-        }
-        Button("Delete…", role: .destructive) { deleting = true }
-      } label: {
-        Label("More", systemImage: "ellipsis.circle")
-      }.menuIndicator(.hidden).labelStyle(.iconOnly).fixedSize()
-    }
-    .padding(.horizontal, 20).padding(.vertical, 12)
   }
 
   private func facts(_ t: APIModels.Trigger) -> some View {

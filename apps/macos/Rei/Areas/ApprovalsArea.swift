@@ -9,7 +9,7 @@ struct ApprovalsArea: View {
 
   var body: some View {
     AreaPage(title: "Approvals", subtitle: "Actions your agents asked to take. Decide here or in the chat.") {
-      IconButton("Refresh", systemImage: "arrow.clockwise") { reload += 1 }
+      Button("Refresh", systemImage: "arrow.clockwise") { reload += 1 }.help("Refresh")
     } content: {
       InlineError(message: error)
       if let approvals {
