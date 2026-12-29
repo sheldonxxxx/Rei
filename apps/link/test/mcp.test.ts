@@ -126,15 +126,21 @@ describe("lending MCP servers", () => {
   });
 
   it("stops a server after the idle limit, and traffic keeps it alive", async () => {
-    const { server, call, states } = await lending({ deps: { idleMs: 300, idleCheckMs: 20 } });
+    let t = 1_000_000;
+    const { server, call, states } = await lending({ deps: { idleMs: 300, idleCheckMs: 5, now: () => t } });
     call("c1");
     await server.next("result");
-    // Bytes either way count as use.
-    for (let i = 0; i < 8; i++) {
+    await until(() => bytes(server).includes("\n"));
+    // Bytes either way count as use: 8 x 200 ms on its clock is far past the limit, but no gap reaches it.
+    for (let i = 1; i <= 8; i++) {
+      t += 200;
       server.sendStream(STREAM, Buffer.from("x"));
-      await new Promise((r) => setTimeout(r, 60));
+      await until(() => bytes(server).endsWith(`\n${"x".repeat(i)}`));
+      // Leave the idle check time to look at this moment.
+      await new Promise((r) => setTimeout(r, 15));
+      expect(states()[0]?.state).toBe("running");
     }
-    expect(states()[0]?.state).toBe("running");
+    t += 301;
     await until(() => states()[0]?.state === "stopped");
     await until(() => closedByUs(server));
   });

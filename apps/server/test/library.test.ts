@@ -235,10 +235,9 @@ describe("persistent Library", () => {
     const objectKey = s.host.plane.storage.registry.row(objectId)!.object_key;
     expect(await s.host.plane.storage.objects.head(objectKey)).toBeDefined();
     await s.client.raw("DELETE", `/api/sessions/${id}`);
-    await new Promise((r) => setTimeout(r, 50));
     await libraryOf(s).collect();
+    await expect.poll(() => s.host.plane.storage.registry.row(objectId)!.state, { timeout: 5_000 }).toBe("deleted");
     expect(await s.host.plane.storage.objects.head(objectKey)).toBeUndefined();
-    expect(s.host.plane.storage.registry.row(objectId)!.state).toBe("deleted");
   });
   it("expires Trash after 30 days but keeps ordinary saved uploads", async () => {
     const s = (server = await startSignedIn()),

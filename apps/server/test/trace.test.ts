@@ -525,6 +525,8 @@ describe("active session freshness", () => {
         gates[index] = resolve;
       });
     };
+    // The throttle window is counted on this clock; a slow fetch must not use it up.
+    web.clock.freeze();
     const id = await chat(web);
     const stream = await web.sse("/api/stream");
     await stream.waitFor((event) => event.event === "snapshot");

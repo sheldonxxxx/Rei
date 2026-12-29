@@ -87,6 +87,8 @@ describe("first-run setup", () => {
 describe("login", () => {
   it("accepts the right password and a fresh TOTP code, one error for every wrong part, and refuses a reused code", async () => {
     server = await startTestServer();
+    // Reuse is only reuse within one 30 s step, so no step may begin on its own.
+    server.clock.freeze();
     const { totpSecret } = await server.createAccount();
     await server.client.post("/api/auth/logout");
     expect(server.client.cookie).toBeUndefined();
@@ -110,19 +112,14 @@ describe("login", () => {
     expect(wrongCode.body.error.code).toBe("bad_credentials");
     expect(wrongCode.body.error.message).toBe(wrongPassword.body.error.message);
 
-    const ok = await server.client.post("/api/auth/login", {
-      password: PASSWORD,
-      totpCode: await totpCode(totpSecret, server.clock.now()),
-    });
+    const code = await totpCode(totpSecret, server.clock.now());
+    const ok = await server.client.post("/api/auth/login", { password: PASSWORD, totpCode: code });
     expect(ok.status).toBe(200);
     expect(server.client.cookie).toBeTruthy();
     expect((await server.client.get("/api/sessions")).status).toBe(200);
 
     // The same code cannot be used again, even with the right password.
-    const second = await server.client.post("/api/auth/login", {
-      password: PASSWORD,
-      totpCode: await totpCode(totpSecret, server.clock.now()),
-    });
+    const second = await server.client.post("/api/auth/login", { password: PASSWORD, totpCode: code });
     expect(second.status).toBe(401);
   });
 
