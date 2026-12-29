@@ -224,6 +224,7 @@ CREATE TABLE takeovers (
         status TEXT NOT NULL,
         url TEXT,
         title TEXT,
+        device_id TEXT,
         note TEXT,
         created_at INTEGER NOT NULL,
         started_at INTEGER,
@@ -1598,6 +1599,12 @@ CREATE INDEX IF NOT EXISTS location_requests_task ON location_requests (session_
 `);
 }
 
+/** Records which linked device owns a pending takeover so reopening survives a server restart. */
+function addTakeoverDeviceId(db: Db): void {
+  const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(takeovers)").map((c) => c.name));
+  if (!columns.has("device_id")) db.exec("ALTER TABLE takeovers ADD COLUMN device_id TEXT");
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
@@ -1605,6 +1612,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { id: 4, name: "indexes to find which steps use a trace file", up: addTraceBlobIndexes },
   { id: 5, name: "waits between the tries of a failing Space feed", up: addSpaceFeedBackoff },
   { id: 6, name: "device location requests", up: addLocationRequests },
+  { id: 7, name: "linked device owning a takeover", up: addTakeoverDeviceId },
 ];
 
 /**

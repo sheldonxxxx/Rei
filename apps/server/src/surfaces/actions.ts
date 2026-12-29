@@ -7,6 +7,8 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
   type A2uiComponent,
+  componentEvalContexts,
+  type EvalContext,
   failingChecks,
   resolveContext,
   resolveText,
@@ -57,12 +59,12 @@ function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComp
 const deepEqual = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
 
 /** The visible label of a component (a Button's child text), for the message the action writes. */
-function labelOf(components: readonly A2uiComponent[], id: string, data: Json): string {
+function labelOf(components: readonly A2uiComponent[], id: string, ctx: EvalContext): string {
   const byId = new Map(components.map((c) => [c.id, c]));
   const walk = (cid: string, depth: number): string => {
     const c = byId.get(cid);
     if (!c || depth > 4) return "";
-    if (c.component === "Text") return resolveText(c.text, { data });
+    if (c.component === "Text") return resolveText(c.text, ctx);
     if (typeof c.child === "string") return walk(c.child, depth + 1);
     if (Array.isArray(c.children))
       return c.children
@@ -175,18 +177,29 @@ export class SurfaceActions {
     if ((source.component !== "Button" && source.component !== "Steps") || !event || event.name !== action.name)
       return refuse("rejected", 400, "bad_action", "That component has no such action.");
 
-    // Re-run the checks against the client's values: the source's own, and for a form every input in its steps.
+    // Re-run the checks against the client's values at the matching rendered scope (including repeated list items).
     const data = request.dataModel;
-    const scope = subtree(surface.components, source.id);
-    const failures = scope.flatMap((c) => failingChecks(c as Json, { data }).map((m) => `${c.id}: ${m}`));
-    if (failures.length > 0)
-      return refuse("rejected", 400, "bad_action", `Checks failed: ${failures.slice(0, 3).join("; ")}`);
-    const resolved = resolveContext(event.context, { data });
-    if (!deepEqual(resolved, action.context))
+    const candidates = componentEvalContexts(surface.components, data, source.id);
+    const matched = candidates.filter((ctx) => deepEqual(resolveContext(event.context, ctx), action.context));
+    if (matched.length === 0)
       return refuse("rejected", 400, "bad_action", "The action's values do not match its data model.");
+    const scope = subtree(surface.components, source.id);
+    let evalCtx: EvalContext | undefined;
+    let firstFailures: string[] = [];
+    for (const candidate of matched) {
+      const failures = scope.flatMap((c) => failingChecks(c as Json, candidate).map((m) => `${c.id}: ${m}`));
+      if (failures.length === 0) {
+        evalCtx = candidate;
+        break;
+      }
+      if (firstFailures.length === 0) firstFailures = failures;
+    }
+    if (!evalCtx)
+      return refuse("rejected", 400, "bad_action", `Checks failed: ${firstFailures.slice(0, 3).join("; ")}`);
+    const resolved = resolveContext(event.context, evalCtx);
 
     // The user's next input: what was done, in words, and the action itself for the model.
-    const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, { data }).trim() : "";
+    const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, evalCtx).trim() : "";
     const isForm = source.component === "Steps";
     const values = Object.entries(resolved)
       .map(([k, v]) => `${k}: ${valueText(v)}`)
@@ -195,7 +208,7 @@ export class SurfaceActions {
       userMessage ||
       (isForm
         ? `Submitted "${surface.title}"${values ? `: ${values}` : ""}`
-        : `Pressed "${labelOf(surface.components, source.id, data) || action.name}" in "${surface.title}"`);
+        : `Pressed "${labelOf(surface.components, source.id, evalCtx) || action.name}" in "${surface.title}"`);
     if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT - 1)}…`;
     const modelText = `${text}\n\n<surface_action>${JSON.stringify({
       surfaceId,
@@ -204,6 +217,9 @@ export class SurfaceActions {
       sourceComponentId: action.sourceComponentId,
       context: resolved,
     })}</surface_action>`;
+    const onceKey = evalCtx.scope
+      ? `surface:${surfaceId}:${source.id}:${evalCtx.scope}`
+      : `surface:${surfaceId}:${source.id}`;
     const result = await commands
       .admit({
         sessionId,
@@ -213,7 +229,7 @@ export class SurfaceActions {
         modelText,
         surfaceAction: { surfaceId, revision: surface.revision, componentId: source.id, name: action.name },
         // A form is submitted once: a double tap or a retry with a new request id has no second effect.
-        ...(isForm ? { onceKey: `surface:${surfaceId}:${source.id}` } : {}),
+        ...(isForm ? { onceKey } : {}),
       })
       .catch(async (error: unknown) => {
         if (error instanceof HttpError && error.code === "already_submitted") await record("duplicate", error.message);

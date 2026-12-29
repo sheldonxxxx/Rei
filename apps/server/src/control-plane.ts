@@ -497,6 +497,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   attachments.connectors = connectorTools;
   // One sandbox for the process; made at the first tree that has code mode on, closed on shutdown.
   const codemode = new CodemodeRuntime(config.codemode, log);
+  const previewHosts = new Map<string, number>();
   const trees = new TreeManager({
     plugins,
     attachments,
@@ -527,7 +528,30 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     knowledge,
     spaces,
     ...(deps.browserDriver?.previewHtml && config.browser.mode !== "off"
-      ? { spacesPreview: (opts) => deps.browserDriver!.previewHtml!(opts) }
+      ? {
+          spacesPreview: async (opts) => {
+            const hosts: string[] = [];
+            for (const origin of opts.allowOrigins ?? []) {
+              try {
+                const host = new URL(origin).hostname.toLowerCase();
+                if (!host) continue;
+                hosts.push(host);
+                previewHosts.set(host, (previewHosts.get(host) ?? 0) + 1);
+              } catch {
+                // Ignore invalid origins; previewHtml enforces exact URL parsing.
+              }
+            }
+            try {
+              return await deps.browserDriver!.previewHtml!(opts);
+            } finally {
+              for (const host of hosts) {
+                const next = (previewHosts.get(host) ?? 1) - 1;
+                if (next <= 0) previewHosts.delete(host);
+                else previewHosts.set(host, next);
+              }
+            }
+          },
+        }
       : {}),
     demoTools: config.demoTools ?? config.mode === "faux",
     workspaces,
@@ -741,8 +765,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     }
     service.watched = (sessionId) => live.viewerCount(sessionId) > 0;
     browserRef.current = { browser: service, takeovers };
-    // The proxy lets the browser out only while someone is using it.
-    egress.setBrowserGate(() => service.inUse());
+    // The proxy lets the browser out only while someone is using it or an active Canvas preview fetches an allowed CDN host.
+    egress.setBrowserGate((host) => service.inUse() || (previewHosts.get(host) ?? 0) > 0);
     adapter.onSessionsDeleting = (ids) => {
       void locationService.cancelPendingForSessions(ids);
       takeovers.cancelForSessions(ids);

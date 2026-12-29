@@ -96,7 +96,7 @@ async function resolveWorkspacePath(
 async function execInEnv(
   env: ExecutionEnv,
   command: readonly string[],
-  timeout: number,
+  timeoutMs: number,
   context: Parameters<ExecutionEnv["exec"]>[2],
 ): Promise<{ stdout: string; stderr: string }> {
   let stdout = "";
@@ -104,7 +104,7 @@ async function execInEnv(
   const result = await env.exec(
     command,
     {
-      timeout,
+      timeout: timeoutMs / 1000,
       onOutput: (text, _ctx, info) => {
         if (info.stream === "stdout") stdout += text;
         else stderr += text;

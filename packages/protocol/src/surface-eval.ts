@@ -176,3 +176,113 @@ export function resolveContext(context: unknown, ctx: EvalContext): Record<strin
   for (const [k, v] of Object.entries(context as Json)) out[k] = resolveDynamic(v, ctx);
   return out;
 }
+
+interface ComponentNode {
+  id: string;
+  child?: unknown;
+  children?: unknown;
+  tabs?: unknown;
+  steps?: unknown;
+}
+
+function staticChildRefs(c: ComponentNode): string[] {
+  const out: string[] = [];
+  if (typeof c.child === "string") out.push(c.child);
+  if (Array.isArray(c.children)) {
+    for (const x of c.children) if (typeof x === "string") out.push(x);
+  } else if (c.children && typeof c.children === "object" && typeof (c.children as Json).componentId === "string") {
+    out.push((c.children as Json).componentId as string);
+  }
+  if (Array.isArray(c.tabs)) {
+    for (const t of c.tabs)
+      if (t && typeof t === "object" && typeof (t as Json).child === "string") out.push((t as Json).child as string);
+  }
+  if (Array.isArray(c.steps)) {
+    for (const s of c.steps)
+      if (s && typeof s === "object" && typeof (s as Json).child === "string") out.push((s as Json).child as string);
+  }
+  return out;
+}
+
+/**
+ * Returns every live `EvalContext` at which `targetId` renders from `"root"` across static and repeated template
+ * containers (`children: { componentId, path }`), bounded against runaway nesting or huge arrays.
+ */
+export function componentEvalContexts(
+  components: readonly ComponentNode[],
+  data: SurfaceData,
+  targetId: string,
+  limits: { maxDepth?: number; maxInstances?: number } = {},
+): EvalContext[] {
+  const byId = new Map(components.map((c) => [c.id, c]));
+  if (!byId.has(targetId)) return [];
+  const parents = new Map<string, string[]>();
+  for (const c of components) {
+    for (const ref of staticChildRefs(c)) {
+      const list = parents.get(ref);
+      if (list) list.push(c.id);
+      else parents.set(ref, [c.id]);
+    }
+  }
+  const canReach = new Set<string>([targetId]);
+  const stack = [targetId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    for (const p of parents.get(id) ?? []) {
+      if (!canReach.has(p)) {
+        canReach.add(p);
+        stack.push(p);
+      }
+    }
+  }
+  if (!canReach.has("root")) return [];
+
+  const maxDepth = limits.maxDepth ?? 40;
+  const maxInstances = limits.maxInstances ?? 5_000;
+  const out: EvalContext[] = [];
+  let visited = 0;
+
+  const walk = (id: string, scope: string | undefined, index: number | undefined, depth: number) => {
+    if (depth > maxDepth || !canReach.has(id) || out.length >= maxInstances || ++visited > maxInstances * 4) return;
+    const c = byId.get(id);
+    if (!c) return;
+    if (id === targetId) {
+      out.push({
+        data,
+        ...(scope !== undefined ? { scope } : {}),
+        ...(index !== undefined ? { index } : {}),
+      });
+    }
+    if (typeof c.child === "string") walk(c.child, scope, index, depth + 1);
+    if (Array.isArray(c.children)) {
+      for (const x of c.children) if (typeof x === "string") walk(x, scope, index, depth + 1);
+    } else if (
+      c.children &&
+      typeof c.children === "object" &&
+      typeof (c.children as Json).componentId === "string" &&
+      typeof (c.children as Json).path === "string"
+    ) {
+      const childId = (c.children as Json).componentId as string;
+      const base = absolutePath((c.children as Json).path as string, scope);
+      const items = pointerGet(data, base);
+      if (Array.isArray(items) && canReach.has(childId)) {
+        for (let i = 0; i < items.length && out.length < maxInstances && visited <= maxInstances * 4; i++) {
+          walk(childId, `${base === "/" ? "" : base}/${i}`, i, depth + 1);
+        }
+      }
+    }
+    if (Array.isArray(c.tabs)) {
+      for (const t of c.tabs)
+        if (t && typeof t === "object" && typeof (t as Json).child === "string")
+          walk((t as Json).child as string, scope, index, depth + 1);
+    }
+    if (Array.isArray(c.steps)) {
+      for (const s of c.steps)
+        if (s && typeof s === "object" && typeof (s as Json).child === "string")
+          walk((s as Json).child as string, scope, index, depth + 1);
+    }
+  };
+
+  walk("root", undefined, undefined, 0);
+  return out;
+}

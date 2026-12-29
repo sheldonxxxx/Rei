@@ -991,6 +991,8 @@ export class TabRelay {
       await this.#chrome.tabs.remove(tabId).catch(() => undefined);
       return;
     }
+    // Let popups opened during human takeover (e.g. "Sign in with" flows) run natively without debugger attachment.
+    if (this.#tabs.get(opener)?.takeover === true) return;
     try {
       await this.#attach(tabId);
     } catch {

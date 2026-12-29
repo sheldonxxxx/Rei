@@ -234,6 +234,7 @@ describe("video_read tool", () => {
     const sample = join(workspaceRoot, "demo.mp4");
     await createSampleVideo(sample);
 
+    const timeouts: number[] = [];
     const mockEnv = {
       id: "mock",
       cwd: workspaceRoot,
@@ -246,9 +247,12 @@ describe("video_read tool", () => {
       },
       exec: async (
         cmd: string | readonly string[],
-        opts: { onOutput?: (t: string, ctx: unknown, i: { stream: "stdout" | "stderr" }) => void } | undefined,
+        opts:
+          | { timeout?: number; onOutput?: (t: string, ctx: unknown, i: { stream: "stdout" | "stderr" }) => void }
+          | undefined,
         ctx: unknown,
       ) => {
+        if (typeof opts?.timeout === "number") timeouts.push(opts.timeout);
         const argv = Array.isArray(cmd) ? (cmd as string[]) : [String(cmd)];
         const { stdout, stderr } = await execFileAsync(argv[0]!, argv.slice(1));
         if (stdout) opts?.onOutput?.(stdout, ctx, { stream: "stdout" });
@@ -305,6 +309,7 @@ describe("video_read tool", () => {
     expect(read.isError).toBeFalsy();
     expect(read.output.some((item: { type: string }) => item.type === "image")).toBe(true);
     expect(extractAudioMarkers((read.output[0] as { text: string }).text)).toHaveLength(1);
+    expect(timeouts).toEqual([15, 15, 30, 30]);
 
     await media.dispose();
     db.close();

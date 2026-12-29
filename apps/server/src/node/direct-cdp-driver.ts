@@ -779,7 +779,7 @@ export class DirectCdpDriver implements BrowserDriver {
 
   async #onPopup(tab: OpenedTab, openerTabId: string): Promise<void> {
     const opener = this.#byTab.get(openerTabId);
-    if (!opener) return;
+    if (!opener || opener.dialogMode === "ask") return;
     await sleep(250);
     const url = tab.url === "about:blank" ? "" : tab.url;
     await this.#opts.source.close(tab.tabId).catch(this.#tolerated);
@@ -1615,7 +1615,7 @@ export class DirectCdpDriver implements BrowserDriver {
     const kind = (typeof params.type === "string" ? params.type : "alert") as DialogKind;
     const message = typeof params.message === "string" ? params.message : "";
     if (win.dialogMode === "auto") {
-      const accepted = kind === "alert";
+      const accepted = kind === "alert" || kind === "beforeunload";
       await this.#send(win, "Page.handleJavaScriptDialog", { accept: accepted }).catch(this.#tolerated);
       this.#emit({ type: "dialog", key: win.key, kind, message, defaultPrompt: null, handled: true, accepted });
       return;
@@ -1645,6 +1645,7 @@ export class DirectCdpDriver implements BrowserDriver {
       ...(typeof params.frameId === "string" ? { frameId: params.frameId } : {}),
     };
     if (win.uploadChooser?.(opened)) return;
+    if (win.dialogMode === "ask") return;
     this.#emit({
       type: "note",
       key: win.key,
@@ -2243,8 +2244,35 @@ export class DirectCdpDriver implements BrowserDriver {
       if (!el || el.nodeType !== 1 || !el.isConnected) return { stale: true };
       if (arg.scroll) {
         const before = el.getBoundingClientRect();
-        if (before.top < 0 || before.left < 0 || before.bottom > innerHeight || before.right > innerWidth) {
-          try { el.scrollIntoView({ block: "center", inline: "center" }); } catch {}
+        let clipLeft = 0;
+        let clipTop = 0;
+        let clipRight = innerWidth;
+        let clipBottom = innerHeight;
+        let anc = el.parentElement ?? (el.getRootNode && el.getRootNode().host) ?? null;
+        while (anc && anc !== document.documentElement && anc !== document.body && anc.nodeType === 1) {
+          const cs = getComputedStyle(anc);
+          const ox = cs.overflowX;
+          const oy = cs.overflowY;
+          const clips =
+            ox === "auto" ||
+            ox === "scroll" ||
+            ox === "hidden" ||
+            ox === "clip" ||
+            oy === "auto" ||
+            oy === "scroll" ||
+            oy === "hidden" ||
+            oy === "clip";
+          if (clips) {
+            const ar = anc.getBoundingClientRect();
+            clipLeft = Math.max(clipLeft, ar.left);
+            clipTop = Math.max(clipTop, ar.top);
+            clipRight = Math.min(clipRight, ar.right);
+            clipBottom = Math.min(clipBottom, ar.bottom);
+          }
+          anc = anc.parentElement ?? (anc.getRootNode && anc.getRootNode().host) ?? null;
+        }
+        if (before.top < clipTop || before.left < clipLeft || before.bottom > clipBottom || before.right > clipRight) {
+          try { el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {}
         }
       }
       const style = getComputedStyle(el);
@@ -2297,7 +2325,7 @@ export class DirectCdpDriver implements BrowserDriver {
     doc: FrameDoc,
     world: IsolatedWorld,
     backendNodeId: number,
-  ): Promise<{ coveringElement: string } | undefined> {
+  ): Promise<{ coveringElement: string } | { offScreen: true } | { point: HumanPoint } | undefined> {
     try {
       const result = (await this.#callOn(
         win,
@@ -2305,11 +2333,6 @@ export class DirectCdpDriver implements BrowserDriver {
         world,
         backendNodeId,
         `function() {
-          const rect = this.getBoundingClientRect();
-          const x = Math.round(rect.left + rect.width / 2);
-          const y = Math.round(rect.top + rect.height / 2);
-          const top = document.elementFromPoint(x, y);
-          if (!top) return null;
           const contains = (root, node) => {
             for (let n = node; n; ) {
               if (n === root) return true;
@@ -2318,15 +2341,55 @@ export class DirectCdpDriver implements BrowserDriver {
             }
             return false;
           };
-          if (contains(this, top) || contains(top, this)) return null;
+          const pierce = (x, y) => {
+            let top = document.elementFromPoint(x, y);
+            if (!top) return null;
+            const seen = new Set();
+            while (top && !seen.has(top)) {
+              seen.add(top);
+              const root = top.shadowRoot;
+              if (root && typeof root.elementFromPoint === "function") {
+                const inner = root.elementFromPoint(x, y);
+                if (inner && inner !== top) { top = inner; continue; }
+              }
+              const ownRoot = this.getRootNode ? this.getRootNode() : null;
+              if (ownRoot && ownRoot.nodeType === 11 && ownRoot.host === top && typeof ownRoot.elementFromPoint === "function") {
+                const inner = ownRoot.elementFromPoint(x, y);
+                if (inner && inner !== top) { top = inner; continue; }
+              }
+              break;
+            }
+            return top;
+          };
+          const rawRects = this.getClientRects ? Array.from(this.getClientRects()) : [];
+          const rects = rawRects.filter((r) => r.width > 0 && r.height > 0);
+          if (rects.length === 0) rects.push(this.getBoundingClientRect());
+          let firstTop = null;
+          let sawAnyPoint = false;
+          for (const rect of rects) {
+            const x = Math.round(rect.left + rect.width / 2);
+            const y = Math.round(rect.top + rect.height / 2);
+            const top = pierce(x, y);
+            if (!top) continue;
+            sawAnyPoint = true;
+            if (contains(this, top) || (top.tagName === "LABEL" && top.control === this)) {
+              return { x, y };
+            }
+            if (!firstTop) firstTop = top;
+          }
+          if (!sawAnyPoint) return { offScreen: true };
+          const top = firstTop;
           const tag = top.tagName.toLowerCase();
           const id = top.id ? "#" + top.id : "";
           const classes = top.classList && top.classList.length > 0 ? "." + Array.from(top.classList).slice(0, 2).join(".") : "";
           const label = String(top.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 60);
           return { coveringElement: "<" + tag + id + classes + (label ? ' "' + label + '"' : "") + ">" };
         }`,
-      )) as { coveringElement?: string } | null;
-      return result?.coveringElement ? { coveringElement: result.coveringElement } : undefined;
+      )) as { coveringElement?: string; offScreen?: boolean; x?: number; y?: number } | null;
+      if (!result) return undefined;
+      if (result.offScreen) return { offScreen: true };
+      if (typeof result.x === "number" && typeof result.y === "number") return { point: { x: result.x, y: result.y } };
+      return result.coveringElement ? { coveringElement: result.coveringElement } : undefined;
     } catch {
       return undefined;
     }
@@ -2528,12 +2591,21 @@ export class DirectCdpDriver implements BrowserDriver {
   ): Promise<HumanPoint> {
     const state = await this.#elementState(win, doc, world, backendNodeId, { scroll: true });
     this.#checkState(win, state);
+    let point: HumanPoint;
     if (options.checkCovered !== false) {
       const covered = await this.#covered(win, doc, world, backendNodeId);
-      if (covered)
+      if (covered && "offScreen" in covered) throw new BrowserActionError({ reason: "off-screen" }, win.url);
+      if (covered && "coveringElement" in covered)
         throw new BrowserActionError({ reason: "covered", coveringElement: covered.coveringElement }, win.url);
+      if (covered && "point" in covered) {
+        const offset = await this.#frameOffset(win, doc);
+        point = { x: Math.round(offset.x + covered.point.x), y: Math.round(offset.y + covered.point.y) };
+      } else {
+        point = await this.#absoluteCenter(win, doc, state.rect!);
+      }
+    } else {
+      point = await this.#absoluteCenter(win, doc, state.rect!);
     }
-    const point = await this.#absoluteCenter(win, doc, state.rect!);
     if (options.human) {
       await this.#movePointerHuman(win, point, signal);
       this.#throwIfAborted(win, signal);
@@ -2741,6 +2813,37 @@ export class DirectCdpDriver implements BrowserDriver {
           if (state.readOnly) throw new BrowserActionError({ reason: "read-only" }, win.url);
           if (slowly) return this.#typeSlowly(win, target, world, state, text, submit, slowly, signal, beat);
           if (!state.fillable) throw new BrowserActionError({ reason: "not-fillable" }, win.url);
+          const directFormats: Record<string, string> = {
+            date: "YYYY-MM-DD",
+            time: "HH:MM",
+            "datetime-local": "YYYY-MM-DDTHH:MM",
+            month: "YYYY-MM",
+            week: "YYYY-Www",
+          };
+          if (state.tag === "input" && state.type && state.type in directFormats) {
+            await this.#send(win, "DOM.focus", { backendNodeId }, doc.sessionId);
+            const setRes = (await this.#callOn(
+              win,
+              doc,
+              world,
+              backendNodeId,
+              `function(value) {
+                this.value = value;
+                if (value !== "" && this.value === "") return { invalid: true };
+                this.dispatchEvent(new Event("input", { bubbles: true }));
+                this.dispatchEvent(new Event("change", { bubbles: true }));
+                return { invalid: false };
+              }`,
+              [text],
+            )) as { invalid?: boolean } | null;
+            if (setRes?.invalid) {
+              throw new Error(
+                `Invalid value for <input type="${state.type}">; expected format ${directFormats[state.type]}.`,
+              );
+            }
+            if (submit) await this.#sendKey(win, "Enter");
+            return;
+          }
           const human = this.#humanInput();
           if (human) {
             const normalized = this.#humanText(text);
@@ -2890,7 +2993,7 @@ export class DirectCdpDriver implements BrowserDriver {
               doc,
               world,
               backendNodeId,
-              `function() { try { this.scrollIntoView({ block: "center", inline: "center" }); } catch {} }`,
+              `function() { try { this.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); } catch {} }`,
             );
           },
           { focus: false },
@@ -3476,6 +3579,7 @@ export class DirectCdpDriver implements BrowserDriver {
     if (!win) return;
     win.dialogMode = mode;
     this.#setSavePickerActive(win, mode === "auto");
+    void this.#send(win, "Page.setInterceptFileChooserDialog", { enabled: mode === "auto" }).catch(this.#tolerated);
     if (mode === "ask") {
       win.downloadsFromPage.abortActive("The download stopped because the user took over the browser.");
     }
@@ -3483,7 +3587,9 @@ export class DirectCdpDriver implements BrowserDriver {
     if (mode === "auto" && win.dialog) {
       const dialog = win.dialog;
       win.dialog = undefined;
-      void this.#send(win, "Page.handleJavaScriptDialog", { accept: dialog.kind === "alert" }).catch(this.#tolerated);
+      void this.#send(win, "Page.handleJavaScriptDialog", {
+        accept: dialog.kind === "alert" || dialog.kind === "beforeunload",
+      }).catch(this.#tolerated);
     }
   }
 

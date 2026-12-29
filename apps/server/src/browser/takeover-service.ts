@@ -181,6 +181,7 @@ export class TakeoverService {
       reason,
       url: page?.url ?? null,
       title: page?.title ?? null,
+      deviceId: this.#browser.deviceOf(sessionId) ?? null,
       runId: running?.id ?? null,
       ttlMs: this.#cfg.requestTtlMs,
     });
@@ -203,10 +204,21 @@ export class TakeoverService {
     if (!this.#browser.hasWindow(sessionId)) {
       // The window went away while the request waited (an eviction cannot happen to it; a browser restart can).
       if (open?.url) {
+        const session = this.#store.sessions.getSessionRow(sessionId);
+        const device = open.device_id ?? undefined;
+        if (!device && session?.browser_device) {
+          throw new HttpError(409, "no_window", "That device is not lending its browser right now.");
+        }
         try {
-          await this.#browser.reopen(sessionId, open.url);
+          await this.#browser.reopen(sessionId, open.url, device);
         } catch {
-          throw new HttpError(409, "no_window", "The browser window could not be opened right now.");
+          throw new HttpError(
+            409,
+            "no_window",
+            device
+              ? "That device is not lending its browser right now."
+              : "The browser window could not be opened right now.",
+          );
         }
       } else {
         throw new HttpError(409, "no_window", "This chat has no browser window.");

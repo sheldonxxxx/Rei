@@ -620,7 +620,11 @@ function TabsNode({
   const tabs = Array.isArray(c.tabs) ? (c.tabs as Json[]) : [];
   const [value, setValue] = useState("0");
   if (tabs.length === 0) return null;
-  const ctx = { data: e.data, ...(scope !== undefined ? { scope } : {}) };
+  const ctx = {
+    data: e.data,
+    ...(scope !== undefined ? { scope } : {}),
+    ...(index !== undefined ? { index } : {}),
+  };
   return (
     <Tabs value={value} onValueChange={setValue} className="srf-tabs">
       <TabsList>
@@ -659,7 +663,11 @@ function ButtonNode({
   const event = (c.action as Json | undefined)?.event as Json | undefined;
   const isMutate = String(event?.name ?? "") === "rei:mutate";
   const canTrigger = isMutate ? !!e.mutate : e.canSendAction;
-  const ctx = { data: e.data, ...(scope !== undefined ? { scope } : {}) };
+  const ctx = {
+    data: e.data,
+    ...(scope !== undefined ? { scope } : {}),
+    ...(index !== undefined ? { index } : {}),
+  };
   const blocked = failingChecks(c as Json, ctx);
   const disabled = !e.interactive || !event || !canTrigger || busy || blocked.length > 0;
   async function press() {
@@ -1009,7 +1017,11 @@ function StepsForm({
   const [error, setError] = useState<string | null>(null);
   const [sentNow, setSentNow] = useState(false);
   const event = (c.action as Json | undefined)?.event as Json | undefined;
-  const ctx = { data: e.data, ...(scope !== undefined ? { scope } : {}) };
+  const ctx = {
+    data: e.data,
+    ...(scope !== undefined ? { scope } : {}),
+    ...(index !== undefined ? { index } : {}),
+  };
   const title = c.title !== undefined ? resolveText(c.title, ctx) : undefined;
   const sent = sentNow || !!ctxValue.submitted?.(e.surface.surfaceId, c.id);
   if (steps.length === 0) return null;

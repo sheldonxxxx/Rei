@@ -280,4 +280,124 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
       runningSpy.mockRestore();
     }
   });
+
+  it("resumes eligible feeds on unarchive/restore, restores undone feed values, and runs due feeds without doubling", async () => {
+    server = await startSignedIn();
+    const { spaces, store } = server.host.plane;
+    const created = spaces.create({
+      title: "Feed Lifecycle",
+      components: [
+        { id: "root", component: "Column", children: ["t"] },
+        { id: "t", component: "Text", text: { "@path": "/val" } },
+      ],
+      dataModel: { val: "initial" },
+      context: { actorKind: "user", actorId: null },
+    });
+    const spaceId = created.space.id;
+
+    let fetchCount = 0;
+    let slowRelease: (() => void) | undefined;
+    const slowGate = new Promise<void>((resolve) => {
+      slowRelease = resolve;
+    });
+    const origCall = server.host.plane.mcp.call.bind(server.host.plane.mcp);
+    const listSpy = vi.spyOn(server.host.plane.mcp, "list").mockResolvedValue([{ id: "c1", name: "Mock" } as never]);
+    const toolsSpy = vi.spyOn(server.host.plane.mcp, "tools").mockResolvedValue({
+      tools: [
+        {
+          name: "read",
+          description: "read",
+          inputSchema: {},
+          annotations: { readOnlyHint: true },
+          effectiveClass: "read_external",
+        },
+        {
+          name: "fast",
+          description: "fast",
+          inputSchema: {},
+          annotations: { readOnlyHint: true },
+          effectiveClass: "read_external",
+        },
+      ],
+    } as never);
+    const feeds = server.host.plane.spaceFeeds!;
+    try {
+      store.db.run(
+        `INSERT INTO space_feeds (id, space_id, target_path, source_kind, config_json, interval_sec, status, failures, created_at, updated_at)
+         VALUES ('fd_ok', ?, '/val', 'connector_tool', ?, 60, 'idle', 0, 1, 1),
+                ('fd_broken', ?, '/broken', 'connector_tool', ?, 60, 'paused', 8, 1, 1)`,
+        spaceId,
+        JSON.stringify({ connectorId: "c1", tool: "read", args: {} }),
+        spaceId,
+        JSON.stringify({ connectorId: "c1", tool: "read", args: {} }),
+      );
+      // Archive pauses both; unarchive resumes only the healthy feed.
+      spaces.updateMetadata(spaceId, { status: "archived" });
+      expect(store.db.get<{ status: string }>("SELECT status FROM space_feeds WHERE id = 'fd_ok'")?.status).toBe(
+        "paused",
+      );
+      spaces.updateMetadata(spaceId, { status: "active" });
+      expect(store.db.get<{ status: string }>("SELECT status FROM space_feeds WHERE id = 'fd_ok'")?.status).toBe(
+        "idle",
+      );
+      expect(store.db.get<{ status: string }>("SELECT status FROM space_feeds WHERE id = 'fd_broken'")?.status).toBe(
+        "paused",
+      );
+
+      // Trash pauses healthy feed; restore resumes it.
+      spaces.trash(spaceId);
+      expect(store.db.get<{ status: string }>("SELECT status FROM space_feeds WHERE id = 'fd_ok'")?.status).toBe(
+        "paused",
+      );
+      spaces.restore(spaceId);
+      expect(store.db.get<{ status: string }>("SELECT status FROM space_feeds WHERE id = 'fd_ok'")?.status).toBe(
+        "idle",
+      );
+
+      // Undo restores data to "initial"; refreshing with the same upstream value puts "synced" back.
+      server.host.plane.mcp.call = async () => ({
+        isError: false,
+        text: '"synced"',
+        structured: "synced",
+        truncated: false,
+      });
+      await feeds.refresh(spaceId, "fd_ok");
+      expect(spaces.get(spaceId).dataModel.val).toBe("synced");
+      spaces.restoreRevision(spaceId, 1, { actorKind: "user", actorId: null });
+      expect(spaces.get(spaceId).dataModel.val).toBe("initial");
+      await feeds.refresh(spaceId, "fd_ok");
+      expect(spaces.get(spaceId).dataModel.val).toBe("synced");
+
+      // Overlapping tickDue with a slow feed runs sibling feed exactly once.
+      store.db.run(
+        `INSERT INTO space_feeds (id, space_id, target_path, source_kind, config_json, interval_sec, status, failures, created_at, updated_at)
+         VALUES ('fd_fast', ?, '/fast', 'connector_tool', ?, 60, 'idle', 0, 1, 1)`,
+        spaceId,
+        JSON.stringify({ connectorId: "c1", tool: "fast", args: {} }),
+      );
+      store.db.run("UPDATE space_feeds SET last_synced_at = 0, next_attempt_at = 0 WHERE id IN ('fd_ok', 'fd_fast')");
+      const counts = { ok: 0, fast: 0 };
+      server.host.plane.mcp.call = async (_id, toolName) => {
+        if (toolName === "read") {
+          counts.ok++;
+          fetchCount++;
+          await slowGate;
+          return { isError: false, text: '"slow"', structured: "slow", truncated: false };
+        }
+        counts.fast++;
+        return { isError: false, text: '"fast"', structured: "fast", truncated: false };
+      };
+      const tick1 = feeds.tickDue();
+      await new Promise((r) => setTimeout(r, 20));
+      await feeds.tickDue();
+      slowRelease!();
+      await tick1;
+      expect(counts).toEqual({ ok: 1, fast: 1 });
+      expect(fetchCount).toBe(1);
+    } finally {
+      server.host.plane.mcp.call = origCall;
+      listSpy.mockRestore();
+      toolsSpy.mockRestore();
+    }
+  });
 });

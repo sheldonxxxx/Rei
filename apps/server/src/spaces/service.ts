@@ -36,6 +36,7 @@ import { checkComponent, checkMessages, checkSurface } from "../surfaces/validat
 import { HttpError, Invalid, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { detectCanvasCdnHosts, normalizeCanvasFallback, validateCanvasHtml } from "./canvas.ts";
+import { FEED_FAILURES_BEFORE_PAUSE } from "./feeds.ts";
 import { applyDataOps } from "./pointer.ts";
 
 export const SPACE_TRASH_KEEP_MS = 30 * 86_400_000;
@@ -43,6 +44,16 @@ export const SPACE_TITLE_MAX = 200;
 export const SPACE_DESC_MAX = 500;
 export const SPACE_TAGS_MAX = 20;
 export const SPACE_TAG_MAX_CHARS = 40;
+
+function validateCanvasDataModel(dataModel: unknown): void {
+  if (!dataModel || typeof dataModel !== "object" || Array.isArray(dataModel)) {
+    throw new SpaceValidationError(["Data model must be a JSON object."]);
+  }
+  const size = new TextEncoder().encode(JSON.stringify(dataModel)).length;
+  if (size > SURFACE_LIMITS.dataBytes) {
+    throw new SpaceValidationError([`Data model is ${size} bytes (max ${SURFACE_LIMITS.dataBytes} bytes).`]);
+  }
+}
 
 export interface SpaceRow {
   id: string;
@@ -681,6 +692,7 @@ export class SpaceService {
     if (viewKind === "canvas") {
       const checked = validateCanvasHtml(input.canvasHtml ?? defaultBlankCanvasHtml(title));
       if (!checked.ok) throw new SpaceValidationError(checked.errors);
+      validateCanvasDataModel(dataModel);
       canvasHtml = checked.html;
       components = input.components ?? [{ id: "root", component: "Column", children: [] }];
       fallback = normalizeCanvasFallback(input.fallback, title, description, dataModel);
@@ -800,6 +812,7 @@ export class SpaceService {
         } else {
           nextCanvasHtml = defaultBlankCanvasHtml(nextTitle);
         }
+        validateCanvasDataModel(nextData);
         nextFallback = normalizeCanvasFallback(
           input.fallback ??
             (input.title === undefined && input.dataOps && !input.canvasHtml ? row.fallback_text : undefined),
@@ -855,6 +868,8 @@ export class SpaceService {
       );
       if (nextStatus === "archived") {
         this.#db.run("UPDATE space_feeds SET status = 'paused', updated_at = ? WHERE space_id = ?", now, id);
+      } else if (row.status === "archived" && nextStatus === "active") {
+        this.#resumeEligibleFeeds(id, now);
       }
       this.#db.run(
         `INSERT INTO space_revisions (
@@ -919,10 +934,7 @@ export class SpaceService {
         const errors = validateSpaceA2ui(id, components, nextData);
         if (errors.length > 0) throw new SpaceValidationError(errors);
       } else {
-        const size = new TextEncoder().encode(JSON.stringify(nextData)).length;
-        if (size > SURFACE_LIMITS.dataBytes) {
-          throw new SpaceValidationError([`Data model is ${size} bytes (max ${SURFACE_LIMITS.dataBytes} bytes).`]);
-        }
+        validateCanvasDataModel(nextData);
       }
 
       const nextFallback =
@@ -1020,6 +1032,8 @@ export class SpaceService {
       );
       if (nextStatus === "archived") {
         this.#db.run("UPDATE space_feeds SET status = 'paused', updated_at = ? WHERE space_id = ?", now, id);
+      } else if (row.status === "archived" && nextStatus === "active") {
+        this.#resumeEligibleFeeds(id, now);
       }
       this.#reindexFts({
         id,
@@ -1153,12 +1167,27 @@ export class SpaceService {
       if (!row || row.trashed_at === null) throw notFound("Trashed Space not found.");
       const now = this.#now();
       this.#db.run("UPDATE spaces SET trashed_at = NULL, updated_at = ? WHERE id = ?", now, id);
+      if (row.status === "active") this.#resumeEligibleFeeds(id, now);
       const restored = this.row(id)!;
       this.#reindexFts(restored);
       return this.#toDetail(restored);
     });
     this.#emit(id);
     return detail;
+  }
+
+  #resumeEligibleFeeds(spaceId: string, now: number): void {
+    this.#db.run(
+      `UPDATE space_feeds
+       SET status = CASE WHEN last_error IS NOT NULL THEN 'error' ELSE 'idle' END,
+           updated_at = ?
+       WHERE space_id = ?
+         AND status = 'paused'
+         AND failures < ?`,
+      now,
+      spaceId,
+      FEED_FAILURES_BEFORE_PAUSE,
+    );
   }
 
   purge(id: string): void {

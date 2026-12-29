@@ -278,7 +278,7 @@ export interface BrowserDriver {
     key: string,
     options?: { annotate?: boolean },
   ): Promise<{ data: string; mimeType: "image/jpeg"; labels?: ScreenshotLabel[] }>;
-  /** "auto": accept alerts, dismiss the rest, tell the service. "ask": wait for `handleDialog` (a takeover). */
+  /** "auto": accept alerts and beforeunload, dismiss the rest, tell the service. "ask": wait for `handleDialog` (a takeover). */
   setDialogMode(key: string, mode: "auto" | "ask"): void;
   /** Marks a window's tab as in (or out of) a human takeover, for device-side cards and notifications. */
   setTakeover?(key: string, info: { active: boolean; reason?: string | null; agent?: string }): void;

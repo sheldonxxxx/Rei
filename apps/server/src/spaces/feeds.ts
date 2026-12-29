@@ -10,6 +10,7 @@ import {
 } from "@rei/protocol";
 import type { Db } from "../db/db.ts";
 import { type McpService, type ToolDefinition, toolDefinition } from "../mcp/service.ts";
+import { canonicalJson } from "../policy/decision.ts";
 import { GLOBAL_STREAM } from "../store/events.ts";
 import type { AppStore } from "../store/store.ts";
 import { badRequest, HttpError, Invalid, notFound } from "../util/errors.ts";
@@ -222,10 +223,8 @@ export class SpaceFeedRunner {
          AND COALESCE(f.next_attempt_at, f.last_synced_at + f.interval_sec * 1000, 0) <= ?`,
       now,
     );
-    for (const row of rows) {
-      if (this.#running.has(row.id)) continue;
-      await this.#syncRow(row).catch(() => {});
-    }
+    const due = rows.filter((row) => !this.#running.has(row.id));
+    await Promise.allSettled(due.map((row) => this.#syncRow(row)));
   }
 
   #getFeed(spaceId: string, feedId: string): SpaceFeed {
@@ -370,20 +369,29 @@ export class SpaceFeedRunner {
       const digest = await hashPayload(nextValue);
       const syncedAt = this.#store.clock.now();
 
-      if (digest !== row.last_hash) {
-        const latest = this.#spaces.liveRow(row.space_id);
-        if (latest && latest.status === "active") {
-          this.#spaces.update(row.space_id, {
-            baseRevision: latest.revision,
-            dataOps: [{ op: "set", path: row.target_path, value: nextValue }],
-            summary: `Feed synced ${row.target_path}`,
-            context: {
-              actorKind: "feed",
-              actorId: row.id,
-              hadOutsideContent: true,
-            },
-          });
-        }
+      const latest = this.#spaces.liveRow(row.space_id);
+      if (latest?.status !== "active") {
+        this.#db.run("UPDATE space_feeds SET status = 'paused', updated_at = ? WHERE id = ?", syncedAt, row.id);
+        return this.#getFeed(row.space_id, row.id);
+      }
+      let currentValue: unknown;
+      try {
+        currentValue = pointerGet(JSON.parse(latest.data_model_json), row.target_path);
+      } catch {
+        currentValue = undefined;
+      }
+      const needsWrite = currentValue === undefined || canonicalJson(currentValue) !== canonicalJson(nextValue);
+      if (needsWrite) {
+        this.#spaces.update(row.space_id, {
+          baseRevision: latest.revision,
+          dataOps: [{ op: "set", path: row.target_path, value: nextValue }],
+          summary: `Feed synced ${row.target_path}`,
+          context: {
+            actorKind: "feed",
+            actorId: row.id,
+            hadOutsideContent: true,
+          },
+        });
       }
 
       this.#db.run(
@@ -394,7 +402,7 @@ export class SpaceFeedRunner {
         row.id,
       );
       // The same value again is no news: open clients would load the whole Space to show nothing new.
-      if (digest !== row.last_hash || row.status !== "idle")
+      if (needsWrite || digest !== row.last_hash || row.status !== "idle")
         this.#store.events.append(GLOBAL_STREAM, { type: "spaces.changed", spaceId: row.space_id });
       return this.#getFeed(row.space_id, row.id);
     } catch (error) {

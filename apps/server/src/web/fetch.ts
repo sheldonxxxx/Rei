@@ -12,8 +12,8 @@ export const MAX_URL_CHARS = 2_000;
 const STEP_ID_HEADER = "x-rei-step-id";
 const PORTS = new Set(["", "80", "443"]);
 
-/** The URL a fetch is allowed to start from: http(s), no credentials, ports 80 and 443 only, no fragment. */
-export function parseFetchUrl(text: string): URL {
+/** The URL a fetch or browser navigation is allowed to start from: http(s), no credentials, ports 80 and 443 only. */
+export function parseFetchUrl(text: string, options?: { keepHash?: boolean }): URL {
   if (typeof text !== "string" || text.length > MAX_URL_CHARS)
     throw new WebError("That is not a URL web_fetch can read.");
   let url: URL;
@@ -28,7 +28,7 @@ export function parseFetchUrl(text: string): URL {
     throw new WebError("Addresses with a user name or password in them are not fetched.");
   if (!PORTS.has(url.port)) throw new WebError("Only ports 80 and 443 can be fetched.");
   if (url.hostname === "") throw new WebError("That address has no host.");
-  url.hash = "";
+  if (!options?.keepHash) url.hash = "";
   return url;
 }
 

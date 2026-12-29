@@ -269,4 +269,17 @@ describe("numbered schema steps", () => {
       db.close();
     }
   });
+
+  it("adds takeovers.device_id when migration 7 runs on an existing database", () => {
+    const db = openSqliteDb(":memory:");
+    try {
+      initializeDatabase(db, () => 1);
+      db.exec("ALTER TABLE takeovers DROP COLUMN device_id");
+      db.run("DELETE FROM schema_migrations WHERE id = 7");
+      expect(initializeDatabase(db, () => 2)).toBe(false);
+      expect(db.all<{ name: string }>("PRAGMA table_info(takeovers)").map((c) => c.name)).toContain("device_id");
+    } finally {
+      db.close();
+    }
+  });
 });

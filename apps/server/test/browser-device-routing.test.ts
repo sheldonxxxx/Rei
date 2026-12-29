@@ -396,4 +396,30 @@ describe("a device's browser in a chat", () => {
     expect((await s.client.call("DELETE", `/api/sessions/${deletedChat}`)).status).toBe(200);
     expect(device.takeovers.at(-1)).toMatchObject({ key: deletedChat, active: false });
   });
+
+  it("reopens a pending device takeover on that device after restart instead of Rei's browser", async () => {
+    const { s, device, deviceId, label } = await boot();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: MAIL, on: label });
+    await callTool(s, id, "browser_takeover", { reason: "Complete MFA" });
+    const row = s.host.plane.store.db.get<{ id: string; device_id: string | null }>(
+      "SELECT id, device_id FROM takeovers WHERE session_id = ?",
+      id,
+    );
+    expect(row?.device_id).toBe(deviceId);
+
+    // Simulate server restart losing in-memory windows while the pending DB takeover survives.
+    device.wins.clear();
+    await s.host.plane.browser!.service.closeSession(id);
+    // Clear the cancellation caused by closeSession to mimic an ungraceful process restart.
+    s.host.plane.store.db.run(
+      "UPDATE takeovers SET status = 'pending', ended_at = NULL, note = NULL WHERE id = ?",
+      row!.id,
+    );
+    const res = await s.client.post(`/api/sessions/${id}/browser/takeover`, {});
+    expect(res.status).toBe(200);
+    expect(device.hasWindow(id)).toBe(true);
+    expect(s.fake.hasWindow(id)).toBe(false);
+  });
 });

@@ -296,7 +296,7 @@ describe("the live view", () => {
     expect(s.fake.inputs.get(id)).toHaveLength(5);
   });
 
-  it("Backspace goes back when nothing is being edited, and deletes when a field is focused", async () => {
+  it("forwards Backspace directly without navigating back and preserves FIFO input ordering", async () => {
     const { s, port, id } = await boot();
     await callTool(s, id, "browser_takeover", { reason: "Sign in" });
     const c = connect(port, id, authed(s, port));
@@ -309,14 +309,13 @@ describe("the live view", () => {
     s.fake.focusedFieldValue = null;
     bs("down");
     bs("up");
-    await waitFor(() => s.fake.count("navigate") === 1);
-    expect(s.fake.inputs.get(id) ?? []).toEqual([]); // not forwarded as a key
-
-    s.fake.focusedFieldValue = { role: "textbox", name: "Name" };
-    bs("down");
-    bs("up");
-    await waitFor(() => (s.fake.inputs.get(id) ?? []).length === 2);
-    expect(s.fake.count("navigate")).toBe(1);
+    c.send({ type: "text", text: "a" });
+    await waitFor(() => (s.fake.inputs.get(id) ?? []).length === 3);
+    expect(s.fake.count("navigate")).toBe(0);
+    const sent = s.fake.inputs.get(id)!;
+    expect(sent[0]).toMatchObject({ type: "key", action: "down", key: "Backspace" });
+    expect(sent[1]).toMatchObject({ type: "key", action: "up", key: "Backspace" });
+    expect(sent[2]).toMatchObject({ type: "text", text: "a" });
   });
 
   it("records what you did in a takeover but never what you typed", async () => {

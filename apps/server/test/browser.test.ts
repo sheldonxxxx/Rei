@@ -1859,4 +1859,27 @@ describe("the browser tools", () => {
       expect(unfence(captured.text).body).toContain("https://shop.example/cart");
     });
   });
+
+  it("preserves URL fragments in browser_open and caps per-window page notes", async () => {
+    const s = await start();
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    const target = "https://shop.example/app#/section?x=1";
+    s.fake.page(target, { title: "App" });
+    await callTool(s, id, "browser_open", { url: target });
+    expect(s.fake.calls.some((c) => c === `goto ${id} ${target}`)).toBe(true);
+
+    // Emit more than MAX_WINDOW_NOTES notes; keep the newest 50 plus one omission summary.
+    for (let i = 1; i <= 55; i++) s.fake.emit({ type: "note", key: id, text: `note-${i}` });
+    const notes = s.host.plane.browser!.service.takeNotes(id);
+    expect(notes).toHaveLength(51);
+    expect(notes[0]).toBe("5 earlier page notes omitted.");
+    expect(notes[1]).toBe("note-6");
+    expect(notes[50]).toBe("note-55");
+
+    // Popup events during an active takeover do not emit "It was closed" notes.
+    await s.client.post(`/api/sessions/${id}/browser/takeover`, {});
+    s.fake.emit({ type: "popup", key: id, url: "https://oauth.example/start" });
+    expect(s.host.plane.browser!.service.takeNotes(id)).toEqual([]);
+  });
 });

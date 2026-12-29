@@ -553,4 +553,34 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
       expect(frame.indexOf("var NONCE")).toBeLessThan(frame.indexOf("evil.example"));
     }
   });
+
+  it("enforces SURFACE_LIMITS.dataBytes on Canvas Space create and update", async () => {
+    server = await startSignedIn();
+    const { spaces } = server.host.plane;
+    const huge = { blob: "x".repeat(300_000) };
+    expect(() =>
+      spaces.create({
+        title: "Too Big",
+        viewKind: "canvas",
+        canvasHtml: "<div>ok</div>",
+        dataModel: huge,
+        context: { actorKind: "user", actorId: null },
+      }),
+    ).toThrow(/bytes/i);
+
+    const okSpace = spaces.create({
+      title: "Small",
+      viewKind: "canvas",
+      canvasHtml: "<div>ok</div>",
+      dataModel: { count: 1 },
+      context: { actorKind: "user", actorId: null },
+    });
+    expect(() =>
+      spaces.update(okSpace.space.id, {
+        baseRevision: 1,
+        dataModel: huge,
+        context: { actorKind: "user", actorId: null },
+      }),
+    ).toThrow(/bytes/i);
+  });
 });
