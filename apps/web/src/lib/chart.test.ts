@@ -15,6 +15,37 @@ describe("niceTicks", () => {
     expect(flat.max).toBeGreaterThan(5);
     expect(niceTicks(Number.NaN, 3).ticks).toEqual([0, 1]);
   });
+  it("terminates with bounded strictly increasing ticks for nearly equal, tiny, extreme, or reversed inputs", () => {
+    for (const [lo, hi] of [
+      [1e16, 1e16 + 2],
+      [1_000_000, 1_000_000 + 1e-10],
+    ] as const) {
+      const r = niceTicks(lo, hi);
+      expect(r.ticks.length).toBeGreaterThanOrEqual(2);
+      expect(r.ticks.length).toBeLessThanOrEqual(20);
+      expect(r.min).toBeLessThanOrEqual(lo);
+      expect(r.max).toBeGreaterThanOrEqual(hi);
+      for (let i = 1; i < r.ticks.length; i++) expect(r.ticks[i]!).toBeGreaterThan(r.ticks[i - 1]!);
+    }
+
+    for (const [lo, hi] of [
+      [1e-15, 1e-15 + 1e-28],
+      [1e-320, 2e-320],
+      [-1e308, 1e308],
+    ] as const) {
+      const r = niceTicks(lo, hi);
+      expect(r.ticks.length).toBeGreaterThanOrEqual(2);
+      expect(r.ticks.every((t) => Number.isFinite(t))).toBe(true);
+      for (let i = 1; i < r.ticks.length; i++) expect(r.ticks[i]!).toBeGreaterThan(r.ticks[i - 1]!);
+    }
+
+    const reversed = niceTicks(10, 2);
+    expect(reversed.min).toBeLessThanOrEqual(2);
+    expect(reversed.max).toBeGreaterThanOrEqual(10);
+
+    const hugeCount = niceTicks(0, 10, 100_000);
+    expect(hugeCount.ticks.length).toBeLessThanOrEqual(200);
+  });
 });
 
 describe("valueRange", () => {
