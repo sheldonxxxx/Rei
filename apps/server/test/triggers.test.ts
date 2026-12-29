@@ -597,6 +597,26 @@ describe("trigger runs", () => {
     expect((await server.client.get(`/api/sessions/${runB.session_id}`)).status).toBe(404);
     expect((await server.client.call("DELETE", `/api/triggers/${b.id}`)).status).toBe(404);
   });
+
+  it("clears trigger_runs.last_reply when a run completes and when its chat is deleted", async () => {
+    server = await startSignedIn();
+    const t = make({ report: "never" });
+    fireAt(t);
+    const run = await finished(t.id);
+    const rowAfterRun = plane().store.db.get<{ last_reply: string | null }>(
+      "SELECT last_reply FROM trigger_runs WHERE id = ?",
+      run.id,
+    );
+    expect(rowAfterRun?.last_reply).toBeNull();
+    // Simulate a legacy row that still retained last_reply before session deletion.
+    plane().store.db.run("UPDATE trigger_runs SET last_reply = 'secret-reply-marker' WHERE id = ?", run.id);
+    await server.client.call("DELETE", `/api/sessions/${run.session_id}`);
+    const rowAfterDelete = plane().store.db.get<{ last_reply: string | null }>(
+      "SELECT last_reply FROM trigger_runs WHERE id = ?",
+      run.id,
+    );
+    expect(rowAfterDelete?.last_reply).toBeNull();
+  });
 });
 
 describe("what a trigger's runs may do without asking", () => {

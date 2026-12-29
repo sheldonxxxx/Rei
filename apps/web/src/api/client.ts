@@ -425,7 +425,13 @@ export function createApi(options: ApiOptions = {}) {
     ) => request<KnowledgePageDetail>("PUT", `/api/knowledge/pages/${enc(id)}`, { ...change, baseRevision }),
     patchKnowledgePage: (
       id: string,
-      patch: { task?: { index: number; done: boolean }; parentId?: string | null; locked?: boolean; pinned?: boolean },
+      patch: {
+        task?: { index: number; done: boolean };
+        baseRevision?: number;
+        parentId?: string | null;
+        locked?: boolean;
+        pinned?: boolean;
+      },
     ) => request<KnowledgePageDetail>("PATCH", `/api/knowledge/pages/${enc(id)}`, patch),
     restoreKnowledgeRevision: (id: string, revision: number, baseRevision: number) =>
       post<KnowledgePageDetail>(`/api/knowledge/pages/${enc(id)}/restore-revision`, { revision, baseRevision }),

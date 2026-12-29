@@ -2,6 +2,7 @@
 // The scheduler decides WHEN; this decides WHAT. Everything here is rows in the app store plus two calls out: the host
 // (kick a session, tell the home conversation) and the skill lookup.
 import { TRIGGER_LIMITS, type TriggerAction, type TriggerMessage, type TriggerRunEvent } from "@rei/protocol";
+import { triggerItemId } from "../conversation/runs.ts";
 import { type DeviceWorkspaces, offlineText } from "../devices/exec-backend.ts";
 import { suggestionsLine } from "../memory/rows.ts";
 import { TRANSIENT_MODEL_ERRORS } from "../pi/errors.ts";
@@ -450,6 +451,7 @@ export class TriggerRunner {
         app.queueNotify({
           event: "trigger_report",
           sessionId: home,
+          messageId: triggerItemId(run.id),
           title: trigger.name,
           body: text,
           ...(ring ? { ring: true } : {}),

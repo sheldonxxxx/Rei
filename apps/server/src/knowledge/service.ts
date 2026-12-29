@@ -864,7 +864,9 @@ export class KnowledgeService {
           `This edit needs baseRevision (the page is at revision ${page.revision}); only append and set_task work without it.`,
         );
       if (baseRevision !== undefined && baseRevision !== page.revision) {
-        const first = ops.find((o) => "section" in o) as { section: string } | undefined;
+        const first = ops.find((o) => "section" in o && typeof o.section === "string") as
+          | { section: string }
+          | undefined;
         let current = page.body.length > 4_000 ? `${page.body.slice(0, 4_000)}…` : page.body;
         let what = "Current page text follows; reapply your change to it.";
         if (first) {
@@ -893,18 +895,23 @@ export class KnowledgeService {
             body = appendText(body, o.text);
             break;
           case "append_to_section": {
-            const r = appendToSection(body, o.section, o.text ?? "");
+            if (!o.section?.trim()) throw new Invalid("append_to_section needs section.");
+            if (!o.text?.trim()) throw new Invalid("append_to_section needs text.");
+            const r = appendToSection(body, o.section, o.text);
             body = r.body;
             changed = r.section;
             break;
           }
           case "replace_section": {
-            const r = replaceSection(body, o.section, o.text ?? "");
+            if (!o.section?.trim()) throw new Invalid("replace_section needs section.");
+            if (!o.text?.trim()) throw new Invalid("replace_section needs text.");
+            const r = replaceSection(body, o.section, o.text);
             body = r.body;
             changed = r.section;
             break;
           }
           case "insert_section_after": {
+            if (!o.section?.trim()) throw new Invalid("insert_section_after needs section.");
             const r = insertSectionAfter(body, o.section, o.text ?? "");
             body = r.body;
             changed = null;

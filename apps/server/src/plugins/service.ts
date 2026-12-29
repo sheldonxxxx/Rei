@@ -430,17 +430,44 @@ export class PluginService {
     const row = this.#row(id);
     if (!row) throw notFound("That plugin is read-only or unavailable.");
     await this.installation(id, { enabled: false });
+    await this.#tail.catch(() => undefined);
     // Retain a disabled installation when cleanup fails, so deletion can be retried.
-    for (const b of this.db.all<ConnectionRow>("SELECT * FROM plugin_connections WHERE plugin_id = ?", row.id))
-      if (b.connector_id) await this.mcp.remove(b.connector_id);
+    let cleanupFailed = false;
+    for (const b of this.db.all<ConnectionRow>("SELECT * FROM plugin_connections WHERE plugin_id = ?", row.id)) {
+      if (!b.connector_id) continue;
+      try {
+        await this.mcp.remove(b.connector_id);
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) {
+          cleanupFailed = true;
+          continue;
+        }
+      }
+      this.db.run(
+        "UPDATE plugin_connections SET connector_id = NULL, status = 'pending', error = NULL WHERE plugin_id = ? AND name = ?",
+        row.id,
+        b.name,
+      );
+    }
     for (const retired of this.db.all<{ connector_id: string }>(
       "SELECT connector_id FROM plugin_retired_connections WHERE plugin_id = ?",
       row.id,
     )) {
-      await this.mcp.remove(retired.connector_id);
+      try {
+        await this.mcp.remove(retired.connector_id);
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) {
+          cleanupFailed = true;
+          continue;
+        }
+      }
       this.db.run("DELETE FROM plugin_retired_connections WHERE connector_id = ?", retired.connector_id);
     }
-    if (this.db.get("SELECT 1 FROM plugin_retired_connections WHERE plugin_id = ?", row.id))
+    if (
+      cleanupFailed ||
+      this.db.get("SELECT 1 FROM plugin_connections WHERE plugin_id = ? AND connector_id IS NOT NULL", row.id) ||
+      this.db.get("SELECT 1 FROM plugin_retired_connections WHERE plugin_id = ?", row.id)
+    )
       throw new HttpError(502, "cleanup_failed", "Connection cleanup failed. Retry removal.");
     this.app.tx(() => {
       for (const s of this.db.all<SkillBinding>("SELECT * FROM plugin_skills WHERE plugin_id = ?", row.id))

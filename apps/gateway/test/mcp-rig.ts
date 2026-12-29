@@ -72,7 +72,12 @@ export function startMcpRig(options: McpRigOptions = {}) {
   }
   let app = build();
 
-  const request = (method: string, path: string, body?: unknown, o: { token?: string | null; raw?: string } = {}) =>
+  const request = (
+    method: string,
+    path: string,
+    body?: unknown,
+    o: { token?: string | null; raw?: string; signal?: AbortSignal } = {},
+  ) =>
     app.internal.fetch(
       new Request(`http://gateway.test${path}`, {
         method,
@@ -81,6 +86,7 @@ export function startMcpRig(options: McpRigOptions = {}) {
           ...(o.token === null ? {} : { authorization: `Bearer ${o.token ?? standin}` }),
         },
         ...(body !== undefined || o.raw !== undefined ? { body: o.raw ?? JSON.stringify(body) } : {}),
+        ...(o.signal ? { signal: o.signal } : {}),
       }),
     );
   const walk = (d: string): string[] =>

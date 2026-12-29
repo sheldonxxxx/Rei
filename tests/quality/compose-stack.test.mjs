@@ -218,3 +218,11 @@ it("the guard's limits leave room: for other commands under one command's, and f
   expect(sandbox).toBeGreaterThan(command);
   expect(sandbox).toBeLessThanOrEqual(exec.pids_limit - 64);
 });
+
+it("sets memory, swap, CPU and PID limits on the page reader service", () => {
+  const { reader } = render("compose.dodai.yaml").services;
+  expect(reader.mem_limit).toBe("2g");
+  expect(reader.memswap_limit).toBe("2g");
+  expect(reader.pids_limit).toBe(1024);
+  expect(reader.cpus).toBe(2);
+});

@@ -687,6 +687,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
   async function withClient<T>(
     rec: ConnectorRecord,
     fn: (client: Client, markToolCall: () => void) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const id = rec.id;
     let needsAuth = false;
@@ -729,12 +730,13 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       ...(authProvider ? { authProvider } : {}),
     });
     try {
-      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
+      if (signal?.aborted) throw new HttpError(499, "client_aborted", "The client closed the request.");
+      await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS, ...(signal ? { signal } : {}) });
       return await fn(client, () => {
         inToolCall = true;
       });
     } catch (cause) {
-      throw await translate(rec, cause, needsAuth, inToolCall ? "tool" : "request");
+      throw await translate(rec, cause, needsAuth, inToolCall ? "tool" : "request", signal);
     } finally {
       await client.close().catch(() => {});
     }
@@ -759,8 +761,10 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     cause: unknown,
     needsAuth: boolean,
     callKind: "tool" | "request",
+    signal?: AbortSignal,
   ): Promise<HttpError> {
     if (cause instanceof HttpError) return cause;
+    if (signal?.aborted) return new HttpError(499, "client_aborted", "The client closed the request.");
     const unauthorized =
       needsAuth ||
       cause instanceof NeedsAuthError ||
@@ -907,6 +911,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       formConfirmations?: unknown;
       confirmationId?: unknown;
     },
+    signal?: AbortSignal,
   ): Promise<McpConnectorCallResult> {
     if (typeof input.tool !== "string" || !input.tool || input.tool.length > 256)
       throw new HttpError(400, "bad_request", "tool must be a tool name.");
@@ -928,89 +933,101 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     const t0 = performance.now();
     let record: Pick<GatewayCallRecord, "status" | "error"> = { status: 200, error: null };
     try {
-      const raw = await withClient(rec, async (client, markToolCall) => {
-        // Bound app-server calls bypass every catalog cache, on the same connection used for tools/call.
-        {
-          const expected = input.expected as { connector?: unknown; tool?: unknown } | null;
-          const result = await client.listTools(undefined, { cacheMode: "bypass", timeout: CONNECT_TIMEOUT_MS });
-          const matches = result.tools.filter((t) => t.name === input.tool);
-          const current = await get(id);
-          // What was approved is the connector's public identity and the normalized catalog definition: advertised
-          // metadata only; no gateway can attest a remote server's implementation.
-          if (
-            !expected ||
-            canonical(expected.connector) !== canonical(callIdentity(rec)) ||
-            canonical(callIdentity(current)) !== canonical(callIdentity(rec)) ||
-            current.token !== rec.token ||
-            current.oauth?.authorizationId !== rec.oauth?.authorizationId ||
-            matches.length !== 1 ||
-            canonical(expected.tool) !== canonical(toToolInfo(matches[0]!))
-          ) {
-            throw new HttpError(
-              409,
-              MCP_ERROR_CODES.toolChanged,
-              "The connector or tool definition changed after authorization. Nothing was executed; inspect and approve it again.",
-            );
-          }
-          const callArgs = args as Record<string, unknown>;
-          if (input.formConfirmations !== true) {
-            markToolCall();
-            return {
-              result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, callOptions),
-            };
-          }
-
-          const binding = b64u.encode(
-            new Uint8Array(
-              await crypto.subtle.digest(
-                "SHA-256",
-                new TextEncoder().encode(
-                  canonical({
-                    expected,
-                    args,
-                    token: rec.token,
-                    authorizationId: rec.oauth?.authorizationId,
-                  }),
-                ),
-              ),
-            ),
-          );
-          if (confirmation && typeof confirmationId === "string") {
-            if (!(await confirmations.take(confirmationId, id, binding)))
+      if (signal?.aborted) throw new HttpError(499, "client_aborted", "The client closed the request.");
+      const raw = await withClient(
+        rec,
+        async (client, markToolCall) => {
+          // Bound app-server calls bypass every catalog cache, on the same connection used for tools/call.
+          {
+            const expected = input.expected as { connector?: unknown; tool?: unknown } | null;
+            const result = await client.listTools(undefined, {
+              cacheMode: "bypass",
+              timeout: CONNECT_TIMEOUT_MS,
+              ...(signal ? { signal } : {}),
+            });
+            const matches = result.tools.filter((t) => t.name === input.tool);
+            const current = await get(id);
+            // What was approved is the connector's public identity and the normalized catalog definition: advertised
+            // metadata only; no gateway can attest a remote server's implementation.
+            if (
+              !expected ||
+              canonical(expected.connector) !== canonical(callIdentity(rec)) ||
+              canonical(callIdentity(current)) !== canonical(callIdentity(rec)) ||
+              current.token !== rec.token ||
+              current.oauth?.authorizationId !== rec.oauth?.authorizationId ||
+              matches.length !== 1 ||
+              canonical(expected.tool) !== canonical(toToolInfo(matches[0]!))
+            ) {
               throw new HttpError(
                 409,
-                "mcp_confirmation_stale",
-                "The MCP call or account changed. Request confirmation again.",
+                MCP_ERROR_CODES.toolChanged,
+                "The connector or tool definition changed after authorization. Nothing was executed; inspect and approve it again.",
               );
-            deps.log.info("mcp.confirmation_accepted", { connectorId: id, stepId });
-          }
+            }
+            const callArgs = args as Record<string, unknown>;
+            const requestCallOptions = signal ? { ...callOptions, signal } : callOptions;
+            if (signal?.aborted) throw new HttpError(499, "client_aborted", "The client closed the request.");
+            if (input.formConfirmations !== true) {
+              markToolCall();
+              return {
+                result: await client.callTool({ name: matches[0]!.name, arguments: callArgs }, requestCallOptions),
+              };
+            }
 
-          markToolCall();
-          const outcome = await callWithConfirmation(
-            client,
-            matches[0]!,
-            callArgs,
-            callOptions,
-            confirmation?.response,
-          );
-          if ("result" in outcome) return outcome;
-          const { form } = outcome;
-          const round = (confirmation?.round ?? 0) + 1;
-          if (round > MAX_CONFIRMATION_ROUNDS)
-            throw new HttpError(422, "unsupported_mcp_form", "The MCP server requested too many confirmations.");
-          const key = randomId(24);
-          const expiresAt = await confirmations.save(key, id, binding, form, round);
-          deps.log.info("mcp.confirmation_requested", { connectorId: id, stepId });
-          return {
-            confirmation: {
-              id: key,
-              question: safe(form.question),
-              message: redactor.redact(form.message).slice(0, 4_000),
-              expiresAt,
-            },
-          };
-        }
-      });
+            const binding = b64u.encode(
+              new Uint8Array(
+                await crypto.subtle.digest(
+                  "SHA-256",
+                  new TextEncoder().encode(
+                    canonical({
+                      expected,
+                      args,
+                      token: rec.token,
+                      authorizationId: rec.oauth?.authorizationId,
+                    }),
+                  ),
+                ),
+              ),
+            );
+            if (signal?.aborted) throw new HttpError(499, "client_aborted", "The client closed the request.");
+            if (confirmation && typeof confirmationId === "string") {
+              if (!(await confirmations.take(confirmationId, id, binding)))
+                throw new HttpError(
+                  409,
+                  "mcp_confirmation_stale",
+                  "The MCP call or account changed. Request confirmation again.",
+                );
+              deps.log.info("mcp.confirmation_accepted", { connectorId: id, stepId });
+            }
+
+            markToolCall();
+            const outcome = await callWithConfirmation(
+              client,
+              matches[0]!,
+              callArgs,
+              requestCallOptions,
+              confirmation?.response,
+            );
+            if ("result" in outcome) return outcome;
+            const { form } = outcome;
+            const round = (confirmation?.round ?? 0) + 1;
+            if (round > MAX_CONFIRMATION_ROUNDS)
+              throw new HttpError(422, "unsupported_mcp_form", "The MCP server requested too many confirmations.");
+            const key = randomId(24);
+            const expiresAt = await confirmations.save(key, id, binding, form, round);
+            deps.log.info("mcp.confirmation_requested", { connectorId: id, stepId });
+            return {
+              confirmation: {
+                id: key,
+                question: safe(form.question),
+                message: redactor.redact(form.message).slice(0, 4_000),
+                expiresAt,
+              },
+            };
+          }
+        },
+        signal,
+      );
       if ("confirmation" in raw) return raw;
       const result = flattenResult(raw.result);
       if (result.isError) record = { status: 200, error: { code: MCP_ERROR_CODES.toolError } };

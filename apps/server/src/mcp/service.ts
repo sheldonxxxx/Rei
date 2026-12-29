@@ -1058,7 +1058,12 @@ export class McpService {
     }
     let current: McpToolInfo[];
     try {
-      current = (await client.listTools(undefined, { timeout: GATEWAY_TIMEOUT_MS })).tools.map(toToolInfo);
+      current = (
+        await client.listTools(undefined, {
+          timeout: GATEWAY_TIMEOUT_MS,
+          ...(guard.signal ? { signal: guard.signal } : {}),
+        })
+      ).tools.map(toToolInfo);
     } catch (error) {
       this.#dropClient(connector.id);
       if (this.#isTimeout(error, guard.signal))

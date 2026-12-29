@@ -715,7 +715,7 @@ export class TriggerStore {
   ): void {
     const now = this.app.clock.now();
     this.#db.run(
-      "UPDATE trigger_runs SET status = ?, reason = ?, report = CASE WHEN ? = 1 THEN ? ELSE report END, finished_at = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'running'",
+      "UPDATE trigger_runs SET status = ?, reason = ?, report = CASE WHEN ? = 1 THEN ? ELSE report END, last_reply = NULL, finished_at = ?, started_at = COALESCE(started_at, ?) WHERE id = ? AND status = 'running'",
       input.status,
       input.reason ?? null,
       input.report !== undefined ? 1 : 0,

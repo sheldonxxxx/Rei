@@ -4,6 +4,8 @@ import type { MediaWorker } from "../media/types.ts";
 import { sha256Hex, toBase64, utf8 } from "../util/encoding.ts";
 
 export const INLINE_AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+/** Cumulative raw byte cap across all inline audio clips in one request (~48 MiB base64, below gateway's 64 MiB body limit). */
+export const INLINE_AUDIO_MAX_TOTAL_BYTES = 36 * 1024 * 1024;
 export const INLINE_AUDIO_MAX_SECONDS = 20 * 60;
 export const AUDIO_TOKENS_PER_SECOND = 32;
 export const UNKNOWN_AUDIO_DURATION_TOKENS = 12_000;
@@ -111,30 +113,59 @@ export function isAuthorizedSessionAudio(
   return row;
 }
 
-function collectContextText(context: { messages: unknown }): string[] {
-  const texts: string[] = [];
-  if (!Array.isArray(context.messages)) return texts;
-  for (const rawMsg of context.messages) {
+function collectContextMarkers(
+  context: { messages: unknown },
+  attachments: AttachmentService,
+  sessionId: string | undefined,
+): { msgIndex: number; durationSeconds?: number | undefined; row: AttachmentRow }[] {
+  const markers: { msgIndex: number; durationSeconds?: number | undefined; row: AttachmentRow }[] = [];
+  if (!Array.isArray(context.messages)) return markers;
+  for (let msgIndex = 0; msgIndex < context.messages.length; msgIndex++) {
+    const rawMsg = context.messages[msgIndex];
     if (!rawMsg || typeof rawMsg !== "object") continue;
     const msg = rawMsg as { role?: unknown; content?: unknown };
     if (msg.role !== "user" && msg.role !== "toolResult") continue;
+    const texts: string[] = [];
     if (typeof msg.content === "string") {
       texts.push(msg.content);
-      continue;
+    } else if (Array.isArray(msg.content)) {
+      for (const part of msg.content) {
+        if (
+          part &&
+          typeof part === "object" &&
+          (part as { type?: unknown }).type === "text" &&
+          typeof (part as { text?: unknown }).text === "string"
+        ) {
+          texts.push((part as { text: string }).text);
+        }
+      }
     }
-    if (!Array.isArray(msg.content)) continue;
-    for (const part of msg.content) {
-      if (
-        part &&
-        typeof part === "object" &&
-        (part as { type?: unknown }).type === "text" &&
-        typeof (part as { text?: unknown }).text === "string"
-      ) {
-        texts.push((part as { text: string }).text);
+    for (const text of texts) {
+      for (const marker of extractAudioMarkers(text)) {
+        const row = isAuthorizedSessionAudio(attachments, sessionId, marker.id);
+        if (row) markers.push({ msgIndex, durationSeconds: marker.durationSeconds, row });
       }
     }
   }
-  return texts;
+  return markers;
+}
+
+/**
+ * Returns how many oldest audio markers must be omitted so the remaining suffix stays within `maxTotalBytes`.
+ * Always keeps at least the newest clip (each individual clip is already capped at `INLINE_AUDIO_MAX_BYTES`).
+ */
+export function audioBudgetSkip(
+  markers: readonly { row: Pick<AttachmentRow, "size"> }[],
+  maxTotalBytes = INLINE_AUDIO_MAX_TOTAL_BYTES,
+): number {
+  if (markers.length <= 1) return 0;
+  let total = 0;
+  for (let i = markers.length - 1; i >= 0; i--) {
+    const size = markers[i]!.row.size;
+    if (i < markers.length - 1 && total + size > maxTotalBytes) return i + 1;
+    total += size;
+  }
+  return 0;
 }
 
 export function countAuthorizedAudioMarkers(
@@ -142,29 +173,26 @@ export function countAuthorizedAudioMarkers(
   attachments: AttachmentService,
   sessionId: string | undefined,
 ): number {
-  let count = 0;
-  for (const text of collectContextText(context)) {
-    for (const marker of extractAudioMarkers(text)) {
-      if (isAuthorizedSessionAudio(attachments, sessionId, marker.id)) count++;
-    }
-  }
-  return count;
+  return collectContextMarkers(context, attachments, sessionId).length;
 }
 
 export function estimateAudioTokens(
   context: { messages: unknown },
   attachments: AttachmentService,
   sessionId: string | undefined,
+  opts?: { startIndex?: number | undefined; skipOldest?: number | undefined },
 ): number {
+  const markers = collectContextMarkers(context, attachments, sessionId);
+  const startIndex = Math.max(0, opts?.startIndex ?? 0);
+  const skipOldest = Math.max(audioBudgetSkip(markers), Math.max(0, opts?.skipOldest ?? 0));
   let tokens = 0;
-  for (const text of collectContextText(context)) {
-    for (const marker of extractAudioMarkers(text)) {
-      if (!isAuthorizedSessionAudio(attachments, sessionId, marker.id)) continue;
-      if (marker.durationSeconds !== undefined) {
-        tokens += Math.ceil(marker.durationSeconds * AUDIO_TOKENS_PER_SECOND);
-      } else {
-        tokens += UNKNOWN_AUDIO_DURATION_TOKENS;
-      }
+  for (let i = skipOldest; i < markers.length; i++) {
+    const marker = markers[i]!;
+    if (marker.msgIndex < startIndex) continue;
+    if (marker.durationSeconds !== undefined) {
+      tokens += Math.ceil(marker.durationSeconds * AUDIO_TOKENS_PER_SECOND);
+    } else {
+      tokens += UNKNOWN_AUDIO_DURATION_TOKENS;
     }
   }
   return tokens;
@@ -183,7 +211,7 @@ export function isCombinedAudioLimitError(message: string | undefined): boolean 
  */
 export interface AudioTrimState {
   skipped(sessionId: string | undefined, activeMarkers: number): number;
-  bump(sessionId: string | undefined, activeMarkers: number, attempt: number): boolean;
+  bump(sessionId: string | undefined, activeMarkers: number, attempt: number, minSkipped?: number): boolean;
   reset(sessionId: string | undefined): void;
 }
 
@@ -202,9 +230,9 @@ export function createAudioTrimState(): AudioTrimState {
       entry.seenMarkers = activeMarkers;
       return entry.skipped;
     },
-    bump(sessionId, activeMarkers, attempt) {
+    bump(sessionId, activeMarkers, attempt, minSkipped = 0) {
       if (!sessionId || attempt >= MAX_AUDIO_TRIM_ATTEMPTS || activeMarkers === 0) return false;
-      const current = state.get(sessionId)?.skipped ?? 0;
+      const current = Math.max(state.get(sessionId)?.skipped ?? 0, minSkipped);
       if (current >= activeMarkers) return false;
       state.set(sessionId, { skipped: current + 1, seenMarkers: activeMarkers });
       return true;
@@ -251,7 +279,8 @@ async function loadAudioClip(
   if (api === "openai-completions") {
     const directFormat = COMPLETIONS_AUDIO_FORMATS[mime];
     if (directFormat) {
-      const raw = await attachments.bytes(row, INLINE_AUDIO_MAX_BYTES);
+      const raw = await attachments.bytes(row, INLINE_AUDIO_MAX_BYTES).catch(() => undefined);
+      if (!raw) return undefined;
       return { base64: encodeBase64Bytes(raw), mimeType: mime, completionsFormat: directFormat };
     }
     if (!media) return undefined;
@@ -264,7 +293,8 @@ async function loadAudioClip(
     };
   }
   if (RESPONSES_AUDIO_MIMES.has(mime)) {
-    const raw = await attachments.bytes(row, INLINE_AUDIO_MAX_BYTES);
+    const raw = await attachments.bytes(row, INLINE_AUDIO_MAX_BYTES).catch(() => undefined);
+    if (!raw) return undefined;
     return { base64: encodeBase64Bytes(raw), mimeType: mime };
   }
   if (!media) return undefined;
@@ -361,7 +391,7 @@ export async function injectAudioInput(
   for (const item of items) collectItemText(item);
   if (allMarkers.length === 0) return { payload, injectedCount: 0 };
 
-  const skip = Math.max(0, opts.trimOldest ?? 0);
+  const skip = Math.max(audioBudgetSkip(allMarkers), Math.max(0, opts.trimOldest ?? 0));
   if (skip >= allMarkers.length) return { payload, injectedCount: 0 };
 
   // Preload clips per unique attachment id so duplicate references reuse one read/transcode.

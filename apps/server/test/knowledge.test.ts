@@ -990,4 +990,46 @@ describe("Knowledge retrieval and agent metadata regression", () => {
     expect(k().trashPage(parent.id, USER)).toBe(2);
     expect(k().page(child.id)?.trashed_at).not.toBeNull();
   });
+
+  it("rejects missing or blank text and section on section-edit operations", async () => {
+    await start();
+    const page = k().create({ parentId: null, title: "Notes", body: "## A\nKeep me.\n" }, USER);
+    expect(() => k().edit(page.id, [{ op: "replace_section", section: "## A" } as never], USER, page.revision)).toThrow(
+      /needs text/i,
+    );
+    expect(() =>
+      k().edit(page.id, [{ op: "replace_section", section: "## A", text: "   " }], USER, page.revision),
+    ).toThrow(/needs text/i);
+    expect(() =>
+      k().edit(page.id, [{ op: "append_to_section", section: "## A" } as never], USER, page.revision),
+    ).toThrow(/needs text/i);
+    expect(() => k().edit(page.id, [{ op: "append_to_section", text: "hello" } as never], USER, page.revision)).toThrow(
+      /needs section/i,
+    );
+    expect(k().live(page.id).body).toBe("## A\nKeep me.\n");
+    expect(k().live(page.id).revision).toBe(page.revision);
+  });
+
+  it("checks optional baseRevision on PATCH task toggles without breaking legacy callers", async () => {
+    await start();
+    const page = k().create({ parentId: null, title: "Tasks", body: "- [ ] First\n- [ ] Second\n" }, USER);
+    const stale = await server!.client.call("PATCH", `/api/knowledge/pages/${page.id}`, {
+      body: { task: { index: 0, done: true }, baseRevision: page.revision + 5 },
+    });
+    expect(stale.status).toBe(409);
+    expect(k().live(page.id).body).toContain("- [ ] First");
+
+    const ok = await server!.client.call("PATCH", `/api/knowledge/pages/${page.id}`, {
+      body: { task: { index: 0, done: true }, baseRevision: page.revision },
+    });
+    expect(ok.status).toBe(200);
+    expect(k().live(page.id).body).toContain("- [x] First");
+
+    // Omitting baseRevision remains supported for older native clients.
+    const legacy = await server!.client.call("PATCH", `/api/knowledge/pages/${page.id}`, {
+      body: { task: { index: 1, done: true } },
+    });
+    expect(legacy.status).toBe(200);
+    expect(k().live(page.id).body).toContain("- [x] Second");
+  });
 });

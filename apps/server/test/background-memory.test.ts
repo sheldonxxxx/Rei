@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { until } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
-import { chat, say, settled } from "./helpers/sessions.ts";
+import { chat, detail, say, settled } from "./helpers/sessions.ts";
 
 let server: TestServer | undefined;
 afterEach(async () => {
@@ -70,4 +70,44 @@ it("reconsiders each remainder when global N changes and starts fresh after disa
   await server.client.call("PUT", "/api/settings/memory-extraction", { body: { enabled: true } });
   plane.background.tick();
   expect(plane.store.db.all("SELECT * FROM background_jobs")).toHaveLength(1);
+});
+
+it("skips edited-away messages when building memory review evidence", async () => {
+  server = await startSignedIn();
+  const plane = server.host.plane;
+  await server.client.call("PUT", "/api/settings/memory-extraction", { body: { enabled: true, everyNTurns: 2 } });
+  const id = await chat(server);
+  await say(server, id, "My secret old address is 123 Wrong Street.");
+  await settled(server, id, 1);
+  const firstUser = (await detail(server, id)).messages.find((m) => m.role === "user")!;
+  // Edit away the first turn before reaching everyNTurns.
+  const edit = await server.client.post(`/api/sessions/${id}/edit`, {
+    messageId: firstUser.id,
+    text: "Actually just a passing question.",
+  });
+  expect(edit.status).toBe(200);
+  await until(
+    async () => {
+      const d = await detail(server!, id);
+      return (
+        d.messages.some((m) => m.id === edit.body.messageId) &&
+        d.messages.at(-1)?.role === "assistant" &&
+        d.messages.at(-1)?.status === "complete" &&
+        d.runs.every((r) => r.status !== "running" && r.status !== "queued")
+      );
+    },
+    10_000,
+    "edit settled",
+  );
+  await say(server, id, "Second passing question.");
+  await settled(server, id, 2);
+  plane.background.tick();
+  await until(
+    () => plane.store.db.get("SELECT 1 FROM background_jobs WHERE status IN ('succeeded','no_changes')"),
+    10_000,
+    "review after edit",
+  );
+  await plane.memoryMaintenance.settle();
+  expect(plane.memory.lines.lines("profile", null)).toHaveLength(0);
+  expect(plane.store.db.get("SELECT 1 FROM background_jobs WHERE status='failed'")).toBeUndefined();
 });

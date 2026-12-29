@@ -2060,6 +2060,7 @@ export class AppStore {
           this.clock.now(),
           id,
         );
+        this.db.run("UPDATE trigger_runs SET last_reply = NULL WHERE session_id = ?", id);
         this.db.run(
           "UPDATE sessions SET title = '', preview = '', browser_url = NULL, browser_title = NULL WHERE id = ?",
           id,

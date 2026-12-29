@@ -137,15 +137,10 @@ function failedMessage(model: { id: string; provider: string }, text: string): A
  * The estimated input when a known context window cannot hold it, else undefined. The estimate is pi-ai's own, so this
  * refuses exactly the calls pi-ai would otherwise send with a one-token output budget.
  */
-function overflowTokens(
-  model: { contextWindow?: number },
-  context: Parameters<typeof estimateContextTokens>[0],
-  extraTokens = 0,
-): number | undefined {
+function overflowTokens(model: { contextWindow?: number }, estimatedTokens: number): number | undefined {
   const window = model.contextWindow ?? 0;
   if (window <= 0) return undefined;
-  const tokens = estimateContextTokens(context).tokens + extraTokens;
-  return tokens >= window ? tokens : undefined;
+  return estimatedTokens >= window ? estimatedTokens : undefined;
 }
 
 /** A reply that hit the output cap with no text or tool call: the answer never came, so it is a failure, not a reply. */
@@ -242,6 +237,8 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
         audioSupported && audioConfig
           ? countAuthorizedAudioMarkers(context, audioConfig.attachments, info.sessionId)
           : 0;
+      const currentAudioSkip = () =>
+        audioSupported && audioConfig ? (audioConfig.trim?.skipped(info.sessionId, activeAudioMarkers) ?? 0) : 0;
       let nativeSearchNoted = false;
       const callOptions: Record<string, unknown> = {
         ...options,
@@ -265,7 +262,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
                     sessionId: info.sessionId,
                     attachments: audioConfig.attachments,
                     media: audioConfig.media,
-                    trimOldest: audioConfig.trim?.skipped(info.sessionId, activeAudioMarkers) ?? 0,
+                    trimOldest: currentAudioSkip(),
                   })
                 ).payload
               : searched;
@@ -296,15 +293,28 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
         });
       }
       const out = createAssistantMessageEventStream();
+      const contextEstimate = estimateContextTokens(context as Parameters<typeof estimateContextTokens>[0]);
+      const lastAssistant =
+        contextEstimate.lastUsageIndex !== null && Array.isArray(context.messages)
+          ? (context.messages[contextEstimate.lastUsageIndex] as { provider?: string; model?: string } | undefined)
+          : undefined;
+      const priorAudioBilled =
+        lastAssistant !== undefined &&
+        typeof lastAssistant.provider === "string" &&
+        typeof lastAssistant.model === "string" &&
+        audioConfig?.supports(lastAssistant.provider, lastAssistant.model) === true;
+      const initialAudioSkip = currentAudioSkip();
       const extraAudioTokens =
-        audioSupported && audioConfig ? estimateAudioTokens(context, audioConfig.attachments, info.sessionId) : 0;
-      const overBudget =
-        deps.maxInputTokens &&
-        estimateContextTokens(context as Parameters<typeof estimateContextTokens>[0]).tokens + extraAudioTokens >
-          deps.maxInputTokens;
-      const overflow = overBudget
-        ? deps.maxInputTokens
-        : overflowTokens(model, context as Parameters<typeof estimateContextTokens>[0], extraAudioTokens);
+        audioSupported && audioConfig
+          ? estimateAudioTokens(context, audioConfig.attachments, info.sessionId, {
+              startIndex:
+                priorAudioBilled && contextEstimate.lastUsageIndex !== null ? contextEstimate.lastUsageIndex + 1 : 0,
+              skipOldest: initialAudioSkip,
+            })
+          : 0;
+      const estimatedTokens = contextEstimate.tokens + extraAudioTokens;
+      const overBudget = Boolean(deps.maxInputTokens && estimatedTokens > deps.maxInputTokens);
+      const overflow = overBudget ? deps.maxInputTokens : overflowTokens(model, estimatedTokens);
       if (overflow !== undefined) {
         // Refused before the request leaves: the step records why, and the chat gets the error at once.
         const error = failedMessage(
@@ -386,7 +396,7 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
               audioSupported &&
               audioConfig?.trim &&
               isCombinedAudioLimitError(final?.errorMessage) &&
-              audioConfig.trim.bump(info.sessionId, activeAudioMarkers, trimAttempt)
+              audioConfig.trim.bump(info.sessionId, activeAudioMarkers, trimAttempt, currentAudioSkip())
             ) {
               final = undefined;
               terminal = undefined;

@@ -659,9 +659,13 @@ export class AttachmentService {
         for (const file of message.attachments) {
           const row = this.accessible(file.id, session.id);
           const kind = inlineAttachmentKind({ name: file.name, mediaType: file.mediaType });
-          // Audio it can hear inline (a voice message); video and long audio need video_read, which it lacks.
+          // Audio it can hear inline (a voice message); video and oversized media need worker tools, which it lacks.
           const unopenable =
-            !row || kind === null || kind === "video" || (kind === "audio" && row.size > INLINE_AUDIO_MAX_BYTES);
+            !row ||
+            kind === null ||
+            kind === "video" ||
+            (kind === "audio" && row.size > INLINE_AUDIO_MAX_BYTES) ||
+            (kind === "image" && row.size > INLINE_IMAGE_MAX_BYTES);
           if (frontDesk && unopenable) {
             context.push(
               `Attached file ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}). The home chat cannot open it; a worker can.`,
@@ -676,15 +680,21 @@ export class AttachmentService {
               "This agent has Sandbox disabled and only supports text, image, audio and video attachments.",
             );
           if (kind === "image") {
-            const fitted = await this.#fitModelImage(row);
-            if (fitted.kind === "fitted") {
-              imageBlocks.push(fitted.image);
-              const notes = fitted.notes.length ? ` (${fitted.notes.join("; ")})` : "";
+            if (row.size > INLINE_IMAGE_MAX_BYTES) {
               context.push(
-                `Attached image ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType})${notes}.`,
+                `Attached image ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType}) exceeds the 20 MiB inline image limit and could not be included.`,
               );
             } else {
-              context.push(`Attached image ${JSON.stringify(file.name)} could not be included: ${fitted.note}`);
+              const fitted = await this.#fitModelImage(row);
+              if (fitted.kind === "fitted") {
+                imageBlocks.push(fitted.image);
+                const notes = fitted.notes.length ? ` (${fitted.notes.join("; ")})` : "";
+                context.push(
+                  `Attached image ${JSON.stringify(file.name)} (${file.size} bytes, ${file.mediaType})${notes}.`,
+                );
+              } else {
+                context.push(`Attached image ${JSON.stringify(file.name)} could not be included: ${fitted.note}`);
+              }
             }
           } else if (kind === "audio") {
             this.recordRef(session.id, file.id);

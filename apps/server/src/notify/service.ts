@@ -22,6 +22,8 @@ import type { Logger } from "../util/log.ts";
 export const RETRY_DELAYS_MS = [60_000, 300_000, 1_800_000] as const;
 /** A notification older than this is no longer news. */
 export const DROP_AFTER_MS = 24 * 3_600_000;
+/** A ring alert older than this must not sound late. */
+export const RING_DROP_AFTER_MS = 5 * 60_000;
 /** A device's presence report counts for this long; clients report again well within it while visible. */
 export const PRESENCE_MS = 90_000;
 /** A device is active while it is visible and was touched this recently; while any device is active, push is held. */
@@ -443,9 +445,14 @@ export class NotificationService {
 
   // ---- sending -----------------------------------------------------------------------------------------------------
 
-  async #sendPush(sub: SubRow, payload: NotifyPayload, urgent: boolean): Promise<Outcome> {
+  async #sendPush(
+    sub: SubRow,
+    payload: NotifyPayload,
+    urgent: boolean,
+    ttlSeconds = DROP_AFTER_MS / 1000,
+  ): Promise<Outcome> {
     try {
-      const settings = { ttl: DROP_AFTER_MS / 1000, urgency: urgent ? "high" : "normal" };
+      const settings = { ttl: ttlSeconds, urgency: urgent ? "high" : "normal" };
       const { status, body } =
         sub.kind === "fcm"
           ? await this.#gateway("POST", "/notify/fcm/send", {
@@ -544,10 +551,15 @@ export class NotificationService {
 
   async #deliverRow(row: OutboxRow): Promise<void> {
     const now = this.#now;
-    if (now - row.created_at > DROP_AFTER_MS || this.#seen.has(row.id)) return this.#finish(row, "dropped");
+    const rawPayload = JSON.parse(row.payload) as NotifyPayload;
+    const isRing = rawPayload.ring === true;
+    const maxAgeMs = isRing ? RING_DROP_AFTER_MS : DROP_AFTER_MS;
+    const remainingMs = row.created_at + maxAgeMs - now;
+    if (remainingMs <= 0 || this.#seen.has(row.id)) return this.#finish(row, "dropped");
+    const ttlSeconds = Math.min(DROP_AFTER_MS / 1000, Math.max(1, Math.floor(remainingMs / 1000)));
     const preview = this.#preview();
     // Previews are applied when sending, so changing the setting covers notifications already queued.
-    const payload = shownPayload(JSON.parse(row.payload) as NotifyPayload, preview);
+    const payload = shownPayload(rawPayload, preview);
     // A device that turned this kind off never gets it, whatever channel it has; the choice is read when sending.
     const category = notifyCategory(payload.event);
     const done = new Map(
@@ -571,12 +583,16 @@ export class NotificationService {
       const urgent =
         payload.event === "approval" ||
         payload.event === "takeover" ||
-        payload.ring === true ||
+        isRing ||
         (dest.sub.kind === "fcm" && (payload.event === "session_done" || payload.event === "trigger_report"));
-      const result = await this.#sendPush(dest.sub, payload, urgent);
+      const result = await this.#sendPush(dest.sub, payload, urgent, ttlSeconds);
       // A device can rotate or revoke its channel while the gateway request is in flight.
       if (!this.#db.get("SELECT id FROM push_subscriptions WHERE id = ?", dest.sub.id)) {
-        if (this.#subscriptions().some((current) => !destinations.some(({ sub }) => sub.id === current.id))) open++;
+        if (
+          !(isRing && (result.ok || result.status === 0)) &&
+          this.#subscriptions().some((current) => !destinations.some(({ sub }) => sub.id === current.id))
+        )
+          open++;
         continue;
       }
       const attempts = (prior?.attempts ?? 0) + 1;
@@ -585,13 +601,21 @@ export class NotificationService {
         this.#db.run("UPDATE push_subscriptions SET last_ok_at = ?, failures = 0 WHERE id = ?", now, dest.sub.id);
       } else if (result.gone) {
         this.#removeSubscription(dest.sub);
+      } else if (isRing && result.status === 0) {
+        // Delivery outcome is ambiguous (timeout or dropped connection); never risk repeating a ring alert.
+        this.#setDelivery(row.id, dest.key, "failed", attempts, null);
       } else if (attempts > RETRY_DELAYS_MS.length) {
         this.#setDelivery(row.id, dest.key, "failed", attempts, null);
         this.#db.run("UPDATE push_subscriptions SET failures = failures + 1 WHERE id = ?", dest.sub.id);
       } else {
         const wait = Math.max(RETRY_DELAYS_MS[attempts - 1]!, result.retryAfterMs ?? 0);
-        this.#setDelivery(row.id, dest.key, "pending", attempts, this.#now + wait);
-        open++;
+        const nextAt = this.#now + wait;
+        if (isRing && nextAt >= row.created_at + RING_DROP_AFTER_MS) {
+          this.#setDelivery(row.id, dest.key, "failed", attempts, null);
+        } else {
+          this.#setDelivery(row.id, dest.key, "pending", attempts, nextAt);
+          open++;
+        }
       }
     }
     if (open === 0) this.#finish(row, "delivered");

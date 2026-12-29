@@ -76,6 +76,7 @@ describe("headers", () => {
       "x-rei-other": "o",
       "x-forwarded-for": "10.0.0.1",
       "content-length": "5",
+      expect: "100-continue",
       "content-type": "application/json",
       "openai-beta": "x",
       cookie: "c=1",

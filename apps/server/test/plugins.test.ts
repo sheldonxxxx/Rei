@@ -176,4 +176,92 @@ describe("plugin lifecycle", () => {
       expect(await pending(s)).toHaveLength(0);
     },
   );
+
+  it("allows editing a plugin skill in Settings while forbidding frontmatter renames", async () => {
+    const s = await start();
+    const p = await create(s, pkg("alpha"));
+    const skillId = p.skills[0]!.id;
+    // A standalone skill with the same bare name must not collide with expectId editing.
+    const standalone = s.host.plane.skills.save({
+      files: [
+        {
+          path: "SKILL.md",
+          encoding: "text",
+          content: "---\nname: notes\ndescription: Standalone\n---\nStandalone body.\n",
+        },
+      ],
+      author: "user",
+      note: "create",
+      log: true,
+    });
+    const updated = await s.client.call("PATCH", `/api/skills/${skillId}`, {
+      body: {
+        files: [
+          {
+            path: "SKILL.md",
+            encoding: "text",
+            content: "---\nname: notes\ndescription: Updated plugin skill\n---\nNew body.\n",
+          },
+        ],
+      },
+    });
+    expect(updated.status).toBe(200);
+    expect(s.host.plane.skills.get(skillId)?.skill.name).toBe("alpha/notes");
+    expect(s.host.plane.skills.get(skillId)?.version).toBe(2);
+    expect(s.host.plane.skills.get(standalone.skill.id)?.skill.description).toBe("Standalone");
+    expect((await s.host.plane.plugins.get(p.id)).revision).toBe(2);
+
+    const renamed = await s.client.call("PATCH", `/api/skills/${skillId}`, {
+      body: {
+        files: [
+          {
+            path: "SKILL.md",
+            encoding: "text",
+            content: "---\nname: renamed-notes\ndescription: Bad\n---\nBody.\n",
+          },
+        ],
+      },
+    });
+    expect(renamed.status).toBe(400);
+  });
+
+  it("completes plugin removal on retry after a partial cleanup failure or 404", async () => {
+    const gw = new FakeMcpGateway();
+    const s = await start(gw);
+    const content = pkg("multi");
+    content.mcp.push(
+      { name: "first", url: "https://first.example/mcp", auth: "none", skills: ["notes"] },
+      { name: "second", url: "https://second.example/mcp", auth: "none", skills: ["notes"] },
+    );
+    const p = await create(s, content);
+    await s.host.plane.plugins.reconcile(p.id);
+    const [c1, c2] = gw.connectors;
+    expect(c1 && c2).toBeTruthy();
+
+    let failSecond = true;
+    const origRemove = s.host.plane.mcp.remove.bind(s.host.plane.mcp);
+    s.host.plane.mcp.remove = async (id: string) => {
+      if (id === c2!.id && failSecond) {
+        const { HttpError } = await import("../src/util/errors.ts");
+        throw new HttpError(502, "gateway_unavailable", "down");
+      }
+      return origRemove(id);
+    };
+    const firstAttempt = await s.client.call("DELETE", `/api/plugins/${p.id}`);
+    expect(firstAttempt.status).toBe(502);
+    const row1 = s.host.plane.store.db.get<{ connector_id: string | null }>(
+      "SELECT connector_id FROM plugin_connections WHERE plugin_id = ? AND name = 'first'",
+      p.id,
+    );
+    expect(row1?.connector_id).toBeNull();
+
+    // Retry succeeds cleanly even though the first connector is already gone (and second returns 404 externally).
+    failSecond = false;
+    await origRemove(c2!.id);
+    const retry = await s.client.call("DELETE", `/api/plugins/${p.id}`);
+    expect(retry.status).toBe(200);
+    expect(await s.host.plane.plugins.list()).toHaveLength(
+      (await s.host.plane.plugins.list()).filter((x) => x.builtIn).length,
+    );
+  });
 });

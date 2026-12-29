@@ -196,4 +196,44 @@ describe("BundleWriter", () => {
     expect(manifest.files.some((f) => f.path.startsWith("files/files/"))).toBe(false);
     expect(manifest.files.some((f) => f.path === "files/settings/extra.txt")).toBe(true);
   });
+
+  it("detects and re-downloads damaged mirrored objects and removes vanished damaged copies", async () => {
+    fx = backupFixture();
+    const first = await putObject(fx.objects, "obj_1", "hello-backup-object");
+    const vanished = await putObject(fx.objects, "obj_2", "vanished-object");
+    await writer(fx).write("manual");
+
+    // Flip bytes (same size) in the first object and truncate the second before removing it from the bucket.
+    const firstPath = join(fx.stagingDir, "bundle", "objects", first);
+    const vanishedPath = join(fx.stagingDir, "bundle", "objects", vanished);
+    writeFileSync(firstPath, "HELLO-BACKUP-OBJECT");
+    writeFileSync(vanishedPath, "cut");
+    await fx.objects.delete(vanished);
+
+    const { manifest } = await writer(fx).write("manual");
+    const entry = manifest.files.find((f) => f.path === `objects/${first}`);
+    expect(entry).toBeDefined();
+    expect(existsSync(vanishedPath)).toBe(false);
+    expect(manifest.files.some((f) => f.path === `objects/${vanished}`)).toBe(false);
+    expect(readFileSync(firstPath, "utf8")).toBe("hello-backup-object");
+  });
+
+  it("skips scratch folders and removes stale staged copies from earlier backups", async () => {
+    fx = backupFixture();
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(fx.dataDir, "background-private", "run_1"), { recursive: true });
+    writeFileSync(join(fx.dataDir, "background-private", "run_1", "pi.sqlite"), "not-a-valid-sqlite-db");
+    mkdirSync(join(fx.dataDir, "media-spool"), { recursive: true });
+    writeFileSync(join(fx.dataDir, "media-spool", "obj_1"), "cached");
+    mkdirSync(join(fx.stagingDir, "bundle", "files", "background-private", "old"), { recursive: true });
+    writeFileSync(join(fx.stagingDir, "bundle", "files", "background-private", "old", "x"), "stale");
+    mkdirSync(join(fx.stagingDir, "bundle", "files", "media-spool"), { recursive: true });
+    writeFileSync(join(fx.stagingDir, "bundle", "files", "media-spool", "old"), "stale");
+
+    const { manifest } = await writer(fx).write("manual");
+    expect(manifest.files.some((f) => f.path.includes("background-private"))).toBe(false);
+    expect(manifest.files.some((f) => f.path.includes("media-spool"))).toBe(false);
+    expect(existsSync(join(fx.stagingDir, "bundle", "files", "background-private"))).toBe(false);
+    expect(existsSync(join(fx.stagingDir, "bundle", "files", "media-spool"))).toBe(false);
+  });
 });

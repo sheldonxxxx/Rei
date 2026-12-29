@@ -179,6 +179,7 @@ export const SaveKnowledgePageRequestSchema = obj({
 });
 export const PatchKnowledgePageRequestSchema = obj({
   task: opt(obj({ index: int(), done: bool() })),
+  baseRevision: opt(int({ description: "The revision the reader loaded; a newer one answers 409 conflict." })),
   parentId: opt(nullable(str())),
   locked: opt(bool()),
   pinned: opt(bool()),

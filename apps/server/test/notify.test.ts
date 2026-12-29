@@ -1,6 +1,6 @@
 import type { NotifyPayload, Trigger } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
-import { DROP_AFTER_MS, PRESENCE_MS, RETRY_DELAYS_MS } from "../src/notify/service.ts";
+import { DROP_AFTER_MS, PRESENCE_MS, RETRY_DELAYS_MS, RING_DROP_AFTER_MS } from "../src/notify/service.ts";
 import type { TriggerFields } from "../src/triggers/spec.ts";
 import { setProfile, todo, tool, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
@@ -185,6 +185,23 @@ describe("notification events", () => {
         sessionId: home(),
         path: `#/s/${home()}`,
       });
+      expect(list[0]!.payload.messageId).toMatch(/^t:/);
+    });
+
+    it("gives two reminders from one agent distinct messageIds matching the home transcript", async () => {
+      server = await startSignedIn();
+      const t = make({ action: { kind: "notify", message: "Reminder one" } });
+      fireAt(t);
+      fireAt(t);
+      const list = rows(server).filter((r) => r.payload.event === "trigger_report");
+      expect(list).toHaveLength(2);
+      const ids = list.map((r) => r.payload.messageId);
+      expect(ids[0]).toMatch(/^t:/);
+      expect(ids[1]).toMatch(/^t:/);
+      expect(ids[0]).not.toBe(ids[1]);
+      const homeDetail = await detail(server, home());
+      const triggerIds = homeDetail.messages.filter((m) => m.role === "trigger").map((m) => m.id);
+      for (const id of ids) expect(triggerIds).toContain(id);
     });
 
     const triggerRunDone = (t: Trigger) =>
@@ -338,7 +355,14 @@ async function start(gw: FakeNotifyGateway) {
 }
 const queue = (
   s: TestServer,
-  over: Partial<{ event: NotifyPayload["event"]; messageId: string; title: string; body: string; dedupe: string }> = {},
+  over: Partial<{
+    event: NotifyPayload["event"];
+    messageId: string;
+    title: string;
+    body: string;
+    dedupe: string;
+    ring: boolean;
+  }> = {},
 ) => {
   const store = s.host.plane.store;
   store.tx(() =>
@@ -929,5 +953,39 @@ describe("delivery", () => {
     await deliver(s);
     expect(rows(s)).toHaveLength(0);
     expect(gw.sent("/notify/webpush/send")).toHaveLength(1);
+  });
+
+  it("caps ring alert TTL, drops stale rings, and does not retry ambiguous failures", async () => {
+    const gw = new FakeNotifyGateway();
+    server = await startSignedIn({
+      gatewayUrl: "http://gateway.test",
+      fetchImpl: gw.fetch,
+      config: { mode: "faux", fcmEnabled: true },
+    });
+    const s = server;
+    await s.client.post("/api/devices/current/channels", { kind: "fcm", token: "phone-ring" });
+    queue(s, { event: "ring", dedupe: "ring:fresh", title: "Alarm", body: "Now", ring: true });
+    await deliver(s);
+    const sent = gw.sent("/notify/fcm/send");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body.ttl).toBeLessThanOrEqual(RING_DROP_AFTER_MS / 1000);
+    expect(sent[0]!.body.ttl).toBeGreaterThan(0);
+
+    // Stale ring past RING_DROP_AFTER_MS is dropped without sending.
+    queue(s, { event: "ring", dedupe: "ring:stale", title: "Old alarm", body: "Late", ring: true });
+    s.clock.advance(RING_DROP_AFTER_MS + 1_000);
+    await deliver(s);
+    expect(gw.sent("/notify/fcm/send")).toHaveLength(1);
+    expect(state(s, "notify:ring:ring:stale")).toBe("dropped");
+
+    // Ambiguous network timeout (status 0) never retries a ring alert.
+    gw.down = true;
+    queue(s, { event: "ring", dedupe: "ring:ambig", title: "Ambig", body: "Check", ring: true });
+    await deliver(s);
+    expect(state(s, "notify:ring:ring:ambig")).toBe("delivered");
+    gw.down = false;
+    s.clock.advance(RETRY_DELAYS_MS[0] + 1_000);
+    await deliver(s);
+    expect(gw.sent("/notify/fcm/send")).toHaveLength(1);
   });
 });

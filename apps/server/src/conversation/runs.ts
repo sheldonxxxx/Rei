@@ -53,6 +53,7 @@ export const userItemId = (runId: string): string => `u:${runId}`;
 export const replyItemId = (runId: string): string => `a:${runId}`;
 export const entryItemId = (entryId: string | number): string => `e:${entryId}`;
 export const overlayItemId = (overlayId: string): string => `o:${overlayId}`;
+export const triggerItemId = (triggerRunId: string): string => `t:${triggerRunId}`;
 /** The run an item id names (`u:`/`a:` items), if any. */
 export const runOfItem = (itemId: string): string | undefined =>
   itemId.startsWith("u:") || itemId.startsWith("a:") ? itemId.slice(2) : undefined;

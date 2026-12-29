@@ -317,4 +317,179 @@ describe("MCP call timeouts and error classification", () => {
       rig = undefined;
     }
   });
+
+  it("aborts an in-flight tools/call when the client closes the request and records 499", async () => {
+    let sawCall = false;
+    let upstreamAborted = false;
+    let notifySawCall: (() => void) | undefined;
+    const callStarted = new Promise<void>((resolve) => {
+      notifySawCall = resolve;
+    });
+    rig = startMcpRig({
+      world: { require: null },
+      callTimeoutMs: 5_000,
+      maxTotalTimeoutMs: 10_000,
+      wrapFetch: (real) => async (input, init) => {
+        const req = new Request(input, init);
+        const text = req.method === "POST" ? await req.clone().text() : "";
+        let method: string | undefined;
+        try {
+          method = (JSON.parse(text) as { method?: string }).method;
+        } catch {
+          method = undefined;
+        }
+        if (method === "tools/call") {
+          sawCall = true;
+          notifySawCall?.();
+          return await new Promise<Response>((_resolve, reject) => {
+            req.signal.addEventListener(
+              "abort",
+              () => {
+                upstreamAborted = true;
+                reject(req.signal.reason ?? new Error("aborted"));
+              },
+              { once: true },
+            );
+          });
+        }
+        return real(req);
+      },
+    });
+    const id = await create(rig);
+    const { connectors } = await rig.json<{
+      connectors: {
+        id: string;
+        name: string;
+        url: string;
+        auth: string;
+        status: string;
+        createdAt: number;
+        tokenHeader?: string;
+      }[];
+    }>(await rig.request("GET", "/mcp/connectors"));
+    const connector = connectors.find((c) => c.id === id)!;
+    const { tools } = await rig.json<{ tools: { name: string }[] }>(
+      await rig.request("GET", `/mcp/connectors/${id}/tools`),
+    );
+    const ac = new AbortController();
+    const pending = rig.request(
+      "POST",
+      `/mcp/connectors/${id}/call`,
+      {
+        tool: "echo",
+        arguments: {},
+        expected: {
+          connector: {
+            id,
+            name: connector.name,
+            url: connector.url,
+            auth: connector.auth,
+            tokenHeader: connector.tokenHeader,
+            status: connector.status,
+            createdAt: connector.createdAt,
+          },
+          tool: tools.find((t) => t.name === "echo"),
+        },
+      },
+      { signal: ac.signal },
+    );
+    await callStarted;
+    ac.abort(new DOMException("Client aborted", "AbortError"));
+    const response = await pending;
+    const body = (await response.json()) as { error: { code: string } };
+    expect(sawCall).toBe(true);
+    expect(upstreamAborted).toBe(true);
+    expect(response.status).toBe(499);
+    expect(body.error.code).toBe("client_aborted");
+  });
+
+  it("aborts during tools/list without dispatching tools/call", async () => {
+    let dispatchedCall = false;
+    let listCalls = 0;
+    let upstreamListAborted = false;
+    let notifyList: (() => void) | undefined;
+    const listStarted = new Promise<void>((resolve) => {
+      notifyList = resolve;
+    });
+    rig = startMcpRig({
+      world: { require: null },
+      callTimeoutMs: 5_000,
+      maxTotalTimeoutMs: 10_000,
+      wrapFetch: (real) => async (input, init) => {
+        const req = new Request(input, init);
+        const text = req.method === "POST" ? await req.clone().text() : "";
+        let method: string | undefined;
+        try {
+          method = (JSON.parse(text) as { method?: string }).method;
+        } catch {
+          method = undefined;
+        }
+        if (method === "tools/call") dispatchedCall = true;
+        if (method === "tools/list") {
+          listCalls++;
+          if (listCalls >= 2) {
+            notifyList?.();
+            return await new Promise<Response>((_resolve, reject) => {
+              req.signal.addEventListener(
+                "abort",
+                () => {
+                  upstreamListAborted = true;
+                  reject(req.signal.reason ?? new Error("aborted"));
+                },
+                { once: true },
+              );
+            });
+          }
+        }
+        return real(req);
+      },
+    });
+    const id = await create(rig);
+    const { connectors } = await rig.json<{
+      connectors: {
+        id: string;
+        name: string;
+        url: string;
+        auth: string;
+        status: string;
+        createdAt: number;
+        tokenHeader?: string;
+      }[];
+    }>(await rig.request("GET", "/mcp/connectors"));
+    const connector = connectors.find((c) => c.id === id)!;
+    const { tools } = await rig.json<{ tools: { name: string }[] }>(
+      await rig.request("GET", `/mcp/connectors/${id}/tools`),
+    );
+    const ac = new AbortController();
+    const pending = rig.request(
+      "POST",
+      `/mcp/connectors/${id}/call`,
+      {
+        tool: "echo",
+        arguments: {},
+        formConfirmations: true,
+        expected: {
+          connector: {
+            id,
+            name: connector.name,
+            url: connector.url,
+            auth: connector.auth,
+            tokenHeader: connector.tokenHeader,
+            status: connector.status,
+            createdAt: connector.createdAt,
+          },
+          tool: tools.find((t) => t.name === "echo"),
+        },
+      },
+      { signal: ac.signal },
+    );
+    await listStarted;
+    ac.abort(new DOMException("Client aborted", "AbortError"));
+    const response = await pending;
+    const body = (await response.json()) as { error: { code: string } };
+    expect(upstreamListAborted).toBe(true);
+    expect(dispatchedCall).toBe(false);
+    expect(response.status).toBe(499);
+    expect(body.error.code).toBe("client_aborted");
+  });
 });

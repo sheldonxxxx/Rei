@@ -13,11 +13,13 @@ import { FolderFileObjectStore } from "../src/node/folder-object-store.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
 import { FolderUploadSpool } from "../src/node/upload-spool.ts";
 import {
+  audioBudgetSkip,
   createAudioTrimState,
   estimateAudioTokens,
   extractAudioMarkers,
   formatAudioMarker,
   INLINE_AUDIO_MAX_BYTES,
+  INLINE_AUDIO_MAX_TOTAL_BYTES,
   injectAudioInput,
   isCombinedAudioLimitError,
   redactAudioForTrace,
@@ -389,5 +391,73 @@ describe("injectAudioInput and prompt cache hygiene", () => {
     expect(runtime.supportsAudioInput("openai", "gpt-6.1-sol")).toBe(false);
     expect(runtime.supportsAudioInput("gemini", "gemini-flash-latest")).toBe(true);
     expect(runtime.supportsAudioInput("gemini", "gemini-pro-latest")).toBe(false);
+  });
+
+  it("caps cumulative audio bytes oldest-first, skips unreadable storage clips, and avoids double-counting billed turns", async () => {
+    const { db, session, attachments } = setupHarness();
+    const wav = createWavBytes(0.1);
+    const first = await attachments.upload(session.id, new File([wav], "one.wav", { type: "audio/wav" }));
+    const second = await attachments.upload(session.id, new File([wav], "two.wav", { type: "audio/wav" }));
+    attachments.recordRef(session.id, first.id);
+    attachments.recordRef(session.id, second.id);
+    const m1 = formatAudioMarker({ id: first.id, mediaType: "audio/wav", bytes: wav.byteLength, durationSeconds: 10 });
+    const m2 = formatAudioMarker({ id: second.id, mediaType: "audio/wav", bytes: wav.byteLength, durationSeconds: 10 });
+
+    // Cumulative byte cap drops oldest clips while keeping the newest clip intact.
+    expect(
+      audioBudgetSkip([
+        { row: { size: 22 * 1024 * 1024 } },
+        { row: { size: 22 * 1024 * 1024 } },
+        { row: { size: 10 * 1024 * 1024 } },
+      ]),
+    ).toBe(1);
+    expect(audioBudgetSkip([{ row: { size: INLINE_AUDIO_MAX_TOTAL_BYTES + 1 } }])).toBe(0);
+
+    // Trim bump advances past minSkipped even when prior state was 0.
+    const trim = createAudioTrimState();
+    expect(trim.bump(session.id, 4, 0, 2)).toBe(true);
+    expect(trim.skipped(session.id, 4)).toBe(3);
+
+    // Prior billed audio is excluded when startIndex advances past lastUsageIndex.
+    const ctx = {
+      messages: [
+        { role: "user", content: m1 },
+        { role: "assistant", content: "heard" },
+        { role: "user", content: m2 },
+      ],
+    };
+    expect(estimateAudioTokens(ctx, attachments, session.id, { startIndex: 0 })).toBeGreaterThan(
+      estimateAudioTokens(ctx, attachments, session.id, { startIndex: 2 }),
+    );
+
+    // Missing/unavailable object storage skips only that clip instead of throwing.
+    const origBytes = attachments.bytes.bind(attachments);
+    attachments.bytes = async (row, maxBytes) => {
+      if (row.id === first.id) throw new Error("storage unavailable");
+      return origBytes(row, maxBytes);
+    };
+    const resResponses = await injectAudioInput(
+      {
+        model: "gpt-6.3-astra",
+        input: [
+          { role: "user", content: [{ type: "input_text", text: m1 }] },
+          { role: "user", content: [{ type: "input_text", text: m2 }] },
+        ],
+      },
+      { api: "openai-responses", sessionId: session.id, attachments },
+    );
+    expect(resResponses.injectedCount).toBe(1);
+    const resCompletions = await injectAudioInput(
+      {
+        model: "gpt-4o-audio-preview",
+        messages: [
+          { role: "user", content: m1 },
+          { role: "user", content: m2 },
+        ],
+      },
+      { api: "openai-completions", sessionId: session.id, attachments },
+    );
+    expect(resCompletions.injectedCount).toBe(1);
+    db.close();
   });
 });

@@ -154,3 +154,71 @@ it("isolates a native fixed-cut fork from copied live and queued work", async ()
   expect(modelCalls).toBe(1);
   expect((await detail(server, session)).messages.some((m) => m.text.includes("Review privately"))).toBe(false);
 });
+
+it("only rewrites prompt_cache_key in private execution when pi-ai already set it", async () => {
+  server = await startSignedIn();
+  const s = await chat(server);
+  await say(server, s, "Hello");
+  const first = await settled(server, s, 1);
+  const cut = String(server.host.plane.store.getRun(first.runs[0]!.id)!.answer_entry_id!);
+  const row = server.host.plane.store.sessions.getSessionRow(s)!;
+  const snapshots = new NodePrivateSnapshots(server.dir);
+  const seenPayloads: Record<string, unknown>[] = [];
+  const pending: Promise<void>[] = [];
+  const runCase = async (initialPayload: Record<string, unknown>) => {
+    const runtime = await createModelRuntime({ mode: "faux" });
+    runtime.faux!.setResponses([]);
+    const origGetModel = runtime.models.getModel.bind(runtime.models);
+    const orig = runtime.models.streamSimple.bind(runtime.models);
+    const wrappedModels = new Proxy(runtime.models, {
+      get(target, prop, receiver) {
+        if (prop === "getModel") {
+          return (provider: string, modelId: string) => {
+            const base = origGetModel("faux", "faux");
+            return { ...base, provider, id: modelId, api: "openai-responses" };
+          };
+        }
+        if (prop === "streamSimple") {
+          return (model: unknown, ctx: unknown, opts: Record<string, unknown>) => {
+            const onPayload = opts.onPayload as ((p: unknown, m: unknown) => unknown) | undefined;
+            if (onPayload) {
+              pending.push(
+                Promise.resolve(onPayload(initialPayload, model)).then((out) => {
+                  seenPayloads.push((out ?? initialPayload) as Record<string, unknown>);
+                }),
+              );
+            }
+            const realModel = origGetModel("faux", "faux")!;
+            return orig(realModel, ctx as never, opts as never);
+          };
+        }
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const policy = defineExtension({ name: "private_policy" });
+    runtime.arm();
+    await executePrivateFork(snapshots, openPiStorage, {
+      sourceTree: row.tree_id,
+      sourceConversation: row.pi_conversation_id!,
+      cut,
+      id: `cache_test_${pending.length}`,
+      model: { provider: "openai", modelId: "gpt-6.3-astra" },
+      instructions: "Test",
+      input: "",
+      extensions: [],
+      policy,
+      models: wrappedModels,
+      signal: AbortSignal.timeout(10_000),
+      allowedTools: [],
+      prepare: async () => "hi",
+    });
+    await Promise.all(pending);
+  };
+  await runCase({ model: "gpt-6.3-astra" });
+  expect("prompt_cache_key" in seenPayloads[0]!).toBe(false);
+  await runCase({ model: "gpt-6.3-astra", prompt_cache_key: "existing-key" });
+  expect(typeof seenPayloads[1]!.prompt_cache_key).toBe("string");
+  expect(seenPayloads[1]!.prompt_cache_key).not.toBe("existing-key");
+  expect((seenPayloads[1]!.prompt_cache_key as string).length).toBeLessThanOrEqual(64);
+});

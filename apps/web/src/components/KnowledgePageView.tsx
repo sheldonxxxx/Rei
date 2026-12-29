@@ -197,10 +197,12 @@ export function KnowledgePageView({
       onTask: (index, done) => {
         if (!detail) return;
         // Shown at once; the server's answer (or a reload after a failure) settles it.
-        api.patchKnowledgePage(detail.page.id, { task: { index, done } }).then(setDetail, (e) => {
-          setError(describeError(e));
-          void load();
-        });
+        api
+          .patchKnowledgePage(detail.page.id, { task: { index, done }, baseRevision: detail.page.revision })
+          .then(setDetail, (e) => {
+            setError(describeError(e));
+            void load();
+          });
       },
     }),
     [tree, detail, api, load],

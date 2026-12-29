@@ -207,9 +207,22 @@ export class SkillStore {
     const storageName = input.storageName ?? parsed.name;
     const result = this.app.tx(() => {
       const now = this.app.clock.now();
-      const existing = this.#db.get<SkillRow>("SELECT * FROM skills WHERE name = ?", storageName);
-      if (input.expectId !== undefined && existing?.id !== input.expectId)
-        throw new Invalid("The skill's name can't be changed here: it must stay the same in SKILL.md.");
+      const existing =
+        input.expectId !== undefined
+          ? this.#row(input.expectId)
+          : this.#db.get<SkillRow>("SELECT * FROM skills WHERE name = ?", storageName);
+      if (input.expectId !== undefined) {
+        if (!existing) throw new Invalid("The skill's name can't be changed here: it must stay the same in SKILL.md.");
+        const currentVersion = this.#version(existing.id, existing.current_version)!;
+        const currentFrontmatterName = parseSkillMd(
+          (JSON.parse(currentVersion.files_json) as SkillFile[])[0]!.content,
+        ).name;
+        if (
+          parsed.name !== currentFrontmatterName ||
+          (input.storageName !== undefined && input.storageName !== existing.name)
+        )
+          throw new Invalid("The skill's name can't be changed here: it must stay the same in SKILL.md.");
+      }
       if (!existing) {
         const id = newId("skl", now);
         this.#db.run(

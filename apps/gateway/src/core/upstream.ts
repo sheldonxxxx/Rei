@@ -107,6 +107,7 @@ const DROP_FROM_REQUEST = new Set([
   ...HOP_BY_HOP,
   "host",
   "content-length", // recomputed from the buffered body
+  "expect", // body is already buffered and undici rejects Expect headers
   "accept-encoding", // forced to identity so the passthrough is byte-exact and the stream stays parseable
   "authorization",
   "x-api-key",

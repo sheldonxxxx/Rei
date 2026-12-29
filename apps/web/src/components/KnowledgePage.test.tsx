@@ -187,7 +187,10 @@ describe("Knowledge UI", () => {
     expect(box.checked).toBe(false);
     fireEvent.click(box);
     await waitFor(() =>
-      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ task: { index: 0, done: true } }),
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+        task: { index: 0, done: true },
+        baseRevision: 1,
+      }),
     );
     await waitFor(() =>
       expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /Task: Easy 5k/ }).checked).toBe(true),
