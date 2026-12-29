@@ -10,7 +10,7 @@ struct BuddySpriteView: View {
   @State private var dragStartOrigin: CGPoint?
   @State private var didDrag = false
 
-  private var agent: Agent? { controller.companionAgent }
+  private var agent: Agent? { controller.activeAgent }
   private var agentName: String { agent?.name ?? "Assistant" }
   private var avatarValue: String { (agent?.avatar ?? "").trimmingCharacters(in: .whitespaces) }
 
@@ -71,7 +71,7 @@ struct BuddySpriteView: View {
             .frame(width: 11, height: 11)
             .overlay { Circle().strokeBorder(Ink.card, lineWidth: 1.5) }
             .offset(x: 22, y: -20)
-        } else if controller.hasUnreadInCompanion {
+        } else if controller.hasUnreadInActiveAgent {
           Circle()
             .fill(Ink.accent)
             .frame(width: 11, height: 11)
@@ -299,6 +299,21 @@ struct BuddySpriteView: View {
   private var contextMenuItems: some View {
     Button(controller.isCardOpen ? "Close Quick Chat" : "Open Quick Chat") {
       controller.toggleCard()
+    }
+    if let agents = controller.workspace?.agents, agents.count > 1 {
+      Menu("Switch Agent") {
+        ForEach(agents) { item in
+          Button {
+            controller.selectAgent(item.id)
+          } label: {
+            if controller.activeAgent?.id == item.id {
+              Label(item.name, systemImage: "checkmark")
+            } else {
+              Text(item.name)
+            }
+          }
+        }
+      }
     }
     Button("Open Rei Window") {
       AppModel.shared.showMainWindow()

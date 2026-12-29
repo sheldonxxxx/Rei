@@ -100,7 +100,7 @@ struct BuddySettingsView: View {
           }
         }
       } footer: {
-        Text("Kept on this Mac. Choose which agent Buddy uses in the Assistant tab.")
+        Text("Kept on this Mac. Buddy starts with your Companion agent from the Assistant tab; switch agents anytime from Buddy’s header.")
           .font(.callout)
           .foregroundStyle(Ink.support)
       }

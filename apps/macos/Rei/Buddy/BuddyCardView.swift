@@ -18,10 +18,7 @@ struct BuddyCardView: View {
   @State private var isDropTargeted = false
 
   private var sessionID: String? { controller.activeSessionID }
-  private var activeChat: Chat? { model.chats.first { $0.id == sessionID } }
-  private var agent: Agent? {
-    model.agents.first { $0.id == (activeChat?.agentId ?? "") } ?? controller.companionAgent
-  }
+  private var agent: Agent? { controller.activeAgent }
   private var name: String { agent?.name ?? "Assistant" }
   private var messages: [Message] { controller.feed.messages }
   private var latest: Message? { messages.last { $0.role == "assistant" } }
@@ -98,6 +95,11 @@ struct BuddyCardView: View {
     .onChange(of: controller.isCardOpen) { _, open in
       if open { composerFocused = true }
     }
+    .onChange(of: sessionID) {
+      replyTo = nil
+      sendError = nil
+      captureError = nil
+    }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("\(name) quick chat")
   }
@@ -108,10 +110,7 @@ struct BuddyCardView: View {
     HStack(spacing: 8) {
       AgentAvatar(value: agent?.avatar, size: 30)
       VStack(alignment: .leading, spacing: 1) {
-        HStack(spacing: 4) {
-          Text(name).font(.callout.weight(.semibold)).lineLimit(1)
-          sessionSwitcherMenu
-        }
+        agentSwitcherMenu
         Text(stateOutput.statusLabel)
           .font(.caption)
           .foregroundStyle(stateOutput.mood == .needsYou ? Ink.attentionText : Ink.support)
@@ -139,48 +138,38 @@ struct BuddyCardView: View {
     .padding(.vertical, 9)
   }
 
-  private var sessionSwitcherMenu: some View {
+  private var agentSwitcherMenu: some View {
     Menu {
-      if let home = controller.companionAgent?.homeSessionId, !home.isEmpty {
+      ForEach(model.agents) { item in
+        let homeChat = model.chats.first { $0.id == item.homeSessionId }
+        let title = BuddyAgentSelection.agentMenuTitle(agent: item, homeChat: homeChat)
         Button {
-          controller.selectSession(home)
+          controller.selectAgent(item.id)
         } label: {
-          if sessionID == home {
-            Label("\(controller.companionAgent?.name ?? "Companion") Home", systemImage: "checkmark")
+          if agent?.id == item.id {
+            Label(title, systemImage: "checkmark")
           } else {
-            Text("\(controller.companionAgent?.name ?? "Companion") Home")
-          }
-        }
-      }
-      let recent = model.chats
-        .filter { $0.id != controller.companionAgent?.homeSessionId && $0.hideInList != true }
-        .sorted { ($0.updatedAt ?? 0) > ($1.updatedAt ?? 0) }
-        .prefix(8)
-      if !recent.isEmpty {
-        Divider()
-        ForEach(Array(recent)) { chat in
-          let badge = (chat.pendingApprovals ?? 0) > 0 ? " (Needs you)" : ((chat.unread ?? 0) > 0 ? " •" : "")
-          Button {
-            controller.selectSession(chat.id)
-          } label: {
-            if sessionID == chat.id {
-              Label(chat.name + badge, systemImage: "checkmark")
-            } else {
-              Text(chat.name + badge)
-            }
+            Text(title)
           }
         }
       }
     } label: {
-      Image(systemName: "chevron.down")
-        .font(.system(size: 10, weight: .semibold))
-        .foregroundStyle(Ink.support)
+      HStack(spacing: 4) {
+        Text(name)
+          .font(.callout.weight(.semibold))
+          .foregroundStyle(Ink.primary)
+          .lineLimit(1)
+        Image(systemName: "chevron.down")
+          .font(.system(size: 10, weight: .semibold))
+          .foregroundStyle(Ink.support)
+      }
+      .contentShape(Rectangle())
     }
-    .menuStyle(.borderlessButton)
+    .menuStyle(.button)
+    .buttonStyle(.plain)
     .menuIndicator(.hidden)
-    .fixedSize()
-    .help("Switch chat")
-    .accessibilityLabel("Switch chat")
+    .help("Switch agent")
+    .accessibilityLabel("Switch agent")
   }
 
   // MARK: Conversation & Triage
@@ -217,6 +206,10 @@ struct BuddyCardView: View {
       .frame(maxHeight: maxBodyHeight)
       .fixedSize(horizontal: false, vertical: !expanded)
       .onAppear { proxy.scrollTo("buddy-end", anchor: .bottom) }
+      .onChange(of: sessionID) {
+        following = true
+        proxy.scrollTo("buddy-end", anchor: .bottom)
+      }
       .onChange(of: messages.last?.id) {
         if following { proxy.scrollTo("buddy-end", anchor: .bottom) }
       }

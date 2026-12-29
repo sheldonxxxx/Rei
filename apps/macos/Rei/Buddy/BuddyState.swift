@@ -140,3 +140,35 @@ enum BuddyState {
     return BuddyStateOutput(mood: .idle, prop: .none, badgeCount: 0, statusLabel: "Ready")
   }
 }
+
+/// Pure agent and main-chat resolution helpers for Rei Buddy.
+enum BuddyAgentSelection {
+  static func resolveAgent(selectedAgentID: String?, companionAgentID: String, agents: [Agent]) -> Agent? {
+    if let selectedAgentID, let match = agents.first(where: { $0.id == selectedAgentID }) {
+      return match
+    }
+    if let companion = agents.first(where: { $0.id == companionAgentID }) {
+      return companion
+    }
+    return agents.first
+  }
+
+  static func mainSessionID(for agent: Agent?) -> String? {
+    guard let id = agent?.homeSessionId, !id.isEmpty else { return nil }
+    return id
+  }
+
+  static func agentMenuTitle(agent: Agent, homeChat: Chat?) -> String {
+    let takeover = homeChat?.browser?["takeover"]
+    let pendingTakeover = takeover != nil && takeover != .null
+      && takeover?["status"] == "pending"
+      && takeover?["requestedBy"] == "agent"
+    if (homeChat?.pendingApprovals ?? 0) > 0 || pendingTakeover {
+      return "\(agent.name) (Needs you)"
+    }
+    if (homeChat?.unread ?? 0) > 0 {
+      return "\(agent.name) •"
+    }
+    return agent.name
+  }
+}
