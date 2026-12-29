@@ -150,6 +150,8 @@ export function backupHealth(db: Db, now: number): BackupHealth {
 export class BackupService {
   readonly #d: BackupServiceDeps;
   #running: Promise<void> | undefined;
+  #activeRestic: ResticClient | undefined;
+  #hadInterrupted = false;
   #timer: ReturnType<typeof setInterval> | undefined;
   #sizeCache: { at: number; bytes: number } | undefined;
 
@@ -395,6 +397,7 @@ export class BackupService {
     const notes: string[] = [];
     try {
       const restic = this.#restic(password);
+      this.#activeRestic = restic;
       const bundle = d.bundle({
         dir: at(d.stagingDir!, "bundle"),
         dataDir: d.dataDir,
@@ -411,6 +414,8 @@ export class BackupService {
       });
       const { manifest } = await bundle.write(trigger);
       counts = manifest.counts;
+      await restic.unlock?.({ removeAll: this.#hadInterrupted });
+      this.#hadInterrupted = false;
       const result = await restic.backup(at(d.stagingDir!, "bundle"), [
         "app=rei",
         `version=${d.appVersion}`,
@@ -447,6 +452,8 @@ export class BackupService {
         body: message.split("\n")[0] ?? "A backup failed.",
         dedupe: `failed:${id}`,
       });
+    } finally {
+      this.#activeRestic = undefined;
     }
   }
 
@@ -510,6 +517,9 @@ export class BackupService {
 
   /** A run that was going when the process stopped did not finish. */
   #failInterrupted(): void {
+    const count =
+      this.#d.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM backup_runs WHERE status = 'running'")?.n ?? 0;
+    if (count > 0) this.#hadInterrupted = true;
     this.#d.db.run(
       "UPDATE backup_runs SET status = 'failed', finished_at = ?, error = 'Rei stopped before this backup finished.' WHERE status = 'running'",
       this.#now,
@@ -525,6 +535,7 @@ export class BackupService {
   async end(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
+    this.#activeRestic?.abort?.();
     await this.#running?.catch(() => {});
   }
 }

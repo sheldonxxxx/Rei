@@ -113,6 +113,24 @@ describe("saving a Gemini provider", () => {
     // A save that omits the image models keeps them.
     const renamed = await providers.save({ ...gemini, name: "Google", apiKey: undefined, imageModels: undefined });
     expect(renamed.imageModels).toEqual(["gemini-nano-banana-3"]);
+    // A save that omits chat models keeps them too; an explicit empty list still clears them.
+    const keptModels = await providers.save({
+      id: "gem",
+      kind: "gemini",
+      name: "Google Renamed",
+      models: undefined,
+      imageModels: undefined,
+    });
+    expect(keptModels.models).toEqual(["gemini-3-flash", "gemini-3-pro"]);
+    expect(keptModels.imageModels).toEqual(["gemini-nano-banana-3"]);
+    const clearedModels = await providers.save({
+      id: "gem",
+      kind: "gemini",
+      name: "Google Image Only",
+      models: [],
+      imageModels: undefined,
+    });
+    expect(clearedModels.models).toEqual([]);
   });
 
   it("needs a key, never sends a saved key to a changed base URL, and reserves the codex id", async () => {

@@ -407,6 +407,55 @@ describe("PageDownloadReceiver", () => {
     takeover.send({ type: "hint", url: "https://other.example/a.bin", name: "a.bin" });
     expect(takeover.events.hinted).toEqual([]);
   });
+
+  it("deduplicates starts and enforces concurrency, aggregate bytes, and per-window limits", () => {
+    let now = 1_000;
+    const events = {
+      started: [] as [string, number][],
+      completed: [] as string[],
+      failed: [] as [string, number, string][],
+      hinted: [] as DownloadHint[],
+    };
+    const instance = new PageDownloadReceiver(
+      {
+        canStart: () => true,
+        canContinue: () => true,
+        limit: () => 10,
+        started: (name, size) => events.started.push([name, size]),
+        completed: (dl) => events.completed.push(dl.name),
+        failed: (name, size, err) => events.failed.push([name, size, err]),
+        hinted: (h) => events.hinted.push(h),
+      },
+      { maxConcurrent: 2, maxBufferedBytes: 12, maxCompletedPerWindow: 2, windowMs: 1_000, now: () => now },
+    );
+    const send = (message: object) => instance.message(JSON.stringify({ ...message, nonce: NONCE }), NONCE);
+
+    send({ type: "start", id: "a", name: "a.bin", size: 6 });
+    send({ type: "start", id: "a", name: "a.bin", size: 6 });
+    expect(events.started).toEqual([["a.bin", 6]]);
+
+    send({ type: "start", id: "b", name: "b.bin", size: 6 });
+    send({ type: "start", id: "c", name: "c.bin", size: 1 });
+    expect(events.failed.at(-1)?.[2]).toContain("Too many simultaneous");
+
+    send({ type: "chunk", id: "a", data: Buffer.from("1234567").toString("base64") });
+    send({ type: "chunk", id: "b", data: Buffer.from("123456").toString("base64") });
+    expect(events.failed.at(-1)?.[2]).toContain("Too much data");
+
+    send({ type: "end", id: "a" });
+    expect(events.completed).toEqual(["a.bin"]);
+    send({ type: "start", id: "d", name: "d.bin", size: 1 });
+    send({ type: "end", id: "d" });
+    expect(events.completed).toEqual(["a.bin", "d.bin"]);
+
+    send({ type: "start", id: "e", name: "e.bin", size: 1 });
+    expect(events.failed.at(-1)?.[2]).toContain("Too many simultaneous or repeated");
+
+    now += 1_500;
+    send({ type: "start", id: "f", name: "f.bin", size: 1 });
+    send({ type: "end", id: "f" });
+    expect(events.completed).toEqual(["a.bin", "d.bin", "f.bin"]);
+  });
 });
 
 describe("download helpers", () => {

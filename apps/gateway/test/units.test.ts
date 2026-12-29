@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +25,8 @@ import {
 } from "../src/core/upstream.ts";
 import { SqliteCallLog } from "../src/node/calllog.ts";
 import { dataPaths, loadConfig, readStandin, resolveStandin } from "../src/node/config.ts";
-import { FileCredentialStore } from "../src/node/credstore.ts";
+import { FileCredentialStore, getDeviceId, writeAtomicFileSync } from "../src/node/credstore.ts";
+import { FileSecretStore } from "../src/node/secretstore.ts";
 import { makeToken } from "./fake-upstream.ts";
 
 const tmp = mkdtempSync(join(tmpdir(), "gateway-units-"));
@@ -430,5 +440,28 @@ describe("offline guard (test harness self-check)", () => {
       net.connect({ host: "example.com", port: 80 }).once("error", resolve),
     );
     expect(error.message).toMatch(/offline guard/);
+  });
+});
+
+describe("atomic secret writes", () => {
+  it("writes credentials, secrets, and device id with mode 0600 and cleans up temp files", async () => {
+    const dir = join(tmp, "atomic");
+    const creds = new FileCredentialStore(join(dir, "credentials.json"));
+    const secrets = new FileSecretStore(join(dir, "secrets.json"));
+    await creds.modify("openai", async () => ({ type: "api_key", key: "k" }));
+    await secrets.modify("test", () => ({ ok: true }));
+    const id = getDeviceId(dir);
+    expect(getDeviceId(dir)).toBe(id);
+    for (const name of ["credentials.json", "secrets.json", "device-id"]) {
+      expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
+    }
+    expect(readdirSync(dir).filter((f) => f.includes(".tmp."))).toEqual([]);
+    // Attempting to rename over a directory fails and cleans up the temp file, preserving existing files.
+    const blocker = join(dir, "blocker");
+    mkdirSync(blocker);
+    expect(() => writeAtomicFileSync(blocker, "bad")).toThrow();
+    expect(readdirSync(dir).filter((f) => f.includes(".tmp."))).toEqual([]);
+    expect(existsSync(join(dir, "secrets.json"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(dir, "secrets.json"), "utf8"))).toEqual({ test: { ok: true } });
   });
 });

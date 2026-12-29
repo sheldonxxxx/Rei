@@ -13,7 +13,6 @@ import {
   renameSync,
   statSync,
   unlinkSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -24,6 +23,41 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function ensureSecretDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
+}
+
+/** Atomically writes a complete UTF-8 file (mode 0600), looping on short writes and cleaning up temp files on error. */
+export function writeAtomicFileSync(file: string, content: string): void {
+  const buf = Buffer.from(content, "utf8");
+  const tmp = `${file}.tmp.${process.pid}.${randomUUID()}`;
+  try {
+    const fd = openSync(tmp, "w", 0o600);
+    try {
+      let offset = 0;
+      while (offset < buf.length) {
+        const written = writeSync(fd, buf, offset, buf.length - offset);
+        if (written <= 0) throw new Error(`short write to ${file}`);
+        offset += written;
+      }
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // temp file may not have been created or already renamed
+    }
+    throw error;
+  }
+  const dirFd = openSync(dirname(file), "r");
+  try {
+    fsyncSync(dirFd);
+  } finally {
+    closeSync(dirFd);
+  }
 }
 
 export interface WriteEvent {
@@ -57,24 +91,8 @@ export class FileCredentialStore implements CredentialStore {
   }
 
   #save(data: Record<string, Credential>): void {
-    const tmp = `${this.file}.tmp.${process.pid}`;
-    const fd = openSync(tmp, "w", 0o600);
-    try {
-      writeSync(fd, JSON.stringify(data));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, this.file);
+    writeAtomicFileSync(this.file, JSON.stringify(data));
     this.#cache = undefined;
-    // Make the rename itself durable.
-    const dirFd = openSync(dirname(this.file), "r");
-    try {
-      fsyncSync(dirFd);
-    } finally {
-      closeSync(dirFd);
-    }
   }
 
   async #withFileLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -169,6 +187,6 @@ export function getDeviceId(secretDir: string): string {
   const file = join(secretDir, "device-id");
   if (existsSync(file)) return readFileSync(file, "utf8").trim();
   const id = randomUUID();
-  writeFileSync(file, `${id}\n`, { mode: 0o600 });
+  writeAtomicFileSync(file, `${id}\n`);
   return id;
 }

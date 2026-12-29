@@ -387,4 +387,38 @@ describe("backupHealth", () => {
       lastSuccessAt: null,
     });
   });
+
+  it("clears stale locks after an interrupted run and aborts active restic on shutdown", async () => {
+    fx = backupFixture();
+    const s = await ready(fx);
+    fx.db.run(
+      "INSERT INTO backup_runs (id, trigger, status, started_at) VALUES ('bk_interrupted', 'manual', 'running', ?)",
+      fx.clock.t - 1000,
+    );
+    s.begin();
+    await s.start("manual");
+    await s.idle();
+    expect(fx.restic.unlockArgs[0]).toEqual({ removeAll: true });
+    expect(fx.restic.calls.indexOf("unlock")).toBeLessThan(fx.restic.calls.indexOf("backup"));
+
+    await s.start("manual");
+    await s.idle();
+    expect(fx.restic.unlockArgs[1]).toEqual({ removeAll: false });
+
+    const release = Promise.withResolvers<void>();
+    fx.restic.onBackup = () => {
+      void release.promise;
+    };
+    const origBackup = fx.restic.backup.bind(fx.restic);
+    fx.restic.backup = async (dir, tags) => {
+      await release.promise;
+      return origBackup(dir, tags);
+    };
+    await s.start("manual");
+    await new Promise((r) => setTimeout(r, 20));
+    const ending = s.end();
+    expect(fx.restic.aborted).toBe(1);
+    release.resolve();
+    await ending;
+  });
 });

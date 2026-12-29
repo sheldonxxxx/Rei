@@ -226,11 +226,11 @@ export class FileProviderManager implements ProviderManager {
       throw new Error("That connection ID is reserved for a built-in provider.");
     const name = input.name.trim();
     if (!name || name.length > 80) throw new Error("Connection name must contain 1 to 80 characters.");
-    const models = [...new Set((input.models ?? []).map((m) => m.trim()).filter(Boolean))];
+    const previousRow = this.#all().find((row) => row.id === id);
+    const models = [...new Set((input.models ?? previousRow?.models ?? []).map((m) => m.trim()).filter(Boolean))];
     if (models.length > 200 || models.some((m) => m.length > 100 || /[\r\n\0]/.test(m)))
       throw new Error("Enter up to 200 valid model ids.");
     const gemini = input.kind === "gemini";
-    const previousRow = this.#all().find((row) => row.id === id);
     const imageModels = gemini
       ? [...new Set((input.imageModels ?? previousRow?.imageModels ?? []).map((m) => m.trim()).filter(Boolean))]
       : [];
