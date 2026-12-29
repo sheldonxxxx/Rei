@@ -748,3 +748,41 @@ describe("multipart model field", () => {
     expect(multipartField(text("m-1"), "application/json", "model")).toBeNull();
   });
 });
+
+it("forwards audio uploads that carry Expect: 100-continue over real fetch", async () => {
+  const { createServer } = await import("node:http");
+  let seenExpect: string | undefined;
+  const upstream = createServer((req, res) => {
+    seenExpect = req.headers.expect;
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ text: "ok" }));
+    });
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const address = upstream.address();
+  if (!address || typeof address === "string") throw new Error("Expected TCP address");
+  try {
+    await providers.save({
+      id: "local-stt",
+      kind: "transcription",
+      name: "Local STT",
+      baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      apiKey: "test-stt-key",
+      models: ["whisper-1"],
+    });
+    const { internal } = apps(globalThis.fetch);
+    const form = audioForm("whisper-1", true);
+    const response = await internal.request("/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { ...auth(STANDIN, "local-stt"), expect: "100-continue" },
+      body: form,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ text: "ok" });
+    expect(seenExpect).toBeUndefined();
+  } finally {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});

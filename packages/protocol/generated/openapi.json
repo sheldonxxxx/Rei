@@ -20867,6 +20867,10 @@
                     ],
                     "additionalProperties": false
                   },
+                  "baseRevision": {
+                    "type": "integer",
+                    "description": "The revision the reader loaded; a newer one answers 409 conflict."
+                  },
                   "parentId": {
                     "anyOf": [
                       {

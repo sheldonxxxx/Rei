@@ -66,14 +66,18 @@ export function registerMcpRoutes(app: Hono, service: ConnectorService | null): 
   app.post("/mcp/connectors/:id/call", async (c) => {
     const body = await readJsonObject(c.req.raw, MCP_CALL_MAX_BODY_BYTES);
     return jsonResponse(
-      await svc().call(c.req.param("id"), {
-        tool: body.tool,
-        arguments: body.arguments,
-        stepId: body.stepId,
-        expected: body.expected,
-        formConfirmations: body.formConfirmations,
-        confirmationId: body.confirmationId,
-      }),
+      await svc().call(
+        c.req.param("id"),
+        {
+          tool: body.tool,
+          arguments: body.arguments,
+          stepId: body.stepId,
+          expected: body.expected,
+          formConfirmations: body.formConfirmations,
+          confirmationId: body.confirmationId,
+        },
+        c.req.raw.signal,
+      ),
     );
   });
 }

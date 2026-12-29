@@ -27,7 +27,16 @@ import {
   TRIGGER_KIND,
   type TriggerLineData,
 } from "./ledger.ts";
-import { currentRun, entryItemId, overlayItemId, type RunRow, replyItemId, toRun, userItemId } from "./runs.ts";
+import {
+  currentRun,
+  entryItemId,
+  overlayItemId,
+  type RunRow,
+  replyItemId,
+  toRun,
+  triggerItemId,
+  userItemId,
+} from "./runs.ts";
 
 export const REPORT_KIND = "rei.report";
 const INPUT_KINDS = new Set([INPUT_KIND, REPORT_KIND]);
@@ -523,7 +532,7 @@ export function buildView(input: ViewInputs): ViewModel {
       case TRIGGER_KIND: {
         const data = entry.data as TriggerLineData;
         items.push({
-          id: entryItemId(entryId),
+          id: data.trigger.triggerRunId ? triggerItemId(data.trigger.triggerRunId) : entryItemId(entryId),
           sessionId,
           role: "trigger",
           runId: null,

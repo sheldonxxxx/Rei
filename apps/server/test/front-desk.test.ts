@@ -163,4 +163,36 @@ describe("files in the home chat", () => {
     );
     expect(input).toContain('Attached file "report.pdf" (1234 bytes, application/pdf). The home chat cannot open it');
   });
+
+  it("handles an image over 20 MiB without failing the home chat message", async () => {
+    server = await startSignedIn();
+    const home = homeChat(s());
+    const oversized = 21 * 1024 * 1024;
+    const attachments = s().host.plane.adapter.attachments!;
+    const origAccessible = attachments.accessible.bind(attachments);
+    attachments.accessible = (id, sessionId) =>
+      id === "att_big_img"
+        ? {
+            id: "att_big_img",
+            session_id: home,
+            file_id: "fil_big_img",
+            version_id: "ver_big_img",
+            object_id: "obj_big_img",
+            name: "huge.png",
+            media_type: "image/png",
+            size: oversized,
+            created_at: Date.now(),
+          }
+        : origAccessible(id, sessionId);
+    const input = await attachments.modelInput(
+      {
+        id: "run_big",
+        sessionId: home,
+        attachments: [{ id: "att_big_img", name: "huge.png", mediaType: "image/png", size: oversized }],
+      },
+      "Inspect this image",
+    );
+    expect(input).toContain('Attached file "huge.png"');
+    expect(input).toContain("The home chat cannot open it");
+  });
 });

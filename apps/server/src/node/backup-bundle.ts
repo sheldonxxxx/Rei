@@ -3,7 +3,7 @@
 //
 //   manifest.json   what is in it: versions, every file's size and SHA-256, counts
 //   db/app.sqlite   an online, consistent copy of the database
-//   files/          the data directory except the upload spool, the setup code and the database
+//   files/          the data directory except the upload spool, scratch folders, the setup code and the database
 //   gateway/        the gateway's state (provider sign-ins, keys, callers, models, its call log)
 //   objects/<key>   a mirror of the file bucket
 //
@@ -22,9 +22,11 @@ import type { BundleDeps, BundleResult, BundleRunner } from "../backup/bundle-ty
 import { parseObjectKey } from "../storage/file-object-store.ts";
 import { mirrorTree, pruneEmptyDirs, sha256File, walkFiles, writeThrough } from "./backup-files.ts";
 
-/** The data directory entries a bundle leaves out: the upload spool, the setup code and the database (it has its own part). */
+/** The data directory entries a bundle leaves out: the upload spool, scratch folders, the setup code and the database (it has its own part). */
 export const DATA_SKIP: ReadonlySet<string> = new Set([
   "uploads",
+  "background-private",
+  "media-spool",
   "setup-code.txt",
   "app.sqlite",
   "app.sqlite-wal",
@@ -59,8 +61,8 @@ export class BundleWriter implements BundleRunner {
     return join(this.#d.dir, "objects");
   }
 
-  /** Brings `objects/` in line with the bucket. Returns the number of objects mirrored. `pruneRemoved`: also deletes what the bucket no longer has. */
-  async #mirror(pruneRemoved: boolean): Promise<number> {
+  /** Brings `objects/` in line with the bucket. Returns the number of objects mirrored and verified hashes. `pruneRemoved`: also verifies existing files and deletes what the bucket no longer has. */
+  async #mirror(pruneRemoved: boolean, verified: Map<string, string>): Promise<number> {
     const store = this.#d.objects;
     const keys = (await store.list("", Number.MAX_SAFE_INTEGER)).filter((key) => {
       try {
@@ -76,16 +78,44 @@ export class BundleWriter implements BundleRunner {
         `The bucket lists no objects but Rei's database expects ${this.#d.expectedObjects()}, and the mirror holds ${local.size}. The mirror was kept as it is. If the bucket was lost, restore its objects with the restore command (--only objects); then run the backup again.`,
       );
     const wanted = new Set(keys);
+    const damaged = new Set<string>();
     const missing = keys.filter((key) => !local.has(key));
+    if (pruneRemoved) {
+      const existing = keys.filter((key) => local.has(key));
+      let checkNext = 0;
+      const checkWorker = async (): Promise<void> => {
+        for (let key = existing[checkNext++]; key !== undefined; key = existing[checkNext++]) {
+          const expected = parseObjectKey(key).sha256;
+          try {
+            const actual = await sha256File(join(this.#objectsDir, key));
+            if (actual === expected) verified.set(`objects/${key}`, actual);
+            else damaged.add(key);
+          } catch {
+            damaged.add(key);
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(MIRROR_PARALLEL, existing.length) }, checkWorker));
+      for (const key of damaged) missing.push(key);
+    }
     let next = 0;
     const worker = async (): Promise<void> => {
       for (let key = missing[next++]; key !== undefined; key = missing[next++]) {
+        const expected = parseObjectKey(key).sha256;
+        const full = join(this.#objectsDir, key);
         const stream = await store.open(key);
-        if (!stream) continue; // deleted since the listing
-        await writeThrough(
-          join(this.#objectsDir, key),
-          Readable.fromWeb(stream.body as NodeReadableStream<Uint8Array>),
-        );
+        if (!stream) {
+          // Deleted since the listing; drop any damaged local copy instead of leaving corrupt bytes behind.
+          if (damaged.has(key)) rmSync(full, { force: true });
+          continue;
+        }
+        await writeThrough(full, Readable.fromWeb(stream.body as NodeReadableStream<Uint8Array>));
+        const actual = await sha256File(full);
+        if (actual !== expected) {
+          rmSync(full, { force: true });
+          throw new Error(`Object ${key} did not download intact.`);
+        }
+        verified.set(`objects/${key}`, actual);
       }
     };
     await Promise.all(Array.from({ length: Math.min(MIRROR_PARALLEL, missing.length) }, worker));
@@ -200,26 +230,37 @@ export class BundleWriter implements BundleRunner {
     const d = this.#d;
     mkdirSync(d.dir, { recursive: true });
     rmSync(join(d.dir, "manifest.json"), { force: true });
-    // 1. the bucket, with deletions
-    await this.#mirror(true);
+    // 1. the bucket, with deletions and integrity check
+    const verifiedObjects = new Map<string, string>();
+    await this.#mirror(true, verifiedObjects);
     // 2. the database, the data files and the gateway's state
     await this.#dumpDatabase();
     const gatewayVersion = await this.#writeGatewayState();
     const skip = new Set([...DATA_SKIP, ...(d.extraSkip ?? [])]);
     await mirrorTree(d.dataDir, join(d.dir, "files"), { skip, deleteExtra: true, exclude: isLiveDatabase });
+    for (const name of skip) rmSync(join(d.dir, "files", name), { recursive: true, force: true });
     await this.#copyDatabases(skip);
     // 3. the bucket again, add only
-    const objects = await this.#mirror(false);
+    const objects = await this.#mirror(false, verifiedObjects);
     // 4. the manifest
     const files: BackupManifest["files"] = [];
     for (const path of walkFiles(d.dir)) {
       if (path === "manifest.json") continue;
       const full = join(d.dir, path);
       const size = statSync(full).size;
-      // An object's key already carries its hash, and the mirror verified it as it downloaded.
-      const sha256 = path.startsWith("objects/")
-        ? (path.slice(path.lastIndexOf("/") + 1).match(/^[0-9a-f]{64}$/)?.[0] ?? (await sha256File(full)))
-        : await sha256File(full);
+      let sha256: string;
+      if (path.startsWith("objects/")) {
+        sha256 = verifiedObjects.get(path) ?? (await sha256File(full));
+        const key = path.slice("objects/".length);
+        try {
+          if (sha256 !== parseObjectKey(key).sha256)
+            throw new Error(`Mirrored object ${key} does not match its checksum.`);
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith("Mirrored object ")) throw error;
+        }
+      } else {
+        sha256 = await sha256File(full);
+      }
       files.push({ path, size, sha256 });
     }
     const { counts, schemaVersion } = this.#counts(objects);

@@ -119,7 +119,7 @@ export async function callWithConfirmation(
   client: Client,
   tool: Tool,
   args: Record<string, unknown>,
-  options: McpToolCallOptions,
+  options: McpToolCallOptions & { signal?: AbortSignal },
   resume: ConfirmationResponse | undefined,
 ): Promise<{ result: CallToolResult } | { form: ConfirmationForm }> {
   if (client.getProtocolEra() !== "modern") {

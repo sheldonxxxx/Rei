@@ -20,6 +20,8 @@ export interface PrivateExecution {
   sourceTree: string;
   sourceConversation: string;
   cut: string;
+  /** Earlier cut points to fall back to (newest first) when `cut` is no longer visible on the active branch. */
+  fallbackCuts?: readonly string[] | undefined;
   /** A later point of the same conversation to fork at instead, when the conversation still holds it. */
   laterCut?: string | undefined;
   id: string;
@@ -67,8 +69,21 @@ export async function executePrivateFork(
     input.signal.throwIfAborted();
     const source = await harness.conversation(Number(input.sourceConversation) as ConversationId, runContext);
     if (!source) throw new Error("SOURCE_CONVERSATION_MISSING");
+    const holds = async (entryId: EntryId): Promise<boolean> =>
+      (await source.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, runContext)).items.length > 0;
     const later = input.laterCut === undefined ? undefined : (Number(input.laterCut) as EntryId);
-    const holdsLater = later !== undefined && (await source.commit((tx) => tx.entry(later), runContext)) !== undefined;
+    const holdsLater = later !== undefined && (await holds(later));
+    let forkCut: EntryId | undefined = holdsLater ? later : undefined;
+    if (forkCut === undefined) {
+      for (const candidate of [input.cut, ...(input.fallbackCuts ?? [])]) {
+        const entryId = Number(candidate) as EntryId;
+        if (await holds(entryId)) {
+          forkCut = entryId;
+          break;
+        }
+      }
+    }
+    if (forkCut === undefined) throw new Error("NO_VISIBLE_SOURCES");
     const provider = await source.commit(async (tx) => (await tx.doc(ProviderDoc, source.id)).sessionId, runContext);
     const cache = defineExtension({
       name: "private_cache",
@@ -88,9 +103,17 @@ export async function executePrivateFork(
             };
           },
           beforeProviderRequest(request) {
-            if (!request.model.api.startsWith("openai-") || !request.payload || typeof request.payload !== "object")
+            if (
+              !request.model.api.startsWith("openai-") ||
+              !request.payload ||
+              typeof request.payload !== "object" ||
+              Array.isArray(request.payload)
+            )
               return;
-            return { payload: { ...request.payload, prompt_cache_key: provider } };
+            const payload = request.payload as Record<string, unknown>;
+            if (typeof payload.prompt_cache_key !== "string" || payload.prompt_cache_key === "") return;
+            const clamped = Array.from(provider).slice(0, 64).join("");
+            return { payload: { ...payload, prompt_cache_key: clamped } };
           },
         }),
       ],
@@ -98,7 +121,7 @@ export async function executePrivateFork(
     registry.install(cache);
     const fork = await createGuard(input.policy).fork(
       source,
-      holdsLater ? later : (Number(input.cut) as EntryId),
+      forkCut,
       {
         ownership: { kind: "ownerless" },
         agent: {

@@ -57,23 +57,25 @@ export class RetrievalOutbox {
   #enqueue(intents: readonly OutboxIntent[], op: OutboxOp): void {
     if (intents.length === 0) return;
     const now = this.#clock.now();
-    for (const intent of intents)
-      this.#db.run(
-        `INSERT INTO retrieval_outbox (entry_id, point_id, op, seq, queued_at)
-         VALUES (?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM retrieval_outbox), ?)
-         ON CONFLICT(entry_id) DO UPDATE SET
-           op = excluded.op,
-           point_id = COALESCE(excluded.point_id, retrieval_outbox.point_id),
-           seq = retrieval_outbox.seq + 1,
-           queued_at = excluded.queued_at,
-           attempts = 0,
-           next_attempt_at = 0,
-           last_error = NULL`,
-        intent.entryId,
-        intent.pointId ?? null,
-        op,
-        now,
-      );
+    this.#db.transaction(() => {
+      for (const intent of intents)
+        this.#db.run(
+          `INSERT INTO retrieval_outbox (entry_id, point_id, op, seq, queued_at)
+           VALUES (?, ?, ?, 1, ?)
+           ON CONFLICT(entry_id) DO UPDATE SET
+             op = excluded.op,
+             point_id = COALESCE(excluded.point_id, retrieval_outbox.point_id),
+             seq = retrieval_outbox.seq + 1,
+             queued_at = excluded.queued_at,
+             attempts = 0,
+             next_attempt_at = 0,
+             last_error = NULL`,
+          intent.entryId,
+          intent.pointId ?? null,
+          op,
+          now,
+        );
+    });
   }
 
   /** Entries whose op is due (the backoff has expired and no worker holds it). */

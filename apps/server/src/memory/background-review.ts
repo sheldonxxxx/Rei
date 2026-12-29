@@ -1,5 +1,5 @@
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { Extension } from "@earendil-works/pi-durable";
+import type { EntryId, Extension } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { lit, obj } from "@earendil-works/pi-schema";
 import type { TaintLabel } from "@rei/protocol";
@@ -67,6 +67,8 @@ const isOutage = (code: string) =>
   TRANSIENT_MODEL_ERRORS.has(code) || code === "provider_slow_start" || code === "usage_limit";
 const requiresMemoryApproval = (session: Pick<SessionRow, "profile" | "taint">): boolean =>
   canonicalProfile(session.profile) === "strict" && (JSON.parse(session.taint) as TaintLabel[]).includes("external");
+
+class NoVisibleSources extends Error {}
 
 export class BackgroundMemoryReview {
   readonly #d: Deps;
@@ -278,7 +280,12 @@ export class BackgroundMemoryReview {
       task.assertLive();
       if (signal.aborted) return false;
       const currentSession = job.session_id ? store.sessions.getSessionRow(job.session_id) : undefined;
-      if (!currentSession || requiresMemoryApproval(currentSession)) return false;
+      if (
+        !currentSession ||
+        requiresMemoryApproval(currentSession) ||
+        currentSession.pi_conversation_id !== source.pi_conversation_id
+      )
+        return false;
       return (
         this.enabled() &&
         store.agents.agentCapabilities(job.agent_id).memory === "read_write" &&
@@ -407,6 +414,7 @@ export class BackgroundMemoryReview {
         sourceTree: source.tree_id,
         sourceConversation: source.pi_conversation_id!,
         cut: payload.cut,
+        fallbackCuts: [...rows].reverse().map((row) => row.cut_entry_id),
         laterCut,
         id: `${job.id}_${job.attempt}`,
         model: { provider: payload.provider, modelId: payload.model },
@@ -422,9 +430,11 @@ export class BackgroundMemoryReview {
           providerSession = sessionId;
           const sources: ReviewSource[] = [];
           for (const row of rows) {
-            const entry = await fork.commit((tx) => tx.entry(Number(row.entry_id) as never), context);
+            const entryId = Number(row.entry_id) as EntryId;
+            const entry = (await fork.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context))
+              .items[0];
+            if (!entry) continue;
             if (
-              !entry ||
               !isInputData(entry.data) ||
               entry.data.role !== "user" ||
               entry.data.from ||
@@ -440,6 +450,7 @@ export class BackgroundMemoryReview {
               createdAt: entry.data.at,
             });
           }
+          if (!sources.length) throw new NoVisibleSources();
           authority = {
             agentId: job.agent_id,
             revision: lines.revision(),
@@ -469,6 +480,17 @@ export class BackgroundMemoryReview {
         throw new Error(lastDiagnostic);
       return outcome;
     } catch (error) {
+      if (error instanceof NoVisibleSources || (error instanceof Error && error.message === "NO_VISIBLE_SOURCES")) {
+        return {
+          status: "no_changes",
+          result: {
+            skipped: "edited_away",
+            sourceRunId: payload.sourceRunId,
+            cut: payload.cut,
+            through: payload.through,
+          },
+        };
+      }
       await this.#d.recorder.drain(job.id);
       throw (task.signal.aborted ? undefined : this.#modelFailure(job.id)) ?? error;
     } finally {

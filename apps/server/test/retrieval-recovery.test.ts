@@ -200,4 +200,27 @@ describe("retrieval recovery and concurrent deletion", () => {
     await s.host.plane.adapter.attachments!.sweep();
     expect(registry.row(object.id)?.state).toBe("deleted");
   });
+
+  it("bulk-enqueues thousands of outbox entries linearly without scanning MAX(seq)", async () => {
+    const s = await startSignedIn({ retrieval: new FakeRetrieval() });
+    server = s;
+    const { RetrievalOutbox } = await import("../src/retrieval/outbox.ts");
+    const outbox = new RetrievalOutbox(s.host.plane.store.db, s.clock);
+    const intents = Array.from({ length: 5_000 }, (_, i) => ({ entryId: i + 1, pointId: `e:${i + 1}` }));
+    const started = performance.now();
+    outbox.enqueueUpsert(intents);
+    const elapsedMs = performance.now() - started;
+    expect(elapsedMs).toBeLessThan(5_000);
+    expect(
+      s.host.plane.store.db.get<{ n: number; maxSeq: number }>(
+        "SELECT COUNT(*) AS n, MAX(seq) AS maxSeq FROM retrieval_outbox",
+      ),
+    ).toEqual({ n: 5_000, maxSeq: 1 });
+    outbox.enqueueDelete([{ entryId: 42, pointId: "e:42" }]);
+    expect(
+      s.host.plane.store.db.get<{ seq: number; op: string }>(
+        "SELECT seq, op FROM retrieval_outbox WHERE entry_id = 42",
+      ),
+    ).toEqual({ seq: 2, op: "delete" });
+  });
 });

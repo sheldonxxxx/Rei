@@ -90,7 +90,8 @@ export function knowledgeRoutes(app: Hono, deps: AppDeps, contract: ContractOpti
     guarded(c, () => {
       const id = param(c, "id");
       const k = knowledge();
-      if (b.task !== undefined) k.edit(id, [{ op: "set_task", index: b.task.index, done: b.task.done }], USER);
+      if (b.task !== undefined)
+        k.edit(id, [{ op: "set_task", index: b.task.index, done: b.task.done }], USER, b.baseRevision);
       if (b.parentId !== undefined) k.move(id, b.parentId, USER);
       if (b.locked !== undefined || b.pinned !== undefined)
         k.setFlags(id, {
