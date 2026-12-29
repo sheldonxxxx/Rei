@@ -494,9 +494,20 @@ export class TriggerStore {
       const now = this.app.clock.now();
       const changes: [string, string, string][] = [];
       const diff = (field: string, a: string, b: string) => a !== b && changes.push([field, a, b]);
+      const diffRaw = (field: string, changed: boolean, a: string, b: string) => changed && changes.push([field, a, b]);
       diff("name", before.name, next.name);
-      diff("start", startText(before.start), startText(next.start));
-      diff("action", actionText(before.action), actionText(next.action));
+      diffRaw(
+        "start",
+        JSON.stringify(before.start) !== JSON.stringify(next.start),
+        startText(before.start),
+        startText(next.start),
+      );
+      diffRaw(
+        "action",
+        JSON.stringify(before.action) !== JSON.stringify(next.action),
+        actionText(before.action),
+        actionText(next.action),
+      );
       diff("landing", before.landing, next.landing);
       diff("report", before.report, next.report);
       diff("hideInList", before.hideInList ? "hidden" : "shown", next.hideInList ? "hidden" : "shown");
@@ -504,7 +515,12 @@ export class TriggerStore {
       diff("catchUp", before.catchUp, next.catchUp);
       diff("overlap", before.overlap, next.overlap);
       diff("profile", before.profile, next.profile);
-      diff("allow", allowText(before.allow), allowText(next.allow));
+      diffRaw(
+        "allow",
+        JSON.stringify(before.allow) !== JSON.stringify(next.allow),
+        allowText(before.allow),
+        allowText(next.allow),
+      );
       diff("spaceId", before.spaceId ?? "", next.spaceId ?? "");
       if (changes.length === 0) return this.toTrigger(row);
       let status = row.status;

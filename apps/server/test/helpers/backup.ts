@@ -21,6 +21,8 @@ import { AppStore } from "../../src/store/store.ts";
 /** A restic that keeps its repository in memory and records what it was asked. */
 export class FakeRestic implements ResticClient {
   readonly calls: string[] = [];
+  readonly unlockArgs: ({ removeAll?: boolean } | undefined)[] = [];
+  aborted = 0;
   readonly snapshotList: ResticSnapshot[] = [];
   readonly retentions: BackupRetention[] = [];
   readonly tags: string[][] = [];
@@ -74,6 +76,14 @@ export class FakeRestic implements ResticClient {
   }
   async restore(): Promise<void> {
     this.calls.push("restore");
+  }
+  async unlock(options?: { removeAll?: boolean }): Promise<void> {
+    this.calls.push("unlock");
+    this.unlockArgs.push(options);
+    this.#fail("unlock");
+  }
+  abort(): void {
+    this.aborted++;
   }
 }
 

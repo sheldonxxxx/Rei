@@ -650,16 +650,20 @@ export class KnowledgeService {
       throw new Invalid(`Descriptions are one line of at most ${DESCRIPTION_MAX} characters.`);
     return d;
   }
-  /** Size, and every page:/file: link must name something that exists. */
-  #checkBody(body: string, selfId: string | null): void {
+  /** Size, and every newly added page:/file: link must name something that exists. */
+  #checkBody(body: string, selfId: string | null, previousBody?: string): void {
     if (bytes(body) > PAGE_MAX_BYTES)
       throw new Invalid(`A page can hold at most ${PAGE_MAX_BYTES / 1024} KB of Markdown; split it into child pages.`);
     const found = refs(body);
+    const prev = previousBody !== undefined ? refs(previousBody) : undefined;
+    const prevPages = prev ? new Set(prev.pages) : undefined;
+    const prevFiles = prev ? new Set(prev.files.map((f) => `${f.fileId}@${f.versionId ?? ""}`)) : undefined;
     for (const id of found.pages) {
-      if (id === selfId) continue;
+      if (id === selfId || prevPages?.has(id)) continue;
       if (!this.#row(id)) throw new Invalid(`The link page:${id} names no page; browse or search for the right id.`);
     }
     for (const f of found.files) {
+      if (prevFiles?.has(`${f.fileId}@${f.versionId ?? ""}`)) continue;
       const file = this.#db.get<{ purged_at: number | null }>(
         "SELECT purged_at FROM library_files WHERE id = ?",
         f.fileId,
@@ -938,7 +942,7 @@ export class KnowledgeService {
         }
       }
       w.validateBody?.(body, page.body);
-      this.#checkBody(body, page.id);
+      this.#checkBody(body, page.id, page.body);
       if (
         title === page.title &&
         description === page.description &&
@@ -1130,7 +1134,7 @@ export class KnowledgeService {
       if (baseRevision !== page.revision)
         throw new KnowledgeConflict(page.revision, page.body, "Reload the page before restoring.");
       const body = old.body;
-      this.#checkBody(body, page.id);
+      this.#checkBody(body, page.id, old.body);
       const now = this.#now();
       this.#db.run(
         "UPDATE knowledge_pages SET title = ?, description = ?, body = ?, metadata_json = ?, revision = ?, updated_by = ?, updated_at = ? WHERE id = ?",

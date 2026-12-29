@@ -1614,4 +1614,27 @@ describe("trigger visibility and home-chat guidance", () => {
     });
     expect(bad.status).toBe(400);
   });
+
+  it("persists trigger prompt edits past the 80-character summary length", async () => {
+    server = await startSignedIn();
+    const prefix = "a".repeat(95);
+    const created = await server.client.post("/api/triggers", {
+      agentId: agent(),
+      name: "Long prompt",
+      start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } },
+      action: { kind: "prompt", prompt: `${prefix} original tail` },
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.trigger.id as string;
+
+    const updated = await server.client.call("PATCH", `/api/triggers/${id}`, {
+      body: { action: { kind: "prompt", prompt: `${prefix} updated tail` } },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.body.trigger.action).toEqual({ kind: "prompt", prompt: `${prefix} updated tail` });
+    expect((await server.client.get(`/api/triggers/${id}`)).body.trigger.action.prompt).toBe(`${prefix} updated tail`);
+    expect(await edits()).toContainEqual(
+      expect.objectContaining({ target: { kind: "trigger", triggerId: id }, field: "action" }),
+    );
+  });
 });

@@ -1,7 +1,7 @@
 // restic, the one engine of Rei's backups: a thin client over the `restic` binary in the control image. The repository is
 // a local folder (a bind mount), so nothing here uses a network. The password reaches the process only through its
 // environment and never appears in an argument, a log line or an error message.
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import type { BackupRetention } from "@rei/protocol";
 import { type ResticBackupResult, type ResticClient, ResticError, type ResticSnapshot } from "../backup/restic.ts";
 
@@ -38,8 +38,13 @@ function describe(password: string, text: string): string {
 
 export class ProcessRestic implements ResticClient {
   readonly #o: ResticOptions;
+  #active: ChildProcess | undefined;
   constructor(options: ResticOptions) {
     this.#o = options;
+  }
+
+  abort(): void {
+    this.#active?.kill("SIGTERM");
   }
 
   get #host(): string {
@@ -63,26 +68,29 @@ export class ProcessRestic implements ResticClient {
         },
         stdio: ["ignore", "pipe", "pipe"],
       });
+      this.#active = child;
       const out: Buffer[] = [];
       const err: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-      child.once("error", (error) =>
+      child.once("error", (error) => {
+        if (this.#active === child) this.#active = undefined;
         reject(
           new ResticError(
             (error as NodeJS.ErrnoException).code === "ENOENT"
               ? "The restic program is not installed in this image."
               : describe(this.#o.password, error.message),
           ),
-        ),
-      );
-      child.once("close", (code) =>
+        );
+      });
+      child.once("close", (code) => {
+        if (this.#active === child) this.#active = undefined;
         resolve({
           code: code ?? 1,
           stdout: Buffer.concat(out).toString("utf8"),
           stderr: Buffer.concat(err).toString("utf8"),
-        }),
-      );
+        });
+      });
     });
   }
 
@@ -184,5 +192,10 @@ export class ProcessRestic implements ResticClient {
       ...this.#lockless,
       "--quiet",
     ]);
+  }
+
+  async unlock(options?: { removeAll?: boolean }): Promise<void> {
+    if (this.#o.lock === false) return;
+    await this.#ok("unlock", options?.removeAll ? ["unlock", "--remove-all", "--quiet"] : ["unlock", "--quiet"]);
   }
 }

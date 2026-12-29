@@ -27,6 +27,10 @@ export interface ResticClient {
   check(readDataSubset: string): Promise<void>;
   /** Restores `snapshot:subfolder` into `target`, only the given paths (relative to the subfolder) when `include` is given. */
   restore(snapshot: string, subfolder: string, target: string, include?: string[]): Promise<void>;
+  /** Clears stale locks before write operations; `removeAll` is only safe when recovering an interrupted run. */
+  unlock?(options?: { removeAll?: boolean }): Promise<void>;
+  /** Stops an in-flight restic command cleanly so it can release its lock on shutdown. */
+  abort?(): void;
 }
 
 export class ResticError extends Error {

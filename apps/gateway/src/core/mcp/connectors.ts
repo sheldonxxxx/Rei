@@ -56,6 +56,13 @@ const PROBE_TIMEOUT_MS = 15_000;
 const NAME_MAX = 80;
 /** 4xx statuses a server gives for something other than the request's shape or arguments. */
 const NOT_ABOUT_ARGUMENTS = new Set([401, 403, 404, 429]);
+const PERMANENT_OAUTH_ERROR_CODES = new Set<string>([
+  "invalid_grant",
+  "invalid_client",
+  "unauthorized_client",
+  "access_denied",
+  "invalid_token",
+]);
 const GMAIL_SCOPES = [
   "https://www.googleapis.com/auth/gmail.readonly",
   "https://www.googleapis.com/auth/gmail.drafts",
@@ -83,6 +90,10 @@ interface PendingAuth {
   codeVerifier: string;
   redirectUri: string;
   expiresAt: number;
+  authServerUrl?: string;
+  metadata?: AuthorizationServerMetadata;
+  resource?: string;
+  client?: StoredClient;
 }
 interface OAuthRecord {
   authServerUrl: string;
@@ -159,7 +170,7 @@ function secretsOf(r: ConnectorRecord): string[] {
     r.oauth?.tokens?.refreshToken,
     r.oauth?.client?.clientSecret,
   ];
-  for (const p of r.oauth?.pending ?? []) out.push(p.codeVerifier, p.state);
+  for (const p of r.oauth?.pending ?? []) out.push(p.codeVerifier, p.state, p.client?.clientSecret);
   return out.filter((s): s is string => !!s);
 }
 
@@ -298,6 +309,63 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         );
   }
 
+  /** Fetch wrapper for OAuth discovery, registration and token calls that validates the target and every redirect. */
+  async function guardedOAuthFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const urlOf = (target: RequestInfo | URL): string =>
+      typeof target === "string" ? target : target instanceof URL ? target.href : target.url;
+    let currentInput: RequestInfo | URL = input;
+    let currentUrl = urlOf(input);
+    let currentInit: RequestInit = { ...init, redirect: "manual" };
+    for (let hop = 0; hop <= 5; hop++) {
+      if (!checkFetchableUrl(currentUrl, deps.devHosts))
+        throw new HttpError(
+          502,
+          "oauth_failed",
+          "The authorization server uses an address the gateway will not connect to.",
+        );
+      const res = await deps.fetch(currentInput, currentInit);
+      if (res.status !== 301 && res.status !== 302 && res.status !== 303 && res.status !== 307 && res.status !== 308)
+        return res;
+      const location = res.headers.get("location");
+      if (!location) return res;
+      await res.body?.cancel().catch(() => {});
+      if (hop === 5) throw new HttpError(502, "oauth_failed", "The authorization server redirected too many times.");
+      const nextUrl = new URL(location, currentUrl);
+      if (!checkFetchableUrl(nextUrl.href, deps.devHosts))
+        throw new HttpError(
+          502,
+          "oauth_failed",
+          "The authorization server uses an address the gateway will not connect to.",
+        );
+      const method = (
+        currentInit.method ?? (currentInput instanceof Request ? currentInput.method : "GET")
+      ).toUpperCase();
+      const crossOrigin = nextUrl.origin !== new URL(currentUrl).origin;
+      if (res.status === 301 || res.status === 302 || res.status === 303) {
+        const headers = new Headers(currentInit.headers);
+        if (crossOrigin) headers.delete("authorization");
+        currentInput = nextUrl.href;
+        currentUrl = nextUrl.href;
+        currentInit = {
+          ...(currentInit.signal ? { signal: currentInit.signal } : {}),
+          headers,
+          method: method === "HEAD" ? "HEAD" : "GET",
+          redirect: "manual",
+        };
+      } else {
+        if (method !== "GET" && method !== "HEAD" && crossOrigin)
+          throw new HttpError(
+            502,
+            "oauth_failed",
+            "The authorization server redirected a request to a different origin.",
+          );
+        currentInput = nextUrl.href;
+        currentUrl = nextUrl.href;
+      }
+    }
+    throw new HttpError(502, "oauth_failed", "The authorization server redirected too many times.");
+  }
+
   function clientInformation(c: StoredClient) {
     return { client_id: c.clientId, ...(c.clientSecret ? { client_secret: c.clientSecret } : {}) };
   }
@@ -317,11 +385,17 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     if (body.clientSecret !== undefined && (typeof body.clientSecret !== "string" || body.clientSecret.length > 512))
       throw new HttpError(400, "bad_request", "clientSecret must be a string.");
     const found = await probe(rec.url);
+    if (found.resourceMetadataUrl && !checkFetchableUrl(found.resourceMetadataUrl.href, deps.devHosts))
+      throw new HttpError(
+        502,
+        "oauth_failed",
+        "The authorization server uses an address the gateway will not connect to.",
+      );
     let info: Awaited<ReturnType<typeof discoverOAuthServerInfo>>;
     try {
       info = await discoverOAuthServerInfo(rec.url, {
         ...(found.resourceMetadataUrl ? { resourceMetadataUrl: found.resourceMetadataUrl } : {}),
-        fetchFn: deps.fetch,
+        fetchFn: guardedOAuthFetch,
       });
     } catch (cause) {
       throw new HttpError(502, "oauth_failed", `Could not discover the sign-in server: ${describe(cause)}`);
@@ -374,7 +448,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
             response_types: ["code"],
             token_endpoint_auth_method: "none",
           },
-          fetchFn: deps.fetch,
+          fetchFn: guardedOAuthFetch,
         });
         client = {
           clientId: registered.client_id,
@@ -411,24 +485,30 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     const t = now();
     await update(id, (r) => {
       if (r.tokenHeader) throw new HttpError(409, "connector_changed", "The connector now uses a custom token header.");
+      const pendingEntry: PendingAuth = {
+        state,
+        codeVerifier: started.codeVerifier,
+        redirectUri,
+        expiresAt: t + PENDING_TTL_MS,
+        authServerUrl: info.authorizationServerUrl,
+        ...(metadata ? { metadata } : {}),
+        resource,
+        client,
+      };
+      const nextPending = [...(r.oauth?.pending ?? []).filter((p) => p.expiresAt > t), pendingEntry].slice(
+        -MAX_PENDING,
+      );
       return {
         ...r,
-        oauth: {
-          authServerUrl: info.authorizationServerUrl,
-          ...(metadata ? { metadata } : {}),
-          resource,
-          client,
-          ...(r.oauth && r.oauth.authServerUrl === info.authorizationServerUrl && r.oauth.tokens
-            ? {
-                tokens: r.oauth.tokens,
-                ...(r.oauth.authorizationId ? { authorizationId: r.oauth.authorizationId } : {}),
-              }
-            : {}),
-          pending: [
-            ...(r.oauth?.pending ?? []).filter((p) => p.expiresAt > t),
-            { state, codeVerifier: started.codeVerifier, redirectUri, expiresAt: t + PENDING_TTL_MS },
-          ].slice(-MAX_PENDING),
-        },
+        oauth: r.oauth?.tokens
+          ? { ...r.oauth, pending: nextPending }
+          : {
+              authServerUrl: info.authorizationServerUrl,
+              ...(metadata ? { metadata } : {}),
+              resource,
+              client,
+              pending: nextPending,
+            },
       };
     });
     deps.log.info("mcp.oauth_started", { connectorId: id });
@@ -462,18 +542,22 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     });
     if (pending.expiresAt <= t) throw new HttpError(400, "state_expired", "The sign-in took too long: start it again.");
     const oauth = owner.oauth!;
-    if (!oauth.client) throw new HttpError(400, "invalid_state", "No client registration: start the sign-in again.");
-    let tokens;
+    const authServerUrl = pending.authServerUrl ?? oauth.authServerUrl;
+    const metadata = pending.metadata ?? oauth.metadata;
+    const resource = pending.resource ?? oauth.resource;
+    const client = pending.client ?? oauth.client;
+    if (!client) throw new HttpError(400, "invalid_state", "No client registration: start the sign-in again.");
+    let tokens: Awaited<ReturnType<typeof exchangeAuthorization>>;
     try {
-      tokens = await exchangeAuthorization(oauth.authServerUrl, {
-        ...(oauth.metadata ? { metadata: oauth.metadata } : {}),
-        clientInformation: clientInformation(oauth.client),
+      tokens = await exchangeAuthorization(authServerUrl, {
+        ...(metadata ? { metadata } : {}),
+        clientInformation: clientInformation(client),
         authorizationCode: input.code,
         ...(typeof input.iss === "string" ? { iss: input.iss } : {}),
         codeVerifier: pending.codeVerifier,
         redirectUri: pending.redirectUri,
-        resource: oauth.resource,
-        fetchFn: deps.fetch,
+        resource,
+        fetchFn: guardedOAuthFetch,
       });
     } catch (cause) {
       if (cause instanceof IssuerMismatchError)
@@ -493,7 +577,11 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         status: "connected",
         error: null,
         oauth: {
-          ...r.oauth!,
+          authServerUrl,
+          ...(metadata ? { metadata } : {}),
+          resource,
+          client,
+          pending: r.oauth.pending,
           authorizationId: randomId(16),
           tokens: {
             accessToken: tokens.access_token,
@@ -537,7 +625,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
           clientInformation: clientInformation(o.client),
           refreshToken: o.tokens.refreshToken,
           resource: o.resource,
-          fetchFn: deps.fetch,
+          fetchFn: guardedOAuthFetch,
         });
         const t = now();
         await update(id, (r) =>
@@ -558,8 +646,11 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
         );
         deps.log.debug("mcp.oauth_refreshed", { connectorId: id });
       } catch (cause) {
-        // The server refused the refresh token (invalid_grant and kin): only a new sign-in helps. Anything else may pass.
-        if (cause instanceof OAuthError || cause instanceof IssuerMismatchError) {
+        // Only permanent refusals (invalid_grant and kin) or issuer mismatch require signing in again; transient errors may pass.
+        if (
+          cause instanceof IssuerMismatchError ||
+          (cause instanceof OAuthError && PERMANENT_OAUTH_ERROR_CODES.has(cause.code))
+        ) {
           await expire();
           deps.log.info("mcp.oauth_refresh_refused", { connectorId: id });
           throw new NeedsAuthError(describe(cause));

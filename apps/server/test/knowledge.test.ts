@@ -953,4 +953,26 @@ describe("Knowledge retrieval and agent metadata regression", () => {
     );
     expect(k().detail(page.id).page.metadata.tags).toEqual(["new"]);
   });
+
+  it("allows editing and restoring a page that still links to a purged page while rejecting new broken links", async () => {
+    await start();
+    const target = k().create({ parentId: null, title: "Temporary" }, USER);
+    const host = k().create(
+      { parentId: null, title: "Host", body: `- [ ] Task\n\nSee [temp](page:${target.id}).` },
+      USER,
+    );
+    k().trashPage(target.id, USER);
+    k().purge(target.id);
+
+    const edited = k().edit(host.id, [{ op: "set_task", index: 0, done: true }], USER);
+    expect(edited.page.body).toContain("- [x] Task");
+    expect(edited.page.body).toContain(`page:${target.id}`);
+
+    const restored = k().restoreRevision(host.id, 1, edited.page.revision, USER);
+    expect(restored.body).toContain("- [ ] Task");
+
+    expect(() =>
+      k().edit(host.id, [{ op: "append", text: "Broken [missing](page:pg_does_not_exist)." }], USER),
+    ).toThrow(/names no page/);
+  });
 });

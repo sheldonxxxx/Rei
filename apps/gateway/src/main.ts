@@ -49,7 +49,13 @@ const tokens = new PiTokenSource(store, redactor, { log });
 await tokens.prime();
 const providers = new FileProviderManager(config.providersFile, store);
 const calls = new SqliteCallLog(config.callsDb);
-const pruneTimer = setInterval(() => calls.prune(), 3_600_000);
+const pruneTimer = setInterval(() => {
+  try {
+    calls.prune();
+  } catch (cause) {
+    log.error("calllog.prune_failed", classifyError(cause));
+  }
+}, 3_600_000);
 pruneTimer.unref();
 
 const secrets = new FileSecretStore(config.secretsFile);
@@ -137,6 +143,7 @@ const servers = listeners.map(({ kind, app, host, port }) =>
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     log.info("gateway.stopping", { signal });
+    clearInterval(pruneTimer);
     clearInterval(recoveryTimer);
     for (const server of servers) {
       server.close();

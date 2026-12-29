@@ -768,6 +768,80 @@ describe("token refresh", () => {
     expect(rig.world.seen.length).toBe(before);
   });
 
+  it("keeps the sign-in when refresh returns transient OAuth errors such as server_error or 503", async () => {
+    let mode: "ok" | "server_error" | "html_503" = "ok";
+    rig = startMcpRig({
+      world: { expiresIn: 300 },
+      wrapFetch: (real) =>
+        (async (input, init) => {
+          if (String(input).includes("/token") && mode !== "ok") {
+            if (mode === "server_error")
+              return Response.json({ error: "server_error", error_description: "try again" }, { status: 500 });
+            return new Response("<html>Bad Gateway</html>", { status: 503 });
+          }
+          return real(input, init);
+        }) as typeof fetch,
+    });
+    const { id } = await signIn();
+    rig.clock.t += 250_000;
+    mode = "server_error";
+    const first = await call(id, { tool: "echo", arguments: {} });
+    expect(first.status).toBe(502);
+    expect((await err(first)).code).toBe("connector_unreachable");
+    expect((await rig.json(await rig.request("GET", "/mcp/connectors"))).connectors[0].status).toBe("connected");
+
+    mode = "html_503";
+    const second = await call(id, { tool: "echo", arguments: {} });
+    expect(second.status).toBe(502);
+    expect((await rig.json(await rig.request("GET", "/mcp/connectors"))).connectors[0].status).toBe("connected");
+
+    mode = "ok";
+    const recovered = await call(id, { tool: "echo", arguments: {} });
+    expect(recovered.status).toBe(200);
+  });
+
+  it("blocks internal resource_metadata URLs before discovery fetches them", async () => {
+    const requested: string[] = [];
+    rig = startMcpRig({
+      wrapFetch: (real) =>
+        (async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          requested.push(url);
+          if (url === MCP_URL && (init?.method ?? "GET") === "POST") {
+            return new Response("unauthorized", {
+              status: 401,
+              headers: {
+                "www-authenticate": 'Bearer resource_metadata="http://127.0.0.1:9999/internal/meta"',
+              },
+            });
+          }
+          return real(input, init);
+        }) as typeof fetch,
+    });
+    const created = (await rig.json(await create())).connector;
+    const res = await rig.request("POST", `/mcp/connectors/${created.id}/oauth/start`, { redirectUri: REDIRECT });
+    expect(res.status).toBe(502);
+    expect((await err(res)).code).toBe("oauth_failed");
+    expect(requested.some((u) => u.includes("127.0.0.1"))).toBe(false);
+  });
+
+  it("keeps the active OAuth session working when a second sign-in attempt is abandoned", async () => {
+    rig = startMcpRig({ world: { expiresIn: 300 } });
+    const { id } = await signIn();
+    const restartAttempt = await rig.request("POST", `/mcp/connectors/${id}/oauth/start`, {
+      redirectUri: REDIRECT,
+      clientId: "abandoned-client",
+      clientSecret: "abandoned-secret",
+    });
+    expect(restartAttempt.status).toBe(200);
+    // Original active session still refreshes and executes using its original client registration.
+    rig.clock.t += 250_000;
+    const res = await call(id, { tool: "echo", arguments: { text: "still-works" } });
+    expect(res.status).toBe(200);
+    const refreshes = rig.world.state.tokenRequests.filter((r) => r.grant_type === "refresh_token");
+    expect(refreshes.at(-1)?.client_id).not.toBe("abandoned-client");
+  });
+
   it("a refresh that fails on the network keeps the sign-in and works once the network is back", async () => {
     let down = false;
     rig = startMcpRig({

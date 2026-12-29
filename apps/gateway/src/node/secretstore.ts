@@ -1,10 +1,10 @@
 // File-backed SecretStore: one JSON file `{ "<key>": value }` (connectors with their tokens and the VAPID pair), mode
 // 0600 in the 0700 secret directory. Same write discipline as credstore.ts: temp file, fsync, rename. Only
 // the gateway process writes it, so a promise chain is enough to serialize read-modify-write (no lock file).
-import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SecretStore } from "../core/secrets.ts";
-import { ensureSecretDir } from "./credstore.ts";
+import { ensureSecretDir, writeAtomicFileSync } from "./credstore.ts";
 
 export class FileSecretStore implements SecretStore {
   readonly file: string;
@@ -21,22 +21,7 @@ export class FileSecretStore implements SecretStore {
   }
 
   #save(data: Record<string, unknown>): void {
-    const tmp = `${this.file}.tmp.${process.pid}`;
-    const fd = openSync(tmp, "w", 0o600);
-    try {
-      writeSync(fd, JSON.stringify(data));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, this.file);
-    const dirFd = openSync(dirname(this.file), "r");
-    try {
-      fsyncSync(dirFd);
-    } finally {
-      closeSync(dirFd);
-    }
+    writeAtomicFileSync(this.file, JSON.stringify(data));
   }
 
   async read<T>(key: string): Promise<T | undefined> {

@@ -526,13 +526,52 @@ interface ReceiverTransfer {
   chunks: Uint8Array[];
 }
 
+export interface PageDownloadReceiverOptions {
+  maxConcurrent?: number;
+  maxBufferedBytes?: number;
+  maxCompletedPerWindow?: number;
+  maxCompletedBytesPerWindow?: number;
+  windowMs?: number;
+  now?: () => number;
+}
+
+const DEFAULT_MAX_CONCURRENT = 4;
+const DEFAULT_MAX_COMPLETED_PER_WINDOW = 20;
+const DEFAULT_WINDOW_MS = 60_000;
+
 /** Server side of the page-to-driver chunked binding (start/chunk/end/abort) and CORS hint messages. */
 export class PageDownloadReceiver {
   readonly #transfers = new Map<string, ReceiverTransfer>();
   readonly #events: PageDownloadReceiverEvents;
+  readonly #options: PageDownloadReceiverOptions;
+  readonly #completed: { at: number; bytes: number }[] = [];
+  #bufferedBytes = 0;
 
-  constructor(events: PageDownloadReceiverEvents) {
+  constructor(events: PageDownloadReceiverEvents, options: PageDownloadReceiverOptions = {}) {
     this.#events = events;
+    this.#options = options;
+  }
+
+  #now(): number {
+    return (this.#options.now ?? Date.now)();
+  }
+
+  #pruneWindow(now: number): void {
+    const windowMs = this.#options.windowMs ?? DEFAULT_WINDOW_MS;
+    while (this.#completed.length > 0 && now - this.#completed[0]!.at >= windowMs) {
+      this.#completed.shift();
+    }
+  }
+
+  #windowBytes(): number {
+    let total = 0;
+    for (const item of this.#completed) total += item.bytes;
+    return total;
+  }
+
+  #deleteTransfer(id: string, transfer: ReceiverTransfer): void {
+    this.#transfers.delete(id);
+    this.#bufferedBytes = Math.max(0, this.#bufferedBytes - transfer.size);
   }
 
   get active(): number {
@@ -552,17 +591,29 @@ export class PageDownloadReceiver {
     const id = typeof msg.id === "string" ? msg.id : "";
     switch (msg.type) {
       case "start": {
-        if (!id || !this.#events.canStart()) return;
+        if (!id || !this.#events.canStart() || this.#transfers.has(id)) return;
         const name = sanitizeDownloadName(msg.name);
         const declared =
           typeof msg.size === "number" && Number.isFinite(msg.size) && msg.size >= 0 ? Math.floor(msg.size) : 0;
         this.#events.started(name, declared);
+        const now = this.#now();
+        this.#pruneWindow(now);
+        const maxConcurrent = this.#options.maxConcurrent ?? DEFAULT_MAX_CONCURRENT;
+        const maxCompleted = this.#options.maxCompletedPerWindow ?? DEFAULT_MAX_COMPLETED_PER_WINDOW;
+        if (this.#transfers.size >= maxConcurrent || this.#completed.length >= maxCompleted) {
+          this.#events.failed(name, declared, "Too many simultaneous or repeated downloads from this page.");
+          return;
+        }
         const limit = this.#events.limit();
+        const maxBuffered = this.#options.maxBufferedBytes ?? limit * 2;
         if (declared > limit) {
           this.#events.failed(name, declared, downloadLimitError(limit));
           return;
         }
-        if (this.#transfers.has(id)) return;
+        if (this.#bufferedBytes + declared > maxBuffered) {
+          this.#events.failed(name, declared, "Too much data is downloading at once from this page.");
+          return;
+        }
         this.#transfers.set(id, {
           id,
           name,
@@ -577,7 +628,7 @@ export class PageDownloadReceiver {
         const transfer = id ? this.#transfers.get(id) : undefined;
         if (!transfer) return;
         if (!this.#events.canContinue()) {
-          this.#transfers.delete(id);
+          this.#deleteTransfer(id, transfer);
           this.#events.failed(
             transfer.name,
             transfer.size,
@@ -586,28 +637,58 @@ export class PageDownloadReceiver {
           return;
         }
         const data = typeof msg.data === "string" ? msg.data : "";
-        const decodedSize = Buffer.byteLength(data, "base64");
         const limit = this.#events.limit();
+        const maxBuffered = this.#options.maxBufferedBytes ?? limit * 2;
+        const maxB64 = Math.ceil(((limit - transfer.size) * 4) / 3) + 8;
+        if (data.length > maxB64) {
+          this.#deleteTransfer(id, transfer);
+          this.#events.failed(transfer.name, transfer.size, downloadLimitError(limit));
+          return;
+        }
+        const decodedSize = Buffer.byteLength(data, "base64");
         if (transfer.size + decodedSize > limit) {
-          this.#transfers.delete(id);
+          this.#deleteTransfer(id, transfer);
           this.#events.failed(transfer.name, transfer.size + decodedSize, downloadLimitError(limit));
+          return;
+        }
+        if (this.#bufferedBytes + decodedSize > maxBuffered) {
+          this.#deleteTransfer(id, transfer);
+          this.#events.failed(
+            transfer.name,
+            transfer.size + decodedSize,
+            "Too much data is downloading at once from this page.",
+          );
           return;
         }
         const bytes = new Uint8Array(Buffer.from(data, "base64"));
         if (bytes.length === 0) return;
         transfer.chunks.push(bytes);
         transfer.size += bytes.length;
+        this.#bufferedBytes += bytes.length;
         return;
       }
       case "end": {
         const transfer = id ? this.#transfers.get(id) : undefined;
         if (!transfer) return;
-        this.#transfers.delete(id);
+        this.#deleteTransfer(id, transfer);
         if (!this.#events.canContinue()) {
           this.#events.failed(
             transfer.name,
             transfer.size,
             "The download stopped because the user took over the browser.",
+          );
+          return;
+        }
+        const now = this.#now();
+        this.#pruneWindow(now);
+        const limit = this.#events.limit();
+        const maxCompleted = this.#options.maxCompletedPerWindow ?? DEFAULT_MAX_COMPLETED_PER_WINDOW;
+        const maxCompletedBytes = this.#options.maxCompletedBytesPerWindow ?? limit * 4;
+        if (this.#completed.length >= maxCompleted || this.#windowBytes() + transfer.size > maxCompletedBytes) {
+          this.#events.failed(
+            transfer.name,
+            transfer.size,
+            "Too many simultaneous or repeated downloads from this page.",
           );
           return;
         }
@@ -617,6 +698,7 @@ export class PageDownloadReceiver {
           file.set(chunk, offset);
           offset += chunk.length;
         }
+        this.#completed.push({ at: now, bytes: transfer.size });
         this.#events.completed({
           name: transfer.name,
           size: transfer.size,
@@ -628,7 +710,7 @@ export class PageDownloadReceiver {
       case "abort": {
         const transfer = id ? this.#transfers.get(id) : undefined;
         if (!transfer) return;
-        this.#transfers.delete(id);
+        this.#deleteTransfer(id, transfer);
         const reason = typeof msg.reason === "string" ? msg.reason.trim().slice(0, 200) : "";
         const error =
           reason === "limit"
@@ -644,7 +726,7 @@ export class PageDownloadReceiver {
         const url = typeof msg.url === "string" ? msg.url.trim() : "";
         if (!/^https?:/i.test(url)) return;
         const name = sanitizeDownloadName(msg.name, "") || downloadNameFromUrl(url) || "download";
-        this.#events.hinted({ url, name, at: Date.now() });
+        this.#events.hinted({ url, name, at: this.#now() });
         return;
       }
     }
@@ -654,11 +736,13 @@ export class PageDownloadReceiver {
   abortActive(error: string): void {
     const transfers = [...this.#transfers.values()];
     this.#transfers.clear();
+    this.#bufferedBytes = 0;
     for (const transfer of transfers) this.#events.failed(transfer.name, transfer.size, error);
   }
 
   /** Drop in-flight transfers without reporting (window closed or browser lost). */
   clear(): void {
     this.#transfers.clear();
+    this.#bufferedBytes = 0;
   }
 }
