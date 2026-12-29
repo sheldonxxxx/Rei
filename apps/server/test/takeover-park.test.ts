@@ -252,13 +252,13 @@ describe("when idle trees are closed", () => {
 
 describe("the run time limit", () => {
   const LIMIT = 10 * 60_000;
-  /** The test clock also moves with real time, a few milliseconds here. */
-  const DRIFT = 5_000;
   const limited = async (): Promise<BrowserServer> => {
     server = await startBrowserServer({
       config: { maxRunMs: LIMIT, browser: { mode: "cdp", cdpUrl: "http://fake:9223" } },
     });
     server.fake.page(SHOP, { title: "Shop", snapshot: "heading Shop" });
+    // The waits are counted exactly, so only the test moves the time.
+    server.clock.freeze();
     return server;
   };
   const lastRun = (s: BrowserServer, id: string) => s.host.plane.store.nonTerminalRuns(id).at(-1)?.id;
@@ -272,7 +272,7 @@ describe("the run time limit", () => {
     const done = await settled(s, id, 2);
     expect(done.runs.at(-1)).toMatchObject({ id: runId, status: "completed" });
     expect(snapshots(s)).toBe(before + 1);
-    expect(Math.abs(runWaitTime(s.host.plane.store.db, runId) - 3 * LIMIT)).toBeLessThan(DRIFT);
+    expect(runWaitTime(s.host.plane.store.db, runId)).toBe(3 * LIMIT);
     const calls = s.host.plane.store.db.get<{ n: number }>(
       "SELECT COUNT(*) AS n FROM steps WHERE run_id = ? AND type = 'llm.call'",
       runId,
@@ -328,8 +328,8 @@ describe("the run time limit", () => {
     expect(done.runs.at(-1)!.status).toBe("completed");
     const runId = done.runs.at(-1)!.id;
     // 3 x LIMIT from the ask to the end, not the 4 x LIMIT the two waits add up to.
-    expect(Math.abs(s.clock.now() - asked - 3 * LIMIT)).toBeLessThan(DRIFT);
-    expect(Math.abs(runWaitTime(s.host.plane.store.db, runId) - 3 * LIMIT)).toBeLessThan(DRIFT);
+    expect(s.clock.now() - asked).toBe(3 * LIMIT);
+    expect(runWaitTime(s.host.plane.store.db, runId)).toBe(3 * LIMIT);
     expect(s.fake.count("type")).toBe(1);
   });
 });

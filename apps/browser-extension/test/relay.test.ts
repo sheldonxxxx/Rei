@@ -572,10 +572,12 @@ describe("TabRelay", () => {
     const pending = t.relay.call("tab.send", { tabId, method: "Page.getLayoutMetrics" });
     await t.flush();
     expect(t.chrome.pendingCommands).toHaveLength(1);
-    const started = Date.now();
+    let failure: Error | undefined;
+    pending.catch((error: Error) => (failure = error));
     t.chrome.detachDebugger(id, "canceled_by_user");
-    await expect(pending).rejects.toThrow(/canceled_by_user/);
-    expect(Date.now() - started).toBeLessThan(100);
+    // Refused by the detach itself: one turn of the event loop is enough, however slow the machine is.
+    await t.flush();
+    expect(failure?.message).toMatch(/canceled_by_user/);
     expect(t.relay.holds(id)).toBeUndefined();
 
     const other = await t.open();

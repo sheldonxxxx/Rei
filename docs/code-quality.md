@@ -95,7 +95,7 @@ Preserve confirmation, refusal, cancellation and recovery cases when moving a fe
 
 For important new regression checks, demonstrate that a relevant deliberate fault fails the named assertion in an isolated copy, then restore correct code and verify it passes. Keep test files unchanged during the fault experiment. Record that evidence when adding the regression or materially changing its contract; routine implementation edits do not require rewriting tests or rerunning every fault experiment.
 
-Prefer required output rows and observable states over incidental line totals, helper-call counts or transport chunk boundaries. Keep operational budgets in explicitly named budget tests when they are requirements. Use controlled clocks and release gates for timing-dependent behavior, with timeouts serving only as deadlock guards. Preserve coverage floors and report environment-dependent skips explicitly.
+Prefer required output rows and observable states over incidental line totals, helper-call counts or transport chunk boundaries. Keep operational budgets in explicitly named budget tests when they are requirements. Use controlled clocks and release gates for timing-dependent behavior, with timeouts serving only as deadlock guards. In the server tests, freeze the test clock (`server.clock.freeze()`) when a result depends on how much time passes between two steps, and remember that the server's own timers also run the work a test queues, so finish setting it up before the next `await`. Preserve coverage floors and report environment-dependent skips explicitly.
 
 ## Coverage and release checks
 

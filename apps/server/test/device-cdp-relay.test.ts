@@ -105,7 +105,12 @@ async function client(endpoint: string, headers?: Record<string, string>) {
     return m.result ?? {};
   };
   const events = (method: string) => frames.filter((f) => f.method === method);
-  const settle = () => new Promise((r) => setTimeout(r, 30));
+  /** Waits until everything the relay has sent so far is here: it answers a ping on the same socket, after those frames. */
+  const settle = () =>
+    new Promise<void>((resolve) => {
+      ws.once("pong", () => resolve());
+      ws.ping();
+    });
   return { ws, frames, call, ok, events, settle };
 }
 
@@ -343,9 +348,8 @@ describe("DeviceCdpRelay with a recording tab source", () => {
       closed = true;
     });
     first.ws.close();
-    await new Promise((r) => setTimeout(r, 100));
-    expect(closed).toBe(true);
-    expect(source.closed).toEqual(["tab-1"]);
+    await expect.poll(() => closed, { timeout: 5_000 }).toBe(true);
+    await expect.poll(() => source.closed, { timeout: 5_000 }).toEqual(["tab-1"]);
   });
 });
 
