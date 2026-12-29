@@ -18,6 +18,11 @@ interface SyncStore {
     fun markConflict(id: String, error: String?)
     fun markFailed(id: String, error: String?)
     fun recordTransientFailure(id: String, error: String?, maxAttempts: Int = 5): Boolean
+    fun isUnchangedSyncing(id: String, expected: OutboxItem): Boolean
+    fun markDoneIfUnchanged(id: String, expected: OutboxItem): Boolean
+    fun completeKnowledgeSave(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean
+    fun completeKnowledgeCreate(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean
+    fun discardKnowledgeDraft(pageId: String)
     fun resetForRetry(id: String)
     fun rewritePayload(id: String, op: OutboxOp?, payloadJson: String?, baseRevision: String?, targetId: String? = null)
 

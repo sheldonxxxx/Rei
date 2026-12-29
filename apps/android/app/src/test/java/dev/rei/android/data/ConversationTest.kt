@@ -66,7 +66,7 @@ class ConversationTest {
         val report = json(item).message().report!!
         assertEquals("worker", report.sessionId)
         assertEquals(30, report.resultChars)
-        assertEquals(AttachmentRef("file", "v2", "Routes.md", 18), report.files.first().reference)
+        assertEquals(AttachmentRef("file", "v2", "Routes.md", 18, mediaType = "text/markdown"), report.files.first().reference)
         assertEquals(ReportFile("Old notes.md", null, "Not in export"), report.files.last())
         assertEquals(ReportMemorySuggestion(ReportMemorySuggestion.Operation.Replace, true, "Morning flights", "Evening flights"), report.memorySuggestions.single())
 

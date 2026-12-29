@@ -49,6 +49,34 @@ class ProvidersTest {
     }
 
     @Test
+    fun geminiAndDecisionConnectionsPreserveModelsOnSave() {
+        val geminiRow = ProviderRow(
+            id = "g1", name = "Gemini", kind = "gemini", auth = AuthApiKey, connected = true,
+            baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai", api = "chat",
+            models = listOf("gemini-2.5-pro", "gemini-2.5-flash"), imageModels = listOf("imagen-3"),
+        )
+        val geminiBody = ready(providerSave(editProviderForm(geminiRow).copy(name = "Gemini Work")))
+        assertEquals(JsonPrimitive("Gemini Work"), geminiBody["name"])
+        assertEquals(JsonPrimitive("gemini"), geminiBody["kind"])
+        assertEquals(buildJsonArray { add(JsonPrimitive("gemini-2.5-pro")); add(JsonPrimitive("gemini-2.5-flash")) }, geminiBody["models"])
+        assertEquals(buildJsonArray { add(JsonPrimitive("imagen-3")) }, geminiBody["imageModels"])
+        assertEquals(JsonPrimitive("https://generativelanguage.googleapis.com/v1beta/openai"), geminiBody["baseUrl"])
+        assertFalse(geminiBody.containsKey("api"))
+        assertFalse(geminiBody.containsKey("auth"))
+
+        val decisionRow = ProviderRow(
+            id = "d1", name = "Decision", kind = "decision", auth = AuthApiKey, connected = true,
+            baseUrl = "https://decision.test/v1", api = "chat", models = listOf("clf-1"), decisionApi = "systemone",
+        )
+        val decisionBody = ready(providerSave(editProviderForm(decisionRow)))
+        assertEquals(JsonPrimitive("systemone"), decisionBody["decisionApi"])
+        assertEquals(JsonPrimitive("https://decision.test/v1"), decisionBody["baseUrl"])
+        assertEquals(buildJsonArray { add(JsonPrimitive("clf-1")) }, decisionBody["models"])
+        assertFalse(decisionBody.containsKey("api"))
+        assertFalse(decisionBody.containsKey("auth"))
+    }
+
+    @Test
     fun scanSendsAKeyOnlyWhenTyped() {
         val form = newProviderForm(KindCustom).copy(baseUrl = "https://x.test", editingId = "p1")
         assertEquals(setOf("baseUrl", "id"), scanBody(form).keys)

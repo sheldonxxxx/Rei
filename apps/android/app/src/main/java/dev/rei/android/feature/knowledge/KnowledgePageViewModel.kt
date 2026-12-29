@@ -85,6 +85,97 @@ internal fun PageDraft.toSource(): String = buildString {
 
 internal fun KnowledgePageContentData.toDraft() = PageDraft(title, description, body, tags)
 
+internal data class SyncReconcileResult(
+    val state: PageUiState,
+    val syncedRevision: Int? = null,
+)
+
+/** Reconciles cached sync state with [current], advancing base revision only when our own queued save synced. */
+internal fun reconcileSyncConflictState(
+    current: PageUiState,
+    conflict: KnowledgeSyncConflict?,
+    queued: Boolean,
+    cached: KnowledgePageData?,
+): SyncReconcileResult {
+    val wasQueued = current.queuedOffline
+    var next = current.copy(syncConflict = conflict, queuedOffline = queued)
+    var syncedRevision: Int? = null
+    if (!queued && conflict == null && cached != null) {
+        if (!current.editing) {
+            val merged = current.page?.let { prev ->
+                cached.copy(
+                    ancestors = cached.ancestors.ifEmpty { prev.ancestors },
+                    children = cached.children.ifEmpty { prev.children },
+                )
+            } ?: cached
+            next = next.copy(
+                page = merged,
+                draft = PageDraft(merged.title, merged.description, merged.body, merged.tags),
+            )
+        } else if (wasQueued && (current.page == null || cached.revision > current.page.revision)) {
+            syncedRevision = cached.revision
+            next = next.copy(
+                page = (current.page ?: cached).copy(
+                    title = cached.title,
+                    description = cached.description,
+                    body = cached.body,
+                    tags = cached.tags,
+                    revision = cached.revision,
+                    updatedAt = cached.updatedAt,
+                ),
+            )
+        }
+    }
+    return SyncReconcileResult(next, syncedRevision)
+}
+
+/** Keeps the queued local draft and its original base revision when displaying a server fetch with a pending save. */
+internal fun resolveQueuedOfflinePage(
+    serverPage: KnowledgePageData,
+    queuedLocal: KnowledgePageData?,
+    queuedBaseRevision: Int?,
+): KnowledgePageData = queuedLocal?.let {
+    serverPage.copy(
+        title = it.title,
+        description = it.description,
+        body = it.body,
+        tags = it.tags,
+        revision = queuedBaseRevision ?: it.revision,
+    )
+} ?: serverPage
+
+/** Builds the adopted page snapshot after an initial offline create synced before a second offline save. */
+internal fun adoptedOfflineSavePage(
+    targetId: String,
+    parentId: String?,
+    created: KnowledgePageData?,
+    draft: PageDraft,
+    revision: Int,
+    nowMs: Long = System.currentTimeMillis(),
+): KnowledgePageData = (created ?: KnowledgePageData(
+    id = targetId,
+    parentId = parentId,
+    title = draft.title,
+    description = draft.description,
+    tags = draft.tags,
+    revision = revision,
+    locked = false,
+    pinned = false,
+    trashedAt = null,
+    updatedAt = nowMs,
+    updatedBy = "",
+    body = draft.body,
+    ancestors = emptyList(),
+    children = emptyList(),
+    inbox = false,
+)).copy(
+    title = draft.title,
+    description = draft.description,
+    body = draft.body,
+    tags = draft.tags,
+    revision = revision,
+)
+
 @Immutable
 data class PageUiState(
     /** Null for a page being written; the id once it exists. */
@@ -227,11 +318,17 @@ class KnowledgePageViewModel(
             val snapshot = withContext(Dispatchers.IO) {
                 val conflict = engine.knowledgeConflict(pageId)
                 val queued = store.outboxForPage(pageId).any { it.op == OutboxOp.KnowledgeSave }
-                conflict to queued
+                val cached = cachedPage(pageId)
+                Triple(conflict, queued, cached)
             }
-            val (conflict, queued) = snapshot
-            if (conflict != mutable.value.syncConflict) mutable.update { it.copy(syncConflict = conflict) }
-            if (queued != mutable.value.queuedOffline) mutable.update { it.copy(queuedOffline = queued) }
+            val (conflict, queued, cached) = snapshot
+            var syncedRevision: Int? = null
+            mutable.update { current ->
+                val result = reconcileSyncConflictState(current, conflict, queued, cached)
+                syncedRevision = result.syncedRevision
+                result.state
+            }
+            syncedRevision?.let { savedStateHandle[KeyBaseRevision] = it }
         }
     }
 
@@ -289,7 +386,7 @@ class KnowledgePageViewModel(
             val cached = withContext(Dispatchers.IO) { cachedPage(id) }
             if (cached != null && mutable.value.page == null) {
                 mutable.update { current ->
-                    val preserveDraft = keepEditing && current.editing
+                    val preserveDraft = current.editing
                     current.copy(
                         page = cached,
                         loading = false,
@@ -310,15 +407,17 @@ class KnowledgePageViewModel(
             }
             try {
                 val page = api.knowledgePage(id)
-                val queuedLocal = withContext(Dispatchers.IO) {
-                    if (offlineStore?.outboxForPage(id)?.any { it.op == OutboxOp.KnowledgeSave } == true) cachedPage(id) else null
+                val queuedSnapshot = withContext(Dispatchers.IO) {
+                    val pendingSave = offlineStore?.outboxForPage(id)?.firstOrNull { it.op == OutboxOp.KnowledgeSave }
+                    val local = if (pendingSave != null) cachedPage(id) else null
+                    val baseRev = pendingSave?.baseRevision?.toIntOrNull() ?: local?.revision
+                    local to baseRev
                 }
+                val (queuedLocal, queuedBaseRev) = queuedSnapshot
                 withContext(Dispatchers.IO) { offlineStore?.cacheKnowledgePage(page) }
-                val shown = queuedLocal?.let {
-                    page.copy(title = it.title, description = it.description, body = it.body, tags = it.tags)
-                } ?: page
+                val shown = resolveQueuedOfflinePage(page, queuedLocal, queuedBaseRev)
                 mutable.update { current ->
-                    val preserveDraft = keepEditing && current.editing
+                    val preserveDraft = current.editing
                     val nextDraft = if (preserveDraft) current.draft else PageDraft(shown.title, shown.description, shown.body, shown.tags)
                     current.copy(
                         page = shown,
@@ -340,7 +439,7 @@ class KnowledgePageViewModel(
                 val fallback = cached ?: if (offlineFailure(failure)) withContext(Dispatchers.IO) { cachedPage(id) } else null
                 if (fallback != null) {
                     mutable.update { current ->
-                        val preserveDraft = keepEditing && current.editing
+                        val preserveDraft = current.editing
                         current.copy(
                             page = fallback,
                             loading = false,
@@ -578,23 +677,41 @@ class KnowledgePageViewModel(
                 parentId = if (page == null) parentId else null,
             ),
         )
-        var adopted = false
+        val queuedId = if (page == null) savedStateHandle.get<String>(KeyQueuedCreate) else null
+        var newQueuedCreateId: String? = null
+        var adoptedCreatedPage: KnowledgePageData? = null
+        var updatedExistingPage: KnowledgePageData? = null
         withContext(Dispatchers.IO) {
             if (page == null) {
-                val queuedId = savedStateHandle.get<String>(KeyQueuedCreate)
                 val existing = queuedId?.let(store::outboxItem)
                 if (existing != null && existing.state == OutboxState.Done && existing.targetId != null) {
-                    cachedPage(existing.targetId)?.let { created ->
-                        adoptCreatedPage(created)
-                        adopted = true
+                    // The initial offline create already synced: adopt its page id and queue this newer draft on it.
+                    val targetId = existing.targetId
+                    val created = cachedPage(targetId)
+                    val revision = created?.revision ?: 1
+                    val savePayload = OfflinePayloads.knowledge(
+                        KnowledgeWritePayload(
+                            title = draft.title,
+                            description = draft.description,
+                            body = draft.body,
+                            tags = draft.tags,
+                            parentId = null,
+                        ),
+                    )
+                    store.writeKnowledgeDraft(targetId, draft.title, draft.description, draft.body, draft.tags, revision)
+                    val pending = store.outboxForPage(targetId).firstOrNull { it.op == OutboxOp.KnowledgeSave }
+                    if (pending != null) {
+                        store.rewritePayload(pending.id, OutboxOp.KnowledgeSave, savePayload, revision.toString(), targetId)
+                    } else {
+                        store.enqueue(OutboxOp.KnowledgeSave, targetId, revision.toString(), savePayload)
                     }
+                    adoptedCreatedPage = adoptedOfflineSavePage(targetId, parentId, created, draft, revision)
                     return@withContext
                 }
                 if (existing != null) {
                     store.rewritePayload(existing.id, OutboxOp.KnowledgeCreate, payload, null)
                 } else {
-                    val id = store.enqueue(OutboxOp.KnowledgeCreate, null, null, payload)
-                    savedStateHandle[KeyQueuedCreate] = id
+                    newQueuedCreateId = store.enqueue(OutboxOp.KnowledgeCreate, null, null, payload)
                 }
             } else {
                 val revision = baseRevision ?: page.revision
@@ -605,19 +722,36 @@ class KnowledgePageViewModel(
                 } else {
                     store.enqueue(OutboxOp.KnowledgeSave, page.id, revision.toString(), payload)
                 }
-                mutable.update {
-                    it.copy(
-                        page = page.copy(title = draft.title, description = draft.description, body = draft.body, tags = draft.tags),
-                        draft = draft,
-                    )
-                }
+                updatedExistingPage = page.copy(title = draft.title, description = draft.description, body = draft.body, tags = draft.tags)
             }
         }
-        if (adopted) return
+        newQueuedCreateId?.let { savedStateHandle[KeyQueuedCreate] = it }
+        val adopted = adoptedCreatedPage
+        if (adopted != null) {
+            savedStateHandle[KeyPageId] = adopted.id
+            savedStateHandle.remove<String>(KeyQueuedCreate)
+            savedStateHandle[KeyBaseRevision] = adopted.revision
+            persistDraftState(editing = true, draft = draft, tagEntry = "")
+            mutable.update {
+                it.copy(
+                    pageId = adopted.id,
+                    page = adopted,
+                    draft = draft,
+                    editing = true,
+                    saving = false,
+                    queuedOffline = true,
+                    saveError = null,
+                )
+            }
+        } else {
+            updatedExistingPage?.let { updated ->
+                mutable.update { it.copy(page = updated, draft = draft) }
+            }
+            mutable.update { it.copy(saving = false, queuedOffline = true, saveError = null) }
+        }
         requestSync()
         workspace.notifyPagesChanged()
         workspace.showNotice(UiText.Resource(R.string.knowledge_saved_offline))
-        mutable.update { it.copy(saving = false, queuedOffline = true, saveError = null) }
     }
 
     /** After a direct 409: save the draft over the revision the server just reported. */

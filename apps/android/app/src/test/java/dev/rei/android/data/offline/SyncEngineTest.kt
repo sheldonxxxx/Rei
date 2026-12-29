@@ -2,10 +2,16 @@ package dev.rei.android.data.offline
 
 import dev.rei.android.data.ReiApi
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -71,20 +77,194 @@ class SyncEngineTest {
     }
 
     @Test
-    fun transientServerErrorsStayQueuedUntilTheAttemptLimit() = runBlocking {
+    fun transientServerErrorsStayPendingPastFiveAttemptsAndPermanentErrorsFail() = runBlocking {
         store.enqueue(OutboxOp.KnowledgeCreate, null, null, OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Note")))
         val id = store.outbox.keys.single()
-        repeat(4) {
+        repeat(6) { attempt ->
             server.enqueue(json("""{"error":{"code":"unavailable","message":"Try later"}}""", responseCode = 503))
             val outcome = engine().drain()
             assertTrue(outcome.retry)
             assertEquals(OutboxState.Pending, store.outbox.getValue(id).state)
+            assertEquals(attempt + 1, store.outbox.getValue(id).attemptCount)
         }
-        server.enqueue(json("""{"error":{"code":"unavailable","message":"Try later"}}""", responseCode = 503))
-        val outcome = engine().drain()
-        assertFalse(outcome.retry)
+        server.enqueue(json("""{"error":{"code":"bad_request","message":"Invalid"}}""", responseCode = 400))
+        val permanent = engine().drain()
+        assertFalse(permanent.retry)
         assertEquals(OutboxState.Failed, store.outbox.getValue(id).state)
-        assertEquals(5, store.outbox.getValue(id).attemptCount)
+    }
+
+    @Test
+    fun concurrentRewriteDuringKnowledgeSaveKeepsNewerDraftAndAdvancesBaseRevision() = runBlocking {
+        store.knowledgeNodes["p1"] = node("p1", "Note", inbox = false)
+        store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "v1", emptyList(), 3, true, null, null, 0)
+        val id = store.enqueue(
+            OutboxOp.KnowledgeSave,
+            targetId = "p1",
+            baseRevision = "3",
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Note", body = "v1")),
+        )
+        val putStarted = CountDownLatch(1)
+        val releasePut = CountDownLatch(1)
+        val bodies = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var puts = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val raw = request.body.readUtf8()
+                bodies += raw
+                puts += 1
+                return if (puts == 1) {
+                    putStarted.countDown()
+                    releasePut.await(5, TimeUnit.SECONDS)
+                    json(page("p1", "v1", revision = 4))
+                } else {
+                    json(page("p1", "v2", revision = 5))
+                }
+            }
+        }
+        val drainJob = async(Dispatchers.IO) { engine().drain() }
+        assertTrue(putStarted.await(3, TimeUnit.SECONDS))
+        // Simulate a newer edit arriving while the first PUT is in flight.
+        store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "v2", emptyList(), 3, true, null, null, 0)
+        store.rewritePayload(
+            id,
+            OutboxOp.KnowledgeSave,
+            OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Note", body = "v2")),
+            "3",
+            "p1",
+        )
+        releasePut.countDown()
+
+        val outcome = drainJob.await()
+        assertFalse(outcome.retry)
+        assertEquals(OutboxState.Done, store.outbox.getValue(id).state)
+        assertEquals(2, puts)
+        assertTrue(bodies[0].contains("\"baseRevision\":3"))
+        assertTrue(bodies[0].contains("\"body\":\"v1\""))
+        assertTrue(bodies[1].contains("\"baseRevision\":4"))
+        assertTrue(bodies[1].contains("\"body\":\"v2\""))
+        assertEquals("v2", store.knowledgeBodies["p1"]?.body)
+        assertEquals(5, store.knowledgeBodies["p1"]?.baseRevision)
+    }
+
+    @Test
+    fun concurrentRewriteDuringKnowledgeCreateConvertsToSaveOnCreatedPage() = runBlocking {
+        val id = store.enqueue(
+            OutboxOp.KnowledgeCreate,
+            targetId = null,
+            baseRevision = null,
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Draft", body = "first")),
+        )
+        val postStarted = CountDownLatch(1)
+        val releasePost = CountDownLatch(1)
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.path}" to request.body.readUtf8()
+                return if (request.method == "POST") {
+                    postStarted.countDown()
+                    releasePost.await(5, TimeUnit.SECONDS)
+                    json(page("p-new", "first", revision = 1))
+                } else {
+                    json(page("p-new", "second", revision = 2))
+                }
+            }
+        }
+        val drainJob = async(Dispatchers.IO) { engine().drain() }
+        assertTrue(postStarted.await(3, TimeUnit.SECONDS))
+        store.rewritePayload(
+            id,
+            OutboxOp.KnowledgeCreate,
+            OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Draft", body = "second")),
+            null,
+        )
+        releasePost.countDown()
+
+        val outcome = drainJob.await()
+        assertFalse(outcome.retry)
+        assertEquals(OutboxState.Done, store.outbox.getValue(id).state)
+        assertEquals("p-new", store.outbox.getValue(id).targetId)
+        assertEquals(2, requests.size)
+        assertEquals("POST /api/knowledge/pages", requests[0].first)
+        assertEquals("PUT /api/knowledge/pages/p-new", requests[1].first)
+        assertTrue(requests[1].second.contains("\"baseRevision\":1"))
+        assertTrue(requests[1].second.contains("\"body\":\"second\""))
+        assertEquals("second", store.knowledgeBodies["p-new"]?.body)
+    }
+
+    @Test
+    fun saveAsCopyUsesQueuedPayloadInsteadOfOverwrittenServerBodyAndClearsConflict() = runBlocking {
+        store.knowledgeNodes["p1"] = node("p1", "Trip", inbox = false)
+        // Cached body already reflects server words instead of the local queued edit.
+        store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "Server words", emptyList(), 4, true, "Server words", 4, 0)
+        val saveId = store.enqueue(
+            OutboxOp.KnowledgeSave,
+            targetId = "p1",
+            baseRevision = "3",
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "My Trip", body = "Queued edit")),
+        )
+        store.markConflict(saveId, "conflict")
+
+        engine().saveAsCopy(saveId)
+
+        assertNull(store.outbox[saveId])
+        val saveCopy = OfflinePayloads.decodeKnowledge(store.outbox.values.single().payloadJson)
+        assertEquals("My Trip (Conflict copy)", saveCopy.title)
+        assertEquals("Queued edit", saveCopy.body)
+        assertFalse(store.knowledgeBodies.getValue("p1").localDirty)
+        assertNull(store.knowledgeBodies.getValue("p1").conflictServerBody)
+
+        // Append conflict copy takes appendText rather than the server body.
+        store.knowledgeBodies["p2"] = CachedKnowledgeBody("p2", "Server inbox", emptyList(), 2, true, "Server inbox", 2, 0)
+        val appendId = store.enqueue(
+            OutboxOp.KnowledgeAppend,
+            targetId = "p2",
+            baseRevision = "1",
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Inbox", appendText = "Queued clip")),
+        )
+        store.markConflict(appendId, "conflict")
+
+        engine().saveAsCopy(appendId)
+
+        val appendCopy = store.outbox.values.first { it.id != store.outbox.keys.first() }
+        assertEquals("Queued clip", OfflinePayloads.decodeKnowledge(appendCopy.payloadJson).body)
+        assertFalse(store.knowledgeBodies.getValue("p2").localDirty)
+    }
+
+    @Test
+    fun discardingKnowledgeEditClearsDirtyDraftOrRestoresConflictSnapshot() = runBlocking {
+        // Without a conflict snapshot, the dirty cached body is removed so the next fetch reloads clean server text.
+        store.knowledgeNodes["p1"] = node("p1", "Draft", inbox = false)
+        store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "Bad edit", emptyList(), 2, true, null, null, 0)
+        val saveId = store.enqueue(
+            OutboxOp.KnowledgeSave,
+            targetId = "p1",
+            baseRevision = "2",
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Draft", body = "Bad edit")),
+        )
+        store.markFailed(saveId, "invalid")
+
+        engine().discard(saveId)
+
+        assertNull(store.outbox[saveId])
+        assertNull(store.knowledgeBodies["p1"])
+
+        // With a conflict snapshot, discarding restores the server copy cleanly.
+        store.knowledgeNodes["p2"] = node("p2", "Conflicted", inbox = false)
+        store.knowledgeBodies["p2"] = CachedKnowledgeBody("p2", "Bad edit", emptyList(), 2, true, "Server text", 3, 0)
+        val conflictId = store.enqueue(
+            OutboxOp.KnowledgeSave,
+            targetId = "p2",
+            baseRevision = "2",
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Conflicted", body = "Bad edit")),
+        )
+        store.markConflict(conflictId, "conflict")
+
+        engine().discard(conflictId)
+
+        assertNull(store.outbox[conflictId])
+        assertEquals("Server text", store.knowledgeBodies["p2"]?.body)
+        assertEquals(3, store.knowledgeBodies["p2"]?.baseRevision)
+        assertFalse(store.knowledgeBodies.getValue("p2").localDirty)
     }
 
     @Test

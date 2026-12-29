@@ -78,49 +78,69 @@ class SyncEngine(
         store.resetInterrupted()
         val api = apiProvider() ?: return SyncOutcome()
         val skipUnmetered = wifiOnlyForLargeUploads() && !isUnmetered()
-        val pending = store.pendingOutbox(skipUnmetered = skipUnmetered)
         var processed = 0
-        for ((index, item) in pending.withIndex()) {
-            if (apiProvider() !== api) return SyncOutcome(processed = processed)
-            onProgress(index + 1, pending.size, item.stagedFilePath?.let(::File)?.name)
-            store.markSyncing(item.id)
-            try {
-                execute(api, item)
-                processed++
-                store.markDone(item.id)
-                onSynced(item.op)
-            } catch (failure: ReiApiException) {
-                when {
-                    failure.status in setOf(401, 426) -> {
-                        store.markPending(item.id)
-                        onAuthFailure(failure)
-                        return SyncOutcome(retry = false, authFailure = true, processed = processed)
+        var pass = 0
+        while (pass < 5) {
+            pass++
+            val pending = store.pendingOutbox(skipUnmetered = skipUnmetered)
+            if (pending.isEmpty()) return SyncOutcome(processed = processed)
+            var hadConcurrentRewrite = false
+            for ((index, item) in pending.withIndex()) {
+                if (apiProvider() !== api) return SyncOutcome(processed = processed)
+                val current = store.outboxItem(item.id) ?: continue
+                if (current.state != OutboxState.Pending || (skipUnmetered && current.requiresUnmetered)) continue
+                onProgress(index + 1, pending.size, current.stagedFilePath?.let(::File)?.name)
+                store.markSyncing(current.id)
+                try {
+                    val completed = execute(api, current)
+                    if (completed) {
+                        processed++
+                        onSynced(current.op)
+                    } else {
+                        hadConcurrentRewrite = true
                     }
-                    failure.status == 409 -> markConflict(api, item)
-                    failure.status == 0 || failure.status in 500..599 -> {
-                        val failed = store.recordTransientFailure(item.id, failure.message ?: failure.javaClass.simpleName)
-                        return SyncOutcome(retry = !failed, processed = processed)
+                } catch (failure: ReiApiException) {
+                    when {
+                        failure.status in setOf(401, 426) -> {
+                            if (store.isUnchangedSyncing(current.id, current)) store.markPending(current.id)
+                            onAuthFailure(failure)
+                            return SyncOutcome(retry = false, authFailure = true, processed = processed)
+                        }
+                        failure.status == 409 -> if (store.isUnchangedSyncing(current.id, current)) markConflict(api, current)
+                        failure.status == 0 || failure.status in 500..599 -> {
+                            if (store.isUnchangedSyncing(current.id, current)) {
+                                store.recordTransientFailure(current.id, failure.message ?: failure.javaClass.simpleName)
+                            }
+                            return SyncOutcome(retry = true, processed = processed)
+                        }
+                        else -> if (store.isUnchangedSyncing(current.id, current)) store.markFailed(current.id, failure.message)
                     }
-                    else -> store.markFailed(item.id, failure.message)
+                } catch (failure: CancellationException) {
+                    if (store.isUnchangedSyncing(current.id, current)) store.markPending(current.id)
+                    throw failure
+                } catch (failure: IOException) {
+                    if (store.isUnchangedSyncing(current.id, current)) {
+                        store.recordTransientFailure(current.id, failure.message ?: failure.javaClass.simpleName)
+                    }
+                    return SyncOutcome(retry = true, processed = processed)
+                } catch (failure: Exception) {
+                    if (store.isUnchangedSyncing(current.id, current)) {
+                        store.markFailed(current.id, failure.message ?: failure.javaClass.simpleName)
+                    }
                 }
-            } catch (failure: CancellationException) {
-                store.markPending(item.id)
-                throw failure
-            } catch (failure: IOException) {
-                val failed = store.recordTransientFailure(item.id, failure.message ?: failure.javaClass.simpleName)
-                return SyncOutcome(retry = !failed, processed = processed)
-            } catch (failure: Exception) {
-                store.markFailed(item.id, failure.message ?: failure.javaClass.simpleName)
             }
+            if (!hadConcurrentRewrite) return SyncOutcome(processed = processed)
         }
-        SyncOutcome(processed = processed)
+        val remaining = store.pendingOutbox(skipUnmetered = skipUnmetered).isNotEmpty()
+        SyncOutcome(retry = remaining, processed = processed)
     }
 
-    private suspend fun execute(api: ReiApi, item: OutboxItem) {
-        when (item.op) {
+    /** Executes one outbox item; returns true when the item was committed and false if a newer edit replaced it in flight. */
+    private suspend fun execute(api: ReiApi, item: OutboxItem): Boolean {
+        return when (item.op) {
             OutboxOp.KnowledgeCreate -> {
                 // A previous attempt committed and recorded its page. Do not create a second copy on retry.
-                if (item.targetId != null) return
+                if (item.targetId != null) return store.markDoneIfUnchanged(item.id, item)
                 val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
                 val page = api.createKnowledgePage(
                     payload.title.ifBlank { defaultNoteTitle },
@@ -129,18 +149,15 @@ class SyncEngine(
                     payload.tags,
                     payload.parentId,
                 )
-                store.applyKnowledgeServerPage(page)
-                // Keep the created server id on the row so the editor that queued it can adopt the page later. Do not
-                // reopen the row: a crash before it is marked done must not create the page twice.
-                store.recordOutboxTarget(item.id, page.id)
                 item.stagedFilePath?.let { File(it).deleteQuietly() }
+                store.completeKnowledgeCreate(item.id, item, page)
             }
             OutboxOp.KnowledgeSave -> {
                 val pageId = item.targetId ?: error("missing page id")
                 val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
                 val base = item.baseRevision?.toIntOrNull() ?: store.knowledgeBody(pageId)?.baseRevision ?: 0
                 val page = api.saveKnowledgePage(pageId, base, payload.title, payload.description, payload.body, payload.tags)
-                store.applyKnowledgeServerPage(page)
+                store.completeKnowledgeSave(item.id, item, page)
             }
             OutboxOp.KnowledgeAppend -> {
                 val pageId = item.targetId ?: resolveInbox(api)
@@ -150,24 +167,33 @@ class SyncEngine(
                 if (block.isNotEmpty() && current.body.trimEnd().endsWith(block)) {
                     // A previous attempt committed but its response was lost; applying it again would duplicate the clip.
                     store.applyKnowledgeServerPage(current)
-                    return
+                    return store.markDoneIfUnchanged(item.id, item)
                 }
                 val appended = appendBlock(current.body, payload.appendText)
                 val page = api.saveKnowledgePage(pageId, current.revision, current.title, current.description, appended, current.tags)
                 store.applyKnowledgeServerPage(page)
+                store.markDoneIfUnchanged(item.id, item)
             }
-            OutboxOp.LibraryUploadNew -> uploadNew(api, item)
-            OutboxOp.LibraryUploadVersion -> uploadVersion(api, item)
+            OutboxOp.LibraryUploadNew -> {
+                uploadNew(api, item)
+                store.markDoneIfUnchanged(item.id, item)
+            }
+            OutboxOp.LibraryUploadVersion -> {
+                uploadVersion(api, item)
+                store.markDoneIfUnchanged(item.id, item)
+            }
             OutboxOp.LibraryCreateFolder -> {
                 val payload = OfflinePayloads.decodeFolder(item.payloadJson) ?: error("missing folder payload")
                 if (payload.parentId?.startsWith(LocalIdPrefix) == true) throw IOException("parent_folder_not_synced")
                 val folder = api.saveLibraryFolder(payload.name, payload.parentId)
                 item.targetId?.let { store.replaceFolderId(it, folder.id) }
+                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryTrashFile -> {
                 val id = item.targetId ?: error("missing file id")
                 val file = api.setFileTrashed(id, true)
                 store.cacheLibraryFile(file)
+                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryRenameFile -> {
                 val id = item.targetId ?: error("missing file id")
@@ -175,6 +201,7 @@ class SyncEngine(
                 val file = api.request("PATCH", listOf("api", "files", id), buildJsonObject { put("name", name) })
                     .obj("file").libraryFile()
                 store.cacheLibraryFile(file)
+                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryRenameFolder -> {
                 val id = item.targetId ?: error("missing folder id")
@@ -182,10 +209,12 @@ class SyncEngine(
                 val parent = store.libraryFolder(id)?.parentId
                 val folder = api.saveLibraryFolder(name, parent, id)
                 store.renameFolder(folder.id, folder.name)
+                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryDeleteFolder -> {
                 val id = item.targetId ?: error("missing folder id")
                 api.request("DELETE", listOf("api", "library", "folders", id))
+                store.markDoneIfUnchanged(item.id, item)
             }
         }
     }
@@ -283,13 +312,10 @@ class SyncEngine(
         val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
         val body = pageId?.let { store.knowledgeBody(it) }
         val node = pageId?.let { store.knowledgeNode(it) }
-        val title = (node?.title ?: payload.title.ifBlank { defaultNoteTitle }) + conflictCopySuffix
-        val local = body?.body ?: payload.body
-        val appended = payload.appendText.trim()
-        val copyBody = if (appended.isNotBlank() && !local.contains(appended)) {
-            listOf(local, appended).filter { it.isNotBlank() }.joinToString("\n\n")
-        } else {
-            local
+        val title = payload.title.ifBlank { node?.title ?: defaultNoteTitle } + conflictCopySuffix
+        val copyBody = when (item.op) {
+            OutboxOp.KnowledgeAppend -> payload.appendText.trim().ifBlank { payload.body.ifBlank { body?.body.orEmpty() } }
+            else -> payload.body
         }
         store.enqueue(
             OutboxOp.KnowledgeCreate,
@@ -305,6 +331,9 @@ class SyncEngine(
             ),
         )
         store.deleteOutbox(outboxId)
+        if (pageId != null && store.outboxForPage(pageId).none { it.op == OutboxOp.KnowledgeSave || it.op == OutboxOp.KnowledgeAppend }) {
+            store.keepServerKnowledge(pageId)
+        }
     }
 
     fun uploadAsNewFile(outboxId: String) {
@@ -337,6 +366,12 @@ class SyncEngine(
             else -> Unit
         }
         store.deleteOutbox(outboxId)
+        if ((item.op == OutboxOp.KnowledgeSave || item.op == OutboxOp.KnowledgeAppend) &&
+            item.targetId != null &&
+            store.outboxForPage(item.targetId).none { it.op == OutboxOp.KnowledgeSave || it.op == OutboxOp.KnowledgeAppend }
+        ) {
+            store.discardKnowledgeDraft(item.targetId)
+        }
     }
 
     /** The conflict banner for one page, if its queued write lost a race. */

@@ -223,12 +223,14 @@ data class AttachmentRef(
     val versionId: String,
     val name: String,
     val size: Long,
+    val mediaType: String? = null,
 ) {
     fun toJson() = buildJsonObject {
         put("fileId", fileId)
         put("versionId", versionId)
         put("name", name)
         put("size", size)
+        mediaType?.let { put("mediaType", it) }
     }
 
     companion object {
@@ -240,6 +242,7 @@ data class AttachmentRef(
             versionId = value.string("versionId"),
             name = value.string("name"),
             size = value.getValue("size").jsonPrimitive.long,
+            mediaType = value.optionalString("mediaType"),
         )
     }
 }
@@ -416,7 +419,7 @@ private fun JsonObject.messagePart(): MessagePart? = when (optionalString("type"
 /** The file behind an attachment, when the server still has it. */
 private fun ApiAttachment.reference(): AttachmentRef? {
     if (unavailable != null) return null
-    return AttachmentRef(fileId ?: return null, versionId ?: return null, name, size)
+    return AttachmentRef(fileId ?: return null, versionId ?: return null, name, size, mediaType = mediaType)
 }
 
 /** A mention whose span does not fit is skipped, so the message still shows. */

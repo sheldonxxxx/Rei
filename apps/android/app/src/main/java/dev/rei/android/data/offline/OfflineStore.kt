@@ -108,8 +108,24 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
     @Synchronized
     fun cacheKnowledgePage(page: KnowledgePageData) {
         transaction {
-            upsertNode(page.toCache())
             val existing = knowledgeBody(page.id)
+            if (existing?.localDirty == true) {
+                val node = knowledgeNode(page.id)
+                if (node != null) {
+                    upsertNode(
+                        node.copy(
+                            parentId = page.parentId,
+                            pinned = page.pinned,
+                            locked = page.locked,
+                            inbox = page.inbox,
+                            updatedAt = page.updatedAt,
+                            syncedAt = now(),
+                        ),
+                    )
+                }
+                return@transaction
+            }
+            upsertNode(page.toCache())
             if (existing == null) {
                 insertBody(
                     CachedKnowledgeBody(
@@ -124,7 +140,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                         nodeUpdatedAt = page.updatedAt,
                     ),
                 )
-            } else if (!existing.localDirty) {
+            } else {
                 updateBody(
                     existing.copy(
                         body = page.body,
@@ -834,15 +850,14 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         notifyChanged()
     }
 
-    /** Counts one transient failure; after [maxAttempts] the row stops retrying on its own. */
+    /** Keeps a transient failure queued for retry with backoff instead of permanently failing. */
     @Synchronized
     override fun recordTransientFailure(id: String, error: String?, maxAttempts: Int): Boolean {
         val attempts = attemptCount(id) + 1
-        val failed = attempts >= maxAttempts
         writable().update(
             "sync_outbox",
             ContentValues().apply {
-                put("state", if (failed) OutboxState.Failed.wire else OutboxState.Pending.wire)
+                put("state", OutboxState.Pending.wire)
                 put("attempt_count", attempts)
                 put("last_error", error)
                 put("updated_at", now())
@@ -851,8 +866,166 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             arrayOf(id),
         )
         notifyChanged()
-        return failed
+        return false
     }
+
+    @Synchronized
+    override fun isUnchangedSyncing(id: String, expected: OutboxItem): Boolean =
+        matchesExpectedSyncing(outboxItem(id), expected)
+
+    @Synchronized
+    override fun markDoneIfUnchanged(id: String, expected: OutboxItem): Boolean {
+        var marked = false
+        transaction {
+            if (!matchesExpectedSyncing(outboxItem(id), expected)) return@transaction
+            updateState(id, OutboxState.Done, null)
+            marked = true
+        }
+        if (marked) notifyChanged()
+        return marked
+    }
+
+    @Synchronized
+    override fun completeKnowledgeSave(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean {
+        var completed = false
+        transaction {
+            val current = outboxItem(outboxId)
+            if (matchesExpectedSyncing(current, expected)) {
+                upsertNode(page.toCache())
+                updateBody(
+                    CachedKnowledgeBody(
+                        page.id, page.body, page.tags, page.revision, false, null, null, now(), page.updatedAt,
+                    ),
+                )
+                updateState(outboxId, OutboxState.Done, null)
+                completed = true
+                return@transaction
+            }
+            // A newer edit arrived while this PUT was in flight: advance baseRevision to avoid a self-409
+            // while keeping the newer local draft and pending outbox payload intact.
+            if (current != null &&
+                current.state == OutboxState.Pending &&
+                current.op == OutboxOp.KnowledgeSave &&
+                current.targetId == page.id &&
+                current.baseRevision == expected.baseRevision
+            ) {
+                writable().update(
+                    "sync_outbox",
+                    ContentValues().apply {
+                        put("base_revision", page.revision.toString())
+                        put("updated_at", now())
+                    },
+                    "id = ?",
+                    arrayOf(outboxId),
+                )
+                knowledgeNode(page.id)?.let { upsertNode(it.copy(revision = page.revision, syncedAt = now())) }
+                knowledgeBody(page.id)?.let {
+                    updateBody(it.copy(baseRevision = page.revision, localDirty = true, fetchedAt = now()))
+                }
+            }
+        }
+        notifyChanged()
+        return completed
+    }
+
+    @Synchronized
+    override fun completeKnowledgeCreate(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean {
+        var completed = false
+        transaction {
+            val current = outboxItem(outboxId)
+            upsertNode(page.toCache())
+            if (matchesExpectedSyncing(current, expected)) {
+                updateBody(
+                    CachedKnowledgeBody(
+                        page.id, page.body, page.tags, page.revision, false, null, null, now(), page.updatedAt,
+                    ),
+                )
+                writable().update(
+                    "sync_outbox",
+                    ContentValues().apply {
+                        put("target_id", page.id)
+                        put("state", OutboxState.Done.wire)
+                        putNull("last_error")
+                        put("updated_at", now())
+                    },
+                    "id = ?",
+                    arrayOf(outboxId),
+                )
+                completed = true
+                return@transaction
+            }
+            // User edited the new page again while POST was in flight: turn the pending create into a save
+            // targeting the created page so the newer text is sent without creating a duplicate page.
+            if (current != null &&
+                current.state == OutboxState.Pending &&
+                current.op == OutboxOp.KnowledgeCreate
+            ) {
+                val payload = OfflinePayloads.decodeKnowledge(current.payloadJson)
+                val node = knowledgeNode(page.id)
+                if (node != null) {
+                    upsertNode(
+                        node.copy(
+                            title = payload.title,
+                            description = payload.description,
+                            revision = page.revision,
+                            syncedAt = now(),
+                        ),
+                    )
+                }
+                insertBody(
+                    CachedKnowledgeBody(
+                        pageId = page.id,
+                        body = payload.body,
+                        tags = payload.tags,
+                        baseRevision = page.revision,
+                        localDirty = true,
+                        conflictServerBody = null,
+                        conflictServerRevision = null,
+                        fetchedAt = now(),
+                        nodeUpdatedAt = page.updatedAt,
+                    ),
+                )
+                writable().update(
+                    "sync_outbox",
+                    ContentValues().apply {
+                        put("op_type", OutboxOp.KnowledgeSave.wire)
+                        put("target_id", page.id)
+                        put("base_revision", page.revision.toString())
+                        put("updated_at", now())
+                    },
+                    "id = ?",
+                    arrayOf(outboxId),
+                )
+            } else {
+                updateBody(
+                    CachedKnowledgeBody(
+                        page.id, page.body, page.tags, page.revision, false, null, null, now(), page.updatedAt,
+                    ),
+                )
+            }
+        }
+        notifyChanged()
+        return completed
+    }
+
+    @Synchronized
+    override fun discardKnowledgeDraft(pageId: String) {
+        val existing = knowledgeBody(pageId) ?: return
+        if (existing.conflictServerBody != null && existing.conflictServerRevision != null) {
+            keepServerKnowledge(pageId)
+            return
+        }
+        writable().delete("cached_knowledge_bodies", "page_id = ?", arrayOf(pageId))
+        notifyChanged()
+    }
+
+    private fun matchesExpectedSyncing(current: OutboxItem?, expected: OutboxItem): Boolean =
+        current != null &&
+            current.state == OutboxState.Syncing &&
+            current.op == expected.op &&
+            current.payloadJson == expected.payloadJson &&
+            current.baseRevision == expected.baseRevision &&
+            current.stagedFilePath == expected.stagedFilePath
 
     @Synchronized
     override fun resetForRetry(id: String) {

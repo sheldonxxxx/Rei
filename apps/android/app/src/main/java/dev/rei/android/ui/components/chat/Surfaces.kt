@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -302,41 +304,45 @@ private fun SurfaceFrame(
         color = ReiTheme.colors.card,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (!host.hideHeader) {
-                Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
-                        when (state) {
-                            "live" -> Text(stringResource(R.string.surface_state_live), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            "removed" -> Text(stringResource(R.string.surface_state_removed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            "frozen" -> Text(stringResource(R.string.surface_state_frozen), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            CompositionLocalProvider(LocalSurfaceViewportWidth provides maxWidth) {
+                Column(Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!host.hideHeader) {
+                        Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleMedium)
+                                when (state) {
+                                    "live" -> Text(stringResource(R.string.surface_state_live), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    "removed" -> Text(stringResource(R.string.surface_state_removed), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    "frozen" -> Text(stringResource(R.string.surface_state_frozen), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
+                    Column(Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when {
+                            spec != null -> {
+                                val node = spec.first
+                                SurfaceView(engine, if (node is SurfaceSpec.Titled && node.title == title) node.body else node)
+                                if (spec.second && fallback.isNotBlank()) Text(fallback)
+                            }
+                            drawable -> {
+                                if (fallback.isNotBlank()) Text(fallback)
+                                Text(
+                                    stringResource(R.string.surface_fallback_note),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            fallback.isNotBlank() -> Text(fallback)
+                        }
+                        engine.failure?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { error(it) })
+                        }
+                    }
+                    footer()
                 }
             }
-            Column(Modifier.padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                when {
-                    spec != null -> {
-                        val node = spec.first
-                        SurfaceView(engine, if (node is SurfaceSpec.Titled && node.title == title) node.body else node)
-                        if (spec.second && fallback.isNotBlank()) Text(fallback)
-                    }
-                    drawable -> {
-                        if (fallback.isNotBlank()) Text(fallback)
-                        Text(
-                            stringResource(R.string.surface_fallback_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    fallback.isNotBlank() -> Text(fallback)
-                }
-                engine.failure?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { error(it) })
-                }
-            }
-            footer()
         }
     }
 }

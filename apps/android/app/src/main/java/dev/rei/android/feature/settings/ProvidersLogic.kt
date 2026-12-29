@@ -34,6 +34,8 @@ internal data class ProviderRow(
     val baseUrl: String?,
     val api: String,
     val models: List<String>,
+    val decisionApi: String? = null,
+    val imageModels: List<String>? = null,
 )
 
 internal const val KindOpenAi = "openai"
@@ -43,7 +45,7 @@ internal const val AuthApiKey = "api_key"
 
 internal fun JsonObject.provider(): ProviderRow = decodeApi<ProviderConnection>().let {
     // `api` is only sent for a custom endpoint; every other connection speaks chat completions.
-    ProviderRow(it.id, it.name, it.kind, it.auth, it.connected, it.baseUrl, it.api ?: "chat", it.models)
+    ProviderRow(it.id, it.name, it.kind, it.auth, it.connected, it.baseUrl, it.api ?: "chat", it.models, it.decisionApi, it.imageModels)
 }
 
 internal fun providerRows(body: JsonObject): List<ProviderRow> = body.objects("connections").map { it.provider() }
@@ -70,6 +72,8 @@ internal data class ProviderForm(
     val models: List<String> = emptyList(),
     /** Limits the endpoint reported on the last scan; saved with the model ids so the gateway keeps them. */
     val modelInfo: JsonObject? = null,
+    val decisionApi: String? = null,
+    val imageModels: List<String>? = null,
 )
 
 internal fun newProviderForm(kind: String, customName: String = "") = ProviderForm(
@@ -81,6 +85,7 @@ internal fun newProviderForm(kind: String, customName: String = "") = ProviderFo
 internal fun editProviderForm(row: ProviderRow) = ProviderForm(
     editingId = row.id, originalAuth = row.auth, kind = row.kind, name = row.name, auth = row.auth,
     baseUrl = row.baseUrl.orEmpty(), api = row.api, models = row.models,
+    decisionApi = row.decisionApi, imageModels = row.imageModels,
 )
 
 /** ChatGPT sign-in saves through its own flow, so the form has no Save button in that mode. */
@@ -115,6 +120,11 @@ internal fun providerSave(form: ProviderForm): ProviderSave {
             put("api", form.api)
             put("models", buildJsonArray { form.models.forEach { add(JsonPrimitive(it)) } })
             form.modelInfo?.let { put("modelInfo", it) }
+        } else if (form.kind != KindOpenAi) {
+            if (baseUrl.isNotEmpty()) put("baseUrl", baseUrl)
+            form.decisionApi?.let { put("decisionApi", it) }
+            put("models", buildJsonArray { form.models.forEach { add(JsonPrimitive(it)) } })
+            form.imageModels?.let { images -> put("imageModels", buildJsonArray { images.forEach { add(JsonPrimitive(it)) } }) }
         }
     })
 }

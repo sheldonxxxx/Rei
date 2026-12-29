@@ -90,6 +90,7 @@ private data class CachedAttachmentDto(
     val versionId: String,
     val name: String,
     val size: Long,
+    val mediaType: String? = null,
 )
 
 @Serializable
@@ -389,8 +390,8 @@ object OfflineCacheCodecs {
         forkKind = ForkKind.entries.firstOrNull { it.name == forkKind } ?: ForkKind.Branched,
     )
 
-    private fun AttachmentRef.toDto() = CachedAttachmentDto(fileId, versionId, name, size)
-    private fun CachedAttachmentDto.toModel() = AttachmentRef(fileId, versionId, name, size)
+    private fun AttachmentRef.toDto() = CachedAttachmentDto(fileId, versionId, name, size, mediaType)
+    private fun CachedAttachmentDto.toModel() = AttachmentRef(fileId, versionId, name, size, mediaType)
 
     private fun ReiApproval.toDto() = CachedApprovalDto(
         id = id,
