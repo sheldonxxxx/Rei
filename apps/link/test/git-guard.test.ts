@@ -1,11 +1,27 @@
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { GitGuard, type Quarantined } from "../src/git-guard.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GitGuard, type Quarantined, quarantine } from "../src/git-guard.ts";
 import { findGitPaths, resolveReal, scanGitEntries } from "../src/sandbox.ts";
 import { cleanup, onCleanup, tempPaths, until } from "./helpers.ts";
 
-afterEach(cleanup);
+let forcedRenameError: NodeJS.ErrnoException | undefined;
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    renameSync: (from: string, to: string) => {
+      if (forcedRenameError) throw forcedRenameError;
+      return actual.renameSync(from, to);
+    },
+  };
+});
+
+afterEach(() => {
+  forcedRenameError = undefined;
+  cleanup();
+});
 
 function repoFolder() {
   const paths = tempPaths();
@@ -93,5 +109,64 @@ describe("the git guard", () => {
     expect(scanGitEntries(root).entries).toEqual([join(root, "app/.git"), join(root, "app/node_modules/x/.git")]);
     expect(scanGitEntries(root, 2).complete).toBe(false);
     expect(findGitPaths(join(root, "app"), root, 2).complete).toBe(false);
+  });
+
+  it("uses a random quarantine suffix when the default slot is already taken", () => {
+    const { app } = repoFolder();
+    const target = join(app, "pkg/.git");
+    mkdirSync(target, { recursive: true });
+    mkdirSync(`${target}.rei-quarantine`, { recursive: true });
+    const moved = quarantine(target);
+    expect(moved?.from).toBe(target);
+    expect(moved?.to).toMatch(/\.git\.rei-quarantine-[0-9a-f]{8}$/);
+    expect(existsSync(target)).toBe(false);
+    expect(existsSync(moved!.to)).toBe(true);
+    expect(readdirSync(join(app, "pkg")).some((name) => name.startsWith(".git.rei-quarantine-"))).toBe(true);
+  });
+
+  it("temporarily makes a read-only parent writable to quarantine a .git, then restores its mode", () => {
+    const { app } = repoFolder();
+    const locked = join(app, "locked");
+    const target = join(locked, ".git");
+    mkdirSync(target, { recursive: true });
+    chmodSync(locked, 0o555);
+    onCleanup(() => chmodSync(locked, 0o755));
+    const moved = quarantine(target);
+    expect(moved?.from).toBe(target);
+    expect(existsSync(target)).toBe(false);
+    expect(statSync(locked).mode & 0o777).toBe(0o555);
+    chmodSync(locked, 0o755);
+  });
+
+  it("reports onFailure when a new .git cannot be moved aside", () => {
+    const { paths, app } = repoFolder();
+    const failures: { folder: string; error: Error }[] = [];
+    const { guard } = guardFor(app, paths.home, {
+      onFailure: (folder, error) => failures.push({ folder, error }),
+    });
+    const planted = join(app, "planted/.git");
+    mkdirSync(planted, { recursive: true });
+    forcedRenameError = Object.assign(new Error("read-only file system"), { code: "EROFS" });
+    guard.check(app);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.folder).toBe(app);
+    expect(failures[0]?.error.message).toContain("read-only file system");
+  });
+
+  it("skips checks while paused and records newly created .git entries on resumeAndRescan", () => {
+    const { paths, app } = repoFolder();
+    const stateFile = join(paths.state, "git-guard.json");
+    const { guard, moved } = guardFor(app, paths.home, { stateFile });
+    guard.start();
+    onCleanup(() => void guard.stop());
+    guard.pause();
+    const cloned = join(app, "cloned/.git");
+    mkdirSync(cloned, { recursive: true });
+    expect(guard.check(app)).toEqual([]);
+    expect(existsSync(cloned)).toBe(true);
+    guard.resumeAndRescan();
+    expect(guard.check(app)).toEqual([]);
+    expect(existsSync(cloned)).toBe(true);
+    expect(moved).toEqual([]);
   });
 });

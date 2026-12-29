@@ -338,6 +338,7 @@ export class FakeHost implements Host {
   arch?: string;
   homeDir = "/Users/tester";
   readonly files = new Map<string, { text: string; mode: number }>();
+  readonly unreadable = new Set<string>();
   readonly writes: { path: string; text: string; mode: number | undefined }[] = [];
   readonly dirs: string[] = [];
   nodeVersion = "26.13.1";
@@ -350,6 +351,7 @@ export class FakeHost implements Host {
     return f ? { size: this.sized.get(path) ?? f.text.length, mode: f.mode } : undefined;
   }
   readText(path: string) {
+    if (this.unreadable.has(path)) return undefined;
     return this.files.get(path)?.text;
   }
   /** Paths whose Blob is a stand-in of this size instead of the text (a large file a test should not allocate). */

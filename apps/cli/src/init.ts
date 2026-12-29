@@ -119,19 +119,38 @@ export async function initSecrets(
 
   // ---- the shared secrets
   const secretsFile = join(dir, "secrets.env");
-  const current = host.readText(secretsFile) ?? "";
+  const existingSecrets = host.stat(secretsFile);
+  const rawCurrent = host.readText(secretsFile);
+  if (existingSecrets !== undefined && rawCurrent === undefined) {
+    log(`could not read ${secretsFile}; refusing to overwrite existing secrets`);
+    return 1;
+  }
+  const current = rawCurrent ?? "";
   if (SECRET_VARS.some((name) => !hasValue(current, name))) {
     // The value already in secrets.env, else the one the old layout kept, else a new one.
-    const values = Object.fromEntries(
-      SECRET_VARS.map((name) => {
-        const existing = firstValue(current, name);
-        if (existing) return [name, existing];
-        const legacy = SOURCES[name].legacy;
-        const kept =
-          legacy && (host.stat(join(dir, legacy))?.size ?? 0) > 0 ? host.readText(join(dir, legacy)) : undefined;
-        return [name, kept !== undefined ? kept.replace(/\n/g, "") : SOURCES[name].fresh()];
-      }),
-    ) as Record<SecretVar, string>;
+    const values = {} as Record<SecretVar, string>;
+    for (const name of SECRET_VARS) {
+      const existing = firstValue(current, name);
+      if (existing) {
+        values[name] = existing;
+        continue;
+      }
+      const legacy = SOURCES[name].legacy;
+      const legacyPath = legacy ? join(dir, legacy) : undefined;
+      if (legacyPath && (host.stat(legacyPath)?.size ?? 0) > 0) {
+        const kept = host.readText(legacyPath);
+        if (kept === undefined) {
+          log(`could not read ${legacyPath}; refusing to replace its secret`);
+          return 1;
+        }
+        values[name] = kept.replace(/\n/g, "");
+      } else {
+        values[name] = SOURCES[name].fresh();
+      }
+    }
+    if (existingSecrets !== undefined && current.length > 0) {
+      host.writeText(`${secretsFile}.bak`, current, 0o600);
+    }
     const tmp = `${secretsFile}.tmp`;
     host.writeText(tmp, secretsText(values), 0o600);
     host.rename(tmp, secretsFile);

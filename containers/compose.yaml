@@ -361,6 +361,7 @@ networks:
     external: true
     name: "${REI_PROJECT:-rei}-gateway-admin"
   front: {}
+  # The exec-shim entrypoint installs REI_EXEC_OUT in exec-pod's network namespace to isolate the Docker bridge gateway.
   exec-net: { internal: true }
   egress-out: {}
   # control <net>.232.10, browser .2, egress .3 (the proxy's browser listener). <net> is REI_NET (default 10.89).

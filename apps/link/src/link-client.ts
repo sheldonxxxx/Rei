@@ -54,6 +54,12 @@ export interface LinkClientOptions {
   /** Backoff in milliseconds for a given attempt (tests shorten it). */
   backoff?: (attempt: number) => number;
   replacedDelayMs?: number;
+  /** Interval between keepalive pings (default 25s). */
+  pingMs?: number;
+  /** Close and reconnect when no traffic/ping/pong arrives within this window (default 75s). */
+  deadMs?: number;
+  /** WebSocket opening handshake timeout (default 15s). */
+  handshakeTimeoutMs?: number;
 }
 
 const checkFrame = compile(ServerToDeviceSchema);
@@ -83,6 +89,8 @@ export class LinkClient {
   #generation = 0;
   #attempt = 0;
   #retry: NodeJS.Timeout | undefined;
+  #watchdog: NodeJS.Timeout | undefined;
+  #lastActivity = 0;
   readonly #handlers = new Map<string, CallHandler>();
   readonly #calls = new Map<string, { abort: AbortController; background: boolean }>();
   readonly #streams = new Map<string, LinkStream>();
@@ -109,10 +117,27 @@ export class LinkClient {
     this.#streams.set(id, stream);
   }
 
+  /** Bytes queued on the open WebSocket awaiting flush. */
+  get bufferedAmount(): number {
+    return this.#socket?.readyState === WebSocket.OPEN ? this.#socket.bufferedAmount : 0;
+  }
+
   /** Sends data on a stream in frames of at most 1 MiB. */
-  send(id: string, data: Uint8Array): void {
-    for (let offset = 0; offset < data.length; offset += STREAM_CHUNK_BYTES)
-      this.#socket?.send(encodeStreamFrame(id, data.subarray(offset, offset + STREAM_CHUNK_BYTES)));
+  send(id: string, data: Uint8Array, onDrain?: () => void): void {
+    const socket = this.#socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    if (data.length === 0) {
+      onDrain?.();
+      return;
+    }
+    for (let offset = 0; offset < data.length; offset += STREAM_CHUNK_BYTES) {
+      const chunk = data.subarray(offset, offset + STREAM_CHUNK_BYTES);
+      const isLast = offset + STREAM_CHUNK_BYTES >= data.length;
+      socket.send(encodeStreamFrame(id, chunk), (error) => {
+        if (error) return;
+        if (isLast) onDrain?.();
+      });
+    }
   }
 
   /** Ends a stream on both sides. */
@@ -120,7 +145,8 @@ export class LinkClient {
     const stream = this.#streams.get(id);
     if (!stream) return;
     this.#streams.delete(id);
-    this.#socket?.send(encodeStreamFrame(id, new Uint8Array()));
+    const socket = this.#socket;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(encodeStreamFrame(id, new Uint8Array()), () => {});
     stream.onClose();
   }
 
@@ -136,21 +162,25 @@ export class LinkClient {
     const generation = this.#generation;
     const run = async () => {
       const socket = this.#socket;
-      if (generation !== this.#generation || !socket) return;
+      if (generation !== this.#generation || !socket || socket.readyState !== WebSocket.OPEN) return;
       const stream = randomStreamId();
-      socket.send(
-        JSON.stringify({ type: "event", channel, event, transfer: { stream, size: file.size, sha256: file.sha256 } }),
+      await new Promise<void>((resolve, reject) =>
+        socket.send(
+          JSON.stringify({ type: "event", channel, event, transfer: { stream, size: file.size, sha256: file.sha256 } }),
+          (error) => (error ? reject(error) : resolve()),
+        ),
       );
       try {
         for await (const chunk of createReadStream(file.path, { highWaterMark: STREAM_CHUNK_BYTES })) {
-          if (generation !== this.#generation || this.#socket !== socket) return;
+          if (generation !== this.#generation || this.#socket !== socket || socket.readyState !== WebSocket.OPEN)
+            return;
           await new Promise<void>((resolve, reject) =>
             socket.send(encodeStreamFrame(stream, chunk as Uint8Array), (error) => (error ? reject(error) : resolve())),
           );
         }
       } finally {
-        if (generation === this.#generation && this.#socket === socket)
-          socket.send(encodeStreamFrame(stream, new Uint8Array()));
+        if (generation === this.#generation && this.#socket === socket && socket.readyState === WebSocket.OPEN)
+          socket.send(encodeStreamFrame(stream, new Uint8Array()), () => {});
       }
     };
     this.#fileQueue = this.#fileQueue.then(run, run).catch(() => {});
@@ -197,13 +227,43 @@ export class LinkClient {
       maxPayload: MAX_MESSAGE_BYTES,
       perMessageDeflate: false,
       followRedirects: false,
+      handshakeTimeout: this.#options.handshakeTimeoutMs ?? 15_000,
     });
     this.#socket = socket;
     const generation = ++this.#generation;
+    const pingMs = this.#options.pingMs ?? 25_000;
+    const deadMs = this.#options.deadMs ?? 75_000;
     this.state = "connecting";
     this.#changed();
     socket.on("open", () => {
       if (generation !== this.#generation) return;
+      this.#lastActivity = Date.now();
+      clearInterval(this.#watchdog);
+      const intervalMs = Math.max(10, Math.min(pingMs, deadMs));
+      this.#watchdog = setInterval(() => {
+        if (generation !== this.#generation || this.#socket !== socket) {
+          clearInterval(this.#watchdog);
+          this.#watchdog = undefined;
+          return;
+        }
+        const idleMs = Date.now() - this.#lastActivity;
+        if (idleMs >= deadMs) {
+          this.problem = "The link stopped responding.";
+          this.#options.log.warn("link.timeout", { idleMs });
+          clearInterval(this.#watchdog);
+          this.#watchdog = undefined;
+          socket.terminate();
+          return;
+        }
+        if (socket.readyState === WebSocket.OPEN) {
+          try {
+            socket.ping();
+          } catch {
+            socket.terminate();
+          }
+        }
+      }, intervalMs);
+      this.#watchdog.unref?.();
       this.#helloOffers = this.#offers;
       this.#frame({
         type: "hello",
@@ -212,8 +272,15 @@ export class LinkClient {
         offers: this.#offers,
       });
     });
+    socket.on("ping", () => {
+      if (generation === this.#generation) this.#lastActivity = Date.now();
+    });
+    socket.on("pong", () => {
+      if (generation === this.#generation) this.#lastActivity = Date.now();
+    });
     socket.on("message", (data: RawData, isBinary: boolean) => {
       if (generation !== this.#generation) return;
+      this.#lastActivity = Date.now();
       const bytes = Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data);
       if (isBinary) this.#binary(bytes);
       else this.#text(bytes.toString("utf8"));
@@ -350,6 +417,8 @@ export class LinkClient {
   #disconnect(): void {
     clearTimeout(this.#retry);
     this.#retry = undefined;
+    clearInterval(this.#watchdog);
+    this.#watchdog = undefined;
     this.#generation++;
     this.#fileQueue = Promise.resolve();
     const socket = this.#socket;
@@ -357,6 +426,8 @@ export class LinkClient {
     if (socket) {
       socket.removeAllListeners("open");
       socket.removeAllListeners("message");
+      socket.removeAllListeners("ping");
+      socket.removeAllListeners("pong");
       socket.on("error", () => {});
       if (socket.readyState === WebSocket.OPEN) socket.close(1000);
       else socket.terminate();
@@ -370,7 +441,8 @@ export class LinkClient {
   }
 
   #frame(frame: unknown): void {
-    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(frame));
+    const socket = this.#socket;
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame), () => {});
   }
 
   #changed(): void {

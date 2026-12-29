@@ -1033,4 +1033,140 @@ describe("TabRelay", () => {
     t.chrome.detachDebugger(Number(later.tabId), "canceled_by_user");
     expect(notices()).toHaveLength(2);
   });
+
+  it("blocks new tabs opened on blocked sites, redirects during attach, url updates, and restored blocked tabs", async () => {
+    const t = setup();
+    t.relay.setBlocked(["bank.example"]);
+    const opener = await t.open("https://mail.example/");
+    const openerId = Number(opener.tabId);
+
+    // Blocked pendingUrl on creation is removed without attaching or emitting tab.opened.
+    const blockedTab = t.chrome.ownerTab("https://bank.example/login");
+    t.chrome.onCreated.fire({
+      id: blockedTab.id!,
+      windowId: blockedTab.windowId,
+      pendingUrl: "https://bank.example/login",
+      openerTabId: openerId,
+    });
+    await t.flush();
+    await t.flush();
+    expect(t.chrome.tabsById.has(blockedTab.id!)).toBe(false);
+    expect(t.chrome.attachCalls.has(blockedTab.id!)).toBe(false);
+    expect(t.events.some((e) => e.type === "tab.opened" && e.tabId === String(blockedTab.id))).toBe(false);
+
+    // URL turns blocked while attaching: detach and remove without holding or reporting.
+    const redirectTab = t.chrome.ownerTab("https://ok.example/");
+    const origAttach = t.chrome.api.debugger.attach;
+    t.chrome.api.debugger.attach = async (target, version) => {
+      await origAttach(target, version);
+      if (target.tabId === redirectTab.id) redirectTab.url = "https://www.bank.example/sso";
+    };
+    t.chrome.onCreated.fire({
+      id: redirectTab.id!,
+      windowId: redirectTab.windowId,
+      url: "https://ok.example/",
+      openerTabId: openerId,
+    });
+    await t.flush();
+    await t.flush();
+    t.chrome.api.debugger.attach = origAttach;
+    expect(t.relay.holds(redirectTab.id!)).toBeUndefined();
+    expect(t.chrome.attached.has(redirectTab.id!)).toBe(false);
+    expect(t.chrome.tabsById.has(redirectTab.id!)).toBe(false);
+
+    // onUpdated navigating a held tab to a blocked URL closes the tab.
+    const other = await t.open("https://news.example/");
+    const otherId = Number(other.tabId);
+    t.chrome.onUpdated.fire(otherId, { url: "https://bank.example/account" }, t.chrome.tabsById.get(otherId)!);
+    await t.flush();
+    await t.flush();
+    expect(t.chrome.tabsById.has(otherId)).toBe(false);
+
+    // Persisted blocked tab is detached and skipped on restore.
+    const restored = await t.open("https://docs.example/");
+    const restoredId = Number(restored.tabId);
+    t.stop();
+    t.chrome.tabsById.get(restoredId)!.url = "https://bank.example/vault";
+    const relay2 = new TabRelay(
+      t.chrome.api,
+      () => {},
+      () => t.now(),
+    );
+    relay2.setBlocked(["bank.example"]);
+    const stop2 = relay2.start();
+    await relay2.ready();
+    expect(relay2.holds(restoredId)).toBeUndefined();
+    expect(t.chrome.attached.has(restoredId)).toBe(false);
+    stop2();
+  });
+
+  it("never attributes unrelated-referrer, blocked-site, or owner-active-tab downloads to Rei", async () => {
+    const t = setup();
+    t.relay.setBlocked(["bank.example"]);
+    const agent = await t.open("https://mail.example/");
+    const owner = t.chrome.ownerTab("https://docs.example/");
+    await t.relay.call("tab.takeover", { tabId: agent.tabId, active: true });
+
+    // Non-empty referrer from an unrelated site must not fall back to takeover or recent action.
+    t.chrome.downloadsById.set(20, {
+      id: 20,
+      url: "https://cdn.example/invoice.pdf",
+      referrer: "https://personal.example/orders",
+      filename: "/tmp/invoice.pdf",
+      mime: "application/pdf",
+      totalBytes: 50,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(20)!);
+    expect(t.events.some((e) => e.type === "download.started" && e.downloadId === 20)).toBe(false);
+
+    // Blocked site download or referrer is ignored even with a matching CDP event.
+    t.chrome.onEvent.fire({ tabId: Number(agent.tabId) }, "Page.downloadWillBegin", {
+      url: "https://bank.example/statement.pdf",
+    });
+    t.chrome.downloadsById.set(21, {
+      id: 21,
+      url: "https://bank.example/statement.pdf",
+      filename: "/tmp/statement.pdf",
+      mime: "application/pdf",
+      totalBytes: 60,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(21)!);
+    expect(t.events.some((e) => e.type === "download.started" && e.downloadId === 21)).toBe(false);
+
+    // Owner switched to their own tab: empty-referrer downloads must not fall back to takeover or recent action.
+    t.chrome.onActivated.fire({ tabId: owner.id!, windowId: owner.windowId });
+    t.chrome.downloadsById.set(22, {
+      id: 22,
+      url: "https://cdn.example/owner.zip",
+      filename: "/tmp/owner.zip",
+      mime: "application/zip",
+      totalBytes: 70,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(22)!);
+    expect(t.events.some((e) => e.type === "download.started" && e.downloadId === 22)).toBe(false);
+
+    await t.relay.call("tab.takeover", { tabId: agent.tabId, active: false });
+    await t.relay.call("tab.send", { tabId: agent.tabId, method: "Input.dispatchMouseEvent", params: {} });
+    t.chrome.downloadsById.set(23, {
+      id: 23,
+      url: "https://cdn.example/owner2.zip",
+      filename: "/tmp/owner2.zip",
+      mime: "application/zip",
+      totalBytes: 80,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(23)!);
+    expect(t.events.some((e) => e.type === "download.started" && e.downloadId === 23)).toBe(false);
+
+    // Switching back to the agent tab restores takeover/recent attribution for empty-referrer downloads.
+    t.chrome.onActivated.fire({ tabId: Number(agent.tabId), windowId: 1 });
+    t.chrome.downloadsById.set(24, {
+      id: 24,
+      url: "https://cdn.example/agent.zip",
+      filename: "/tmp/agent.zip",
+      mime: "application/zip",
+      totalBytes: 90,
+    });
+    t.chrome.onDownloadCreated.fire(t.chrome.downloadsById.get(24)!);
+    expect(t.events.at(-1)).toMatchObject({ type: "download.started", tabId: agent.tabId, downloadId: 24 });
+  });
 });

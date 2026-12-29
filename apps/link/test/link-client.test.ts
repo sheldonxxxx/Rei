@@ -172,4 +172,37 @@ describe("link client", () => {
     const body = Buffer.concat(server.binaries.filter((b) => b.stream === stream).map((b) => b.data));
     expect(body.equals(bytes)).toBe(true);
   });
+
+  it("terminates and reconnects when no ping or frame arrives within deadMs", async () => {
+    const server = await fakeLinkServer();
+    onCleanup(server.close);
+    const link = client({ pingMs: 30, deadMs: 90 });
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, NO_OFFERS);
+    await until(() => link.state === "lending");
+    // Suppress automatic pong responses on the first connection so the watchdog treats it as dead.
+    const first = server.sockets[0]!;
+    (first as unknown as { pong: () => void }).pong = () => {};
+    const origEmit = first.emit.bind(first);
+    first.emit = ((event: string | symbol, ...args: unknown[]) => {
+      if (event === "ping") return false;
+      return origEmit(event, ...args);
+    }) as typeof first.emit;
+    await until(() => server.sockets.length >= 2 && link.state === "lending", 2_000);
+  });
+
+  it("ignores send and closeStream calls safely after the socket closes", async () => {
+    const server = await fakeLinkServer();
+    onCleanup(server.close);
+    const link = client();
+    let closed = 0;
+    const id = "0123456789abcdef0123456789abcdef";
+    link.set({ origin: server.origin, token: "tok_1234567890abcdefghij" }, NO_OFFERS);
+    await until(() => link.state === "lending");
+    link.openStream(id, { onData: () => {}, onClose: () => closed++ });
+    link.close();
+    expect(() => link.send(id, Buffer.from("late"))).not.toThrow();
+    expect(() => link.closeStream(id)).not.toThrow();
+    expect(link.bufferedAmount).toBe(0);
+    expect(closed).toBe(1);
+  });
 });
