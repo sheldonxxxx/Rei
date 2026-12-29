@@ -77,6 +77,22 @@ describe("SecretRedactor", () => {
     expect(redactor.redactString('note: "urlSecretValue123"')).toBe(`note: "${REDACTED}"`);
   });
 
+  it("reads long URLs made of separators in time that grows with their length", () => {
+    for (const filler of ["?", "&", "#", "?a", "a?", "?=", "&a?"]) {
+      const redactor = new SecretRedactor();
+      const url = `https://api.example/${filler.repeat(16_000)}`;
+      const start = performance.now();
+      for (let i = 0; i < 25; i++) redactor.redactUrl(url);
+      expect(performance.now() - start, filler).toBeLessThan(750);
+    }
+  });
+
+  it("finds a parameter after more than one question mark", () => {
+    const redactor = new SecretRedactor();
+    for (const url of ["/?a?token=abcdef123456", "/??token=abcdef123456", "/?q=1&token?=abcdef123456"])
+      expect(redactor.redactUrl(`https://api.example${url}`)).not.toContain("abcdef123456");
+  });
+
   it("recursively scrubs JSON and form bodies and remembers 8+ character values", () => {
     const redactor = new SecretRedactor();
     const body = redactor.redactBody(
