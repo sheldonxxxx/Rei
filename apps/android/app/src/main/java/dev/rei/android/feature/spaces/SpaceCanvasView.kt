@@ -69,6 +69,7 @@ import dev.rei.android.data.spaceCanvasFrame
 import dev.rei.android.feature.drive.DriveCache
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
+import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.theme.ReiShapes
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -170,6 +171,7 @@ fun SpaceCanvasView(
     var showTextVersion by remember(space.id, frameKey) { mutableStateOf(false) }
     var canvasHeight by remember(space.id, frameKey) { mutableIntStateOf(CanvasInitialHeightDp) }
     var crashed by remember(space.id, frameKey) { mutableStateOf(false) }
+    var pendingExternalUrl by remember(space.id, frameKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(zoomController, space.id, frameKey) { zoomController?.scale = SpaceMinZoom }
     val webViewAvailable = remember(space.id, frameKey) {
         runCatching { WebViewCompat.getCurrentWebViewPackage(context) != null }.getOrDefault(false)
@@ -234,7 +236,7 @@ fun SpaceCanvasView(
         onOpenFile = onOpenFile,
         onOpenPage = onOpenPage,
         onOpenSpace = onOpenSpace,
-        onOpenExternal = onOpenExternal,
+        onOpenExternal = { url -> pendingExternalUrl = enqueuePendingCanvasExternalUrl(pendingExternalUrl, url) },
         onResize = { height -> canvasHeight = height },
         onRuntimeError = { message -> runtimeError = message },
         onRenderGone = { crashed = true },
@@ -329,6 +331,18 @@ fun SpaceCanvasView(
                 }
             }
         }
+    }
+    pendingExternalUrl?.let { url ->
+        ConfirmDialog(
+            title = stringResource(R.string.space_canvas_open_link_title),
+            text = stringResource(R.string.space_canvas_open_link_body, formatCanvasExternalLinkPreview(url)),
+            confirmLabel = stringResource(R.string.space_canvas_open_link_confirm),
+            onConfirm = {
+                pendingExternalUrl = null
+                onOpenExternal(url)
+            },
+            onDismiss = { pendingExternalUrl = null },
+        )
     }
 }
 
@@ -908,11 +922,7 @@ private class CanvasHost(
             is Reference.File -> current.onOpenFile(reference.id, reference.version.ifEmpty { null })
             is Reference.Space -> current.onOpenSpace(reference.id)
             is Reference.Page -> current.onOpenPage(reference.id, reference.fragment.ifEmpty { null })
-            null -> if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-                val uri = runCatching { url.toUri() }.getOrNull() ?: return
-                val scheme = uri.scheme?.lowercase()
-                if ((scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()) current.onOpenExternal(url)
-            }
+            null -> parseCanvasExternalUrl(url)?.let(current.onOpenExternal)
         }
     }
 

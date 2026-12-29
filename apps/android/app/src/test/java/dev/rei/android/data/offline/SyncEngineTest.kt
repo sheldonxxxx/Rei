@@ -440,6 +440,18 @@ class SyncEngineTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test
+    fun drainAbortsWithoutSendingWhenStoreBelongsToAnotherServer() = runBlocking {
+        store.ownerUrl = "https://server-a.example"
+        store.enqueue(OutboxOp.KnowledgeCreate, null, null, OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Private")))
+
+        val outcome = engine().drain()
+
+        assertEquals(0, outcome.processed)
+        assertEquals(0, server.requestCount)
+        assertEquals(OutboxState.Pending, store.outbox.values.single().state)
+    }
+
     private fun node(id: String, title: String, inbox: Boolean) = CachedKnowledgeNode(
         id = id,
         parentId = null,

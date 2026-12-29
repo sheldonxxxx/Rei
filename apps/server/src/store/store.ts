@@ -1007,7 +1007,7 @@ export class AppStore {
         now,
       );
       this.db.run(
-        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, workspace, workspace_announced, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO sessions (id, agent_id, tree_id, origin, title, status, preview, parent_session_id, depth, spawn_key, profile, taint, workspace, workspace_announced, created_at, updated_at) VALUES (?, ?, ?, 'spawned', ?, 'idle', '', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         sessionId,
         input.agentId,
         treeId,
@@ -1016,6 +1016,7 @@ export class AppStore {
         depth,
         input.spawnKey,
         canonicalProfile(caller.profile),
+        caller.taint,
         // A worker starts in its parent's workspace (ADR 0033): the owner chose it, the agent cannot.
         caller.workspace ?? null,
         caller.workspace ?? null,

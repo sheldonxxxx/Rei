@@ -1024,4 +1024,22 @@ describe("MessageItem: reply references", () => {
       expect(bubble.className).toContain("rounded-2xl");
     }
   });
+
+  it("defers external web images when deferWebImages is set", () => {
+    const { container } = render(
+      <ul>
+        <MessageItem
+          deferWebImages
+          message={message({
+            id: "a:defer-img",
+            role: "assistant",
+            status: "complete",
+            text: "![Chart](https://example.com/chart.png)",
+          })}
+        />
+      </ul>,
+    );
+    expect(container.querySelector("img")).toBeNull();
+    expect(screen.getByRole("button", { name: /Load image/i })).toBeTruthy();
+  });
 });

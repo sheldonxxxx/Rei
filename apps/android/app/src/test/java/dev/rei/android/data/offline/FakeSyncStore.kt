@@ -5,13 +5,15 @@ import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.LibraryFile
 
 /** In-memory counterpart of [OfflineStore] for the JVM outbox tests. */
-class FakeSyncStore : SyncStore {
+class FakeSyncStore(var ownerUrl: String? = null) : SyncStore {
     val outbox = LinkedHashMap<String, OutboxItem>()
     val knowledgeNodes = LinkedHashMap<String, CachedKnowledgeNode>()
     val knowledgeBodies = LinkedHashMap<String, CachedKnowledgeBody>()
     val libraryFiles = LinkedHashMap<String, CachedLibraryFile>()
     val libraryFolders = LinkedHashMap<String, CachedLibraryFolder>()
     private var sequence = 0
+
+    override fun ownerServerUrl(): String? = ownerUrl
 
     override fun resetInterrupted() {
         outbox.replaceAll { _, item -> if (item.state == OutboxState.Syncing) item.copy(state = OutboxState.Pending) else item }

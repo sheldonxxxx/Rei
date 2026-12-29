@@ -202,6 +202,45 @@ describe("delivery channels", () => {
     expect((await server.client.get("/api/devices")).body.devices[0].channels).toHaveLength(1);
   });
 
+  it("refreshes the session cookie Max-Age when expiry slides and excludes/prunes expired devices from notifications", async () => {
+    server = await startSignedIn();
+    const { body } = await nativeLogin(server, "Expiring Phone");
+    const nativeToken = body.token!;
+    // Within 60s, cookie requests do not re-issue Set-Cookie.
+    const early = await server.client.raw("GET", "/api/auth/state");
+    expect(early.headers.get("set-cookie")).toBeNull();
+    // Register a webpush channel on the browser device and an fcm channel on the native device.
+    expect(
+      (await server.client.post("/api/devices/current/channels", { kind: "webpush", subscription: PUSH })).status,
+    ).toBe(200);
+    await withBearer(server, nativeToken, "/api/devices/current/channels", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "fcm", token: "fcm-expiring" }),
+    });
+    // Advance clock past SLIDE_AFTER_MS (60s): cookie auth refreshes Set-Cookie, bearer auth does not.
+    server.clock.advance(61_000);
+    const slid = await server.client.raw("GET", "/api/devices");
+    expect(slid.headers.get("set-cookie")).toContain(`${SESSION_COOKIE}=`);
+    expect(slid.headers.get("set-cookie")).toMatch(/Max-Age=\d+/i);
+    const bearerRes = await withBearer(server, nativeToken, "/api/auth/state");
+    expect(bearerRes.headers.get("set-cookie")).toBeNull();
+
+    // Expire the native device directly and trigger a notification pass: it is excluded and pruned.
+    server.host.plane.store.db.run(
+      "UPDATE auth_sessions SET expires_at = ? WHERE id = ?",
+      server.clock.now() - 1,
+      body.deviceId,
+    );
+    await server.host.plane.notifications.deliver();
+    expect(
+      server.host.plane.store.db.all("SELECT device_id FROM push_subscriptions WHERE device_id = ?", body.deviceId),
+    ).toEqual([]);
+    // The live browser device subscription remains intact.
+    expect(server.host.plane.store.db.all("SELECT device_id FROM push_subscriptions")).toHaveLength(1);
+    expect((await server.host.plane.notifications.state()).devices).toBe(1);
+  });
+
   it("refuses a push endpoint that is not https, and removes a revoked device's channels", async () => {
     server = await startSignedIn();
     const bad = await server.client.post("/api/devices/current/channels", {

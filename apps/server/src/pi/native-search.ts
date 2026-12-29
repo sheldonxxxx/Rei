@@ -16,3 +16,23 @@ export function withNativeSearch(payload: unknown): unknown {
   const include = Array.isArray(payload.include) ? payload.include : [];
   return { ...payload, tools: kept, include: include.includes(SOURCES) ? include : [...include, SOURCES] };
 }
+
+/** Whether an OpenAI Responses stream event indicates OpenAI's built-in web search tool ran. */
+export function isNativeSearchEvent(event: unknown): boolean {
+  if (!isObj(event) || typeof event.type !== "string") return false;
+  if (event.type.startsWith("response.web_search_call.")) return true;
+  if (
+    (event.type === "response.output_item.added" || event.type === "response.output_item.done") &&
+    isObj(event.item) &&
+    event.item.type === "web_search_call"
+  )
+    return true;
+  if (
+    (event.type === "response.completed" || event.type === "response.done" || event.type === "response.incomplete") &&
+    isObj(event.response) &&
+    Array.isArray(event.response.output) &&
+    event.response.output.some((item) => isObj(item) && item.type === "web_search_call")
+  )
+    return true;
+  return false;
+}

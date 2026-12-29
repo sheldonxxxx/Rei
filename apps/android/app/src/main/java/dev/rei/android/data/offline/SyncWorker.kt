@@ -16,6 +16,9 @@ import kotlinx.coroutines.launch
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val container = (applicationContext as ReiApplication).container
+        val currentApi = container.sessionRepository.currentApi ?: return Result.success()
+        val owner = container.offlineStore.ownerServerUrl()
+        if (owner != null && owner != currentApi.serverUrl) return Result.success()
         val engine = container.syncEngine
         val batch = engine.batch()
         val uploads = container.offlineStore.outbox().count { it.stagedFilePath != null && it.state == OutboxState.Pending }

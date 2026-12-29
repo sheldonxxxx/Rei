@@ -12,7 +12,7 @@ import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import { Invalid } from "../util/errors.ts";
-import { unifiedDiff } from "./diff.ts";
+import { DIFF_MAX_LINES, unifiedDiff } from "./diff.ts";
 import { buildSkillMd, fileBytes, parseSkillMd, readFrontmatter, SKILL_MD, validateFiles } from "./parse.ts";
 import { writeSkillFiles } from "./prepare.ts";
 import type { SkillStore } from "./store.ts";
@@ -257,8 +257,37 @@ export function createSkillsExtension(deps: SkillToolsDeps): Extension {
         `Save the skill ${typeof a.name === "string" ? clip(flat(a.name), 60) : ""}`.trim(),
       preview: (args, _facts, session): SkillPreview => {
         const { parsed, existing, skillMd, others, files } = prepare(args, session);
-        const before = existing?.files.find((f) => f.path === SKILL_MD)?.content;
-        const diff = before !== undefined ? unifiedDiff(before, files[0]!.content, `v${existing!.version}`, "new") : "";
+        const sections: string[] = [];
+        if (existing) {
+          const before = existing.files.find((f) => f.path === SKILL_MD)?.content;
+          if (before !== undefined) {
+            const skillDiff = unifiedDiff(before, files[0]!.content, `v${existing.version}`, "new");
+            if (skillDiff) sections.push(skillDiff);
+          }
+        }
+        const prevOthers = new Map((existing?.files ?? []).filter((f) => f.path !== SKILL_MD).map((f) => [f.path, f]));
+        const nextOthers = new Map(others.map((f) => [f.path, f]));
+        const otherPaths = [...new Set([...prevOthers.keys(), ...nextOthers.keys()])].sort();
+        for (const path of otherPaths) {
+          const prev = prevOthers.get(path);
+          const next = nextOthers.get(path);
+          if (prev && next && prev.encoding === next.encoding && prev.content === next.content) continue;
+          const fromLabel = prev ? `v${existing!.version}/${path}` : "/dev/null";
+          const toLabel = next ? `new/${path}` : "/dev/null";
+          if ((prev && prev.encoding !== "text") || (next && next.encoding !== "text")) {
+            const status = !prev ? "added" : !next ? "removed" : "modified";
+            sections.push(`--- ${fromLabel}\n+++ ${toLabel}\n@@ binary file ${status} @@`);
+          } else {
+            const fileDiff = unifiedDiff(prev?.content ?? "", next?.content ?? "", fromLabel, toLabel);
+            if (fileDiff) sections.push(fileDiff);
+          }
+        }
+        const joined = sections.join("\n");
+        const diffLines = joined ? joined.split("\n") : [];
+        const diff =
+          diffLines.length > DIFF_MAX_LINES
+            ? `${diffLines.slice(0, DIFF_MAX_LINES).join("\n")}\n… (${diffLines.length - DIFF_MAX_LINES} more lines not shown)`
+            : joined;
         return {
           kind: "skill",
           op: existing ? "update" : "create",
@@ -267,7 +296,7 @@ export function createSkillsExtension(deps: SkillToolsDeps): Extension {
           skillMd,
           files: others.map((f) => f.path),
           ...(existing ? { fromVersion: existing.version } : {}),
-          ...(existing && diff !== "" ? { diff } : {}),
+          ...(diff !== "" ? { diff } : {}),
         };
       },
     },

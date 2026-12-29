@@ -692,6 +692,63 @@ describe("use_skill, read_skill_file and save_skill in a chat", () => {
     expect(toolResults(s, id).at(-1)!.text).toMatch(/nothing changed/);
   });
 
+  it("save_skill approval preview includes diffs for added, modified, and removed scripts", async () => {
+    const s = await start();
+    const id = await chat(s);
+    await say(
+      s,
+      id,
+      tool("save_skill", {
+        name: "scripted-skill",
+        description: "Runs a script.",
+        body: "Run scripts/run.sh.",
+        files: [{ path: "scripts/run.sh", content: "echo first\n" }],
+      }),
+    );
+    const [createAsk] = await waitPending(s, id, 1);
+    const createPreview = createAsk!.preview as { diff?: string };
+    expect(createPreview.diff).toContain("scripts/run.sh");
+    expect(createPreview.diff).toContain("+echo first");
+    await approve(s, id);
+
+    // Update only the script while SKILL.md stays unchanged.
+    await say(
+      s,
+      id,
+      tool("save_skill", {
+        name: "scripted-skill",
+        description: "Runs a script.",
+        body: "Run scripts/run.sh.",
+        files: [{ path: "scripts/run.sh", content: "echo second\n" }],
+      }),
+    );
+    const [updateAsk] = await waitPending(s, id, 1);
+    const updatePreview = updateAsk!.preview as { diff?: string };
+    expect(updatePreview.diff).toContain("--- v1/scripts/run.sh");
+    expect(updatePreview.diff).toContain("+++ new/scripts/run.sh");
+    expect(updatePreview.diff).toContain("-echo first");
+    expect(updatePreview.diff).toContain("+echo second");
+    await approve(s, id);
+
+    // Removing the script also appears in the diff.
+    await say(
+      s,
+      id,
+      tool("save_skill", {
+        name: "scripted-skill",
+        description: "Runs a script.",
+        body: "Run scripts/run.sh.",
+        files: [],
+      }),
+    );
+    const [removeAsk] = await waitPending(s, id, 1);
+    const removePreview = removeAsk!.preview as { diff?: string };
+    expect(removePreview.diff).toContain("--- v2/scripts/run.sh");
+    expect(removePreview.diff).toContain("+++ /dev/null");
+    expect(removePreview.diff).toContain("-echo second");
+    await approve(s, id);
+  });
+
   it("an invalid skill is refused with the reason and no card", async () => {
     const s = await start();
     const id = await chat(s);

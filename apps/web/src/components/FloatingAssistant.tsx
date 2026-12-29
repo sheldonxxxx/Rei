@@ -246,6 +246,7 @@ export function FloatingAssistant({
         approvals={approvals}
         takeover={takeover}
         sessionId={session.id}
+        deferWebImages={session.profile === "strict"}
         onDecide={onDecide}
         onDecideGroup={onDecideGroup}
         onEndTakeover={onEndTakeover}
@@ -372,6 +373,7 @@ function Body({
   approvals,
   takeover,
   sessionId,
+  deferWebImages,
   onDecide,
   onDecideGroup,
   onEndTakeover,
@@ -392,6 +394,7 @@ function Body({
   approvals: ReturnType<typeof waitingFor>["approvals"];
   takeover: ReturnType<typeof waitingFor>["takeover"];
   sessionId: string;
+  deferWebImages?: boolean | undefined;
   onDecide: DecideFn;
   onDecideGroup?: DecideGroupFn | undefined;
   onEndTakeover: EndTakeoverFn;
@@ -642,7 +645,12 @@ function Body({
                         <span className="whitespace-pre-wrap">{m.text}</span>
                       </>
                     ) : (
-                      <Markdown text={m.text} streaming={m.status === "streaming"} inlineCitations />
+                      <Markdown
+                        text={m.text}
+                        streaming={m.status === "streaming"}
+                        inlineCitations
+                        deferWebImages={deferWebImages}
+                      />
                     )}
                   </div>
                   {referenceable && (
@@ -673,7 +681,7 @@ function Body({
           className="float-reply float-turn-wrap [&_.md]:text-[15px] [&_.md]:leading-relaxed [&_.md_p]:mb-[0.7em]"
           data-status={latest.status}
         >
-          <Markdown text={latest.text} streaming={streaming} inlineCitations />
+          <Markdown text={latest.text} streaming={streaming} inlineCitations deferWebImages={deferWebImages} />
           {canReferenceMessage(latest) && (
             <div className="float-turn-actions mt-1 flex gap-0.5 transition-opacity">
               <IconButton

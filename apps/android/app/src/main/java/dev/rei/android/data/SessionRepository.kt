@@ -65,6 +65,9 @@ class SessionRepository(
     private val isNotificationIntent: (Intent) -> Boolean = ReiNotifications::isOpenIntent,
     private val isNetworkAvailable: () -> Boolean = { true },
     private val onReconnected: () -> Unit = {},
+    private val localOwnerServerUrl: () -> String? = { null },
+    private val hasUnownedLocalData: () -> Boolean = { false },
+    private val onBindLocalOwner: suspend (String) -> Unit = {},
     autoRestore: Boolean = true,
 ) {
     private val mutableState = MutableStateFlow(SessionState())
@@ -138,19 +141,30 @@ class SessionRepository(
     fun connect(serverUrl: String) = runAuthOperation {
         val candidate = apiFactory(serverUrl, null)
         val saved = withContext(dispatchers.io) { credentials.load() }
+        val localOwner = withContext(dispatchers.io) {
+            localOwnerServerUrl()?.takeIf { it.isNotBlank() }?.let { apiFactory(it, null).serverUrl }
+        }
+        val unownedData = withContext(dispatchers.io) {
+            localOwner == null && saved == null && hasUnownedLocalData()
+        }
         val switching = (saved != null && saved.serverUrl != candidate.serverUrl) ||
+            (localOwner != null && localOwner != candidate.serverUrl) ||
+            unownedData ||
             (current.serverUrl.isNotBlank() && current.serverUrl != candidate.serverUrl)
+        val previousServerUrl = current.serverUrl
         val token = saved?.takeIf { it.serverUrl == candidate.serverUrl }?.token
         mutableState.update { it.copy(serverUrl = candidate.serverUrl, auth = null) }
         val target = if (token == null) candidate else apiFactory(candidate.serverUrl, token)
         try {
             probe(target, wipeLocalOnSuccess = switching)
         } catch (failure: CancellationException) {
+            mutableState.update { if (it.serverUrl == candidate.serverUrl && !it.signedIn) it.copy(serverUrl = previousServerUrl) else it }
             throw failure
         } catch (failure: Exception) {
             if (!switching && token != null && offlineFailure(failure)) {
                 enter(target, offline = true)
             } else {
+                mutableState.update { if (it.serverUrl == candidate.serverUrl && !it.signedIn) it.copy(serverUrl = previousServerUrl) else it }
                 throw failure
             }
         }
@@ -242,7 +256,17 @@ class SessionRepository(
         enter(apiFactory(candidate.serverUrl, token))
     }
 
-    private fun enter(activeApi: ReiApi, offline: Boolean = false) {
+    private suspend fun enter(activeApi: ReiApi, offline: Boolean = false) {
+        val (localOwner, saved) = withContext(dispatchers.io) {
+            val owner = localOwnerServerUrl()?.takeIf { it.isNotBlank() }?.let { apiFactory(it, null).serverUrl }
+            owner to credentials.load()
+        }
+        val wrongOwner = (localOwner != null && localOwner != activeApi.serverUrl) ||
+            (localOwner == null && saved?.serverUrl != activeApi.serverUrl && withContext(dispatchers.io) { hasUnownedLocalData() })
+        if (wrongOwner) {
+            onAccountCleared(true)
+        }
+        onBindLocalOwner(activeApi.serverUrl)
         apiState.value = activeApi
         mutableState.update {
             SessionState(
@@ -300,6 +324,11 @@ class SessionRepository(
         pendingLaunchState.value = null
         messageTargetState.value = null
         apiState.value = null
+        if (!wipeLocal && serverUrl.isNotBlank()) {
+            val normalized = apiFactory(serverUrl, null).serverUrl
+            val existingOwner = withContext(dispatchers.io) { localOwnerServerUrl() }
+            if (existingOwner.isNullOrBlank()) onBindLocalOwner(normalized)
+        }
         if (clearCredentials) {
             withContext(dispatchers.io) { credentials.clear() }
             onSignedOut()

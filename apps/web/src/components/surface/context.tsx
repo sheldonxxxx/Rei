@@ -21,6 +21,8 @@ export interface SurfaceContextValue {
   titleOf?: ((surfaceId: string) => string | undefined) | undefined;
   /** Opens the surface in the Inspector (Full mode only). */
   inspect?: ((surfaceId: string) => void) | undefined;
+  /** Defer external https:// image requests until clicked (e.g. Strict chats). */
+  deferWebImages?: boolean | undefined;
 }
 
 export const SurfaceContext = createContext<SurfaceContextValue>({});

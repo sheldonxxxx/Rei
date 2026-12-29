@@ -1014,6 +1014,13 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             const { actionClass, connector, destination, operation, taint, grant } = evaluated;
             const readTaint = (): readonly TaintLabel[] =>
               typeof tool.taint === "function" ? tool.taint(policyArgs, facts) : (tool.taint ?? ["external"]);
+            const onlyOwnReadTaintAdded = (
+              before: readonly TaintLabel[],
+              after: readonly TaintLabel[],
+              added: readonly TaintLabel[],
+            ): boolean =>
+              before.every((label) => after.includes(label)) &&
+              after.every((label) => before.includes(label) || added.includes(label));
             let hashTaint = tool.mcpPolicy ? taint : undefined;
             // A read can make a sibling approval look stale by adding labels the sibling read would also add.
             // In that case validate the exact approved arguments and binding against the original labels.
@@ -1024,12 +1031,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               approved?.action_class === "read_external"
             ) {
               const recorded = JSON.parse(approved.taint) as TaintLabel[];
-              const addedByRead = readTaint();
-              if (
-                recorded.every((label) => taint.includes(label)) &&
-                taint.every((label) => recorded.includes(label) || addedByRead.includes(label))
-              )
-                hashTaint = recorded;
+              if (onlyOwnReadTaintAdded(recorded, taint, readTaint())) hashTaint = recorded;
             }
             const hash = await approvalHash(args, binding, tool.mcpPolicy ? taint : undefined);
             const approvalArgsHash =
@@ -1076,12 +1078,15 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             const summaryLine = oneLine(facts);
 
             const letThrough = async (via: string) => {
-              if (
-                tool.mcpPolicy &&
-                canonicalJson(JSON.parse(store.sessions.getSessionRow(session.id)?.taint ?? "null")) !==
-                  canonicalJson(taint)
-              )
-                return blocked(STALE, "deny", actionClass, summaryLine);
+              if (tool.mcpPolicy) {
+                const liveTaint = JSON.parse(store.sessions.getSessionRow(session.id)?.taint ?? "null");
+                const drifted = canonicalJson(liveTaint) !== canonicalJson(taint);
+                const siblingReadOnly =
+                  actionClass === "read_external" &&
+                  Array.isArray(liveTaint) &&
+                  onlyOwnReadTaintAdded(taint, liveTaint as TaintLabel[], readTaint());
+                if (drifted && !siblingReadOnly) return blocked(STALE, "deny", actionClass, summaryLine);
+              }
               // A read of outside content taints the session before the content can reach the model.
               if (tool.actionClass === "read_external") store.sessions.addTaint(session.id, readTaint());
               if (binding) {

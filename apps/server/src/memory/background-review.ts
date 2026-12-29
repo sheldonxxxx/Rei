@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { Extension } from "@earendil-works/pi-durable";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { lit, obj } from "@earendil-works/pi-schema";
+import type { TaintLabel } from "@rei/protocol";
 import {
   type BackgroundJob,
   type BackgroundTaskService,
@@ -19,7 +20,8 @@ import type { ModelRuntime } from "../pi/models.ts";
 import { executePrivateFork, type PrivateSnapshots } from "../pi/private-execution.ts";
 import type { StepRecorder } from "../pi/steps.ts";
 import type { PiStorageOpener } from "../pi/types.ts";
-import type { AppStore } from "../store/store.ts";
+import { canonicalProfile } from "../policy/decision.ts";
+import type { AppStore, SessionRow } from "../store/store.ts";
 import type { MemoryLines } from "./lines.ts";
 import { REVIEW_RULES } from "./review-rules.ts";
 import type { ReviewAuthority, ReviewSource } from "./review-types.ts";
@@ -63,6 +65,8 @@ const DAY = 86_400_000;
 /** A review is in no hurry, so it also waits out a model that is slow to start and a subscription's usage window. */
 const isOutage = (code: string) =>
   TRANSIENT_MODEL_ERRORS.has(code) || code === "provider_slow_start" || code === "usage_limit";
+const requiresMemoryApproval = (session: Pick<SessionRow, "profile" | "taint">): boolean =>
+  canonicalProfile(session.profile) === "strict" && (JSON.parse(session.taint) as TaintLabel[]).includes("external");
 
 export class BackgroundMemoryReview {
   readonly #d: Deps;
@@ -134,6 +138,7 @@ export class BackgroundMemoryReview {
     const eventPosition =
       store.db.get<{ seq: number }>("SELECT seq FROM lifecycle_outbox WHERE id=?", event.id)?.seq ?? 0;
     if (eventPosition <= Number(store.metaGet("background_review_start_event") ?? 0)) return;
+    const session = store.sessions.getSessionRow(event.session_id);
     if (
       event.kind !== "run.completed" ||
       !event.eligible ||
@@ -142,7 +147,8 @@ export class BackgroundMemoryReview {
       !event.run_id ||
       !event.input_entry_id ||
       !event.cut_entry_id ||
-      !store.sessions.getSessionRow(event.session_id) ||
+      !session ||
+      requiresMemoryApproval(session) ||
       store.agents.agentCapabilities(event.agent_id).memory !== "read_write"
     )
       return;
@@ -245,6 +251,17 @@ export class BackgroundMemoryReview {
     };
     const source = job.session_id ? store.sessions.getSessionRow(job.session_id) : undefined;
     if (!source || !payload.provider || !payload.model) throw new Error("SOURCE_MODEL_UNAVAILABLE");
+    if (requiresMemoryApproval(source)) {
+      return {
+        status: "no_changes",
+        result: {
+          skipped: "requires_approval",
+          sourceRunId: payload.sourceRunId,
+          cut: payload.cut,
+          through: payload.through,
+        },
+      };
+    }
     if (!runtime.models.getModel(payload.provider, payload.model)) throw new Error("SOURCE_MODEL_UNAVAILABLE");
     await runtime.refreshCredential();
     const rows = store.db.all<SourceRow>("SELECT * FROM memory_review_sources WHERE job_id=? ORDER BY seq", job.id);
@@ -260,6 +277,8 @@ export class BackgroundMemoryReview {
     const valid = () => {
       task.assertLive();
       if (signal.aborted) return false;
+      const currentSession = job.session_id ? store.sessions.getSessionRow(job.session_id) : undefined;
+      if (!currentSession || requiresMemoryApproval(currentSession)) return false;
       return (
         this.enabled() &&
         store.agents.agentCapabilities(job.agent_id).memory === "read_write" &&

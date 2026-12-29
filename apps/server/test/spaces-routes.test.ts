@@ -334,4 +334,40 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     });
     expect(flooded.status).toBe(429);
   });
+
+  it("propagates a Space's taint labels into its paired chat on Space actions", async () => {
+    server = await startSignedIn();
+    const created = await server.client.post("/api/spaces", {
+      title: "Tainted Canvas",
+      viewKind: "canvas",
+      canvasHtml: "<div>ok</div>",
+      dataModel: {},
+      fallback: "Tainted Canvas",
+    });
+    const spaceId = created.body.space.space.id as string;
+    server.host.plane.store.db.run(
+      "UPDATE spaces SET taint_json = ? WHERE id = ?",
+      JSON.stringify(["external", "private"]),
+      spaceId,
+    );
+    const res = await server.client.post(`/api/spaces/${spaceId}/actions`, {
+      requestId: "taint_act_1",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "ping",
+          surfaceId: spaceId,
+          sourceComponentId: "canvas",
+          timestamp: new Date().toISOString(),
+          context: {},
+        },
+      },
+      dataModel: {},
+    });
+    expect(res.status).toBe(200);
+    const sessionId = res.body.sessionId as string;
+    const taint = JSON.parse(server.host.plane.store.sessions.getSessionRow(sessionId)!.taint) as string[];
+    expect(taint.sort()).toEqual(["external", "private"]);
+  });
 });

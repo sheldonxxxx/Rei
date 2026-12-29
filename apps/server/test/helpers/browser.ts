@@ -78,6 +78,7 @@ export class FakeBrowser implements BrowserDriver {
   /** What elementAt answers. */
   at: { role: string; name: string } | null = { role: "button", name: "Pay now" };
   focusedFieldValue: { role: string; name: string } | null = { role: "textbox", name: "Card number" };
+  focusedElement: ElementInfo | null = null;
   previews: HtmlPreviewOptions[] = [];
   previewResponder: ((opts: HtmlPreviewOptions) => Partial<HtmlPreviewResult>) | undefined;
   downloadLimit: (() => number) | undefined;
@@ -222,7 +223,7 @@ export class FakeBrowser implements BrowserDriver {
   }
   async describe(key: string, ref: string | null): Promise<ElementInfo | null> {
     const w = this.#win(key);
-    if (ref === null) return null;
+    if (ref === null) return this.focusedElement;
     const native = this.#native(w, ref);
     return this.pages.get(w.url)?.elements?.[native] ?? null;
   }

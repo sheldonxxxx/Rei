@@ -992,6 +992,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       await browser.driver.select(sessionId, ref, a.values);
       return { text: "Chose the option.", looks: false };
     });
+  const SAFE_SECRET_FIELD_KEY = /^(?:escape|(?:shift\+)?tab)$/i;
   const stepPress = async (
     sessionId: string,
     signal: AbortSignal | undefined,
@@ -999,7 +1000,14 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
   ): Promise<StepOut> => {
     if (!KEY.test(a.key))
       throw new BrowserError("That is not a key name. Use names like Enter, Tab, Escape, ArrowDown or Control+a.");
-    await browser.run(sessionId, signal, () => browser.driver.press(sessionId, a.key));
+    await browser.run(sessionId, signal, async () => {
+      if (!SAFE_SECRET_FIELD_KEY.test(a.key)) {
+        const focused = await browser.driver.describe(sessionId, null);
+        const refusal = focused ? fieldRefusal(focused) : undefined;
+        if (refusal) throw new BrowserError(refusal);
+      }
+      await browser.driver.press(sessionId, a.key);
+    });
     return { text: `Pressed ${a.key}.`, looks: /^(numpad)?enter$/i.test(a.key) };
   };
   const downloadJson = (result: {

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { libraryFileContentUrl, parseFileUri } from "../../lib/library.ts";
 import { Icon } from "../Icon.tsx";
 import { Tip } from "../Tip.tsx";
+import { useSurfaceContext } from "./context.tsx";
 
 interface Props {
   url: string;
@@ -29,11 +30,43 @@ export const isShowableImage = (url: string) => resolveImageSrc(url) !== null;
  * without a referrer. Other addresses, or ones that fail to load, show a neutral box instead.
  */
 export function UiImage({ url, alt = "", className = "", onOpen, openLabel }: Props) {
+  const { deferWebImages } = useSurfaceContext();
   const src = resolveImageSrc(url);
+  const isExternal = /^https:\/\//i.test(url);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
+  const [allowed, setAllowed] = useState(false);
+  // A different image or stricter setting requires its own explicit opt-in and load attempt.
+  const [shown, setShown] = useState(src);
+  const [prevDefer, setPrevDefer] = useState(deferWebImages);
+  if (shown !== src) {
+    setShown(src);
     if (src) setFailed(false);
-  }, [src]);
+    setAllowed(false);
+  }
+  if (prevDefer !== deferWebImages) {
+    setPrevDefer(deferWebImages);
+    if (deferWebImages) setAllowed(false);
+  }
+  if (isExternal && deferWebImages && !allowed && src) {
+    let host = "";
+    try {
+      host = new URL(src).hostname;
+    } catch {
+      host = "";
+    }
+    return (
+      <div className={`ui-img ${className}`} data-state="deferred">
+        <button
+          type="button"
+          className="md-webimage-load"
+          aria-label={alt ? `Load image: ${alt}` : "Load image"}
+          onClick={() => setAllowed(true)}
+        >
+          {host ? `Load image from ${host}` : "Load image"}
+        </button>
+      </div>
+    );
+  }
   if (failed || !src) {
     return (
       <div className={`ui-img ${className}`} data-state="error">

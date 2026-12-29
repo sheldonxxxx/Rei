@@ -52,12 +52,15 @@ export function Markdown({
   headingShift = 2,
   sectionsOf,
   sectionLinks = true,
+  deferWebImages = false,
 }: {
   text: string;
   streaming?: boolean;
   inlineCitations?: boolean;
   refs?: MarkdownRefs;
   headingShift?: number;
+  /** Defer external web image requests until the user explicitly clicks to load them (e.g. Strict chats). */
+  deferWebImages?: boolean;
   sectionsOf?: string;
   sectionLinks?: boolean;
 }) {
@@ -66,7 +69,7 @@ export function Markdown({
   const notes = inlineCitations && last?.t === "footnotes" ? last.items : [];
   // Footnote anchors must be unique on a screen that shows many messages.
   const uid = useId().replace(/\W/g, "");
-  const render = renderer(refs ?? {}, headingShift, sectionsOf, sectionLinks, uid, notes);
+  const render = renderer(refs ?? {}, headingShift, sectionsOf, sectionLinks, uid, notes, deferWebImages);
   return <div className={`md${streaming ? " streaming" : ""}`}>{render.blocks(blocks)}</div>;
 }
 
@@ -104,6 +107,7 @@ function renderer(
   sectionLinks: boolean,
   uid: string,
   inlineNotes: Footnote[],
+  deferWebImages: boolean,
 ) {
   const noteId = (n: number) => `fn-${uid}-${n}`;
   const refId = (n: number, use: number) => `fnref-${uid}-${n}-${use}`;
@@ -495,7 +499,7 @@ function renderer(
           return fileLink(i, node.fileId, node.versionId, node.alt || null);
         }
         case "webimage":
-          return <WebImage key={i} src={node.src} alt={node.alt} />;
+          return <WebImage key={i} src={node.src} alt={node.alt} defer={deferWebImages} />;
         default:
           return null;
       }
@@ -671,13 +675,39 @@ function sourceOnlyInlines(nodes: Inline[], sources: ReadonlySet<Inline>): boole
  * An image from the web, loaded lazily and without a referrer. If it cannot be loaded, its alt text (or its address)
  * becomes an ordinary link to it.
  */
-function WebImage({ src, alt }: { src: string; alt: string }) {
+function WebImage({ src, alt, defer = false }: { src: string; alt: string; defer?: boolean }) {
   const [failed, setFailed] = useState(false);
-  // A different image in the same place gets its own chance to load.
+  const [allowed, setAllowed] = useState(false);
+  // A different image or stricter setting requires its own explicit opt-in and load attempt.
   const [shown, setShown] = useState(src);
+  const [prevDefer, setPrevDefer] = useState(defer);
   if (shown !== src) {
     setShown(src);
     setFailed(false);
+    setAllowed(false);
+  }
+  if (prevDefer !== defer) {
+    setPrevDefer(defer);
+    if (defer) setAllowed(false);
+  }
+  if (defer && !allowed) {
+    let host = "";
+    try {
+      host = new URL(src).hostname;
+    } catch {
+      host = "";
+    }
+    const label = host ? `Load image from ${host}` : "Load image";
+    return (
+      <span className="md-webimage-defer">
+        <button type="button" className="md-webimage-load" onClick={() => setAllowed(true)}>
+          {label}
+        </button>{" "}
+        <a href={src} target="_blank" rel="noopener noreferrer nofollow">
+          {alt || src}
+        </a>
+      </span>
+    );
   }
   if (failed)
     return (

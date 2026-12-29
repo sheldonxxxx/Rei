@@ -1828,6 +1828,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         const val MaxMessagesPerTranscript = 100
         const val MaxCachedTranscripts = 50
         const val MaxCachedSpaceDetails = 40
+        private const val OwnerServerUrlKey = "owner_server_url"
     }
 
     // ---- Common ------------------------------------------------------------------------------------------------------
@@ -1848,10 +1849,57 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 execSQL("DELETE FROM cached_space_details")
                 execSQL("DELETE FROM cached_space_canvas_frames")
                 execSQL("DELETE FROM sync_outbox")
+                execSQL("DELETE FROM offline_meta")
             }
             helper.wipe()
         }
         notifyChanged()
+    }
+
+    @Synchronized
+    override fun ownerServerUrl(): String? =
+        readable().query(
+            "offline_meta",
+            arrayOf("value"),
+            "key = ?",
+            arrayOf(OwnerServerUrlKey),
+            null,
+            null,
+            null,
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0).takeIf { it.isNotBlank() } else null
+        }
+
+    @Synchronized
+    fun setOwnerServerUrl(serverUrl: String) {
+        val normalized = dev.rei.android.data.ReiApi(serverUrl).serverUrl
+        writable().insertWithOnConflict(
+            "offline_meta",
+            null,
+            ContentValues().apply {
+                put("key", OwnerServerUrlKey)
+                put("value", normalized)
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    @Synchronized
+    fun hasAccountData(): Boolean {
+        val tables = listOf(
+            "sync_outbox",
+            "cached_knowledge_nodes",
+            "cached_knowledge_bodies",
+            "cached_library_folders",
+            "cached_library_files",
+            "cached_sessions",
+            "cached_chat_transcripts",
+            "cached_spaces",
+        )
+        val db = readable()
+        return tables.any { table ->
+            db.rawQuery("SELECT 1 FROM $table LIMIT 1", emptyArray()).use { it.moveToFirst() }
+        }
     }
 
     private fun Cursor.string(column: String): String = getString(getColumnIndexOrThrow(column)).orEmpty()

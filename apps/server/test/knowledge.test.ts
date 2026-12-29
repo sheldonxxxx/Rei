@@ -975,4 +975,19 @@ describe("Knowledge retrieval and agent metadata regression", () => {
       k().edit(host.id, [{ op: "append", text: "Broken [missing](page:pg_does_not_exist)." }], USER),
     ).toThrow(/names no page/);
   });
+
+  it("blocks an agent from trashing an unlocked parent that has a locked descendant", async () => {
+    await start();
+    const parent = k().create({ parentId: null, title: "Unlocked Parent" }, USER);
+    const child = k().create({ parentId: parent.id, title: "Locked Child" }, USER);
+    k().setFlags(child.id, { locked: true });
+
+    expect(() => k().trashPage(parent.id, { actor: "agent" })).toThrow(/locked/i);
+    expect(k().live(parent.id).trashed_at).toBeNull();
+    expect(k().live(child.id).trashed_at).toBeNull();
+
+    // The owner can still trash the whole subtree.
+    expect(k().trashPage(parent.id, USER)).toBe(2);
+    expect(k().page(child.id)?.trashed_at).not.toBeNull();
+  });
 });

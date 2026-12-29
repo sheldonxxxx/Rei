@@ -5,6 +5,7 @@ import java.security.SecureRandom
 import java.util.Locale
 import kotlin.math.ceil
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -115,6 +116,24 @@ internal fun sanitizedCanvasCsp(serverCsp: String?): String? {
     }
     return kept.takeIf { it.isNotEmpty() }?.joinToString("; ")
 }
+
+/** Validates a Canvas external link URL as strict http/https with a non-blank host and no whitespace/control chars. */
+internal fun parseCanvasExternalUrl(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isISOControl() || it.isWhitespace() }) return null
+    val parsed = trimmed.toHttpUrlOrNull() ?: return null
+    if (parsed.scheme != "http" && parsed.scheme != "https") return null
+    if (parsed.host.isBlank()) return null
+    return parsed.toString()
+}
+
+/** Bounds an external URL preview so long query strings cannot obscure the host or push dialog buttons off-screen. */
+internal fun formatCanvasExternalLinkPreview(url: String, maxChars: Int = 300): String =
+    if (url.length <= maxChars) url else url.take(maxChars) + "…"
+
+/** Keeps the first unconfirmed external link prompt open so a Canvas loop cannot stack or swap targets. */
+internal fun enqueuePendingCanvasExternalUrl(current: String?, candidate: String): String =
+    current ?: candidate
 
 /** The same policy the server sends for `GET /api/spaces/:id/canvas`, without `frame-ancestors`. */
 internal fun canvasFallbackCsp(allowCdn: Boolean): String {

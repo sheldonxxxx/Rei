@@ -7,6 +7,9 @@ import dev.rei.android.data.KnowledgePageData
  * MockWebServer, while [OfflineStore] remains the only Android SQLite implementation.
  */
 interface SyncStore {
+    /** Normalized server URL that owns the queued outbox rows, or null when unbound. */
+    fun ownerServerUrl(): String? = null
+
     /** Put any row left mid-flight by a canceled worker back in the queue. */
     fun resetInterrupted()
     fun pendingOutbox(skipUnmetered: Boolean = false): List<OutboxItem>

@@ -182,6 +182,12 @@ async function restore(ctx: Ctx, o: Options): Promise<number> {
     return 1;
   }
   const chosen = parts(o.only);
+  if (o.pruneBucket && (!chosen.includes("db") || !chosen.includes("objects"))) {
+    console.error(
+      "rei: --prune-bucket requires restoring both db and objects so the database and bucket stay in sync.",
+    );
+    return 2;
+  }
   const only = chosen.join(",");
   const touchesControl = chosen.includes("db") || chosen.includes("files");
   const stamp = new Date(ctx.clock.now()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").toLowerCase();

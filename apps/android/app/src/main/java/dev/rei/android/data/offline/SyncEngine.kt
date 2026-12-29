@@ -77,6 +77,8 @@ class SyncEngine(
     suspend fun drain(): SyncOutcome = mutex.withLock {
         store.resetInterrupted()
         val api = apiProvider() ?: return SyncOutcome()
+        val initialOwner = store.ownerServerUrl()
+        if (initialOwner != null && initialOwner != api.serverUrl) return SyncOutcome()
         val skipUnmetered = wifiOnlyForLargeUploads() && !isUnmetered()
         var processed = 0
         var pass = 0
@@ -87,6 +89,8 @@ class SyncEngine(
             var hadConcurrentRewrite = false
             for ((index, item) in pending.withIndex()) {
                 if (apiProvider() !== api) return SyncOutcome(processed = processed)
+                val owner = store.ownerServerUrl()
+                if (owner != null && owner != api.serverUrl) return SyncOutcome(processed = processed)
                 val current = store.outboxItem(item.id) ?: continue
                 if (current.state != OutboxState.Pending || (skipUnmetered && current.requiresUnmetered)) continue
                 onProgress(index + 1, pending.size, current.stagedFilePath?.let(::File)?.name)

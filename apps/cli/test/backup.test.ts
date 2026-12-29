@@ -102,15 +102,37 @@ describe("rei backup restore", () => {
     expect(subs(seen)).toEqual(["fetch", "rollback", "apply", "index"]);
   });
 
-  it("with --only objects it stops nothing, and --prune-bucket is passed on", async () => {
+  it("with --only objects it stops nothing and adds missing objects", async () => {
     const rig = makeRig(base);
     const seen = watch(rig);
-    expect(
-      await backupCommand(rig.ctx, ["restore", "--repo", "/b", "--yes", "--only", "objects", "--prune-bucket"]),
-    ).toBe(0);
+    expect(await backupCommand(rig.ctx, ["restore", "--repo", "/b", "--yes", "--only", "objects"])).toBe(0);
     expect(rig.stack.compose.some((c) => /(^| )stop /.test(c))).toBe(false);
-    expect(tail(seen, "objects")).toContain("--prune-bucket");
+    expect(tail(seen, "objects")).not.toContain("--prune-bucket");
     expect(subs(seen)).not.toContain("index");
+  });
+
+  it("refuses --prune-bucket unless both db and objects are restored", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const only of ["objects", "db"]) {
+        const rig = makeRig(base);
+        const seen = watch(rig);
+        expect(
+          await backupCommand(rig.ctx, ["restore", "--repo", "/b", "--yes", "--only", only, "--prune-bucket"]),
+        ).toBe(2);
+        expect(seen).toEqual([]);
+        expect(rig.stack.compose).toEqual([]);
+      }
+    } finally {
+      err.mockRestore();
+    }
+    const both = makeRig(base);
+    const seen = watch(both);
+    expect(
+      await backupCommand(both.ctx, ["restore", "--repo", "/b", "--yes", "--only", "db,objects", "--prune-bucket"]),
+    ).toBe(0);
+    expect(both.stack.compose.some((c) => c.includes("stop control"))).toBe(true);
+    expect(tail(seen, "objects")).toContain("--prune-bucket");
   });
 
   it("changes nothing when the backup cannot be fetched or is damaged", async () => {

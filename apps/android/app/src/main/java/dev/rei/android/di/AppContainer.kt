@@ -132,6 +132,13 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                 SyncScheduler.enqueue(appContext)
                 offlineCatalog.onReconnected()
             },
+            localOwnerServerUrl = offlineStore::ownerServerUrl,
+            hasUnownedLocalData = offlineStore::hasAccountData,
+            onBindLocalOwner = { url ->
+                kotlinx.coroutines.withContext(dispatchers.io) {
+                    runCatching { offlineStore.setOwnerServerUrl(url) }
+                }
+            },
         )
     }
 

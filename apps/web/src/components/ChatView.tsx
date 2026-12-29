@@ -408,6 +408,7 @@ export function ChatView({
     },
     [api, sessionId],
   );
+  const deferWebImages = state.session?.profile === "strict";
   const surfaces = useMemo<SurfaceContextValue>(() => {
     const submits = new Set<string>();
     const titles = new Map<string, string>();
@@ -420,9 +421,10 @@ export function ChatView({
       sendAction,
       submitted: (surfaceId, componentId) => submits.has(`${surfaceId}\n${componentId}`),
       titleOf: (surfaceId) => titles.get(surfaceId),
+      deferWebImages,
       ...(full ? { inspect: (surfaceId: string) => openInspector(null, null, surfaceId) } : {}),
     };
-  }, [state.messages, sendAction, full, openInspector]);
+  }, [state.messages, sendAction, full, openInspector, deferWebImages]);
   // Surfaces a worker is still updating; the header shows them so a reader scrolled away knows something is moving.
   const liveSurfaces = useMemo(() => {
     const live = new Map<string, string>();
@@ -823,11 +825,12 @@ export function ChatView({
         <MessageItem
           message={m}
           onDecide={decide}
+          deferWebImages={deferWebImages}
           approvalAgentName={m.approval && agents.find((a) => a.id === m.approval?.agentId)?.name}
         />
       ),
     }),
-    [scriptAsks, decide, agents],
+    [scriptAsks, decide, agents, deferWebImages],
   );
   const shownRows = useMemo(
     () =>
@@ -1297,6 +1300,7 @@ export function ChatView({
                               agentName={agent?.name}
                               onReply={handleReply}
                               onJumpToMessage={jumpToMessage}
+                              deferWebImages={deferWebImages}
                               waitingForApproval={g.message.runId !== null && waitingRuns.has(g.message.runId)}
                               approvalAgentName={
                                 g.message.approval && agents.find((a) => a.id === g.message.approval?.agentId)?.name

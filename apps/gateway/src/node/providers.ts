@@ -280,7 +280,7 @@ export class FileProviderManager implements ProviderManager {
       throw new Error("Enter an API key again when changing the endpoint for a keyed decision provider.");
     // A stored key is never sent to an endpoint it was not entered for.
     if (
-      (input.kind === "transcription" || gemini) &&
+      (input.kind === "openai-compatible" || input.kind === "transcription" || gemini) &&
       previous &&
       old?.type === "api_key" &&
       !key &&

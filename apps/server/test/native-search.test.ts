@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { withNativeSearch } from "../src/pi/native-search.ts";
+import { isNativeSearchEvent, withNativeSearch } from "../src/pi/native-search.ts";
 
 describe("withNativeSearch", () => {
   it("swaps the web_search function tool for OpenAI's built-in tool and requests sources", () => {
@@ -23,5 +23,22 @@ describe("withNativeSearch", () => {
 
   it("leaves a non-object payload alone", () => {
     expect(withNativeSearch(undefined)).toBeUndefined();
+  });
+});
+
+describe("isNativeSearchEvent", () => {
+  it("detects OpenAI Responses web search stream events", () => {
+    expect(isNativeSearchEvent({ type: "response.web_search_call.in_progress" })).toBe(true);
+    expect(isNativeSearchEvent({ type: "response.web_search_call.completed" })).toBe(true);
+    expect(isNativeSearchEvent({ type: "response.output_item.added", item: { type: "web_search_call" } })).toBe(true);
+    expect(isNativeSearchEvent({ type: "response.output_item.done", item: { type: "web_search_call" } })).toBe(true);
+    expect(
+      isNativeSearchEvent({ type: "response.completed", response: { output: [{ type: "web_search_call" }] } }),
+    ).toBe(true);
+    expect(isNativeSearchEvent({ type: "response.output_item.done", item: { type: "message" } })).toBe(false);
+    expect(isNativeSearchEvent({ type: "response.completed", response: { output: [{ type: "message" }] } })).toBe(
+      false,
+    );
+    expect(isNativeSearchEvent(null)).toBe(false);
   });
 });
