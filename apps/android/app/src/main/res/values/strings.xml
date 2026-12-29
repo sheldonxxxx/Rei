@@ -2274,6 +2274,8 @@
     <string name="sync_overwrite_version">Overwrite as next version</string>
     <string name="sync_conflict_knowledge">A newer Knowledge page exists.</string>
     <string name="sync_conflict_library">The file changed on the server.</string>
+    <string name="sync_failed_file_missing">The copy of this file kept for upload is gone from this phone.</string>
+    <string name="sync_failed_folder_missing">The folder for this was never made on the server.</string>
     <string name="sync_saved_copy">Saved as a new copy.</string>
     <string name="knowledge_saved_offline">Saved on this phone. It will sync when a connection returns.</string>
     <string name="offline_banner">Offline · Showing cached content</string>

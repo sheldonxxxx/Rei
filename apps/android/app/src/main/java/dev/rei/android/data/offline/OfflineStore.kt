@@ -850,10 +850,10 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         notifyChanged()
     }
 
-    /** Keeps a transient failure queued for retry with backoff instead of permanently failing. */
+    /** Keeps a transient failure queued for a later drain. [countAttempt] is false when the server was not reached. */
     @Synchronized
-    override fun recordTransientFailure(id: String, error: String?, maxAttempts: Int): Boolean {
-        val attempts = attemptCount(id) + 1
+    override fun recordTransientFailure(id: String, error: String?, countAttempt: Boolean) {
+        val attempts = attemptCount(id) + if (countAttempt) 1 else 0
         writable().update(
             "sync_outbox",
             ContentValues().apply {
@@ -866,7 +866,6 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             arrayOf(id),
         )
         notifyChanged()
-        return false
     }
 
     @Synchronized
