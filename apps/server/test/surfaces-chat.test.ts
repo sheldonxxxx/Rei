@@ -132,6 +132,19 @@ describe("surfaces in chat", () => {
     await settled(s(), id, 2);
   });
 
+  it("accepts an empty value as null or left out, and nothing else in its place", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    const [form] = surfacesOf(lastReply(await talk(id, "/demo form")));
+    const { breakfast: _, ...without } = FORM_DATA;
+    const empty = { ...without, breakfast: null };
+    let res = await act(id, form!, "submit_trip", "root", empty, { ...without, breakfast: false });
+    expect([res.status, res.body.error.code]).toEqual([400, "bad_action"]);
+    res = await act(id, form!, "submit_trip", "root", empty, without);
+    expect(res.status).toBe(200);
+    await settled(s(), id, 2);
+  });
+
   it("refuses failing checks, mismatched values, unknown actions and stale revisions", async () => {
     server = await startSignedIn();
     const id = await chat(s());
