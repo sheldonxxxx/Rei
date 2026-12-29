@@ -1503,6 +1503,56 @@ extension Checks {
       throw ClientError.server("Expected lastCompletion for s1")
     }
 
+    // 6. BuddyAgentSelection: agent fallback, main chat resolution, and menu badges.
+    let agentDirJSON = #"{"agents":[{"id":"a1","name":"Rei","homeSessionId":"h1"},{"id":"a2","name":"Milo","homeSessionId":"h2"}],"companion":{"agentId":"a1"}}"#
+    let agentDir = try JSONDecoder().decode(Directory.self, from: Data(agentDirJSON.utf8))
+    let agentA1 = agentDir.agents[0]
+    let agentA2 = agentDir.agents[1]
+
+    guard BuddyAgentSelection.resolveAgent(selectedAgentID: nil, companionAgentID: "a1", agents: agentDir.agents)?.id == "a1"
+      && BuddyAgentSelection.mainSessionID(for: agentA1) == "h1"
+    else {
+      throw ClientError.server("Expected nil selection to resolve to companion a1 / h1")
+    }
+    guard BuddyAgentSelection.resolveAgent(selectedAgentID: "a2", companionAgentID: "a1", agents: agentDir.agents)?.id == "a2"
+      && BuddyAgentSelection.mainSessionID(for: agentA2) == "h2"
+    else {
+      throw ClientError.server("Expected selected a2 to resolve to a2 / h2")
+    }
+    guard BuddyAgentSelection.resolveAgent(selectedAgentID: "deleted", companionAgentID: "a1", agents: agentDir.agents)?.id == "a1" else {
+      throw ClientError.server("Expected deleted selection to fall back to companion a1")
+    }
+    guard BuddyAgentSelection.resolveAgent(selectedAgentID: nil, companionAgentID: "missing", agents: agentDir.agents)?.id == "a1" else {
+      throw ClientError.server("Expected missing companion to fall back to first agent a1")
+    }
+    let emptyHomeAgent = try JSONDecoder().decode(
+      Agent.self, from: Data(#"{"id":"a3","name":"Empty","homeSessionId":""}"#.utf8))
+    guard BuddyAgentSelection.mainSessionID(for: nil) == nil
+      && BuddyAgentSelection.mainSessionID(for: emptyHomeAgent) == nil
+    else {
+      throw ClientError.server("Expected nil mainSessionID for nil agent or empty homeSessionId")
+    }
+
+    func decodeHomeChat(pendingApprovals: Int = 0, unread: Int = 0, browser: String = "null") throws -> Chat {
+      let json =
+        #"{"id":"h1","agentId":"a1","origin":"home","pinned":false,"title":"","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":\#(pendingApprovals),"unread":\#(unread),"browser":\#(browser),"createdAt":1,"updatedAt":1}"#
+      return try JSONDecoder().decode(Chat.self, from: Data(json.utf8))
+    }
+    let idleHome = try decodeHomeChat()
+    let unreadHome = try decodeHomeChat(unread: 2)
+    let approvalHome = try decodeHomeChat(pendingApprovals: 1, unread: 2)
+    let takeoverHome = try decodeHomeChat(
+      browser: #"{"url":"https://example.com","title":"Example","takeover":{"id":"t1","sessionId":"h1","requestedBy":"agent","status":"pending","createdAt":1}}"#)
+
+    guard BuddyAgentSelection.agentMenuTitle(agent: agentA1, homeChat: nil) == "Rei"
+      && BuddyAgentSelection.agentMenuTitle(agent: agentA1, homeChat: idleHome) == "Rei"
+      && BuddyAgentSelection.agentMenuTitle(agent: agentA1, homeChat: unreadHome) == "Rei •"
+      && BuddyAgentSelection.agentMenuTitle(agent: agentA1, homeChat: approvalHome) == "Rei (Needs you)"
+      && BuddyAgentSelection.agentMenuTitle(agent: agentA1, homeChat: takeoverHome) == "Rei (Needs you)"
+    else {
+      throw ClientError.server("Unexpected BuddyAgentSelection.agentMenuTitle results")
+    }
+
     print("PASS buddy state, perch engine, bot poses, shortcuts and workspace signals")
   }
 }

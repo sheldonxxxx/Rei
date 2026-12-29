@@ -571,6 +571,14 @@ final class FloatingChatFeed {
     return older.filter { $0.visible && !ids.contains($0.id) } + recent.filter(\.visible)
   }
 
+  func reset() {
+    following = nil
+    conversation = nil
+    older = []
+    cursor = nil
+    earlierError = nil
+  }
+
   func follow(_ id: String?, api: API) async {
     following = id
     conversation = nil

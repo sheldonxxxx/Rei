@@ -70,7 +70,8 @@ final class BuddyController {
   let feed = FloatingChatFeed()
 
   private(set) var workspace: Workspace?
-  private(set) var activeSessionID: String?
+  private(set) var selectedAgentID: String?
+  private var followedSessionID: String?
   private(set) var isCardOpen = false
   private(set) var isCardExpanded = false
   var isDraggingOver = false
@@ -106,8 +107,21 @@ final class BuddyController {
 
   var companionAgent: Agent? { workspace?.companionAgent }
 
-  var hasUnreadInCompanion: Bool {
-    guard let id = companionAgent?.homeSessionId else { return false }
+  var activeAgent: Agent? {
+    guard let workspace else { return nil }
+    return BuddyAgentSelection.resolveAgent(
+      selectedAgentID: selectedAgentID,
+      companionAgentID: workspace.companionAgentID,
+      agents: workspace.agents
+    )
+  }
+
+  var activeSessionID: String? {
+    BuddyAgentSelection.mainSessionID(for: activeAgent)
+  }
+
+  var hasUnreadInActiveAgent: Bool {
+    guard let id = activeSessionID else { return false }
     return (workspace?.chats.first { $0.id == id }?.unread ?? 0) > 0
   }
 
@@ -158,7 +172,9 @@ final class BuddyController {
     lastActivityAt = Date()
     registerHotKeys()
     installObservers()
-    selectSession(workspace.companionAgent?.homeSessionId ?? workspace.selection)
+    selectedAgentID = nil
+    followedSessionID = nil
+    syncActiveSession()
     if preferences.enabled {
       showSpritePanel()
     }
@@ -179,7 +195,9 @@ final class BuddyController {
     toggleHotKey.unregister()
     removeObservers()
     workspace = nil
-    activeSessionID = nil
+    selectedAgentID = nil
+    followedSessionID = nil
+    feed.reset()
     stagedAttachments = []
     stagedDraft = ""
   }
@@ -229,15 +247,28 @@ final class BuddyController {
     repositionSprite(animated: true)
   }
 
-  func selectSession(_ id: String?) {
-    guard activeSessionID != id else { return }
-    activeSessionID = id
+  func selectAgent(_ id: String) {
+    guard let workspace, workspace.agents.contains(where: { $0.id == id }) else { return }
+    markActivity()
+    selectedAgentID = id
+    syncActiveSession()
+  }
+
+  func syncActiveSession() {
+    guard let workspace else { return }
+    if let selectedAgentID, !workspace.agents.contains(where: { $0.id == selectedAgentID }) {
+      self.selectedAgentID = nil
+    }
+    let target = activeSessionID
+    guard followedSessionID != target else { return }
+    followedSessionID = target
     lastSeenReplyID = nil
     feedTask?.cancel()
     feedTask = nil
-    guard let id, let workspace else { return }
+    feed.reset()
+    guard let target else { return }
     feedTask = Task { @MainActor in
-      await feed.follow(id, api: workspace.api)
+      await feed.follow(target, api: workspace.api)
     }
   }
 
@@ -265,14 +296,12 @@ final class BuddyController {
   }
 
   func openCard() {
-    guard let workspace else { return }
+    guard workspace != nil else { return }
     markActivity()
     peekText = nil
     peekTask?.cancel()
 
-    if activeSessionID == nil {
-      selectSession(workspace.companionAgent?.homeSessionId ?? workspace.selection)
-    }
+    syncActiveSession()
 
     if let front = NSWorkspace.shared.frontmostApplication,
       front.processIdentifier != ProcessInfo.processInfo.processIdentifier
@@ -535,7 +564,7 @@ final class BuddyController {
   }
 
   func uploadAttachments(_ urls: [URL]) async {
-    guard let workspace, let sessionID = activeSessionID ?? companionAgent?.homeSessionId else { return }
+    guard let workspace, let sessionID = activeSessionID else { return }
     uploadingAttachments = true
     uploadError = nil
     defer { uploadingAttachments = false }
@@ -584,6 +613,7 @@ final class BuddyController {
       var ticks = 0
       while !Task.isCancelled, let self {
         self.now = Date()
+        self.syncActiveSession()
         self.checkPeekAndWake()
         self.updateCursorGaze()
 
