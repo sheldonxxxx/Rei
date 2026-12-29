@@ -13,11 +13,19 @@ import { Client, SseReader } from "./client.ts";
 export const PASSWORD = "correct horse battery staple";
 export const STANDIN = "standin-test-token-0123456789abcdef";
 
-/** A clock tests can push forward (to leave a TOTP step, or to age a login). */
+/**
+ * A clock tests can push forward (to leave a TOTP step, or to age a login). It follows real time until `freeze()`, and
+ * then moves only when the test moves it. Freeze it in a test whose result depends on how much time passes between two
+ * steps: an exact time left, a code used twice in one TOTP step, or a limit approached to within a second.
+ */
 export class TestClock implements Clock {
   offset = 0;
+  #frozenAt: number | undefined;
   now(): number {
-    return Date.now() + this.offset;
+    return (this.#frozenAt ?? Date.now()) + this.offset;
+  }
+  freeze(): void {
+    this.#frozenAt ??= Date.now();
   }
   advance(ms: number): void {
     this.offset += ms;

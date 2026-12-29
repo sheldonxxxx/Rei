@@ -405,17 +405,16 @@ describe("backupHealth", () => {
     await s.idle();
     expect(fx.restic.unlockArgs[1]).toEqual({ removeAll: false });
 
+    const running = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    fx.restic.onBackup = () => {
-      void release.promise;
-    };
     const origBackup = fx.restic.backup.bind(fx.restic);
     fx.restic.backup = async (dir, tags) => {
+      running.resolve();
       await release.promise;
       return origBackup(dir, tags);
     };
     await s.start("manual");
-    await new Promise((r) => setTimeout(r, 20));
+    await running.promise;
     const ending = s.end();
     expect(fx.restic.aborted).toBe(1);
     release.resolve();

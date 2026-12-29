@@ -351,6 +351,8 @@ const sub = (n: number) => ({
 
 async function start(gw: FakeNotifyGateway) {
   server = await startSignedIn({ gatewayUrl: "http://gateway.test", fetchImpl: gw.fetch });
+  // A push's time to live, the retry times and the presence limit are all counted from this clock.
+  server.clock.freeze();
   return server;
 }
 const queue = (

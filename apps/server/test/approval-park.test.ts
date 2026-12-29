@@ -423,12 +423,13 @@ describe("the approval gate on its own", () => {
 
   it("finds a pending approval made by 1.5 code, parks on it, and parks the same way on every rerun", async () => {
     const f = await setup();
+    f.s.clock.freeze();
     const row = await legacyRow(f);
     const announced = announcements(f.s);
     const remaining = row.expiresAt - f.s.clock.now();
     const parked = (await f.before()) as { sleep: { signals: unknown[]; until: number } };
     expect(parked).toEqual({ sleep: { signals: [ApprovalWake.key(row.id)], until: expect.any(Number) } });
-    expect(Math.abs(parked.sleep.until - (f.NOW + remaining))).toBeLessThan(1_000);
+    expect(parked.sleep.until).toBe(f.NOW + remaining);
     // A rerun keeps the deadline of the first pass.
     expect(await f.before()).toEqual(parked);
     expect(rowsOf(f.s, f.id)).toHaveLength(1);

@@ -1,7 +1,7 @@
 // What a memory review does when the model cannot be reached: it waits and goes on by itself, and one that gives up
 // neither stops the reviews after it nor lets old messages win over newer ones when it is retried.
 import { afterEach, expect, it, vi } from "vitest";
-import { type BackgroundJob, type LifecycleEvent, OUTAGE_DELAYS_MS, TaskFailure } from "../src/background/service.ts";
+import { type BackgroundJob, OUTAGE_DELAYS_MS, TaskFailure } from "../src/background/service.ts";
 import { type FakeGateway, startFakeGateway } from "./helpers/fake-gateway.ts";
 import { STANDIN, startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, say, settled } from "./helpers/sessions.ts";
@@ -243,7 +243,7 @@ it("a gateway outage delays a chat's reviews; a retried old review sees the late
 it("skips background memory review for Strict chats that read external content", async () => {
   gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "text", text: "Understood." }) });
   server = await startSignedIn({ gatewayUrl: gateway.url });
-  const { store } = server.host.plane;
+  const { store, background, memoryMaintenance } = server.host.plane;
   await server.client.call("PUT", "/api/settings/memory-extraction", { body: { enabled: true, everyNTurns: 2 } });
   const id = await chat(server);
   store.db.run("UPDATE sessions SET profile='strict' WHERE id=?", id);
@@ -256,27 +256,22 @@ it("skips background memory review for Strict chats that read external content",
   expect(jobs(server)).toEqual([]);
 
   // A job queued while untainted skips without mutating memory if the chat turns strict + external before execution.
+  // The turns stay below the cadence until the test lowers it, and nothing is awaited from there to the taint, so the
+  // server's own tick cannot run the job first.
+  memoryMaintenance.setEveryNTurns(100);
   const id2 = await chat(server);
   await say(server, id2, "Turn one.");
   await settled(server, id2, 1);
   await say(server, id2, "Turn two.");
   await settled(server, id2, 2);
-  const consume = server.host.plane.background.subscribers.get("memory.review.eligibility")!;
-  for (const event of store.db.all<LifecycleEvent>(
-    "SELECT * FROM lifecycle_outbox WHERE session_id=? ORDER BY created_at,rowid",
-    id2,
-  )) {
-    consume(event);
-    store.db.run(
-      "INSERT OR IGNORE INTO lifecycle_deliveries(event_id,handler) VALUES(?,?)",
-      event.id,
-      "memory.review.eligibility",
-    );
-  }
+  background.tick();
+  expect(jobs(server)).toEqual([]);
+  memoryMaintenance.setEveryNTurns(2);
   expect(jobs(server)).toHaveLength(1);
   store.db.run("UPDATE sessions SET profile='strict' WHERE id=?", id2);
   store.sessions.addTaint(id2, ["external"]);
   await work(server);
-  expect(jobs(server)[0]!.status).toBe("no_changes");
+  expect(jobs(server)[0]).toMatchObject({ status: "no_changes", attempt: 1 });
+  expect(JSON.parse(jobs(server)[0]!.result!)).toMatchObject({ skipped: "requires_approval" });
   expect(store.db.all("SELECT id FROM memory_changes")).toEqual([]);
 });
