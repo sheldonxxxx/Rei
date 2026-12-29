@@ -364,3 +364,111 @@ describe("Knowledge source editor", () => {
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
   });
 });
+
+describe("Knowledge draft persistence", () => {
+  it("preserves unsaved edits across navigation and clears them after saving", async () => {
+    const { api } = setup({ save: () => Response.json(page(2, "Saved body")) });
+    const first = render(<KnowledgePage api={api} pageId="p1" {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Page text (Markdown)" }), {
+      target: { value: "Unsaved body" },
+    });
+    // Leaving the page unmounts KnowledgePageView.
+    first.rerender(<KnowledgePage api={api} pageId={null} {...props} />);
+    await screen.findByRole("region", { name: "Recently updated" });
+
+    // Returning restores the draft with a notice.
+    first.rerender(<KnowledgePage api={api} pageId="p1" {...props} />);
+    const notice = await screen.findByRole("status");
+    expect(notice.textContent).toContain("Unsaved draft restored");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Page text (Markdown)" }).value).toBe(
+      "Unsaved body",
+    );
+
+    // Saving clears the persisted draft.
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("heading", { name: "Training plan", level: 1 });
+    expect(sessionStorage.getItem("rei:knowledge-draft:p1")).toBeNull();
+  });
+
+  it("shows the conflict review UI when returning to a draft whose base revision is stale", async () => {
+    let rev = 1;
+    const api = createApi({
+      fetch: async (url, init) => {
+        const path = String(url);
+        if (path === "/api/knowledge/tags") return Response.json({ tags: [] });
+        if (path === "/api/knowledge/tree") return Response.json({ pages: [plan, inbox] });
+        if (path === "/api/knowledge/pages/p1" && (init?.method ?? "GET") === "GET") {
+          return Response.json(page(rev, rev === 1 ? "Initial" : "Remote edit"));
+        }
+        return Response.json({ ok: true });
+      },
+    });
+    const view = render(<KnowledgePage api={api} pageId="p1" {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Page text (Markdown)" }), {
+      target: { value: "Local draft" },
+    });
+    view.unmount();
+
+    rev = 2;
+    render(<KnowledgePage api={api} pageId="p1" {...props} />);
+    await screen.findByText("Page changed — review");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Page text (Markdown)" }).value).toBe(
+      "Local draft",
+    );
+  });
+
+  it("asks before discarding dirty edits on Cancel, and skips the prompt when clean", async () => {
+    const { api } = setup();
+    render(<KnowledgePage api={api} pageId="p1" {...props} />);
+
+    // Clean cancel closes immediately.
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Training plan", level: 1 })).toBeTruthy();
+
+    // Dirty cancel prompts; Keep editing retains draft; Discard clears draft and exits.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Page text (Markdown)" }), {
+      target: { value: "Draft to confirm" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const confirm = await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Page text (Markdown)" }).value).toBe(
+      "Draft to confirm",
+    );
+    expect(sessionStorage.getItem("rei:knowledge-draft:p1")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    const confirmAgain = await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" });
+    fireEvent.click(within(confirmAgain).getByRole("button", { name: "Discard" }));
+    await screen.findByRole("heading", { name: "Training plan", level: 1 });
+    expect(sessionStorage.getItem("rei:knowledge-draft:p1")).toBeNull();
+  });
+
+  it("warns on beforeunload only while a draft has unsaved changes", async () => {
+    const { api } = setup();
+    render(<KnowledgePage api={api} pageId="p1" {...props} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+
+    const clean = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Page text (Markdown)" }), {
+      target: { value: "Unsaved text" },
+    });
+    const dirty = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("heading", { name: "Training plan", level: 1 });
+    const afterSave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(afterSave);
+    expect(afterSave.defaultPrevented).toBe(false);
+  });
+});

@@ -20,6 +20,13 @@ import { Toggle } from "@/components/primitives/toggle.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
+import {
+  clearKnowledgeDraft,
+  isKnowledgeDraftDirty,
+  type KnowledgeDraft,
+  loadKnowledgeDraft,
+  saveKnowledgeDraft,
+} from "../lib/knowledgeDraft.ts";
 import { parseMarkdown } from "../lib/markdown.ts";
 import { knowledgeHref, navigate, sessionHref, useHash } from "../lib/route.ts";
 import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
@@ -34,15 +41,6 @@ import { Markdown, type MarkdownRefs, sectionElementId } from "./Markdown.tsx";
 import { CompactModal, Modal } from "./Modal.tsx";
 import { RowButton } from "./RowButton.tsx";
 import { Tip } from "./Tip.tsx";
-
-type Draft = {
-  title: string;
-  description: string;
-  tags: string[];
-  body: string;
-  base: number;
-  sourceMarkdown?: string;
-};
 
 export function KnowledgePageView({
   api,
@@ -77,7 +75,8 @@ export function KnowledgePageView({
   const [detail, setDetail] = useState<KnowledgePageDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [error, setError] = useState("");
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<KnowledgeDraft | null>(null);
+  const [restored, setRestored] = useState(false);
   /** The page as it is now, when it changed under an open editor. */
   const [newer, setNewer] = useState<KnowledgePageDetail | null>(null);
   const [dialog, setDialog] = useState<
@@ -86,17 +85,72 @@ export function KnowledgePageView({
     | { kind: "ask" }
     | { kind: "history" }
     | { kind: "revision"; revision: KnowledgeRevision }
+    | { kind: "discard" }
     | null
   >(null);
   const editing = draft !== null;
+  const dirty = draft !== null && detail !== null && isKnowledgeDraftDirty(draft, detail);
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  const loadedPageId = useRef<string | null>(null);
+  const opening = useRef({ startEditing, onEditingStarted });
+  opening.current = { startEditing, onEditingStarted };
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
+
+  const updateDraft = (next: KnowledgeDraft) => {
+    setDraft(next);
+    if (detail && isKnowledgeDraftDirty(next, detail)) saveKnowledgeDraft(pageId, next);
+    else clearKnowledgeDraft(pageId);
+  };
+
+  const discardDraft = () => {
+    clearKnowledgeDraft(pageId);
+    setDraft(null);
+    setRestored(false);
+    if (newer) setDetail(newer);
+    setNewer(null);
+  };
 
   const load = useCallback(async () => {
     try {
       const d = await api.getKnowledgePage(pageId);
       setMissing(false);
       setError("");
+      if (loadedPageId.current !== pageId) {
+        loadedPageId.current = pageId;
+        const saved = loadKnowledgeDraft(pageId);
+        if (saved && isKnowledgeDraftDirty(saved, d)) {
+          setDetail(d);
+          setDraft(saved);
+          setRestored(true);
+          if (d.page.revision !== saved.base) setNewer(d);
+          if (opening.current.startEditing) opening.current.onEditingStarted();
+        } else {
+          if (saved) clearKnowledgeDraft(pageId);
+          setDetail(d);
+          if (opening.current.startEditing) {
+            setDraft({
+              tags: d.page.metadata.tags,
+              title: d.page.title,
+              description: d.page.description,
+              body: d.body,
+              base: d.page.revision,
+            });
+            setRestored(false);
+            opening.current.onEditingStarted();
+          }
+        }
+        return d;
+      }
       const open = draftRef.current;
       if (open && d.page.revision !== open.base) setNewer(d);
       else setDetail(d);
@@ -109,27 +163,10 @@ export function KnowledgePageView({
   }, [api, pageId]);
 
   // First load, and again whenever some page changes (a subpage, a backlink or the title of a linked page may be it).
-  const loaded = useRef(false);
-  const opening = useRef({ startEditing, onEditingStarted });
-  opening.current = { startEditing, onEditingStarted };
   useEffect(() => {
     void rev;
     void changedPageId;
-    void load().then((d) => {
-      if (d && !loaded.current) {
-        loaded.current = true;
-        if (opening.current.startEditing) {
-          setDraft({
-            tags: d.page.metadata.tags,
-            title: d.page.title,
-            description: d.page.description,
-            body: d.body,
-            base: d.page.revision,
-          });
-          opening.current.onEditingStarted();
-        }
-      }
-    });
+    void load();
   }, [load, rev, changedPageId]);
 
   // A section link (/knowledge/<id>#<slug>) scrolls to its heading once the page is shown; an unknown slug shows the
@@ -227,16 +264,19 @@ export function KnowledgePageView({
             api={api}
             page={detail}
             draft={draft}
+            dirty={dirty}
+            restored={restored}
             newer={newer}
             wide={wide}
-            onChange={setDraft}
+            onChange={updateDraft}
             onCancel={() => {
-              setDraft(null);
-              if (newer) setDetail(newer);
-              setNewer(null);
+              if (dirty) setDialog({ kind: "discard" });
+              else discardDraft();
             }}
             onSaved={(d) => {
+              clearKnowledgeDraft(pageId);
               setDraft(null);
+              setRestored(false);
               setNewer(null);
               setDetail(d);
             }}
@@ -246,6 +286,7 @@ export function KnowledgePageView({
             }}
             onTakeTheirs={() => {
               if (!newer) return;
+              clearKnowledgeDraft(pageId);
               setDetail(newer);
               setDraft({
                 tags: newer.page.metadata.tags,
@@ -254,12 +295,16 @@ export function KnowledgePageView({
                 body: newer.body,
                 base: newer.page.revision,
               });
+              setRestored(false);
               setNewer(null);
             }}
             onKeepMine={() => {
               if (!newer || !draft) return;
+              const updated = { ...draft, base: newer.page.revision };
               setDetail(newer);
-              setDraft({ ...draft, base: newer.page.revision });
+              setDraft(updated);
+              if (isKnowledgeDraftDirty(updated, newer)) saveKnowledgeDraft(pageId, updated);
+              else clearKnowledgeDraft(pageId);
               setNewer(null);
             }}
           />
@@ -344,7 +389,22 @@ export function KnowledgePageView({
           tree={tree}
           onClose={() => setDialog(null)}
           onTrashed={() => {
+            clearKnowledgeDraft(page.id);
             navigate(knowledgeHref(parent?.id ?? null));
+          }}
+        />
+      )}
+      {dialog?.kind === "discard" && (
+        <ConfirmDialog
+          title="Discard unsaved changes?"
+          description="Your edits to this page haven't been saved and will be lost."
+          cancelLabel="Keep editing"
+          confirmLabel="Discard"
+          tone="destructive"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null);
+            discardDraft();
           }}
         />
       )}
@@ -627,6 +687,8 @@ function Editor({
   api,
   page,
   draft,
+  dirty,
+  restored,
   newer,
   wide,
   onChange,
@@ -638,10 +700,12 @@ function Editor({
 }: {
   api: Api;
   page: KnowledgePageDetail;
-  draft: Draft;
+  draft: KnowledgeDraft;
+  dirty: boolean;
+  restored: boolean;
   newer: KnowledgePageDetail | null;
   wide: boolean;
-  onChange: (d: Draft) => void;
+  onChange: (d: KnowledgeDraft) => void;
   onCancel: () => void;
   onSaved: (d: KnowledgePageDetail) => void;
   onConflict: () => Promise<void>;
@@ -667,12 +731,6 @@ function Editor({
   const titleId = useId();
   const descId = useId();
   const bodyId = useId();
-  const dirty =
-    draft.title !== page.page.title ||
-    draft.description !== page.page.description ||
-    draft.body !== page.body ||
-    JSON.stringify(draft.tags) !== JSON.stringify(page.page.metadata.tags) ||
-    draft.sourceMarkdown !== undefined;
   async function save() {
     setBusy(true);
     setError("");
@@ -731,6 +789,11 @@ function Editor({
         if (!busy) void save();
       }}
     >
+      {restored && !newer && (
+        <div role="status" className="rounded-2xl border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+          Unsaved draft restored. Save to keep these changes, or Cancel to discard.
+        </div>
+      )}
       {newer && (
         <div
           role="alert"

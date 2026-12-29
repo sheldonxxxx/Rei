@@ -1,23 +1,60 @@
 // Chart maths for the SVG charts: scales, tick marks and pie slices.
 
+const MAX_TICKS = 50;
+
 /** Round, readable tick values covering [min, max]: 0, 5, 10, 15... Returns the ticks and the axis range they span. */
 export function niceTicks(min: number, max: number, count = 5): { ticks: number[]; min: number; max: number } {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return { ticks: [0, 1], min: 0, max: 1 };
-  if (min === max) {
-    if (min === 0) return { ticks: [0, 1], min: 0, max: 1 };
-    const pad = Math.abs(min) * 0.1 || 1;
-    min -= pad;
-    max += pad;
+  if (min > max) [min, max] = [max, min];
+  const target = Math.max(2, Math.min(MAX_TICKS, Math.floor(Number.isFinite(count) ? count : 5)));
+  const scale = Math.max(Math.abs(min), Math.abs(max));
+  const span = max - min;
+  if (span === 0 || (scale > 0 && Number.isFinite(span) && span <= scale * 1e-12)) {
+    const mid = Number.isFinite(span) ? min + span / 2 : min / 2 + max / 2;
+    if (mid === 0) return { ticks: [0, 1], min: 0, max: 1 };
+    const pad = Math.abs(mid) * 0.1 || 1;
+    min = Math.max(-Number.MAX_VALUE, mid - pad);
+    max = Math.min(Number.MAX_VALUE, mid + pad);
   }
-  const step = niceStep((max - min) / Math.max(1, count - 1));
-  const lo = Math.floor(min / step) * step;
-  const hi = Math.ceil(max / step) * step;
+  const raw = max / (target - 1) - min / (target - 1);
+  const step = niceStep(raw);
+  if (!Number.isFinite(step) || step <= 0) return fallbackTicks(min, max, target);
+  const start = Math.floor(min / step);
+  const end = Math.ceil(max / step);
+  const limit = Math.max(target * 4, 20);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start || end - start > limit)
+    return fallbackTicks(min, max, target);
   const ticks: number[] = [];
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(Number(v.toFixed(10)));
+  for (let i = start; i <= end; i++) {
+    const cleaned = cleanTick(i * step, step);
+    if (!Number.isFinite(cleaned)) continue;
+    if (ticks.length === 0 || cleaned > ticks[ticks.length - 1]!) ticks.push(cleaned);
+  }
+  if (ticks.length < 2) return fallbackTicks(min, max, target);
+  return { ticks, min: ticks[0]!, max: ticks[ticks.length - 1]! };
+}
+
+function cleanTick(v: number, step: number): number {
+  const cleaned = Math.abs(step) >= 1e-10 && Math.abs(v) < 1e15 ? Number(v.toFixed(10)) : Number(v.toPrecision(12));
+  return cleaned === 0 ? 0 : cleaned;
+}
+
+function fallbackTicks(min: number, max: number, target: number): { ticks: number[]; min: number; max: number } {
+  const n = Math.max(2, target);
+  const step = max / (n - 1) - min / (n - 1);
+  const ticks: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const raw = i === n - 1 ? max : min + i * step;
+    if (!Number.isFinite(raw)) continue;
+    const val = raw === 0 ? 0 : raw;
+    if (ticks.length === 0 || val > ticks[ticks.length - 1]!) ticks.push(val);
+  }
+  if (ticks.length < 2) return { ticks: min === max ? [min] : [min, max], min, max };
   return { ticks, min: ticks[0]!, max: ticks[ticks.length - 1]! };
 }
 
 function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return Number.NaN;
   const exp = Math.floor(Math.log10(raw));
   const f = raw / 10 ** exp;
   const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
