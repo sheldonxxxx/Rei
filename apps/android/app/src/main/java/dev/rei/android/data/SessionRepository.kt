@@ -46,6 +46,9 @@ data class SessionState(
     val reconnecting: Boolean = false,
 )
 
+/** The recorded owner of local data when nothing says which server it came from. Never equal to a server's address. */
+const val UnknownOwner = "unknown"
+
 /**
  * Single source of truth for the active server connection, sign-in credentials, foreground-aware global SSE stream,
  * notification deep-link targets, and centralized 401/426 failure handling.
@@ -67,6 +70,11 @@ class SessionRepository(
     private val onReconnected: () -> Unit = {},
     private val localOwnerServerUrl: () -> String? = { null },
     private val hasUnownedLocalData: () -> Boolean = { false },
+    /**
+     * Whether local data whose server was not recorded may stay for the server just signed in to. Throws when that
+     * server cannot be asked.
+     */
+    private val mayKeepUnownedData: suspend (ReiApi) -> Boolean = { true },
     private val onBindLocalOwner: suspend (String) -> Unit = {},
     autoRestore: Boolean = true,
 ) {
@@ -141,16 +149,18 @@ class SessionRepository(
     fun connect(serverUrl: String) = runAuthOperation {
         val candidate = apiFactory(serverUrl, null)
         val saved = withContext(dispatchers.io) { credentials.load() }
-        val localOwner = withContext(dispatchers.io) {
-            localOwnerServerUrl()?.takeIf { it.isNotBlank() }?.let { apiFactory(it, null).serverUrl }
-        }
+        val localOwner = knownOwner()
         val unownedData = withContext(dispatchers.io) {
-            localOwner == null && saved == null && hasUnownedLocalData()
+            localOwnerServerUrl() == UnknownOwner || (localOwner == null && saved == null && hasUnownedLocalData())
         }
-        val switching = (saved != null && saved.serverUrl != candidate.serverUrl) ||
-            (localOwner != null && localOwner != candidate.serverUrl) ||
-            unownedData ||
-            (current.serverUrl.isNotBlank() && current.serverUrl != candidate.serverUrl)
+        // Version 0.3.1 and earlier kept queued work after a forced sign-out, but not its server. Only a server someone
+        // is signed in to can tell whether it is its own, so it waits for that, however many addresses are tried first.
+        if (unownedData) onBindLocalOwner(UnknownOwner)
+        val switching = !unownedData && (
+            (saved != null && saved.serverUrl != candidate.serverUrl) ||
+                (localOwner != null && localOwner != candidate.serverUrl) ||
+                (current.serverUrl.isNotBlank() && current.serverUrl != candidate.serverUrl)
+            )
         val previousServerUrl = current.serverUrl
         val token = saved?.takeIf { it.serverUrl == candidate.serverUrl }?.token
         mutableState.update { it.copy(serverUrl = candidate.serverUrl, auth = null) }
@@ -168,6 +178,18 @@ class SessionRepository(
                 throw failure
             }
         }
+    }
+
+    /** The server local data belongs to, or null when none is recorded. */
+    private suspend fun knownOwner(): String? = withContext(dispatchers.io) {
+        localOwnerServerUrl()?.takeIf { it.isNotBlank() && it != UnknownOwner }?.let { apiFactory(it, null).serverUrl }
+    }
+
+    /** Settles whose the local data of unknown origin is, before the new session can show or send any of it. */
+    private suspend fun settleUnknownOwner(activeApi: ReiApi) {
+        if (withContext(dispatchers.io) { localOwnerServerUrl() } != UnknownOwner) return
+        if (!mayKeepUnownedData(activeApi)) onAccountCleared(true)
+        onBindLocalOwner(activeApi.serverUrl)
     }
 
     private suspend fun probeParallel(candidate: ReiApi, fast: Boolean): Pair<Health, AuthState> = coroutineScope {
@@ -252,15 +274,16 @@ class SessionRepository(
     }
 
     private suspend fun saveSignedInDevice(candidate: ReiApi, token: String) {
+        val signedIn = apiFactory(candidate.serverUrl, token)
+        settleUnknownOwner(signedIn)
         withContext(dispatchers.io) { credentials.save(candidate.serverUrl, token) }
-        enter(apiFactory(candidate.serverUrl, token))
+        enter(signedIn)
     }
 
     private suspend fun enter(activeApi: ReiApi, offline: Boolean = false) {
-        val (localOwner, saved) = withContext(dispatchers.io) {
-            val owner = localOwnerServerUrl()?.takeIf { it.isNotBlank() }?.let { apiFactory(it, null).serverUrl }
-            owner to credentials.load()
-        }
+        settleUnknownOwner(activeApi)
+        val localOwner = knownOwner()
+        val saved = withContext(dispatchers.io) { credentials.load() }
         val wrongOwner = (localOwner != null && localOwner != activeApi.serverUrl) ||
             (localOwner == null && saved?.serverUrl != activeApi.serverUrl && withContext(dispatchers.io) { hasUnownedLocalData() })
         if (wrongOwner) {
@@ -297,7 +320,12 @@ class SessionRepository(
     fun disconnect() = runAuthOperation {
         val active = currentApi
         val revoked = active == null || revoke(active)
-        reset(error = if (!revoked) UiText.Resource(R.string.session_err_disconnect_unrevoked) else null)
+        // Going back from an address that was only tried must not drop work that may belong to another server.
+        val undecided = active == null && withContext(dispatchers.io) { localOwnerServerUrl() } == UnknownOwner
+        reset(
+            error = if (!revoked) UiText.Resource(R.string.session_err_disconnect_unrevoked) else null,
+            wipeLocal = !undecided,
+        )
     }
 
     private suspend fun revoke(active: ReiApi): Boolean = try {

@@ -38,6 +38,7 @@ import type { Context, Hono } from "hono";
 import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
 import { canonicalJson } from "../policy/decision.ts";
+import { sameContext } from "../surfaces/context.ts";
 import { actionValidator, childRefs } from "../surfaces/validate.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { listBlueprints, resolveBlueprint } from "./blueprints.ts";
@@ -380,9 +381,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
 
       const data = body.dataModel;
       const candidates = componentEvalContexts(detail.components, data, source.id);
-      const matched = candidates.filter(
-        (ctx) => canonicalJson(resolveContext(event.context, ctx)) === canonicalJson(action.context),
-      );
+      const matched = candidates.filter((ctx) => sameContext(resolveContext(event.context, ctx), action.context));
       if (matched.length === 0) {
         throw badRequest("bad_action", "The action's values do not match its data model.");
       }

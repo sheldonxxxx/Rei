@@ -29,20 +29,19 @@ class FakeSyncStore(var ownerUrl: String? = null) : SyncStore {
 
     override fun markSyncing(id: String) = update(id) { it.copy(state = OutboxState.Syncing) }
     override fun markDone(id: String) = update(id) { it.copy(state = OutboxState.Done) }
-    override fun markPending(id: String) = update(id) { it.copy(state = OutboxState.Pending) }
+    override fun markPending(id: String) = update(id) { it.copy(state = OutboxState.Pending, lastError = null) }
     override fun markConflict(id: String, error: String?) = update(id) { it.copy(state = OutboxState.Conflict, lastError = error) }
     override fun markFailed(id: String, error: String?) = update(id) {
         it.copy(state = OutboxState.Failed, lastError = error, attemptCount = it.attemptCount + 1)
     }
 
-    override fun recordTransientFailure(id: String, error: String?, maxAttempts: Int): Boolean {
-        val item = outbox[id] ?: return false
-        outbox[id] = item.copy(
+    override fun recordTransientFailure(id: String, error: String?, countAttempt: Boolean) = update(id) {
+        it.copy(
             state = OutboxState.Pending,
-            attemptCount = item.attemptCount + 1,
+            attemptCount = it.attemptCount + if (countAttempt) 1 else 0,
             lastError = error,
+            updatedAt = (++sequence).toLong(),
         )
-        return false
     }
 
     override fun isUnchangedSyncing(id: String, expected: OutboxItem): Boolean =
@@ -246,6 +245,17 @@ class FakeSyncStore(var ownerUrl: String? = null) : SyncStore {
         libraryFolders.remove(localId)?.let { libraryFolders[serverId] = it.copy(id = serverId) }
         for (file in libraryFiles.values) {
             if (file.folderId == localId) libraryFiles[file.id] = file.copy(folderId = serverId)
+        }
+        outbox.replaceAll { _, item ->
+            val upload = OfflinePayloads.decodeUpload(item.payloadJson)
+            val folder = OfflinePayloads.decodeFolder(item.payloadJson)
+            when {
+                upload?.folderId == localId ->
+                    item.copy(payloadJson = OfflinePayloads.upload(upload.copy(folderId = serverId)))
+                folder?.parentId == localId ->
+                    item.copy(payloadJson = OfflinePayloads.folder(folder.copy(parentId = serverId)))
+                else -> item
+            }
         }
     }
 

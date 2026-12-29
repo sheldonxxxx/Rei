@@ -1,9 +1,10 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { nullLogger } from "@rei/logging";
 import { afterEach, describe, expect, it } from "vitest";
 import { saveCredential } from "../src/credential.ts";
 import { envLender, PiEnvFrameSniffer, probeBubblewrap } from "../src/env.ts";
+import { piEnvBinary } from "../src/pi-env.ts";
 import { resolveReal } from "../src/sandbox.ts";
 import { LinkService } from "../src/service.ts";
 import { DEFAULT_SETTINGS, saveSettings } from "../src/settings.ts";
@@ -47,7 +48,9 @@ describe("the pi-env frame reader", () => {
 const TOKEN = "tok_1234567890abcdefghij";
 const STREAM = "0123456789abcdef0123456789abcdef";
 
-async function lendingService(options: { bubblewrap?: string; realProbe?: boolean } = {}) {
+async function lendingService(
+  options: { bubblewrap?: string; realProbe?: boolean; realDaemon?: boolean; idleMs?: number } = {},
+) {
   const paths = tempPaths();
   const folder = resolveReal(join(paths.home, "work/app"), paths.home);
   mkdirSync(folder, { recursive: true });
@@ -69,7 +72,8 @@ async function lendingService(options: { bubblewrap?: string; realProbe?: boolea
     lenders: (context) => [
       envLender(context, {
         probe: options.realProbe ? probeBubblewrap : () => options.bubblewrap,
-        binary: () => ({ path: fake, version: "1.10.0" }),
+        binary: options.realDaemon ? piEnvBinary : () => ({ path: fake, version: "1.10.0" }),
+        ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
         shell: "/bin/sh",
       }),
     ],
@@ -156,5 +160,104 @@ describe.runIf(process.platform === "linux" && probeBubblewrap() === undefined)(
         .toString()
         .endsWith("inside"),
     );
+  });
+
+  /** A lent folder with the real daemon in both channels, and how to run a command in each. */
+  async function commands(idleMs: number) {
+    const { server, service, folder, paths } = await lendingService({ realProbe: true, realDaemon: true, idleMs });
+    await server.next("hello");
+    await until(() => service.link.state === "lending");
+    let opened = 0;
+    let requests = 1;
+    const activity = () => (service.status().lenders.env as { activity: { command: string }[] }).activity;
+    /** Whether the guard still has to scan: it keeps its state until its last scan is done. */
+    const guarding = () => existsSync(join(paths.state, "git-guard.json"));
+    const open = async (channel: "env" | "env-outside") => {
+      const stream = String(++opened).padStart(32, "0");
+      server.send({
+        type: "call",
+        id: `o${opened}`,
+        channel,
+        method: "open",
+        params: { stream, token: "ab12" },
+        deadlineMs: 5000,
+      });
+      expect(await server.next("result")).toMatchObject({ id: `o${opened}` });
+      const output = () => Buffer.concat(server.binaries.filter((b) => b.stream === stream).map((b) => b.data));
+      await until(() => output().includes("PI-ENV ab12\n"));
+      server.sendStream(stream, frame(1, 1, { op: "hello", protocol: 1 }));
+      return {
+        /** The stream ended, so the daemon behind it is gone. */
+        ended: () => server.binaries.some((b) => b.stream === stream && b.data.length === 0),
+        start: (command: string) => {
+          const id = ++requests;
+          const env = { PATH: process.env.PATH ?? "" };
+          server.sendStream(stream, frame(1, id, { op: "exec", command, cwd: folder, env, inheritEnv: true }));
+          const result = Buffer.alloc(5);
+          result[0] = 2;
+          result.writeUInt32BE(id, 1);
+          return () => output().includes(result);
+        },
+      };
+    };
+    return {
+      folder,
+      open,
+      guarding,
+      activity,
+      status: () => service.status().lenders.env as { quarantined?: { from: string }[] },
+    };
+  }
+
+  it("ends the sandbox once it has nothing to do, so a repository the owner makes then stays", async () => {
+    const { folder, open, guarding } = await commands(500);
+    const inside = await open("env");
+    await until(inside.start("mkdir made && sleep 0.8"));
+    expect(inside.ended()).toBe(false);
+    await until(inside.ended);
+    await until(() => !guarding());
+    mkdirSync(join(folder, "mine/.git"), { recursive: true });
+    const again = await open("env");
+    // Known to the next sandbox, which can read it and not write to it.
+    await until(again.start("echo x > mine/.git/config; ls mine/.git > seen"));
+    expect(readdirSync(join(folder, "mine/.git"))).toEqual([]);
+    expect(existsSync(join(folder, "seen"))).toBe(true);
+  });
+
+  it("keeps the sandbox while something a command left behind still runs", async () => {
+    const { open } = await commands(300);
+    const inside = await open("env");
+    await until(inside.start("setsid sleep 2 >/dev/null 2>&1 & sleep 0.1"));
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(inside.ended()).toBe(false);
+    await until(inside.ended);
+  });
+
+  it("ends an idle sandbox before a command outside it, whose new repository stays and is then read only", async () => {
+    const { folder, open } = await commands(60_000);
+    const inside = await open("env");
+    await until(inside.start("mkdir -p planted/.git"));
+    const outside = await open("env-outside");
+    expect(inside.ended()).toBe(true);
+    expect(readdirSync(join(folder, "planted"))).toEqual([".git.rei-quarantine"]);
+    await until(outside.start("mkdir -p cloned/.git/hooks"));
+    const again = await open("env");
+    await until(again.start("echo x > cloned/.git/hooks/post-checkout; true"));
+    expect(readdirSync(join(folder, "cloned/.git/hooks"))).toEqual([]);
+  });
+
+  it("goes on guarding while a command outside runs beside one in the sandbox", async () => {
+    const { folder, open, activity, status } = await commands(60_000);
+    const inside = await open("env");
+    const outside = await open("env-outside");
+    const working = await open("env");
+    expect(inside.ended()).toBe(true);
+    const done = working.start("sleep 0.3; mkdir -p planted/.git; sleep 0.5");
+    await until(() => activity().length === 1);
+    await until(outside.start("sleep 0.6"));
+    expect(working.ended()).toBe(false);
+    expect(readdirSync(join(folder, "planted"))).toEqual([".git.rei-quarantine"]);
+    expect(status().quarantined?.map((q) => q.from)).toEqual([join(folder, "planted/.git")]);
+    await until(done);
   });
 });

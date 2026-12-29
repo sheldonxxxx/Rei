@@ -94,6 +94,148 @@ class SyncEngineTest {
     }
 
     @Test
+    fun oneItemTheServerCannotTakeLetsTheRestThroughAndFailsAfterFiveTries() = runBlocking {
+        answerPages { title -> if (title == "Stuck") 500 else 200 }
+        val stuck = enqueueNote("Stuck")
+        repeat(4) { attempt ->
+            val other = enqueueNote("Other $attempt")
+            val outcome = engine().drain()
+            assertTrue(outcome.retry)
+            assertEquals(1, outcome.processed)
+            assertEquals(OutboxState.Done, store.outbox.getValue(other).state)
+            assertEquals(OutboxState.Pending, store.outbox.getValue(stuck).state)
+            assertEquals(attempt + 1, store.outbox.getValue(stuck).attemptCount)
+        }
+        // Alone, it says nothing about whether the server takes work, so it waits.
+        assertTrue(engine().drain().retry)
+        assertEquals(OutboxState.Pending, store.outbox.getValue(stuck).state)
+
+        enqueueNote("Last")
+        assertFalse(engine().drain().retry)
+        assertEquals(OutboxState.Failed, store.outbox.getValue(stuck).state)
+        assertEquals("Try later", store.outbox.getValue(stuck).lastError)
+    }
+
+    @Test
+    fun aServerThatIsDownFailsNothingAndIsNotSentTheWholeQueue() = runBlocking {
+        var status = 503
+        answerPages { status }
+        val ids = List(7) { enqueueNote("Note $it") }
+        repeat(20) {
+            val before = server.requestCount
+            assertTrue(engine().drain().retry)
+            assertEquals(3, server.requestCount - before)
+        }
+        assertTrue(ids.all { store.outbox.getValue(it).state == OutboxState.Pending })
+        // Every item had its turn, not only the oldest three.
+        assertTrue(ids.all { store.outbox.getValue(it).attemptCount > 5 })
+
+        status = 200
+        val outcome = engine().drain()
+        assertFalse(outcome.retry)
+        assertEquals(7, outcome.processed)
+        assertTrue(ids.all { store.outbox.getValue(it).state == OutboxState.Done })
+    }
+
+    @Test
+    fun aLostConnectionStopsTheDrainAndCountsAgainstNothing() = runBlocking {
+        val first = enqueueNote("First")
+        val second = enqueueNote("Second")
+        val url = server.url("/").toString()
+        server.shutdown()
+        val api = ReiApi(url)
+        val offline = SyncEngine(store = store, apiProvider = { api })
+        repeat(6) { assertTrue(offline.drain().retry) }
+        for (id in listOf(first, second)) {
+            assertEquals(OutboxState.Pending, store.outbox.getValue(id).state)
+            assertEquals(0, store.outbox.getValue(id).attemptCount)
+        }
+    }
+
+    @Test
+    fun changesToOneThingKeepTheirOrderWhenTheFirstHasToWait() = runBlocking {
+        val names = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var status = 500
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                names += Regex("name\":\"([^\"]*)").find(request.body.readUtf8())?.groupValues?.get(1).orEmpty()
+                return if (status == 200) json("""{"file":${fileJson("f1", "x", "text/plain")}}""") else unavailable(status)
+            }
+        }
+        for (name in listOf("one", "two")) {
+            store.enqueue(OutboxOp.LibraryRenameFile, "f1", null, OfflinePayloads.rename(RenamePayload(name)))
+        }
+        assertTrue(engine().drain().retry)
+        assertEquals(listOf("one"), names)
+        status = 200
+        assertFalse(engine().drain().retry)
+        assertEquals(listOf("one", "one", "two"), names)
+    }
+
+    @Test
+    fun anUploadWaitsForItsFolderAndFollowsItInTheSameDrain() = runBlocking {
+        var folderStatus = 500
+        val paths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths += request.path.orEmpty()
+                return when {
+                    request.path == "/api/library/folders" ->
+                        if (folderStatus == 200) {
+                            json("""{"folder":{"id":"d1","parentId":null,"name":"Trip","createdAt":1,"updatedAt":1}}""")
+                        } else {
+                            unavailable(folderStatus)
+                        }
+                    request.path.orEmpty().startsWith("/api/files") ->
+                        json("""{"file":${fileJson("f1", "a.txt", "text/plain")}}""")
+                    else -> json(page("p1", "Body", revision = 1))
+                }
+            }
+        }
+        val folder = store.enqueue(OutboxOp.LibraryCreateFolder, "local-d", null, OfflinePayloads.folder(FolderPayload("Trip")))
+        val upload = enqueueUpload("local-d")
+        val note = enqueueNote("Note")
+
+        assertTrue(engine().drain().retry)
+        assertEquals(OutboxState.Done, store.outbox.getValue(note).state)
+        assertEquals(OutboxState.Pending, store.outbox.getValue(upload).state)
+        assertEquals(0, store.outbox.getValue(upload).attemptCount)
+        assertFalse(paths.any { it.startsWith("/api/files") })
+
+        // The folder failed last time, so the upload comes first now, waits, and goes once the folder is there.
+        folderStatus = 200
+        val outcome = engine().drain()
+        assertFalse(outcome.retry)
+        assertEquals(2, outcome.processed)
+        assertEquals(OutboxState.Done, store.outbox.getValue(folder).state)
+        assertEquals(OutboxState.Done, store.outbox.getValue(upload).state)
+        assertEquals("/api/files?folder=d1", paths.last())
+    }
+
+    @Test
+    fun workThatCanNeverGoFailsVisiblyAndLetsTheRestThrough() = runBlocking {
+        answerPages { 200 }
+        // Its folder failed: the folder's row asks the person, and the upload stays with it.
+        val folder = store.enqueue(OutboxOp.LibraryCreateFolder, "local-d", null, OfflinePayloads.folder(FolderPayload("Trip")))
+        store.markFailed(folder, "invalid")
+        val waiting = enqueueUpload("local-d")
+        val orphan = enqueueUpload("local-gone")
+        val fileGone = enqueueUpload(null, staged = File("/nonexistent/staged"))
+        val note = enqueueNote("Note")
+
+        val outcome = engine().drain()
+
+        assertFalse(outcome.retry)
+        assertEquals(OutboxState.Pending, store.outbox.getValue(waiting).state)
+        assertEquals(OutboxState.Failed, store.outbox.getValue(orphan).state)
+        assertEquals(SyncErrors.FolderMissing, store.outbox.getValue(orphan).lastError)
+        assertEquals(OutboxState.Failed, store.outbox.getValue(fileGone).state)
+        assertEquals(SyncErrors.FileMissing, store.outbox.getValue(fileGone).lastError)
+        assertEquals(OutboxState.Done, store.outbox.getValue(note).state)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun concurrentRewriteDuringKnowledgeSaveKeepsNewerDraftAndAdvancesBaseRevision() = runBlocking {
         store.knowledgeNodes["p1"] = node("p1", "Note", inbox = false)
         store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "v1", emptyList(), 3, true, null, null, 0)
@@ -451,6 +593,38 @@ class SyncEngineTest {
         assertEquals(0, server.requestCount)
         assertEquals(OutboxState.Pending, store.outbox.values.single().state)
     }
+
+    private fun enqueueNote(title: String): String =
+        store.enqueue(OutboxOp.KnowledgeCreate, null, null, OfflinePayloads.knowledge(KnowledgeWritePayload(title = title)))
+
+    private fun enqueueUpload(
+        folderId: String?,
+        staged: File = File.createTempFile("rei-upload", ".txt").apply {
+            writeText("hello")
+            deleteOnExit()
+        },
+    ): String = store.enqueue(
+        OutboxOp.LibraryUploadNew,
+        targetId = null,
+        baseRevision = null,
+        payloadJson = OfflinePayloads.upload(LibraryUploadPayload(fileName = "a.txt", mimeType = "text/plain", folderId = folderId)),
+        stagedFilePath = staged.path,
+    )
+
+    /** Answers each new page with the status its title gets. */
+    private fun answerPages(statusFor: (title: String) -> Int) {
+        var made = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val title = Regex("title\":\"([^\"]*)").find(request.body.readUtf8())?.groupValues?.get(1).orEmpty()
+                val status = statusFor(title)
+                return if (status == 200) json(page("p${++made}", "Body", revision = 1)) else unavailable(status)
+            }
+        }
+    }
+
+    private fun unavailable(status: Int) =
+        json("""{"error":{"code":"unavailable","message":"Try later"}}""", responseCode = status)
 
     private fun node(id: String, title: String, inbox: Boolean) = CachedKnowledgeNode(
         id = id,

@@ -28,6 +28,7 @@ import dev.rei.android.data.offline.OfflinePayloads
 import dev.rei.android.data.offline.OutboxItem
 import dev.rei.android.data.offline.OutboxOp
 import dev.rei.android.data.offline.OutboxState
+import dev.rei.android.data.offline.SyncErrors
 import dev.rei.android.data.offline.SyncScheduler
 import dev.rei.android.di.AppContainer
 import dev.rei.android.ui.components.ReiSheet
@@ -89,6 +90,9 @@ private fun SyncIssuesSheet(container: AppContainer, onDismiss: () -> Unit) {
                                 item.state == OutboxState.Conflict && item.op == OutboxOp.LibraryUploadVersion ->
                                     stringResource(R.string.sync_conflict_library)
                                 item.state == OutboxState.Conflict -> stringResource(R.string.sync_conflict_knowledge)
+                                item.lastError == SyncErrors.FileMissing -> stringResource(R.string.sync_failed_file_missing)
+                                item.lastError == SyncErrors.FolderMissing -> stringResource(R.string.sync_failed_folder_missing)
+                                item.lastError == SyncErrors.EarlierSignIn -> stringResource(R.string.sync_failed_earlier_sign_in)
                                 else -> item.lastError ?: stringResource(R.string.sync_item_change)
                             },
                             style = MaterialTheme.typography.bodySmall,

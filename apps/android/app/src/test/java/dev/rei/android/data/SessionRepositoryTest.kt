@@ -577,4 +577,108 @@ class SessionRepositoryTest {
             }
         }
     }
+
+    /** A server to sign in to, and a phone with queued work whose server an older version did not record. */
+    private class UnownedPhone(
+        val url: String,
+        val repo: SessionRepository,
+        val credentials: FakeCredentials,
+        val cleared: MutableList<Boolean>,
+        val asked: AtomicInteger,
+        val owner: () -> String?,
+    )
+
+    private fun withUnownedWork(mayKeep: suspend () -> Boolean, block: suspend (UnownedPhone) -> Unit) = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = pathDispatcher { _, path ->
+                when (path) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":false,"totpEnabled":false}""")
+                    "/api/auth/login" -> json("""{"ok":true,"token":"fresh-token","deviceId":"d1"}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val cleared = mutableListOf<Boolean>()
+            val asked = AtomicInteger()
+            val creds = FakeCredentials(null)
+            var owner: String? = null
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            lateinit var repo: SessionRepository
+            repo = SessionRepository(
+                scope = scope,
+                credentials = creds,
+                dispatchers = dispatchers,
+                onAccountCleared = {
+                    // Nothing can show or send the old data once a session is up.
+                    if (it) assertNull(repo.currentApi)
+                    cleared += it
+                },
+                localOwnerServerUrl = { owner },
+                hasUnownedLocalData = { true },
+                mayKeepUnownedData = {
+                    asked.incrementAndGet()
+                    assertNull(repo.currentApi)
+                    mayKeep()
+                },
+                onBindLocalOwner = { owner = it },
+                autoRestore = false,
+            )
+            try {
+                block(UnownedPhone(server.url("/").toString().removeSuffix("/"), repo, creds, cleared, asked) { owner })
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    private suspend fun UnownedPhone.connect(address: String = url) {
+        repo.connect(address)
+        withTimeout(5_000) { repo.state.first { !it.working && (it.auth != null || it.error != null) } }
+    }
+
+    @Test
+    fun workWithoutARecordedServerStaysWhenTheServerKnowsIt() = withUnownedWork({ true }) { phone ->
+        phone.connect()
+        assertTrue(phone.cleared.isEmpty())
+        assertEquals(UnknownOwner, phone.owner())
+        assertEquals(0, phone.asked.get())
+
+        phone.repo.signIn("secret-password", "", "Pixel")
+        withTimeout(5_000) { phone.repo.state.first { it.signedIn } }
+        assertEquals(1, phone.asked.get())
+        assertTrue(phone.cleared.isEmpty())
+        assertEquals(phone.url, phone.owner())
+    }
+
+    @Test
+    fun workWithoutARecordedServerGoesWhenItIsAnotherServers() = withUnownedWork({ false }) { phone ->
+        phone.connect()
+        assertTrue(phone.cleared.isEmpty())
+        phone.repo.signIn("secret-password", "", "Pixel")
+        withTimeout(5_000) { phone.repo.state.first { it.signedIn } }
+        assertEquals(listOf(true), phone.cleared)
+        assertEquals(phone.url, phone.owner())
+    }
+
+    @Test
+    fun workWithoutARecordedServerWaitsWhileAddressesAreTriedAndSurvivesGoingBack() = withUnownedWork({ true }) { phone ->
+        phone.connect("http://127.0.0.1:1")
+        phone.connect()
+        phone.connect(phone.url.replace("127.0.0.1", "localhost").takeIf { it != phone.url } ?: phone.url.replace("localhost", "127.0.0.1"))
+        phone.repo.disconnect()
+        withTimeout(5_000) { phone.repo.state.first { !it.working && it.serverUrl.isEmpty() } }
+        assertFalse(phone.cleared.contains(true))
+        assertEquals(UnknownOwner, phone.owner())
+    }
+
+    @Test
+    fun signInWaitsWhenTheServerCannotSayWhoseWorkItIs() = withUnownedWork({ throw java.io.IOException("offline") }) { phone ->
+        phone.connect()
+        phone.repo.signIn("secret-password", "", "Pixel")
+        withTimeout(5_000) { phone.repo.state.first { !it.working && it.error != null } }
+        assertNull(phone.repo.currentApi)
+        assertNull(phone.credentials.current?.token)
+        assertTrue(phone.cleared.isEmpty())
+        assertEquals(UnknownOwner, phone.owner())
+    }
 }

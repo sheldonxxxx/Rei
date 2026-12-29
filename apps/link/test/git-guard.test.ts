@@ -1,4 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GitGuard, type Quarantined, quarantine } from "../src/git-guard.ts";
@@ -153,20 +163,68 @@ describe("the git guard", () => {
     expect(failures[0]?.error.message).toContain("read-only file system");
   });
 
-  it("skips checks while paused and records newly created .git entries on resumeAndRescan", () => {
+  it("moves aside a .git in a folder that cannot be listed or entered, and puts the folder's mode back", async () => {
     const { paths, app } = repoFolder();
-    const stateFile = join(paths.state, "git-guard.json");
-    const { guard, moved } = guardFor(app, paths.home, { stateFile });
+    const { guard, moved } = guardFor(app, paths.home);
     guard.start();
     onCleanup(() => void guard.stop());
-    guard.pause();
-    const cloned = join(app, "cloned/.git");
-    mkdirSync(cloned, { recursive: true });
-    expect(guard.check(app)).toEqual([]);
-    expect(existsSync(cloned)).toBe(true);
-    guard.resumeAndRescan();
-    expect(guard.check(app)).toEqual([]);
-    expect(existsSync(cloned)).toBe(true);
-    expect(moved).toEqual([]);
+    const modes = [0o311, 0o600, 0o000];
+    for (const mode of modes) {
+      const dir = join(app, `mode-${mode.toString(8)}`);
+      onCleanup(() => chmodSync(dir, 0o755));
+      mkdirSync(join(dir, "in/.git"), { recursive: true });
+      chmodSync(dir, mode);
+    }
+    await until(() => moved.length === 3);
+    for (const mode of modes) {
+      const dir = join(app, `mode-${mode.toString(8)}`);
+      expect(statSync(dir).mode & 0o777).toBe(mode);
+      chmodSync(dir, 0o755);
+      expect(readdirSync(join(dir, "in"))).toEqual([".git.rei-quarantine"]);
+    }
+  });
+
+  it("goes on watching the rest of the tree after a folder that cannot be listed appears", async () => {
+    const { paths, app } = repoFolder();
+    const failures: string[] = [];
+    const { guard, moved } = guardFor(app, paths.home, { onFailure: (folder) => failures.push(folder) });
+    guard.start();
+    onCleanup(() => void guard.stop());
+    const closed = join(app, "closed");
+    onCleanup(() => chmodSync(closed, 0o755));
+    mkdirSync(closed, { mode: 0o311 });
+    mkdirSync(join(app, "src/later"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    mkdirSync(join(closed, ".git"));
+    mkdirSync(join(app, "src/later/.git"));
+    await until(() => moved.length === 2);
+    expect(moved.map((m) => m.from).sort()).toEqual([join(closed, ".git"), join(app, "src/later/.git")]);
+    expect(failures).toEqual([]);
+  });
+
+  it("follows folders that are moved and made again", async () => {
+    const { paths, app } = repoFolder();
+    const { guard, moved } = guardFor(app, paths.home);
+    mkdirSync(join(app, "one/deep"), { recursive: true });
+    guard.start();
+    onCleanup(() => void guard.stop());
+    renameSync(join(app, "one"), join(app, "two"));
+    mkdirSync(join(app, "one/deep"), { recursive: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    mkdirSync(join(app, "one/deep/.git"));
+    mkdirSync(join(app, "two/deep/.git"));
+    await until(() => moved.length === 2);
+    expect(moved.map((m) => m.from).sort()).toEqual([join(app, "one/deep/.git"), join(app, "two/deep/.git")]);
+  });
+
+  it("knows a repository the owner has in a folder that cannot be listed", () => {
+    const { paths, app } = repoFolder();
+    const closed = join(app, "closed");
+    mkdirSync(join(closed, "mine/.git"), { recursive: true });
+    chmodSync(closed, 0o311);
+    onCleanup(() => chmodSync(closed, 0o755));
+    const { guard } = guardFor(app, paths.home);
+    expect(guard.stop()).toEqual([]);
+    expect(existsSync(join(closed, "mine/.git"))).toBe(true);
   });
 });

@@ -175,6 +175,17 @@ describe.skipIf(!enabled)("a chat in a folder on a linked device", () => {
     expect(prompt).not.toContain("You have a sandbox: a Linux machine");
   });
 
+  it("starts the device's sandbox again when it ended while a call was on its way", async () => {
+    const { s, device, project } = await setup();
+    const id = await chat(s);
+    expect((await bind(s, id, "proj")).status).toBe(200);
+    expect((await callTool(s, id, "bash", { command: "echo one >> ran.txt" })).last?.isError).toBe(false);
+    device.endBeforeNextMessage();
+    expect((await callTool(s, id, "bash", { command: "echo two >> ran.txt" })).last?.isError).toBe(false);
+    expect(readFileSync(join(project, "ran.txt"), "utf8")).toBe("one\ntwo\n");
+    expect(device.opened).toEqual(["env", "env"]);
+  });
+
   it("asks before writes in Strict, never before reads; the card is for the device", async () => {
     const { s, project } = await setup();
     const id = await chat(s);

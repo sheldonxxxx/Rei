@@ -19,10 +19,10 @@ import {
 } from "@rei/protocol";
 import type { ConversationCommands } from "../conversation/commands.ts";
 import type { TreeManager } from "../pi/trees.ts";
-import { canonicalJson } from "../policy/decision.ts";
 import type { AppStore } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import { HttpError, notFound } from "../util/errors.ts";
+import { sameContext } from "./context.ts";
 import { pushCapped, type SurfaceRecord, SurfacesDoc } from "./model.ts";
 import { actionValidator, childRefs } from "./validate.ts";
 
@@ -55,8 +55,6 @@ function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComp
   }
   return out;
 }
-
-const deepEqual = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonicalJson(b);
 
 /** The visible label of a component (a Button's child text), for the message the action writes. */
 function labelOf(components: readonly A2uiComponent[], id: string, ctx: EvalContext): string {
@@ -180,7 +178,7 @@ export class SurfaceActions {
     // Re-run the checks against the client's values at the matching rendered scope (including repeated list items).
     const data = request.dataModel;
     const candidates = componentEvalContexts(surface.components, data, source.id);
-    const matched = candidates.filter((ctx) => deepEqual(resolveContext(event.context, ctx), action.context));
+    const matched = candidates.filter((ctx) => sameContext(resolveContext(event.context, ctx), action.context));
     if (matched.length === 0)
       return refuse("rejected", 400, "bad_action", "The action's values do not match its data model.");
     const scope = subtree(surface.components, source.id);

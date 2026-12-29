@@ -43,6 +43,23 @@ data class KnowledgeSyncConflict(
     val serverRevision: Int,
 )
 
+/** Why an item failed, where the reason is not the server's own message. The Sync sheet puts these into words. */
+object SyncErrors {
+    const val FileMissing = "file_missing"
+    const val FolderMissing = "folder_missing"
+    const val EarlierSignIn = "earlier_sign_in"
+}
+
+/** The item belongs in a folder that was made offline and is not on the server yet. */
+private class FolderNotSynced(val folderId: String) : Exception()
+
+/** What an item changes. A new page, or a clip for the inbox, has no id yet and stands alone. */
+private val OutboxItem.subject: String get() = targetId ?: id
+
+/** How often the server may answer an item with an error of its own before the person is asked. */
+private const val MaxAttempts = 5
+private const val MaxErrorsInARow = 3
+
 /**
  * Drains the outbox. It never uploads whole files into memory, never deletes a queued change it cannot finish, and
  * leaves conflict rows for the person to resolve. The worker is a thin Android shell around this class.
@@ -74,6 +91,11 @@ class SyncEngine(
         return SyncBatch(pending.size, bytes, firstName)
     }
 
+    /**
+     * Sends what is queued. No connection stops the drain, and nothing counts against an item. When the server answers
+     * one item with an error of its own, the rest still go: that item waits for the next drain, and fails for good only
+     * after [MaxAttempts] such answers and while the server takes other work, so an outage never fails anything.
+     */
     suspend fun drain(): SyncOutcome = mutex.withLock {
         store.resetInterrupted()
         val api = apiProvider() ?: return SyncOutcome()
@@ -81,24 +103,38 @@ class SyncEngine(
         if (initialOwner != null && initialOwner != api.serverUrl) return SyncOutcome()
         val skipUnmetered = wifiOnlyForLargeUploads() && !isUnmetered()
         var processed = 0
+        /** What the server answered with an error of its own in this drain. */
+        val troubled = LinkedHashMap<String, OutboxItem>()
+        var errorsInARow = 0
+        var serverTakesWork = false
         var pass = 0
         while (pass < 5) {
             pass++
-            val pending = store.pendingOutbox(skipUnmetered = skipUnmetered)
-            if (pending.isEmpty()) return SyncOutcome(processed = processed)
+            val pending = inTurn(store.pendingOutbox(skipUnmetered = skipUnmetered).filter { it.id !in troubled })
+            if (pending.isEmpty()) return SyncOutcome(retry = settle(troubled, serverTakesWork), processed = processed)
             var hadConcurrentRewrite = false
+            var waitedForFolder = false
+            var madeFolder = false
             for ((index, item) in pending.withIndex()) {
                 if (apiProvider() !== api) return SyncOutcome(processed = processed)
                 val owner = store.ownerServerUrl()
                 if (owner != null && owner != api.serverUrl) return SyncOutcome(processed = processed)
                 val current = store.outboxItem(item.id) ?: continue
                 if (current.state != OutboxState.Pending || (skipUnmetered && current.requiresUnmetered)) continue
+                // Changes to one thing keep their order: none goes ahead of an earlier one that has to wait.
+                if (troubled.values.any { it.subject == current.subject }) continue
                 onProgress(index + 1, pending.size, current.stagedFilePath?.let(::File)?.name)
                 store.markSyncing(current.id)
                 try {
+                    val asksServer = current.op != OutboxOp.KnowledgeCreate || current.targetId == null
                     val completed = execute(api, current)
+                    if (asksServer) {
+                        serverTakesWork = true
+                        errorsInARow = 0
+                    }
                     if (completed) {
                         processed++
+                        if (current.op == OutboxOp.LibraryCreateFolder) madeFolder = true
                         onSynced(current.op)
                     } else {
                         hadConcurrentRewrite = true
@@ -110,33 +146,88 @@ class SyncEngine(
                             onAuthFailure(failure)
                             return SyncOutcome(retry = false, authFailure = true, processed = processed)
                         }
-                        failure.status == 409 -> if (store.isUnchangedSyncing(current.id, current)) markConflict(api, current)
-                        failure.status == 0 || failure.status in 500..599 -> {
-                            if (store.isUnchangedSyncing(current.id, current)) {
-                                store.recordTransientFailure(current.id, failure.message ?: failure.javaClass.simpleName)
-                            }
+                        failure.status == 409 -> {
+                            errorsInARow = 0
+                            if (store.isUnchangedSyncing(current.id, current)) markConflict(api, current)
+                        }
+                        failure.status == 0 -> {
+                            putOff(current, failure, countAttempt = false)
+                            settle(troubled, serverTakesWork)
                             return SyncOutcome(retry = true, processed = processed)
                         }
-                        else -> if (store.isUnchangedSyncing(current.id, current)) store.markFailed(current.id, failure.message)
+                        failure.status in 500..599 -> {
+                            putOff(current, failure, countAttempt = true)
+                            troubled[current.id] = current
+                            // A server that is down answers everything this way: do not send it the whole queue.
+                            if (++errorsInARow >= MaxErrorsInARow) {
+                                settle(troubled, serverTakesWork)
+                                return SyncOutcome(retry = true, processed = processed)
+                            }
+                        }
+                        else -> {
+                            errorsInARow = 0
+                            if (store.isUnchangedSyncing(current.id, current)) store.markFailed(current.id, failure.message)
+                        }
                     }
                 } catch (failure: CancellationException) {
                     if (store.isUnchangedSyncing(current.id, current)) store.markPending(current.id)
                     throw failure
                 } catch (failure: IOException) {
-                    if (store.isUnchangedSyncing(current.id, current)) {
-                        store.recordTransientFailure(current.id, failure.message ?: failure.javaClass.simpleName)
-                    }
+                    putOff(current, failure, countAttempt = false)
+                    settle(troubled, serverTakesWork)
                     return SyncOutcome(retry = true, processed = processed)
+                } catch (failure: FolderNotSynced) {
+                    if (store.isUnchangedSyncing(current.id, current)) {
+                        // The folder's own row says what is wrong with it. With no such row it will never exist.
+                        if (store.outboxForPage(failure.folderId).any { it.op == OutboxOp.LibraryCreateFolder }) {
+                            store.markPending(current.id)
+                            waitedForFolder = true
+                        } else {
+                            store.markFailed(current.id, SyncErrors.FolderMissing)
+                        }
+                    }
                 } catch (failure: Exception) {
                     if (store.isUnchangedSyncing(current.id, current)) {
                         store.markFailed(current.id, failure.message ?: failure.javaClass.simpleName)
                     }
                 }
             }
-            if (!hadConcurrentRewrite) return SyncOutcome(processed = processed)
+            if (!hadConcurrentRewrite && !(waitedForFolder && madeFolder)) {
+                return SyncOutcome(retry = settle(troubled, serverTakesWork), processed = processed)
+            }
         }
+        settle(troubled, serverTakesWork)
         val remaining = store.pendingOutbox(skipUnmetered = skipUnmetered).isNotEmpty()
         SyncOutcome(retry = remaining, processed = processed)
+    }
+
+    /** Oldest first, but what failed last time goes after the rest, so the same few items never hold up the queue. */
+    private fun inTurn(items: List<OutboxItem>): List<OutboxItem> {
+        val lastFailure = items.filter { it.lastError != null }.groupBy { it.subject }
+            .mapValues { (_, failed) -> failed.maxOf { it.updatedAt } }
+        return items.sortedBy { lastFailure[it.subject] ?: 0L }
+    }
+
+    private fun putOff(item: OutboxItem, failure: Exception, countAttempt: Boolean) {
+        if (store.isUnchangedSyncing(item.id, item)) {
+            store.recordTransientFailure(item.id, failure.message ?: failure.javaClass.simpleName, countAttempt)
+        }
+    }
+
+    /** Fails what has had its attempts, if the server takes other work. Returns whether anything is left to try again. */
+    private fun settle(troubled: Map<String, OutboxItem>, serverTakesWork: Boolean): Boolean {
+        var left = false
+        for (tried in troubled.values) {
+            val item = store.outboxItem(tried.id) ?: continue
+            if (item.state != OutboxState.Pending) continue
+            val sameWork = item.op == tried.op && item.payloadJson == tried.payloadJson
+            if (serverTakesWork && sameWork && item.attemptCount >= MaxAttempts) {
+                store.markFailed(item.id, item.lastError)
+            } else {
+                left = true
+            }
+        }
+        return left
     }
 
     /** Executes one outbox item; returns true when the item was committed and false if a newer edit replaced it in flight. */
@@ -188,7 +279,7 @@ class SyncEngine(
             }
             OutboxOp.LibraryCreateFolder -> {
                 val payload = OfflinePayloads.decodeFolder(item.payloadJson) ?: error("missing folder payload")
-                if (payload.parentId?.startsWith(LocalIdPrefix) == true) throw IOException("parent_folder_not_synced")
+                if (payload.parentId?.startsWith(LocalIdPrefix) == true) throw FolderNotSynced(payload.parentId)
                 val folder = api.saveLibraryFolder(payload.name, payload.parentId)
                 item.targetId?.let { store.replaceFolderId(it, folder.id) }
                 store.markDoneIfUnchanged(item.id, item)
@@ -225,11 +316,11 @@ class SyncEngine(
 
     private suspend fun uploadNew(api: ReiApi, item: OutboxItem) {
         val payload = OfflinePayloads.decodeUpload(item.payloadJson) ?: error("missing upload payload")
-        val file = item.stagedFilePath?.let(::File) ?: error("missing staged file")
+        val file = stagedFile(item)
         val localId = payload.localId.ifBlank { item.targetId.orEmpty() }
         val thumb = localId.takeIf { it.isNotBlank() }?.let { store.libraryFile(it)?.localThumbPath }
         val folder = payload.folderId?.let { store.libraryFolder(it)?.id ?: it }
-        if (folder?.startsWith(LocalIdPrefix) == true) throw IOException("folder_not_synced")
+        if (folder?.startsWith(LocalIdPrefix) == true) throw FolderNotSynced(folder)
         val query = folder?.let { mapOf("folder" to it) } ?: emptyMap()
         val body = api.uploadFile(
             listOf("api", "files"),
@@ -246,7 +337,7 @@ class SyncEngine(
     private suspend fun uploadVersion(api: ReiApi, item: OutboxItem) {
         val id = item.targetId ?: error("missing file id")
         val payload = OfflinePayloads.decodeUpload(item.payloadJson) ?: error("missing upload payload")
-        val file = item.stagedFilePath?.let(::File) ?: error("missing staged file")
+        val file = stagedFile(item)
         val base = item.baseRevision ?: error("missing base version")
         val body = api.uploadFile(
             listOf("api", "files", id, "versions"),
@@ -259,6 +350,10 @@ class SyncEngine(
         store.setLocalPaths(uploaded.id, null, null, store.libraryFile(uploaded.id)?.localThumbPath)
         file.deleteQuietly()
     }
+
+    /** The private copy to send. Without it the upload can never succeed, so it must not look like a lost connection. */
+    private fun stagedFile(item: OutboxItem): File =
+        item.stagedFilePath?.let(::File)?.takeIf { it.isFile } ?: error(SyncErrors.FileMissing)
 
     private suspend fun resolveInbox(api: ReiApi): String {
         store.inboxNode()?.let { return it.id }

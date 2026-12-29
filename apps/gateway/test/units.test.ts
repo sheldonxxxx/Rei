@@ -23,7 +23,7 @@ import {
   parseUpstreamRules,
   upstreamRequestHeaders,
 } from "../src/core/upstream.ts";
-import { SqliteCallLog } from "../src/node/calllog.ts";
+import { openCallLog, SqliteCallLog } from "../src/node/calllog.ts";
 import { dataPaths, loadConfig, readStandin, resolveStandin } from "../src/node/config.ts";
 import { FileCredentialStore, getDeviceId, writeAtomicFileSync } from "../src/node/credstore.ts";
 import { FileSecretStore } from "../src/node/secretstore.ts";
@@ -263,6 +263,51 @@ describe("call store retention", () => {
     log.prune();
     expect(log.recent(10).map((r) => r.stepId)).toEqual(["twenty-day-old"]);
     log.close();
+  });
+});
+
+describe("opening the call store", () => {
+  const call = {
+    stepId: "s",
+    caller: "rei",
+    provider: "openai",
+    model: "m",
+    startedAt: Date.now(),
+    firstByteMs: 1,
+    totalMs: 2,
+    status: 200,
+    usage: null,
+    limit: null,
+    error: null,
+  };
+
+  it("keeps calls in memory when the disk does not let it open, and keeps them out of a backup", async () => {
+    const file = join(tmp, "taken.sqlite");
+    mkdirSync(file); // SQLite answers "unable to open database file"
+    const failures: unknown[] = [];
+    const log = openCallLog(file, (cause) => failures.push(cause));
+    expect(failures).toHaveLength(1);
+    log.insert(call);
+    log.prune();
+    expect(log.recent(10).map((r) => r.stepId)).toEqual(["s"]);
+    await expect(log.backupTo(join(tmp, "copy.sqlite"))).rejects.toThrow(/could not be opened/);
+    expect(existsSync(join(tmp, "copy.sqlite"))).toBe(false);
+    log.close();
+  });
+
+  it("opens the file when it can, and does not hide a damaged one", () => {
+    const failures: unknown[] = [];
+    const file = join(tmp, "good.sqlite");
+    let log = openCallLog(file, (cause) => failures.push(cause));
+    log.insert(call);
+    log.close();
+    log = openCallLog(file, (cause) => failures.push(cause));
+    expect(log.count()).toBe(1);
+    log.close();
+    const damaged = join(tmp, "damaged.sqlite");
+    writeFileSync(damaged, "not a database ".repeat(1000));
+    expect(() => openCallLog(damaged, (cause) => failures.push(cause))).toThrow(/not a database/);
+    expect(failures).toEqual([]);
   });
 });
 

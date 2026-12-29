@@ -11,6 +11,7 @@ import { GitGuard, type Quarantined } from "./git-guard.ts";
 import { LinkCallError } from "./link-client.ts";
 import { type PiEnvBinary, piEnvBinary } from "./pi-env.ts";
 import { type Child, loginPath, RotatingLog, startChild } from "./process.ts";
+import { isRunning, onlyDaemonLeft, processTree } from "./process-tree.ts";
 import { bwrapArgs, cacheEnvironment, findGitPaths, refusal, resolveReal } from "./sandbox.ts";
 import type { Lender, LenderContext } from "./service.ts";
 import type { FolderConfig, LinkSettings } from "./settings.ts";
@@ -51,6 +52,8 @@ export class PiEnvFrameSniffer {
   #stdout: Buffer = Buffer.alloc(0);
   #synced = false;
   readonly #active = new Map<number, { cwd: string; command: string }>();
+  readonly #open = new Set<number>();
+  #lastRequest = performance.now();
 
   constructor(token: string) {
     this.#marker = Buffer.from(`PI-ENV ${token}\n`);
@@ -60,6 +63,11 @@ export class PiEnvFrameSniffer {
     return this.#active.size;
   }
 
+  /** When the daemon last began or finished something, in the clock of `performance.now()`; undefined while it works. */
+  get idleSince(): number | undefined {
+    return this.#open.size === 0 ? this.#lastRequest : undefined;
+  }
+
   /** The most recent command still running. */
   latest(): { cwd: string; command: string } | undefined {
     return [...this.#active.values()].at(-1);
@@ -67,7 +75,11 @@ export class PiEnvFrameSniffer {
 
   feedStdin(data: Uint8Array): void {
     this.#stdin = this.#drain(Buffer.concat([this.#stdin, data]), (type, id, json) => {
-      if (type !== PiEnvFrameSniffer.REQUEST || json.op !== "exec") return;
+      if (type !== PiEnvFrameSniffer.REQUEST) return;
+      this.#lastRequest = performance.now();
+      // A watch lasts until it is cancelled, and only reads.
+      if (json.op !== "watch") this.#open.add(id);
+      if (json.op !== "exec") return;
       const argv = Array.isArray(json.argv) ? json.argv.filter((a): a is string => typeof a === "string") : [];
       const text = (typeof json.command === "string" && json.command ? json.command : argv.join(" ")).trim();
       if (!text) return;
@@ -88,7 +100,10 @@ export class PiEnvFrameSniffer {
       this.#synced = true;
     }
     this.#stdout = this.#drain(buffer, (type, id) => {
-      if (type === PiEnvFrameSniffer.RESULT || type === PiEnvFrameSniffer.ERROR) this.#active.delete(id);
+      if (type !== PiEnvFrameSniffer.RESULT && type !== PiEnvFrameSniffer.ERROR) return;
+      this.#lastRequest = performance.now();
+      this.#open.delete(id);
+      this.#active.delete(id);
     });
   }
 
@@ -119,15 +134,31 @@ interface Running {
   stream: string;
   child: Child;
   sniffer: PiEnvFrameSniffer;
-  guard?: GitGuard;
+  guard?: GitGuard | undefined;
+  idleTimer?: NodeJS.Timeout | undefined;
 }
+
+const killAll = (pids: readonly number[]): void => {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+};
 
 export interface EnvDeps {
   probe?: () => string | undefined;
   binary?: () => PiEnvBinary | string;
   shell?: string;
   home?: string;
+  /** How long a sandbox with nothing to do is kept for the next command. */
+  idleMs?: number;
 }
+
+/** Long enough for the next of a chat's commands, short enough that the owner's own `git init` rarely meets a sandbox. */
+const SANDBOX_IDLE_MS = 15_000;
 
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 const LOW_BUFFERED_BYTES = 1 * 1024 * 1024;
@@ -166,36 +197,60 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
     return undefined;
   };
 
-  /** Ends a daemon's run: its guard's last scan happens once the daemon is gone. */
-  const finish = (run: Running, now = false) => {
-    if (now) {
+  /** The last sandbox that is ending: the next one, and a command outside, wait for its guard's last scan. */
+  let ending: Promise<void> | undefined;
+
+  /**
+   * Ends a daemon's run. Its guard's last scan happens once nothing the sandbox ran is left, so nothing writes after it;
+   * `now` is for when Rei Link itself stops, and does not wait.
+   */
+  const finish = (run: Running, how: "stop" | "kill" | "now") => {
+    clearInterval(run.idleTimer);
+    const guard = run.guard;
+    run.guard = undefined;
+    const pids = guard && run.child.pid !== undefined ? (processTree(run.child.pid) ?? []).map((p) => p.pid) : [];
+    if (how === "stop") run.child.stop();
+    else {
       run.child.kill();
-      run.guard?.stop();
-      run.guard = undefined;
+      killAll(pids);
+    }
+    if (!guard) return;
+    if (how === "now") {
+      guard.stop();
       return;
     }
-    run.child.stop();
-    if (run.guard) {
-      const guard = run.guard;
-      run.guard = undefined;
-      // The daemon's process group gets its grace period first, so nothing writes after the last scan.
-      const timer = setTimeout(() => guard.stop(), 2500);
-      timer.unref();
-    }
+    const before = ending;
+    const wait = (async () => {
+      await before;
+      // A daemon asked to stop gets its grace period, then all of it is killed.
+      const grace = performance.now() + (how === "stop" ? 2500 : 0);
+      do {
+        await new Promise((resolve) => setTimeout(resolve, pids.length ? 10 : 100).unref());
+        if (performance.now() > grace) killAll(pids);
+      } while (pids.some(isRunning) && performance.now() < grace + 2000);
+      guard.stop();
+    })();
+    const done: Promise<void> = wait
+      .catch((error: unknown) => log.warn("env.git_guard_failed", { error: String(error) }))
+      .finally(() => {
+        if (ending === done) ending = undefined;
+      });
+    ending = done;
   };
-  const stopChannel = (channel: string, now = false) => {
+  const stopChannel = (channel: string, how: "stop" | "kill" | "now" = "stop") => {
     const run = running.get(channel);
     if (!run) return;
     running.delete(channel);
     link.closeStream(run.stream);
-    finish(run, now);
+    finish(run, how);
     context.changed();
   };
-  const yieldEnvForOutside = () => {
-    const envRun = running.get("env");
-    if (!envRun) return;
-    envRun.guard?.pause();
-    if (envRun.sniffer.activeCount === 0) stopChannel("env");
+  /** Ends a sandbox that has nothing to do. One with work goes on, and its guard keeps watching. */
+  const endIdleSandbox = (idleMs = 0) => {
+    const run = running.get("env");
+    const since = run?.sniffer.idleSince;
+    if (run?.child.pid === undefined || since === undefined || performance.now() - since < idleMs) return;
+    if (onlyDaemonLeft(run.child.pid)) stopChannel("env", "kill");
   };
   const guardState = join(paths.state, "git-guard.json");
   const onQuarantine = (moved: Quarantined) => {
@@ -249,13 +304,17 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
       if (method !== "open") throw new LinkCallError("unavailable", "Rei Link does not know that workspace request.");
       if (!validStream(p.stream) || !validToken(p.token))
         throw new LinkCallError("failed", "The request named no valid stream or token.");
+      for (;;) {
+        if (running.has(channel)) stopChannel(channel);
+        if (channel === "env-outside") endIdleSandbox();
+        if (!ending) break;
+        await ending;
+      }
       const folders = lendable();
       if (!lending || !settings || folders.length === 0 || problem() || typeof binary === "string")
         throw new LinkCallError("unavailable", problem() ?? "This machine does not lend folders now.");
       const stream = p.stream;
       const token = p.token;
-      if (running.has(channel)) stopChannel(channel);
-      if (channel === "env-outside") yieldEnvForOutside();
       ensurePrivateDir(paths.sandboxCache);
       ensurePrivateDir(tempDir);
       const env: Record<string, string> = {
@@ -278,7 +337,10 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
         demoted = new Map(
           folders
             .filter((f) => !f.readOnly && !git.get(f.path)?.complete)
-            .map((f) => [f.name, "too large to check for git repositories, so lent read only"] as const),
+            .map(
+              (f) =>
+                [f.name, "too large or not readable enough to check for git repositories, so lent read only"] as const,
+            ),
         );
         const sandboxed = folders.map((f) => (demoted.has(f.name) ? { ...f, readOnly: true } : f));
         const writable = sandboxed.filter((f) => !f.readOnly).map((f) => resolveReal(f.path, home));
@@ -303,7 +365,6 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
             `Rei Link cannot watch the writable folders for new git repositories (${(error as Error).message}). On a large tree, raise fs.inotify.max_user_watches, or lend the folder read only.`,
           );
         }
-        if ((running.get("env-outside")?.sniffer.activeCount ?? 0) > 0) guard.pause();
         executable = "bwrap";
         args = [
           ...bwrapArgs({
@@ -347,42 +408,50 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
               paused = true;
               running.get(channel)?.child.pauseStdout();
             }
-            if (sniffer.activeCount !== before) {
-              if (channel === "env-outside" && sniffer.activeCount === 0) running.get("env")?.guard?.resumeAndRescan();
-              context.changed();
-            }
+            if (sniffer.activeCount !== before) context.changed();
           },
           onExit: () => {
             const run = running.get(channel);
             if (run?.stream !== stream) return;
             running.delete(channel);
-            if (channel === "env-outside") running.get("env")?.guard?.resumeAndRescan();
             link.closeStream(stream);
-            finish(run);
+            finish(run, "stop");
             context.changed();
           },
         },
       );
-      running.set(channel, { stream, child, sniffer, ...(guard ? { guard } : {}) });
+      const idleMs = deps.idleMs ?? SANDBOX_IDLE_MS;
+      const idleTimer = guard ? setInterval(() => endIdleSandbox(idleMs), Math.min(idleMs, 5000)) : undefined;
+      idleTimer?.unref();
+      running.set(channel, { stream, child, sniffer, guard, idleTimer });
+      /** Commands outside wait here, in order, while a sandbox ends. */
+      let held: Promise<void> | undefined;
       link.openStream(stream, {
         onData: (data) => {
           const before = sniffer.activeCount;
           sniffer.feedStdin(data);
           if (sniffer.activeCount !== before) {
-            if (channel === "env-outside" && before === 0 && sniffer.activeCount > 0) yieldEnvForOutside();
+            if (channel === "env-outside" && sniffer.activeCount > before) {
+              endIdleSandbox();
+              held ??= ending;
+            }
             const latest = sniffer.latest();
             if (latest && sniffer.activeCount > before)
               log.info("env.command", { channel, folder: folderName(latest.cwd, folders, home) });
             context.changed();
           }
-          child.write(data);
+          if (!held) return child.write(data);
+          const next: Promise<void> = held.then(() => {
+            child.write(data);
+            if (held === next) held = undefined;
+          });
+          held = next;
         },
         onClose: () => {
           const run = running.get(channel);
           if (run?.stream !== stream) return;
           running.delete(channel);
-          if (channel === "env-outside") running.get("env")?.guard?.resumeAndRescan();
-          finish(run);
+          finish(run, "stop");
           context.changed();
         },
       });
@@ -416,7 +485,9 @@ export function envLender(context: LenderContext, deps: EnvDeps = {}): Lender {
       };
     },
     stop() {
-      for (const channel of [...running.keys()]) stopChannel(channel, true);
+      // A call that waits for a sandbox to end starts nothing after this.
+      lending = false;
+      for (const channel of [...running.keys()]) stopChannel(channel, "now");
     },
   };
   return lender;

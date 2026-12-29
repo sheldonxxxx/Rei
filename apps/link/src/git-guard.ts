@@ -2,14 +2,20 @@
 // sandbox (the owner's terminal, an editor, `env-outside`) never reads hooks or config a sandboxed command wrote.
 // The Mac's sandbox refuses to create a `.git` at all; bubblewrap cannot, so this guard watches instead (sandbox.ts).
 //
-// It watches each writable folder with inotify (fs.watch, recursive). Any change rescans the part of the tree it
-// touched, and stopping rescans every folder in full, which also catches what a lost event would have missed.
-// Existing git entries, known when the sandbox started, are mounted read only and left alone.
+// It watches each writable folder (tree-watch.ts). Any change rescans the part of the tree it touched, and stopping
+// rescans every folder in full, which also catches what a lost event would have missed. Existing git entries, known when
+// the sandbox started, are mounted read only and left alone.
+//
+// The guard cannot tell who made a new `.git`, and one made now is not read only in the sandbox that is running. So it
+// trusts none, whoever made it. Instead the sandbox ends as soon as it has nothing to do, and before a command runs
+// outside it (env.ts): a repository made while no sandbox runs is known, and read only, from the next start on.
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, type FSWatcher, lstatSync, readlinkSync, renameSync, watch } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { existsSync, lstatSync, readlinkSync, renameSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { readJson, removeFile, writePrivateJson } from "./files.ts";
-import { scanGitEntries } from "./sandbox.ts";
+import { isOwnChange, openAsOwner } from "./owner-access.ts";
+import { walkGitEntries } from "./sandbox.ts";
+import { type TreeWatch, watchTree } from "./tree-watch.ts";
 
 export interface Quarantined {
   from: string;
@@ -32,19 +38,13 @@ function renameWithWritableParent(path: string, to: string): Quarantined {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "EACCES" && code !== "EPERM") throw error;
-    const parent = dirname(path);
-    const mode = lstatSync(parent).mode & 0o777;
-    if ((mode & 0o700) === 0o700) throw error;
-    chmodSync(parent, mode | 0o700);
+    const close = openAsOwner(dirname(path), 0o700);
+    if (!close) throw error;
     try {
       renameSync(path, to);
       return { from: path, to };
     } finally {
-      try {
-        chmodSync(parent, mode);
-      } catch {
-        // Keep the rename result even if restoring the original mode failed.
-      }
+      close();
     }
   }
 }
@@ -107,10 +107,9 @@ export class GitGuard {
   readonly #options: GitGuardOptions;
   /** Known entries by path, with the identity each had: a known path that now holds another entry is not known. */
   readonly #known = new Map<string, string>();
-  readonly #watchers: FSWatcher[] = [];
+  readonly #watchers: TreeWatch[] = [];
   readonly #pending = new Set<string>();
   #timer: NodeJS.Timeout | undefined;
-  #paused = false;
   #stopped = false;
 
   constructor(options: GitGuardOptions) {
@@ -143,76 +142,40 @@ export class GitGuard {
         known: [...this.#known],
       } satisfies GuardState);
     for (const folder of this.#options.folders) {
-      const watcher = watch(folder, { recursive: true, persistent: false }, (_type, name) => {
-        this.#changed(folder, typeof name === "string" ? name : undefined);
-      });
-      watcher.on("error", (error) => {
-        if (!this.#stopped) this.#options.onFailure(folder, error);
-      });
-      this.#watchers.push(watcher);
+      this.#watchers.push(
+        watchTree(
+          folder,
+          (path) => this.#changed(folder, path),
+          (error) => {
+            if (!this.#stopped) this.#options.onFailure(folder, error);
+          },
+        ),
+      );
     }
   }
 
-  /** Pauses watching and clears pending rescans while an outside-sandbox command runs. */
-  pause(): void {
-    if (this.#paused || this.#stopped) return;
-    this.#paused = true;
-    if (this.#timer) {
-      clearTimeout(this.#timer);
-      this.#timer = undefined;
-    }
-    this.#pending.clear();
-  }
-
-  /** Records newly present `.git` entries as known, updates stateFile, and resumes watching. */
-  resumeAndRescan(): void {
-    if (this.#stopped) return;
-    for (const folder of this.#options.folders) {
-      try {
-        if (!lstatSync(folder).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      for (const entry of scanGitEntries(folder).entries) {
-        try {
-          this.#known.set(entry, identity(entry));
-        } catch {
-          // Gone already: leave out.
-        }
-      }
-    }
-    if (this.#options.stateFile)
-      writePrivateJson(this.#options.stateFile, {
-        folders: [...this.#options.folders],
-        known: [...this.#known],
-      } satisfies GuardState);
-    this.#paused = false;
-  }
-
-  /** Stops watching, then scans every folder once more unless paused for an outside run. */
+  /** Stops watching, then scans every folder once more. */
   stop(): Quarantined[] {
     this.#stopped = true;
     if (this.#timer) clearTimeout(this.#timer);
     for (const watcher of this.#watchers.splice(0)) watcher.close();
     this.#pending.clear();
-    const moved = this.#paused ? [] : this.#options.folders.flatMap((folder) => this.check(folder));
+    const moved = this.#options.folders.flatMap((folder) => this.check(folder));
     if (this.#options.stateFile) removeFile(this.#options.stateFile);
     return moved;
   }
 
   /** Moves aside every unknown `.git` under `dir`. */
   check(dir: string): Quarantined[] {
-    if (this.#paused) return [];
     const moved: Quarantined[] = [];
-    let stat: ReturnType<typeof lstatSync>;
+    let isDirectory: boolean;
     try {
-      stat = lstatSync(dir);
+      isDirectory = lstatSync(dir).isDirectory();
     } catch {
       return moved;
     }
-    const entries = dir.endsWith(`${sep}.git`) ? [dir] : stat.isDirectory() ? scanGitEntries(dir).entries : [];
-    for (const entry of entries) {
-      if (this.#isKnown(entry)) continue;
+    const visit = (entry: string) => {
+      if (this.#isKnown(entry)) return;
       try {
         const result = quarantine(entry);
         if (result) {
@@ -222,8 +185,12 @@ export class GitGuard {
       } catch (error) {
         this.#options.onFailure(dir, error instanceof Error ? error : new Error(String(error)));
       }
-    }
-    return moved;
+    };
+    if (dir.endsWith(`${sep}.git`)) visit(dir);
+    // Moved aside while the walk is there, because it may have opened a folder to look inside.
+    else if (isDirectory && !walkGitEntries(dir, visit, Number.POSITIVE_INFINITY))
+      this.#options.onFailure(dir, new Error("part of it cannot be read"));
+    return moved.sort((a, b) => (a.from < b.from ? -1 : 1));
   }
 
   #isKnown(entry: string): boolean {
@@ -236,17 +203,14 @@ export class GitGuard {
     }
   }
 
-  #changed(folder: string, name: string | undefined): void {
-    if (this.#stopped || this.#paused) return;
+  #changed(folder: string, path: string): void {
+    if (this.#stopped || isOwnChange(path)) return;
     // Rescan from the first `.git` in the changed path, or from the changed entry itself (a new directory may
     // already hold one by the time its own watch starts).
-    let target = folder;
-    if (name) {
-      const parts = name.split(sep);
-      const at = parts.indexOf(".git");
-      target = join(folder, ...(at >= 0 ? parts.slice(0, at + 1) : parts));
-      if (at < 0 && !existsSync(target)) target = dirname(target);
-    }
+    const parts = relative(folder, path).split(sep);
+    const at = parts.indexOf(".git");
+    let target = at >= 0 ? join(folder, ...parts.slice(0, at + 1)) : path;
+    if (at < 0 && !existsSync(target)) target = dirname(target);
     this.#pending.add(target);
     if (!this.#timer)
       this.#timer = setTimeout(() => {

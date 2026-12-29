@@ -8,8 +8,19 @@
 // full scan when the sandbox starts, is mounted read only: sandboxed commands read history and status, and git
 // commands that write (add, commit, checkout) go through `env-outside`. A `.git` created while the sandbox runs is
 // moved aside by the git guard (git-guard.ts). A folder too large to scan is lent read only.
-import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  type Dirent,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve as resolvePath } from "node:path";
+import { openAsOwner } from "./owner-access.ts";
 import type { FolderConfig } from "./settings.ts";
 
 /** Home-relative locations that never enter the sandbox, not even through extra readable paths or build caches. */
@@ -99,7 +110,7 @@ export function refusal(resolved: string, home: string, resolve = resolveReal): 
 export interface GitPaths {
   /** Git folders (and `.git` files) to mount read only. */
   readOnly: string[];
-  /** False when the folder was too large to scan: it is then lent read only. */
+  /** False when the folder was too large to scan, or part of it cannot be read: it is then lent read only. */
   complete: boolean;
 }
 
@@ -107,30 +118,61 @@ export interface GitPaths {
 export const SCAN_LIMIT = 300_000;
 
 /**
- * Every `.git` entry under a folder: directories, files and symlinks named `.git`, without following symlinks and
- * without looking inside a `.git`. Reads at most `limit` entries; `complete` says whether it saw everything.
+ * Visits every `.git` entry under a folder: directories, files and symlinks named `.git`, without following symlinks and
+ * without looking inside a `.git`. A folder of the same owner that cannot be listed is opened while it is visited.
+ * Reads at most `limit` entries; returns whether it saw everything.
  */
+export function walkGitEntries(folder: string, visit: (path: string) => void, limit = SCAN_LIMIT): boolean {
+  // Folders still to read, and how to close the ones that were opened, once everything below them has been read.
+  const stack: (string | (() => void))[] = [folder];
+  let seen = 0;
+  let complete = true;
+  try {
+    while (stack.length) {
+      const dir = stack.pop() as string | (() => void);
+      if (typeof dir === "function") {
+        dir();
+        continue;
+      }
+      const close = openAsOwner(dir);
+      if (close) stack.push(close);
+      let list: Dirent[];
+      try {
+        list = readdirSync(dir, { withFileTypes: true });
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // Another user's folder: it matters only when something could still be put inside.
+        if ((code === "EACCES" || code === "EPERM") && enterable(dir)) complete = false;
+        continue;
+      }
+      seen += list.length;
+      if (seen > limit) return false;
+      for (const entry of list) {
+        const path = join(dir, entry.name);
+        if (entry.name === ".git") visit(path);
+        else if (entry.isDirectory()) stack.push(path);
+      }
+    }
+    return complete;
+  } finally {
+    for (const left of stack.reverse()) if (typeof left === "function") left();
+  }
+}
+
+function enterable(dir: string): boolean {
+  try {
+    accessSync(dir, constants.W_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The `.git` entries `walkGitEntries` visits, sorted; `complete` says whether it saw everything. */
 export function scanGitEntries(folder: string, limit = SCAN_LIMIT): { entries: string[]; complete: boolean } {
   const entries: string[] = [];
-  const stack = [folder];
-  let seen = 0;
-  while (stack.length) {
-    const dir = stack.pop() as string;
-    let list: Dirent[];
-    try {
-      list = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    seen += list.length;
-    if (seen > limit) return { entries, complete: false };
-    for (const entry of list) {
-      const path = join(dir, entry.name);
-      if (entry.name === ".git") entries.push(path);
-      else if (entry.isDirectory()) stack.push(path);
-    }
-  }
-  return { entries: entries.sort(), complete: true };
+  const complete = walkGitEntries(folder, (path) => entries.push(path), limit);
+  return { entries: entries.sort(), complete };
 }
 
 /** Reads `gitdir: <path>` from a `.git` file. */
@@ -154,20 +196,21 @@ function commondirOf(gitdir: string): string | undefined {
   }
 }
 
-/** Adds a `.git` entry and every git folder it leads to. */
-function addGitEntry(entry: string, out: Set<string>): void {
+/** Adds a `.git` entry and every git folder it leads to. False when the entry is there but cannot be reached. */
+function addGitEntry(entry: string, out: Set<string>): boolean {
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(entry);
-  } catch {
-    return;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
   out.add(entry);
   const gitdir = stat.isFile() ? gitdirOf(entry) : stat.isDirectory() ? entry : undefined;
-  if (!gitdir || !existsSync(gitdir)) return;
+  if (!gitdir || !existsSync(gitdir)) return true;
   out.add(gitdir);
   const common = commondirOf(gitdir);
   if (common && existsSync(common)) out.add(common);
+  return true;
 }
 
 /**
@@ -184,8 +227,9 @@ export function findGitPaths(folder: string, home: string, limit = SCAN_LIMIT): 
     if (cursor === home) break;
   }
   const scan = scanGitEntries(folder, limit);
-  for (const entry of scan.entries) addGitEntry(entry, found);
-  return { readOnly: [...found].sort(), complete: scan.complete };
+  let reached = true;
+  for (const entry of scan.entries) if (!addGitEntry(entry, found)) reached = false;
+  return { readOnly: [...found].sort(), complete: scan.complete && reached };
 }
 
 export interface SandboxInput {

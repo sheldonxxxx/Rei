@@ -21,6 +21,7 @@ import dev.rei.android.data.Message
 import dev.rei.android.data.Session
 import dev.rei.android.data.SpaceDetail
 import dev.rei.android.data.SpaceSummary
+import dev.rei.android.data.UnknownOwner
 import dev.rei.android.data.sortSpaces
 import dev.rei.android.feature.viewer.PreviewKind
 import dev.rei.android.feature.viewer.previewKind
@@ -850,10 +851,10 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         notifyChanged()
     }
 
-    /** Keeps a transient failure queued for retry with backoff instead of permanently failing. */
+    /** Keeps a transient failure queued for a later drain. [countAttempt] is false when the server was not reached. */
     @Synchronized
-    override fun recordTransientFailure(id: String, error: String?, maxAttempts: Int): Boolean {
-        val attempts = attemptCount(id) + 1
+    override fun recordTransientFailure(id: String, error: String?, countAttempt: Boolean) {
+        val attempts = attemptCount(id) + if (countAttempt) 1 else 0
         writable().update(
             "sync_outbox",
             ContentValues().apply {
@@ -866,7 +867,6 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             arrayOf(id),
         )
         notifyChanged()
-        return false
     }
 
     @Synchronized
@@ -1872,7 +1872,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
 
     @Synchronized
     fun setOwnerServerUrl(serverUrl: String) {
-        val normalized = dev.rei.android.data.ReiApi(serverUrl).serverUrl
+        val normalized = if (serverUrl == UnknownOwner) serverUrl else dev.rei.android.data.ReiApi(serverUrl).serverUrl
         writable().insertWithOnConflict(
             "offline_meta",
             null,
@@ -1882,6 +1882,35 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )
+    }
+
+    /** What this phone knows of the server its data came from, the newest files first. */
+    @Synchronized
+    fun serverIds(): ServerIds {
+        fun ids(sql: String) = readable().rawQuery(sql, emptyArray()).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }.filterNot { it.startsWith(LocalIdPrefix) }
+        }
+        return ServerIds(
+            pages = ids("SELECT id FROM cached_knowledge_nodes UNION SELECT page_id FROM cached_knowledge_bodies").toSet(),
+            files = ids("SELECT id FROM cached_library_files ORDER BY CAST(updated_at AS INTEGER) DESC"),
+        )
+    }
+
+    /** Queued work that may be from another server: it stays, but each item goes only when the person says so. */
+    @Synchronized
+    fun holdOutboxForReview() {
+        clearReadCaches()
+        writable().update(
+            "sync_outbox",
+            ContentValues().apply {
+                put("state", OutboxState.Failed.wire)
+                put("last_error", SyncErrors.EarlierSignIn)
+                put("updated_at", now())
+            },
+            "state != ?",
+            arrayOf(OutboxState.Done.wire),
+        )
+        notifyChanged()
     }
 
     @Synchronized

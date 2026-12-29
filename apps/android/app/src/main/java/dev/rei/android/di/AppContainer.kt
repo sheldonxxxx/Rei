@@ -25,6 +25,8 @@ import dev.rei.android.data.offline.SyncProgress
 import dev.rei.android.data.offline.SyncScheduler
 import dev.rei.android.data.offline.SyncStatusRepository
 import dev.rei.android.data.offline.UploadNotifications
+import dev.rei.android.data.offline.WorkOrigin
+import dev.rei.android.data.offline.workOrigin
 import dev.rei.android.feature.chat.ShowDetailsStore
 import dev.rei.android.feature.media.MediaPreprocessor
 import dev.rei.android.feature.widgets.WidgetStore
@@ -134,6 +136,18 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             },
             localOwnerServerUrl = offlineStore::ownerServerUrl,
             hasUnownedLocalData = offlineStore::hasAccountData,
+            mayKeepUnownedData = { api ->
+                kotlinx.coroutines.withContext(dispatchers.io) {
+                    when (workOrigin(api, offlineStore.serverIds())) {
+                        WorkOrigin.SameServer -> true
+                        WorkOrigin.OtherServer -> false
+                        WorkOrigin.Unknown -> {
+                            offlineStore.holdOutboxForReview()
+                            true
+                        }
+                    }
+                }
+            },
             onBindLocalOwner = { url ->
                 kotlinx.coroutines.withContext(dispatchers.io) {
                     runCatching { offlineStore.setOwnerServerUrl(url) }

@@ -20,7 +20,7 @@ interface SyncStore {
     fun markPending(id: String)
     fun markConflict(id: String, error: String?)
     fun markFailed(id: String, error: String?)
-    fun recordTransientFailure(id: String, error: String?, maxAttempts: Int = 5): Boolean
+    fun recordTransientFailure(id: String, error: String?, countAttempt: Boolean)
     fun isUnchangedSyncing(id: String, expected: OutboxItem): Boolean
     fun markDoneIfUnchanged(id: String, expected: OutboxItem): Boolean
     fun completeKnowledgeSave(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean

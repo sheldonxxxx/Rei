@@ -160,7 +160,8 @@ export class SecretRedactor {
       this.#remember(auth);
       return `${scheme}${REDACTED}@`;
     });
-    out = out.replace(/([?&#])([^=#&\s]+)=([^&#\s]*)/g, (match, sep: string, rawKey: string, rawValue: string) => {
+    // A key holds no `?` but may end in some, so every place a match can start is tried once.
+    out = out.replace(/([?&#])([^?=#&\s]+\?*)=([^&#\s]*)/g, (match, sep: string, rawKey: string, rawValue: string) => {
       const key = safeDecode(rawKey);
       if (!isSensitiveKey(key)) return match;
       const decoded = safeDecode(rawValue);

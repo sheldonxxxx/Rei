@@ -262,6 +262,25 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     expect(reversed.status).toBe(200);
     await settled(server, reversed.body.sessionId as string, 1);
 
+    // An empty value may be null in one and left out in the other.
+    const empty = await server.client.post(`/api/spaces/${formId}/actions`, {
+      requestId: "act_empty_value",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "submit",
+          surfaceId: formId,
+          sourceComponentId: "btn",
+          timestamp: new Date().toISOString(),
+          context: { a: "first" },
+        },
+      },
+      dataModel: { a: "first", b: null },
+    });
+    expect(empty.status).toBe(200);
+    await settled(server, empty.body.sessionId as string, 2);
+
     // Pruned revision returns 409 stale_surface instead of 404.
     server.host.plane.spaces.update(formId, {
       baseRevision: 1,
