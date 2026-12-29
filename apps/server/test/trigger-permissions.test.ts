@@ -273,4 +273,35 @@ describe("raising a trigger's level", () => {
     expect((await patch("admin")).status).toBe(400);
     expect((await s.client.call("PATCH", `/api/sessions/${id}`, { body: { profile: "admin" } })).status).toBe(400);
   });
+
+  it("never lets a trigger allow list authorize an unsandboxed device command, and rejects reserved approval requestId", async () => {
+    const s = await start();
+    const id = await chat(s);
+    const reserved = await s.client.post(`/api/sessions/${id}/messages`, {
+      requestId: "approval:fake",
+      text: "hello",
+    });
+    expect(reserved.status).toBe(400);
+
+    const t = makeTrigger(s, { profile: "standard", allow: [{ tool: "bash", destination: "dev_1" }] });
+    const runId = (
+      await s.host.plane.store.createTriggerSession({
+        agentId: agentOf(s),
+        triggerId: t.id,
+        title: t.name,
+        profile: "standard",
+      })
+    ).session.id;
+    const row = s.host.plane.store.sessions.getSessionRow(runId)!;
+    const outsideTool = {
+      actionClass: "write_device" as const,
+      connector: "device",
+      operation: "bash",
+      summary: () => "outside bash",
+      deviceWorkspace: () => ({ deviceId: "dev_1", operation: "bash_outside", outside: true as const }),
+    };
+    const evaluated = evaluateTool(s.host.plane.approvals, row, outsideTool, {});
+    expect(evaluated.outside).toBe(true);
+    expect(evaluated.decision.kind).toBe("ask");
+  });
 });

@@ -120,6 +120,18 @@ describe("surfaces in chat", () => {
     ]);
   });
 
+  it("accepts form action context independent of JSON key order and rejects reserved requestId prefix", async () => {
+    server = await startSignedIn();
+    const id = await chat(s());
+    const [form] = surfacesOf(lastReply(await talk(id, "/demo form")));
+    const reversed = Object.fromEntries(Object.entries(FORM_CONTEXT).reverse());
+    const reserved = await act(id, form!, "submit_trip", "root", FORM_DATA, reversed, "approval:spoofed");
+    expect(reserved.status).toBe(400);
+    const res = await act(id, form!, "submit_trip", "root", FORM_DATA, reversed, "req-reversed");
+    expect(res.status).toBe(200);
+    await settled(s(), id, 2);
+  });
+
   it("refuses failing checks, mismatched values, unknown actions and stale revisions", async () => {
     server = await startSignedIn();
     const id = await chat(s());

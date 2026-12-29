@@ -5,7 +5,13 @@ import { SPACE_CANVAS_CDN_ORIGINS, SPACE_CANVAS_LIMITS } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { initializeDatabase } from "../src/db/schema.ts";
 import { openSqliteDb } from "../src/node/sqlite-db.ts";
-import { detectCanvasCdnHosts, validateCanvasHtml } from "../src/spaces/canvas.ts";
+import {
+  buildCanvasFrameCsp,
+  detectCanvasCdnHosts,
+  exportSpaceHtml,
+  renderCanvasFrameDocument,
+  validateCanvasHtml,
+} from "../src/spaces/canvas.ts";
 import { validateSpaceA2ui } from "../src/spaces/service.ts";
 import { sayAndSettle, tool } from "./helpers/approvals.ts";
 import { startBrowserServer } from "./helpers/browser.ts";
@@ -209,10 +215,17 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     expect(cspCdn).toContain("script-src 'unsafe-inline'");
     expect(cspCdn).toContain("https://cdn.jsdelivr.net");
     expect(cspCdn).toContain("connect-src 'none'");
+    expect(cspCdn).toContain("sandbox allow-scripts");
     expect(cspCdn).toContain("frame-ancestors 'self'");
     const frameHtml = await frameCdn.text();
     expect(frameHtml).toContain('data-scheme="dark"');
     expect(frameHtml).toContain('var NONCE = "nonce_12345678";');
+
+    // Direct top-level document navigation to the Canvas frame route is refused.
+    const topNav = await server.client.raw("GET", `/api/spaces/${chartSpace.id}/canvas?nonce=nonce_12345678`, {
+      headers: { "sec-fetch-dest": "document" },
+    });
+    expect(topNav.status).toBe(403);
 
     // Non-CDN canvas keeps external CDNs blocked in its HTTP CSP
     const frameOffline = await server.client.raw(
@@ -223,6 +236,7 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     const cspOffline = frameOffline.headers.get("content-security-policy") ?? "";
     expect(cspOffline).toContain("script-src 'unsafe-inline';");
     expect(cspOffline).not.toContain("cdn.jsdelivr.net");
+    expect(cspOffline).toContain("sandbox allow-scripts");
     expect(cspOffline).toContain("frame-ancestors 'self'");
 
     // Rejects invalid nonce, unauthenticated callers, and non-canvas Spaces
@@ -488,5 +502,55 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
     await browserServer.client.call("PATCH", `/api/files/${uploaded.id}`, { body: { trashed: true } });
     const trashedRes = await browserServer.client.raw("GET", `/api/files/${uploaded.id}/content?thumbnail=1`);
     expect(trashedRes.status).toBe(404);
+  });
+
+  it("keeps host CSP inside a real <head> even when Canvas HTML starts with a fake commented or late <head>", () => {
+    expect(buildCanvasFrameCsp(false)).toContain("sandbox allow-scripts");
+    const baseDetail = {
+      space: {
+        id: "spc_fake_head",
+        title: "Fake Head",
+        description: "",
+        tags: [],
+        status: "active" as const,
+        pinned: false,
+        pinScheduleJson: null,
+        viewKind: "canvas" as const,
+        canvasAllowCdn: false,
+        canvasCdnHosts: [],
+        revision: 1,
+        lastViewedRevision: 1,
+        hasUnreadChanges: false,
+        pairedAgentId: null,
+        pairedSessionId: null,
+        taint: [],
+        createdAt: 1,
+        updatedAt: 1,
+        trashedAt: null,
+      },
+      catalogId: "rei/canvas/1",
+      protocolVersion: "1.0",
+      components: [],
+      dataModel: {},
+      fallback: "Fake head",
+      revisions: [],
+      feeds: [],
+    };
+    for (const canvasHtml of [
+      "<!-- <head> --><script>fetch('https://evil.example')</script>",
+      "<p></p><head></head><script>fetch('https://evil.example')</script>",
+    ]) {
+      const detail = { ...baseDetail, canvasHtml };
+      const exported = exportSpaceHtml(detail);
+      expect(exported).not.toContain("sandbox allow-scripts");
+      const cspAt = exported.indexOf('http-equiv="Content-Security-Policy"');
+      const userAt = exported.indexOf("evil.example");
+      expect(cspAt).toBeGreaterThan(0);
+      expect(cspAt).toBeLessThan(userAt);
+
+      const frame = renderCanvasFrameDocument({ detail, nonce: "nonce_12345678", scheme: "dark" });
+      expect(frame).toContain('data-scheme="dark"');
+      expect(frame.indexOf("var NONCE")).toBeLessThan(frame.indexOf("evil.example"));
+    }
   });
 });

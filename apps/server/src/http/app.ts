@@ -1265,6 +1265,9 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, sendMessageRoute, contract, async (c, { body: b }) => {
     const id = param(c, "id");
     const requestId = b.requestId;
+    if (requestId.startsWith("approval:")) {
+      throw badRequest("bad_request", "Reserved request ID prefix.");
+    }
     // The shape is checked at once; whether each skill is available now is checked at admission, after a retry of an
     // accepted request has been answered.
     const selectedSkills = adapter.skillPreparer?.parse(b.selectedSkills) ?? [];
@@ -1490,6 +1493,7 @@ export function createApp(deps: AppDeps): Hono {
       events: store.events,
       stream: GLOBAL_STREAM,
       lastEventId: c.req.header("last-event-id"),
+      watchClose: (close) => auth.watchDeviceRevocation(currentDevice(c).id, close),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
       snapshot: () => ({
         agents: store.agents.listAgents(),
@@ -1507,6 +1511,7 @@ export function createApp(deps: AppDeps): Hono {
     if (!store.sessions.getSession(id)) throw notFound("That session does not exist.");
     return viewSseResponse({
       subscribe: (listener) => adapter.views.subscribe(id, listener),
+      watchClose: (close) => auth.watchDeviceRevocation(currentDevice(c).id, close),
       ...(deps.ssePingMs ? { pingMs: deps.ssePingMs } : {}),
     });
   });

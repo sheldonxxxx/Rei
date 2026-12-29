@@ -370,6 +370,16 @@ describe("device link", () => {
     expect(s.host.plane.deviceLinks.online(deviceId)).toBe(false);
   });
 
+  it("closes a pre-hello link when the device is revoked before hello arrives", async () => {
+    const { s, port } = await boot();
+    const { deviceId, token } = await nativeLogin(s);
+    const device = connect(port, { authorization: `Bearer ${token}` });
+    await new Promise((r) => device.ws.once("open", r));
+    expect((await s.client.call("DELETE", `/api/devices/${deviceId}`)).status).toBe(200);
+    expect(await device.closed).toBe(LINK_CLOSE_REVOKED);
+    expect(s.host.plane.deviceLinks.online(deviceId)).toBe(false);
+  });
+
   it("refuses upgrades on other paths", async () => {
     const { port } = await boot();
     const ws = new WebSocket(`ws://127.0.0.1:${port}/api/elsewhere`);

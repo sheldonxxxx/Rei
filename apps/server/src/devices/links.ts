@@ -162,6 +162,7 @@ interface Link {
   readonly socket: LinkSocket;
   readonly connectedAt: number;
   online: boolean;
+  closed: boolean;
   offers: DeviceOffers | undefined;
   readonly calls: Map<string, PendingCall>;
   readonly streams: Map<string, StreamState>;
@@ -176,6 +177,7 @@ export class DeviceLinks {
   readonly #spool: UploadSpool | undefined;
   readonly #limit: () => number;
   readonly #links = new Map<string, Link>();
+  readonly #pending = new Map<string, Set<Link>>();
   readonly #eventListeners = new Map<string, Set<(event: DeviceEvent) => void>>();
   readonly #changeListeners = new Set<(deviceId: string) => void>();
   #nextCall = 0;
@@ -199,12 +201,19 @@ export class DeviceLinks {
       socket,
       connectedAt: this.#clock.now(),
       online: false,
+      closed: false,
       offers: undefined,
       calls: new Map(),
       streams: new Map(),
       transfers: new Map(),
       delivery: Promise.resolve(),
     };
+    let pending = this.#pending.get(device.id);
+    if (!pending) {
+      pending = new Set();
+      this.#pending.set(device.id, pending);
+    }
+    pending.add(link);
     let gone = false;
     return {
       text: (text) => {
@@ -243,16 +252,25 @@ export class DeviceLinks {
       .map((l) => ({ deviceId: l.deviceId, label: l.label, connectedAt: l.connectedAt, offers: l.offers! }));
   }
 
-  /** Closes a device's link (revocation, sign-out). */
+  /** Closes a device's link (revocation, sign-out), including connections waiting for `hello`. */
   close(deviceId: string, code: number, reason: string): void {
     const link = this.#links.get(deviceId);
-    if (!link) return;
-    link.socket.close(code, reason);
-    this.#closed(link);
+    if (link) {
+      link.socket.close(code, reason);
+      this.#closed(link);
+    }
+    const pending = this.#pending.get(deviceId);
+    if (pending) {
+      for (const pendingLink of [...pending]) {
+        pendingLink.socket.close(code, reason);
+        this.#closed(pendingLink);
+      }
+    }
   }
 
   closeAll(code: number, reason: string): void {
-    for (const deviceId of [...this.#links.keys()]) this.close(deviceId, code, reason);
+    const ids = new Set([...this.#links.keys(), ...this.#pending.keys()]);
+    for (const deviceId of ids) this.close(deviceId, code, reason);
   }
 
   /** Fired when a device links, unlinks or changes what it lends. */
@@ -437,6 +455,12 @@ export class DeviceLinks {
   }
 
   #hello(link: Link, message: Extract<DeviceToServer, { type: "hello" }>): void {
+    if (link.closed) return;
+    const pending = this.#pending.get(link.deviceId);
+    if (pending) {
+      pending.delete(link);
+      if (pending.size === 0) this.#pending.delete(link.deviceId);
+    }
     if (link.online) {
       this.#invalid(link, "second hello");
       return;
@@ -587,6 +611,12 @@ export class DeviceLinks {
 
   /** Settles everything the link had open; `announce` is false when a newer link of the device takes over. */
   #closed(link: Link, announce = true): void {
+    link.closed = true;
+    const pending = this.#pending.get(link.deviceId);
+    if (pending) {
+      pending.delete(link);
+      if (pending.size === 0) this.#pending.delete(link.deviceId);
+    }
     const current = this.#links.get(link.deviceId) === link;
     if (current) this.#links.delete(link.deviceId);
     const wasOnline = link.online;

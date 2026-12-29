@@ -35,6 +35,7 @@ import {
 import type { Context, Hono } from "hono";
 import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
+import { canonicalJson } from "../policy/decision.ts";
 import { actionValidator, childRefs } from "../surfaces/validate.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { listBlueprints, resolveBlueprint } from "./blueprints.ts";
@@ -45,6 +46,8 @@ import { SpaceConflictError, type SpaceService } from "./service.ts";
 const USER = { actorKind: "user", actorId: null } as const;
 const param = (c: Context, name: string): string => c.req.param(name) ?? "";
 const MAX_ACTION_TEXT = 4_000;
+const CANVAS_ACTION_WINDOW_MS = 60_000;
+const CANVAS_ACTION_MAX_PER_WINDOW = 6;
 
 type Json = Record<string, unknown>;
 
@@ -86,6 +89,7 @@ const valueText = (v: unknown): string =>
   v === undefined || v === null ? "" : typeof v === "string" ? v : Array.isArray(v) ? v.join(", ") : JSON.stringify(v);
 
 export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions) {
+  const canvasActionTimes = new Map<string, number[]>();
   const spaces = (): SpaceService => {
     if (!deps.spaces) throw new HttpError(503, "unavailable", "Spaces are unavailable.");
     return deps.spaces;
@@ -195,6 +199,9 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
   });
   mountRoute(app, getSpaceRoute, contract, (c) => ({ space: spaces().get(param(c, "id")) }));
   mountRoute(app, getSpaceCanvasFrameRoute, contract, (c, { query }) => {
+    if (c.req.header("sec-fetch-dest") === "document") {
+      throw new HttpError(403, "canvas_iframe_only", "Canvas Spaces can only be opened inside Rei.");
+    }
     if (!/^[A-Za-z0-9_-]{8,120}$/.test(query.nonce)) {
       throw badRequest("bad_nonce", "Invalid Canvas bridge nonce.");
     }
@@ -275,6 +282,9 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
 
   mountRoute(app, spaceActionRoute, contract, async (c, { body }) => {
     const spaceId = param(c, "id");
+    if (body.requestId.startsWith("approval:")) {
+      throw badRequest("bad_action", "Reserved request ID prefix.");
+    }
     const cached = spaces().getCachedRequest<{ sessionId: string; messageId: string; runId: string }>(
       spaceId,
       "action",
@@ -308,11 +318,27 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       );
     }
     if (body.revision < detail.space.revision) {
-      const seenRev = spaces().getRevision(spaceId, body.revision);
+      let seenRev: ReturnType<SpaceService["getRevision"]>;
+      try {
+        seenRev = spaces().getRevision(spaceId, body.revision);
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 404) {
+          return c.json(
+            {
+              error: {
+                code: "stale_surface",
+                message: "This Space changed since it was loaded. Refresh and try again.",
+              },
+            },
+            409,
+          );
+        }
+        throw error;
+      }
       const layoutUnchanged =
         detail.space.viewKind === "canvas"
           ? seenRev.canvasHtml === detail.canvasHtml
-          : Boolean(seenRev.components && JSON.stringify(seenRev.components) === JSON.stringify(detail.components));
+          : Boolean(seenRev.components && canonicalJson(seenRev.components) === canonicalJson(detail.components));
       if (!layoutUnchanged) {
         return c.json(
           {
@@ -357,7 +383,7 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
         throw badRequest("bad_action", `Checks failed: ${failures.slice(0, 3).join("; ")}`);
       }
       resolved = resolveContext(event.context, { data });
-      if (JSON.stringify(resolved) !== JSON.stringify(action.context)) {
+      if (canonicalJson(resolved) !== canonicalJson(action.context)) {
         throw badRequest("bad_action", "The action's values do not match its data model.");
       }
 
@@ -373,6 +399,25 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
           : `Pressed "${labelOf(detail.components, source.id, data) || action.name}" in "${detail.space.title}"`);
       if (text.length > MAX_ACTION_TEXT) text = `${text.slice(0, MAX_ACTION_TEXT - 1)}…`;
       sourceComponentId = source.id;
+    }
+
+    if (detail.space.viewKind === "canvas") {
+      const now = deps.store.clock.now();
+      const recent = (canvasActionTimes.get(spaceId) ?? []).filter((t) => now - t < CANVAS_ACTION_WINDOW_MS);
+      if (recent.length >= CANVAS_ACTION_MAX_PER_WINDOW) {
+        canvasActionTimes.set(spaceId, recent);
+        throw new HttpError(429, "rate_limited", "Too many Canvas actions in a short time. Wait and try again.");
+      }
+      const ensured = ensurePairedSession(spaceId);
+      if (deps.store.runningRun(ensured.sessionId)) {
+        throw new HttpError(
+          409,
+          "space_action_busy",
+          "Wait for the current Space action to finish before starting another.",
+        );
+      }
+      recent.push(now);
+      canvasActionTimes.set(spaceId, recent);
     }
 
     const { sessionId } = ensurePairedSession(spaceId);

@@ -9,6 +9,7 @@ export interface SseSource {
   lastEventId: string | null | undefined;
   /** Test hook: shorter ping interval. */
   pingMs?: number;
+  watchClose?: (close: () => void) => (() => void) | undefined;
   onClose?: () => void;
   /** Ends the response after sending an event for which this is true (a deleted session's stream ends with `session.removed`). */
   endAfter?(event: WireEvent): boolean;
@@ -31,6 +32,18 @@ export function sseResponse(source: SseSource): Response {
     {
       start(controller) {
         let closed = false;
+        let cleaned = false;
+        let unwatchClose: (() => void) | undefined;
+        let unsubscribe: (() => void) | undefined;
+        let ping: ReturnType<typeof setInterval> | undefined;
+        cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          unwatchClose?.();
+          unsubscribe?.();
+          if (ping !== undefined) clearInterval(ping);
+          source.onClose?.();
+        };
         const close = () => {
           if (closed) return;
           closed = true;
@@ -41,6 +54,13 @@ export function sseResponse(source: SseSource): Response {
             // already closed
           }
         };
+        if (source.watchClose) {
+          unwatchClose = source.watchClose(close);
+          if (!unwatchClose) {
+            close();
+            return;
+          }
+        }
         const write = (chunk: Uint8Array) => {
           if (closed) return;
           if ((controller.desiredSize ?? 0) < -MAX_BACKLOG_CHUNKS) {
@@ -58,14 +78,9 @@ export function sseResponse(source: SseSource): Response {
           if (source.endAfter?.(event)) close();
         };
 
-        const unsubscribe = source.events.subscribe(source.stream, send);
-        const ping = setInterval(() => write(frame("ping", "{}")), source.pingMs ?? PING_INTERVAL_MS);
+        unsubscribe = source.events.subscribe(source.stream, send);
+        ping = setInterval(() => write(frame("ping", "{}")), source.pingMs ?? PING_INTERVAL_MS);
         (ping as { unref?: () => void }).unref?.();
-        cleanup = () => {
-          unsubscribe();
-          clearInterval(ping);
-          source.onClose?.();
-        };
 
         write(encoder.encode("retry: 3000\n\n"));
         const plan = source.events.plan(source.stream, source.lastEventId);
@@ -99,6 +114,7 @@ export function sseResponse(source: SseSource): Response {
  */
 export function viewSseResponse(source: {
   subscribe(listener: (event: SessionEvent) => void): Promise<() => void>;
+  watchClose?: (close: () => void) => (() => void) | undefined;
   pingMs?: number;
 }): Response {
   let cleanup = () => {};
@@ -106,7 +122,17 @@ export function viewSseResponse(source: {
     {
       async start(controller) {
         let closed = false;
+        let cleaned = false;
+        let unwatchClose: (() => void) | undefined;
         let unsubscribe: (() => void) | undefined;
+        let ping: ReturnType<typeof setInterval> | undefined;
+        cleanup = () => {
+          if (cleaned) return;
+          cleaned = true;
+          unwatchClose?.();
+          unsubscribe?.();
+          if (ping !== undefined) clearInterval(ping);
+        };
         const close = () => {
           if (closed) return;
           closed = true;
@@ -117,6 +143,13 @@ export function viewSseResponse(source: {
             // already closed
           }
         };
+        if (source.watchClose) {
+          unwatchClose = source.watchClose(close);
+          if (!unwatchClose) {
+            close();
+            return;
+          }
+        }
         const write = (chunk: Uint8Array) => {
           if (closed) return;
           try {
@@ -137,12 +170,8 @@ export function viewSseResponse(source: {
           write(frame(event.type, JSON.stringify(event)));
           if (event.type === "session.removed") close();
         };
-        const ping = setInterval(() => write(frame("ping", "{}")), source.pingMs ?? PING_INTERVAL_MS);
+        ping = setInterval(() => write(frame("ping", "{}")), source.pingMs ?? PING_INTERVAL_MS);
         (ping as { unref?: () => void }).unref?.();
-        cleanup = () => {
-          unsubscribe?.();
-          clearInterval(ping);
-        };
         write(encoder.encode("retry: 3000\n\n"));
         try {
           unsubscribe = await source.subscribe(send);

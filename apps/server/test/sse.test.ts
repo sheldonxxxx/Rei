@@ -2,8 +2,9 @@ import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { SESSION_COOKIE } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { totpCode } from "../src/auth/totp.ts";
 import { SseReader, until, ViewReader } from "./helpers/client.ts";
-import { startSignedIn, type TestServer } from "./helpers/server.ts";
+import { PASSWORD, startSignedIn, type TestServer } from "./helpers/server.ts";
 
 let server: (TestServer & { totpSecret: string }) | undefined;
 afterEach(async () => {
@@ -119,6 +120,28 @@ describe("session stream", () => {
     expect((await server.client.get("/api/sessions/nope/stream")).status).toBe(404);
     server.client.cookie = undefined;
     expect((await server.client.get("/api/stream")).status).toBe(401);
+  });
+
+  it("closes open global and session streams when the device is revoked", async () => {
+    server = await startSignedIn();
+    const id = await chat(server);
+    server.clock.advance(31_000);
+    const loginRes = await server.host.plane.app.request("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rei-client": "android/3" },
+      body: JSON.stringify({ password: PASSWORD, totpCode: await totpCode(server.totpSecret, server.clock.now()) }),
+    });
+    expect(loginRes.status).toBe(200);
+    const { deviceId, token } = (await loginRes.json()) as { deviceId: string; token: string };
+    const headers = { authorization: `Bearer ${token}`, "x-rei-client": "android/3" };
+    const globalRes = await server.host.plane.app.request("/api/stream", { headers });
+    const sessionRes = await server.host.plane.app.request(`/api/sessions/${id}/stream`, { headers });
+    const globalSse = new SseReader(globalRes, "/api/stream");
+    const sessionSse = new SseReader(sessionRes, `/api/sessions/${id}/stream`);
+    await globalSse.waitFor((e) => e.event === "snapshot");
+    await sessionSse.waitFor((e) => e.event === "snapshot");
+    expect((await server.client.call("DELETE", `/api/devices/${deviceId}`)).status).toBe(200);
+    await until(() => globalSse.ended && sessionSse.ended, 5_000, "revoked SSE streams to end");
   });
 });
 

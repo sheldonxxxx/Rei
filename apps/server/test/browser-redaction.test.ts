@@ -251,4 +251,25 @@ describe("SecretRedactor", () => {
     expect(redactor.redactString("plain secret-value-0000")).toBe("plain secret-value-0000");
     expect(redactor.redactString("plain secret-value-0275")).toBe(`plain ${REDACTED}`);
   });
+
+  it("redacts huge URLs and headers in linear time without losing secrets", () => {
+    const redactor = new SecretRedactor();
+    const start = performance.now();
+    const entry = redactNetworkEntry(redactor, {
+      id: "big-1",
+      url: `https://api.example/${"a".repeat(100_000)}?token=huge-url-secret`,
+      method: "GET",
+      startedAt: 1,
+      requestHeaders: {
+        "X-Large": `${"a".repeat(100_000)}`,
+        "X-Auth-Line": `authorization: Bearer header-secret-abc ${"b".repeat(100_000)}`,
+      },
+      responseBody: "c".repeat(50_000),
+    });
+    expect(performance.now() - start).toBeLessThan(200);
+    expect(entry.url.length).toBeLessThanOrEqual(16_384);
+    expect(entry.url).not.toContain("huge-url-secret");
+    expect(entry.requestHeaders?.["X-Large"]?.length).toBeLessThanOrEqual(16_384);
+    expect(entry.requestHeaders?.["X-Auth-Line"]).not.toContain("header-secret-abc");
+  });
 });

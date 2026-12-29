@@ -18,10 +18,14 @@ export type UpgradeServer = {
 /** Routes upgrades on `server` to `handlers`. Returns a function that closes every handler's sockets. */
 export function attachUpgrades(server: UpgradeServer, handlers: readonly UpgradeHandler[]): () => void {
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const pathname = new URL(req.url ?? "/", "http://x").pathname;
-    const handler = handlers.find((h) => h.matches(pathname));
-    if (handler) handler.handle(req, socket, head);
-    else socket.destroy();
+    try {
+      const pathname = new URL(req.url ?? "/", "http://x").pathname;
+      const handler = handlers.find((h) => h.matches(pathname));
+      if (handler) handler.handle(req, socket, head);
+      else socket.destroy();
+    } catch {
+      socket.destroy();
+    }
   });
   return () => {
     for (const handler of handlers) handler.close();

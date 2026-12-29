@@ -267,4 +267,20 @@ describe("page quality", () => {
       text: "Festival runs 5 to 14 December.",
     });
   });
+
+  it("handles CRLF headings, many repeated headings, and long space runs linearly", () => {
+    const start = performance.now();
+    expect(sectionsOf(`# ${" ".repeat(20_000)}\r\nBody`)).toEqual([
+      { id: "top", level: 0, heading: "", path: [], start: 0, end: 20_008 },
+    ]);
+    const repeated = Array.from({ length: 2_000 }, () => "# Same\ntext").join("\n");
+    const secs = sectionsOf(repeated);
+    expect(secs).toHaveLength(2_000);
+    expect(secs[0]!.id).toBe("same");
+    expect(secs[1]!.id).toBe("same-2");
+    expect(secs[1_999]!.id).toBe("same-2000");
+    const spaced = md(`<p>a${" ".repeat(30_000)}b<br>${" ".repeat(100)}c</p>`);
+    expect(spaced).toBe("a b\nc");
+    expect(performance.now() - start).toBeLessThan(500);
+  });
 });

@@ -26,18 +26,45 @@ export interface Section {
 }
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 // The rest mirror the web client's parser (apps/web/src/lib/markdown.ts), which decides what a reader sees as a heading.
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const LONE_DASH = /^ {0,3}-[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>/;
 const ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
-const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const TABLE_SEP_CELL = /^:?-+:?$/;
 const CODE_INDENT = /^(?: {4}| {0,3}\t)/;
 const DEFINITION = /^\[\^([A-Za-z0-9_-]+)\]:/;
 const CONTINUED = /^(?: {2,}|\t)\S/;
 const BLANK = /^\s*$/;
+
+/** Linear-time ATX heading parser (avoids overlapping whitespace backtracking). */
+function parseAtxHeading(line: string): { level: number; text: string } | null {
+  const m = /^\s{0,3}(#{1,6})\s+/.exec(line);
+  if (!m) return null;
+  const start = m[0].length;
+  let end = line.length;
+  while (end > start && /\s/.test(line[end - 1]!)) end--;
+  let afterHashes = end;
+  while (afterHashes > start && line[afterHashes - 1] === "#") afterHashes--;
+  if (afterHashes < end) {
+    end = afterHashes;
+    while (end > start && /\s/.test(line[end - 1]!)) end--;
+  }
+  const text = line.slice(start, end);
+  if (/[\r\u2028\u2029]/.test(text)) return null;
+  return { level: m[1]!.length, text };
+}
+
+/** Linear-time GFM table separator check. */
+function isTableSeparator(line: string): boolean {
+  let s = line.trim();
+  if (s === "") return false;
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  const cells = s.split("|");
+  return cells.length > 0 && cells.every((cell) => TABLE_SEP_CELL.test(cell.trim()));
+}
 
 export const lines = (body: string): string[] => body.split("\n");
 
@@ -84,7 +111,7 @@ function cellCount(line: string): number {
 function tableStarts(all: readonly string[], i: number): boolean {
   const head = all[i] ?? "";
   const sep = all[i + 1] ?? "";
-  return head.includes("|") && sep.includes("-") && TABLE_SEP.test(sep) && cellCount(head) === cellCount(sep);
+  return head.includes("|") && sep.includes("-") && isTableSeparator(sep) && cellCount(head) === cellCount(sep);
 }
 
 interface Head {
@@ -110,7 +137,7 @@ function headings(all: readonly string[]): Head[] {
   let gap = true;
   const startsBlock = (i: number): boolean =>
     FENCE.test(all[i]!) ||
-    HEADING.test(all[i]!) ||
+    parseAtxHeading(all[i]!) !== null ||
     RULE.test(all[i]!) ||
     QUOTE.test(all[i]!) ||
     ITEM.test(all[i]!) ||
@@ -125,9 +152,9 @@ function headings(all: readonly string[]): Head[] {
       if (leading(line) < 2) inside = null;
       continue;
     }
-    const atx = HEADING.exec(line);
+    const atx = parseAtxHeading(line);
     if (atx) {
-      out.push({ line: i, headEnd: i + 1, level: atx[1]!.length, text: atx[2]!.trim() });
+      out.push({ line: i, headEnd: i + 1, level: atx.level, text: atx.text.trim() });
       para = -1;
       if (leading(line) < 2) inside = null;
       continue;

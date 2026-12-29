@@ -144,7 +144,7 @@ function buildCanvasCspDirectives(allowCdn: boolean, frameAncestorsSelf: boolean
     "connect-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    ...(frameAncestorsSelf ? ["frame-ancestors 'self'"] : []),
+    ...(frameAncestorsSelf ? ["sandbox allow-scripts", "frame-ancestors 'self'"] : []),
   ].join("; ");
 }
 
@@ -153,15 +153,36 @@ export function buildCanvasFrameCsp(allowCdn: boolean): string {
   return buildCanvasCspDirectives(allowCdn, true);
 }
 
+const LEADING_DOCTYPE_RE = /^<!doctype\b(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+const LEADING_HTML_OPEN_RE = /^<html\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i;
+const LEADING_HEAD_OPEN_RE = /^<head\b((?:[^>"']|"[^"]*"|'[^']*')*)>/i;
+
+function withSchemeAttr(attrs: string, scheme?: "light" | "dark"): string {
+  if (!scheme || /\bdata-scheme\s*=/i.test(attrs)) return attrs;
+  return `${attrs} data-scheme="${scheme}"`;
+}
+
 function injectCanvasHead(title: string, canvasHtml: string, headHtml: string, scheme?: "light" | "dark"): string {
-  const html = deferCanvasFileImgSrc(canvasHtml.trim());
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${headHtml}\n`);
-  }
-  if (/<html\b[^>]*>/i.test(html)) {
-    return html.replace(/<html\b[^>]*>/i, (m) => `${m}\n<head>${headHtml}</head>`);
-  }
+  const html = deferCanvasFileImgSrc(canvasHtml.replace(/^\uFEFF/, "").trim());
   const schemeAttr = scheme ? ` data-scheme="${scheme}"` : "";
+  const doctypeMatch = LEADING_DOCTYPE_RE.exec(html);
+  const doctype = doctypeMatch ? doctypeMatch[0] : "";
+  const afterDoctype = doctypeMatch ? html.slice(doctype.length) : html;
+  const trimmedAfterDoctype = afterDoctype.trimStart();
+  const htmlMatch = LEADING_HTML_OPEN_RE.exec(trimmedAfterDoctype);
+  if (htmlMatch) {
+    const htmlAttrs = withSchemeAttr(htmlMatch[1] ?? "", scheme);
+    const afterHtml = trimmedAfterDoctype.slice(htmlMatch[0].length);
+    const trimmedAfterHtml = afterHtml.trimStart();
+    const headMatch = LEADING_HEAD_OPEN_RE.exec(trimmedAfterHtml);
+    const prefix = doctype ? `${doctype}\n` : "";
+    if (headMatch) {
+      const headOpen = headMatch[0];
+      const rest = trimmedAfterHtml.slice(headOpen.length);
+      return `${prefix}<html${htmlAttrs}>\n${headOpen}\n${headHtml}\n${rest}`;
+    }
+    return `${prefix}<html${htmlAttrs}>\n<head>${headHtml}</head>\n${afterHtml}`;
+  }
   return `<!doctype html><html${schemeAttr}><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>${headHtml}</head><body>${html}</body></html>`;
 }
 

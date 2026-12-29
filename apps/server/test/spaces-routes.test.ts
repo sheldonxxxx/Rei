@@ -203,4 +203,135 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe("stale_surface");
   });
+
+  it("compares action context independent of JSON key order and guards reserved prefixes and Canvas action loops", async () => {
+    server = await startSignedIn();
+    const formRes = await server.client.post("/api/spaces", {
+      title: "Key Order Space",
+      components: [
+        { id: "root", component: "Column", children: ["btn"] },
+        {
+          id: "btn",
+          component: "Button",
+          child: "lbl",
+          action: {
+            event: {
+              name: "submit",
+              context: { a: { "@path": "/a" }, b: { "@path": "/b" } },
+            },
+          },
+        },
+        { id: "lbl", component: "Text", text: "Go" },
+      ],
+      dataModel: { a: "first", b: "second" },
+    });
+    const formId = formRes.body.space.space.id as string;
+
+    const reserved = await server.client.post(`/api/spaces/${formId}/actions`, {
+      requestId: "approval:spoofed",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "submit",
+          surfaceId: formId,
+          sourceComponentId: "btn",
+          timestamp: new Date().toISOString(),
+          context: { b: "second", a: "first" },
+        },
+      },
+      dataModel: { b: "second", a: "first" },
+    });
+    expect(reserved.status).toBe(400);
+
+    const reversed = await server.client.post(`/api/spaces/${formId}/actions`, {
+      requestId: "act_reversed_keys",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "submit",
+          surfaceId: formId,
+          sourceComponentId: "btn",
+          timestamp: new Date().toISOString(),
+          context: { b: "second", a: "first" },
+        },
+      },
+      dataModel: { b: "second", a: "first" },
+    });
+    expect(reversed.status).toBe(200);
+    await settled(server, reversed.body.sessionId as string, 1);
+
+    // Pruned revision returns 409 stale_surface instead of 404.
+    server.host.plane.spaces.update(formId, {
+      baseRevision: 1,
+      dataModel: { a: "changed", b: "second" },
+      context: { actorKind: "user", actorId: null },
+    });
+    server.host.plane.store.db.run("DELETE FROM space_revisions WHERE space_id = ? AND revision = 1", formId);
+    const pruned = await server.client.post(`/api/spaces/${formId}/actions`, {
+      requestId: "act_pruned_rev",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "submit",
+          surfaceId: formId,
+          sourceComponentId: "btn",
+          timestamp: new Date().toISOString(),
+          context: { a: "changed", b: "second" },
+        },
+      },
+      dataModel: { a: "changed", b: "second" },
+    });
+    expect(pruned.status).toBe(409);
+    expect(pruned.body.error.code).toBe("stale_surface");
+
+    // Canvas rate limit rejects rapid repeated actions.
+    const canvasRes = await server.client.post("/api/spaces", {
+      title: "Canvas Flood",
+      viewKind: "canvas",
+      canvasHtml: "<div>hi</div>",
+      dataModel: {},
+      fallback: "Canvas Flood",
+    });
+    const canvasId = canvasRes.body.space.space.id as string;
+    let sessionId = "";
+    for (let i = 0; i < 6; i++) {
+      const r = await server.client.post(`/api/spaces/${canvasId}/actions`, {
+        requestId: `cf_${i}`,
+        revision: 1,
+        action: {
+          version: "1.0",
+          action: {
+            name: "ping",
+            surfaceId: canvasId,
+            sourceComponentId: "canvas",
+            timestamp: new Date().toISOString(),
+            context: {},
+          },
+        },
+        dataModel: {},
+      });
+      expect(r.status).toBe(200);
+      sessionId = r.body.sessionId as string;
+      await settled(server, sessionId, i + 1);
+    }
+    const flooded = await server.client.post(`/api/spaces/${canvasId}/actions`, {
+      requestId: "cf_overflow",
+      revision: 1,
+      action: {
+        version: "1.0",
+        action: {
+          name: "ping",
+          surfaceId: canvasId,
+          sourceComponentId: "canvas",
+          timestamp: new Date().toISOString(),
+          context: {},
+        },
+      },
+      dataModel: {},
+    });
+    expect(flooded.status).toBe(429);
+  });
 });

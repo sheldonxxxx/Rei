@@ -296,6 +296,8 @@ export interface ToolEvaluation {
   decision: Decision;
   /** The linked device whose browser the call uses, once its device approval is settled (ADR 0033). */
   device?: string;
+  /** True when the call executes outside the device sandbox. */
+  outside?: true;
 }
 
 /** A trigger's run: its allow list counts like a grant, and a script's nested call that asks fails fast. */
@@ -352,7 +354,7 @@ export function evaluateTool(
               lengths: ["once", "session"],
               reason: "this runs a command outside the sandbox on your device",
             };
-    return { actionClass, connector, destination, operation, taint, grant, decision };
+    return { actionClass, connector, destination, operation, taint, grant, decision, outside: true };
   }
   if (tool.mcpPolicy) {
     const policy = tool.mcpPolicy(facts);
@@ -768,6 +770,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         if (
           tool.mcpPolicy ||
           tool.approvalOnce ||
+          evaluation.outside ||
           saved.via !== `trigger:${current.trigger_id}` ||
           !list ||
           !allowMatches(
@@ -933,10 +936,16 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
           }
           const running = store.runningRun(session.id);
           const retryRequest = running?.request_id.startsWith("approval:") ? running.request_id.slice(9) : undefined;
-          const retryApproval = retryRequest ? approvals.row(retryRequest) : undefined;
-          // Keep the binding for the retried task, including recovery. Later tasks need their own policy decisions.
+          const retryRow = retryRequest ? approvals.row(retryRequest) : undefined;
+          const retryApproval = retryRow && retryRow.session_id === session.id ? retryRow : undefined;
+          // Keep the binding for the retried task, including recovery. Later tasks and unrelated tools use normal policy.
           const retryId =
-            retryApproval?.consumed_by && retryApproval.consumed_by !== String(api.taskId) ? undefined : retryRequest;
+            retryApproval &&
+            retryApproval.tool === call.name &&
+            retryApproval.grant_length !== "trigger" &&
+            (!retryApproval.consumed_by || retryApproval.consumed_by === String(api.taskId))
+              ? retryApproval.id
+              : undefined;
           // A script's nested call (`call.parent`) that needs approval parks on the single-task path like a direct call,
           // and its script waits on the promise; its deadline stands still meanwhile. Grouped reads stay direct-only: they read
           // the assistant entry, which holds no nested calls. A nested ask in a trigger session blocks at once with the
@@ -1052,7 +1061,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             const triggerId = current.origin === "trigger" ? current.trigger_id : null;
             let allowed = false;
             const mcpPolicy = tool.mcpPolicy?.(facts);
-            const triggerMayAuthorize = !mcpPolicy && !tool.approvalOnce;
+            const triggerMayAuthorize = !mcpPolicy && !tool.approvalOnce && !evaluated.outside;
             if (decision.kind === "ask" && triggerId && triggerMayAuthorize) {
               const list = deps.triggerAllow?.(triggerId);
               if (
