@@ -99,7 +99,7 @@ class GeneratedModelMappingTest {
                "parts":[{"type":"text","text":"Hi","at":5},{"type":"surface","surface":{"id":"x"}},{"type":"future"}]""",
         ).message()
         assertEquals(listOf("Plan.md", "Gone.md"), full.attachments)
-        assertEquals(listOf(AttachmentRef("f1", "v1", "Plan.md", 12)), full.fileReferences)
+        assertEquals(listOf(AttachmentRef("f1", "v1", "Plan.md", 12, mediaType = "text/markdown")), full.fileReferences)
         assertEquals(ReplyError("faulted", "It stopped."), full.error)
         assertEquals(TakeoverInfo("t", "pending", "Sign in", "Login", null), full.takeover)
         assertEquals("sf" to "go", full.surfaceAction)

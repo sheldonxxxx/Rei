@@ -34,16 +34,100 @@ class FakeSyncStore : SyncStore {
     }
 
     override fun recordTransientFailure(id: String, error: String?, maxAttempts: Int): Boolean {
-        val item = outbox[id] ?: return true
-        val attempts = item.attemptCount + 1
-        val failed = attempts >= maxAttempts
+        val item = outbox[id] ?: return false
         outbox[id] = item.copy(
-            state = if (failed) OutboxState.Failed else OutboxState.Pending,
-            attemptCount = attempts,
+            state = OutboxState.Pending,
+            attemptCount = item.attemptCount + 1,
             lastError = error,
         )
-        return failed
+        return false
     }
+
+    override fun isUnchangedSyncing(id: String, expected: OutboxItem): Boolean =
+        matchesExpectedSyncing(outbox[id], expected)
+
+    override fun markDoneIfUnchanged(id: String, expected: OutboxItem): Boolean {
+        val current = outbox[id] ?: return false
+        if (!matchesExpectedSyncing(current, expected)) return false
+        outbox[id] = current.copy(state = OutboxState.Done, lastError = null)
+        return true
+    }
+
+    override fun completeKnowledgeSave(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean {
+        val current = outbox[outboxId]
+        if (matchesExpectedSyncing(current, expected)) {
+            applyKnowledgeServerPage(page)
+            outbox[outboxId] = current!!.copy(state = OutboxState.Done, lastError = null)
+            return true
+        }
+        if (current != null &&
+            current.state == OutboxState.Pending &&
+            current.op == OutboxOp.KnowledgeSave &&
+            current.targetId == page.id &&
+            current.baseRevision == expected.baseRevision
+        ) {
+            outbox[outboxId] = current.copy(baseRevision = page.revision.toString())
+            knowledgeNodes[page.id]?.let { knowledgeNodes[page.id] = it.copy(revision = page.revision) }
+            knowledgeBodies[page.id]?.let { knowledgeBodies[page.id] = it.copy(baseRevision = page.revision, localDirty = true) }
+        }
+        return false
+    }
+
+    override fun completeKnowledgeCreate(outboxId: String, expected: OutboxItem, page: KnowledgePageData): Boolean {
+        val current = outbox[outboxId]
+        knowledgeNodes[page.id] = CachedKnowledgeNode(
+            page.id, page.parentId, page.title, page.description, page.pinned, page.locked, page.revision,
+            page.inbox, page.updatedAt, 0,
+        )
+        if (matchesExpectedSyncing(current, expected)) {
+            knowledgeBodies[page.id] = CachedKnowledgeBody(
+                page.id, page.body, page.tags, page.revision, false, null, null, 0, page.updatedAt,
+            )
+            outbox[outboxId] = current!!.copy(targetId = page.id, state = OutboxState.Done, lastError = null)
+            return true
+        }
+        if (current != null &&
+            current.state == OutboxState.Pending &&
+            current.op == OutboxOp.KnowledgeCreate
+        ) {
+            val payload = OfflinePayloads.decodeKnowledge(current.payloadJson)
+            knowledgeNodes[page.id] = knowledgeNodes.getValue(page.id).copy(
+                title = payload.title,
+                description = payload.description,
+                revision = page.revision,
+            )
+            knowledgeBodies[page.id] = CachedKnowledgeBody(
+                page.id, payload.body, payload.tags, page.revision, true, null, null, 0, page.updatedAt,
+            )
+            outbox[outboxId] = current.copy(
+                op = OutboxOp.KnowledgeSave,
+                targetId = page.id,
+                baseRevision = page.revision.toString(),
+            )
+        } else {
+            knowledgeBodies[page.id] = CachedKnowledgeBody(
+                page.id, page.body, page.tags, page.revision, false, null, null, 0, page.updatedAt,
+            )
+        }
+        return false
+    }
+
+    override fun discardKnowledgeDraft(pageId: String) {
+        val existing = knowledgeBodies[pageId] ?: return
+        if (existing.conflictServerBody != null && existing.conflictServerRevision != null) {
+            keepServerKnowledge(pageId)
+            return
+        }
+        knowledgeBodies.remove(pageId)
+    }
+
+    private fun matchesExpectedSyncing(current: OutboxItem?, expected: OutboxItem): Boolean =
+        current != null &&
+            current.state == OutboxState.Syncing &&
+            current.op == expected.op &&
+            current.payloadJson == expected.payloadJson &&
+            current.baseRevision == expected.baseRevision &&
+            current.stagedFilePath == expected.stagedFilePath
 
     override fun resetForRetry(id: String) = update(id) { it.copy(state = OutboxState.Pending, attemptCount = 0, lastError = null) }
 

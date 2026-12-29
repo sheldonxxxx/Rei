@@ -233,10 +233,16 @@ class TranscriptTest {
     @Test
     fun blankRepliesAndFailuresAreShownOnlyWhenThereIsSomethingToSay() {
         val items = buildTranscript(
-            listOf(user("u1"), reply("empty", text = ""), reply("bad", text = "", status = "error"), reply("cut", text = "", status = "aborted")),
+            listOf(
+                user("u1"),
+                reply("empty", text = ""),
+                reply("file-only", text = "").copy(attachments = listOf("report.pdf")),
+                reply("bad", text = "", status = "error"),
+                reply("cut", text = "", status = "aborted"),
+            ),
             emptyList(), null, false,
         )
-        assertEquals(listOf("u1", "bad", "cut"), keys(items))
+        assertEquals(listOf("u1", "file-only", "bad", "cut"), keys(items))
     }
 
     @Test

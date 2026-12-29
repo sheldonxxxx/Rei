@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -35,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -141,6 +143,9 @@ private fun decodeSurfaceBitmap(bytes: ByteArray, maxDimension: Int): ImageBitma
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }
 
+/** Width measured once at the top of the surface frame so nested weighted/stretched rows never subcompose. */
+internal val LocalSurfaceViewportWidth = compositionLocalOf<Dp?> { null }
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SurfaceLayout(spec: SurfaceSpec.Stack, invalidItem: Int?, validationAttempt: Int, render: @Composable (SurfaceSpec) -> Unit) {
@@ -154,6 +159,7 @@ internal fun SurfaceLayout(spec: SurfaceSpec.Stack, invalidItem: Int?, validatio
     val from = current * limit
     val indices = from until minOf(spec.children.size, from + limit)
     val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }.coerceAtLeast(1.dp)
+    val viewport = (LocalSurfaceViewportWidth.current ?: windowWidth).coerceAtLeast(1.dp)
     val horizontal = when (spec.justify) {
         "center" -> Arrangement.Center
         "end" -> Arrangement.End
@@ -172,8 +178,7 @@ internal fun SurfaceLayout(spec: SurfaceSpec.Stack, invalidItem: Int?, validatio
         "end" -> Alignment.End
         else -> Alignment.Start
     }
-    BoxWithConstraints(Modifier.widthIn(max = windowWidth)) {
-        val viewport = maxWidth
+    Box(Modifier.widthIn(max = windowWidth)) {
         when (spec.flow) {
             "scroll" -> Row(
                 Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = horizontal, verticalAlignment = vertical,
@@ -451,10 +456,20 @@ internal fun SurfaceMap(places: List<SurfacePlace>) {
     val context = LocalContext.current
     val client = remember(context) { mapTileClient(context.applicationContext) }
     var selected by remember { mutableIntStateOf(-1) }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(218.dp).clip(ReiShapes.Inset)
-        .background(MaterialTheme.colorScheme.surfaceContainerHigh).clipToBounds()) {
-        val w = maxWidth.value.coerceAtLeast(1f)
-        val h = maxHeight.value
+    val density = LocalDensity.current
+    val fallbackWidth = LocalSurfaceViewportWidth.current ?: 320.dp
+    var measuredWidthPx by remember { mutableIntStateOf(0) }
+    val w = (if (measuredWidthPx > 0) with(density) { measuredWidthPx.toDp().value } else fallbackWidth.value).coerceAtLeast(1f)
+    val h = 218f
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(218.dp)
+            .onSizeChanged { measuredWidthPx = it.width }
+            .clip(ReiShapes.Inset)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clipToBounds(),
+    ) {
         val zoom = remember(places, w, h) {
             if (places.all { it.lat == places.first().lat && it.lon == places.first().lon }) 14
             else (16 downTo 1).firstOrNull { z ->

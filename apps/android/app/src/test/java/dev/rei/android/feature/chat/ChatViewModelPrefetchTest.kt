@@ -355,4 +355,67 @@ class ChatViewModelPrefetchTest {
             }
         }
     }
+
+    @Test
+    fun slidingSseSnapshotRetainsEvictedMessagesAfterOlderPageIsLoaded() = runBlocking {
+        val streamCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val releaseSecondStream = CountDownLatch(1)
+        fun msgJson(id: String, at: Long, text: String = id) =
+            """{"id":"$id","sessionId":"s1","role":"user","runId":null,"text":"$text","status":"complete","requestId":null,"createdAt":$at,"attachments":[],"parts":[],"forkable":false,"editable":false}"""
+        fun snap(items: List<String>, before: String?) =
+            """event: snapshot""" + "\n" +
+                """data: {"epoch":"e1","rev":1,"view":{"session":${sessionJson("s1")},"items":[${items.joinToString(",")}],"runs":[],"before":${before?.let { "\"$it\"" } ?: "null"},"live":null}}""" +
+                "\n\n"
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/api/health" -> json("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> json("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/models" -> json("""{"default":"m","models":[],"labels":{},"thinkingLevels":{}}""")
+                    "/api/sessions/s1/trace" -> json("""{"runs":[],"next":null}""")
+                    "/api/sessions/s1/transcript" -> json("""{"items":[${msgJson("m1", 1)},${msgJson("m2", 2)}],"before":null}""")
+                    "/api/sessions/s1/stream" -> {
+                        val call = streamCalls.incrementAndGet()
+                        if (call == 1) {
+                            MockResponse().setHeader("Content-Type", "text/event-stream")
+                                .setBody(snap(listOf(msgJson("m3", 3), msgJson("m4", 4)), before = "m3"))
+                        } else {
+                            releaseSecondStream.await(5, TimeUnit.SECONDS)
+                            MockResponse().setHeader("Content-Type", "text/event-stream")
+                                .setBody(snap(listOf(msgJson("m4", 4), msgJson("m5", 5)), before = "m4"))
+                        }
+                    }
+                    "/api/stream" -> MockResponse().setHeader("Content-Type", "text/event-stream").setBody(": ping\n\n")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val url = server.url("/").toString().removeSuffix("/")
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val cache = FakeOfflineReadCache()
+            val creds = FakeCredentials(SavedConnection(url, "tok"))
+            val prefs = InMemoryPreferences()
+            val session = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+            val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers, offlineStore = cache)
+            val vm = ChatViewModel(session, catalog, prefs, ShowDetailsStore(InMemoryPreferences()), dispatchers, offlineStore = cache)
+            try {
+                session.restore()
+                withTimeout(5_000) { session.state.first { it.signedIn } }
+                withContext(mainThread) {
+                    catalog.openChat("s1")
+                    vm.setVisible(true)
+                    session.foreground(true)
+                }
+                withTimeout(5_000) { vm.state.first { it.messages.map { m -> m.id } == listOf("m3", "m4") } }
+                withContext(mainThread) { vm.loadOlder() }
+                withTimeout(5_000) { vm.state.first { it.olderLoaded && it.messages.map { m -> m.id } == listOf("m1", "m2", "m3", "m4") } }
+
+                releaseSecondStream.countDown()
+                val afterSlide = withTimeout(5_000) { vm.state.first { it.detail?.messages?.any { m -> m.id == "m5" } == true } }
+                assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), afterSlide.messages.map { it.id })
+            } finally {
+                releaseSecondStream.countDown()
+                scope.cancel()
+            }
+        }
+    }
 }

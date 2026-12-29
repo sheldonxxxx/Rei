@@ -99,6 +99,44 @@ internal fun liveTracePoll(busy: Flow<Boolean>): Flow<Unit> = busy.distinctUntil
     }
 }
 
+/**
+ * Keeps messages evicted from the front of the live window inside [older] once the user has loaded older pages, so
+ * scrolled-up history does not lose messages in the middle as a long chat continues.
+ */
+internal fun mergeLiveWindowIntoOlder(
+    older: List<Message>,
+    olderLoaded: Boolean,
+    previousLive: List<Message>,
+    nextLive: List<Message>,
+    nextBefore: String?,
+): Pair<List<Message>, Boolean> {
+    if (!olderLoaded && older.isEmpty()) return older to olderLoaded
+    if (previousLive.isEmpty()) return older to olderLoaded
+    if (nextLive.isEmpty()) {
+        return if (nextBefore == null) emptyList<Message>() to false else older to olderLoaded
+    }
+    val prevIndexById = previousLive.withIndex().associate { it.value.id to it.index }
+    val firstOverlapInPrev = nextLive.firstNotNullOfOrNull { prevIndexById[it.id] }
+    if (firstOverlapInPrev != null) {
+        if (firstOverlapInPrev == 0) return older to olderLoaded
+        val evicted = previousLive.subList(0, firstOverlapInPrev)
+        val evictedById = evicted.associateBy(Message::id)
+        val updatedOlder = older.map { evictedById[it.id] ?: it }
+        val seen = updatedOlder.mapTo(HashSet()) { it.id }
+        return (updatedOlder + evicted.filter { it.id !in seen }) to true
+    }
+    if (nextBefore != null && previousLive.last().createdAt <= nextLive.first().createdAt) {
+        val evictedById = previousLive.associateBy(Message::id)
+        val updatedOlder = older.map { evictedById[it.id] ?: it }
+        val seen = updatedOlder.mapTo(HashSet()) { it.id }
+        return (updatedOlder + previousLive.filter { it.id !in seen }) to true
+    }
+    if (nextBefore == null && older.none { o -> nextLive.any { it.id == o.id } }) {
+        return emptyList<Message>() to false
+    }
+    return older to olderLoaded
+}
+
 /** A message that has been sent, or is being sent, and that the transcript does not show yet. */
 data class PendingSend(
     val requestId: String,
@@ -364,8 +402,20 @@ class ChatViewModel(
             val nextTraceOlder = if (canApplyTrace && trace != null) {
                 if (chat.traceOlder != null && chat.runs.size > trace.runs.size) chat.traceOlder else trace.next
             } else chat.traceOlder
+            val (nextOlder, nextOlderLoaded) = if (canApplyDetail && chat.detail != null) {
+                mergeLiveWindowIntoOlder(
+                    older = chat.older,
+                    olderLoaded = chat.olderLoaded,
+                    previousLive = chat.detail.messages,
+                    nextLive = prefetched.detail.messages,
+                    nextBefore = prefetched.detail.before,
+                )
+            } else chat.older to chat.olderLoaded
             chat.copy(
                 detail = nextDetail,
+                older = nextOlder,
+                olderLoaded = nextOlderLoaded,
+                olderCursor = if (nextOlderLoaded) chat.olderCursor else null,
                 session = nextSession,
                 agent = nextAgent,
                 fromCache = if (canApplyDetail) true else chat.fromCache,
@@ -534,9 +584,25 @@ class ChatViewModel(
                         val detail = event.detail
                         val agent = catalog.state.value.agents.firstOrNull { it.id == detail.session.agentId }
                         mutableState.update {
-                            it.copy(detail = detail, session = detail.session, agent = agent ?: it.agent, streamError = null,
-                                reconnecting = false, fromCache = false,
-                                steeringRequests = if (detail.busy) it.steeringRequests else emptySet())
+                            val (nextOlder, nextOlderLoaded) = mergeLiveWindowIntoOlder(
+                                older = it.older,
+                                olderLoaded = it.olderLoaded,
+                                previousLive = it.detail?.messages.orEmpty(),
+                                nextLive = detail.messages,
+                                nextBefore = detail.before,
+                            )
+                            it.copy(
+                                detail = detail,
+                                older = nextOlder,
+                                olderLoaded = nextOlderLoaded,
+                                olderCursor = if (nextOlderLoaded) it.olderCursor else null,
+                                session = detail.session,
+                                agent = agent ?: it.agent,
+                                streamError = null,
+                                reconnecting = false,
+                                fromCache = false,
+                                steeringRequests = if (detail.busy) it.steeringRequests else emptySet(),
+                            )
                         }
                         persistTranscript(id, detail.busy)
                         reconcile(api, id, detail)

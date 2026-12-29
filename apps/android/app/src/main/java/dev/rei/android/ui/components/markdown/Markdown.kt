@@ -26,12 +26,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -50,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -58,10 +57,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -69,6 +73,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -356,9 +361,26 @@ private fun MarkdownBlocks(parent: Node, env: MarkdownEnv, skip: Node? = null) {
                     }
                 }
             }
-            is BlockQuote -> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant, ReiShapes.Pill))
-                Box(Modifier.weight(1f)) { MarkdownBlocks(node, env) }
+            is BlockQuote -> {
+                val barColor = MaterialTheme.colorScheme.outlineVariant
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .drawBehind {
+                            val barWidth = 3.dp.toPx()
+                            val radius = barWidth / 2f
+                            val x = if (layoutDirection == LayoutDirection.Rtl) size.width - barWidth else 0f
+                            drawRoundRect(
+                                color = barColor,
+                                topLeft = Offset(x, 0f),
+                                size = Size(barWidth, size.height),
+                                cornerRadius = CornerRadius(radius, radius),
+                            )
+                        }
+                        .padding(start = 13.dp),
+                ) {
+                    MarkdownBlocks(node, env)
+                }
             }
             is Callout -> CalloutBlock(node, env)
             is FencedCodeBlock -> if (isMermaidFence(node) && !env.streaming) MermaidBlock(node.literal) else CodeBlock(node.info, node.literal)
@@ -584,14 +606,17 @@ private fun MarkdownTable(table: TableBlock, env: MarkdownEnv) {
     }
     // The card colour is the table body; the header needs a visible tonal step from it in both schemes.
     val headerFill = if (colors.surface.luminance() < 0.5f) colors.surfaceContainerHighest else colors.surfaceContainer
-    BoxWithConstraints(
+    val density = LocalDensity.current
+    var availablePx by remember { mutableIntStateOf(0) }
+    val available = with(density) { availablePx.toDp() }
+    Box(
         Modifier
             .fillMaxWidth()
+            .onSizeChanged { availablePx = it.width }
             .border(BorderStroke(1.dp, colors.outlineVariant), ReiShapes.Inset)
             .background(colors.surfaceContainerLowest, ReiShapes.Inset)
             .clip(ReiShapes.Inset),
     ) {
-        val available = maxWidth
         Column(
             Modifier
                 .horizontalScroll(rememberScrollState())

@@ -172,7 +172,8 @@ fun buildTranscript(
 }
 
 /** An empty reply is shown only when how it ended is the news. */
-private fun Message.isWorthShowing() = text.isNotBlank() || parts.isNotEmpty() || status == "error" || status == "aborted"
+private fun Message.isWorthShowing() =
+    text.isNotBlank() || parts.isNotEmpty() || attachments.isNotEmpty() || status == "error" || status == "aborted"
 
 /** A message as drawn: itself, or the stretch of a reply ([whole]) between two approval cards. */
 private class Piece(val message: Message, val whole: Message = message, val continues: Boolean = false)

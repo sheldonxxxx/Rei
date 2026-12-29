@@ -903,6 +903,7 @@ private fun TranscriptRow(
                 ),
                 showDetails = state.showDetails,
                 outputTokensPerSecond = item.outputTokensPerSecond,
+                onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
             )
             val result = item.workerResult
             if (message.status == "complete" && result?.sessionId != null) {

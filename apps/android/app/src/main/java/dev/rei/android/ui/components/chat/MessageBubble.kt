@@ -106,6 +106,7 @@ import dev.rei.android.ui.components.ReiPreviewSurface
 import dev.rei.android.ui.components.ReiPreviews
 import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
+import dev.rei.android.ui.components.markdown.MarkdownPicture
 import dev.rei.android.ui.components.markdown.ReiMarkdown
 import dev.rei.android.ui.components.markdown.openExternalLink
 import dev.rei.android.ui.icons.ReiIcons
@@ -680,6 +681,50 @@ data class ReplyActions(
     val onFork: (() -> Unit)? = null,
 )
 
+internal data class AssistantAttachmentItem(
+    val name: String,
+    val reference: AttachmentRef?,
+    val isImage: Boolean,
+)
+
+private val inlineFileEmbedPattern = Regex("""!\[[^\]]*]\(\s*file:([A-Za-z0-9_-]+)(?:@([A-Za-z0-9_-]+))?[^)]*\)""")
+
+/**
+ * Assistant attachments to display beneath a reply, skipping image attachments that the reply already renders inline
+ * via `![...](file:...)`. Non-image attachments and unmatched names stay visible.
+ */
+internal fun visibleAssistantAttachments(
+    text: String,
+    parts: List<MessagePart>,
+    attachments: List<String>,
+    fileReferences: List<AttachmentRef>,
+): List<AssistantAttachmentItem> {
+    if (attachments.isEmpty() && fileReferences.isEmpty()) return emptyList()
+    val markdown = parts.filterIsInstance<MessagePart.Text>().joinToString("\n") { it.text }.ifEmpty { text }
+    val embeds = if (markdown.contains("file:")) {
+        inlineFileEmbedPattern.findAll(markdown).map { match ->
+            match.groupValues[1] to match.groupValues[2].ifEmpty { null }
+        }.toList()
+    } else emptyList()
+    val remaining = fileReferences.toMutableList()
+    val paired = buildList {
+        for (name in attachments) {
+            val matchIndex = remaining.indexOfFirst { it.name == name }
+            val ref = if (matchIndex >= 0) remaining.removeAt(matchIndex) else null
+            add(AssistantAttachmentItem(name = name, reference = ref, isImage = ref?.mediaType?.startsWith("image/", ignoreCase = true) == true))
+        }
+        for (ref in remaining) {
+            add(AssistantAttachmentItem(name = ref.name, reference = ref, isImage = ref.mediaType?.startsWith("image/", ignoreCase = true) == true))
+        }
+    }
+    return paired.filterNot { item ->
+        val ref = item.reference
+        item.isImage && ref != null && embeds.any { (fileId, versionId) ->
+            fileId == ref.fileId && (versionId == null || versionId == ref.versionId)
+        }
+    }
+}
+
 /**
  * The assistant's reply, on the left: each text part in its own bubble, as wide as it needs, with Surfaces between them at
  * full width. Text appears in place while [streaming], with a caret. Content arrives with `rise`; [actions] shows once the
@@ -701,11 +746,18 @@ fun AssistantBubble(
     outputTokensPerSecond: Double? = null,
     /** More of the reply follows under an approval card, so the finished line and actions wait for its last piece. */
     continues: Boolean = false,
+    onOpenAttachment: ((AttachmentRef) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val opener = LocalWorkspaceOpener.current
+    val openAttachment: (AttachmentRef) -> Unit = onOpenAttachment ?: { ref -> opener?.openFile(ref.fileId, ref.versionId) }
     val failed = message?.status == "error"
     val parts = message?.parts.orEmpty()
-    val hasContent = text.isNotBlank() || parts.isNotEmpty()
+    val visibleAttachments = remember(message, text, continues) {
+        if (continues || message == null) emptyList()
+        else visibleAssistantAttachments(text, message.parts, message.attachments, message.fileReferences)
+    }
+    val hasContent = text.isNotBlank() || parts.isNotEmpty() || visibleAttachments.isNotEmpty()
     SwipeToReplyContainer(
         enabled = !streaming && !continues && actions?.onReply != null,
         onReply = { actions?.onReply?.invoke() },
@@ -720,6 +772,30 @@ fun AssistantBubble(
                         ReplyBubble(part.text, api, streaming && index == parts.lastIndex, highlighted, streaming, actions, onLongPress)
                     }
                     is MessagePart.Surface -> if (api != null) InlineSurface(api, sessionId, part.value, detail = showDetails)
+                }
+            }
+            if (visibleAttachments.isNotEmpty()) {
+                val (imageCards, fileCards) = visibleAttachments.partition { it.isImage && api != null && it.reference != null }
+                if (imageCards.isNotEmpty() && api != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        imageCards.forEach { item ->
+                            val ref = item.reference ?: return@forEach
+                            Box(Modifier.widthIn(max = 360.dp)) {
+                                MarkdownPicture(api, "file:${ref.fileId}@${ref.versionId}", item.name)
+                            }
+                        }
+                    }
+                }
+                if (fileCards.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        fileCards.forEach { item ->
+                            AttachmentLabel(
+                                item.name,
+                                item.reference?.let { ref -> { openAttachment(ref) } },
+                                if (item.isImage) ReiIcons.Image else ReiIcons.File,
+                            )
+                        }
+                    }
                 }
             }
         }
