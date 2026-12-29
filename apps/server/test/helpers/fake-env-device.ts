@@ -34,6 +34,7 @@ export class FakeEnvDevice {
   #conn: LinkConnection | undefined;
   readonly #children = new Map<string, ChildProcess>();
   #offers: DeviceOffers;
+  #ending = false;
 
   constructor(links: DeviceLinks, options: FakeEnvDeviceOptions = {}) {
     const bin = piEnvBinary();
@@ -75,6 +76,11 @@ export class FakeEnvDevice {
     this.#children.clear();
   }
 
+  /** The daemon ends while the next message to it is on its way, as when a device ends an idle sandbox. */
+  endBeforeNextMessage(): void {
+    this.#ending = true;
+  }
+
   #frame(frame: { type: string; id?: string; channel?: string; method?: string; params?: Record<string, unknown> }) {
     if (frame.type !== "call") return;
     const reply = (f: unknown) => this.#conn?.text(JSON.stringify(f));
@@ -105,6 +111,11 @@ export class FakeEnvDevice {
     const frame = decodeStreamFrame(bytes);
     const child = frame && this.#children.get(frame.stream);
     if (!frame || !child) return;
+    if (this.#ending) {
+      this.#ending = false;
+      child.kill();
+      return;
+    }
     if (frame.data.length === 0) {
       this.#children.delete(frame.stream);
       child.stdin!.end();

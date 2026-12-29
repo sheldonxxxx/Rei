@@ -3,7 +3,7 @@
 // One pi-env Connection per device and channel, opened on first use (it starts again after a lost stream) and closed
 // when the device goes offline or stops lending folders.
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Connection, RemoteExecutionEnv, type RemoteInfo } from "@earendil-works/pi-env";
+import { Connection, isConnectionLost, RemoteExecutionEnv, type RemoteInfo } from "@earendil-works/pi-env";
 import type { DeviceOffers, DeviceWorkspace } from "@rei/protocol";
 import type { DeviceLinks } from "./links.ts";
 
@@ -84,6 +84,10 @@ export class DeviceWorkspaces {
     let info: Awaited<ReturnType<RemoteExecutionEnv["fileInfo"]>>;
     try {
       info = await env.fileInfo(found.folder.path, BACKGROUND_CONTEXT);
+      // The device ends a sandbox that has been idle for a while, and may have done so while this was on its way. This
+      // only reads, so ask once more, which starts a new one.
+      if (!info.ok && isConnectionLost(info.error.cause))
+        info = await env.fileInfo(found.folder.path, BACKGROUND_CONTEXT);
     } catch {
       throw new Error(`${found.label} did not answer; try again in a moment.`);
     }
