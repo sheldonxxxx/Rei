@@ -134,22 +134,31 @@ export class SqliteCallLog implements CallLog {
     this.#maxAgeMs = options.maxAgeMs ?? 30 * 24 * 3_600_000;
     this.#maxRows = options.maxRows ?? 100_000;
     this.#now = options.now ?? Date.now;
-    this.#db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      CREATE TABLE IF NOT EXISTS calls (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        step_id TEXT, model TEXT, started_at INTEGER NOT NULL,
-        first_byte_ms INTEGER, total_ms INTEGER, status INTEGER NOT NULL,
-        input_tokens INTEGER, output_tokens INTEGER, cached_tokens INTEGER,
-        limit_resets_s INTEGER, limit_code TEXT, limit_headers TEXT,
-        error_code TEXT
-      );
-      CREATE INDEX IF NOT EXISTS calls_step ON calls (step_id);
-      CREATE INDEX IF NOT EXISTS calls_started ON calls (started_at);
-    `);
-    this.#migrate();
-    this.prune();
+    try {
+      this.#db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        CREATE TABLE IF NOT EXISTS calls (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          step_id TEXT, model TEXT, started_at INTEGER NOT NULL,
+          first_byte_ms INTEGER, total_ms INTEGER, status INTEGER NOT NULL,
+          input_tokens INTEGER, output_tokens INTEGER, cached_tokens INTEGER,
+          limit_resets_s INTEGER, limit_code TEXT, limit_headers TEXT,
+          error_code TEXT
+        );
+        CREATE INDEX IF NOT EXISTS calls_step ON calls (step_id);
+        CREATE INDEX IF NOT EXISTS calls_started ON calls (started_at);
+      `);
+      this.#migrate();
+    } catch (cause) {
+      this.#db.close();
+      throw cause;
+    }
+    try {
+      this.prune();
+    } catch {
+      // Deleting needs room too. The gateway prunes again every hour, and logs when that fails.
+    }
   }
 
   /**
@@ -174,7 +183,7 @@ export class SqliteCallLog implements CallLog {
           COMMIT;
         `);
       } catch (cause) {
-        this.#db.exec("ROLLBACK");
+        this.#rollback();
         throw cause;
       }
     }
@@ -256,7 +265,7 @@ export class SqliteCallLog implements CallLog {
         this.#db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('usage_tracking_since', ?)").run(since);
         this.#db.exec("PRAGMA user_version = 2; COMMIT;");
       } catch (cause) {
-        this.#db.exec("ROLLBACK");
+        this.#rollback();
         throw cause;
       }
     }
@@ -296,7 +305,7 @@ export class SqliteCallLog implements CallLog {
         }
         this.#db.exec("PRAGMA user_version = 3; COMMIT;");
       } catch (cause) {
-        this.#db.exec("ROLLBACK");
+        this.#rollback();
         throw cause;
       }
     }
@@ -369,6 +378,11 @@ export class SqliteCallLog implements CallLog {
       );
   }
 
+  /** SQLite may have ended the transaction itself (a full disk): the error that did so is the one to report. */
+  #rollback(): void {
+    if (this.#db.isTransaction) this.#db.exec("ROLLBACK");
+  }
+
   insert(r: GatewayCallRecord): void {
     this.#db.exec("BEGIN");
     try {
@@ -400,7 +414,7 @@ export class SqliteCallLog implements CallLog {
       }
       this.#db.exec("COMMIT");
     } catch (cause) {
-      this.#db.exec("ROLLBACK");
+      this.#rollback();
       throw cause;
     }
     if (++this.#sincePrune >= 1000) this.prune();
@@ -771,5 +785,46 @@ export class SqliteCallLog implements CallLog {
             },
       error: r.error_code === null ? null : { code: r.error_code },
     }));
+  }
+}
+
+/** SQLite's codes for a store that cannot be read or written now: READONLY, IOERR, FULL, CANTOPEN. */
+const STORAGE_ERRORS = new Set([8, 10, 13, 14]);
+
+function isStorageError(cause: unknown): boolean {
+  const { errcode, code } = (cause ?? {}) as { errcode?: unknown; code?: unknown };
+  // An extended code keeps the primary one in its low byte.
+  if (typeof errcode === "number") return STORAGE_ERRORS.has(errcode & 0xff);
+  return code === "ENOSPC" || code === "EDQUOT" || code === "EROFS" || code === "EIO";
+}
+
+/** Keeps calls in memory only, for a gateway that cannot open its file. */
+class TemporaryCallLog extends SqliteCallLog {
+  constructor(options: CallLogOptions) {
+    super(":memory:", options);
+  }
+
+  /** A backup must not hold this in place of the real log. */
+  override async backupTo(): Promise<void> {
+    throw new Error("The call log could not be opened when the gateway started.");
+  }
+}
+
+/**
+ * The call log in `file`. When the disk does not let it open (SQLite needs some room even to open a database), calls are
+ * kept in memory until the gateway starts again, because models must go on answering without it. Any other failure, such
+ * as a damaged file, is thrown.
+ */
+export function openCallLog(
+  file: string,
+  onStorageError: (cause: unknown) => void,
+  options: CallLogOptions = {},
+): SqliteCallLog {
+  try {
+    return new SqliteCallLog(file, options);
+  } catch (cause) {
+    if (!isStorageError(cause)) throw cause;
+    onStorageError(cause);
+    return new TemporaryCallLog(options);
   }
 }

@@ -20,7 +20,7 @@ import { createRedactor } from "./core/redact.ts";
 import { DEFAULT_PROVIDER_ORDER } from "./core/search/service.ts";
 import { PiTokenSource } from "./node/auth.ts";
 import { gatewayBackup } from "./node/backup.ts";
-import { SqliteCallLog } from "./node/calllog.ts";
+import { openCallLog } from "./node/calllog.ts";
 import { codexAccess } from "./node/codex-auth.ts";
 import { codexImages } from "./node/codex-images.ts";
 import { codexImagesSetup } from "./node/codex-signin.ts";
@@ -48,7 +48,7 @@ const store = new FileCredentialStore(config.credentialsFile);
 const tokens = new PiTokenSource(store, redactor, { log });
 await tokens.prime();
 const providers = new FileProviderManager(config.providersFile, store);
-const calls = new SqliteCallLog(config.callsDb);
+const calls = openCallLog(config.callsDb, (cause) => log.error("calllog.open_failed", classifyError(cause)));
 const pruneTimer = setInterval(() => {
   try {
     calls.prune();
