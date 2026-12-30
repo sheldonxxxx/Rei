@@ -24,6 +24,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -96,6 +98,19 @@ class SpacesViewModelTest {
 
     private fun model(session: SessionRepository, spaces: SpacesRepository): SpacesViewModel =
         SpacesViewModel(session, spaces, savedStateHandle = SavedStateHandle()).also { models += it }
+
+    /**
+     * Runs the work queued on a clock-driven main dispatcher until [ready] accepts the state. Replies still arrive in
+     * real time, but the ViewModel's own timers only move when the test advances the clock.
+     */
+    private suspend fun SpacesViewModel.awaitOn(clock: TestCoroutineScheduler, ready: (SpacesUiState) -> Boolean) =
+        withTimeout(5_000) {
+            clock.runCurrent()
+            while (!ready(state.value)) {
+                delay(10)
+                clock.runCurrent()
+            }
+        }
 
     private fun spaceJson(
         id: String,
@@ -202,35 +217,40 @@ class SpacesViewModelTest {
             val (session, spaces) = sessionFor(url)
             session.restore()
             withTimeout(5_000) { session.state.first { it.signedIn } }
+            // The ViewModel's main dispatcher runs on this clock, so a slow machine cannot let the search debounce elapse
+            // between two keystrokes.
+            val clock = TestCoroutineScheduler()
+            Dispatchers.setMain(StandardTestDispatcher(clock))
             val vm = model(session, spaces)
-            withTimeout(5_000) { vm.state.first { it.loaded && it.spaces.any { s -> s.title == "Base space" } } }
+            clock.advanceTimeBy(251)
+            vm.awaitOn(clock) { it.loaded && it.spaces.any { s -> s.title == "Base space" } }
 
             // Typing settles after 250ms: only the final query is requested.
             vm.setQuery("k")
-            delay(100)
+            clock.advanceTimeBy(249)
             vm.setQuery("kyoto")
-            withTimeout(5_000) { vm.state.first { it.loaded && it.spaces.any { s -> s.title == "Kyoto trip plan" } } }
+            clock.advanceTimeBy(249)
+            assertTrue(vm.state.value.loaded)
+            clock.advanceTimeBy(2)
+            assertFalse(vm.state.value.loaded)
+            vm.awaitOn(clock) { it.loaded && it.spaces.any { s -> s.title == "Kyoto trip plan" } }
             assertTrue(seen.any { it.path == "/api/spaces" && it.q == "kyoto" })
             assertFalse(seen.any { it.q == "k" })
 
             // Selecting a tag keeps the active query and sends both parameters.
             vm.selectTag("Books")
-            withTimeout(5_000) { vm.state.first { it.loaded && it.spaces.any { s -> s.title == "Books canvas" } } }
+            vm.awaitOn(clock) { it.loaded && it.spaces.any { s -> s.title == "Books canvas" } }
             assertTrue(seen.any { it.path == "/api/spaces" && it.q == "kyoto" && it.tag == "Books" })
             assertEquals(listOf("Travel", "Books"), vm.state.value.tags)
 
             // Archived shelf uses status=archived.
             vm.setShelf(SpaceShelf.Archived)
-            withTimeout(5_000) {
-                vm.state.first { it.shelf == SpaceShelf.Archived && it.loaded && it.spaces.any { s -> s.title == "Old plans" } }
-            }
+            vm.awaitOn(clock) { it.shelf == SpaceShelf.Archived && it.loaded && it.spaces.any { s -> s.title == "Old plans" } }
             assertTrue(seen.any { it.path == "/api/spaces" && it.status == "archived" })
 
             // Trash shelf reads /api/spaces/trash and exposes it as visibleSpaces.
             vm.setShelf(SpaceShelf.Trash)
-            withTimeout(5_000) {
-                vm.state.first { it.shelf == SpaceShelf.Trash && it.loaded && it.trash.any { s -> s.title == "Old notes" } }
-            }
+            vm.awaitOn(clock) { it.shelf == SpaceShelf.Trash && it.loaded && it.trash.any { s -> s.title == "Old notes" } }
             assertTrue(seen.any { it.path == "/api/spaces/trash" })
             assertEquals(listOf("Old notes"), vm.state.value.visibleSpaces.map { it.title })
             assertEquals(1, vm.state.value.trashedCount)
