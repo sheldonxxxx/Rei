@@ -88,7 +88,9 @@ import {
   HomeIdleCompactionDoc,
   hasIdleCompactionWork,
   IDLE_COMPACTION_FOCUS,
+  isIdleCompactionDue,
   latestHumanRun,
+  latestInputRun,
 } from "./home-compaction.ts";
 import { homeContextConfig, homeMessages } from "./home-context.ts";
 import { instrumentModels } from "./instrument.ts";
@@ -329,7 +331,9 @@ export class TreeManager {
     {
       conversationId: ConversationId;
       human: ReturnType<typeof latestHumanRun>;
-      checked: boolean;
+      input: ReturnType<typeof latestInputRun>;
+      checkedRun?: string;
+      checkedHumanRun?: string;
     }
   >();
 
@@ -983,12 +987,20 @@ export class TreeManager {
   #noteHomeActivity(ts: TreeSession, ledger: Ledger): void {
     if (!ts.home) return;
     const human = latestHumanRun(ledger);
+    const input = latestInputRun(ledger);
     const old = this.#idleHome.get(ts.sessionId);
-    if (old?.conversationId === ts.conv.id && old.human?.id === human?.id) return;
-    this.#idleHome.set(ts.sessionId, { conversationId: ts.conv.id, human, checked: false });
+    if (old?.conversationId === ts.conv.id && old.human?.id === human?.id && old.input?.id === input?.id) return;
+    this.#idleHome.set(ts.sessionId, {
+      conversationId: ts.conv.id,
+      human,
+      input,
+      ...(old?.conversationId === ts.conv.id
+        ? { checkedRun: old.checkedRun, checkedHumanRun: old.checkedHumanRun }
+        : {}),
+    });
   }
 
-  /** Catch up after restart and wake closed Home chats once their latest human input has gone quiet. */
+  /** Catch up after restart and wake closed Home chats once their quiet period has elapsed. */
   compactIdleHomes(): Promise<void> {
     this.#idleHomeCheck ??= this.#checkIdleHomes().finally(() => {
       this.#idleHomeCheck = undefined;
@@ -1006,7 +1018,7 @@ export class TreeManager {
     for (const id of this.#idleHome.keys()) if (!homes.has(id)) this.#idleHome.delete(id);
     for (const id of homes) {
       const hint = this.#idleHome.get(id);
-      if (hint && (!hint.human || hint.checked || clock.now() - hint.human.at < idleGapMs)) continue;
+      if (hint && !isIdleCompactionDue(hint.human, hint.input, hint, clock.now(), idleGapMs)) continue;
       const row = store.sessions.getSessionRow(id);
       if (!row?.pi_conversation_id) continue;
       try {
@@ -1026,17 +1038,17 @@ export class TreeManager {
     const { conv, sessionId } = ts;
     if (store.nonTerminalRuns(sessionId).length || store.manualCompactions.open(sessionId).length) return;
     const hint = this.#idleHome.get(sessionId);
-    if (!hint?.human || hint.checked || clock.now() - hint.human.at < idleGapMs) return;
-    const runId = hint.human.id;
-    const alreadyChecked = await conv.commit(
-      async (tx) => (await tx.doc(HomeIdleCompactionDoc, conv.id)).checkedRun === runId,
-      context,
-    );
-    if (alreadyChecked) {
-      hint.checked = true;
-      return;
-    }
+    if (!hint?.input || !isIdleCompactionDue(hint.human, hint.input, hint, clock.now(), idleGapMs)) return;
+    const persisted = await conv.commit(async (tx) => {
+      const doc = await tx.doc(HomeIdleCompactionDoc, conv.id);
+      return { checkedRun: doc.checkedRun, checkedHumanRun: doc.checkedHumanRun };
+    }, context);
+    hint.checkedRun = persisted.checkedRun;
+    hint.checkedHumanRun = persisted.checkedHumanRun;
+    if (!isIdleCompactionDue(hint.human, hint.input, persisted, clock.now(), idleGapMs)) return;
 
+    const humanId = hint.human?.id;
+    const inputId = hint.input.id;
     const view = await conv.context(context);
     const tail = view.entries.reduce<number | undefined>(
       (latest, entry) => (latest === undefined || entry.id > latest ? entry.id : latest),
@@ -1049,25 +1061,36 @@ export class TreeManager {
     const compact = hasIdleCompactionWork(view, ts.sync.ledger, policy.keepRecentTokens);
     // Only eligible idle chats need provider discovery or a credential refresh.
     if (compact) await this.prepareCall(tree, ts);
-    const checked = await conv.commit(async (tx) => {
+    const result = await conv.commit(async (tx) => {
       const idle = await tx.doc(HomeIdleCompactionDoc, conv.id);
-      if (idle.checkedRun === runId) return true;
       const ledger = (await tx.doc(CommandsDoc, conv.id)) as unknown as Ledger;
       const live = await tx.doc(LiveDoc, conv.id);
       // A concurrent input or summary changed the snapshot. Leave this quiet period eligible for the next tick.
       if (
-        latestHumanRun(ledger)?.id !== runId ||
+        latestHumanRun(ledger)?.id !== humanId ||
+        latestInputRun(ledger)?.id !== inputId ||
         live.run ||
         live.compactions?.length ||
         (await tx.latestEntryId(conv.id)) !== tail
       )
-        return false;
+        return { status: "stale" as const };
+      if (!isIdleCompactionDue(hint.human, hint.input, idle, clock.now(), idleGapMs))
+        return {
+          status: "already_checked" as const,
+          checkedRun: idle.checkedRun,
+          checkedHumanRun: idle.checkedHumanRun,
+        };
       if (compact) await enqueueHomeCompaction(tx, conv.id, IDLE_COMPACTION_FOCUS);
-      idle.checkedRun = runId;
-      return true;
+      idle.checkedRun = inputId;
+      if (humanId !== undefined) idle.checkedHumanRun = humanId;
+      else delete idle.checkedHumanRun;
+      return { status: "committed" as const, checkedRun: idle.checkedRun, checkedHumanRun: idle.checkedHumanRun };
     }, context);
-    if (checked) hint.checked = true;
-    if (checked && compact) tree.lastActivity = clock.now();
+    if (result.status !== "stale") {
+      hint.checkedRun = result.checkedRun;
+      hint.checkedHumanRun = result.checkedHumanRun;
+    }
+    if (result.status === "committed" && compact) tree.lastActivity = clock.now();
   }
 
   /**
