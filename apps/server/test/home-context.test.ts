@@ -494,6 +494,127 @@ describe("home context selection", () => {
     expect(request.raw.includes("latest question")).toBe(false);
   });
 
+  it("compacts trigger and report accumulation after an already-checked human quiet period", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: (request) => ({
+        kind: "text",
+        text: request.raw.includes("Preserve the wording of recent human decisions") ? "Idle checkpoint." : "Reply.",
+      }),
+    });
+    server = await startSignedIn({ gatewayUrl: gateway.url });
+    const s = server;
+    const home = homeChat(s);
+    const trees = s.host.plane.adapter.trees;
+    const tree = treeOf(s, home);
+    const summaries = () =>
+      gateway!.seen.filter((request) => request.raw.includes("Preserve the wording of recent human decisions"));
+    await s.client.call("PUT", "/api/settings/context", { body: { compaction: { keepRecentTokens: 500 } } });
+    for (const [i, input] of [`initial-human ${" h".repeat(2_200)}`, "follow-up-human", "third-human"].entries()) {
+      expect((await say(s, home, input)).status).toBe(200);
+      await settled(s, home, i + 1);
+    }
+
+    s.clock.advance(60 * 60_000);
+    await until(() => summaries().length === 1, 5_000, "the initial human idle compaction call");
+    await until(
+      async () => (await detail(s, home)).messages.filter((m) => m.role === "compaction").length === 1,
+      5_000,
+      "the initial idle summary",
+    );
+
+    const background = [
+      { role: "trigger" as const, requestId: "bg-1", text: `older-trigger ${" t".repeat(2_200)}` },
+      { role: "report" as const, requestId: "bg-2", text: "recent-report" },
+      { role: "trigger" as const, requestId: "bg-3", text: "latest-trigger" },
+    ];
+    for (const [i, item] of background.entries()) {
+      await s.host.plane.adapter.commands.admit({ sessionId: home, ...item });
+      await settled(s, home, 4 + i);
+    }
+
+    // Wait 50 minutes after the last trigger: not yet due.
+    s.clock.advance(50 * 60_000);
+    await trees.compactIdleHomes();
+    expect(summaries()).toHaveLength(1);
+
+    await until(() => !s.host.plane.store.hasWork(tree), 10_000, "the background runs to settle");
+    expect(await trees.close(tree)).toBe(true);
+    expect(trees.get(tree)).toBeUndefined();
+
+    // Advance the remaining 10 minutes: the tick reopens the closed tree and compacts older background turns.
+    s.clock.advance(10 * 60_000);
+    await until(() => summaries().length === 2, 5_000, "the second idle compaction call");
+    await until(
+      async () => (await detail(s, home)).messages.filter((m) => m.role === "compaction").length === 2,
+      5_000,
+      "the second idle summary",
+    );
+    expect(summaries()[1]!.raw.includes("older-trigger")).toBe(true);
+    expect(summaries()[1]!.raw.includes("recent-report")).toBe(false);
+
+    // Restarting after a long gap must not repeat the check for the same trigger run.
+    const cookie = s.client.cookie;
+    await s.stop();
+    s.clock.advance(24 * 60 * 60_000);
+    server = await startTestServer({ dir: s.dir, clock: s.clock, gatewayUrl: gateway.url });
+    server.client.cookie = cookie;
+    await server.host.plane.adapter.trees.compactIdleHomes();
+    expect(summaries()).toHaveLength(2);
+  });
+
+  it("compacts a trigger-only Home chat with no human messages once idle", async () => {
+    gateway = await startFakeGateway({
+      bearer: STANDIN,
+      behavior: (request) => ({
+        kind: "text",
+        text: request.raw.includes("Preserve the wording of recent human decisions") ? "Idle checkpoint." : "Reply.",
+      }),
+    });
+    server = await startSignedIn({ gatewayUrl: gateway.url });
+    const s = server;
+    const home = homeChat(s);
+    const trees = s.host.plane.adapter.trees;
+    const summaries = () =>
+      gateway!.seen.filter((request) => request.raw.includes("Preserve the wording of recent human decisions"));
+    await s.client.call("PUT", "/api/settings/context", { body: { compaction: { keepRecentTokens: 500 } } });
+    const triggers = [
+      { requestId: "trig-only-1", text: `first-trigger ${" z".repeat(2_200)}` },
+      { requestId: "trig-only-2", text: "second-trigger" },
+      { requestId: "trig-only-3", text: "third-trigger" },
+    ];
+    for (const [i, item] of triggers.entries()) {
+      await s.host.plane.adapter.commands.admit({ sessionId: home, role: "trigger", ...item });
+      await settled(s, home, i + 1);
+    }
+
+    s.clock.advance(50 * 60_000);
+    await trees.compactIdleHomes();
+    expect(summaries()).toHaveLength(0);
+
+    s.clock.advance(10 * 60_000);
+    await until(() => summaries().length === 1, 5_000, "the trigger-only idle compaction call");
+    await until(
+      async () => (await detail(s, home)).messages.some((m) => m.role === "compaction"),
+      5_000,
+      "the trigger-only idle summary",
+    );
+    expect(summaries()[0]!.raw.includes("first-trigger")).toBe(true);
+    expect(summaries()[0]!.raw.includes("second-trigger")).toBe(false);
+
+    const { conv } = trees.get(treeOf(s, home))!.session(home)!;
+    const state = await conv.commit(async (tx) => {
+      const doc = await tx.doc(HomeIdleCompactionDoc, conv.id);
+      return { checkedRun: doc.checkedRun, checkedHumanRun: doc.checkedHumanRun };
+    }, BACKGROUND_CONTEXT);
+    expect(state.checkedRun).toBeDefined();
+    expect(state.checkedHumanRun).toBeUndefined();
+
+    s.clock.advance(24 * 60 * 60_000);
+    await trees.compactIdleHomes();
+    expect(summaries()).toHaveLength(1);
+  });
+
   it("leaves normal work sessions intact across an idle gap", async () => {
     server = await startSignedIn();
     const id = await chat(server);

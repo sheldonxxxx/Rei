@@ -31,11 +31,16 @@ export const HomeBudgetCompactionDoc = defineDoc<{ pending?: true; head?: number
   checkpointWhen: () => true,
 });
 
+export type IdleCompactionState = {
+  checkedRun?: string;
+  checkedHumanRun?: string;
+};
+
 /** One decision per quiet period, committed in the same Pi transaction as the compaction task. */
-export const HomeIdleCompactionDoc = defineDoc<{ checkedRun?: string }>({
+export const HomeIdleCompactionDoc = defineDoc<IdleCompactionState>({
   kind: "rei.home-idle-compaction",
-  version: 2,
-  // Recheck quiet periods evaluated under the original two-exchange guard.
+  version: 3,
+  // Recheck quiet periods so trigger- and report-heavy Home chats also compact once idle.
   migrate: () => ({}),
   scope: "conversation",
   history: "latest",
@@ -52,21 +57,39 @@ export function latestHumanRun(ledger: Ledger): { id: string; at: number } | und
   return id ? { id, at: ledger.byId[id]!.createdAt } : undefined;
 }
 
-/** The most recent two placed human inputs, in transcript order. */
-export function recentHumanEntries(ledger: Ledger): number[] {
+export function latestInputRun(ledger: Ledger): { id: string; at: number } | undefined {
+  const id = ledger.order.findLast((id) => ledger.byId[id]?.kind === "input");
+  return id ? { id, at: ledger.byId[id]!.createdAt } : undefined;
+}
+
+export function isIdleCompactionDue(
+  human: { id: string; at: number } | undefined,
+  input: { id: string; at: number } | undefined,
+  checked: IdleCompactionState,
+  now: number,
+  idleGapMs: number,
+): boolean {
+  if (!input) return false;
+  // Reports and triggers do not reset an unchecked human quiet period.
+  if (human && checked.checkedHumanRun !== human.id && now - human.at >= idleGapMs) return true;
+  // Once the human quiet period is checked (or in a chat with only background runs), new inputs start a fresh quiet period.
+  return checked.checkedRun !== input.id && now - input.at >= idleGapMs;
+}
+
+/** The most recent two placed inputs, newest first. */
+export function recentInputEntries(ledger: Ledger): number[] {
   const entries: number[] = [];
   for (let i = ledger.order.length - 1; i >= 0 && entries.length < 2; i--) {
     const run = ledger.byId[ledger.order[i]!];
-    if (run?.kind === "input" && run.role === "user" && run.direct && !run.assignedBy && run.entryId !== undefined)
-      entries.push(run.entryId);
+    if (run?.kind === "input" && run.entryId !== undefined) entries.push(run.entryId);
   }
   return entries;
 }
 
 export function hasIdleCompactionWork(view: ContextView, ledger: Ledger, keepRecentTokens: number): boolean {
-  const previousHuman = recentHumanEntries(ledger)[1];
-  if (previousHuman === undefined) return false;
-  const recent = view.entries.findIndex((entry) => entry.id === previousHuman);
+  const previousInput = recentInputEntries(ledger)[1];
+  if (previousInput === undefined) return false;
+  const recent = view.entries.findIndex((entry) => entry.id === previousInput);
   if (recent < 1) return false;
   let olderTokens = 0;
   let totalTokens = 0;
