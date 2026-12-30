@@ -12,6 +12,7 @@ import dev.rei.android.di.AppDispatchers
 import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -65,6 +66,7 @@ class LibraryViewModelTest {
     @Test
     fun loadsFilesPersistsFiltersInSavedStateAndRefreshesOnWorkspaceSignal() = runBlocking {
         val fetchCount = AtomicInteger(0)
+        val fileName = AtomicReference("notes.md")
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
@@ -75,8 +77,8 @@ class LibraryViewModelTest {
                         "/api/files" -> {
                             fetchCount.incrementAndGet()
                             MockResponse().setBody(
-                                """{"files":[{"id":"f1","name":"notes.md","origin":"upload","createdAt":1,"updatedAt":2,"favorite":false,
-                                    "current":{"fileId":"f1","versionId":"v1","number":1,"name":"notes.md","mediaType":"text/markdown","size":42,"createdAt":1}}],"nextCursor":null}""",
+                                """{"files":[{"id":"f1","name":"${fileName.get()}","origin":"upload","createdAt":1,"updatedAt":2,"favorite":false,
+                                    "current":{"fileId":"f1","versionId":"v1","number":1,"name":"${fileName.get()}","mediaType":"text/markdown","size":42,"createdAt":1}}],"nextCursor":null}""",
                             )
                         }
                         else -> MockResponse().setResponseCode(404)
@@ -110,11 +112,14 @@ class LibraryViewModelTest {
             assertEquals(LibraryTab.Favorites, restoredVm.state.value.query.tab)
             assertEquals(LibrarySort.Name, restoredVm.state.value.query.sort)
 
+            // Let its own first load land, so only the signal can bring in what changes next.
+            val restored = withTimeout(5_000) { restoredVm.state.first { it.loaded } }
+            assertEquals("notes.md", restored.files.single().name)
+
+            fileName.set("renamed.md")
             val beforeSignal = fetchCount.get()
             workspace.notifyFilesChanged()
-            withTimeout(5_000) {
-                while (fetchCount.get() <= beforeSignal) kotlinx.coroutines.delay(10)
-            }
+            withTimeout(5_000) { restoredVm.state.first { it.files.singleOrNull()?.name == "renamed.md" } }
             assertTrue(fetchCount.get() > beforeSignal)
             scope.cancel()
         }
