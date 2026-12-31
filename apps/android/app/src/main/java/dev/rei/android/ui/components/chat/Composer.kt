@@ -160,6 +160,8 @@ data class ComposerState(
     val mentions: List<MessageMention> = emptyList(),
     val replyTo: MessageReference? = null,
     val attachedLocation: dev.rei.android.data.LocationFix? = null,
+    /** The phone is looking for its location, to attach it. */
+    val locating: Boolean = false,
     val draftCursor: Int? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val referenceError: UiText? = null,
@@ -172,6 +174,18 @@ data class ComposerState(
         agentName.isBlank() -> UiText.Resource(R.string.composer_placeholder_generic)
         else -> UiText.Resource(R.string.composer_placeholder_agent, agentName)
     }
+}
+
+/**
+ * Tells which changes of the composer's text the owner made. The chat's own draft is not updated while you type, so the
+ * text is compared with what was last reported or put there: going back to the first draft, or to nothing, is a change too.
+ */
+internal class DraftReporter(private var last: String) {
+    /** True when [text] is news. */
+    fun changed(text: String): Boolean = (text != last).also { last = text }
+
+    /** The text was replaced from outside. */
+    fun replaced(text: String) { last = text }
 }
 
 /** Context use at which the ring also says its number. */
@@ -223,7 +237,7 @@ fun Composer(
     }
     val textState = rememberTextFieldState(state.draft)
     var appliedEpoch by rememberSaveable { mutableIntStateOf(state.draftEpoch) }
-    val latestDraft by rememberUpdatedState(state.draft)
+    val drafts = remember { DraftReporter(textState.text.toString()) }
     val latestOnDraftChange by rememberUpdatedState(onDraftChange)
 
     // The field owns what you type; the draft is taken back from outside only when its epoch advances,
@@ -231,6 +245,7 @@ fun Composer(
     LaunchedEffect(state.draftEpoch) {
         if (state.draftEpoch != appliedEpoch) {
             appliedEpoch = state.draftEpoch
+            drafts.replaced(state.draft)
             if (state.draft != textState.text.toString()) {
                 textState.edit {
                     replace(0, length, state.draft)
@@ -241,7 +256,7 @@ fun Composer(
     }
     LaunchedEffect(textState) {
         snapshotFlow { textState.text.toString() }.collect { typed ->
-            if (typed != latestDraft) latestOnDraftChange(typed)
+            if (drafts.changed(typed)) latestOnDraftChange(typed)
         }
     }
 
@@ -278,7 +293,9 @@ fun Composer(
         onContextSelect?.invoke(choice, textState.text.toString(), match.start, match.end)
     }
     fun sendNow(mode: BusySendMode? = null) {
-        onDraftChange(textState.text.toString())
+        val typed = textState.text.toString()
+        drafts.changed(typed)
+        onDraftChange(typed)
         if (mode == null) onSend() else onBusySend?.invoke(mode)
     }
 
@@ -388,12 +405,13 @@ fun Composer(
                     modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp),
                 )
             }
-            if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.attachedLocation != null || state.uploading) {
+            if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.attachedLocation != null || state.locating || state.uploading) {
                 FlowRow(
                     Modifier.fillMaxWidth().heightIn(max = 124.dp).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (state.locating) AttachmentLabel(stringResource(R.string.location_getting), null, ReiIcons.MapPin)
                     state.attachedLocation?.let { loc ->
                         val label = loc.formatSummary()
                         RemovableChip(ReiIcons.MapPin, label, stringResource(R.string.composer_remove_target, label), { onRemoveLocation?.invoke() })

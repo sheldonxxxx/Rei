@@ -212,7 +212,7 @@ fun ApprovalCard(
             error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.error) }
         }
     }
-    if (options) GrantSheet(item, agentName, busy, onDismiss = { options = false }) { length, hours -> decide(true, length, hours) }
+    if (options) GrantSheet(item, agentName, busy, error, onDismiss = { options = false }) { length, hours -> decide(true, length, hours) }
 }
 
 /** For callers that still hold an [ReiApi] (Background Activity until it is rebuilt). */
@@ -230,6 +230,8 @@ private fun GrantSheet(
     item: ReiApproval,
     agentName: String?,
     busy: Boolean,
+    /** Why the last choice did not go through: the card that also says it is behind this sheet. */
+    error: String?,
     onDismiss: () -> Unit,
     onAllow: (length: String, hours: Int?) -> Unit,
 ) {
@@ -269,6 +271,14 @@ private fun GrantSheet(
                     enabled = !busy,
                     error = if (hoursChosen == null) stringResource(R.string.approval_hours_error) else null,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+            error?.let {
+                Text(
+                    it,
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
             Button(

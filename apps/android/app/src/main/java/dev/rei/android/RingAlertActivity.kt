@@ -1,8 +1,13 @@
 package dev.rei.android
 
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -45,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -53,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.rei.android.ui.icons.ReiIcons
@@ -62,6 +69,7 @@ import dev.rei.android.ui.theme.ThemePreference
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 internal data class RingAlertData(
@@ -72,7 +80,25 @@ internal data class RingAlertData(
     val sessionId: String,
     val messageId: String?,
     val isTest: Boolean,
-)
+    /** When it began to ring, on the clock that also runs while the phone sleeps. */
+    val startedAt: Long = 0L,
+) {
+    companion object {
+        fun from(intent: Intent, fallbackTitle: String): RingAlertData = parseRingAlert(
+            notificationId = intent.getIntExtra(ReiNotifications.NotificationId, 0),
+            title = intent.getStringExtra(ReiNotifications.Title),
+            body = intent.getStringExtra(ReiNotifications.Body),
+            deviceId = intent.getStringExtra(ReiNotifications.Device),
+            sessionId = intent.getStringExtra(ReiNotifications.Session),
+            messageId = intent.getStringExtra(ReiNotifications.Message),
+            isTest = intent.getBooleanExtra(ReiNotifications.IsTest, false),
+            fallbackTitle = fallbackTitle,
+        ).copy(startedAt = intent.getLongExtra(ReiNotifications.StartedAt, 0L))
+    }
+}
+
+/** Whether the ring page must keep the alert's words to itself: a locked phone whose owner hides them there. */
+internal fun hidesRingText(deviceLocked: Boolean, showsPrivateText: Boolean): Boolean = deviceLocked && !showsPrivateText
 
 internal fun parseRingAlert(
     notificationId: Int,
@@ -96,6 +122,10 @@ internal fun parseRingAlert(
 /** Full-screen lock-screen alert shown for important reminders and agent ring calls. */
 class RingAlertActivity : ComponentActivity() {
     private val alert = mutableStateOf<RingAlertData?>(null)
+    private val textHidden = mutableStateOf(true)
+    private val unlocked = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = checkTextHidden()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setShowWhenLocked(true)
@@ -104,6 +134,17 @@ class RingAlertActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         alert.value = extract(intent)
+        checkTextHidden()
+        ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_PRESENT), ContextCompat.RECEIVER_NOT_EXPORTED)
+        lifecycleScope.launch {
+            // Android stops the ringing at its limit and tells Rei; should that not arrive, the page ends it a little later.
+            snapshotFlow { alert.value }.collectLatest { data ->
+                if (data == null || data.startedAt <= 0L) return@collectLatest
+                delay(data.startedAt + RingLimitMs + 3_000L - SystemClock.elapsedRealtime())
+                ReiNotifications.quietRing(applicationContext, data, missed = true)
+                finishAndRemoveTask()
+            }
+        }
         lifecycleScope.launch {
             ReiNotifications.dismissedNotifications.collect { dismissedId ->
                 if (dismissedId == alert.value?.notificationId) finishAndRemoveTask()
@@ -117,6 +158,7 @@ class RingAlertActivity : ComponentActivity() {
                 if (data != null) {
                     RingAlertScreen(
                         data = data,
+                        textHidden = textHidden.value,
                         onOpen = { openAlert(data) },
                         onDismiss = { dismissAlert(data) },
                     )
@@ -129,18 +171,30 @@ class RingAlertActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         alert.value = extract(intent)
+        checkTextHidden()
     }
 
-    private fun extract(intent: Intent): RingAlertData = parseRingAlert(
-        notificationId = intent.getIntExtra(ReiNotifications.NotificationId, 0),
-        title = intent.getStringExtra(ReiNotifications.Title),
-        body = intent.getStringExtra(ReiNotifications.Body),
-        deviceId = intent.getStringExtra(ReiNotifications.Device),
-        sessionId = intent.getStringExtra(ReiNotifications.Session),
-        messageId = intent.getStringExtra(ReiNotifications.Message),
-        isTest = intent.getBooleanExtra(ReiNotifications.IsTest, false),
-        fallbackTitle = getString(R.string.app_name),
-    )
+    override fun onResume() {
+        super.onResume()
+        checkTextHidden()
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(unlocked)
+        super.onDestroy()
+    }
+
+    private fun checkTextHidden() {
+        textHidden.value = hidesRingText(
+            deviceLocked = getSystemService(KeyguardManager::class.java).isDeviceLocked,
+            // Android's "show sensitive content on the lock screen". Not readable or never set counts as hidden.
+            showsPrivateText = runCatching {
+                Settings.Secure.getInt(contentResolver, "lock_screen_allow_private_notifications", 0) != 0
+            }.getOrDefault(false),
+        )
+    }
+
+    private fun extract(intent: Intent): RingAlertData = RingAlertData.from(intent, getString(R.string.app_name))
 
     private fun dismissAlert(data: RingAlertData) {
         ReiNotifications.cancelNotification(applicationContext, data.notificationId)
@@ -148,7 +202,6 @@ class RingAlertActivity : ComponentActivity() {
     }
 
     private fun openAlert(data: RingAlertData) {
-        ReiNotifications.cancelNotification(applicationContext, data.notificationId)
         val target = if (data.isTest) {
             Intent(this, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -164,8 +217,12 @@ class RingAlertActivity : ComponentActivity() {
         }
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (keyguard.isKeyguardLocked) {
+            // Quiet from here on, but still in the list: the unlock may be cancelled, and the alert is not read yet.
+            ReiNotifications.quietRing(applicationContext, data, missed = false)
+            alert.value = data.copy(startedAt = 0L)
             keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() {
+                    ReiNotifications.cancelNotification(applicationContext, data.notificationId)
                     startActivity(target)
                     finishAndRemoveTask()
                 }
@@ -179,6 +236,7 @@ class RingAlertActivity : ComponentActivity() {
                 }
             })
         } else {
+            ReiNotifications.cancelNotification(applicationContext, data.notificationId)
             startActivity(target)
             finishAndRemoveTask()
         }
@@ -188,8 +246,9 @@ class RingAlertActivity : ComponentActivity() {
 private val ClockFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
 @Composable
-private fun RingAlertScreen(
+internal fun RingAlertScreen(
     data: RingAlertData,
+    textHidden: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -290,14 +349,22 @@ private fun RingAlertScreen(
                 }
                 Spacer(Modifier.height(24.dp))
                 Text(
-                    text = data.title,
+                    text = if (textHidden) stringResource(R.string.ring_alert_label) else data.title,
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (data.body.isNotBlank()) {
+                if (textHidden) {
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.ring_alert_hidden),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                } else if (data.body.isNotBlank()) {
                     Spacer(Modifier.height(16.dp))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),

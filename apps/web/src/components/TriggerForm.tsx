@@ -553,7 +553,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
                   Ring phone for this reminder
                 </label>
                 <p className="m-0 pl-7 text-xs text-muted-foreground">
-                  Rings continuously on Android devices with phone ring enabled.
+                  Rings for up to 2 minutes on Android devices with phone ring enabled.
                 </p>
               </div>
             )}

@@ -218,4 +218,32 @@ class PinScheduleTest {
             }
         }
     }
+
+    @Test
+    fun anOvernightWindowBelongsToTheDayItStartsOn() {
+        val friday = """{"days":[5],"startTime":"22:00","endTime":"06:00","timeZone":"UTC"}"""
+        val newYear = LocalDate.of(2027, 1, 1)
+        assertFalse("still Thursday night", isPinScheduleActive(friday, epoch(newYear, 1)))
+        assertFalse(isPinScheduleActive(friday, epoch(newYear, 21, 59)))
+        assertTrue(isPinScheduleActive(friday, epoch(newYear, 23)))
+        assertTrue(isPinScheduleActive(friday, epoch(newYear.plusDays(1), 2)))
+        assertFalse(isPinScheduleActive(friday, epoch(newYear.plusDays(1), 6)))
+        assertFalse(isPinScheduleActive(friday, epoch(newYear.plusDays(1), 23)))
+
+        val nights = """{"startDate":"2026-12-31","endDate":"2027-01-01","startTime":"22:00","endTime":"06:00","timeZone":"UTC"}"""
+        assertFalse(isPinScheduleActive(nights, epoch(newYear.minusDays(1), 2)))
+        assertTrue(isPinScheduleActive(nights, epoch(newYear, 2)))
+        assertTrue(isPinScheduleActive(nights, epoch(newYear.plusDays(1), 2)))
+        assertFalse(isPinScheduleActive(nights, epoch(newYear.plusDays(1), 22, 30)))
+    }
+
+    @Test
+    fun theSameStartAndEndIsTwentyFourHoursFromThatTime() {
+        val friday = """{"days":[5],"startTime":"09:00","endTime":"09:00","timeZone":"UTC"}"""
+        val day = LocalDate.of(2027, 1, 1)
+        assertFalse(isPinScheduleActive(friday, epoch(day, 8, 59)))
+        assertTrue(isPinScheduleActive(friday, epoch(day, 9)))
+        assertTrue(isPinScheduleActive(friday, epoch(day.plusDays(1), 8, 59)))
+        assertFalse(isPinScheduleActive(friday, epoch(day.plusDays(1), 9)))
+    }
 }

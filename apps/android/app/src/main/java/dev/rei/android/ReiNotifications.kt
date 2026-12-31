@@ -13,6 +13,7 @@ import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.edit
 import dev.rei.android.data.CredentialStore
 import dev.rei.android.data.ReiApi
@@ -57,12 +58,24 @@ internal data class NotificationContent(val id: Int, val title: String, val body
 internal fun shouldUseRingChannel(contentRing: Boolean, ringSettingEnabled: Boolean): Boolean =
     contentRing && ringSettingEnabled
 
+/** How long an important alert may ring before it becomes an ordinary notification. */
+internal const val RingLimitMs = 120_000L
+
+/** Android removes a ringing notification at its time limit, or the owner swipes it away; only the first was missed. */
+internal fun ringRanOut(startedAt: Long, now: Long): Boolean = startedAt > 0L && now - startedAt >= RingLimitMs - 2_000L
+
 class ReiNotificationDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ReiNotifications.Dismiss) return
         if (!intent.hasExtra(ReiNotifications.NotificationId)) return
         val id = intent.getIntExtra(ReiNotifications.NotificationId, 0)
-        ReiNotifications.cancelNotification(context, id)
+        when (intent.action) {
+            ReiNotifications.Dismiss -> ReiNotifications.cancelNotification(context, id)
+            ReiNotifications.RingRemoved -> {
+                val alert = RingAlertData.from(intent, context.getString(R.string.app_name))
+                if (ringRanOut(alert.startedAt, SystemClock.elapsedRealtime())) ReiNotifications.quietRing(context, alert, missed = true)
+                else ReiNotifications.cancelNotification(context, id)
+            }
+        }
     }
 }
 
@@ -71,7 +84,9 @@ internal object ReiNotifications {
     private const val RingChannel = "rei_ring_alerts"
     private const val Open = "dev.rei.android.OPEN_NOTIFICATION"
     internal const val Dismiss = "dev.rei.android.DISMISS_NOTIFICATION"
+    internal const val RingRemoved = "dev.rei.android.RING_REMOVED"
     internal const val NotificationId = "notificationId"
+    internal const val StartedAt = "startedAt"
     internal const val Title = "title"
     internal const val Body = "body"
     internal const val IsTest = "isTest"
@@ -84,6 +99,9 @@ internal object ReiNotifications {
     private const val Server = "server"
     private const val TestRingId = 9001
     private const val FullScreenRequestMask = 0x5f3759df
+
+    /** An alert that no longer rings. Its own tag, so what ends the ringing one never takes this one with it. */
+    private const val QuietRingTag = "rei_ring_quiet"
     private val RingPattern = longArrayOf(0L, 600L, 400L, 600L, 1000L)
     private val updates = Mutex()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -102,9 +120,46 @@ internal object ReiNotifications {
         Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
     fun cancelNotification(context: Context, id: Int) {
-        context.getSystemService(NotificationManager::class.java).cancel(id)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(id)
+        manager.cancel(QuietRingTag, id)
         dismissedNotifications.tryEmit(id)
     }
+
+    /**
+     * Stops an alert's ringing and leaves it as an ordinary notification, without another sound: it rang to its limit
+     * ([missed]), or it was opened on a locked phone that is not unlocked yet. A test alert leaves nothing.
+     */
+    fun quietRing(context: Context, alert: RingAlertData, missed: Boolean) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(alert.notificationId)
+        if (!alert.isTest) {
+            val open = PendingIntent.getActivity(
+                context,
+                alert.notificationId,
+                openMainIntent(context, alert.notificationId, alert.deviceId, alert.sessionId, alert.messageId),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            manager.notify(QuietRingTag, alert.notificationId, activityNotification(context, alert.title, alert.body, open)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                // Alerting only through a group summary that never comes keeps this one silent.
+                .setGroup(QuietRingTag)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                .apply { if (missed) setSubText(context.getString(R.string.ring_alert_missed)) }
+                .build())
+        }
+        if (missed) dismissedNotifications.tryEmit(alert.notificationId)
+    }
+
+    private fun activityNotification(context: Context, title: String, body: String, open: PendingIntent): Notification.Builder =
+        Notification.Builder(context, Channel)
+            .setSmallIcon(dev.rei.android.R.drawable.ic_rei_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(open)
 
     fun openMainIntent(
         context: Context,
@@ -121,24 +176,15 @@ internal object ReiNotifications {
         if (messageId != null) putExtra(Message, messageId)
     }
 
-    private fun ringAlertIntent(
-        context: Context,
-        id: Int,
-        title: String,
-        body: String,
-        deviceId: String?,
-        sessionId: String,
-        messageId: String?,
-        isTest: Boolean,
-    ): Intent = Intent(context, RingAlertActivity::class.java).apply {
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
-        putExtra(NotificationId, id)
-        putExtra(Title, title)
-        putExtra(Body, body)
-        if (deviceId != null) putExtra(Device, deviceId)
-        putExtra(Session, sessionId)
-        if (messageId != null) putExtra(Message, messageId)
-        putExtra(IsTest, isTest)
+    private fun Intent.putAlert(alert: RingAlertData): Intent = apply {
+        putExtra(NotificationId, alert.notificationId)
+        putExtra(Title, alert.title)
+        putExtra(Body, alert.body)
+        if (alert.deviceId != null) putExtra(Device, alert.deviceId)
+        putExtra(Session, alert.sessionId)
+        if (alert.messageId != null) putExtra(Message, alert.messageId)
+        putExtra(IsTest, alert.isTest)
+        putExtra(StartedAt, alert.startedAt)
     }
 
     /** Creates the notification channels if missing. Android 13+ lists them in the app's notification settings only once they exist. */
@@ -260,6 +306,8 @@ internal object ReiNotifications {
         openAction: PendingIntent,
         isTest: Boolean = false,
     ) {
+        val alert = RingAlertData(id, title, body, deviceId, sessionId, messageId, isTest, startedAt = SystemClock.elapsedRealtime())
+        manager.cancel(QuietRingTag, id)
         val dismissIntent = Intent(context, ReiNotificationDismissReceiver::class.java).apply {
             action = Dismiss
             putExtra(NotificationId, id)
@@ -273,7 +321,16 @@ internal object ReiNotifications {
         val fullScreenAction = PendingIntent.getActivity(
             context,
             id xor FullScreenRequestMask,
-            ringAlertIntent(context, id, title, body, deviceId, sessionId, messageId, isTest),
+            Intent(context, RingAlertActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION
+            }.putAlert(alert),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // Android enforces the limit itself, so ringing ends even when Rei is not running, and says so through this.
+        val removedAction = PendingIntent.getBroadcast(
+            context,
+            id,
+            Intent(context, ReiNotificationDismissReceiver::class.java).setAction(RingRemoved).putAlert(alert),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = Notification.Builder(context, RingChannel)
@@ -286,6 +343,8 @@ internal object ReiNotifications {
             .setAutoCancel(true)
             .setContentIntent(openAction)
             .setFullScreenIntent(fullScreenAction, true)
+            .setTimeoutAfter(RingLimitMs)
+            .setDeleteIntent(removedAction)
             .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.notification_action_open), openAction).build())
             .addAction(Notification.Action.Builder(null as Icon?, context.getString(R.string.notification_action_dismiss), dismissAction).build())
             .build()
@@ -361,15 +420,7 @@ internal object ReiNotifications {
                 openAction = action,
             )
         } else {
-            manager.notify(id, Notification.Builder(context, Channel)
-                .setSmallIcon(dev.rei.android.R.drawable.ic_rei_notification)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setStyle(Notification.BigTextStyle().bigText(body))
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setAutoCancel(true)
-                .setContentIntent(action)
-                .build())
+            manager.notify(id, activityNotification(context, title, body, action).build())
         }
         return if (session.isNotBlank()) ShownNotification(session, message, saved) else null
     }

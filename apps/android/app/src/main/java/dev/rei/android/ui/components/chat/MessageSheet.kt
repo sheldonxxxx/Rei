@@ -103,6 +103,9 @@ fun EditMessageSheet(
     onSend: (String, Boolean) -> Unit,
     replyTo: MessageReference? = null,
     agentName: String = "",
+    sending: Boolean = false,
+    /** Why the last send failed; the text stays here for another try. */
+    error: String? = null,
 ) {
     var text by remember { mutableStateOf(initial) }
     var clearReplyTo by remember { mutableStateOf(false) }
@@ -126,6 +129,8 @@ fun EditMessageSheet(
                 singleLine = false,
                 minLines = 3,
                 maxLines = 8,
+                enabled = !sending,
+                error = error,
             )
             Text(
                 stringResource(R.string.chat_msg_edit_note),
@@ -134,9 +139,9 @@ fun EditMessageSheet(
             )
             Button(
                 onClick = { onSend(text.trim(), clearReplyTo) },
-                enabled = text.isNotBlank() && text.length <= 32_000,
+                enabled = !sending && text.isNotBlank() && text.length <= 32_000,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text(stringResource(R.string.chat_msg_edit_send)) }
+            ) { Text(stringResource(if (sending) R.string.chat_msg_sending else R.string.chat_msg_edit_send)) }
         }
     }
 }

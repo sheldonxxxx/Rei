@@ -133,6 +133,7 @@ fun StepDetail(
     LaunchedEffect(step.id, step.status) {
         try {
             payload = api.stepDetail(step.id)
+            error = null
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {

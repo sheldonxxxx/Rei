@@ -1,9 +1,10 @@
 package dev.rei.android.feature.chat
 
 import android.content.SharedPreferences
+import androidx.lifecycle.viewModelScope
 import dev.rei.android.NotificationTarget
-import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.ChatCatalogRepository
+import dev.rei.android.data.CredentialsGateway
 import dev.rei.android.data.NotificationPrefetcher
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.SavedConnection
@@ -22,9 +23,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -95,6 +97,12 @@ class ChatViewModelPrefetchTest {
         override fun load(): SavedConnection? = saved
         override fun save(serverUrl: String, token: String?) { saved = SavedConnection(serverUrl, token) }
         override fun clear() { saved = null }
+    }
+
+    /** What the chat still does ends before Dispatchers.Main goes away, or it fails a later test. */
+    private suspend fun end(vm: ChatViewModel, scope: CoroutineScope) {
+        vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     private fun json(body: String) = MockResponse()
@@ -201,7 +209,7 @@ class ChatViewModelPrefetchTest {
                 assertEquals("Live reply", live.messages.single().text)
             } finally {
                 releaseStream.countDown()
-                scope.cancel()
+                end(vm, scope)
             }
         }
     }
@@ -280,13 +288,13 @@ class ChatViewModelPrefetchTest {
                 assertEquals("m-old", vm.state.value.messages.single().id)
             } finally {
                 releaseSecondStream.countDown()
-                scope.cancel()
+                end(vm, scope)
             }
         }
     }
 
     @Test
-    fun midFlightPrefetchUpdatesOpenChatAndMissingTargetRemainsPendingForLiveStream() = runBlocking {
+    fun midFlightPrefetchUpdatesOpenChatAndMissingTargetRemainsPendingForLiveStream() = runBlocking<Unit> {
         val prefetchStarted = CountDownLatch(1)
         val releasePrefetch = CountDownLatch(1)
         val releaseStream = CountDownLatch(1)
@@ -346,12 +354,11 @@ class ChatViewModelPrefetchTest {
                 releaseStream.countDown()
                 val live = withTimeout(5_000) { vm.state.first { it.focus == "m-target" } }
                 assertEquals(listOf("m-target"), live.messages.map { it.id })
-                delay(20)
-                assertNull(session.messageTarget.value)
+                withTimeout(5_000) { session.messageTarget.first { it == null } }
             } finally {
                 releasePrefetch.countDown()
                 releaseStream.countDown()
-                scope.cancel()
+                end(vm, scope)
             }
         }
     }
@@ -414,7 +421,7 @@ class ChatViewModelPrefetchTest {
                 assertEquals(listOf("m1", "m2", "m3", "m4", "m5"), afterSlide.messages.map { it.id })
             } finally {
                 releaseSecondStream.countDown()
-                scope.cancel()
+                end(vm, scope)
             }
         }
     }

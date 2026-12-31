@@ -58,4 +58,14 @@ class AssistantAttachmentsTest {
         )
         assertTrue(visible.isEmpty())
     }
+
+    @Test
+    fun filesWithTheSameNameKeepTheirOwnContents() {
+        val first = AttachmentRef("f1", "v1", "image.png", 10, mediaType = "image/png")
+        val second = AttachmentRef("f2", "v1", "image.png", 20, mediaType = "image/png")
+        assertEquals(
+            listOf("image.png" to first, "gone.txt" to null, "image.png" to second, "image.png" to null),
+            pairAttachments(listOf("image.png", "gone.txt", "image.png", "image.png"), listOf(first, second)),
+        )
+    }
 }

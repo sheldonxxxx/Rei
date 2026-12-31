@@ -34,6 +34,7 @@ import dev.rei.android.data.LocationRequestInfo
 import dev.rei.android.data.fetchDeviceLocation
 import dev.rei.android.data.hasLocationPermission
 import dev.rei.android.ui.icons.ReiIcons
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private val attemptedAutoFulfillIds = mutableSetOf<String>()
@@ -61,6 +62,8 @@ fun LocationRequestCard(
             try {
                 val loc = fetchDeviceLocation(context, if (approximate) "coarse" else "fine")
                 onResolve(decision, loc)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 error = e.message ?: unavailableText
             } finally {
@@ -92,6 +95,8 @@ fun LocationRequestCard(
         try {
             val loc = fetchDeviceLocation(context, request.precision)
             onResolve("allow_once", loc)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             error = e.message ?: unavailableText
         } finally {

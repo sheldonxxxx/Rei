@@ -4,10 +4,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,6 +20,8 @@ import androidx.compose.ui.test.performTextInput
 import dev.rei.android.data.ReiApi
 import dev.rei.android.ui.components.chat.InlineSurface
 import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
+import dev.rei.android.ui.components.chat.LocalSurfaceDrafts
+import dev.rei.android.ui.components.chat.SurfaceDrafts
 import dev.rei.android.ui.theme.ReiTheme
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -85,7 +91,7 @@ class SurfaceParityTest {
             compose.onNodeWithText("Email").performTextInput("reader@example.com")
             compose.onNodeWithText("Next").performClick()
             compose.onNodeWithText("Submit").performClick()
-            compose.waitUntil(5_000) { server.requestCount == 1 }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Sent").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Sent").assertIsDisplayed()
             assertEquals(1, server.requestCount)
             assertTrue(server.takeRequest().body.readUtf8().contains("reader@example.com"))
@@ -110,4 +116,37 @@ class SurfaceParityTest {
           {"id":"review","component":"Text","text":"Review details"}
         ]
     """
+
+    @Test
+    fun aHalfFilledFormSurvivesLeavingTheScreen() {
+        val drafts = SurfaceDrafts()
+        var shown by mutableStateOf(true)
+        val form = Json.parseToJsonElement("""{
+          "surfaceId":"surface","state":"live","sessionId":"chat","title":"Plan","revision":1,"protocolVersion":"1.0","fallback":"Plain fallback",
+          "message":{"createSurface":{"catalogId":"rei/catalog/1","dataModel":{"name":"","city":""},"components":[
+            {"id":"root","component":"Steps","steps":[{"title":"Who","child":"who"},{"title":"Where","child":"where"}],"submitAction":{"id":"save","label":"Save"}},
+            {"id":"who","component":"TextField","label":"Name","value":{"@path":"/name"}},
+            {"id":"where","component":"TextField","label":"City","value":{"@path":"/city"}}
+          ]}}
+        }""").jsonObject
+        compose.setContent {
+            ReiTheme {
+                CompositionLocalProvider(LocalSurfaceDrafts provides drafts) {
+                    if (shown) InlineSurface(ReiApi("http://127.0.0.1:1"), "chat", form)
+                }
+            }
+        }
+        compose.onNodeWithText("Name").performTextInput("Ana")
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("City").performTextInput("Taipei")
+
+        // Scrolled away, or the phone turned: the form's own state is gone.
+        compose.runOnIdle { shown = false }
+        compose.onNodeWithText("City").assertDoesNotExist()
+        compose.runOnIdle { shown = true }
+
+        compose.onNodeWithText("Taipei").assertExists()
+        compose.onNodeWithText("Back").performClick()
+        compose.onNodeWithText("Ana").assertExists()
+    }
 }

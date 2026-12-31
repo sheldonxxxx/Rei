@@ -43,4 +43,18 @@ class ComposerStateTest {
         assertNull(parseSlashQuery("hello /skill", 12))
         assertNull(parseSlashQuery("/skill", 0))
     }
+
+    @Test
+    fun everyTextTheOwnerLeavesInTheComposerIsReported() {
+        val drafts = DraftReporter("saved draft")
+        assertFalse("nothing changed yet", drafts.changed("saved draft"))
+        assertTrue(drafts.changed("saved draft and more"))
+        assertTrue("back to the first draft is a change", drafts.changed("saved draft"))
+        assertTrue("so is an empty composer", drafts.changed(""))
+        assertFalse(drafts.changed(""))
+
+        drafts.replaced("text from elsewhere")
+        assertFalse("not the owner's change", drafts.changed("text from elsewhere"))
+        assertTrue(drafts.changed("text from"))
+    }
 }

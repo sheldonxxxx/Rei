@@ -292,7 +292,8 @@ data class SessionDetail(
 )
 
 sealed interface SessionEvent {
-    data class Updated(val detail: SessionDetail) : SessionEvent
+    /** [fresh]: a new base (the first view, a reconnect, or a rewind that replaced the conversation), not a change to the last one. */
+    data class Updated(val detail: SessionDetail, val fresh: Boolean = false) : SessionEvent
     data object Removed : SessionEvent
 }
 

@@ -54,6 +54,8 @@
     <string name="notification_action_open">Open</string>
     <string name="notification_action_dismiss">Dismiss</string>
     <string name="ring_alert_label">Important alert</string>
+    <string name="ring_alert_hidden">Unlock your phone to read it.</string>
+    <string name="ring_alert_missed">Missed alert</string>
 
     <!-- Passkeys -->
     <string name="passkey_err_none">No passkey is available for this server on this device.</string>
@@ -1160,7 +1162,7 @@
     <string name="settings_notif_test">Send test notification</string>
     <string name="settings_notif_test_sent">Test notification sent.</string>
     <string name="settings_notif_ring">Phone ring for important alerts</string>
-    <string name="settings_notif_ring_summary">Ring like a phone call for important reminders and agent ring alerts. Follows your phone’s sound setting.</string>
+    <string name="settings_notif_ring_summary">Ring like a phone call, for up to 2 minutes, for important reminders and agent ring alerts. Follows your phone’s sound setting.</string>
     <string name="settings_notif_ring_channel">Ringtone and sound settings</string>
     <string name="settings_notif_ring_channel_summary">Choose ringtone, vibration, or Do Not Disturb override in Android.</string>
     <string name="settings_notif_ring_test">Test phone ring</string>
@@ -1332,7 +1334,7 @@
     <string name="trigger_prompt_example">Summarize tomorrow’s weather</string>
     <string name="trigger_message_label">Reminder message</string>
     <string name="trigger_ring_label">Ring phone for this reminder</string>
-    <string name="trigger_ring_summary">Uses a continuous phone ring on Android devices with phone ring enabled.</string>
+    <string name="trigger_ring_summary">Rings for up to 2 minutes on Android devices with phone ring enabled.</string>
     <string name="trigger_report_home">Report to Home chat</string>
     <string name="trigger_report_never">Never</string>
     <string name="trigger_report_changed">Only when something changes</string>

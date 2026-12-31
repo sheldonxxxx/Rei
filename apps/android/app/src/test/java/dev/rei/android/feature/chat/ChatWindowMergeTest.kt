@@ -67,4 +67,21 @@ class ChatWindowMergeTest {
         assertTrue(merged.isEmpty())
         assertFalse(loaded)
     }
+
+    @Test
+    fun aFreshWindowKeepsTheLoadedPagesOnlyUpToWhereItBegins() {
+        val older = listOf(msg("m1", 1), msg("m2", 2), msg("m3", 3))
+        val live = listOf(msg("m4", 4), msg("m5", 5))
+        fun kept(window: List<Message>, before: String?) = trimOlderToWindow(older, live, window, before).map { it.id }
+
+        // An edit of m3 rewound the chat: the window begins after m2, and nothing after it is in the chat any more.
+        assertEquals(listOf("m1", "m2"), kept(listOf(msg("m3b", 6)), "m2"))
+        assertEquals(listOf("m1", "m2"), kept(listOf(msg("m3", 3), msg("m9", 9)), "gone"))
+        // A reconnect finds the window further on: what it slid past stays.
+        assertEquals(listOf("m1", "m2", "m3", "m4"), kept(listOf(msg("m5", 5), msg("m6", 6)), "m4"))
+        // It cannot be joined, or it begins at the chat's start.
+        assertEquals(emptyList<String>(), kept(listOf(msg("m8", 8)), "m7"))
+        assertEquals(emptyList<String>(), kept(listOf(msg("m1b", 6)), null))
+        assertEquals("no page was loaded", emptyList<Message>(), trimOlderToWindow(emptyList(), live, listOf(msg("m5", 5)), "m4"))
+    }
 }

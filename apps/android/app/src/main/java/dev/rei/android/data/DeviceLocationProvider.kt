@@ -15,8 +15,13 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -27,6 +32,52 @@ import kotlinx.serialization.json.put
 const val LocationRequestTimeoutMs = 12_000L
 const val LocationCachedMaxAgeMs = 120_000L
 
+/** A precise request takes a fix this good at once; a rougher one waits [LocationGraceMs] for a better one. */
+internal const val LocationGoodMeters = 50f
+internal const val LocationGraceMs = 4_000L
+
+/**
+ * Asks every provider at the same time, because GPS can take the whole wait indoors while Wi-Fi knows at once. The first
+ * fix that is [good] wins; otherwise the best one that came within [graceMs] of the first.
+ */
+internal suspend fun <P, T : Any> firstGoodFix(
+    providers: List<P>,
+    timeoutMs: Long,
+    graceMs: Long,
+    good: (T) -> Boolean,
+    better: Comparator<T>,
+    ask: suspend (P) -> T?,
+): T? = coroutineScope {
+    val fixes = Channel<T?>(providers.size)
+    val asking = providers.map { provider ->
+        launch {
+            val fix = try {
+                ask(provider)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            fixes.send(fix)
+        }
+    }
+    var best: T? = null
+    suspend fun take(left: Int): Int {
+        val fix = fixes.receive()
+        val now = best
+        if (fix != null && (now == null || better.compare(fix, now) < 0)) best = fix
+        return left - 1
+    }
+    var left = providers.size
+    withTimeoutOrNull(timeoutMs) {
+        while (left > 0 && best == null) left = take(left)
+        withTimeoutOrNull(graceMs) { while (left > 0 && best?.let(good) != true) left = take(left) }
+    }
+    asking.forEach { it.cancel() }
+    best
+}
+
+@Serializable
 data class LocationFix(
     val latitude: Double,
     val longitude: Double,
@@ -108,17 +159,14 @@ suspend fun fetchDeviceLocation(
     }.filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
 
     val now = System.currentTimeMillis()
-    val fix = withTimeoutOrNull(timeoutMs) {
-        var found: Location? = null
-        for (provider in providers) {
-            val candidate = runCatching { getCurrentFromProvider(context, manager, provider) }.getOrNull()
-            if (candidate != null) {
-                found = candidate
-                break
-            }
-        }
-        found
-    } ?: providers.mapNotNull { provider ->
+    val fix = firstGoodFix(
+        providers = providers,
+        timeoutMs = timeoutMs,
+        graceMs = LocationGraceMs,
+        good = { it: Location -> precision == "coarse" || it.accuracy <= LocationGoodMeters },
+        better = compareBy(Location::getAccuracy),
+        ask = { provider -> getCurrentFromProvider(context, manager, provider) },
+    ) ?: providers.mapNotNull { provider ->
         runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
     }.filter { now - it.time <= LocationCachedMaxAgeMs }
         .minByOrNull { it.accuracy }

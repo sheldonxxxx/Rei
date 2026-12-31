@@ -121,8 +121,10 @@ fun InspectPane(
     }
 }
 
+private fun List<RunTrace>.stepById(id: String): TraceStep? = firstNotNullOfOrNull { run -> run.steps.firstOrNull { it.id == id } }
+
 @Composable
-private fun InspectBody(
+internal fun InspectBody(
     api: ReiApi,
     sessionId: String,
     runs: List<RunTrace>,
@@ -132,17 +134,19 @@ private fun InspectBody(
     onOpenApproval: (messageId: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var step by remember(target) { mutableStateOf<TraceStep?>(runs.flatMap { it.steps }.firstOrNull { it.id == target.stepId }) }
+    var stepId by remember(target) { mutableStateOf(target.stepId) }
     val opener = LocalWorkspaceOpener.current
     val shown = runs.filter { target.runId == null || it.runId == target.runId }.reversed().take(MaxRuns)
-    val selected = step
+    // Looked up in the runs each time, so a step that is still running shows its end. One that left the loaded runs stays.
+    val last = remember(target) { arrayOfNulls<TraceStep>(1) }
+    val selected = stepId?.let { id -> runs.stepById(id) ?: last[0]?.takeIf { it.id == id } }.also { last[0] = it }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         when {
             selected != null -> StepDetail(
                 api,
                 selected,
-                onBack = { step = null },
-                onOpenStep = { id -> runs.flatMap { it.steps }.firstOrNull { it.id == id }?.let { step = it } },
+                onBack = { stepId = null },
+                onOpenStep = { id -> if (runs.stepById(id) != null) stepId = id },
                 onOpenApproval = selected.approvalId?.let { approval -> approvalMessages[approval] }?.let { message ->
                     { onClose(); onOpenApproval(message) }
                 },
@@ -164,7 +168,7 @@ private fun InspectBody(
                         RunView(
                             run,
                             latest = index == 0 && target.runId == null,
-                            onOpenStep = { step = it },
+                            onOpenStep = { stepId = it.id },
                             onOpenPage = { pageId -> onClose(); opener?.openPage(pageId) },
                         )
                     }

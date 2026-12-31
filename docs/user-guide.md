@@ -108,6 +108,8 @@ A trigger can also start when another service on your network says something hap
 
 In **Settings → Notifications**, use the notification controls to enable notifications on that device, choose which categories that device receives (approvals, browser help, replies — including scheduled tasks set to **Never** report to the home chat — scheduled task results, scheduled task problems, and backup problems), and choose whether previews show what happened. On devices that require it, add Rei to the Home Screen before enabling browser notifications. Delivery depends on browser permissions and your device's notification settings. Reply and report previews in push notifications use a short plain-text excerpt.
 
+On an Android phone with **Phone ring** on, an important alert rings for up to two minutes. If nobody answers, it stays as an ordinary notification marked **Missed alert**. While the phone is locked, the ringing page shows the alert's text only if Android's own setting allows notification contents on the lock screen.
+
 For installation checks and service problems, see [the installation guide](installation.md#troubleshooting).
 
 ## Optional passkeys

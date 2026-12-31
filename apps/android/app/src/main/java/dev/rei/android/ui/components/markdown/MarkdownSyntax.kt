@@ -2,6 +2,7 @@ package dev.rei.android.ui.components.markdown
 
 import androidx.annotation.StringRes
 import dev.rei.android.R
+import dev.rei.android.ui.components.looseWebAddresses
 import org.commonmark.ext.autolink.AutolinkExtension
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
@@ -33,6 +34,7 @@ internal val markdownParser: Parser = Parser.builder()
             TablesExtension.create(),
             StrikethroughExtension.builder().requireTwoTildes(true).build(),
             TaskListItemsExtension.create(),
+            BareAddressEnds,
             AutolinkExtension.create(),
         ),
     )
@@ -48,6 +50,42 @@ internal val markdownParser: Parser = Parser.builder()
     }
     .postProcessor(CalloutPostProcessor)
     .build()
+
+/**
+ * The autolinker takes every letter up to the next space into a bare address, so in Chinese or Japanese text the sentence
+ * after it too. This cuts the text where the address ends (see [looseWebAddresses]) before the autolinker reads it.
+ */
+private object BareAddressEnds : Parser.ParserExtension {
+    override fun extend(builder: Parser.Builder) {
+        builder.postProcessor { node ->
+            val texts = mutableListOf<Text>()
+            fun collect(at: Node) {
+                if (at is Link) return
+                if (at is Text) texts += at
+                var child = at.firstChild
+                while (child != null) {
+                    collect(child)
+                    child = child.next
+                }
+            }
+            collect(node)
+            texts.forEach(::cut)
+            node
+        }
+    }
+
+    private fun cut(node: Text) {
+        val text = node.literal
+        val ends = looseWebAddresses(text).map { it.range.last + 1 }.filter { it < text.length && !text[it].isWhitespace() && text[it].code > 0x7f }.toList()
+        if (ends.isEmpty()) return
+        node.literal = text.substring(0, ends.first())
+        var last: Node = node
+        (ends + text.length).zipWithNext { from, to -> Text(text.substring(from, to)) }.forEach { part ->
+            last.insertAfter(part)
+            last = part
+        }
+    }
+}
 
 internal fun parseMarkdown(text: String): Node = markdownParser.parse(text)
 

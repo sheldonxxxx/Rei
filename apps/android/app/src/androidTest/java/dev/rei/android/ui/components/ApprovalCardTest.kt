@@ -1,8 +1,10 @@
 package dev.rei.android.ui.components
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -78,5 +80,17 @@ class ApprovalCardTest {
         compose.onNodeWithText(str(R.string.approval_allow_once)).assertDoesNotExist()
         compose.onNodeWithText(str(R.string.approval_deny)).assertDoesNotExist()
         compose.onNodeWithText("send the summary to Ana").assertExists()
+    }
+
+    @Test
+    fun aChoiceThatDoesNotGoThroughSaysSoInTheSheet() {
+        compose.setContent {
+            ReiTheme { ApprovalCard(approval(), onDecide = { _, _, _ -> throw java.io.IOException("offline") }, agentName = "Rei") }
+        }
+        compose.onNodeWithText(str(R.string.approval_more_options)).performClick()
+        compose.onAllNodesWithText(str(R.string.approval_err_decide)).assertCountEquals(0)
+        compose.onNodeWithText(str(R.string.approval_allow)).performClick()
+        // Once on the card, which the sheet covers, and once in the sheet.
+        compose.onAllNodesWithText(str(R.string.approval_err_decide)).assertCountEquals(2)
     }
 }

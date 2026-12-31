@@ -14,6 +14,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.sse.EventSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -248,6 +249,24 @@ class ReiApiTest {
     }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    @Test
+    fun aStreamThatGoesSilentIsOpenedAgain() = runBlocking {
+        assertEquals("three missed pings", 45_000, ReiApi.sseHttp.readTimeoutMillis)
+        assertEquals("events come over a websocket that notices a dead connection", 15_000, ReiApi.socketHttp.pingIntervalMillis)
+
+        MockWebServer().use { server ->
+            // The connection stays open but nothing more arrives, as when a phone changes networks.
+            server.enqueue(sse(snapshot("one", 0) + ": ping\n\n".repeat(400)).throttleBody(400, 60, TimeUnit.SECONDS))
+            server.enqueue(sse(snapshot("two", 0) + event("session.removed", """{"sessionId":"s1"}""")))
+            val impatient = EventSources.createFactory(ReiApi.sseHttp.newBuilder().readTimeout(200, TimeUnit.MILLISECONDS).build())
+            val events = withTimeout(10_000) {
+                ReiApi(server.url("/").toString(), "token", impatient).stream("s1").toList()
+            }
+            assertEquals(SessionEvent.Removed, events.last())
+            assertEquals(2, server.requestCount)
+        }
+    }
 
     private fun sse(body: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body)
 
