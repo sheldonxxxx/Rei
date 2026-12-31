@@ -351,6 +351,7 @@ describe("api client: surfaces, edits and forks", () => {
     };
     await api.surfaceAction("s 1", "srf 1", action);
     await api.editMessage("s1", { messageId: "u1", text: "again" });
+    await api.steerMessage("s1", { messageId: "u:r1" });
     await api.forkSession("s1", "m2");
     const c = calls(fetchMock);
     expect(c[0]![0]).toBe("/api/sessions/s%201/surfaces/srf%201/actions");
@@ -359,10 +360,13 @@ describe("api client: surfaces, edits and forks", () => {
     expect(JSON.parse(c[0]![1].body as string)).toEqual(action);
     expect(c[1]![0]).toBe("/api/sessions/s1/edit");
     expect(JSON.parse(c[1]![1].body as string)).toEqual({ messageId: "u1", text: "again" });
-    expect(c[2]![0]).toBe("/api/sessions/s1/fork");
-    expect(JSON.parse(c[2]![1].body as string)).toEqual({ messageId: "m2" });
+    expect(c[2]![0]).toBe("/api/sessions/s1/steer");
+    expect(c[2]![1].method).toBe("POST");
+    expect(JSON.parse(c[2]![1].body as string)).toEqual({ messageId: "u:r1" });
+    expect(c[3]![0]).toBe("/api/sessions/s1/fork");
+    expect(JSON.parse(c[3]![1].body as string)).toEqual({ messageId: "m2" });
     await api.surfaceDetail("s1", "srf 1");
-    expect(calls(fetchMock)[3]![0]).toBe("/api/sessions/s1/surfaces/srf%201");
+    expect(calls(fetchMock)[4]![0]).toBe("/api/sessions/s1/surfaces/srf%201");
   });
 
   it("reads the trace, a step, a fork preview and the edit log", async () => {

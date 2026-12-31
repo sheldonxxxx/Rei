@@ -43,6 +43,7 @@ data class MessageSheetActions(
     val onRetry: (() -> Unit)?,
     val onFork: (() -> Unit)?,
     val onSwitchVersion: ((next: Boolean) -> Unit)?,
+    val onSteer: (() -> Unit)? = null,
 )
 
 /** The long-press sheet: Copy, Select text, then Edit, Retry and Fork where they apply, and `‹ 2/3 ›` for edited messages. */
@@ -75,6 +76,7 @@ fun MessageSheet(message: Message, actions: MessageSheetActions, onDismiss: () -
         SettingsRow(stringResource(R.string.drawer_select_text), icon = ReiIcons.Pointer, onClick = actions.onSelectText)
         actions.onEdit?.let { SettingsRow(stringResource(R.string.common_edit), icon = ReiIcons.Edit, onClick = it) }
         actions.onRetry?.let { SettingsRow(stringResource(R.string.common_retry), icon = ReiIcons.Reload, onClick = it) }
+        actions.onSteer?.let { SettingsRow(stringResource(R.string.chat_msg_steer), icon = ReiIcons.Zap, onClick = it) }
         actions.onFork?.let { SettingsRow(stringResource(R.string.drawer_chat_fork), icon = ReiIcons.Branch, onClick = it) }
     }
 }

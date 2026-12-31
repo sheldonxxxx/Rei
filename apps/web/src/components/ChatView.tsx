@@ -400,6 +400,13 @@ export function ChatView({
     },
     [api, sessionId],
   );
+  const canSteer = !!session && session.origin !== "spawned" && session.origin !== "trigger";
+  const steerMessage = useCallback(
+    async (messageId: string) => {
+      await api.steerMessage(sessionId, { messageId });
+    },
+    [api, sessionId],
+  );
 
   const sendAction = useCallback<NonNullable<SurfaceContextValue["sendAction"]>>(
     async (surface, req) => {
@@ -1293,6 +1300,7 @@ export function ChatView({
                               }
                               onBranch={branch}
                               onEdit={edit}
+                              onSteer={canSteer ? steerMessage : undefined}
                               onVersion={switchVersion}
                               full={fullHandlers}
                               onDecide={decide}
@@ -1499,6 +1507,7 @@ export function ChatView({
           running={running}
           stopping={stopping}
           onSend={send}
+          onSteer={canSteer ? steerMessage : undefined}
           onStop={() => void stop()}
           onDecide={decide}
           onDecideGroup={decideGroup}

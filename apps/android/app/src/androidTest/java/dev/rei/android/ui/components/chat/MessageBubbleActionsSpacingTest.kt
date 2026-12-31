@@ -144,4 +144,41 @@ class MessageBubbleActionsSpacingTest {
             assertEquals(1, copyClicks)
         }
     }
+
+    @Test
+    fun queuedUserBubbleOffersSteerAndHidesItWhenSteering() {
+        var steerClicks = 0
+        val message = Message(
+            id = "u:2",
+            role = "user",
+            text = "Change course",
+            status = "pending",
+        )
+        compose.setContent {
+            ReiTheme {
+                Column(Modifier.width(360.dp)) {
+                    UserBubble(
+                        message = message,
+                        onLongPress = {},
+                        steering = false,
+                        actions = UserActions(
+                            onCopy = {},
+                            onSteer = { steerClicks++ },
+                        ),
+                    )
+                    UserBubble(
+                        message = message.copy(id = "u:3", steer = true),
+                        onLongPress = {},
+                        steering = true,
+                        actions = UserActions(onCopy = {}),
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.chat_msg_queued)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.chat_msg_steering)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.chat_msg_steer)).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, steerClicks) }
+    }
 }

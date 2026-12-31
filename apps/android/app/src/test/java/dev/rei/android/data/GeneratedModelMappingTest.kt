@@ -85,7 +85,10 @@ class GeneratedModelMappingTest {
         assertEquals(1_600_000_000_000L, plain.finishedAt)
         assertEquals("r1", plain.runId)
         assertTrue(plain.forkable)
+        assertFalse(plain.steer)
         assertFalse(plain.editable || plain.internal)
+        val steering = message(""","steer":true""").message()
+        assertTrue(steering.steer)
 
         val full = message(
             ""","attachments":[{"id":"a1","fileId":"f1","versionId":"v1","name":"Plan.md","mediaType":"text/markdown","size":12},

@@ -420,6 +420,7 @@ private struct ChatMessageRow: View {
   @State private var hover = false
   @State private var forking = false
   @State private var branching = false
+  @State private var steering = false
   @State private var resultShown = false
 
   var body: some View {
@@ -489,10 +490,20 @@ private struct ChatMessageRow: View {
             if canReply {
               Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply() }
             }
+            if canSteer {
+              Button("Steer", systemImage: "bolt") { steerMessage() }
+            }
           }
         }
         if message.status == "pending" {
-          Text(message.steer == true ? "Steering" : "Queued").font(.caption).foregroundStyle(Ink.support)
+          HStack(spacing: 8) {
+            Text(message.steer == true ? "Steering" : "Queued").foregroundStyle(Ink.support)
+            if canSteer {
+              Button(steering ? "Steering…" : "Steer") { steerMessage() }
+                .buttonStyle(.link)
+                .disabled(steering)
+            }
+          }.font(.caption)
         } else if message.status == "aborted" {
           HStack(spacing: 8) {
             Text("Cancelled before running").foregroundStyle(Ink.support)
@@ -716,6 +727,19 @@ private struct ChatMessageRow: View {
 
   private var canReply: Bool {
     model.selection != nil && message.canReference
+  }
+
+  private var canSteer: Bool {
+    model.selection != nil && message.canSteer(sessionOrigin: model.conversation?.session.origin)
+  }
+
+  private func steerMessage() {
+    guard let id = model.selection, !steering else { return }
+    steering = true
+    Task {
+      await model.steer(id, messageId: message.id)
+      steering = false
+    }
   }
 
   private func selectReply() {

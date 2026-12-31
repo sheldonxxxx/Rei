@@ -28,12 +28,14 @@ import type {
   SendMessageResponse,
   SessionDetailResponse,
   SessionsResponse,
+  SteerMessageRequest,
   TranscriptPageResponse,
   UpdateCompanionRequest,
   UpdatePreviewRequest,
   UpdateSessionRequest,
   UpdateSessionResponse,
 } from "../api.ts";
+import { OkSchema } from "./auth.ts";
 import { defineRoute, named } from "./define.ts";
 import {
   AgentSchema,
@@ -130,6 +132,11 @@ export const SendMessageRequestSchema = obj({
 true satisfies Same<Static<typeof SendMessageRequestSchema>, SendMessageRequest>;
 export const SendMessageResponseSchema = obj({ messageId: str(), runId: str() });
 true satisfies Same<Static<typeof SendMessageResponseSchema>, SendMessageResponse>;
+
+export const SteerMessageRequestSchema = obj({
+  messageId: str({ minLength: 1 }),
+});
+true satisfies Same<Static<typeof SteerMessageRequestSchema>, SteerMessageRequest>;
 
 export const ResolveLocationRequestSchema = obj({
   decision: oneOf(["allow_once", "allow_chat", "deny"]),
@@ -333,6 +340,15 @@ export const sendMessageRoute = defineRoute({
   body: SendMessageRequestSchema,
   response: SendMessageResponseSchema,
 });
+export const steerMessageRoute = defineRoute({
+  method: "POST",
+  path: "/api/sessions/:id/steer",
+  tag: "chat",
+  summary: "Change a queued message so it steers the running reply instead of waiting for it to finish.",
+  description: 'Errors: "not_found", "not_queued" (409), "not_steerable" (409).',
+  body: SteerMessageRequestSchema,
+  response: OkSchema,
+});
 export const cancelRoute = defineRoute({
   method: "POST",
   path: "/api/sessions/:id/cancel",
@@ -496,6 +512,7 @@ export const chatRoutes = [
   deleteSessionRoute,
   transcriptRoute,
   sendMessageRoute,
+  steerMessageRoute,
   cancelRoute,
   continueRoute,
   sessionStreamRoute,

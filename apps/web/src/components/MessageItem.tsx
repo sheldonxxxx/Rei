@@ -1,6 +1,6 @@
 import type { Attachment, Message, MessageContext, MessagePart, MessageReference, SessionReport } from "@rei/protocol";
 import { downloadFilename } from "@rei/protocol";
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Card, CardContent } from "@/components/primitives/card.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
@@ -340,6 +340,7 @@ interface ItemProps {
   workerResult?: SessionReport | undefined;
   /** Branch in new chat: resolves once the new chat is open; rejects with the error to show. Omit to hide the button. */
   onBranch?: (messageId: string) => Promise<void>;
+  onSteer?: ((messageId: string) => Promise<void>) | undefined;
   onVersion?: (messageId: string, to: "prev" | "next") => Promise<void>;
   onUseAsDraft?: ((message: Message) => void) | undefined;
   agentName?: string | undefined;
@@ -373,6 +374,7 @@ export function MessageItem({
   hideWorkerCard,
   workerResult,
   onBranch,
+  onSteer,
   onVersion,
   onUseAsDraft,
   agentName,
@@ -503,6 +505,7 @@ export function MessageItem({
       <UserItem
         message={message}
         onEdit={onEdit}
+        onSteer={onSteer}
         onVersion={onVersion}
         onUseAsDraft={onUseAsDraft}
         agentName={agentName}
@@ -651,33 +654,46 @@ export function MessageSkillChips({
 function UserItem({
   message,
   onEdit,
+  onSteer,
   onVersion,
   onUseAsDraft,
   agentName,
   onReply,
   onJumpToMessage,
-}: Pick<ItemProps, "message" | "onEdit" | "onVersion" | "onUseAsDraft" | "agentName" | "onReply" | "onJumpToMessage">) {
+}: Pick<
+  ItemProps,
+  "message" | "onEdit" | "onSteer" | "onVersion" | "onUseAsDraft" | "agentName" | "onReply" | "onJumpToMessage"
+>) {
   const surfaces = useSurfaceContext();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.text);
   const [draftMentions, setDraftMentions] = useState(message.mentions ?? []);
   const [draftSkills, setDraftSkills] = useState(message.selectedSkills ?? []);
   const [draftReplyTo, setDraftReplyTo] = useState<MessageReference | null>(message.replyTo ?? null);
-  const [busy, setBusy] = useState<"edit" | "version" | null>(null);
+  const [busy, setBusy] = useState<"edit" | "version" | "steer" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorKind = useRef<"edit" | "version" | "steer" | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     if (editing) area.current?.focus();
   }, [editing]);
+  useEffect(() => {
+    if (errorKind.current === "steer" && (message.status !== "pending" || message.steer)) {
+      errorKind.current = null;
+      setError(null);
+    }
+  }, [message.status, message.steer]);
 
   async function run(kind: NonNullable<typeof busy>, action: () => Promise<void>) {
     setBusy(kind);
+    errorKind.current = null;
     setError(null);
     try {
       await action();
       // The rewound view replaces this message; until it arrives the bubble shows as it was.
-      setEditing(false);
+      if (kind === "edit") setEditing(false);
     } catch (e) {
+      errorKind.current = kind;
       setError(describeError(e));
     }
     setBusy(null);
@@ -785,7 +801,21 @@ function UserItem({
         <MessageAttachments sessionId={message.sessionId} attachments={message.attachments} />
       </div>
       {message.status === "pending" && (
-        <span className="mt-1 text-xs text-muted-foreground">{message.steer ? "Steering" : "Queued"}</span>
+        <div className="mt-1 flex flex-wrap items-baseline justify-end gap-2 text-xs text-muted-foreground">
+          <span>{message.steer ? "Steering" : "Queued"}</span>
+          {!message.steer && onSteer && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto p-0"
+              disabled={busy !== null}
+              onClick={() => void run("steer", () => onSteer(message.id))}
+            >
+              {busy === "steer" ? "Steering…" : "Steer"}
+            </Button>
+          )}
+        </div>
       )}
       {message.status === "aborted" && (
         <div className="mt-1 flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">

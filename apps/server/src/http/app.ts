@@ -128,6 +128,7 @@ import {
   setAudioInputRoute,
   setupRoute,
   startTakeoverRoute,
+  steerMessageRoute,
   stepImageRoute,
   stepRoute,
   stepWebDocumentRoute,
@@ -1360,6 +1361,10 @@ export function createApp(deps: AppDeps): Hono {
   mountRoute(app, compactStatusRoute, contract, (c) => {
     if (!store.sessions.getSessionRow(param(c, "id"))) throw notFound("That session does not exist.");
     return adapter.compactions.status(param(c, "id"), param(c, "requestId"));
+  });
+  mountRoute(app, steerMessageRoute, contract, async (c, { body: b }) => {
+    await adapter.steerMessage(param(c, "id"), b.messageId);
+    return { ok: true as const };
   });
   mountRoute(app, cancelRoute, contract, async (c) => {
     const id = param(c, "id");

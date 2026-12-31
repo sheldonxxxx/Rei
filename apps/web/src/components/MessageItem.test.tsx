@@ -15,6 +15,50 @@ describe("MessageItem", () => {
     );
     expect(screen.getByText("Steering")).toBeTruthy();
     expect(screen.getByText("Queued")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+  });
+
+  it("offers Steer on a queued message, shows in-flight state, errors, and hides it when steering", async () => {
+    let finishSteer!: () => void;
+    const onSteer = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finishSteer = resolve;
+          }),
+      )
+      .mockRejectedValueOnce(new ApiError(409, "not_queued", "This message is no longer queued."));
+    const { rerender } = render(
+      <ul>
+        <MessageItem
+          message={message({ id: "u:2", role: "user", text: "then test", status: "pending" })}
+          onSteer={onSteer}
+        />
+      </ul>,
+    );
+    const button = screen.getByRole<HTMLButtonElement>("button", { name: "Steer" });
+    fireEvent.click(button);
+    expect(onSteer).toHaveBeenCalledWith("u:2");
+    const progress = screen.getByRole<HTMLButtonElement>("button", { name: "Steering…" });
+    expect(progress.disabled).toBe(true);
+    finishSteer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("This message is no longer queued.");
+
+    rerender(
+      <ul>
+        <MessageItem
+          message={message({ id: "u:2", role: "user", text: "then test", status: "pending", steer: true })}
+          onSteer={onSteer}
+        />
+      </ul>,
+    );
+    expect(screen.getByText("Steering")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows each finished reply's timestamp, including older replies, and omits it while streaming", () => {

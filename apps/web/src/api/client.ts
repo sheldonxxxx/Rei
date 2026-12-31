@@ -126,6 +126,7 @@ import type {
   SpaceTagsResponse,
   SpaceTrashResponse,
   StartTakeoverResponse,
+  SteerMessageRequest,
   StepDetailResponse,
   StorageSettings,
   SurfaceActionRequest,
@@ -618,6 +619,9 @@ export function createApi(options: ApiOptions = {}) {
     /** Edit or Retry one of your messages in the same chat. */
     editMessage: (sessionId: string, req: EditMessageRequest) =>
       post<EditMessageResponse>(`/api/sessions/${enc(sessionId)}/edit`, req),
+    /** Change a queued user message so it steers the running reply. */
+    steerMessage: (sessionId: string, req: SteerMessageRequest) =>
+      post<OkResponse>(`/api/sessions/${enc(sessionId)}/steer`, req),
     switchVersion: (sessionId: string, req: SwitchVersionRequest) =>
       post<OkResponse>(`/api/sessions/${enc(sessionId)}/version`, req),
     /** `withForks` also deletes every other session in the same fork tree; `clearHome` clears an agent's home chat (it gets a fresh one). */

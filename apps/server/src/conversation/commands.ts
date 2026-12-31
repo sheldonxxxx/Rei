@@ -44,7 +44,7 @@ import {
   TRIGGER_KIND,
   type TriggerLineData,
 } from "./ledger.ts";
-import { isTerminal, unfinishedAssignment, userItemId } from "./runs.ts";
+import { isTerminal, runOfItem, unfinishedAssignment, userItemId } from "./runs.ts";
 import { REPORT_KIND } from "./view-model.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -414,6 +414,55 @@ export class ConversationCommands {
     const { tree } = await this.#session(sessionId);
     const ts = this.#ts(tree, sessionId);
     await ts.conv.submit({ type: "write", entry: { kind, data: data as unknown as JsonValue } }, context);
+  }
+
+  /**
+   * Changes a queued user message in the inbox so it steers the running reply instead of waiting for it to finish.
+   * Idempotent if it is already steering.
+   */
+  async steerQueued(sessionId: string, messageId: string): Promise<void> {
+    const { row, tree } = await this.#session(sessionId);
+    await tree.serial(async () => {
+      const ts = this.#ts(tree, sessionId);
+      const runId = runOfItem(messageId);
+      const outcome = await ts.conv.commit(async (tx) => {
+        const inbox = await tx.doc(InboxDoc, ts.conv.id);
+        const item = inbox.items.find(
+          (entry) =>
+            entry.mode !== "write" &&
+            isInputData(entry.entry?.data) &&
+            userItemId(entry.entry.data.runId) === messageId,
+        );
+        if (!item || item.mode === "write" || !isInputData(item.entry?.data)) return "missing" as const;
+        const data = item.entry.data;
+        if (
+          !steers(
+            { role: data.role, from: data.from, assignedBy: data.assignedBy, whenBusy: "steer" },
+            row.origin,
+            row.parent_session_id,
+          )
+        )
+          return "not_steerable" as const;
+        if (item.mode === "steer" && data.steer === true) return "already" as const;
+        item.mode = "steer";
+        data.steer = true;
+        return "steered" as const;
+      }, context);
+      if (outcome === "not_steerable")
+        throw new HttpError(409, "not_steerable", "Only your own queued messages can steer a reply.");
+      if (outcome === "missing") {
+        if (runId && ts.sync.ledger.byId[runId] !== undefined) {
+          if (messageId.startsWith("a:"))
+            throw new HttpError(409, "not_steerable", "Only your own queued messages can steer a reply.");
+          throw new HttpError(409, "not_queued", "This message is no longer queued.");
+        }
+        throw notFound("That message does not exist.");
+      }
+      if (outcome === "steered") {
+        tree.lastActivity = this.#d.clock.now();
+        this.#d.store.viewChanged(sessionId);
+      }
+    });
   }
 
   /**

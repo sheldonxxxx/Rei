@@ -554,7 +554,9 @@ private fun Conversation(
                         skills = state.skills,
                         uploading = state.uploading,
                         running = state.busy,
-                        queued = state.messages.any { it.status == "pending" && it.role == "user" && it.requestId !in state.steeringRequests },
+                        queued = state.messages.any {
+                            it.status == "pending" && it.role == "user" && !it.steer && it.requestId !in state.steeringRequests
+                        },
                         stopping = state.stopping,
                         sending = state.pending != null,
                         waitingForAnswer = state.waitingForAnswer,
@@ -668,6 +670,9 @@ private fun Conversation(
         val message = state.messages.firstOrNull { it.id == id }
         if (message != null) {
             val user = message.role == "user"
+            val canSteerSession = state.session?.origin != "spawned" && state.session?.origin != "trigger"
+            val isSteering = message.steer || message.requestId in state.steeringRequests
+            val canSteer = user && canSteerSession && !message.isBrief && message.status == "pending" && !isSteering
             val retryTarget = if (user) message else items.filterIsInstance<TranscriptItem.Reply>().firstOrNull { it.message.id == id }?.retryOf
             val canRewrite = retryTarget?.editable == true && !state.busy
             MessageSheet(
@@ -680,6 +685,7 @@ private fun Conversation(
                     onRetry = if (canRewrite) ({ confirmRetry = retryTarget; messageSheet = null }) else null,
                     onFork = if (message.forkable) ({ confirmFork = message; messageSheet = null }) else null,
                     onSwitchVersion = if (user && (message.versions?.count ?: 0) > 1 && !state.busy) ({ next -> chat.switchVersion(message, next) }) else null,
+                    onSteer = if (canSteer) ({ chat.steerMessage(message); messageSheet = null }) else null,
                 ),
                 onDismiss = { messageSheet = null },
             )
@@ -864,23 +870,30 @@ private fun TranscriptRow(
 ) {
     val opener = LocalWorkspaceOpener.current
     when (item) {
-        is TranscriptItem.User -> UserBubble(
-            modifier = modifier,
-            message = item.message,
-            onLongPress = { onLongPress(item.message) },
-            highlighted = state.focus == item.message.id,
-            onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
-            steering = item.message.requestId in state.steeringRequests,
-            agentName = agentName,
-            onClickReplyTo = chat::focusMessage,
-            actions = UserActions(
-                onCopy = { onCopy(item.message.text) },
-                onReply = if (item.message.canReference()) ({ onReply(item.message) }) else null,
-                onEdit = if (item.message.editable && !state.busy) ({ onEdit(item.message) }) else null,
-                onSwitchVersion = if ((item.message.versions?.count ?: 0) > 1 && !state.busy) ({ next -> chat.switchVersion(item.message, next) }) else null,
-                onUseDraft = if (item.message.status == "aborted") ({ chat.useAsDraft(item.message) }) else null,
-            ),
-        )
+        is TranscriptItem.User -> {
+            val canSteerSession = state.session?.origin != "spawned" && state.session?.origin != "trigger"
+            val isSteering = item.message.steer || item.message.requestId in state.steeringRequests
+            val canSteer = canSteerSession && !item.message.isBrief && item.message.status == "pending" && !isSteering
+            UserBubble(
+                modifier = modifier,
+                message = item.message,
+                onLongPress = { onLongPress(item.message) },
+                highlighted = state.focus == item.message.id,
+                onOpenAttachment = { ref: AttachmentRef -> opener?.openFile(ref.fileId, ref.versionId) },
+                steering = isSteering,
+                agentName = agentName,
+                onClickReplyTo = chat::focusMessage,
+                actions = UserActions(
+                    onCopy = { onCopy(item.message.text) },
+                    onReply = if (item.message.canReference()) ({ onReply(item.message) }) else null,
+                    onEdit = if (item.message.editable && !state.busy) ({ onEdit(item.message) }) else null,
+                    onSwitchVersion = if ((item.message.versions?.count ?: 0) > 1 && !state.busy) ({ next -> chat.switchVersion(item.message, next) }) else null,
+                    onUseDraft = if (item.message.status == "aborted") ({ chat.useAsDraft(item.message) }) else null,
+                    onSteer = if (canSteer) ({ chat.steerMessage(item.message) }) else null,
+                    steeringInFlight = item.message.id in state.steeringMessageIds,
+                ),
+            )
+        }
         is TranscriptItem.Reply -> {
             val message = item.message
             val streaming = message.status == "streaming"
