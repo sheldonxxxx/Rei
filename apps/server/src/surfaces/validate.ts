@@ -4,7 +4,14 @@
 // it, and the size limits. Every error is one line the model can act on.
 
 import { compile, type Validator } from "@earendil-works/pi-schema";
-import { type A2uiComponent, type A2uiMessage, pointerGet, SURFACE_LIMITS, type SurfaceDataModel } from "@rei/protocol";
+import {
+  type A2uiComponent,
+  type A2uiMessage,
+  patternSupported,
+  pointerGet,
+  SURFACE_LIMITS,
+  type SurfaceDataModel,
+} from "@rei/protocol";
 import { A2UI_BASE, a2uiSchemas, reiCatalog1 } from "@rei/protocol/surface-schemas";
 
 type Json = Record<string, unknown>;
@@ -285,7 +292,12 @@ export function checkSurface(components: readonly A2uiComponent[], data: Surface
         new RegExp(pattern, "u");
       } catch {
         errors.push(`component "${c.id}": regex pattern ${JSON.stringify(pattern)} does not compile.`);
+        return;
       }
+      if (!patternSupported(pattern))
+        errors.push(
+          `component "${c.id}": regex pattern ${JSON.stringify(pattern)} uses a back-reference or an inline flag, or repeats too much. Rewrite it without them.`,
+        );
     });
     // Data bound to a data component must suit it when present (a feed may fill it later).
     for (const [prop, schema] of arrayProps(c.component)) {

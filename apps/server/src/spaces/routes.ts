@@ -10,7 +10,7 @@ import {
   type EvalContext,
   ensureSpacePairedSessionRoute,
   exportSpaceRoute,
-  failingChecks,
+  failingInside,
   getSpaceAccessRoute,
   getSpaceCanvasFrameRoute,
   getSpaceRevisionRoute,
@@ -39,7 +39,7 @@ import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
 import { canonicalJson } from "../policy/decision.ts";
 import { sameContext } from "../surfaces/context.ts";
-import { actionValidator, childRefs } from "../surfaces/validate.ts";
+import { actionValidator } from "../surfaces/validate.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { listBlueprints, resolveBlueprint } from "./blueprints.ts";
 import { buildCanvasFrameCsp, exportSpaceHtml, exportSpaceMarkdown, renderCanvasFrameDocument } from "./canvas.ts";
@@ -53,23 +53,6 @@ const CANVAS_ACTION_WINDOW_MS = 60_000;
 const CANVAS_ACTION_MAX_PER_WINDOW = 6;
 
 type Json = Record<string, unknown>;
-
-function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComponent[] {
-  const byId = new Map(components.map((c) => [c.id, c]));
-  const out: A2uiComponent[] = [];
-  const seen = new Set<string>();
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop() as string;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const c = byId.get(id);
-    if (!c) continue;
-    out.push(c);
-    stack.push(...childRefs(c).reverse());
-  }
-  return out;
-}
 
 function labelOf(components: readonly A2uiComponent[], id: string, ctx: EvalContext): string {
   const byId = new Map(components.map((c) => [c.id, c]));
@@ -125,7 +108,10 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
     const existingSessionId = detail.space.pairedSessionId;
     if (existingSessionId && !preferredAgentId) {
       const row = deps.store.sessions.getSessionRow(existingSessionId);
-      if (row && row.deleted_at === null && canWriteSpace(row.agent_id, spaceId)) {
+      // The paired chat belongs to the agent the owner chose. One left over from another agent is not used again.
+      const chosen = detail.space.pairedAgentId;
+      const otherAgent = row && chosen && row.agent_id !== chosen && canWriteSpace(chosen, spaceId);
+      if (row && row.deleted_at === null && !otherAgent && canWriteSpace(row.agent_id, spaceId)) {
         return { sessionId: row.id, agentId: row.agent_id };
       }
     }
@@ -385,11 +371,12 @@ export function spaceRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
       if (matched.length === 0) {
         throw badRequest("bad_action", "The action's values do not match its data model.");
       }
-      const scope = subtree(detail.components, source.id);
       let evalCtx: EvalContext | undefined;
       let firstFailures: string[] = [];
       for (const candidate of matched) {
-        const failures = scope.flatMap((comp) => failingChecks(comp as Json, candidate).map((m) => `${comp.id}: ${m}`));
+        const failures = failingInside(detail.components, source.id, candidate).flatMap((comp) =>
+          comp.messages.map((m) => `${comp.id}: ${m}`),
+        );
         if (failures.length === 0) {
           evalCtx = candidate;
           break;

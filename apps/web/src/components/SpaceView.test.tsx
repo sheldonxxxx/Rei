@@ -1,7 +1,8 @@
 import type { Agent, KnowledgePageDetail, SpaceDetail } from "@rei/protocol";
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
+import { ApiError } from "../api/client.ts";
 import { openMenu } from "../test/menu.ts";
 import { SpaceView } from "./SpaceView.tsx";
 
@@ -138,6 +139,10 @@ const knowledgeDetail: KnowledgePageDetail = {
   files: [],
   revisions: [],
 };
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("SpaceView", () => {
   it("renders catalog extensions, executes zero-LLM mutations without Sent badge, catches up, restores history, and edits agent access", async () => {
@@ -573,5 +578,178 @@ describe("SpaceView", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  const view = (api: object, over: Partial<Parameters<typeof SpaceView>[0]> = {}) => (
+    <SpaceView
+      api={api as Api}
+      spaceId="spc_1"
+      rev={0}
+      changedSpaceId={null}
+      agents={[agent(), agent("a2", "Helper")]}
+      defaultAgentId="a1"
+      onUnauthorized={() => {}}
+      onNavigateSession={() => {}}
+      {...over}
+    />
+  );
+  const twoTicks = (dataModel: SpaceDetail["dataModel"], over: Partial<SpaceDetail["space"]> = {}): SpaceDetail => ({
+    ...sampleSpace(over),
+    components: [
+      { id: "root", component: "Column", children: ["a", "b"] },
+      { id: "a", component: "CheckBox", label: "Tickets", value: { "@path": "/a" } },
+      { id: "b", component: "CheckBox", label: "Hotel", value: { "@path": "/b" } },
+    ],
+    dataModel,
+  });
+
+  it("saves two quick ticks, one after the other", async () => {
+    let now = twoTicks({ a: false, b: false });
+    const send: (() => void)[] = [];
+    const mutateSpace = vi.fn(async (_id: string, req: { baseRevision: number; path: string; value: unknown }) => {
+      await new Promise<void>((resolve) => send.push(resolve));
+      if (req.baseRevision !== now.space.revision) throw new ApiError(409, "stale_revision", "stale");
+      const revision = now.space.revision + 1;
+      now = twoTicks({ ...now.dataModel, [req.path.slice(1)]: req.value }, { revision, updatedAt: 5000 + revision });
+      return { space: now };
+    });
+    render(view({ getSpace: async () => ({ space: now }), mutateSpace }));
+    const box = (name: string) => screen.getByRole("checkbox", { name });
+    await screen.findByRole("checkbox", { name: "Tickets" });
+    fireEvent.click(box("Tickets"));
+    fireEvent.click(box("Hotel"));
+    await waitFor(() => expect(send).toHaveLength(1));
+    await act(async () => send[0]!());
+    await waitFor(() => expect(send).toHaveLength(2));
+    expect(box("Hotel").getAttribute("aria-checked")).toBe("true");
+    await act(async () => send[1]!());
+    expect(now.dataModel).toEqual({ a: true, b: true });
+    expect([box("Tickets"), box("Hotel")].map((b) => b.getAttribute("aria-checked"))).toEqual(["true", "true"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the newer of two answers that arrive out of order", async () => {
+    const answers: ((space: SpaceDetail) => void)[] = [];
+    const getSpace = () =>
+      new Promise((resolve) => {
+        answers.push((space) => resolve({ space }));
+      });
+    const { rerender } = render(view({ getSpace }));
+    const api = { getSpace };
+    rerender(view(api, { rev: 1 }));
+    rerender(view(api, { rev: 2 }));
+    await waitFor(() => expect(answers.length).toBeGreaterThan(1));
+    await act(async () => answers.at(-1)!(sampleSpace({ title: "Newest", revision: 9 })));
+    await act(async () => answers[0]!(sampleSpace({ title: "Older", revision: 4 })));
+    expect(screen.getByText("Newest")).toBeTruthy();
+  });
+
+  it("leaves an embedded Knowledge page alone while the Space is only drawn again, and never blanks it", async () => {
+    let answer: (page: KnowledgePageDetail) => void = () => {};
+    const getKnowledgePage = vi
+      .fn()
+      .mockResolvedValueOnce(knowledgeDetail)
+      .mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const getSpace = vi.fn().mockResolvedValue({ space: sampleSpace() });
+    const api = { getSpace, getKnowledgePage };
+    const { rerender } = render(view(api));
+    await screen.findByText("Keep this line");
+    rerender(view(api, { agents: [agent()] }));
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    expect(getKnowledgePage).toHaveBeenCalledTimes(1);
+
+    getSpace.mockResolvedValue({ space: sampleSpace({ revision: 4 }) });
+    rerender(view(api, { rev: 1 }));
+    await waitFor(() => expect(getKnowledgePage).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Keep this line")).toBeTruthy();
+    expect(screen.queryByText("Loading page…")).toBeNull();
+    await act(async () => answer({ ...knowledgeDetail, body: "## Notes\nNew line" }));
+    expect(screen.getByText("New line")).toBeTruthy();
+  });
+
+  it("leaves the old agent's chat when another agent is paired", async () => {
+    const paired = sampleSpace({ pairedAgentId: "a1", pairedSessionId: "ses_old" });
+    const updateSpace = vi.fn().mockResolvedValue({
+      space: sampleSpace({ pairedAgentId: "a2", pairedSessionId: null, updatedAt: 6000 }),
+    });
+    const ensureSpacePairedSession = vi.fn().mockResolvedValue({ sessionId: "ses_new", agentId: "a2" });
+    const sendMessage = vi.fn().mockResolvedValue({ messageId: "msg_1" });
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        addEventListener() {}
+        removeEventListener() {}
+        close() {}
+      },
+    );
+    const api = {
+      getSpace: async () => ({ space: paired }),
+      getKnowledgePage: async () => knowledgeDetail,
+      updateSpace,
+      ensureSpacePairedSession,
+      sendMessage,
+    };
+    render(view(api));
+    await screen.findByText("Project Tracker");
+    openMenu(screen.getByRole("button", { name: "Space options" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Details & tags" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Paired agent"), { target: { value: "a2" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.change(await screen.findByLabelText("Message Helper"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(ensureSpacePairedSession).toHaveBeenCalledWith("spc_1", { agentId: "a2" }));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith("ses_new", expect.any(String), "Hello"));
+  });
+
+  it("says inside the dialog when a feed, a revision or the access list does not work", async () => {
+    const no = (text: string) => vi.fn().mockRejectedValue(new ApiError(502, "bad_gateway", text));
+    const feed = {
+      id: "feed_1",
+      spaceId: "spc_1",
+      targetPath: "/feed",
+      sourceKind: "connector_tool" as const,
+      config: { tool: "list" },
+      intervalSec: 900,
+      status: "idle" as const,
+      lastSyncedAt: null,
+      lastError: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const refreshSpaceFeed = no("The connector did not answer.");
+    const api = {
+      getSpace: async () => ({ space: { ...sampleSpace(), feeds: [feed] } }),
+      getKnowledgePage: async () => knowledgeDetail,
+      getConnectors: async () => ({ connectors: [] }),
+      refreshSpaceFeed,
+      deleteSpaceFeed: no("The feed was not removed."),
+      restoreSpaceRevision: no("That revision could not be restored."),
+      getSpaceAccess: no("The access list did not load."),
+    };
+    render(view(api));
+    await screen.findByText("Project Tracker");
+    const open = async (item: RegExp) => {
+      openMenu(screen.getByRole("button", { name: "Space options" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+      return within(await screen.findByRole("dialog"));
+    };
+    const close = async () => {
+      fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    let dialog = await open(/Feeds/);
+    fireEvent.click(dialog.getByRole("button", { name: "Refresh" }));
+    expect(await dialog.findByText("The connector did not answer.")).toBeTruthy();
+    fireEvent.click(dialog.getByRole("button", { name: "Remove" }));
+    expect(await dialog.findByText("The feed was not removed.")).toBeTruthy();
+    await close();
+    dialog = await open(/Revision history/);
+    fireEvent.click(dialog.getByRole("button", { name: "Restore" }));
+    expect(await dialog.findByText("That revision could not be restored.")).toBeTruthy();
+    await close();
+    dialog = await open(/Agent access/);
+    expect(await dialog.findByText("The access list did not load.")).toBeTruthy();
   });
 });

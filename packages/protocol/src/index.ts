@@ -45,6 +45,7 @@ export type {
   LibraryList,
   LibraryVersion,
 } from "./library.ts";
+export { patternSupported } from "./linear-regex.ts";
 export * from "./mcp-result.ts";
 export * from "./memory.ts";
 export * from "./network.ts";

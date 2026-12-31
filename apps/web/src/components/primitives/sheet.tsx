@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
 import { Dialog as SheetPrimitive } from "radix-ui";
 import * as React from "react";
 import { Button } from "@/components/primitives/button";
+import { RememberOpener } from "@/components/primitives/dialog-opener.tsx";
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />;
@@ -41,9 +42,7 @@ function SheetContent({
   side?: "top" | "right" | "bottom" | "left";
   showCloseButton?: boolean;
 }) {
-  const [opener] = React.useState(() =>
-    document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  const opener = React.useRef<HTMLElement | null>(null);
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -51,9 +50,9 @@ function SheetContent({
         data-slot="sheet-content"
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented && opener?.isConnected) {
+          if (!event.defaultPrevented && opener.current?.isConnected) {
             event.preventDefault();
-            opener.focus();
+            opener.current.focus();
           }
         }}
         data-side={side}
@@ -63,6 +62,7 @@ function SheetContent({
         )}
         {...props}
       >
+        <RememberOpener into={opener} />
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>

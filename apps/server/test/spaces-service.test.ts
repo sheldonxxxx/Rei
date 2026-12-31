@@ -244,4 +244,56 @@ describe("SpaceService & JSON-Pointer mutations", () => {
       canvasHtml: "<p>First</p>",
     });
   });
+
+  it("makes no revision for an edit that changes nothing", async () => {
+    server = await startSignedIn();
+    const spaces = new SpaceService(server.host.plane.store);
+    const id = spaces.create({ title: "Loop", dataModel: { n: 1 }, context: USER }).space.id;
+    const again = { op: "set" as const, path: "/n", value: 1 };
+    const same = spaces.mutate(id, { requestId: "same", baseRevision: 1, ...again });
+    expect(same.space.revision).toBe(1);
+    expect(same.revisions).toHaveLength(1);
+    expect(spaces.mutate(id, { requestId: "same", baseRevision: 1, ...again }).space.revision).toBe(1);
+    expect(spaces.mutate(id, { requestId: "new", baseRevision: 1, ...again, value: 2 }).space.revision).toBe(2);
+  });
+
+  it("refuses an agent's update to an archived Space unless the same update makes it active", async () => {
+    server = await startSignedIn();
+    const spaces = new SpaceService(server.host.plane.store);
+    const AGENT = { actorKind: "agent", actorId: null } as const;
+    const id = spaces.create({ title: "Frozen", dataModel: { n: 1 }, context: USER }).space.id;
+    spaces.updateMetadata(id, { status: "archived" });
+    expect(() => spaces.update(id, { baseRevision: 1, dataModel: { n: 2 }, context: AGENT })).toThrow(/archived/);
+    expect(() => spaces.update(id, { baseRevision: 1, status: "archived", tags: ["x"], context: AGENT })).toThrow(
+      /archived/,
+    );
+    expect(spaces.get(id).dataModel).toEqual({ n: 1 });
+    const back = spaces.update(id, { baseRevision: 1, status: "active", dataModel: { n: 2 }, context: AGENT });
+    expect([back.space.status, back.space.revision, back.dataModel]).toEqual(["active", 2, { n: 2 }]);
+  });
+
+  it("keeps a Canvas's written summary until another is written, and brings it back with a revision", async () => {
+    server = await startSignedIn();
+    const spaces = new SpaceService(server.host.plane.store);
+    const canvas = { viewKind: "canvas" as const, canvasHtml: "<p>1</p>", dataModel: { n: 1 }, context: USER };
+    const id = spaces.create({ title: "Budget", ...canvas, fallback: "Written summary" }).space.id;
+    const fallbackAfter = (input: object) =>
+      spaces.update(id, { baseRevision: spaces.get(id).space.revision, context: USER, ...input }).fallback;
+    expect(fallbackAfter({ tags: ["home"] })).toBe("Written summary");
+    expect(fallbackAfter({ title: "Budget 2027", canvasHtml: "<p>2</p>" })).toBe("Written summary");
+    expect(fallbackAfter({ dataOps: [{ op: "set", path: "/n", value: 2 }] })).toBe("Written summary");
+    expect(fallbackAfter({ fallback: "Second summary" })).toBe("Second summary");
+    expect(spaces.updateMetadata(id, { title: "Budget 2028" }).fallback).toBe("Second summary");
+    expect(spaces.restoreRevision(id, 2, USER).fallback).toBe("Written summary");
+
+    // One made from the title and data follows them, in the owner's direct edits too.
+    const made = spaces.create({ title: "Made", ...canvas }).space.id;
+    expect(spaces.get(made).fallback).toContain('"n": 1');
+    const edit = { requestId: "e", baseRevision: 1, op: "set" as const, path: "/n", value: 7 };
+    expect(spaces.mutate(made, edit).fallback).toContain('"n": 7');
+    const renamed = spaces.updateMetadata(made, { title: "Renamed" }).fallback;
+    expect(renamed.startsWith("Renamed")).toBe(true);
+    expect(renamed).toContain('"n": 7');
+    expect(spaces.restoreRevision(made, 1, USER).fallback).toContain('"n": 1');
+  });
 });

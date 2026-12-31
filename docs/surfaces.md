@@ -50,7 +50,7 @@ The catalog id is Rei-owned (for example `rei/catalog/1`).
 - **Rei components:** Table, Chart, Map, Timeline, Gallery, Links, plus new **Progress** (bar and status) and **Steps** (a multi-step form or checklist).
 - **Web implementations:** `apps/web/src/components/surface/` (the engine is `SurfaceView.tsx`). The schemas are in `packages/protocol/src/surfaces*.ts`; the server checks in `apps/server/src/surfaces/`.
 
-Each component declares its props, its limits, its local checks (required, min/max, pattern) and how it contributes to the fallback.
+Each component declares its props, its limits, its local checks (required, min/max, pattern; a pattern may not use back-references or inline flags, so that testing it stays quick) and how it contributes to the fallback.
 
 ## Tools
 

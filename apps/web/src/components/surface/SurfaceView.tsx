@@ -8,6 +8,7 @@ import {
   absolutePath,
   type EvalContext,
   failingChecks,
+  failingInside,
   pointerGet,
   pointerSet,
   resolveContext,
@@ -20,7 +21,7 @@ import {
   type SurfaceData,
 } from "@rei/protocol";
 import type { ReactNode } from "react";
-import { Component, createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -31,6 +32,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitive
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import { ApiError, describeError } from "../../api/client.ts";
 import { newId } from "../../lib/id.ts";
+import { keepLocalInput, type LocalInput, type LocalInputs, sentPaths, withoutSent } from "../../lib/localInput.ts";
+import { ErrorBoundary } from "../ErrorBoundary.tsx";
 import type { IconName } from "../Icon.tsx";
 import { Icon } from "../Icon.tsx";
 import { InlineAlert } from "../InlineAlert.tsx";
@@ -58,38 +61,6 @@ export const canDraw = (surface: Surface): boolean =>
   SURFACE_CATALOGS.some(
     (c) => c.catalogId === surface.message?.createSurface.catalogId && c.protocolVersion === surface.protocolVersion,
   );
-
-/** The ids a component refers to: children (or a template), child, tabs and form steps. */
-export function childRefs(c: A2uiComponent): string[] {
-  const out: string[] = [];
-  const ch = c.children;
-  if (Array.isArray(ch)) for (const x of ch) if (typeof x === "string") out.push(x);
-  if (ch && typeof ch === "object" && !Array.isArray(ch) && typeof (ch as Json).componentId === "string")
-    out.push((ch as Json).componentId as string);
-  if (typeof c.child === "string") out.push(c.child);
-  for (const key of ["tabs", "steps"] as const) {
-    const list = c[key];
-    if (Array.isArray(list)) for (const t of list as Json[]) if (typeof t.child === "string") out.push(t.child);
-  }
-  return out;
-}
-
-/** Components in a subtree, the root first (templates are walked once, without their items). */
-function subtree(byId: ReadonlyMap<string, A2uiComponent>, rootId: string): A2uiComponent[] {
-  const out: A2uiComponent[] = [];
-  const seen = new Set<string>();
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop() as string;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const c = byId.get(id);
-    if (!c) continue;
-    out.push(c);
-    stack.push(...childRefs(c).reverse());
-  }
-  return out;
-}
 
 const STATE_LABEL: Partial<Record<Surface["state"], { icon: IconName; text: string; tip: string }>> = {
   frozen: {
@@ -158,30 +129,21 @@ export function SurfaceView({ surface, hideHeader = false }: { surface: Surface;
       {surface.state === "removed" || !drawable ? (
         fallback
       ) : (
-        <SafeSurface fallback={fallback}>
+        // A surface that throws while drawing (a shape the checks let through) shows its text instead of taking the chat
+        // down, until its next revision.
+        <ErrorBoundary fallback={fallback} resetKey={`${surface.surfaceId}@${surface.revision}`}>
           <SurfaceBody key={surface.surfaceId} surface={surface} />
-        </SafeSurface>
+        </ErrorBoundary>
       )}
     </section>
   );
-}
-
-/** A surface that throws while drawing (a shape the checks let through) shows its text instead of taking the chat down. */
-class SafeSurface extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
 }
 
 interface Engine {
   surface: Surface;
   byId: ReadonlyMap<string, A2uiComponent>;
   data: SurfaceData;
-  set: (path: string, value: unknown) => void;
+  set: (path: string, value: unknown, input: LocalInput) => void;
   interactive: boolean;
   canSendAction: boolean;
   /** Zero-LLM direct mutation handle from SurfaceContext. */
@@ -228,13 +190,20 @@ function SurfaceBody({ surface }: { surface: Surface }) {
   const dataRef = useRef(data);
   dataRef.current = data;
   const revisionRef = useRef(surface.revision);
+  const serverRef = useRef((message.dataModel ?? {}) as SurfaceData);
+  const inputs = useRef<LocalInputs>(new Map());
   useEffect(() => {
     if (surface.revision !== revisionRef.current) {
       revisionRef.current = surface.revision;
-      setData((message.dataModel ?? {}) as SurfaceData);
-      setShown(new Set());
+      const next = (message.dataModel ?? {}) as SurfaceData;
+      const merged = keepLocalInput(inputs.current, dataRef.current, serverRef.current, next, byId);
+      serverRef.current = next;
+      inputs.current = merged.inputs;
+      setData(merged.data);
+      const keys = new Set([...merged.inputs.values()].map((i) => i.key));
+      setShown((s) => new Set([...s].filter((key) => keys.has(key))));
     }
-  }, [surface.revision, message.dataModel]);
+  }, [surface.revision, message.dataModel, byId]);
 
   const engine: Engine = {
     surface,
@@ -249,53 +218,74 @@ function SurfaceBody({ surface }: { surface: Surface }) {
     deferWebImages: ctx.deferWebImages,
     shown,
     base,
-    set: (path, value) => setData((d) => pointerSet(d, path, value)),
+    set: (path, value, input) => {
+      const next = new Map(inputs.current);
+      if (JSON.stringify(value) === JSON.stringify(pointerGet(serverRef.current, path))) next.delete(path);
+      else next.set(path, input);
+      inputs.current = next;
+      setData((d) => pointerSet(d, path, value));
+    },
     touch: (ids) => setShown((s) => new Set([...s, ...ids])),
     send: async (sourceId, event, scope, index) => {
-      const now = dataRef.current;
-      const evalCtx: EvalContext = {
-        data: now,
-        ...(scope !== undefined ? { scope } : {}),
-        ...(index !== undefined ? { index } : {}),
-      };
-      const eventName = String(event.name ?? "");
-      if (eventName === "rei:mutate" && ctx.mutate) {
-        const raw = (event.context ?? {}) as Json;
-        const op = String(resolveDynamic(raw.op, evalCtx) ?? raw.op ?? "") as SpaceDataOpKind;
-        const rawPath = resolveDynamic(raw.path, evalCtx) ?? raw.path;
-        const path = absolutePath(String(rawPath ?? ""), scope);
-        const value = raw.value !== undefined ? resolveDeep(raw.value, evalCtx) : undefined;
-        const rawClear =
-          raw.clearPath !== undefined ? (resolveDynamic(raw.clearPath, evalCtx) ?? raw.clearPath) : undefined;
-        const clearPath = typeof rawClear === "string" && rawClear ? absolutePath(rawClear, scope) : undefined;
-        await ctx.mutate({
-          op,
-          path,
-          ...(value !== undefined ? { value } : {}),
-          ...(clearPath ? { clearPath } : {}),
-        });
-        return;
+      // What this sends is no longer unsent input, so the revision it leads to may clear it. When it fails, it is again.
+      const unsent = inputs.current;
+      const clears = (event.context as Json | undefined)?.clearPath;
+      inputs.current = withoutSent(unsent, [
+        ...sentPaths(event.context, scope),
+        ...(typeof clears === "string" ? [absolutePath(clears, scope)] : []),
+      ]);
+      try {
+        await deliver(sourceId, event, scope, index);
+      } catch (error) {
+        inputs.current = new Map([...unsent, ...inputs.current]);
+        throw error;
       }
-      if (!ctx.sendAction) return;
-      const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, evalCtx) : "";
-      await ctx.sendAction(surface, {
-        requestId: newId(),
-        revision: surface.revision,
-        dataModel: now,
-        action: {
-          version: "1.0",
-          action: {
-            name: eventName,
-            surfaceId: surface.surfaceId,
-            sourceComponentId: sourceId,
-            timestamp: new Date().toISOString(),
-            context: resolveContext(event.context, evalCtx),
-            ...(userMessage ? { userMessage } : {}),
-          },
-        },
-      });
     },
   };
+  async function deliver(sourceId: string, event: Json, scope?: string, index?: number) {
+    const now = dataRef.current;
+    const evalCtx: EvalContext = {
+      data: now,
+      ...(scope !== undefined ? { scope } : {}),
+      ...(index !== undefined ? { index } : {}),
+    };
+    const eventName = String(event.name ?? "");
+    if (eventName === "rei:mutate" && ctx.mutate) {
+      const raw = (event.context ?? {}) as Json;
+      const op = String(resolveDynamic(raw.op, evalCtx) ?? raw.op ?? "") as SpaceDataOpKind;
+      const rawPath = resolveDynamic(raw.path, evalCtx) ?? raw.path;
+      const path = absolutePath(String(rawPath ?? ""), scope);
+      const value = raw.value !== undefined ? resolveDeep(raw.value, evalCtx) : undefined;
+      const rawClear =
+        raw.clearPath !== undefined ? (resolveDynamic(raw.clearPath, evalCtx) ?? raw.clearPath) : undefined;
+      const clearPath = typeof rawClear === "string" && rawClear ? absolutePath(rawClear, scope) : undefined;
+      await ctx.mutate({
+        op,
+        path,
+        ...(value !== undefined ? { value } : {}),
+        ...(clearPath ? { clearPath } : {}),
+      });
+      return;
+    }
+    if (!ctx.sendAction) return;
+    const userMessage = event.userMessage !== undefined ? resolveText(event.userMessage, evalCtx) : "";
+    await ctx.sendAction(surface, {
+      requestId: newId(),
+      revision: surface.revision,
+      dataModel: now,
+      action: {
+        version: "1.0",
+        action: {
+          name: eventName,
+          surfaceId: surface.surfaceId,
+          sourceComponentId: sourceId,
+          timestamp: new Date().toISOString(),
+          context: resolveContext(event.context, evalCtx),
+          ...(userMessage ? { userMessage } : {}),
+        },
+      },
+    });
+  }
   return (
     <EngineContext.Provider value={engine}>
       <div className="srf-body">
@@ -716,7 +706,7 @@ function InputNode({ c, scope, index }: { c: A2uiComponent; scope?: string | und
   const value = resolveDynamic(c.value, ctx);
   const disabled = !e.interactive || !binding;
   const set = (v: unknown) => {
-    if (binding) e.set(binding, v);
+    if (binding) e.set(binding, v, { componentId: c.id, binding: String((c.value as Json)["@path"]), key });
   };
   const errors = e.shown.has(key) || e.shown.has(c.id) ? failingChecks(c as Json, ctx) : [];
   const label = c.label !== undefined ? resolveText(c.label, ctx) : "";
@@ -1012,7 +1002,9 @@ function StepsForm({
   const e = useEngine();
   const ctxValue = useSurfaceContext();
   const steps = Array.isArray(c.steps) ? (c.steps as Json[]) : [];
-  const [at, setAt] = useState(0);
+  const [reached, setAt] = useState(0);
+  // A revision can take steps away.
+  const at = Math.max(0, Math.min(reached, steps.length - 1));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentNow, setSentNow] = useState(false);
@@ -1029,12 +1021,12 @@ function StepsForm({
   const failingIn = (i: number) => {
     const child = steps[i]?.child;
     if (typeof child !== "string") return [];
-    return subtree(e.byId, child).filter((x) => failingChecks(x as Json, { data: e.data }).length > 0);
+    return failingInside([...e.byId.values()], child, ctx).map((bad) => `${bad.ctx.scope ?? ""}#${bad.id}`);
   };
-  const reveal = (bad: A2uiComponent[]) => {
-    e.touch(bad.map((b) => b.id));
-    const first = bad[0];
-    if (first) setTimeout(() => document.getElementById(`${e.base}-#${first.id}`)?.focus(), 0);
+  /** Shows what is wrong with these inputs (as InputNode names them) and goes to the first. */
+  const reveal = (bad: string[]) => {
+    e.touch(bad);
+    setTimeout(() => document.getElementById(`${e.base}-${bad[0]}`)?.focus(), 0);
   };
   const next = () => {
     const bad = failingIn(at);
@@ -1053,7 +1045,7 @@ function StepsForm({
     setBusy(true);
     setError(null);
     try {
-      await e.send(c.id, event);
+      await e.send(c.id, event, scope, index);
       setSentNow(true);
     } catch (err) {
       setError(actionError(err));
@@ -1063,7 +1055,7 @@ function StepsForm({
   }
 
   if (sent) {
-    const values = resolveContext(event?.context, { data: e.data });
+    const values = resolveContext(event?.context, ctx);
     return (
       <UiFrame kind="form" title={title}>
         <p className="ui-submitted" role="status">

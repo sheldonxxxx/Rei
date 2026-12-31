@@ -47,7 +47,7 @@ A Space is a persistent, interactive workspace that stays alive across chats. Ch
 - Communicate with Rei through `window.rei` (never `localStorage` or direct `fetch`; `connect-src 'none'` is enforced):
   - `await window.rei.getData()` / `await window.rei.onData((data, rev) => ...)`
   - `await window.rei.mutate(op, path, value?, clearPath?)`
-  - `await window.rei.action(name, context?)`
+  - `await window.rei.action(name, context?)` starts the agent. It works only within 5 seconds of a click, tap or key press in the Canvas, once for each: call it from a button's handler, never on load, on a timer or from `onData`, and show the user its error. `mutate` works at any time.
   - `window.rei.openLink(url)`
   - `await window.rei.getFileUrl(ref)`
   - `window.rei.getTheme()` / `window.rei.onTheme((theme) => ...)`

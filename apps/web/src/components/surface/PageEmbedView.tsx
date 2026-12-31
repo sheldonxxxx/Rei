@@ -49,6 +49,8 @@ export function PageEmbedView({ props }: { props: PageEmbedProps }) {
       return;
     }
     let alive = true;
+    // The page on screen stays while it is read again.
+    setPage((shown) => (shown?.page.id === props.pageId ? shown : null));
     setLoading(true);
     setError(null);
     void loader(props.pageId)
@@ -92,7 +94,7 @@ export function PageEmbedView({ props }: { props: PageEmbedProps }) {
             {props.section ? <span className="text-muted-foreground">· {props.section}</span> : null}
           </a>
         </div>
-        {loading ? (
+        {loading && !page ? (
           <p className="srf-caption">Loading page…</p>
         ) : error ? (
           <p className="srf-caption">{error}</p>

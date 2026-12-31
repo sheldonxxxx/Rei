@@ -82,6 +82,9 @@ export const SurfacesDoc = defineDoc<SurfacesState & JsonObject>({
 
 const clone = <T>(v: T): T => (v === undefined ? v : (JSON.parse(JSON.stringify(v)) as T));
 
+/** Whether a missing parent of this key is a list: one starts at its first item, and "2026" is a name. */
+const startsList = (key: string) => key === "0" || key === "-";
+
 /** Sets (or with `null`, deletes) the value at a JSON Pointer, returning a new data model. */
 export function setPointer(data: SurfaceDataModel, path: string | undefined, value: unknown): SurfaceDataModel {
   if (path === undefined || path === "" || path === "/") {
@@ -98,11 +101,26 @@ export function setPointer(data: SurfaceDataModel, path: string | undefined, val
     throw new Error(`Data path "${path}" is not allowed.`);
   const root = clone(data);
   let node: Record<string, unknown> | unknown[] = root;
+  // An index far past the end would make a list of millions of empty items, so a list only grows by its next item.
+  const checkIndex = (key: string) => {
+    if (!Array.isArray(node)) return;
+    if (!/^(0|[1-9]\d*)$/.test(key))
+      throw new Error(`Data path "${path}" goes into a list at "${key}"; use an index, or "-" to append.`);
+    if (Number(key) > node.length)
+      throw new Error(`Data path "${path}" is past the end of a list with ${node.length} items; use "-" to append.`);
+  };
   for (let i = 0; i < keys.length - 1; i++) {
     const key = keys[i] as string;
+    if (Array.isArray(node) && key === "-") {
+      const created = startsList(keys[i + 1] as string) ? [] : {};
+      node.push(created);
+      node = created;
+      continue;
+    }
+    checkIndex(key);
     const next = (node as Record<string, unknown>)[key];
     if (next === null || typeof next !== "object") {
-      const created = /^\d+$/.test(keys[i + 1] as string) ? [] : {};
+      const created = startsList(keys[i + 1] as string) ? [] : {};
       (node as Record<string, unknown>)[key] = created;
       node = created;
     } else node = next as Record<string, unknown>;
@@ -112,7 +130,10 @@ export function setPointer(data: SurfaceDataModel, path: string | undefined, val
     if (Array.isArray(node) && /^\d+$/.test(last)) node.splice(Number(last), 1);
     else delete (node as Record<string, unknown>)[last];
   } else if (Array.isArray(node) && last === "-") node.push(clone(value));
-  else (node as Record<string, unknown>)[last] = clone(value);
+  else {
+    checkIndex(last);
+    (node as Record<string, unknown>)[last] = clone(value);
+  }
   return root;
 }
 

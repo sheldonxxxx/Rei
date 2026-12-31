@@ -2,6 +2,8 @@ import {
   type A2uiComponent,
   componentEvalContexts,
   failingChecks,
+  failingInside,
+  patternSupported,
   pointerSet,
   resolveContext,
   resolveDynamic,
@@ -297,5 +299,92 @@ describe("componentEvalContexts", () => {
       },
     ]);
     expect(componentEvalContexts(components, { groups: [] }, "btn")).toEqual([]);
+  });
+});
+
+describe("list paths", () => {
+  it("grows a list only by its next item, and makes an object for a missing parent named by a number", () => {
+    const data = { rows: [{ n: 1 }] };
+    expect(setPointer(data, "/rows/1", { n: 2 }).rows).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(setPointer(data, "/rows/-/n", 2).rows).toEqual([{ n: 1 }, { n: 2 }]);
+    for (const path of ["/rows/2", "/rows/4000000000", "/rows/4000000000/n", "/rows/x", "/rows/length"])
+      expect(() => setPointer(data, path, 1), path).toThrow(/list/);
+    expect(setPointer({}, "/years/2026/total", 5)).toEqual({ years: { "2026": { total: 5 } } });
+    expect(setPointer({}, "/rows/0/n", 5)).toEqual({ rows: [{ n: 5 }] });
+    expect(pointerSet({}, "/years/2026", 5)).toEqual({ years: { "2026": 5 } });
+  });
+});
+
+describe("text patterns in checks", () => {
+  const matches = (pattern: string, value: string) =>
+    failingChecks(
+      { "@checks": [{ condition: { "@call": "regex", args: { value: { "@path": "/v" }, pattern } }, message: "no" }] },
+      { data: { v: value } },
+    ).length === 0;
+
+  it("answers at once where trying every way in turn would take minutes", () => {
+    const started = performance.now();
+    expect(matches("^([a-zA-Z0-9]+\\s?)*$", `${"a".repeat(5_000)}!`)).toBe(false);
+    expect(matches("^(a|a)*$", `${"a".repeat(5_000)}!`)).toBe(false);
+    expect(matches("^([a-zA-Z0-9]+\\s?)*$", "two words")).toBe(true);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it("gives RegExp's answer for the syntax checks use", () => {
+    const patterns = [
+      "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "^(?=.*\\d)(?=.*[a-z]).{4,}$",
+      "^(?!admin$)\\w+$",
+      "\\bcat\\b",
+      "^\\+?\\d{1,3}[ -]?\\d{3,}$",
+      "^(?:yes|no|)$",
+      "^[^\\]\\s]{2}$",
+      "^.$",
+      "^\\u{1F600}+$",
+      "(ab?c*){2,3}$",
+      "^$",
+    ];
+    const texts = ["", "my-slug", "my--slug", "a1b2", "admin", "admins", "a cat sat", "concat", "+886 912345", "yes"];
+    texts.push("maybe", "ab", "a]", "\n", "😀", "😀😀", "abcab", "ac", "ABC");
+    for (const pattern of patterns)
+      for (const text of texts)
+        expect(matches(pattern, text), `${pattern} on ${JSON.stringify(text)}`).toBe(
+          new RegExp(pattern, "u").test(text),
+        );
+  });
+
+  it("refuses a pattern it cannot follow when the surface is written", () => {
+    expect(patternSupported("(a)\\1")).toBe(false);
+    expect(patternSupported("((a{100}){100}){100}")).toBe(false);
+    const field = (pattern: string) => [
+      C("root", "TextField", {
+        label: "Code",
+        value: { "@path": "/v" },
+        "@checks": [{ condition: { "@call": "regex", args: { value: { "@path": "/v" }, pattern } }, message: "no" }],
+      }),
+    ];
+    expect(checkSurface(field("(a)\\1"), {}).join()).toContain("back-reference");
+    expect(checkSurface(field("^([a-z]+\\s?)*$"), {})).toEqual([]);
+  });
+});
+
+describe("checks inside a repeated template", () => {
+  const components = [
+    C("root", "Steps", { steps: [{ title: "Order", child: "rows" }] }),
+    C("rows", "Column", { children: { componentId: "row", path: "/items" } }),
+    C("row", "Column", { children: ["qty"] }),
+    C("qty", "TextField", {
+      value: { "@path": "qty" },
+      "@checks": [{ condition: { "@call": "required", args: { value: { "@path": "qty" } } }, message: "Enter one" }],
+    }),
+  ];
+  it("looks each field up in its own row", () => {
+    const at = (items: unknown) => failingInside(components, "root", { data: { items } });
+    expect(at([{ qty: "1" }, { qty: "2" }])).toEqual([]);
+    const bad = at([{ qty: "1" }, { qty: "" }]);
+    expect(bad.map((b) => [b.id, b.ctx.scope, b.ctx.index, b.messages])).toEqual([
+      ["qty", "/items/1", 1, ["Enter one"]],
+    ]);
+    expect(at(undefined)).toEqual([]);
   });
 });

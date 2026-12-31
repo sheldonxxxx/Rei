@@ -2,6 +2,8 @@
 // functions (required, regex, length, numeric, email, formatString, and, or, not) and the `@index` system function.
 // Pure and renderer-local, so the web renderer and the server's action check give the same answer.
 
+import { testPattern } from "./linear-regex.ts";
+
 export type SurfaceData = Record<string, unknown>;
 
 export interface EvalContext {
@@ -47,7 +49,7 @@ export function pointerSet(data: SurfaceData, pointer: string, value: unknown): 
       ? [...node]
       : node && typeof node === "object"
         ? { ...(node as Record<string, unknown>) }
-        : /^\d+$/.test(key)
+        : key === "0" // a list starts at 0; "2026" is a name
           ? []
           : {};
     (base as Record<string, unknown>)[key] =
@@ -115,12 +117,7 @@ function callFunction(name: string, args: Json, ctx: EvalContext): unknown {
     }
     case "regex": {
       const v = toText(arg("value"));
-      const pattern = typeof args.pattern === "string" ? args.pattern : "";
-      try {
-        return new RegExp(pattern, "u").test(v);
-      } catch {
-        return false;
-      }
+      return testPattern(typeof args.pattern === "string" ? args.pattern : "", v);
     }
     case "length": {
       const n = toText(arg("value")).length;
@@ -284,5 +281,46 @@ export function componentEvalContexts(
   };
 
   walk("root", undefined, undefined, 0);
+  return out;
+}
+
+/** A component whose checks fail, where it is drawn. */
+export interface FailingComponent {
+  id: string;
+  ctx: EvalContext;
+  messages: string[];
+}
+
+/**
+ * The components in a subtree whose `@checks` fail, in reading order. A repeated template is checked once per item with
+ * that item's scope, exactly as it is drawn, so a field bound to `qty` is looked up in its own row.
+ */
+export function failingInside(
+  components: readonly ComponentNode[],
+  rootId: string,
+  ctx: EvalContext,
+  limits: { maxDepth?: number; maxInstances?: number } = {},
+): FailingComponent[] {
+  const byId = new Map(components.map((c) => [c.id, c]));
+  const maxDepth = limits.maxDepth ?? 40;
+  const maxInstances = limits.maxInstances ?? 20_000;
+  const out: FailingComponent[] = [];
+  let visited = 0;
+  const walk = (id: string, at: EvalContext, depth: number) => {
+    const c = byId.get(id);
+    if (!c || depth > maxDepth || ++visited > maxInstances) return;
+    const messages = failingChecks(c as unknown as Json, at);
+    if (messages.length > 0) out.push({ id, ctx: at, messages });
+    const template = c.children && !Array.isArray(c.children) ? (c.children as Json) : undefined;
+    if (template && typeof template.componentId === "string" && typeof template.path === "string") {
+      const base = absolutePath(template.path, at.scope);
+      const items = pointerGet(at.data, base);
+      if (Array.isArray(items))
+        for (let i = 0; i < items.length; i++)
+          walk(template.componentId, { data: at.data, scope: `${base === "/" ? "" : base}/${i}`, index: i }, depth + 1);
+    }
+    for (const ref of staticChildRefs(template ? { ...c, children: undefined } : c)) walk(ref, at, depth + 1);
+  };
+  walk(rootId, ctx, 0);
   return out;
 }

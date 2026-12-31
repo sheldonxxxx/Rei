@@ -456,4 +456,77 @@ describe("Space HTTP routes, direct mutations, paired chat dispatch & access API
     });
     expect(bad.status).toBe(400);
   });
+
+  it("sends the form of a step with a field per list item, and refuses one with an empty row", async () => {
+    server = await startSignedIn();
+    const created = await server.client.post("/api/spaces", {
+      title: "Order",
+      components: [
+        {
+          id: "root",
+          component: "Steps",
+          steps: [{ title: "Quantities", child: "rows" }],
+          action: { event: { name: "order", context: { items: { "@path": "/items" } } } },
+        },
+        { id: "rows", component: "Column", children: { componentId: "qty", path: "/items" } },
+        {
+          id: "qty",
+          component: "TextField",
+          label: { "@path": "name" },
+          value: { "@path": "qty" },
+          "@checks": [
+            { condition: { "@call": "required", args: { value: { "@path": "qty" } } }, message: "Enter one" },
+          ],
+        },
+      ],
+      dataModel: { items: [{ name: "Tea", qty: "" }] },
+    });
+    const spaceId = created.body.space.space.id as string;
+    const send = (requestId: string, qty: string) => {
+      const items = [{ name: "Tea", qty }];
+      return server!.client.post(`/api/spaces/${spaceId}/actions`, {
+        requestId,
+        revision: 1,
+        action: {
+          version: "1.0",
+          action: {
+            name: "order",
+            surfaceId: spaceId,
+            sourceComponentId: "root",
+            timestamp: new Date().toISOString(),
+            context: { items },
+          },
+        },
+        dataModel: { items },
+      });
+    };
+    expect((await send("order_empty", "")).status).toBe(400);
+    expect((await send("order_full", "2")).status).toBe(200);
+  });
+
+  it("starts another paired chat when the Space gets another agent", async () => {
+    server = await startSignedIn();
+    const other = (await server.client.post("/api/agents", { name: "Second", avatar: "bot:default" })).body.agent
+      .id as string;
+    const spaceId = (await server.client.post("/api/spaces", { title: "Shared" })).body.space.space.id as string;
+    const pair = async () => (await server!.client.post(`/api/spaces/${spaceId}/paired-session`, {})).body;
+    const first = await pair();
+    expect(first.agentId).not.toBe(other);
+    expect((await pair()).sessionId).toBe(first.sessionId);
+
+    const same = await server.client.call("PATCH", `/api/spaces/${spaceId}`, {
+      body: { pairedAgentId: first.agentId, tags: ["x"] },
+    });
+    expect(same.body.space.space.pairedSessionId).toBe(first.sessionId);
+
+    const changed = await server.client.call("PATCH", `/api/spaces/${spaceId}`, { body: { pairedAgentId: other } });
+    expect(changed.body.space.space.pairedSessionId).toBeNull();
+    const second = await pair();
+    expect(second.agentId).toBe(other);
+    expect(second.sessionId).not.toBe(first.sessionId);
+
+    // A Space left with the old agent's chat (changed before this was fixed) moves to the chosen agent too.
+    server.host.plane.store.db.run("UPDATE spaces SET paired_session_id = ? WHERE id = ?", first.sessionId, spaceId);
+    expect((await pair()).agentId).toBe(other);
+  });
 });

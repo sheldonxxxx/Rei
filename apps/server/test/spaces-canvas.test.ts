@@ -583,4 +583,89 @@ describe("Tier 2 Canvas Spaces: validation, migration, tools, actions & /demo ca
       }),
     ).toThrow(/bytes/i);
   });
+
+  /** Runs the page's own bridge in a small stand-in window, as the only frame or inside Rei's web app. */
+  function runBridge(place: "alone" | "framed") {
+    const detail = {
+      space: { title: "Clicks", status: "active" },
+      canvasHtml: "<p>hi</p>",
+    } as unknown as Parameters<typeof renderCanvasFrameDocument>[0]["detail"];
+    const html = renderCanvasFrameDocument({ detail, nonce: "nonce_12345", scheme: "light" });
+    const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
+    const listeners = new Map<string, ((ev: unknown) => void)[]>();
+    const posted: { message: Record<string, unknown>; ports: MessagePort[] }[] = [];
+    let now = 1_000;
+    const window: Record<string, unknown> = {
+      addEventListener: (type: string, run: (ev: unknown) => void) =>
+        listeners.set(type, [...(listeners.get(type) ?? []), run]),
+      parent: {
+        postMessage: (message: Record<string, unknown>, _to: string, ports: MessagePort[] = []) =>
+          posted.push({ message, ports }),
+      },
+    };
+    window.top = place === "alone" ? window : {};
+    const document = {
+      readyState: "complete",
+      documentElement: { getAttribute: () => null, scrollHeight: 10 },
+      body: null,
+      addEventListener: () => {},
+      querySelectorAll: () => [],
+    };
+    new Function("window", "document", "performance", "MutationObserver", "ResizeObserver", script)(
+      window,
+      document,
+      { now: () => now },
+      undefined,
+      undefined,
+    );
+    return {
+      rei: window.rei as { action: (name: string) => Promise<unknown>; mutate: (...a: unknown[]) => Promise<unknown> },
+      posted,
+      sent: (type: string) => posted.filter((p) => p.message.type === type),
+      use: (type: string, init: object = {}) => {
+        for (const run of listeners.get(type) ?? []) run({ isTrusted: true, ...init });
+      },
+      later: (ms: number) => {
+        now += ms;
+      },
+    };
+  }
+
+  it("starts the agent from a Canvas only just after a real click, tap or key press in it", async () => {
+    const page = runBridge("alone");
+    await expect(page.rei.action("on_load")).rejects.toThrow("only just after a click or tap");
+    page.use("click", { isTrusted: false }); // the Canvas's own code calling click()
+    page.use("keydown", { key: "Escape" });
+    page.use("keydown", { key: "Tab" });
+    await expect(page.rei.action("self_made")).rejects.toThrow("only just after a click or tap");
+    void page.rei.mutate("set", "/n", 1); // a direct edit needs no click
+    expect(page.sent("rei:mutate")).toHaveLength(1);
+    expect(page.sent("rei:action")).toHaveLength(0);
+
+    for (const [type, init] of [["pointerup"], ["click"], ["keydown", { key: "Enter" }]] as const) {
+      const before = page.sent("rei:action").length;
+      page.use(type, init);
+      page.later(5_000);
+      void page.rei.action("asked");
+      expect(page.sent("rei:action"), type).toHaveLength(before + 1);
+      await expect(page.rei.action("again")).rejects.toThrow("only just after a click or tap");
+      page.use(type, init);
+      page.later(5_001);
+      await expect(page.rei.action("too_late")).rejects.toThrow("only just after a click or tap");
+    }
+  });
+
+  it("hands a framed Canvas's actions over on a channel sent before its own code runs", async () => {
+    const page = runBridge("framed");
+    expect(page.posted[0]?.message).toEqual({ type: "rei:bridge", nonce: "nonce_12345" });
+    const port = page.posted[0]!.ports[0]!;
+    const received = new Promise<Record<string, unknown>>((resolve) => {
+      port.onmessage = (ev) => resolve(ev.data as Record<string, unknown>);
+    });
+    page.use("click");
+    void page.rei.action("asked");
+    expect(await received).toMatchObject({ type: "rei:action", nonce: "nonce_12345", name: "asked" });
+    port.close();
+    expect(page.sent("rei:action")).toHaveLength(0);
+  });
 });

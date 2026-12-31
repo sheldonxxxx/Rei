@@ -29,6 +29,7 @@ import { Tip } from "./Tip.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
 
 export const SPACES_TRASH_ROUTE = "trash";
+const SEARCH_PAUSE_MS = 200;
 
 export interface SpacesPageProps {
   api: Api;
@@ -59,6 +60,8 @@ export function SpacesPage({
   const [trashedCount, setTrashedCount] = useState(0);
   const [tags, setTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Whether a list is there to show: it stays on screen while the next one is on its way. */
+  const [listed, setListed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
@@ -86,26 +89,39 @@ export function SpacesPage({
   const agentSelectId = useId();
   const cdnCheckId = useId();
 
+  // Typing asks the server once it pauses, and only the newest question's answer is shown.
+  const [search, setSearch] = useState("");
+  const typed = query.trim();
+  useEffect(() => {
+    if (typed === search) return;
+    const timer = setTimeout(() => setSearch(typed), typed ? SEARCH_PAUSE_MS : 0);
+    return () => clearTimeout(timer);
+  }, [typed, search]);
+  const asked = useRef(0);
+
   const loadOverview = useCallback(async () => {
+    const mine = ++asked.current;
     setError(null);
     try {
       const [listRes, tagsRes] = await Promise.all([
         api.listSpaces({
           status: statusFilter,
-          ...(query.trim() ? { q: query.trim() } : {}),
+          ...(search ? { q: search } : {}),
           ...(tagFilter ? { tag: tagFilter } : {}),
         }),
         api.spaceTags(),
       ]);
+      if (mine !== asked.current) return;
       setSpaces(listRes.spaces);
       setTrashedCount(listRes.trashedCount);
       setTags(tagsRes.tags);
+      setListed(true);
     } catch (e) {
-      setError(describeError(e));
+      if (mine === asked.current) setError(describeError(e));
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
-  }, [api, statusFilter, query, tagFilter]);
+  }, [api, statusFilter, search, tagFilter]);
 
   const loadTrash = useCallback(async () => {
     setError(null);
@@ -248,6 +264,7 @@ export function SpacesPage({
   if (spaceId && spaceId !== SPACES_TRASH_ROUTE) {
     return (
       <SpaceView
+        key={spaceId}
         api={api}
         spaceId={spaceId}
         rev={rev}
@@ -452,7 +469,7 @@ export function SpacesPage({
       <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
           {error && <InlineAlert>{error}</InlineAlert>}
-          {loading ? (
+          {loading && !listed ? (
             <p className="text-sm text-muted-foreground">Loading Spaces…</p>
           ) : orderedSpaces.length === 0 ? (
             <Empty>
@@ -467,7 +484,7 @@ export function SpacesPage({
               </Button>
             </Empty>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-busy={loading}>
               {orderedSpaces.map((s) => (
                 <li
                   key={s.id}
