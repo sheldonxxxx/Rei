@@ -1,6 +1,6 @@
 import type { Attachment, Message, MessageContext, MessagePart, MessageReference, SessionReport } from "@rei/protocol";
 import { downloadFilename } from "@rei/protocol";
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Card, CardContent } from "@/components/primitives/card.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
@@ -369,7 +369,8 @@ interface ItemProps {
   deferWebImages?: boolean | undefined;
 }
 
-export function MessageItem({
+/** One message of the chat. Drawn again only when something it was given changed, since a long chat holds hundreds. */
+export const MessageItem = memo(function MessageItem({
   message,
   onEdit,
   full,
@@ -529,6 +530,22 @@ export function MessageItem({
       onReply={onReply}
       deferWebImages={deferWebImages}
     />
+  );
+});
+
+/** A message that could not be drawn: what it says, as plain text, so one bad message never hides the rest of the chat. */
+export function PlainMessageItem({ message }: { message: Message }) {
+  const parts = Array.isArray(message.parts) ? message.parts : [];
+  const text = [message.text, ...parts.map((p) => (p?.type === "text" ? p.text : p?.surface?.fallback))]
+    .filter((t) => typeof t === "string" && t.trim())
+    .join("\n\n");
+  return (
+    <li data-msg-id={message.id} className={cn("msg", message.role === "user" && "msg-user flex flex-col items-end")}>
+      <div className={REPLY_BUBBLE}>
+        <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
+        <p className={NOTE}>This message couldn’t be shown the usual way.</p>
+      </div>
+    </li>
   );
 }
 
@@ -949,53 +966,60 @@ function AssistantItem({
   const finishedAt =
     (done || message.status === "error") && message.finishedAt !== undefined ? new Date(message.finishedAt) : null;
   const arrival = useArrival("rise");
-  const attachments = whole.attachments ?? [];
   // A Library file the reply carries is known without a fetch: its embeds show as images and open straight away.
-  const carried = (fileId: string, versionId: string | null) =>
-    attachments.find((a) => a.fileId === fileId && (!versionId || a.versionId === versionId));
+  const carried = useCallback(
+    (fileId: string, versionId: string | null) =>
+      whole.attachments?.find((a) => a.fileId === fileId && (!versionId || a.versionId === versionId)),
+    [whole.attachments],
+  );
   const embedded = useMemo(
     () => embeddedFiles(whole.parts ? partsText(whole.parts) : whole.text, whole.attachments ?? []),
     [whole.parts, whole.text, whole.attachments],
   );
-  const refs: MarkdownRefs = {
-    file: (fileId, versionId) => {
-      const a = carried(fileId, versionId);
-      if (!a) return undefined;
-      return {
-        name: a.name,
-        available: !a.unavailable,
-        contentVersionId: a.versionId ?? null,
-        mediaType: a.mediaType,
-      };
-    },
-    ...(library || attachments.length
-      ? {
-          openFile: async (fileId: string, versionId: string | null) => {
-            setEmbeddedPreviewError(null);
-            const known = carried(fileId, versionId);
-            if (known && !known.unavailable) {
-              setEmbeddedPreview(known);
-              return;
-            }
-            if (!library) {
-              window.location.assign(libraryHref(fileId));
-              return;
-            }
-            try {
-              const detail = await library.api.getFile(fileId);
-              const version = versionId
-                ? detail.versions.find((candidate) => candidate.versionId === versionId)
-                : detail.file.current;
-              if (!version) throw new UserError("That file version is no longer available.");
-              setEmbeddedPreview(versionAttachment(version));
-            } catch (e) {
-              setEmbeddedPreviewError(describeError(e));
-            }
-          },
-        }
-      : {}),
-    ...(onOpenPage ? { openPage: onOpenPage } : {}),
-  };
+  const hasFiles = !!whole.attachments?.length;
+  // Kept while nothing in it changes, so the finished parts of a reply are not drawn again as the last one streams.
+  const refs = useMemo<MarkdownRefs>(
+    () => ({
+      file: (fileId, versionId) => {
+        const a = carried(fileId, versionId);
+        if (!a) return undefined;
+        return {
+          name: a.name,
+          available: !a.unavailable,
+          contentVersionId: a.versionId ?? null,
+          mediaType: a.mediaType,
+        };
+      },
+      ...(library || hasFiles
+        ? {
+            openFile: async (fileId: string, versionId: string | null) => {
+              setEmbeddedPreviewError(null);
+              const known = carried(fileId, versionId);
+              if (known && !known.unavailable) {
+                setEmbeddedPreview(known);
+                return;
+              }
+              if (!library) {
+                window.location.assign(libraryHref(fileId));
+                return;
+              }
+              try {
+                const detail = await library.api.getFile(fileId);
+                const version = versionId
+                  ? detail.versions.find((candidate) => candidate.versionId === versionId)
+                  : detail.file.current;
+                if (!version) throw new UserError("That file version is no longer available.");
+                setEmbeddedPreview(versionAttachment(version));
+              } catch (e) {
+                setEmbeddedPreviewError(describeError(e));
+              }
+            },
+          }
+        : {}),
+      ...(onOpenPage ? { openPage: onOpenPage } : {}),
+    }),
+    [carried, hasFiles, library, onOpenPage],
+  );
   return (
     <li
       data-msg-id={message.id}

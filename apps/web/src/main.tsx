@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { ErrorBoundary, PageError } from "./components/ErrorBoundary.tsx";
 import { TooltipProvider } from "./components/primitives/tooltip.tsx";
 import { navigate, redirectHashRoute } from "./lib/route.ts";
 import { ThemeProvider } from "./lib/theme.tsx";
@@ -17,7 +18,15 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
       <TooltipProvider delayDuration={400}>
-        <App />
+        <ErrorBoundary
+          fallback={(retry) => (
+            <main className="auth">
+              <PageError onRetry={retry} />
+            </main>
+          )}
+        >
+          <App />
+        </ErrorBoundary>
       </TooltipProvider>
     </ThemeProvider>
   </StrictMode>,

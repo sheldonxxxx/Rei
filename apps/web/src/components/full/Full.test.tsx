@@ -1,4 +1,4 @@
-import type { Agent, SessionUsageResponse, StepDetailResponse, UsageTotals } from "@rei/protocol";
+import type { Agent, RunTrace, SessionUsageResponse, StepDetailResponse, UsageTotals } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../../api/client.ts";
@@ -360,6 +360,16 @@ describe("Inspector", () => {
       );
     });
 
+    it("never shows the script's record under the call opened from it", async () => {
+      const getStep = vi.fn((id: string) => (id === "sc" ? Promise.resolve(detail()) : new Promise(() => {})));
+      inspector({ getStep }, { focus: { nonce: 2, runId: "r1", stepId: "sc" }, trace: traceState({ runs }) });
+      fireEvent.click(await screen.findByRole("button", { name: "Inspect call: list_sessions — Failed" }));
+      expect(screen.getByText("List chats 2", { selector: ".step-detail-title span" })).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toBe("Loading…");
+      expect(document.body.textContent).not.toContain("Wall time");
+      expect(document.body.textContent).not.toContain('{"limit":5}');
+    });
+
     it("lists a call the trace has no step for as plain text", async () => {
       const getStep = vi.fn().mockResolvedValue(detail());
       inspector(
@@ -403,6 +413,34 @@ describe("Inspector", () => {
       expect(screen.queryByRole("region", { name: "Code" })).toBeNull();
       expect(screen.queryByRole("region", { name: "Calls" })).toBeNull();
     });
+  });
+
+  it("stays at an opened step when a newer run starts", async () => {
+    const shown = runTrace();
+    const api = asApi({ getStep: vi.fn().mockResolvedValue(llmDetail) });
+    const view = (runs: RunTrace[]) => (
+      <Inspector
+        id="insp"
+        api={api}
+        session={session()}
+        agent={undefined}
+        sessions={[session()]}
+        trace={traceState({ runs })}
+        messages={[]}
+        focus={{ nonce: 1, runId: null, stepId: null }}
+        onClose={() => {}}
+      />
+    );
+    const { rerender } = render(view([shown]));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Inspect step:/ })[0]!);
+    expect(await screen.findByRole("tab", { name: "Context" })).toBeTruthy();
+    const newer = runTrace({
+      run: run({ id: "r2", status: "running" }),
+      steps: [toolStep({ id: "st7", runId: "r2" })],
+    });
+    rerender(view([newer, shown]));
+    expect(screen.getByRole("tab", { name: "Context" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to steps" })).toBeTruthy();
   });
 
   it("links a decision that needed approval to the approval message in the chat", async () => {

@@ -25,6 +25,10 @@ User and assistant messages (`Message.text`) and knowledge pages are Markdown in
 | Toggle      | `> [!NOTE]-` or `> [!NOTE]+`                                          | A foldable callout: `-` starts closed, `+` starts open.                                                        |
 | Task item   | `- [ ]` or `- [x]`                                                    | See below.                                                                                                     |
 
+### Nesting depth
+
+Quotes, lists and emphasis nest at least 32 deep. A client shows what is nested deeper as plain paragraphs (or, for emphasis, keeps the marks).
+
 ### Underlined headings
 
 A line of `=` (level 1) or `-` (level 2) directly under paragraph text makes that text a heading; a paragraph of several lines makes a heading of several lines (its slug joins them with spaces). The underline may be indented up to three spaces and have trailing spaces. After a blank line, a list item, quote, table or fence, `---` is a rule; a line such as `---|---` is a table's separator row; under a list item's lazy continuation line, `--` and `==` stay text. An underlined heading is a section like a `#` heading.

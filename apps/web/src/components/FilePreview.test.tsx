@@ -1,8 +1,10 @@
 import { filePreview } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import type { Api } from "../api/client.ts";
 import { decodePreview, previewRows } from "../lib/filePreview.ts";
 import { FilePreview } from "./FilePreview.tsx";
+import { LibraryContext } from "./LibraryContext.tsx";
 import { MessageAttachments } from "./MessageItem.tsx";
 
 vi.mock("./NativeDocument.tsx", () => ({
@@ -160,5 +162,23 @@ describe("file preview", () => {
       truncated: true,
     });
     expect(decodePreview(new Uint8Array([255, 254, 65, 0]).buffer)).toBe("A");
+  });
+});
+
+describe("a Library file's details", () => {
+  it("are not fetched again each time the app around the preview is drawn", async () => {
+    const getFile = vi.fn(() => new Promise<never>(() => {}));
+    const api = { getFile } as unknown as Api;
+    const view = () => (
+      // A new value each time, with the same api: what a redraw of the app used to give.
+      <LibraryContext.Provider value={{ api, agents: [], defaultAgentId: "", ask: async () => {} }}>
+        <FilePreview file={{ ...file, name: "clip.zip", fileId: "f1", versionId: "v1" }} onClose={() => {}} />
+      </LibraryContext.Provider>
+    );
+    const { rerender } = render(view());
+    await waitFor(() => expect(getFile).toHaveBeenCalledTimes(1));
+    rerender(view());
+    rerender(view());
+    expect(getFile).toHaveBeenCalledTimes(1);
   });
 });

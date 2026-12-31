@@ -13,6 +13,7 @@ import {
   run,
   session,
   sessionBrowser,
+  surfacePart,
   takeover,
   trigger,
 } from "../test/fixtures.ts";
@@ -1431,10 +1432,50 @@ describe("ChatView: opened at a message", () => {
     expect(flashed()[0]).toContain("Memory updated");
   });
 
-  it("does nothing for a message that is not in the chat", () => {
-    const es = setup({}, { focusMessageId: "nope" });
+  it("says so when the message is not in the chat, and still goes to it if it arrives", () => {
+    const es = setup({}, { focusMessageId: "u9" });
     open(es, session(), msgs);
     expect(flashed()).toEqual([]);
+    expect(screen.getByText("Couldn’t find that message in this chat.")).toBeTruthy();
+    act(() => es.emit({ type: "message.upserted", message: message({ id: "u9", role: "user", text: "late" }) }, "2"));
+    expect(flashed()[0]).toContain("late");
+    expect(screen.queryByText("Couldn’t find that message in this chat.")).toBeNull();
+  });
+
+  it("stays quiet about a message Simple mode leaves out", () => {
+    const es = setup({}, { focusMessageId: "mm1" });
+    open(es, session(), msgs);
+    expect(flashed()).toEqual([]);
+    expect(screen.queryByText("Couldn’t find that message in this chat.")).toBeNull();
+  });
+
+  const page = (n: number, before: string | null) => ({
+    items: [message({ id: `e:${n}`, role: "user", runId: `r${n}`, status: "complete", text: `message ${n}` })],
+    before,
+  });
+  const openLatest = (es: FakeEventSource) =>
+    act(() =>
+      es.emit({ type: "snapshot", epoch: "e", rev: 0, view: viewOf({ items: page(9, null).items, before: "e:9" }) }),
+    );
+
+  it("loads earlier pages until an older message is there, then goes to it", async () => {
+    const getTranscript = vi.fn(async (_id: string, before: string) =>
+      before === "e:9" ? page(8, "e:8") : before === "e:8" ? page(7, "e:7") : page(6, "e:6"),
+    );
+    const es = setup({ getTranscript }, { focusMessageId: "e:7" });
+    openLatest(es);
+    await waitFor(() => expect(flashed()).toHaveLength(1));
+    expect(flashed()[0]).toContain("message 7");
+    expect(getTranscript).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops at a page that would not load, and goes on from there after Retry", async () => {
+    const getTranscript = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(page(8, null));
+    const es = setup({ getTranscript }, { focusMessageId: "e:8" });
+    openLatest(es);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry loading earlier messages" }));
+    await waitFor(() => expect(flashed()).toHaveLength(1));
+    expect(getTranscript).toHaveBeenCalledTimes(2);
   });
 
   it("a chat opened without a message highlights nothing", () => {
@@ -1952,5 +1993,48 @@ describe("ChatView: knowledge quick view", () => {
     // Clicking the quoted reference inside the pending user bubble jumps to and flashes the target.
     fireEvent.click(screen.getByRole("button", { name: "Jump to referenced message from Dot" }));
     expect(document.querySelector('li[data-msg-id="a1"]')?.getAttribute("data-flash")).toBe("true");
+  });
+});
+
+describe("ChatView: one message at a time", () => {
+  it("shows a message that cannot be drawn as plain text, and the rest of the chat as usual", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const es = setup();
+    const bad = message({
+      id: "a1",
+      status: "complete",
+      text: "The words of the reply",
+      parts: [{ type: "text" }] as never,
+    });
+    open(es, session(), [
+      message({ id: "u1", role: "user", status: "complete", text: "before" }),
+      bad,
+      message({ id: "a2", status: "complete", text: "after" }),
+    ]);
+    expect(screen.getByText("before")).toBeTruthy();
+    expect(screen.getByText("The words of the reply")).toBeTruthy();
+    expect(screen.getByText("after")).toBeTruthy();
+    vi.restoreAllMocks();
+  });
+
+  it("does not draw finished messages again while a reply streams", () => {
+    const es = setup();
+    const surface = surfacePart([{ id: "root", component: "Text", text: "Trip plan" }], { title: "Trip plan" });
+    open(es, session(), [
+      message({ id: "u1", role: "user", status: "complete", text: "hi" }),
+      message({ id: "a1", status: "complete", text: "Done", parts: [surface], finishedAt: 1_700_000_000_000 }),
+      message({ id: "u2", role: "user", status: "complete", text: "and now?" }),
+      message({ id: "a2", status: "streaming", text: "One" }),
+    ]);
+    // Each finished reply formats its time when it is drawn.
+    const drawn = vi.spyOn(Date.prototype, "toLocaleString");
+    try {
+      for (const text of ["One two", "One two three", "One two three four"])
+        act(() => es.emit({ type: "message.upserted", message: message({ id: "a2", status: "streaming", text }) }));
+      expect(screen.getByText("One two three four")).toBeTruthy();
+      expect(drawn).not.toHaveBeenCalled();
+    } finally {
+      drawn.mockRestore();
+    }
   });
 });

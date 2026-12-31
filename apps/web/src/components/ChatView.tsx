@@ -7,6 +7,7 @@ import type {
   MessageContext,
   MessageReference,
   ProfileName,
+  ResolveLocationRequest,
   RunTrace,
   SendWhenBusy,
   Session,
@@ -50,6 +51,7 @@ import { ComposerSettings } from "./ComposerSettings.tsx";
 import { ConnectionBadge } from "./ConnectionBadge.tsx";
 import { DeleteDialog } from "./DeleteDialog.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { FloatingAssistant } from "./FloatingAssistant.tsx";
 import { AgentSettingsDialog } from "./full/AgentSettingsDialog.tsx";
 import type { ForkAt } from "./full/ForkDialog.tsx";
@@ -63,7 +65,7 @@ import { LocationRequestCard } from "./LocationRequestCard.tsx";
 import type { UndoChangeFn } from "./MemoryCards.tsx";
 import { MemoryChipRow } from "./MemoryCards.tsx";
 import type { FullHandlers, MemoryHandlers } from "./MessageItem.tsx";
-import { MessageItem, PendingItem } from "./MessageItem.tsx";
+import { MessageItem, PendingItem, PlainMessageItem } from "./MessageItem.tsx";
 import { PermissionsDialog } from "./PermissionsDialog.tsx";
 import { SessionsPanel } from "./SessionsPanel.tsx";
 import type { SurfaceContextValue } from "./surface/context.tsx";
@@ -112,6 +114,8 @@ const EASE_MS = 400;
 /** The longest a chat that is still loading stays hidden before it shows whatever it has. */
 const OPEN_HOLD_MS = 1200;
 const FLASH_MS = 2400;
+/** How many earlier pages a jump to an older message loads before it gives up. */
+const JUMP_PAGES = 25;
 
 function liveStatus(messages: Message[]): string {
   const last = messages[messages.length - 1];
@@ -429,7 +433,9 @@ export function ChatView({
     [api, sessionId],
   );
   const deferWebImages = state.session?.profile === "strict";
-  const surfaces = useMemo<SurfaceContextValue>(() => {
+  // What messages need to know about the chat's surfaces, as text: it stays the same while a reply streams, so the
+  // messages that read it are not redrawn with every new word.
+  const surfaceFacts = useMemo(() => {
     const submits = new Set<string>();
     const titles = new Map<string, string>();
     for (const m of state.messages) {
@@ -437,6 +443,12 @@ export function ChatView({
         submits.add(`${m.surfaceAction.surfaceId}\n${m.surfaceAction.componentId}`);
       for (const p of m.parts ?? []) if (p.type === "surface") titles.set(p.surface.surfaceId, p.surface.title);
     }
+    return JSON.stringify([[...submits], [...titles]]);
+  }, [state.messages]);
+  const surfaces = useMemo<SurfaceContextValue>(() => {
+    const [submitted, titled] = JSON.parse(surfaceFacts) as [string[], [string, string][]];
+    const submits = new Set(submitted);
+    const titles = new Map(titled);
     return {
       sendAction,
       submitted: (surfaceId, componentId) => submits.has(`${surfaceId}\n${componentId}`),
@@ -444,7 +456,7 @@ export function ChatView({
       deferWebImages,
       ...(full ? { inspect: (surfaceId: string) => openInspector(null, null, surfaceId) } : {}),
     };
-  }, [state.messages, sendAction, full, openInspector, deferWebImages]);
+  }, [surfaceFacts, sendAction, full, openInspector, deferWebImages]);
   // Surfaces a worker is still updating; the header shows them so a reader scrolled away knows something is moving.
   const liveSurfaces = useMemo(() => {
     const live = new Map<string, string>();
@@ -576,6 +588,12 @@ export function ChatView({
     setConfirmDelete(false);
     setDeleteError(null);
   };
+  const resolveLocation = useCallback(
+    async (requestId: string, body: ResolveLocationRequest) => {
+      await api.resolveLocationRequest(sessionId, requestId, body);
+    },
+    [api, sessionId],
+  );
   const endTakeover = useCallback(
     (takeoverId: string, req: EndTakeoverRequest) => api.endTakeover(takeoverId, req).then((r) => r.takeover),
     [api],
@@ -925,6 +943,8 @@ export function ChatView({
       "Couldn't summarize earlier messages."
     ) : null;
   const focusHandled = useRef<string | null>(null);
+  /** The linked message being looked for in earlier pages: how many were asked for, and whether it was given up. */
+  const focusSearch = useRef<{ id: string; pages: number; missed: boolean } | null>(null);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flashMessageElement = useCallback((el: HTMLElement) => {
     atBottom.current = false;
@@ -947,8 +967,11 @@ export function ChatView({
     },
     [rows],
   );
-  const jumpToMessage = useCallback(
-    (messageId: string) => {
+  const jump = useRef<(messageId: string) => void>(() => {});
+  // The handler keeps its identity while the chat changes, so passing it to every message doesn't redraw them all.
+  const jumpToMessage = useCallback((messageId: string) => jump.current(messageId), []);
+  useLayoutEffect(() => {
+    jump.current = (messageId) => {
       setActionError(null);
       const el = findMessageElement(messageId);
       if (el) {
@@ -962,9 +985,9 @@ export function ChatView({
       }
       jumpPages.current = 0;
       setJumpTarget(messageId);
-    },
-    [findMessageElement, flashMessageElement, state.before],
-  );
+    };
+  }, [findMessageElement, flashMessageElement, state.before]);
+  const useAsDraft = useCallback((message: Message) => void composer.current?.restoreDraft(message), []);
   const handleReply = useCallback((reference: MessageReference) => {
     composer.current?.setReplyTo(reference);
   }, []);
@@ -977,7 +1000,7 @@ export function ChatView({
       return;
     }
     if (loadingEarlier) return;
-    if (state.before && !historyLoadFailed && jumpPages.current < 25) {
+    if (state.before && !historyLoadFailed && jumpPages.current < JUMP_PAGES) {
       jumpPages.current += 1;
       void loadEarlierMessages();
       return;
@@ -997,10 +1020,38 @@ export function ChatView({
   useLayoutEffect(() => {
     if (!focusMessageId || !state.ready || focusHandled.current === focusMessageId) return;
     const el = findMessageElement(focusMessageId);
-    if (!el) return;
-    focusHandled.current = focusMessageId;
-    flashMessageElement(el);
-  }, [focusMessageId, state.ready, findMessageElement, flashMessageElement]);
+    if (el) {
+      focusHandled.current = focusMessageId;
+      if (focusSearch.current?.missed) setActionError(null);
+      focusSearch.current = null;
+      flashMessageElement(el);
+      return;
+    }
+    // Loaded, but without a row of its own to scroll to (bookkeeping that Simple mode leaves out).
+    if (state.messages.some((m) => m.id === focusMessageId)) return;
+    // Older than the first page: load earlier ones until it is there, as a jump from a quoted reply does.
+    if (focusSearch.current?.id !== focusMessageId)
+      focusSearch.current = { id: focusMessageId, pages: 0, missed: false };
+    const search = focusSearch.current;
+    if (loadingEarlier || historyLoadFailed || search.missed) return;
+    if (state.before && search.pages < JUMP_PAGES) {
+      search.pages += 1;
+      void loadEarlierMessages();
+      return;
+    }
+    search.missed = true;
+    setActionError("Couldn’t find that message in this chat.");
+  }, [
+    focusMessageId,
+    state.ready,
+    state.messages,
+    state.before,
+    loadingEarlier,
+    historyLoadFailed,
+    findMessageElement,
+    flashMessageElement,
+    loadEarlierMessages,
+  ]);
   useEffect(() => () => clearTimeout(flashTimer.current), []);
 
   const live = useMemo(() => liveStatus(state.messages), [state.messages]);
@@ -1303,37 +1354,39 @@ export function ChatView({
                           />
                         ) : (
                           <Fragment key={g.message.id}>
-                            <MessageItem
-                              message={g.message}
-                              hideWorkerCard={home && !full}
-                              workerResult={
-                                home && !full && g.message.role === "assistant" && g.message.runId
-                                  ? workerReports.get(g.message.runId)
-                                  : undefined
-                              }
-                              onBranch={branch}
-                              onEdit={edit}
-                              onSteer={canSteer ? steerMessage : undefined}
-                              onVersion={switchVersion}
-                              full={fullHandlers}
-                              onDecide={decide}
-                              onUseAsDraft={(message) => composer.current?.restoreDraft(message)}
-                              agentName={agent?.name}
-                              onReply={handleReply}
-                              onJumpToMessage={jumpToMessage}
-                              deferWebImages={deferWebImages}
-                              waitingForApproval={g.message.runId !== null && waitingRuns.has(g.message.runId)}
-                              approvalAgentName={
-                                g.message.approval && agents.find((a) => a.id === g.message.approval?.agentId)?.name
-                              }
-                              onTakeOver={panels.takeOver}
-                              onOpenBrowser={panels.showBrowser}
-                              onEndTakeover={endTakeover}
-                              memory={memory}
-                              onOpenPage={openKnowledge}
-                              latest={g.message.id === latestReplyId}
-                              outputTokensPerSecond={g.message.runId ? runThroughput.get(g.message.runId) : undefined}
-                            />
+                            <ErrorBoundary resetKey={g.message} fallback={<PlainMessageItem message={g.message} />}>
+                              <MessageItem
+                                message={g.message}
+                                hideWorkerCard={home && !full}
+                                workerResult={
+                                  home && !full && g.message.role === "assistant" && g.message.runId
+                                    ? workerReports.get(g.message.runId)
+                                    : undefined
+                                }
+                                onBranch={branch}
+                                onEdit={edit}
+                                onSteer={canSteer ? steerMessage : undefined}
+                                onVersion={switchVersion}
+                                full={fullHandlers}
+                                onDecide={decide}
+                                onUseAsDraft={useAsDraft}
+                                agentName={agent?.name}
+                                onReply={handleReply}
+                                onJumpToMessage={jumpToMessage}
+                                deferWebImages={deferWebImages}
+                                waitingForApproval={g.message.runId !== null && waitingRuns.has(g.message.runId)}
+                                approvalAgentName={
+                                  g.message.approval && agents.find((a) => a.id === g.message.approval?.agentId)?.name
+                                }
+                                onTakeOver={panels.takeOver}
+                                onOpenBrowser={panels.showBrowser}
+                                onEndTakeover={endTakeover}
+                                memory={memory}
+                                onOpenPage={openKnowledge}
+                                latest={g.message.id === latestReplyId}
+                                outputTokensPerSecond={g.message.runId ? runThroughput.get(g.message.runId) : undefined}
+                              />
+                            </ErrorBoundary>
                             {stepRuns
                               .get(g.message.id)
                               ?.filter((t) => !quietRuns.has(t.run.id))
@@ -1400,13 +1453,7 @@ export function ChatView({
                 {(locationRequests ?? [])
                   .filter((r) => r.sessionId === sessionId && r.status === "pending")
                   .map((req) => (
-                    <LocationRequestCard
-                      key={req.id}
-                      request={req}
-                      onResolve={async (requestId, body) => {
-                        await api.resolveLocationRequest(sessionId, requestId, body);
-                      }}
-                    />
+                    <LocationRequestCard key={req.id} request={req} onResolve={resolveLocation} />
                   ))}
                 {showJump && (
                   <Tip label="Jump to latest">

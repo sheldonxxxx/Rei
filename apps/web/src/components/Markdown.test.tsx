@@ -228,6 +228,17 @@ describe("inline chat citations", () => {
     expect((await screen.findByRole("dialog", { name: "Notes" })).textContent).toContain("Extra note.");
   });
 
+  it("names a source in a browser without URL.parse", () => {
+    vi.stubGlobal("URL", class extends URL {});
+    Object.defineProperty(globalThis.URL, "parse", { value: undefined });
+    try {
+      render(<Markdown inlineCitations text={"Claim.[^a]\n\n[^a]: https://www.example.com/report"} />);
+      expect(screen.getByRole("button", { name: /example\.com/ })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("labels citations by distinct sources across rich note paragraphs and lists", async () => {
     const text =
       "Result.[^one] Other result.[^many]\n\n[^one]: Explanation above the source.\n\n  [Report](https://example.com/report)\n[^many]: Two separate reports.\n\n  - [First](https://example.com/first)\n  - [Second](https://example.org/second)\n  - [First again](https://example.com/first)";
@@ -343,5 +354,19 @@ describe("underlined headings and indented code", () => {
     expect(container.querySelector(".code-head span")?.textContent).toBe("code");
     expect(container.querySelector("pre code")?.textContent).toBe("indented code block");
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+  });
+});
+
+describe("text nested past any use", () => {
+  it.each([
+    ["quotes", ">".repeat(5000)],
+    ["lists", "- ".repeat(5000)],
+    ["both", "> - ".repeat(2500)],
+    ["emphasis", "*a **b ".repeat(2500) + "b** a*".repeat(2500)],
+  ])("still draws a line of thousands of %s", (_name, marks) => {
+    render(<Markdown text={`before\n\n${marks} the end\n\nafter`} />);
+    expect(screen.getByText("before")).toBeTruthy();
+    expect(document.body.textContent).toContain("the end");
+    expect(screen.getByText("after")).toBeTruthy();
   });
 });
