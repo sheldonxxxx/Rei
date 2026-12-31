@@ -131,6 +131,9 @@ data class UserActions(
     val onSwitchVersion: ((next: Boolean) -> Unit)? = null,
     /** Puts a message that never ran back in the composer. */
     val onUseDraft: (() -> Unit)? = null,
+    /** Promotes a queued user message so it steers the running reply. */
+    val onSteer: (() -> Unit)? = null,
+    val steeringInFlight: Boolean = false,
 )
 
 /**
@@ -403,6 +406,7 @@ fun UserBubble(
         mentionActions += CustomAccessibilityAction(label) { openMention(mention); true }
     }
     val replyLabel = stringResource(R.string.chat_msg_reply)
+    val steerLabel = stringResource(R.string.chat_msg_steer)
     SwipeToReplyContainer(
         enabled = actions?.onReply != null,
         onReply = { actions?.onReply?.invoke() },
@@ -419,6 +423,7 @@ fun UserBubble(
                     customActions = buildList {
                         add(CustomAccessibilityAction(optionsLabel) { onLongPress(); true })
                         actions?.onReply?.let { reply -> add(CustomAccessibilityAction(replyLabel) { reply(); true }) }
+                        actions?.onSteer?.let { steer -> add(CustomAccessibilityAction(steerLabel) { steer(); true }) }
                         addAll(mentionActions)
                     }
                 }
@@ -542,6 +547,20 @@ private fun UserActionRow(message: Message, actions: UserActions) {
         actions.onUseDraft?.let { use ->
             TextButton(onClick = use, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.chat_msg_use_draft), color = quiet)
+            }
+        }
+        actions.onSteer?.let { steer ->
+            TextButton(
+                onClick = steer,
+                enabled = !actions.steeringInFlight,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(
+                    stringResource(
+                        if (actions.steeringInFlight) R.string.chat_msg_steering_progress else R.string.chat_msg_steer,
+                    ),
+                    color = quiet,
+                )
             }
         }
         actions.onReply?.let { MessageActionButton(ReiIcons.Reply, stringResource(R.string.chat_msg_reply), it, tint = quiet) }
@@ -828,6 +847,7 @@ private fun ReplyBubble(
     val optionsLabel = stringResource(R.string.chat_msg_options)
     val copyLabel = stringResource(R.string.common_copy)
     val replyLabel = stringResource(R.string.chat_msg_reply)
+    val steerLabel = stringResource(R.string.chat_msg_steer)
     val branchLabel = stringResource(R.string.chat_msg_branch)
     val forkLabel = stringResource(R.string.chat_msg_fork)
     val inspectLabel = stringResource(R.string.chat_msg_inspect)

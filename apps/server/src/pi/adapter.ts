@@ -492,6 +492,14 @@ export class PiAdapter implements SessionHost {
   }
 
   /**
+   * Changes a queued user message so it steers the running reply instead of waiting for it to finish.
+   */
+  async steerMessage(sessionId: string, messageId: string): Promise<void> {
+    if (this.#stopped) throw new HttpError(503, "stopping", "The server is stopping.");
+    await this.commands.steerQueued(sessionId, messageId);
+  }
+
+  /**
    * Stops the session's unfinished runs. The running one keeps its partial text as "aborted"; runs queued behind it are
    * withdrawn (Pi drops queued inputs on abort) and end as cancelled. Returns the run that was running (or first queued).
    */

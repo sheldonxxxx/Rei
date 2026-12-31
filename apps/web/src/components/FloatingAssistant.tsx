@@ -40,6 +40,7 @@ interface Props {
   running: boolean;
   stopping: boolean;
   onSend: (text: string, context?: MessageContext) => void;
+  onSteer?: ((messageId: string) => Promise<void>) | undefined;
   onStop: () => void;
   onDecide: DecideFn;
   onDecideGroup?: DecideGroupFn | undefined;
@@ -70,6 +71,7 @@ export function FloatingAssistant({
   running,
   stopping,
   onSend,
+  onSteer,
   onStop,
   onDecide,
   onDecideGroup,
@@ -253,6 +255,7 @@ export function FloatingAssistant({
         onTakeOver={onTakeOver}
         waitingKey={needKey}
         onReply={handleReply}
+        onSteer={onSteer}
         onJumpToMessage={handleJump}
         jumpTarget={jumpTarget}
         onJumpHandled={() => setJumpTarget(null)}
@@ -380,6 +383,7 @@ function Body({
   onTakeOver,
   waitingKey,
   onReply,
+  onSteer,
   onJumpToMessage,
   jumpTarget,
   onJumpHandled,
@@ -401,6 +405,7 @@ function Body({
   onTakeOver: () => void;
   waitingKey: string;
   onReply: (reference: MessageReference) => void;
+  onSteer?: ((messageId: string) => Promise<void>) | undefined;
   onJumpToMessage: (messageId: string) => void;
   jumpTarget: string | null;
   onJumpHandled: () => void;
@@ -417,8 +422,35 @@ function Body({
   const jumpPages = useRef(0);
   const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [earlierError, setEarlierError] = useState<string | null>(null);
+  const [steeringIds, setSteeringIds] = useState<Record<string, boolean>>({});
+  const [steerErrors, setSteerErrors] = useState<Record<string, string>>({});
   const bodyId = useId();
   const streaming = latest?.status === "streaming";
+
+  const steer = useCallback(
+    async (messageId: string) => {
+      if (!onSteer) return;
+      setSteeringIds((prev) => ({ ...prev, [messageId]: true }));
+      setSteerErrors((prev) => {
+        if (!(messageId in prev)) return prev;
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+      try {
+        await onSteer(messageId);
+      } catch (error) {
+        setSteerErrors((prev) => ({ ...prev, [messageId]: describeError(error) }));
+      } finally {
+        setSteeringIds((prev) => {
+          const next = { ...prev };
+          delete next[messageId];
+          return next;
+        });
+      }
+    },
+    [onSteer],
+  );
 
   useEffect(() => () => clearTimeout(flashTimer.current), []);
   useEffect(() => {
@@ -653,6 +685,28 @@ function Body({
                       />
                     )}
                   </div>
+                  {m.role === "user" && m.status === "pending" && (
+                    <div className="flex flex-wrap items-baseline justify-end gap-2 text-xs text-muted-foreground">
+                      <span>{m.steer ? "Steering" : "Queued"}</span>
+                      {!m.steer && !m.from && onSteer && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="xs"
+                          className="h-auto p-0"
+                          disabled={!!steeringIds[m.id]}
+                          onClick={() => void steer(m.id)}
+                        >
+                          {steeringIds[m.id] ? "Steering…" : "Steer"}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {m.role === "user" && m.status === "pending" && !m.steer && steerErrors[m.id] && (
+                    <p role="alert" className="m-0 text-right text-xs text-destructive">
+                      {steerErrors[m.id]}
+                    </p>
+                  )}
                   {referenceable && (
                     <div className="float-turn-actions flex gap-0.5 transition-opacity">
                       <IconButton

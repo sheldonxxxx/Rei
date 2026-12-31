@@ -104,6 +104,13 @@ suspend fun ReiApi.switchVersion(sessionId: String, messageId: String, next: Boo
     })
 }
 
+/** `POST /api/sessions/:id/steer`: change a queued message so it steers the running reply. */
+suspend fun ReiApi.steerMessage(sessionId: String, messageId: String) {
+    request("POST", listOf("api", "sessions", sessionId, "steer"), buildJsonObject {
+        put("messageId", messageId)
+    })
+}
+
 /** `POST /api/sessions/:id/continue`: carry on after a failed run. */
 suspend fun ReiApi.continueRun(sessionId: String) {
     request("POST", listOf("api", "sessions", sessionId, "continue"))

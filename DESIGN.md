@@ -72,7 +72,7 @@ The web chat is the reference. The Mac and Android apps draw the same conversati
 | Approval card | Waiting for an answer: always the last thing in the chat, below newer updates and messages. Once decided: where it was asked for, between the updates written before and after it. |
 | Waiting | Three dots in a small reply bubble, read aloud as “Thinking”. |
 | Under a message | Yours: version arrows, Reply, Edit, Copy. A reply: Finished time, then Copy, Reply and Branch (on their own row in the Android and Mac apps); Detail mode adds Fork and Inspect. Always visible on touch; on hover devices, shown on hover and on the latest reply. |
-| Waiting messages | “Queued”, “Steering” or “Cancelled before running” under the bubble. A cancelled one offers Use as draft. |
+| Waiting messages | “Queued”, “Steering” or “Cancelled before running” under the bubble. A queued one offers Steer (in your own chats); a cancelled one offers Use as draft. |
 | Activity | One quiet line per step and no card. “Worked for …” opens and closes a finished run. |
 | Notices | Compaction and reset are centered between hairlines. A report is one slim line that opens. |
 | Empty chat | The agent's portrait and one question, high in the column. |

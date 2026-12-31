@@ -14,6 +14,7 @@ struct BuddyCardView: View {
   @State private var hoveredTurn: String?
   @State private var sending = false
   @State private var stopping = false
+  @State private var steeringIDs: Set<String> = []
   @State private var sendError: String?
   @State private var isDropTargeted = false
 
@@ -328,18 +329,37 @@ struct BuddyCardView: View {
     }
     ForEach(rows) { message in
       if message.role == "user" {
-        ChatTrailing {
-          VStack(alignment: .leading, spacing: 6) {
-            if let ref = message.replyTo {
-              ReplyQuoteView(
-                reference: ref,
-                author: ref.authorLabel(agentName: agent?.name),
-                onJump: {}
-              )
+        let steerable = sessionID != nil && message.canSteer(sessionOrigin: controller.feed.conversation?.session.origin)
+        let isSteering = steeringIDs.contains(message.id)
+        VStack(alignment: .trailing, spacing: 2) {
+          ChatTrailing {
+            VStack(alignment: .leading, spacing: 6) {
+              if let ref = message.replyTo {
+                ReplyQuoteView(
+                  reference: ref,
+                  author: ref.authorLabel(agentName: agent?.name),
+                  onJump: {}
+                )
+              }
+              Text(message.text).font(.system(size: 14)).textSelection(.enabled)
             }
-            Text(message.text).font(.system(size: 14)).textSelection(.enabled)
+            .mineBubble(onCard: true, compact: true)
+            .contextMenu {
+              if steerable {
+                Button("Steer", systemImage: "bolt") { steer(message) }
+              }
+            }
           }
-          .mineBubble(onCard: true, compact: true)
+          if message.status == "pending" {
+            HStack(spacing: 8) {
+              Text(message.steer == true ? "Steering" : "Queued").foregroundStyle(Ink.support)
+              if steerable {
+                Button(isSteering ? "Steering…" : "Steer") { steer(message) }
+                  .buttonStyle(.link)
+                  .disabled(isSteering)
+              }
+            }.font(.caption)
+          }
         }
         .id(message.id)
       } else {
@@ -569,6 +589,15 @@ struct BuddyCardView: View {
         controller.stagedDraft = text
         controller.stagedAttachments = files
       }
+    }
+  }
+
+  private func steer(_ message: Message) {
+    guard let sessionID, !steeringIDs.contains(message.id) else { return }
+    steeringIDs.insert(message.id)
+    Task {
+      await model.steer(sessionID, messageId: message.id)
+      steeringIDs.remove(message.id)
     }
   }
 

@@ -429,6 +429,15 @@ export interface SendMessageResponse {
   runId: RunId;
 }
 
+/**
+ * POST /api/sessions/:id/steer: change a queued user message so it steers the running reply instead of waiting for
+ * it to finish. Idempotent if the message is already steering. Errors: "not_found", "not_queued" (409),
+ * "not_steerable" (409).
+ */
+export interface SteerMessageRequest {
+  messageId: MessageId;
+}
+
 /** POST /api/sessions/:id/location-requests/:requestId */
 export interface ResolveLocationRequest {
   decision: "allow_once" | "allow_chat" | "deny";
