@@ -78,7 +78,10 @@ export function deviceLinkUpgrade(deps: DeviceLinkDeps): UpgradeHandler {
           deps.links.close(device.id, LINK_CLOSE_REVOKED, "revoked");
           ws.close(LINK_CLOSE_REVOKED, "revoked");
         });
-        if (!unwatchRevocation) return deny();
+        if (!unwatchRevocation) {
+          ws.close(LINK_CLOSE_REVOKED, "revoked");
+          return;
+        }
         connection = deps.links.attach(device, {
           sendText: (text) => ws.readyState === ws.OPEN && ws.send(text),
           sendBinary: (bytes) => ws.readyState === ws.OPEN && ws.send(bytes, { binary: true }),
