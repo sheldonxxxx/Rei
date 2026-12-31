@@ -10,6 +10,7 @@ import { ApiError, describeSetupError } from "../api/client.ts";
 import { pluginHref, sessionHref } from "../lib/route.ts";
 import { skillExportHref, skillMdOf, splitSkillMd } from "../lib/skills.ts";
 import { formatWhen } from "../lib/time.ts";
+import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { InfoTip } from "./InfoTip.tsx";
@@ -33,7 +34,8 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
   const [viewing, setViewing] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // The version being edited, as it was when editing started; the page may load newer ones meanwhile.
+  const [editing, setEditing] = useState<{ version: number; files: SkillFile[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -112,7 +114,12 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
       )}
       <div className="cfg-actions flex flex-wrap items-center gap-2">
         {current && !editing && !skill.builtIn && (
-          <Button variant="outline" size="sm" type="button" onClick={() => setEditing(true)}>
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => setEditing({ version: data.version, files: data.files })}
+          >
             <Icon name="edit" data-icon="inline-start" />
             Edit
           </Button>
@@ -155,17 +162,20 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
       <section className="cfg-section flex min-w-0 flex-col gap-3 border-t pt-5" aria-labelledby="skill-md-h">
         <h4 id="skill-md-h" className="memory-h m-0 flex items-center gap-2 text-base font-semibold tracking-tight">
           SKILL.md
-          <Badge>v{data.version}</Badge>
+          <Badge>v{editing?.version ?? data.version}</Badge>
         </h4>
-        {editing && skillMd ? (
+        {editing ? (
           <SkillEditor
             api={api}
             id={skill.id}
-            files={data.files}
-            skillMd={skillMd.content}
-            onCancel={() => setEditing(false)}
+            files={editing.files}
+            version={editing.version}
+            newest={skill.version}
+            onKeepMine={current ? () => setEditing({ version: data.version, files: data.files }) : undefined}
+            onConflict={load}
+            onCancel={() => setEditing(null)}
             onSaved={() => {
-              setEditing(false);
+              setEditing(null);
               load();
             }}
           />
@@ -237,6 +247,7 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
                       size="sm"
                       type="button"
                       aria-label={`View version ${v.version}`}
+                      disabled={editing !== null}
                       onClick={() => setViewing(v.version === skill.version ? null : v.version)}
                     >
                       View
@@ -248,7 +259,7 @@ export function SkillDetail({ api, agents, id, rev, onBack, onDeleted }: Props) 
                       size="sm"
                       type="button"
                       aria-label={`Restore version ${v.version}`}
-                      disabled={busy}
+                      disabled={busy || editing !== null}
                       onClick={() => void restore(v.version)}
                     >
                       <Icon name="undo" />
@@ -335,20 +346,32 @@ function SkillEditor({
   api,
   id,
   files,
-  skillMd,
+  version,
+  newest,
+  onKeepMine,
+  onConflict,
   onCancel,
   onSaved,
 }: {
   api: Api;
   id: string;
+  /** The version being edited, and its files; the save is refused when a newer one exists. */
   files: SkillFile[];
-  skillMd: string;
+  version: number;
+  /** The skill's current version, as far as the page knows. */
+  newest: number;
+  /** Puts the typed text on top of the newest version; missing until that version is loaded. */
+  onKeepMine: (() => void) | undefined;
+  onConflict: () => void;
   onCancel: () => void;
   onSaved: () => void;
 }) {
+  const skillMd = skillMdOf(files)?.content ?? "";
   const [text, setText] = useState(skillMd);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const outdated = newest !== version;
+  useReportUnsaved(text !== skillMd);
   const area = useRef<HTMLTextAreaElement>(null);
   const fieldId = useId();
   useEffect(() => area.current?.focus(), []);
@@ -360,10 +383,12 @@ function SkillEditor({
       const next: SkillFile[] = files.map((f) =>
         f.path === "SKILL.md" ? { ...f, encoding: "text", content: text } : f,
       );
-      await api.updateSkill(id, { files: next });
+      await api.updateSkill(id, { files: next, expectedVersion: version });
       onSaved();
     } catch (e) {
-      setError(describeSetupError(e));
+      // The page reads the newer version and says so below.
+      if (e instanceof ApiError && e.code === "skill_changed") onConflict();
+      else setError(describeSetupError(e));
       setBusy(false);
     }
   }
@@ -373,7 +398,7 @@ function SkillEditor({
       className="cfg-form flex min-w-0 flex-col gap-5 border-t pt-5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text !== skillMd && !busy) void save();
+        if (text !== skillMd && !busy && !outdated) void save();
       }}
     >
       <label htmlFor={fieldId} className="sr-only">
@@ -392,12 +417,25 @@ function SkillEditor({
       <InfoTip label="About editing skills">
         The name can't change here. Saving makes a new version; the old one stays in the list.
       </InfoTip>
+      {outdated && (
+        <InlineAlert
+          tone="attention"
+          action={
+            <Button variant="ghost" size="sm" type="button" disabled={busy || !onKeepMine} onClick={onKeepMine}>
+              Keep my text
+            </Button>
+          }
+        >
+          Version {newest} was saved while you were editing. Keep your text to save it on top of that version, or cancel
+          to see what changed.
+        </InlineAlert>
+      )}
       {error && <InlineAlert>{error}</InlineAlert>}
       <div className="cfg-save flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         <Button variant="outline" type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
-        <Button variant="default" type="submit" disabled={busy || text === skillMd} aria-busy={busy}>
+        <Button variant="default" type="submit" disabled={busy || outdated || text === skillMd} aria-busy={busy}>
           {busy ? "Saving…" : "Save"}
         </Button>
       </div>
@@ -426,6 +464,7 @@ function AgentAllow({
   const name = useId();
   const changed =
     only !== (agentIds !== null) || (only && [...picked].sort().join() !== [...(agentIds ?? [])].sort().join());
+  useReportUnsaved(changed);
 
   async function save() {
     setBusy(true);

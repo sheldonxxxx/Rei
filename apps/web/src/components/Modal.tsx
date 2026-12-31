@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/primitives/dialog.tsx";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/primitives/sheet.tsx";
+import { isImeKey } from "../lib/ime.ts";
 import { useMediaQuery } from "../lib/route.ts";
 import { IconButton } from "./IconButton.tsx";
 
@@ -124,7 +125,8 @@ export function Modal({
   };
 
   const handleEscape = (event: KeyboardEvent) => {
-    if (busy) {
+    // An Escape that closes an input method's candidate list is not meant for the window.
+    if (busy || isImeKey(event)) {
       event.preventDefault();
       return;
     }
@@ -345,7 +347,8 @@ export function CompactModal({
   };
 
   const handleEscape = (event: KeyboardEvent) => {
-    if (busy) {
+    // An Escape that closes an input method's candidate list is not meant for the window.
+    if (busy || isImeKey(event)) {
       event.preventDefault();
       return;
     }

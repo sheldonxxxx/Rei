@@ -26,6 +26,8 @@ When a reply has a throughput measurement, its **Finished** timestamp also shows
 
 The first time you open Rei, your browser's time zone is saved as yours. The assistant is told today's date and your time zone, so "today" and clock times follow you. To change it, use **Settings → General → Time zone**.
 
+Forms in Settings and in an agent's settings ask before they close with unsaved changes. If something you are editing was changed elsewhere meanwhile, the form says so before you save.
+
 ## Configure model providers
 
 Open **Settings → Providers** to connect OpenAI with a ChatGPT sign-in or API key, Gemini with a Google AI Studio API key, a custom OpenAI-compatible endpoint, or OpenCode Go. One Gemini provider serves Gemini chat, audio input and images; a scan sorts its chat and image models ([Connect Gemini](installation.md#connect-gemini), including how to switch from a Gemini custom endpoint). OpenCode Go uses a fixed base URL at `https://opencode.ai/inference/go/openai/v1` and needs an OpenCode Go API key; choose Chat Completions or Responses for its models, and Rei sends the conversation id in `x-opencode-session` so Go can route and cache each chat consistently. A custom endpoint needs its base URL and at least one model ID; its API key is optional, and its API defaults to Chat Completions. Rei accepts HTTP and HTTPS endpoint URLs without embedded credentials, query parameters, or fragments. Provider credentials stay in the gateway and are never shown again in the web app. You can edit a connection to change its name, endpoint, API, model IDs, or key; leave the key field blank to keep the saved key.

@@ -14,14 +14,16 @@ import {
   type GeneralTab,
   isCapabilityView,
   isGeneralTab,
+  NAVIGATION_GUARD,
   navigate,
+  onNavigationGuard,
   SETTINGS_PATH,
   SETTINGS_SECTIONS,
   settingsHref,
   TRIGGERS_PATH,
 } from "../lib/route.ts";
 import { MODES, parseMode, useTheme } from "../lib/theme.tsx";
-import { UnsavedChangesProvider, useAnyUnsaved } from "../lib/unsaved.tsx";
+import { UnsavedChangesProvider, useAnyUnsaved, useAskBeforeLeaving } from "../lib/unsaved.tsx";
 import type { MemoryRev, PageRev } from "../stream/hooks.ts";
 import { AccountSecurity } from "./AccountSecurity.tsx";
 import { BackButton } from "./BackButton.tsx";
@@ -29,11 +31,12 @@ import { BackupSettingsPage } from "./BackupSettingsPage.tsx";
 import { CapabilitiesPage } from "./CapabilitiesPage.tsx";
 import { CompanionSetting } from "./CompanionSetting.tsx";
 import { DevicesSettings } from "./DevicesSettings.tsx";
+import { DiscardDialog } from "./DiscardDialog.tsx";
 import type { IconName } from "./Icon.tsx";
 import { Icon } from "./Icon.tsx";
 import { KnowledgeMcpPage } from "./KnowledgeMcpPage.tsx";
 import { MemoryPage } from "./MemoryPage.tsx";
-import { CompactModal, Modal } from "./Modal.tsx";
+import { Modal } from "./Modal.tsx";
 import { ModelSettingsPage } from "./ModelSettingsPage.tsx";
 import { NotificationSettings } from "./NotificationSettings.tsx";
 import { PageShell } from "./PageShell.tsx";
@@ -88,13 +91,23 @@ export function SettingsWindow(props: Props) {
   );
 }
 
-/** Where a leave was asked for while a form has unsaved edits: closing the window, or following a link to another section. */
-type Leaving = { kind: "close" } | { kind: "section"; href: string } | { kind: "back" };
+/**
+ * Where a leave was asked for while a form has unsaved edits: closing the window, following a link to another section,
+ * the browser's Back, or something else that takes the form away (its own back button, a tab, a clicked notification).
+ */
+type Leaving =
+  { kind: "close" } | { kind: "section"; href: string } | { kind: "back" } | { kind: "run"; run: () => void };
 
 /** A history move the window started itself, so its popstate is not read as the user's back button. */
-type Pending = { kind: "drop" } | { kind: "back" } | { kind: "close" } | { kind: "href"; href: string };
+type Pending =
+  | { kind: "drop" }
+  | { kind: "back" }
+  | { kind: "close" }
+  | { kind: "href"; href: string }
+  | { kind: "run"; run: () => void };
 
-const GUARD_STATE = "reiSettingsGuard";
+/** The sections whose route id opens a detail view with its own Back; elsewhere it only picks a tab. */
+const hasDetail = (section: SettingsSection) => section === "triggers" || isCapabilityView(section);
 
 function SettingsWindowBody({
   api,
@@ -112,6 +125,7 @@ function SettingsWindowBody({
   const dirty = useAnyUnsaved();
   const [leaving, setLeaving] = useState<Leaving | null>(null);
   const requestClose = () => (dirty ? setLeaving({ kind: "close" }) : onClose());
+  useAskBeforeLeaving(dirty, (run) => setLeaving({ kind: "run", run }));
   // A link to another section (the nav, or Back) asks first while a form is dirty.
   const guardLinks = (event: MouseEvent<HTMLElement>) => {
     if (!dirty || event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -137,11 +151,13 @@ function SettingsWindowBody({
   });
   useEffect(() => {
     if (dirty && !guardOnTop.current) {
-      window.history.pushState({ [GUARD_STATE]: true }, "", window.location.href);
+      window.history.pushState({ [NAVIGATION_GUARD]: true }, "", window.location.href);
       guardOnTop.current = true;
     } else if (!dirty && guardOnTop.current && !pending.current) {
       // Saved: drop the guard quietly so Back goes where it would have gone anyway.
       guardOnTop.current = false;
+      // A save that opened another page put that page in the guard's place (see `navigate`): nothing to drop then.
+      if (!onNavigationGuard()) return;
       pending.current = { kind: "drop" };
       window.history.back();
     }
@@ -154,12 +170,13 @@ function SettingsWindowBody({
         window.clearTimeout(backTimer.current);
         if (next.kind === "href") navigate(next.href);
         else if (next.kind === "close") onCloseRef.current();
+        else if (next.kind === "run") next.run();
         return;
       }
       if (!guardOnTop.current) return;
       guardOnTop.current = false;
       if (!dirtyRef.current) return;
-      window.history.pushState({ [GUARD_STATE]: true }, "", window.location.href);
+      window.history.pushState({ [NAVIGATION_GUARD]: true }, "", window.location.href);
       guardOnTop.current = true;
       setLeaving({ kind: "back" });
     };
@@ -175,6 +192,7 @@ function SettingsWindowBody({
       // No guard entry on top (it was never placed or already dropped): leave directly.
       if (target.kind === "close") onCloseRef.current();
       else if (target.kind === "section") navigate(target.href);
+      else if (target.kind === "run") target.run();
       else window.history.back();
       return;
     }
@@ -190,7 +208,7 @@ function SettingsWindowBody({
         onCloseRef.current();
       }, 300);
     } else {
-      pending.current = target.kind === "close" ? { kind: "close" } : { kind: "href", href: target.href };
+      pending.current = target.kind === "section" ? { kind: "href", href: target.href } : target;
       window.history.go(-1);
     }
   };
@@ -285,7 +303,7 @@ function SettingsWindowBody({
         nav={wide ? navList : undefined}
         navLabel="Settings sections"
         mobileBack={
-          section && (section === "providers" || !route.id) ? (
+          section && !(route.id && hasDetail(section)) ? (
             <BackButton label="Back to Settings" href={SETTINGS_PATH} className="back" />
           ) : undefined
         }
@@ -316,24 +334,7 @@ function SettingsWindowBody({
           </nav>
         )}
       </Modal>
-      <CompactModal
-        open={leaving !== null}
-        alert
-        showClose={false}
-        title="Discard unsaved changes?"
-        description="These edits haven't been saved and will be lost if you leave now."
-        onClose={() => setLeaving(null)}
-        footer={
-          <>
-            <Button type="button" variant="outline" autoFocus onClick={() => setLeaving(null)}>
-              Keep editing
-            </Button>
-            <Button type="button" variant="destructive" onClick={leave}>
-              Discard
-            </Button>
-          </>
-        }
-      />
+      <DiscardDialog open={leaving !== null} onKeep={() => setLeaving(null)} onDiscard={leave} />
     </>
   );
 }

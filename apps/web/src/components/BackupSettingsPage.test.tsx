@@ -1,6 +1,7 @@
 import type { BackupSettings } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { ApiError } from "../api/client.ts";
 import { UnsavedChangesProvider } from "../lib/unsaved.tsx";
 import { BackupSettingsPage } from "./BackupSettingsPage.tsx";
 
@@ -149,5 +150,53 @@ describe("BackupSettingsPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Forget" }));
     await waitFor(() => expect(a.forgetBackupRepository).toHaveBeenCalled());
     expect(await screen.findByRole("button", { name: "Create repository" })).toBeTruthy();
+  });
+
+  it("shows why connecting, creating or forgetting failed in the open dialog, and clears it on the next try", async () => {
+    const failure = () => Promise.reject(new ApiError(400, "bad_request", "Wrong password."));
+    const a = api(base);
+    a.setBackupRepository.mockImplementation(failure);
+    a.forgetBackupRepository.mockImplementation(failure);
+    show(a);
+    fireEvent.click(await screen.findByRole("button", { name: "Connect existing" }));
+    fireEvent.change(await screen.findByLabelText("Repository password"), { target: { value: "nope" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    expect(await within(screen.getByRole("dialog")).findByText(/Wrong password/)).toBeTruthy();
+    expect(screen.getAllByText(/Wrong password/)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Wrong password/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create repository" }));
+    const create = await screen.findByRole("dialog");
+    fireEvent.click(within(create).getByRole("checkbox", { name: "I saved this password" }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create repository" }));
+    expect(await within(create).findByText(/Wrong password/)).toBeTruthy();
+  });
+
+  it("shows why forgetting failed in its dialog", async () => {
+    const a = api({ ...base, repository: "ready" as const, snapshots: 1, repositoryBytes: 1 });
+    a.forgetBackupRepository.mockRejectedValue(new ApiError(409, "busy", "A backup is running."));
+    show(a);
+    fireEvent.click(await screen.findByRole("button", { name: "Forget repository" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Forget" }));
+    expect(await within(dialog).findByText(/A backup is running/)).toBeTruthy();
+  });
+
+  it("keeps an unsaved time and retention when the schedule is switched on or a backup starts", async () => {
+    const ready = { ...base, repository: "ready" as const, snapshots: 1, repositoryBytes: 1 };
+    const a = api(ready);
+    a.updateBackups.mockResolvedValue({ ...ready, enabled: true, retention: { ...ready.retention, weekly: 9 } });
+    a.runBackup.mockResolvedValue({ ...ready, enabled: true, running: true });
+    show(a);
+    fireEvent.change(await screen.findByLabelText("Time"), { target: { value: "04:30" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Back up every day" }));
+    // A value nobody typed follows the server.
+    await waitFor(() => expect((screen.getByLabelText("Keep weekly backups") as HTMLInputElement).value).toBe("9"));
+    expect((screen.getByLabelText("Time") as HTMLInputElement).value).toBe("04:30");
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    expect(await screen.findByRole("button", { name: "Backing up…" })).toBeTruthy();
+    expect((screen.getByLabelText("Time") as HTMLInputElement).value).toBe("04:30");
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
   });
 });

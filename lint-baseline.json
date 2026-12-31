@@ -191,8 +191,6 @@
     "apps/web/src/components/HistorySearch.tsx:lint/suspicious/noArrayIndexKey:2536f56a087e1aa8684ba9c0": 1,
     "apps/web/src/components/HistorySearch.tsx:lint/suspicious/noArrayIndexKey:300ef81b147dcfd630d0e0d7": 1,
     "apps/web/src/components/HistorySearch.tsx:lint/correctness/useExhaustiveDependencies:d89a2b2d67fb0be6c4ca6df7": 1,
-    "apps/web/src/components/LibraryPage.tsx:lint/correctness/useExhaustiveDependencies:77fd779443905c6fbb439be2": 1,
-    "apps/web/src/components/LibraryPage.tsx:lint/correctness/useExhaustiveDependencies:36806d24b16db97704f46ea5": 1,
     "apps/web/src/components/LoginForm.tsx:lint/a11y/noLabelWithoutControl:c493efcd900ec1d77fd176fd": 1,
     "apps/web/src/components/LoginForm.tsx:lint/a11y/noLabelWithoutControl:f787ec8488e35816d190cd63": 1,
     "apps/web/src/components/MemoryPage.tsx:lint/a11y/useSemanticElements:95fdf05da52d501f45e6e2b5": 1,

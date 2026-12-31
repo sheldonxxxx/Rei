@@ -36,7 +36,9 @@ import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../../api/client.ts";
 import { describeError } from "../../api/client.ts";
 import { useMediaQuery } from "../../lib/route.ts";
+import { useAskBeforeLeaving } from "../../lib/unsaved.tsx";
 import { Avatar } from "../Avatar.tsx";
+import { DiscardDialog } from "../DiscardDialog.tsx";
 import { DialogError } from "../dialogParts.tsx";
 import { Icon, type IconName } from "../Icon.tsx";
 import { indexKnowledgeTree, KnowledgeFolderTree } from "../KnowledgeFolderTree.tsx";
@@ -418,6 +420,21 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
   if (mode === "model" && chosenHome !== agent.homeModel) patch.homeModel = chosenHome;
   if (mode === "model" && thinkingLevel !== agent.thinkingLevel) patch.thinkingLevel = thinkingLevel;
   const changed = Object.keys(patch).length > 0;
+  // Closing any way but Cancel asks first while there are edits, and so does opening the look picker.
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  const ask = (leave: () => void) => (changed && !busy ? setLeaving(() => leave) : leave());
+  const requestClose = () => ask(onClose);
+  useAskBeforeLeaving(changed && !busy && open, ask);
+  const discardDialog = (
+    <DiscardDialog
+      open={leaving !== null}
+      onKeep={() => setLeaving(null)}
+      onDiscard={() => {
+        setLeaving(null);
+        leaving?.();
+      }}
+    />
+  );
   const nameBad = trimmed.length < 1 || trimmed.length > AGENT_NAME_MAX_CHARS;
   const descriptionBad = trimmedDescription.length > AGENT_DESCRIPTION_MAX_CHARS;
   const options = catalog?.models ?? [];
@@ -446,7 +463,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
         busy={busy}
         title="Model settings"
         description={`Applies to all chats with ${agent.name}, from the next reply.`}
-        onClose={onClose}
+        onClose={requestClose}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           document.getElementById(modelId)?.focus();
@@ -558,6 +575,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
             </span>
           </Field>
         </div>
+        {discardDialog}
       </Modal>
     );
   }
@@ -595,10 +613,12 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
               variant="secondary"
               size="sm"
               disabled={busy}
-              onClick={() => {
-                changingLook.current = true;
-                setOpen(false);
-              }}
+              onClick={() =>
+                ask(() => {
+                  changingLook.current = true;
+                  setOpen(false);
+                })
+              }
             >
               Change look…
             </Button>
@@ -991,7 +1011,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
       closeLabel="Close settings"
       closeClassName="settings-close"
       bodyRef={bodyRef}
-      onClose={onClose}
+      onClose={requestClose}
       onOpenAutoFocus={handleOpenAutoFocus}
       onCloseAutoFocus={handleCloseAutoFocus}
       className="agent-settings settings"
@@ -1034,6 +1054,7 @@ export function AgentSettingsDialog({ agent, mode = "agent", wide, api, onClose,
       footer={footer}
     >
       {sectionBody}
+      {discardDialog}
     </Modal>
   );
 }

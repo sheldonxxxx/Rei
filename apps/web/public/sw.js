@@ -1,5 +1,7 @@
 // Service worker: caches the app shell only. /api (REST and the SSE streams) is never cached and never touched.
-const CACHE = "rei-shell-v0.0.1-engawa";
+// The build writes its own id here, so every release gets a cache of its own and the ones before it can go.
+const PREFIX = "rei-shell-";
+const CACHE = `${PREFIX}__REI_BUILD__`;
 // Push and notification clicks: the handlers live in their own file so tests can load them (see push-handlers.js).
 importScripts("/push-handlers.js");
 
@@ -14,14 +16,22 @@ self.addEventListener("install", (event) => {
   );
 });
 
+// The release before this one stays until the next: a tab still open on it may need its files. `keys` is oldest first.
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => {
+        const old = keys.filter((k) => k !== CACHE);
+        const previous = old.filter((k) => k.startsWith(PREFIX)).at(-1);
+        return Promise.all(old.filter((k) => k !== previous).map((k) => caches.delete(k)));
+      })
       .then(() => self.clients.claim()),
   );
 });
+
+/** The shell of this release only: an older cache holds an older page. */
+const shell = (key) => caches.open(CACHE).then((c) => c.match(key));
 
 self.addEventListener("push", (event) => self.reiPush.onPush(event, self));
 self.addEventListener("notificationclick", (event) => self.reiPush.onNotificationClick(event, self));
@@ -45,7 +55,7 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match("/").then((r) => r || Response.error())),
+        .catch(() => shell("/").then((r) => r || Response.error())),
     );
     return;
   }
@@ -71,7 +81,7 @@ self.addEventListener("fetch", (event) => {
   // Other shell files (icons, manifest): stale-while-revalidate.
   if (SHELL.includes(url.pathname)) {
     event.respondWith(
-      caches.match(req).then((hit) => {
+      shell(req).then((hit) => {
         const net = fetch(req)
           .then((res) => {
             if (res.ok) {

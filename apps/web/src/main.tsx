@@ -5,6 +5,7 @@ import { ErrorBoundary, PageError } from "./components/ErrorBoundary.tsx";
 import { TooltipProvider } from "./components/primitives/tooltip.tsx";
 import { navigate, redirectHashRoute } from "./lib/route.ts";
 import { ThemeProvider } from "./lib/theme.tsx";
+import { leaveSafely } from "./lib/unsaved.tsx";
 import { followVisibleViewport } from "./lib/viewport.ts";
 import "./index.css";
 
@@ -39,11 +40,14 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
   });
 }
 
-// A notification clicked while the app is open asks the window to move to its place (when the worker can't navigate it itself).
+// A notification clicked while the app is open asks the window to move to its place, so nothing reloads.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (event) => {
     const data = event.data as { type?: unknown; path?: unknown } | null;
     const path = data?.type === "navigate" && typeof data.path === "string" ? data.path : "";
-    if ((path.startsWith("/") && !path.startsWith("//")) || path.startsWith("#/")) navigate(path);
+    if (!((path.startsWith("/") && !path.startsWith("//")) || path.startsWith("#/"))) return;
+    // The worker waits for this answer; without it (an older page) it loads the address itself.
+    event.ports[0]?.postMessage({ ok: true });
+    leaveSafely(() => navigate(path));
   });
 }

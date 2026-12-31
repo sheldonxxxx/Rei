@@ -1,11 +1,12 @@
 import type { SaveSearchSetupSettings, SearchProviderId, SearchSetupSettings } from "@rei/protocol";
 import { DEFAULT_SEARCH_MODEL, SEARCH_PROVIDER_IDS } from "@rei/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldGroup, FieldLabel } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { ProviderOrderList } from "./ProviderOrderList.tsx";
 
 const names: Record<SearchProviderId, string> = {
@@ -17,6 +18,21 @@ const names: Record<SearchProviderId, string> = {
   searxng: "SearXNG",
   tinyfish: "TinyFish",
 };
+/** Every provider in the order to try it: the saved order, then the ones it does not name. */
+const orderOf = (settings: SearchSetupSettings | null): SearchProviderId[] => [
+  ...new Set([...(settings?.providerOrder ?? settings?.providers ?? []), ...SEARCH_PROVIDER_IDS]),
+];
+/** What Save writes, apart from the keys. */
+const savedPart = (settings: SearchSetupSettings) => {
+  const providerOrder = orderOf(settings);
+  return {
+    providers: providerOrder.filter((id) => settings.providers.includes(id)),
+    providerOrder,
+    searxngUrl: settings.searxngUrl,
+    codexModel: settings.codexModel ?? DEFAULT_SEARCH_MODEL,
+  };
+};
+
 export function SearchProviderSettings({ api, onSaved }: { api: Api; onSaved: () => void }) {
   const [settings, setSettings] = useState<SearchSetupSettings | null>(null);
   const [keys, setKeys] = useState<NonNullable<SaveSearchSetupSettings["apiKeys"]>>({});
@@ -24,12 +40,22 @@ export function SearchProviderSettings({ api, onSaved }: { api: Api; onSaved: ()
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const typedKeys = Object.values(keys).filter(Boolean);
+  const { dirty, markSaved } = useDirtyBaseline(settings && { ...savedPart(settings), typedKeys });
+  useReportUnsaved(dirty);
+  const accept = useCallback(
+    (value: SearchSetupSettings) => {
+      setSettings(value);
+      markSaved({ ...savedPart(value), typedKeys: [] });
+    },
+    [markSaved],
+  );
   useEffect(() => {
     let active = true;
     void api
       .getSearchSetup()
       .then((value) => {
-        if (active) setSettings(value);
+        if (active) accept(value);
       })
       .catch((cause) => {
         if (active) setError(describeError(cause));
@@ -37,10 +63,8 @@ export function SearchProviderSettings({ api, onSaved }: { api: Api; onSaved: ()
     return () => {
       active = false;
     };
-  }, [api]);
-  const providerOrder = [
-    ...new Set([...(settings?.providerOrder ?? settings?.providers ?? []), ...SEARCH_PROVIDER_IDS]),
-  ];
+  }, [api, accept]);
+  const providerOrder = orderOf(settings);
   const change = (patch: Partial<SearchSetupSettings>) => {
     setSettings((current) => (current ? { ...current, ...patch } : current));
     setNotice("");
@@ -60,13 +84,10 @@ export function SearchProviderSettings({ api, onSaved }: { api: Api; onSaved: ()
     setNotice("");
     try {
       const value = await api.saveSearchSetup({
-        providers: providerOrder.filter((id) => settings.providers.includes(id)),
-        providerOrder,
-        searxngUrl: settings.searxngUrl,
-        codexModel: settings.codexModel ?? DEFAULT_SEARCH_MODEL,
+        ...savedPart(settings),
         ...(Object.values(keys).some(Boolean) ? { apiKeys: keys } : {}),
       });
-      setSettings(value);
+      accept(value);
       setKeys({});
       setNotice("Saved");
       onSaved();

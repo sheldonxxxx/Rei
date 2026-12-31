@@ -1,7 +1,7 @@
 import type { LibraryDetail, LibraryFile } from "@rei/protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
-import { createApi } from "../api/client.ts";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { ApiError, createApi } from "../api/client.ts";
 import { libraryAttachment } from "../lib/library.ts";
 import { agent } from "../test/fixtures.ts";
 import { openMenu } from "../test/menu.ts";
@@ -228,5 +228,101 @@ describe("Library UI", () => {
       vi.useRealTimers();
     }
     fetcher.mockRestore();
+  });
+});
+
+describe("Library requests that overlap or fail part-way", () => {
+  const named = (id: string): LibraryFile => ({
+    ...file,
+    id,
+    name: `${id}.md`,
+    current: { ...file.current, fileId: id },
+  });
+  const preview = (id: string) => screen.findByRole("button", { name: `Preview ${id}.md` });
+
+  it("drops a page asked for under another view", async () => {
+    const client = api();
+    let answer: (page: Awaited<ReturnType<typeof client.listFiles>>) => void = () => {};
+    vi.spyOn(client, "listFiles").mockImplementation((query) =>
+      query?.cursor
+        ? new Promise((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve({
+            files: [named(query?.trash ? "gone" : "kept")],
+            folders: [],
+            nextCursor: query?.trash ? null : "2",
+          }),
+    );
+    render(<LibraryPage api={client} />);
+    await preview("kept");
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Trash" }));
+    await preview("gone");
+    await act(async () => answer({ files: [named("late")], folders: [], nextCursor: "3" }));
+    expect(screen.queryByRole("button", { name: "Preview late.md" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+
+  it("shows which files did change when a bulk action fails, and leaves the rest selected", async () => {
+    const client = api();
+    let left = ["a", "b", "c"];
+    vi.spyOn(client, "listFiles").mockImplementation(async () => ({
+      files: left.map(named),
+      folders: [],
+      nextCursor: null,
+    }));
+    const patch = vi.spyOn(client, "patchFile").mockImplementation(async (id) => {
+      if (id === "b") throw new ApiError(500, "internal_error", "The disk is full.");
+      left = left.filter((x) => x !== id);
+      return { file: named(id) };
+    });
+    render(<LibraryPage api={client} />);
+    await preview("a");
+    fireEvent.click(screen.getByLabelText("Select this page"));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    expect(await screen.findByText(/1 of 3 files was moved to Trash\..*disk is full/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Preview a.md" })).toBeNull());
+    await preview("b");
+    // The reason is still there after the list was read again, and a second try leaves out the finished file.
+    expect(screen.getByText(/1 of 3 files was moved/)).toBeTruthy();
+    patch.mockClear();
+    patch.mockImplementation(async (id) => {
+      left = left.filter((x) => x !== id);
+      return { file: named(id) };
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await waitFor(() => expect(patch.mock.calls.map(([id]) => id)).toEqual(["b", "c"]));
+    expect(await screen.findByRole("heading", { name: "No files here yet" })).toBeTruthy();
+  });
+
+  it("deletes only what is left when permanent deletion is tried again", async () => {
+    const client = api();
+    let left = ["a", "b"];
+    vi.spyOn(client, "listFiles").mockImplementation(async () => ({
+      files: left.map(named),
+      folders: [],
+      nextCursor: null,
+    }));
+    vi.spyOn(client, "knowledgeFileUsage").mockResolvedValue({ pages: [] });
+    let broken = true;
+    const purge = vi.spyOn(client, "purgeFile").mockImplementation(async (id) => {
+      if (id === "b" && broken) throw new ApiError(500, "internal_error", "The disk is full.");
+      left = left.filter((x) => x !== id);
+      return undefined as never;
+    });
+    render(<LibraryPage api={client} />);
+    fireEvent.click(screen.getByRole("radio", { name: "Trash" }));
+    await preview("a");
+    fireEvent.click(screen.getByLabelText("Select this page"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
+    expect(await within(dialog).findByText(/1 of 2 files was deleted/)).toBeTruthy();
+    purge.mockClear();
+    broken = false;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(purge.mock.calls).toEqual([["b"]]));
+    expect(await screen.findByRole("heading", { name: "Trash is empty" })).toBeTruthy();
   });
 });

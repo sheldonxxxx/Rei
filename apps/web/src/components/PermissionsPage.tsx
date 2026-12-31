@@ -109,7 +109,8 @@ export function PermissionsPage({ api, agents, sessions }: Props) {
             </ul>
           </section>
         </TabsContent>
-        <TabsContent value="sandbox">
+        {/* Kept while another tab is open, so an unsaved whitelist is still there on the way back. */}
+        <TabsContent value="sandbox" forceMount className="data-[state=inactive]:hidden">
           <section className="grid gap-4 rounded-2xl border p-4" aria-labelledby="perm-sandbox">
             <h2 id="perm-sandbox" className="m-0 text-sm font-medium">
               Sandbox network

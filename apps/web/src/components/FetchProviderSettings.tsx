@@ -1,13 +1,20 @@
 import type { FetchProviderId, FetchSetupSettings } from "@rei/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldGroup, FieldLabel } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { ProviderOrderList } from "./ProviderOrderList.tsx";
 
 const names: Record<FetchProviderId, string> = { reader: "Built-in reader", tinyfish: "TinyFish" };
+
+/** What Save writes, apart from the key. */
+const savedPart = ({ providers, providerOrder }: FetchSetupSettings) => ({
+  providers: providerOrder.filter((id) => providers.includes(id)),
+  providerOrder,
+});
 
 export function FetchProviderSettings({ api }: { api: Api }) {
   const [settings, setSettings] = useState<FetchSetupSettings | null>(null);
@@ -16,12 +23,21 @@ export function FetchProviderSettings({ api }: { api: Api }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const { dirty, markSaved } = useDirtyBaseline(settings && { ...savedPart(settings), key: key.trim() });
+  useReportUnsaved(dirty);
+  const accept = useCallback(
+    (value: FetchSetupSettings) => {
+      setSettings(value);
+      markSaved({ ...savedPart(value), key: "" });
+    },
+    [markSaved],
+  );
 
   useEffect(() => {
     let active = true;
     void api.getFetchSetup().then(
       (value) => {
-        if (active) setSettings(value);
+        if (active) accept(value);
       },
       (cause) => {
         if (active) setError(describeError(cause));
@@ -30,7 +46,7 @@ export function FetchProviderSettings({ api }: { api: Api }) {
     return () => {
       active = false;
     };
-  }, [api]);
+  }, [api, accept]);
 
   if (!settings)
     return error ? (
@@ -64,11 +80,10 @@ export function FetchProviderSettings({ api }: { api: Api }) {
     setNotice("");
     try {
       const value = await api.saveFetchSetup({
-        providers: providerOrder.filter((id) => providers.includes(id)),
-        providerOrder,
+        ...savedPart(settings),
         ...(key.trim() ? { apiKey: key.trim() } : {}),
       });
-      setSettings(value);
+      accept(value);
       setKey("");
       setNotice("Saved");
     } catch (cause) {

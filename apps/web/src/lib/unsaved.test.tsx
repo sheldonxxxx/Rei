@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, screen } from "@/test/render.tsx";
-import { UnsavedChangesProvider, useAnyUnsaved, useDirtyBaseline, useReportUnsaved } from "./unsaved.tsx";
+import {
+  leaveSafely,
+  UnsavedChangesProvider,
+  useAnyUnsaved,
+  useAskBeforeLeaving,
+  useDirtyBaseline,
+  useReportUnsaved,
+} from "./unsaved.tsx";
 
 describe("useDirtyBaseline", () => {
   it("is clean until a snapshot is taken, then dirty when the value differs", () => {
@@ -91,5 +98,40 @@ describe("UnsavedChangesProvider", () => {
     const dirty = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(dirty);
     expect(dirty.defaultPrevented).toBe(true);
+  });
+});
+
+function Window({ dirty, ask }: { dirty: boolean; ask: (leave: () => void) => void }) {
+  useAskBeforeLeaving(dirty, ask);
+  return null;
+}
+
+describe("leaveSafely", () => {
+  it("leaves at once, but goes through the topmost window that holds unsaved edits", () => {
+    const leave = vi.fn();
+    leaveSafely(leave);
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    const under = vi.fn();
+    const top = vi.fn();
+    const { rerender } = render(
+      <>
+        <Window dirty ask={under} />
+        <Window dirty ask={top} />
+      </>,
+    );
+    leaveSafely(leave);
+    expect(top).toHaveBeenCalledWith(leave);
+    expect(under).not.toHaveBeenCalled();
+    expect(leave).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <>
+        <Window dirty={false} ask={under} />
+        <Window dirty={false} ask={top} />
+      </>,
+    );
+    leaveSafely(leave);
+    expect(leave).toHaveBeenCalledTimes(2);
   });
 });

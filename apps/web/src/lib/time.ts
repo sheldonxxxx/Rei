@@ -55,5 +55,6 @@ export function ago(ts: number, now: number = Date.now()): string {
   if (days < 30) return `${days} days ago`;
   const months = Math.floor(days / 30);
   if (months < 12) return `${plural(months, "month")} ago`;
-  return `${plural(Math.floor(days / 365), "year")} ago`;
+  // Twelve 30-day months are up five days before the year is.
+  return `${plural(Math.max(1, Math.floor(days / 365)), "year")} ago`;
 }

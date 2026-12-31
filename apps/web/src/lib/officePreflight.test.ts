@@ -51,6 +51,69 @@ describe("Office preview preflight", () => {
       "outside.example",
     );
   });
+  it("skips a cell that has a style and nothing in it, and an empty shared string", () => {
+    const parts = unzipSync(
+      new Uint8Array(
+        book(
+          '<c r="A1" s="1"/><c r="B1" t="n"><v>5</v></c><c r="C1" s="2" /><c r="D1"><f>SUM(B1:B1)</f><v></v></c><c r="E1" t="s"><v>1</v></c>',
+        ),
+      ),
+    );
+    parts["xl/sharedStrings.xml"] = strToU8("<sst><si/><si><t/><r><t>Total</t></r></si></sst>");
+    const result = prepareOfficePreview(new Uint8Array(zipSync(parts)).buffer, "budget.xlsx");
+    const cells = result.sheets[0]!.cells;
+    expect(cells.A1).toBeUndefined();
+    expect(cells.B1).toEqual({ value: "5" });
+    expect(cells.C1).toBeUndefined();
+    expect(cells.D1).toMatchObject({ missingResult: true, formula: "SUM(B1:B1)" });
+    expect(cells.E1).toEqual({ value: "Total" });
+    const sheet = strFromU8(unzipSync(new Uint8Array(result.bytes))["xl/worksheets/sheet1.xml"]!);
+    expect(sheet).toContain('<c r="A1" s="1"/><c r="B1" t="n"><v>5</v></c><c r="C1" s="2" /><c r="D1" t="str">');
+    expect(new DOMParser().parseFromString(sheet, "text/xml").querySelector("parsererror")).toBeNull();
+  });
+  it.each([
+    [
+      "spaces around the equals sign",
+      '<Relationship Id="r1" Target="https://outside.example/a" TargetMode = "External"/>',
+    ],
+    ["a > in the address", '<Relationship Id="r1" Target="https://outside.example/a?b>c" TargetMode="External"/>'],
+    ["an end tag", '<Relationship Id="r1" Target="https://outside.example/a" TargetMode="External"></Relationship>'],
+    ["a prefix", '<p:Relationship Id="r1" Target="https://outside.example/a" TargetMode="External"/>'],
+    [
+      "single quotes and entities",
+      "<Relationship Id='r1' Target='https://outside.example/a' TargetMode='&#69;xternal'/>",
+    ],
+    ["a line break in the address", '<Relationship Id="r1" Target="ht&#10;tps://outside.example/a"/>'],
+    ["no mode at all", '<Relationship Id="r1" Target="https://outside.example/a"/>'],
+    ["an address without a scheme", '<Relationship Id="r1" Target="//outside.example/a"/>'],
+  ])("removes an outside relationship written with %s", (_how, relationship) => {
+    const kept = '<Relationship Id="r2" Type="http://schemas.example/image" Target="../media/image.png"/>';
+    const xml = `<Relationships>${relationship}${kept}</Relationships>`;
+    const file = new Uint8Array(zipSync({ "ppt/slides/_rels/slide1.xml.RELS": strToU8(xml) })).buffer;
+    const result = prepareOfficePreview(file, "deck.pptx");
+    expect(strFromU8(unzipSync(new Uint8Array(result.bytes))["ppt/slides/_rels/slide1.xml.RELS"]!)).toBe(
+      `<Relationships>${kept}</Relationships>`,
+    );
+  });
+  it("reads relationships stored as UTF-16, and refuses ones with a DOCTYPE", () => {
+    const rels = (bytes: Uint8Array) =>
+      new Uint8Array(zipSync({ "word/_rels/document.xml.rels": bytes })).buffer as ArrayBuffer;
+    const wide =
+      '\uFEFF<?xml version="1.0" encoding="UTF-16"?><Relationships><Relationship Id="r1" Target="https://outside.example/a" TargetMode="External"/></Relationships>';
+    const utf16 = new Uint8Array(wide.length * 2);
+    for (let i = 0; i < wide.length; i++) new DataView(utf16.buffer).setUint16(i * 2, wide.charCodeAt(i), true);
+    const result = prepareOfficePreview(rels(utf16), "report.docx");
+    expect(strFromU8(unzipSync(new Uint8Array(result.bytes))["word/_rels/document.xml.rels"]!)).toBe(
+      "<Relationships></Relationships>",
+    );
+    const broken =
+      '<Relationships><Relationship Target="https://outside.example/<a" TargetMode="External"/></Relationships>';
+    expect(() => prepareOfficePreview(rels(strToU8(broken)), "report.docx")).toThrow("can't check");
+    const inside = '<Relationships><Relationship Id="r1" Target="media/a.png" TargetMode="Internal"/></Relationships>';
+    expect(prepareOfficePreview(rels(strToU8(inside)), "report.docx").sheets).toEqual([]);
+    const hidden = '<!DOCTYPE r [<!ENTITY e "External">]><Relationships/>';
+    expect(() => prepareOfficePreview(rels(strToU8(hidden)), "report.docx")).toThrow("can't check");
+  });
   it("rejects oversized expanded documents before decompressing their contents", () => {
     const zip = zipSync({ "large.xml": new Uint8Array(33 * 1024 * 1024) });
     expect(() => prepareOfficePreview(new Uint8Array(zip).buffer, "bomb.docx")).toThrow("expands beyond");

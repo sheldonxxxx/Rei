@@ -1,5 +1,5 @@
 import type { Agent, PluginDetail, PluginPackage, PluginSummary } from "@rei/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldGroup, FieldLabel } from "@/components/primitives/field.tsx";
@@ -8,12 +8,14 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Switch } from "@/components/primitives/switch.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
-import { describeError } from "../api/client.ts";
+import { ApiError, describeError } from "../api/client.ts";
 import { navigate, PLUGINS_PATH } from "../lib/route.ts";
+import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { ConnectorDetail } from "./ConnectorsPage.tsx";
 import { ConfirmDialog } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SkillMdView } from "./SkillDetail.tsx";
 import { Tip } from "./Tip.tsx";
@@ -28,7 +30,8 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
   const [plugin, setPlugin] = useState<PluginDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // The revision the open editor started from: the page follows newer ones, the editor's save must not.
+  const [editing, setEditing] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [connection, setConnection] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -48,7 +51,7 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
     setPlugin(null);
     setConnection(null);
     setHistory(null);
-    setEditing(false);
+    setEditing(null);
     setLoaded(false);
     void load();
   }, [load]);
@@ -83,11 +86,11 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
       />
     );
   const back = () => {
-    setEditing(false);
+    setEditing(null);
     setHistory(null);
     navigate(href());
   };
-  if (id === "new" || (editing && plugin))
+  if (id === "new" || (editing !== null && plugin))
     return (
       <PluginEditor
         key={id}
@@ -95,13 +98,22 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
         existing={!!plugin}
         busy={busy}
         error={error}
-        onCancel={() => (plugin ? setEditing(false) : back())}
+        onKeepMine={plugin && plugin.revision !== editing ? () => setEditing(plugin.revision) : undefined}
+        onCancel={() => (plugin ? setEditing(null) : back())}
         onSave={(pkg) =>
           void act(async () => {
-            const result = plugin
-              ? await api.updatePlugin(plugin.id, { package: pkg, expectedRevision: plugin.revision })
-              : await api.createPlugin({ package: pkg });
-            setEditing(false);
+            let result: { plugin: PluginDetail };
+            try {
+              result =
+                plugin && editing !== null
+                  ? await api.updatePlugin(plugin.id, { package: pkg, expectedRevision: editing })
+                  : await api.createPlugin({ package: pkg });
+            } catch (e) {
+              // `act` loads the newer revision next, and the editor says that the plugin changed.
+              if (plugin && e instanceof ApiError && e.code === "plugin_changed") return;
+              throw e;
+            }
+            setEditing(null);
             navigate(href(result.plugin.id));
           })
         }
@@ -200,7 +212,9 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
                 </a>
               </Button>
             </Tip>
-            {!plugin.builtIn && <IconButton icon="edit" label="Edit plugin" onClick={() => setEditing(true)} />}
+            {!plugin.builtIn && (
+              <IconButton icon="edit" label="Edit plugin" onClick={() => setEditing(plugin.revision)} />
+            )}
           </div>
           {!plugin.builtIn && (
             <FieldGroup>
@@ -353,7 +367,15 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
             </FieldGroup>
           )}
           {!plugin.builtIn && (
-            <Button variant="destructive" className="w-fit" disabled={busy} onClick={() => setRemoving(true)}>
+            <Button
+              variant="destructive"
+              className="w-fit"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setRemoving(true);
+              }}
+            >
               Remove plugin
             </Button>
           )}
@@ -362,7 +384,11 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
               title={`Remove ${plugin.name}?`}
               description={<p>Remove its skills and connections. Triggers using its skills will need updating.</p>}
               confirmLabel="Remove plugin"
-              onCancel={() => setRemoving(false)}
+              error={error}
+              onCancel={() => {
+                setRemoving(false);
+                setError(null);
+              }}
               onConfirm={() =>
                 void act(async () => {
                   await api.deletePlugin(plugin.id);
@@ -379,11 +405,42 @@ export function PluginsPage({ api, id, agents, rev }: { api: Api; id: string | n
   );
 }
 
+/**
+ * The package while it is edited. Every skill and connection has a key of its own, so its name can be typed over, and a
+ * connection points at its skills by key, so a renamed skill stays the one it reads first.
+ */
+type EditedSkill = PluginPackage["skills"][number] & { key: number };
+type EditedConnection = PluginPackage["mcp"][number] & { key: number; reads: number[] };
+type EditedPackage = Omit<PluginPackage, "skills" | "mcp"> & { skills: EditedSkill[]; mcp: EditedConnection[] };
+
+function toEdited(pkg: PluginPackage): EditedPackage {
+  const skills = structuredClone(pkg.skills).map((s, key) => ({ ...s, key }));
+  return {
+    ...pkg,
+    skills,
+    mcp: structuredClone(pkg.mcp).map((c, i) => ({
+      ...c,
+      key: skills.length + i,
+      reads: c.skills.flatMap((name) => skills.find((s) => s.name === name)?.key ?? []),
+    })),
+  };
+}
+
+const toPackage = (edited: EditedPackage): PluginPackage => ({
+  ...edited,
+  skills: edited.skills.map(({ key: _, ...skill }) => skill),
+  mcp: edited.mcp.map(({ key: _, reads, ...connection }) => ({
+    ...connection,
+    skills: reads.flatMap((key) => edited.skills.find((s) => s.key === key)?.name ?? []),
+  })),
+});
+
 function PluginEditor({
   initial,
   existing,
   busy,
   error,
+  onKeepMine,
   onSave,
   onCancel,
 }: {
@@ -391,10 +448,15 @@ function PluginEditor({
   existing: boolean;
   busy: boolean;
   error: string | null;
+  /** Set when a newer revision exists: saves the edited package on top of it from now on. */
+  onKeepMine: (() => void) | undefined;
   onSave: (pkg: PluginPackage) => void;
   onCancel: () => void;
 }) {
-  const [pkg, setPkg] = useState(() => structuredClone(initial));
+  const [pkg, setPkg] = useState(() => toEdited(initial));
+  const [first] = useState(() => JSON.stringify(toPackage(toEdited(initial))));
+  useReportUnsaved(JSON.stringify(toPackage(pkg)) !== first);
+  const nextKey = useRef(pkg.skills.length + pkg.mcp.length);
   const skill = (index: number, field: "name" | "content", value: string) =>
     setPkg((p) => ({
       ...p,
@@ -406,7 +468,7 @@ function PluginEditor({
             : { ...s, files: s.files.map((f) => (f.path === "SKILL.md" ? { ...f, content: value } : f)) },
       ),
     }));
-  const connection = (index: number, changes: Partial<PluginPackage["mcp"][number]>) =>
+  const connection = (index: number, changes: Partial<EditedConnection>) =>
     setPkg((p) => ({ ...p, mcp: p.mcp.map((c, i) => (i === index ? { ...c, ...changes } : c)) }));
   return (
     <PageShell title={existing ? "Edit plugin" : "New plugin"} onBack={onCancel}>
@@ -414,9 +476,22 @@ function PluginEditor({
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(e) => {
           e.preventDefault();
-          onSave(pkg);
+          if (!onKeepMine) onSave(toPackage(pkg));
         }}
       >
+        {onKeepMine && (
+          <InlineAlert
+            tone="attention"
+            action={
+              <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={onKeepMine}>
+                Keep mine
+              </Button>
+            }
+          >
+            This plugin changed while you were editing. Keep yours to save it as the next revision, or cancel to see
+            what changed.
+          </InlineAlert>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -448,7 +523,7 @@ function PluginEditor({
         <section className="flex min-w-0 flex-col gap-4" aria-label="Plugin skills">
           <h4 className="m-0 text-sm font-medium">Skills</h4>
           {pkg.skills.map((s, i) => (
-            <FieldGroup key={s.name} className="border-t pt-4">
+            <FieldGroup key={s.key} className="border-t pt-4">
               <Field>
                 <FieldLabel htmlFor={`skill-name-${i}`}>Skill name</FieldLabel>
                 <Input
@@ -477,7 +552,7 @@ function PluginEditor({
                   setPkg({
                     ...pkg,
                     skills: pkg.skills.filter((_, n) => n !== i),
-                    mcp: pkg.mcp.map((c) => ({ ...c, skills: c.skills.filter((name) => name !== s.name) })),
+                    mcp: pkg.mcp.map((c) => ({ ...c, reads: c.reads.filter((key) => key !== s.key) })),
                   })
                 }
               >
@@ -497,6 +572,7 @@ function PluginEditor({
                 skills: [
                   ...pkg.skills,
                   {
+                    key: nextKey.current++,
                     name,
                     files: [
                       {
@@ -516,7 +592,7 @@ function PluginEditor({
         <section className="flex min-w-0 flex-col gap-4" aria-label="Plugin connections">
           <h4 className="m-0 text-sm font-medium">MCP connections</h4>
           {pkg.mcp.map((c, i) => (
-            <FieldGroup key={c.name} className="border-t pt-4">
+            <FieldGroup key={c.key} className="border-t pt-4">
               <Field>
                 <FieldLabel htmlFor={`connection-name-${i}`}>Connection name</FieldLabel>
                 <Input
@@ -554,13 +630,13 @@ function PluginEditor({
                   <FieldLabel>Skills to read first</FieldLabel>
                   <div className="flex flex-wrap gap-3">
                     {pkg.skills.map((s) => (
-                      <label key={s.name} className="flex items-center gap-2 text-sm">
+                      <label key={s.key} className="flex items-center gap-2 text-sm">
                         <input
                           type="checkbox"
-                          checked={c.skills.includes(s.name)}
+                          checked={c.reads.includes(s.key)}
                           onChange={(e) =>
                             connection(i, {
-                              skills: e.target.checked ? [...c.skills, s.name] : c.skills.filter((n) => n !== s.name),
+                              reads: e.target.checked ? [...c.reads, s.key] : c.reads.filter((key) => key !== s.key),
                             })
                           }
                         />
@@ -589,7 +665,17 @@ function PluginEditor({
             onClick={() =>
               setPkg({
                 ...pkg,
-                mcp: [...pkg.mcp, { name: `connection-${pkg.mcp.length + 1}`, url: "", auth: "none", skills: [] }],
+                mcp: [
+                  ...pkg.mcp,
+                  {
+                    key: nextKey.current++,
+                    name: `connection-${pkg.mcp.length + 1}`,
+                    url: "",
+                    auth: "none",
+                    skills: [],
+                    reads: [],
+                  },
+                ],
               })
             }
           >
@@ -597,7 +683,7 @@ function PluginEditor({
           </Button>
         </section>
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" disabled={busy}>
+          <Button type="submit" disabled={busy || !!onKeepMine}>
             {busy ? "Saving…" : "Save plugin"}
           </Button>
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>

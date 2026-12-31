@@ -7,6 +7,7 @@ import { Label } from "@/components/primitives/label.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { ConfirmDialog } from "./dialogParts.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
 
 type SandboxApi = Pick<Api, "getSandboxNetwork" | "updateSandboxNetwork">;
@@ -26,8 +27,9 @@ export function SandboxNetworkSettings({ api }: { api: SandboxApi }) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetting, setResetting] = useState(false);
   const { dirty, markSaved } = useDirtyBaseline({ entries });
-  useReportUnsaved(dirty);
+  useReportUnsaved(dirty || draft.trim() !== "");
 
   const load = useCallback(
     (s: Settings) => {
@@ -76,6 +78,7 @@ export function SandboxNetworkSettings({ api }: { api: SandboxApi }) {
     try {
       load(await call());
       setSaved(true);
+      setResetting(false);
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -162,11 +165,36 @@ export function SandboxNetworkSettings({ api }: { api: SandboxApi }) {
           <Button type="button" disabled={busy || !dirty} onClick={() => void save()}>
             {busy ? "Saving…" : "Save whitelist"}
           </Button>
-          <Button type="button" variant="ghost" disabled={busy || isDefault} onClick={() => void reset()}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy || isDefault}
+            onClick={() => {
+              setError(null);
+              setResetting(true);
+            }}
+          >
             Restore defaults
           </Button>
           <SaveStatus dirty={dirty} saved={saved} message="Saved. Applies to the next request." />
         </div>
+      )}
+      {resetting && (
+        <ConfirmDialog
+          title="Restore the default whitelist?"
+          description={
+            <p>Your whole list is replaced with Rei's defaults. Sites you added are removed. This can't be undone.</p>
+          }
+          error={error}
+          busy={busy}
+          confirmLabel="Restore defaults"
+          busyLabel="Restoring…"
+          onCancel={() => {
+            setResetting(false);
+            setError(null);
+          }}
+          onConfirm={() => void reset()}
+        />
       )}
     </div>
   );

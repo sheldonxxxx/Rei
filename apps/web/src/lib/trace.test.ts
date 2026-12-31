@@ -209,3 +209,11 @@ describe("sectionChanges", () => {
     ]);
   });
 });
+
+it("rounds a duration to whole seconds before it splits off the minutes", () => {
+  expect(duration(9_990)).toBe("10 s");
+  expect(duration(59_700)).toBe("1 min 0 s");
+  expect(duration(119_800)).toBe("2 min 0 s");
+  expect(duration(64_000)).toBe("1 min 4 s");
+  expect(duration(2_340)).toBe("2.3 s");
+});

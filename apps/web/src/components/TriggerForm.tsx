@@ -32,6 +32,7 @@ import {
   type ScheduleDraft,
   scheduleFromDraft,
 } from "../lib/triggers.ts";
+import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { NATIVE_CHECK } from "./dialogParts.tsx";
 import { Icon } from "./Icon.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
@@ -121,6 +122,31 @@ function newForm(agent: Agent | undefined): Form {
     allow: [],
     spaceId: "",
   };
+}
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** Fields that say one thing together: when either side changed which kind it is, the edited side is kept whole. */
+const FIELD_GROUPS: [kind: keyof Form, rest: (keyof Form)[]][] = [
+  ["startKind", ["schedule", "source", "types"]],
+  ["kind", ["text", "ring", "skill", "args"]],
+];
+const allowKey = (a: Trigger["allow"][number]): string => `${a.tool}\n${a.destination ?? ""}`;
+
+/** The form after the trigger changed elsewhere (`base` to `next`): the user's own edits stay, the rest follows. */
+function mergeForm(form: Form, base: Form, next: Form): Form {
+  const merged: Form = { ...next };
+  const keep = (key: keyof Form) => Object.assign(merged, { [key]: form[key] });
+  for (const key of Object.keys(next) as (keyof Form)[]) if (!same(form[key], base[key])) keep(key);
+  for (const [kind, rest] of FIELD_GROUPS) {
+    const group = [kind, ...rest];
+    if ((form[kind] !== base[kind] || next[kind] !== base[kind]) && group.some((key) => !same(form[key], base[key])))
+      group.forEach(keep);
+  }
+  // The form only removes allowed tools, so an entry added elsewhere stays.
+  const left = new Set(form.allow.map(allowKey));
+  const removed = new Set(base.allow.map(allowKey).filter((key) => !left.has(key)));
+  merged.allow = next.allow.filter((a) => !removed.has(allowKey(a)));
+  return merged;
 }
 
 function buildSubmission(
@@ -236,6 +262,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
   const [skills, setSkills] = useState<SkillSummary[] | null>(null);
   const [spaces, setSpaces] = useState<SpaceSummary[]>([]);
   const availableSkills =
@@ -276,11 +303,24 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
     };
   }, [api]);
 
-  // The server's copy changed (a run finished, someone paused it): follow it unless you are in the middle of an edit.
+  // The server's copy changed (a run finished, someone edited it): follow it, but keep the fields you are editing.
   if (trigger && synced && trigger !== synced) {
-    if (JSON.stringify(form) === JSON.stringify(formFromTrigger(synced))) setForm(formFromTrigger(trigger));
+    const base = formFromTrigger(synced);
+    const next = formFromTrigger(trigger);
+    if (!same(base, next)) {
+      if (!same(form, base)) setChangedElsewhere(true);
+      setForm(mergeForm(form, base, next));
+    }
     setSynced(trigger);
   }
+  useReportUnsaved(
+    !same(
+      form,
+      trigger
+        ? formFromTrigger(trigger)
+        : { ...newForm(undefined), profile: triggerProfile(agents?.find((a) => a.id === agentId)) },
+    ),
+  );
 
   const set = (patch: Partial<Form>) => {
     setSaved(false);
@@ -301,6 +341,7 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
         const r = await api.updateTrigger(trigger.id, built.patch);
         setForm(formFromTrigger(r.trigger));
         setSynced(r.trigger);
+        setChangedElsewhere(false);
         onSaved(r.trigger);
         setSaved(true);
       }
@@ -592,28 +633,6 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
             </div>
           )}
           {kind !== "notify" && (
-            <Field>
-              <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-space`}>
-                Target Space (optional)
-                <NativeSelect
-                  id={`${ids}-space`}
-                  value={form.spaceId}
-                  onChange={(e) => set({ spaceId: e.target.value })}
-                >
-                  <option value="">None</option>
-                  {spaces.map((sp) => (
-                    <option key={sp.id} value={sp.id}>
-                      {sp.title}
-                    </option>
-                  ))}
-                  {form.spaceId && !spaces.some((sp) => sp.id === form.spaceId) && (
-                    <option value={form.spaceId}>{form.spaceId}</option>
-                  )}
-                </NativeSelect>
-              </label>
-            </Field>
-          )}
-          {kind !== "notify" && (
             <div className="cfg-row flex flex-wrap gap-3 [&>[data-slot=field]]:min-w-0 [&>[data-slot=field]]:flex-[1_1_9rem]">
               <Field>
                 <label className="flex min-w-0 flex-col gap-2 text-sm font-medium" htmlFor={`${ids}-chat-list`}>
@@ -757,6 +776,12 @@ export function TriggerForm({ api, trigger, agents, sources, onSaved, onCancel }
         </fieldset>
       )}
 
+      {changedElsewhere && dirty && (
+        <InlineAlert tone="attention">
+          This trigger changed somewhere else while you were editing. Your edits are kept; everything else shows the new
+          values.
+        </InlineAlert>
+      )}
       {error && <InlineAlert>{error}</InlineAlert>}
       <div className="cfg-save flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {"error" in built && dirty && (!creating || form.name.trim() !== "") && (

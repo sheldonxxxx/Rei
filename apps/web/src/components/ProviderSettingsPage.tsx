@@ -1,6 +1,7 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitives/tabs.tsx";
 import type { Api } from "../api/client.ts";
 import { navigate, settingsHref } from "../lib/route.ts";
+import { leaveSafely } from "../lib/unsaved.tsx";
 import { DecisionProviderSettings } from "./DecisionProviderSettings.tsx";
 import { EmbeddingSettings } from "./EmbeddingSettings.tsx";
 import { FetchProviderSettings } from "./FetchProviderSettings.tsx";
@@ -26,8 +27,10 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
     <PageShell title="Providers">
       <Tabs
         value={selected}
+        // Focus alone must not switch: it comes back to the pressed tab after "Keep editing" and would ask again.
+        activationMode="manual"
         onValueChange={(value) => {
-          navigate(settingsHref("providers", value === "chat" ? null : value));
+          leaveSafely(() => navigate(settingsHref("providers", value === "chat" ? null : value)));
         }}
         className="min-w-0 gap-5"
       >
@@ -51,10 +54,10 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
             description="Connect a provider, then choose models in Settings → Models."
           />
         </TabsContent>
-        <TabsContent value="decision" forceMount className="data-[state=inactive]:hidden">
+        <TabsContent value="decision">
           <DecisionProviderSettings api={api} />
         </TabsContent>
-        <TabsContent value="transcription" forceMount className="data-[state=inactive]:hidden">
+        <TabsContent value="transcription">
           <TranscriptionProviderSettings api={api} />
         </TabsContent>
         <TabsContent value="embedding">

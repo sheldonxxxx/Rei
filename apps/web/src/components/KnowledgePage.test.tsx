@@ -1,7 +1,7 @@
 import type { KnowledgeActor, KnowledgeOverview, KnowledgePageDetail, KnowledgeTreeNode } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
-import { createApi } from "../api/client.ts";
+import { ApiError, createApi } from "../api/client.ts";
 import { scrollSectionIntoView } from "../lib/sectionScroll.ts";
 import { KnowledgePage, meaningText } from "./KnowledgePage.tsx";
 
@@ -489,4 +489,48 @@ describe("Knowledge draft persistence", () => {
     window.dispatchEvent(afterSave);
     expect(afterSave.defaultPrevented).toBe(false);
   });
+});
+
+it("shows why a page could not be deleted for good in the dialog", async () => {
+  const api = {
+    ...createApi({ fetch: async () => Response.json({ pages: [], tags: [] }) }),
+    knowledgeTree: vi.fn().mockResolvedValue({ pages: [plan] }),
+    knowledgeTrash: vi.fn().mockResolvedValue({ pages: [{ ...plan, trashedAt: 1000 }] }),
+    purgeKnowledgePage: vi.fn().mockRejectedValue(new ApiError(500, "internal_error", "The disk is full.")),
+  };
+  render(<KnowledgePage api={api as never} pageId="trash" {...props} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete permanently" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
+  expect(await within(dialog).findByText(/disk is full/)).toBeTruthy();
+});
+
+it("saves two quick ticks one after the other, each on the result of the last", async () => {
+  const saves: { task: { index: number; done: boolean }; baseRevision: number }[] = [];
+  let revision = 1;
+  const lines = ["[ ]", "[ ]"];
+  const body = () => lines.map((box, i) => `- ${box} Task ${i}`).join("\n");
+  const api = {
+    ...createApi({ fetch: async () => Response.json({ pages: [], tags: [] }) }),
+    knowledgeTree: vi.fn().mockResolvedValue({ pages: [plan] }),
+    getKnowledgePage: vi.fn().mockImplementation(async () => page(revision, body())),
+    patchKnowledgePage: vi.fn().mockImplementation(async (_id, req) => {
+      saves.push(req);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (req.baseRevision !== revision) throw new ApiError(409, "conflict", "The page changed.");
+      lines[req.task.index] = req.task.done ? "[x]" : "[ ]";
+      return page(++revision, body());
+    }),
+  };
+  render(<KnowledgePage api={api as never} pageId="p1" {...props} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Task: Task 0" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Task: Task 1" }));
+  await waitFor(() =>
+    expect(screen.getAllByRole("checkbox", { name: /Task: / }).map((b) => (b as HTMLInputElement).checked)).toEqual([
+      true,
+      true,
+    ]),
+  );
+  expect(saves.map((s) => s.baseRevision)).toEqual([1, 2]);
+  expect(screen.queryByRole("alert")).toBeNull();
 });

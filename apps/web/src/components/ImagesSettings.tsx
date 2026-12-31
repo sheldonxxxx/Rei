@@ -17,6 +17,7 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { settingsHref } from "../lib/route.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { CodexImagesSettings } from "./CodexImagesSettings.tsx";
 
 type ImagesApi = Pick<
@@ -165,6 +166,13 @@ function GeminiImageProviders({ api }: { api: ImagesApi }) {
   );
 }
 
+/** The form's values with the defaults in one order, so setting one and clearing it again is no edit. */
+const formValues = (imageModel: string, editModel: string, defaults: ImageDefaults) => ({
+  imageModel,
+  editModel,
+  defaults: Object.entries(defaults).sort(([a], [b]) => a.localeCompare(b)),
+});
+
 function ImageModelSettings({ api }: { api: ImagesApi }) {
   const [settings, setSettings] = useState<ImageSettings | null>(null);
   const [imageModel, setImageModel] = useState("");
@@ -175,12 +183,19 @@ function ImageModelSettings({ api }: { api: ImagesApi }) {
   const [saved, setSaved] = useState(false);
   const mounted = useRef(true);
 
-  const apply = useCallback((next: ImageSettings) => {
-    setSettings(next);
-    setImageModel(next.imageModel ?? "");
-    setEditModel(next.editModel ?? "");
-    setDefaults(next.defaults);
-  }, []);
+  const { dirty, markSaved } = useDirtyBaseline(formValues(imageModel, editModel, defaults));
+  useReportUnsaved(dirty);
+
+  const apply = useCallback(
+    (next: ImageSettings) => {
+      setSettings(next);
+      setImageModel(next.imageModel ?? "");
+      setEditModel(next.editModel ?? "");
+      setDefaults(next.defaults);
+      markSaved(formValues(next.imageModel ?? "", next.editModel ?? "", next.defaults));
+    },
+    [markSaved],
+  );
   useEffect(() => {
     mounted.current = true;
     void api

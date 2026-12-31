@@ -8,6 +8,8 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { TagInput } from "@/components/primitives/tag-input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { ConfirmDialog } from "./dialogParts.tsx";
 
 function selection(row?: ProviderConnection) {
   return {
@@ -30,6 +32,14 @@ export function DecisionProviderSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [removing, setRemoving] = useState<ProviderConnection | null>(null);
+  const { dirty, markSaved } = useDirtyBaseline(form, selection());
+  useReportUnsaved(dirty);
+  /** Opens a provider in the form, or an empty form. */
+  const open = (row?: ProviderConnection) => {
+    setForm(selection(row));
+    markSaved(selection(row));
+  };
   const cloudflare = form.decisionApi === "cloudflare";
   const current = rows.find((row) => row.id === form.id);
   const update = (change: Partial<typeof form>) => setForm((current) => ({ ...current, ...change }));
@@ -67,7 +77,7 @@ export function DecisionProviderSettings({
         ...(key ? { apiKey: key } : {}),
       });
       setRows((previous) => [...previous.filter((row) => row.id !== saved.id), saved]);
-      setForm(selection());
+      open();
       setNotice(`Saved ${saved.name}.`);
     } catch (error) {
       setError(describeError(error));
@@ -82,7 +92,8 @@ export function DecisionProviderSettings({
     try {
       await api.removeProvider(row.id);
       setRows((previous) => previous.filter((current) => current.id !== row.id));
-      if (form.id === row.id) setForm(selection());
+      if (form.id === row.id) open();
+      setRemoving(null);
       setNotice(`Removed ${row.name}.`);
     } catch (error) {
       setError(describeError(error));
@@ -110,14 +121,23 @@ export function DecisionProviderSettings({
               size="sm"
               disabled={busy}
               onClick={() => {
-                setForm(selection(row));
+                open(row);
                 setError("");
                 setNotice("");
               }}
             >
               Edit<span className="sr-only"> {row.name}</span>
             </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void remove(row)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setRemoving(row);
+              }}
+            >
               Remove<span className="sr-only"> {row.name}</span>
             </Button>
           </div>
@@ -226,7 +246,7 @@ export function DecisionProviderSettings({
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                setForm(selection());
+                open();
                 setError("");
               }}
             >
@@ -243,6 +263,26 @@ export function DecisionProviderSettings({
           {notice}
         </p>
       </form>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          description={
+            <p>
+              Rei forgets this connection and its API key. Services that use its models stop working. This can't be
+              undone.
+            </p>
+          }
+          error={error || null}
+          busy={busy}
+          confirmLabel="Remove provider"
+          busyLabel="Removing…"
+          onCancel={() => {
+            setRemoving(null);
+            setError("");
+          }}
+          onConfirm={() => void remove(removing)}
+        />
+      )}
     </div>
   );
 }
