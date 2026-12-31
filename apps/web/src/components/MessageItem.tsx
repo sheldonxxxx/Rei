@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils.ts";
 import { describeError, describeErrorInfo } from "../api/client.ts";
 import type { ReplyPiece } from "../lib/approvals.ts";
 import { attachmentUrl, changedDraft, isPreviewImage } from "../lib/composer.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { fileContentUrl, libraryHref, versionAttachment } from "../lib/library.ts";
 import { linkify } from "../lib/linkify.ts";
 import { formatLocationCoords, formatLocationSummary } from "../lib/location.ts";
@@ -17,6 +18,7 @@ import { isApprovalEcho } from "../lib/policy.ts";
 import { canReferenceMessage, replyAuthorLabel, toMessageReference } from "../lib/replyReference.ts";
 import { sessionHref, spaceHref, triggerHref } from "../lib/route.ts";
 import { formatOutputThroughput } from "../lib/trace.ts";
+import { UserError } from "../lib/userError.ts";
 import type { PendingMessage } from "../state/session.ts";
 import type { DecideFn } from "./ApprovalCard.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
@@ -647,6 +649,18 @@ export function MessageSkillChips({
   );
 }
 
+function LocationChip({ location }: { location: MessageContext["location"] }) {
+  if (!location) return null;
+  return (
+    <Tip label={formatLocationCoords(location)}>
+      <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-current/15 px-2 py-0.5 text-xs opacity-85">
+        <Icon name="mapPin" size="xs" />
+        <span>{formatLocationSummary(location)}</span>
+      </div>
+    </Tip>
+  );
+}
+
 /** Your own message, with Edit on the ones you typed. A message a button or form sent shows which component it came from. */
 function UserItem({
   message,
@@ -724,6 +738,7 @@ function UserItem({
               setDraftMentions(next.mentions);
             }}
             onKeyDown={(e) => {
+              if (isImeKey(e)) return;
               if (e.key === "Escape") {
                 e.stopPropagation();
                 setEditing(false);
@@ -773,14 +788,7 @@ function UserItem({
           />
         )}
         <MessageSkillChips skills={message.selectedSkills} />
-        {message.location && (
-          <Tip label={formatLocationCoords(message.location)}>
-            <div className="mb-1.5 inline-flex items-center gap-1 rounded-full border border-current/15 px-2 py-0.5 text-xs opacity-85">
-              <Icon name="mapPin" size="xs" />
-              <span>{formatLocationSummary(message.location)}</span>
-            </div>
-          </Tip>
-        )}
+        <LocationChip location={message.location} />
         <UserText text={message.text} mentions={message.mentions} />
         <MessageAttachments sessionId={message.sessionId} attachments={message.attachments} />
       </div>
@@ -948,7 +956,7 @@ function AssistantItem({
               const version = versionId
                 ? detail.versions.find((candidate) => candidate.versionId === versionId)
                 : detail.file.current;
-              if (!version) throw new Error("That file version is no longer available.");
+              if (!version) throw new UserError("That file version is no longer available.");
               setEmbeddedPreview(versionAttachment(version));
             } catch (e) {
               setEmbeddedPreviewError(describeError(e));
@@ -1185,6 +1193,8 @@ function ReportAssets({
 export function PendingItem({
   pending,
   onRetry,
+  onEdit,
+  onDiscard,
   sessionId = "",
   agentName,
   onJumpToMessage,
@@ -1192,6 +1202,9 @@ export function PendingItem({
   pending: PendingMessage;
   sessionId?: string;
   onRetry: (p: PendingMessage) => void;
+  /** Takes a failed message back into the composer. */
+  onEdit?: ((p: PendingMessage) => void) | undefined;
+  onDiscard?: ((p: PendingMessage) => void) | undefined;
   agentName?: string | undefined;
   onJumpToMessage?: ((messageId: string) => void) | undefined;
 }) {
@@ -1212,6 +1225,7 @@ export function PendingItem({
           />
         )}
         <MessageSkillChips skills={pending.selectedSkills} />
+        <LocationChip location={pending.location} />
         <UserText text={pending.text} mentions={pending.mentions} />
         <MessageAttachments sessionId={sessionId} attachments={pending.attachments} />
       </div>
@@ -1219,15 +1233,27 @@ export function PendingItem({
         <p className={NOTE_ERROR}>
           <Icon name="alert" />
           <span>{pending.error}</span>
-          <Button
-            type="button"
-            variant="link"
-            size="xs"
-            className="h-auto p-0 text-destructive underline"
-            onClick={() => onRetry(pending)}
-          >
-            Retry
-          </Button>
+          {(
+            [
+              ["Retry", onRetry],
+              ["Edit", onEdit],
+              ["Discard", onDiscard],
+            ] as const
+          ).map(
+            ([label, act]) =>
+              act && (
+                <Button
+                  key={label}
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className="h-auto p-0 text-destructive underline"
+                  onClick={() => act(pending)}
+                >
+                  {label}
+                </Button>
+              ),
+          )}
         </p>
       )}
     </li>

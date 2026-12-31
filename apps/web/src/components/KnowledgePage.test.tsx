@@ -174,6 +174,21 @@ describe("Knowledge UI", () => {
     expect(within(both!).queryByText("similar meaning")).toBeNull();
   });
 
+  it("opens a search result on Enter, but not on the Enter that confirms an input method's word", async () => {
+    const { api } = setup();
+    window.history.replaceState(null, "", "/knowledge");
+    render(<KnowledgePage api={api} pageId={null} {...props} />);
+    const box = await screen.findByRole("combobox", { name: "Search Knowledge" });
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "跑步" } });
+    await screen.findByRole("listbox", { name: "Search results" }, { timeout: 2_000 });
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true, keyCode: 229 });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(window.location.pathname).toBe("/knowledge");
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(window.location.pathname).toMatch(/^\/knowledge\/.+/);
+  });
+
   it("renders callouts, task chips and removed files, and ticks a task by its position", async () => {
     const { api, calls } = setup();
     render(<KnowledgePage api={api} pageId="p1" {...props} />);

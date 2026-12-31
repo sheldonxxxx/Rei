@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { X } from "lucide-react";
 import { type ClipboardEvent, type KeyboardEvent, useRef, useState } from "react";
+import { isImeKey } from "@/lib/ime.ts";
 
 interface TagInputProps {
   id?: string;
@@ -39,6 +40,7 @@ export function TagInput({ id, value, onChange, placeholder, disabled = false, c
   const remove = (tag: string) => onChange(value.filter((entry) => entry !== tag));
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(event)) return;
     if (event.key === "Enter") {
       // Enter adds the tag; it must not submit the surrounding form.
       event.preventDefault();

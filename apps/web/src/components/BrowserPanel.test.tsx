@@ -386,6 +386,24 @@ describe("browser panel: input mapping", () => {
     // the Enter that confirmed the candidate was composing, so it was not sent as a key either
   });
 
+  it("takes typing again after control was lost in the middle of an IME word", async () => {
+    await takeoverReady();
+    fireEvent.compositionStart(keys());
+    keys().value = "ni";
+    fireEvent.input(keys());
+    act(() => ws().serverSend({ type: "control", control: false }));
+    expect(screen.queryByLabelText("Keyboard input for the page")).toBeNull(); // gone, so its compositionend never came
+    act(() => ws().serverSend({ type: "control", control: true }));
+    const before = ws().messages.length;
+    keys().value = "a";
+    fireEvent.input(keys());
+    fireEvent.keyDown(keys(), { key: "Backspace", code: "Backspace" });
+    expect(ws().messages.slice(before)).toEqual([
+      { type: "text", text: "a" },
+      { type: "key", action: "down", key: "Backspace", code: "Backspace", modifiers: 0 },
+    ]);
+  });
+
   it("sends a paste as one text message and keeps the field empty", async () => {
     await takeoverReady();
     fireEvent.paste(keys(), { clipboardData: { getData: (t: string) => (t === "text/plain" ? "pasted 平凡人" : "") } });

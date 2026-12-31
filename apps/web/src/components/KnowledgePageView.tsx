@@ -20,6 +20,7 @@ import { Toggle } from "@/components/primitives/toggle.tsx";
 import { ToggleGroup, ToggleGroupItem } from "@/components/primitives/toggle-group.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError, describeError } from "../api/client.ts";
+import { isImeKey } from "../lib/ime.ts";
 import {
   clearKnowledgeDraft,
   isKnowledgeDraftDirty,
@@ -1159,7 +1160,7 @@ function AskDialog({
             placeholder="What would you like to know or change?"
             onChange={(e) => setQuestion(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && question.trim() && !busy) void ask();
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !isImeKey(e) && question.trim() && !busy) void ask();
             }}
           />
         </Field>

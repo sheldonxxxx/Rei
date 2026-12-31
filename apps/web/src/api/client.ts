@@ -178,6 +178,7 @@ import {
   clientIdHeader,
   MEMORY_LINE_MAX_CHARS,
 } from "@rei/protocol";
+import { UserError } from "../lib/userError.ts";
 
 export const NETWORK_ERROR = "network_error";
 
@@ -567,7 +568,7 @@ export function createApi(options: ApiOptions = {}) {
       sendOptions: { whenBusy?: SendWhenBusy } = {},
     ) => {
       if (context.attachments?.some((a) => !a.fileId || !a.versionId))
-        throw new Error("An attachment is missing its saved file version. Upload it again.");
+        return Promise.reject(new UserError("An attachment is missing its saved file version. Upload it again."));
       const req: SendMessageRequest = {
         requestId,
         text,
@@ -890,6 +891,7 @@ const MESSAGES: Record<string, string> = {
 export function describeError(e: unknown): string {
   if (e instanceof ApiError && ERROR_INFO_TEXT[e.code]) return ERROR_INFO_TEXT[e.code]!;
   if (e instanceof ApiError) return MESSAGES[e.code] ?? (e.message || `Something went wrong (${e.code}).`);
+  if (e instanceof UserError) return e.message;
   return "Something went wrong.";
 }
 

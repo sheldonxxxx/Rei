@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/primitive
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { describeMemoryError } from "../api/client.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { CHANGE_VERB, changeBy, isStale, sourceLabel, staleFor } from "../lib/memory.ts";
 import { sessionHref } from "../lib/route.ts";
 import { ago, formatWhen } from "../lib/time.ts";
@@ -341,11 +342,12 @@ function LineEditor({
         aria-invalid={over}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeKey(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
             onCancel();
-          } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+          } else if (e.key === "Enter" && !e.shiftKey) {
             // Enter saves (a line is one line); Shift+Enter is not needed but harmless.
             e.preventDefault();
             if (canSave && !over && !busy) onSave();

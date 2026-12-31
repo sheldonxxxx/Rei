@@ -23,6 +23,7 @@ import type { Api } from "../api/client.ts";
 import { describeError, describeErrorInfo } from "../api/client.ts";
 import { isScriptStep, parkedCalls } from "../lib/activity.ts";
 import { approvalGroups, placeApprovalCards, wholeReplies } from "../lib/approvals.ts";
+import { appendToComposerDraft } from "../lib/composerDraft.ts";
 import { branchesOf, childrenOf, isUnfinished } from "../lib/family.ts";
 import { useFullMode } from "../lib/fullMode.tsx";
 import { newId } from "../lib/id.ts";
@@ -318,11 +319,11 @@ export function ChatView({
     if (context?.selectedSkills?.length) {
       // The server can refuse a chosen skill; wait for its answer so the composer keeps the draft and says why.
       return api.sendMessage(sessionId, requestId, text, context, options).then((r) => {
-        dispatch({ type: "local.add", requestId, text, now: Date.now(), ...context });
+        dispatch({ type: "local.add", requestId, text, now: Date.now(), ...context, ...options });
         dispatch({ type: "local.sent", requestId, messageId: r.messageId });
       });
     }
-    dispatch({ type: "local.add", requestId, text, now: Date.now(), ...context });
+    dispatch({ type: "local.add", requestId, text, now: Date.now(), ...context, ...options });
     sendOnce(requestId, text, context, options);
   };
   const compact = useCallback(
@@ -333,8 +334,20 @@ export function ChatView({
   );
   const retry = (p: PendingMessage) => {
     dispatch({ type: "local.retry", requestId: p.requestId });
-    sendOnce(p.requestId, p.text, p); // same requestId: the server de-duplicates
+    sendOnce(p.requestId, p.text, p, p.whenBusy ? { whenBusy: p.whenBusy } : undefined); // same requestId: the server de-duplicates
   };
+  const discard = (p: PendingMessage) => dispatch({ type: "local.discard", requestId: p.requestId });
+  const takeBack = (p: PendingMessage) => {
+    if (composer.current?.restoreDraft(p)) discard(p);
+  };
+  // Text left in the floating card when it goes away joins the chat's draft.
+  const keepFloatingText = useCallback(
+    (text: string, replyTo: MessageReference | null) => {
+      if (composer.current) composer.current.addText(text, replyTo);
+      else void appendToComposerDraft(sessionId, text, replyTo).catch(() => {});
+    },
+    [sessionId],
+  );
 
   async function continueRun() {
     setContinuing(true);
@@ -1338,6 +1351,8 @@ export function ChatView({
                           key={p.requestId}
                           pending={p}
                           onRetry={retry}
+                          onEdit={takeBack}
+                          onDiscard={discard}
                           agentName={agent?.name}
                           onJumpToMessage={jumpToMessage}
                         />
@@ -1507,6 +1522,7 @@ export function ChatView({
           onChangeLook={() => openLook()}
           failed={failedSend}
           onRetry={retry}
+          onLeave={keepFloatingText}
         />
       )}
       {lookOpen && agent && <AvatarPicker agent={agent} api={api} onClose={closeLook} />}

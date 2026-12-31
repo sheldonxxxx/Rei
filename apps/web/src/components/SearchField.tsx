@@ -2,6 +2,7 @@ import { cn } from "cn";
 import type * as React from "react";
 import type { ReactNode } from "react";
 import { Input } from "@/components/primitives/input.tsx";
+import { isImeKey } from "../lib/ime.ts";
 import { Icon } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 
@@ -41,7 +42,9 @@ export function SearchField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Escape" && value !== "") {
+          if (isImeKey(e)) {
+            // The input method takes this key: Escape closes its candidate list, not the search.
+          } else if (e.key === "Escape" && value !== "") {
             e.preventDefault();
             e.stopPropagation();
             onChange("");

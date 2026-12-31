@@ -2,8 +2,8 @@ import type { GlobalEvent, Session, SessionEvent } from "@rei/protocol";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { Api } from "../api/client.ts";
 import { saveComposerDraft } from "../lib/composerDraft.ts";
+import { clearPendingSends, loadPendingSends, storePendingSends } from "../lib/pendingSends.ts";
 import { globalReducer, initialGlobalState } from "../state/global.ts";
-import type { PendingMessage } from "../state/session.ts";
 import { initialSessionState, sessionReducer } from "../state/session.ts";
 import type { ConnectionStatus } from "./connection.ts";
 import { openStream } from "./connection.ts";
@@ -138,6 +138,7 @@ export function useGlobalStream(api: Api, onUnauthorized: () => void) {
         ) {
           setPageRev((r) => ({ ...r, triggers: r.triggers + 1 }));
         }
+        if (type === "session.removed") clearPendingSends((data as { sessionId: string }).sessionId);
         dispatch({ type: "event", event: { ...(data as object), type } as GlobalEvent, ...(cursor ? { cursor } : {}) });
       },
       onStatus: setStatus,
@@ -155,30 +156,15 @@ export function useGlobalStream(api: Api, onUnauthorized: () => void) {
 }
 
 export function useSessionStream(api: Api, sessionId: string, onUnauthorized: () => void) {
-  const pendingKey = `rei:pending:${sessionId}`;
-  const [state, dispatch] = useReducer(sessionReducer, initialSessionState, (initial) => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(pendingKey) ?? "[]") as PendingMessage[];
-      return {
-        ...initial,
-        pending: saved.map((p) => ({
-          ...p,
-          sending: false,
-          error: p.error ?? "Delivery was interrupted. Retry to confirm.",
-        })),
-      };
-    } catch {
-      return initial;
-    }
-  });
+  const [state, dispatch] = useReducer(sessionReducer, initialSessionState, (initial) => ({
+    ...initial,
+    pending: loadPendingSends(sessionId),
+  }));
+  const storedPending = useRef(state.pending);
   useEffect(() => {
-    try {
-      if (state.pending.length) sessionStorage.setItem(pendingKey, JSON.stringify(state.pending));
-      else sessionStorage.removeItem(pendingKey);
-    } catch {
-      /* Delivery still works without browser storage. */
-    }
-  }, [pendingKey, state.pending]);
+    storePendingSends(sessionId, storedPending.current, state.pending);
+    storedPending.current = state.pending;
+  }, [sessionId, state.pending]);
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const unauthorized = useRef(onUnauthorized);
   unauthorized.current = onUnauthorized;
@@ -194,11 +180,7 @@ export function useSessionStream(api: Api, sessionId: string, onUnauthorized: ()
         dispatch({ type: "event", event: { ...(data as object), type } as SessionEvent });
         if (type === "session.removed") {
           conn.close();
-          try {
-            sessionStorage.removeItem(pendingKey);
-          } catch {
-            /* Browser storage is optional. */
-          }
+          clearPendingSends(sessionId);
           void saveComposerDraft(sessionId, { text: "", mentions: [], files: [] }).catch(() => {});
         } // the server ends the stream; don't reconnect to a deleted session
       },
@@ -206,7 +188,7 @@ export function useSessionStream(api: Api, sessionId: string, onUnauthorized: ()
       onClosed: () => checkAuth(api, () => unauthorized.current()),
     });
     return () => conn.close();
-  }, [api, sessionId, pendingKey, connection]);
+  }, [api, sessionId, connection]);
 
   // Out of step with the server (a gap, a new epoch, or it asked): reconnect for a fresh snapshot.
   useEffect(() => {
