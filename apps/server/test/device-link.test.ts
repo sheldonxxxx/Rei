@@ -375,9 +375,11 @@ describe("device link", () => {
     const { deviceId, token } = await nativeLogin(s);
     const device = connect(port, { authorization: `Bearer ${token}` });
     await new Promise((r) => device.ws.once("open", r));
+    await until(() => s.host.plane.deviceLinks.hasPending(deviceId));
     expect((await s.client.call("DELETE", `/api/devices/${deviceId}`)).status).toBe(200);
     expect(await device.closed).toBe(LINK_CLOSE_REVOKED);
     expect(s.host.plane.deviceLinks.online(deviceId)).toBe(false);
+    expect(s.host.plane.deviceLinks.hasPending(deviceId)).toBe(false);
   });
 
   it("refuses upgrades on other paths", async () => {

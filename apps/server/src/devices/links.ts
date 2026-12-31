@@ -234,6 +234,10 @@ export class DeviceLinks {
     return this.#links.get(deviceId)?.online === true;
   }
 
+  hasPending(deviceId: string): boolean {
+    return (this.#pending.get(deviceId)?.size ?? 0) > 0;
+  }
+
   offers(deviceId: string): DeviceOffers | undefined {
     const link = this.#links.get(deviceId);
     return link?.online ? link.offers : undefined;
