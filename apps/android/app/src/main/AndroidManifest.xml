@@ -107,7 +107,7 @@
             android:name=".feature.widgets.WidgetCaptureActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:noHistory="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Rei.Translucent"
             android:windowSoftInputMode="adjustResize" />
         <activity
@@ -150,7 +150,6 @@
             android:name=".feature.share.ShareActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:noHistory="true"
             android:theme="@style/Theme.Rei.Translucent">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

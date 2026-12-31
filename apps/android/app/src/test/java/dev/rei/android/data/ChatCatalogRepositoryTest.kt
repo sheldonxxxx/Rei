@@ -156,7 +156,7 @@ class ChatCatalogRepositoryTest {
     }
 
     @Test
-    fun signOutClearsPreferencesAndResetsCatalog() = runBlocking {
+    fun signOutEndsTheAccountAndResetsCatalog() = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
@@ -170,7 +170,8 @@ class ChatCatalogRepositoryTest {
             val creds = FakeCredentials(SavedConnection(url, "tok"))
             val prefs = InMemoryPreferences()
             val scope = CoroutineScope(SupervisorJob() + mainThread)
-            val session = SessionRepository(scope, creds, dispatchers, autoRestore = false)
+            var ended: Boolean? = null
+            val session = SessionRepository(scope, creds, dispatchers, onAccountCleared = { ended = it }, autoRestore = false)
             val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers)
 
             session.restore()
@@ -183,7 +184,7 @@ class ChatCatalogRepositoryTest {
             withTimeout(5_000) { session.state.first { !it.signedIn } }
             val resetState = withTimeout(5_000) { catalog.state.first { it.sessionId == null } }
             assertFalse(resetState.historyLoaded)
-            assertTrue(prefs.data.isEmpty())
+            assertEquals(true, ended)
             scope.cancel()
         }
     }
@@ -310,6 +311,29 @@ class ChatCatalogRepositoryTest {
         assertEquals(listOf(cachedAgent), hydrated.agents)
         assertEquals(listOf(cachedSession), hydrated.sessions)
         assertEquals("a1", hydrated.selectedAgentId)
+        scope.cancel()
+    }
+
+    @Test
+    fun draftsStayWhenTheServerEndsTheSession() = runBlocking {
+        val url = "http://127.0.0.1:1"
+        val prefs = InMemoryPreferences()
+        prefs.edit().putString("draft:$url:home", "Half a thought").apply()
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val session = SessionRepository(
+            scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, isNetworkAvailable = { false }, autoRestore = false,
+        )
+        val catalog = ChatCatalogRepository(scope, session, prefs, dispatchers)
+        session.restore()
+        withTimeout(5_000) { session.state.first { it.signedIn } }
+
+        for (status in listOf(401, 426)) {
+            session.reportFailure(ReiApiException(status, "signed_out", "Signed out"))
+            withTimeout(5_000) { session.state.first { !it.signedIn } }
+            withContext(mainThread) { assertNull(catalog.state.value.sessionId) }
+            assertEquals("Half a thought", prefs.getString("draft:$url:home", null))
+            session.restore()
+        }
         scope.cancel()
     }
 

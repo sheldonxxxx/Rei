@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,15 @@ import kotlinx.coroutines.withContext
  * Supports offline-safe quick notes / checklist appends and launching Library file/media pickers into [ShareActivity].
  */
 class WidgetCaptureActivity : ComponentActivity() {
+    /** The widget was tapped again: a half-written note for the same page stays, anything else starts over. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val same = listOf(EXTRA_MODE, EXTRA_PAGE_ID).all { intent.getStringExtra(it) == this.intent.getStringExtra(it) }
+        if (same) return
+        finish()
+        startActivity(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -251,8 +261,8 @@ private fun QuickNoteCard(
     onSave: (String, Boolean) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var text by remember { mutableStateOf("") }
-    var asChecklist by remember { mutableStateOf(false) }
+    var text by rememberSaveable { mutableStateOf("") }
+    var asChecklist by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 

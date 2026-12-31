@@ -55,9 +55,13 @@ interface SyncStore {
 
     fun libraryFile(id: String): CachedLibraryFile?
     fun libraryFolder(id: String): CachedLibraryFolder?
-    fun replaceLocalFile(localId: String, file: dev.rei.android.data.LibraryFile)
+
+    /**
+     * The server accepted [sent] and holds it as [file]. A placeholder gives way to it, and what was queued meanwhile
+     * follows. Returns false when the file changed on this phone meanwhile, which then still waits in the outbox.
+     */
+    fun completeLibraryUpload(sent: OutboxItem, file: dev.rei.android.data.LibraryFile): Boolean
     fun cacheLibraryFile(file: dev.rei.android.data.LibraryFile)
-    fun setLocalPaths(fileId: String, cachePath: String?, versionId: String?, thumbPath: String?)
     fun replaceFolderId(localId: String, serverId: String)
     fun renameFolder(id: String, name: String)
     fun deleteLocalFile(id: String)

@@ -5,7 +5,9 @@ import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.content.edit
 import dev.rei.android.ReiFirebase
 import dev.rei.android.ReiNotifications
 import dev.rei.android.data.AppBehaviorStore
@@ -100,12 +102,12 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
             onSignedOut = {
                 notificationPrefetcher.clear()
                 ReiNotifications.signedOut(appContext)
-                WidgetStore.clearAccountData(appContext, wipeLocal = true)
-                WidgetUpdater.refreshAllAsync(appContext)
             },
             onAccountCleared = { wipeLocal ->
                 notificationPrefetcher.clear()
                 WidgetStore.clearAccountData(appContext, wipeLocal = wipeLocal)
+                // Drafts, attachments and last-chat pointers belong to the account, and a 401/426 only pauses it.
+                if (wipeLocal) chatPreferences.edit { clear() }
                 WidgetUpdater.refreshAllAsync(appContext)
                 kotlinx.coroutines.withContext(dispatchers.io) {
                     runCatching {
@@ -198,7 +200,7 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                     workspaceRepository.notifyPagesChanged()
                 } else {
                     workspaceRepository.notifyFilesChanged()
-                    notifyLibrary(null)
+                    notifyDocuments()
                 }
             },
         )
@@ -304,6 +306,11 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
         val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
         val capabilities = manager.activeNetwork?.let(manager::getNetworkCapabilities) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    /** Every open list in the Files app: an upload can change a file in any folder. */
+    private fun notifyDocuments() {
+        runCatching { appContext.contentResolver.notifyChange(Uri.parse("content://${OfflineCleanup.Authority}"), null) }
     }
 
     private fun notifyLibrary(folderId: String?) {

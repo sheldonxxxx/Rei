@@ -44,6 +44,7 @@ import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +54,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -112,6 +114,8 @@ class LibraryViewModel(
     private val offlineStore: OfflineStore? = null,
     private val enqueueSync: (requiresUnmetered: Boolean) -> Unit = {},
     private val readCache: OfflineReadCache? = offlineStore,
+    /** Outlives the screen: picked files are still read and queued after the person leaves the Library. */
+    private val uploadScope: CoroutineScope? = null,
 ) : ViewModel() {
     private val initialText = savedStateHandle.get<String>(KeyText).orEmpty()
     private val initialFacets = LibraryQuery(
@@ -131,8 +135,15 @@ class LibraryViewModel(
     private var load: Job? = null
     private var more: Job? = null
     private var api: ReiApi? = null
+    private var left = false
 
     init {
+        viewModelScope.launch {
+            workspace.requestedFolder.filterNotNull().collect { id ->
+                openFolder(id)
+                workspace.folderShown(id)
+            }
+        }
         viewModelScope.launch {
             combine(session.api, text.debounce(250).distinctUntilChanged(), facets) { api, text, facets ->
                 api to facets.copy(text = text)
@@ -417,8 +428,9 @@ class LibraryViewModel(
         if (uris.isEmpty() || state.value.upload != null) return
         val folder = folderId?.let { mapOf("folder" to it) }.orEmpty()
         mutable.update { it.copy(upload = UploadProgress(1, uris.size, defaultFilename), uploadError = emptyList()) }
-        viewModelScope.launch {
+        (uploadScope ?: viewModelScope).launch {
             val problems = mutableListOf<UiText>()
+            val owner = withContext(dispatchers.io) { offlineStore?.ownerServerUrl() }
             uris.forEachIndexed { index, uri ->
                 try {
                     val staged = preprocessor?.stage(
@@ -435,6 +447,8 @@ class LibraryViewModel(
                         val id = localId()
                         try {
                             withContext(dispatchers.io) {
+                                // Signing out or changing servers drops queued work, and the rest of these files with it.
+                                if (store.ownerServerUrl() != owner) throw java.io.IOException("account_changed")
                                 store.insertPlaceholderFile(
                                     id = id,
                                     folderId = folderId,
@@ -500,8 +514,14 @@ class LibraryViewModel(
                 }
             }
             mutable.update { it.copy(upload = null, uploadError = problems) }
+            // Nobody sees this screen's own error list any more.
+            if (left) problems.firstOrNull()?.let(workspace::showNotice)
             workspace.notifyFilesChanged()
         }
+    }
+
+    override fun onCleared() {
+        left = true
     }
 
     companion object {
@@ -518,6 +538,7 @@ class LibraryViewModel(
                     enqueueSync = { unmetered ->
                         dev.rei.android.data.offline.SyncScheduler.enqueue(container.appContext, requiresUnmetered = unmetered)
                     },
+                    uploadScope = container.appScope,
                 )
             }
         }

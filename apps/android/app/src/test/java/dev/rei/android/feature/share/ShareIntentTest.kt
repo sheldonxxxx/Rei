@@ -2,6 +2,7 @@ package dev.rei.android.feature.share
 
 import dev.rei.android.data.offline.CachedKnowledgeNode
 import dev.rei.android.data.offline.CachedLibraryFolder
+import dev.rei.android.feature.widgets.WidgetLaunchTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -90,4 +91,20 @@ class ShareIntentTest {
         updatedAt = 1,
         syncedAt = 0,
     )
+
+    @Test
+    fun aShortcutOpensWhatItNames() {
+        fun target(page: String? = null, folder: String? = null) = DirectShareTarget("id", "Label", "category", page, folder)
+        assertEquals(WidgetLaunchTarget.OpenKnowledgePage("p1"), launchTarget(target(page = "p1")))
+        assertEquals(WidgetLaunchTarget.OpenLibrary("f1"), launchTarget(target(folder = "f1")))
+        assertEquals(WidgetLaunchTarget.OpenKnowledge, launchTarget(target()))
+    }
+
+    @Test
+    fun onlyTextOrALoneTitleIsAddedToAPage() {
+        assertEquals("Clip", appendedText("Trip", " Clip ", hasFiles = false))
+        assertEquals("Clip", appendedText("Trip", "Clip", hasFiles = true))
+        assertEquals("A headline", appendedText("A headline", " ", hasFiles = false))
+        assertEquals("", appendedText("IMG_2041", "", hasFiles = true))
+    }
 }

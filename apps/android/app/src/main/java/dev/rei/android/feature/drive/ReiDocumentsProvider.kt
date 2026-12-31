@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
@@ -27,12 +28,11 @@ import dev.rei.android.data.offline.OfflinePayloads
 import dev.rei.android.data.offline.OfflineStore
 import dev.rei.android.data.offline.FolderPayload
 import dev.rei.android.data.offline.LargeUploadBytes
-import dev.rei.android.data.offline.LibraryUploadPayload
 import dev.rei.android.data.offline.LocalIdPrefix
 import dev.rei.android.data.offline.OutboxOp
-import dev.rei.android.data.offline.OutboxState
 import dev.rei.android.data.offline.RenamePayload
 import dev.rei.android.data.offline.SyncScheduler
+import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.data.offline.localId
 import dev.rei.android.data.offline.safeFileName
 import dev.rei.android.di.AppContainer
@@ -41,7 +41,9 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.util.zip.CRC32
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** Rei's Library inside the system Files app and every Storage Access Framework picker. */
 class ReiDocumentsProvider : DocumentsProvider() {
@@ -54,7 +56,15 @@ class ReiDocumentsProvider : DocumentsProvider() {
 
     override fun onCreate(): Boolean = true
 
-    private val signedIn: Boolean get() = session.state.value.signedIn
+    /**
+     * Android starts Rei for a provider call, and reading the saved sign-in takes a moment then. Calls come in on binder
+     * threads, which can wait for it; the main thread is the one that finishes it.
+     */
+    private val signedIn: Boolean
+        get() {
+            if (Looper.myLooper() == Looper.getMainLooper()) return session.state.value.signedIn
+            return runBlocking { session.awaitSignedIn(RestoreWaitMs) }
+        }
 
     private sealed interface DriveDocument {
         data object Root : DriveDocument
@@ -62,16 +72,17 @@ class ReiDocumentsProvider : DocumentsProvider() {
         data class File(val id: String) : DriveDocument
     }
 
+    /** Another app keeps the id it was given, so one made on this phone still leads to its file after the upload. */
     private fun parse(documentId: String): DriveDocument = when {
         documentId == "root" -> DriveDocument.Root
-        documentId.startsWith("folder:") -> DriveDocument.Folder(documentId.removePrefix("folder:"))
-        documentId.startsWith("file:") -> DriveDocument.File(documentId.removePrefix("file:"))
+        documentId.startsWith("folder:") -> DriveDocument.Folder(store.resolveLibraryId(documentId.removePrefix("folder:")))
+        documentId.startsWith("file:") -> DriveDocument.File(store.resolveLibraryId(documentId.removePrefix("file:")))
         else -> throw FileNotFoundException(documentId)
     }
 
     override fun queryRoots(projection: Array<out String>?): Cursor {
         val columns = projection ?: RootsProjection
-        val cursor = MatrixCursor(columns)
+        val cursor = MatrixCursor(columns).also { it.notifyAt(DocumentsContract.buildRootsUri(OfflineCleanup.Authority)) }
         if (!signedIn) return cursor
         val row = cursor.newRow()
         for (column in columns) {
@@ -96,7 +107,7 @@ class ReiDocumentsProvider : DocumentsProvider() {
         requireSignedIn()
         val columns = projection ?: DocumentProjection
         val cursor = MatrixCursor(columns)
-        addDocument(cursor, columns, parse(documentId))
+        addDocument(cursor, columns, documentId)
         return cursor
     }
 
@@ -105,6 +116,8 @@ class ReiDocumentsProvider : DocumentsProvider() {
         val columns = projection ?: DocumentProjection
         val parent = parse(parentDocumentId)
         val cursor = MatrixCursor(columns)
+        // The Files app shows what the background refresh brings only if the cursor says where to listen for it.
+        cursor.notifyAt(childrenUri((parent as? DriveDocument.Folder)?.id))
         when (parent) {
             DriveDocument.Root -> {
                 maybeRefresh(null, cursor)
@@ -129,7 +142,7 @@ class ReiDocumentsProvider : DocumentsProvider() {
     override fun queryRecentDocuments(rootId: String, projection: Array<out String>?): Cursor {
         requireSignedIn()
         val columns = projection ?: DocumentProjection
-        val cursor = MatrixCursor(columns)
+        val cursor = MatrixCursor(columns).also { it.notifyAt(DocumentsContract.buildRootsUri(OfflineCleanup.Authority)) }
         store.recentLibraryFiles().forEach { file -> addFile(cursor, columns, file) }
         return cursor
     }
@@ -137,7 +150,7 @@ class ReiDocumentsProvider : DocumentsProvider() {
     override fun querySearchDocuments(rootId: String, query: String, projection: Array<out String>?): Cursor {
         requireSignedIn()
         val columns = projection ?: DocumentProjection
-        val cursor = MatrixCursor(columns)
+        val cursor = MatrixCursor(columns).also { it.notifyAt(DocumentsContract.buildRootsUri(OfflineCleanup.Authority)) }
         store.searchLibraryFiles(query).forEach { file -> addFile(cursor, columns, file) }
         return cursor
     }
@@ -149,9 +162,8 @@ class ReiDocumentsProvider : DocumentsProvider() {
                 DriveDocument.Root -> true
                 is DriveDocument.File -> false
                 is DriveDocument.Folder -> when (val child = parse(documentId)) {
-                    DriveDocument.Root, is DriveDocument.File -> {
-                        if (child is DriveDocument.File) store.libraryFile(child.id)?.folderId == parent.id else false
-                    }
+                    DriveDocument.Root -> false
+                    is DriveDocument.File -> store.libraryFile(child.id)?.folderId?.let { isDescendantFolder(it, parent.id) } == true
                     is DriveDocument.Folder -> isDescendantFolder(child.id, parent.id)
                 }
             }
@@ -173,7 +185,7 @@ class ReiDocumentsProvider : DocumentsProvider() {
         val document = parse(documentId)
         if (document !is DriveDocument.File) throw FileNotFoundException(documentId)
         val file = store.libraryFile(document.id) ?: throw FileNotFoundException(documentId)
-        return if (mode.contains('w')) openWritable(document.id, file, mode, signal) else openReadable(file, signal)
+        return if (mode.contains('w')) openWritable(file, mode, signal) else openReadable(file, signal)
     }
 
     private fun openReadable(file: CachedLibraryFile, signal: CancellationSignal?): ParcelFileDescriptor {
@@ -244,47 +256,66 @@ class ReiDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private fun openWritable(fileId: String, file: CachedLibraryFile, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
-        val existing = file.localCachePath?.let(::File)?.takeIf {
-            it.isFile && (file.latestVersionId.isBlank() || file.localCacheVersionId == file.latestVersionId)
-        }
-        val chosen = existing ?: if ((mode.contains('r') || !mode.contains('t')) && file.latestVersionId.isNotBlank()) {
-            ensureCached(file, signal)
-        } else {
-            File(paths.staging, "drive-${file.id}-${System.currentTimeMillis()}").also { it.parentFile?.mkdirs(); it.createNewFile() }
-        }
-        // A queued edit owns a private copy, so neither the read cache nor an in-flight upload can remove or
-        // overwrite the bytes while an editor is using them.
-        val path = File(paths.staging, "edit-${file.id}-${java.util.UUID.randomUUID()}").also {
-            it.parentFile?.mkdirs()
-            chosen.copyTo(it, overwrite = true)
-        }
-        val version = store.libraryFile(file.id)?.localCacheVersionId ?: file.localCacheVersionId
-        store.setLocalPaths(file.id, path.absolutePath, version, file.localThumbPath)
+    /**
+     * The editor writes into a private copy. The file keeps its present content for every reader until that copy is
+     * complete, so an app that dies half-way leaves nothing behind.
+     */
+    private fun openWritable(file: CachedLibraryFile, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val truncate = mode.contains('t')
+        val content = when {
+            truncate -> null
+            file.latestVersionId.isBlank() -> file.localCachePath?.let(::File)?.takeIf { it.isFile }
+            else -> ensureCached(file, signal)
+        }
+        val copy = File(paths.staging, "edit-${file.id}-${java.util.UUID.randomUUID()}").also {
+            it.parentFile?.mkdirs()
+            if (content == null) it.createNewFile() else content.copyTo(it, overwrite = true)
+        }
         // Write-only editors can rewrite the same byte length inside one mtime tick. Always enqueue those; for
         // read-write editors compare content because an edit can keep both the size and the timestamp.
-        val unconditional = truncate || (mode.contains('w') && !mode.contains('r'))
-        val before = if (unconditional) null else fingerprint(path)
-        val access = when {
-            mode.contains('r') && mode.contains('w') -> ParcelFileDescriptor.MODE_READ_WRITE
-            mode.contains('w') -> ParcelFileDescriptor.MODE_WRITE_ONLY
-            else -> ParcelFileDescriptor.MODE_READ_ONLY
-        }
+        val before = if (truncate || !mode.contains('r')) null else fingerprint(copy)
+        val access = if (mode.contains('r')) ParcelFileDescriptor.MODE_READ_WRITE else ParcelFileDescriptor.MODE_WRITE_ONLY
         val flags = access or if (truncate) ParcelFileDescriptor.MODE_TRUNCATE else 0
-        return ParcelFileDescriptor.open(
-            path,
-            flags,
-            Handler(Looper.getMainLooper()),
-        ) { error ->
-            if (error == null) {
-                // The close listener runs on the main thread; hashing and SQLite work belong on the IO dispatcher.
-                container.appScope.launch(container.dispatchers.io) {
-                    val after = fingerprint(path)
-                    if (before == null || after == null || after != before) enqueueUpload(file.id)
+        return ParcelFileDescriptor.open(copy, flags, Handler(Looper.getMainLooper())) { error ->
+            // The close listener runs on the main thread; hashing and SQLite work belong on the IO dispatcher.
+            container.appScope.launch(container.dispatchers.io) {
+                when (error) {
+                    null -> saveEdit(file, copy, before)
+                    // Native code took the descriptor over, so nobody reports the end: take the file once it rests.
+                    is ParcelFileDescriptor.FileDescriptorDetachedException -> {
+                        awaitRest(copy)
+                        val finished = File(copy.path + "-detached")
+                        copy.copyTo(finished, overwrite = true)
+                        copy.deleteQuietly()
+                        saveEdit(file, finished, before)
+                    }
+                    else -> copy.deleteQuietly()
                 }
             }
         }
+    }
+
+    private suspend fun awaitRest(file: File) {
+        var seen: Pair<Long, Long>? = null
+        repeat(DetachedChecks) {
+            val now = file.length() to file.lastModified()
+            if (now == seen) return
+            seen = now
+            delay(DetachedCheckMs)
+        }
+    }
+
+    private fun saveEdit(opened: CachedLibraryFile, copy: File, before: Long?) {
+        val after = fingerprint(copy)
+        if (after == null || after == before || !store.queueLibraryEdit(opened, copy.absolutePath)) {
+            copy.deleteQuietly()
+            return
+        }
+        if (copy.length() > LargeUploadBytes && container.behaviorStore.state.value.wifiOnlyLargeUploads) {
+            runCatching { SyncScheduler.enqueue(container.appContext, requiresUnmetered = true) }
+        }
+        runCatching { SyncScheduler.enqueue(container.appContext) }
+        notifyChildren(store.libraryFile(store.resolveLibraryId(opened.id))?.folderId)
     }
 
     /** Size plus CRC, so a same-size rewrite within the same mtime tick still counts as an edit. */
@@ -300,42 +331,6 @@ class ReiDocumentsProvider : DocumentsProvider() {
         }
         (crc.value shl 32) xor file.length()
     }.getOrNull()
-
-    private fun enqueueUpload(fileId: String) {
-        val file = store.libraryFile(fileId) ?: return
-        val staged = file.localCachePath?.let(::File)?.takeIf { it.isFile } ?: return
-        val local = file.id.startsWith(LocalIdPrefix) || file.latestVersionId.isBlank()
-        val op = if (local) OutboxOp.LibraryUploadNew else OutboxOp.LibraryUploadVersion
-        val payload = LibraryUploadPayload(
-            localId = if (local) file.id else "",
-            fileName = file.name,
-            mimeType = file.mimeType,
-            folderId = file.folderId,
-        )
-        val base = if (local) null else file.latestVersionId
-        val existing = store.outboxForTarget(file.id).firstOrNull {
-            it.op == op && it.state in setOf(OutboxState.Pending, OutboxState.Failed)
-        }
-        if (existing != null) {
-            store.updateStagedFilePath(existing.id, staged.absolutePath)
-            store.rewritePayload(existing.id, op, OfflinePayloads.upload(payload), base, file.id)
-        } else {
-            val large = staged.length() > LargeUploadBytes
-            store.enqueue(
-                op,
-                targetId = file.id,
-                baseRevision = base,
-                payloadJson = OfflinePayloads.upload(payload),
-                stagedFilePath = staged.absolutePath,
-                requiresUnmetered = large,
-            )
-            if (large && container.behaviorStore.state.value.wifiOnlyLargeUploads) {
-                runCatching { SyncScheduler.enqueue(container.appContext, requiresUnmetered = true) }
-            }
-        }
-        runCatching { SyncScheduler.enqueue(container.appContext) }
-        notifyChildren(file.folderId)
-    }
 
     override fun openDocumentThumbnail(documentId: String, sizeHint: android.graphics.Point?, signal: CancellationSignal?): AssetFileDescriptor {
         requireSignedIn()
@@ -469,8 +464,9 @@ class ReiDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private fun addDocument(cursor: MatrixCursor, columns: Array<out String>, document: DriveDocument) {
-        when (document) {
+    /** The row carries [documentId] itself: that is the id the other app knows, whatever the server calls the file. */
+    private fun addDocument(cursor: MatrixCursor, columns: Array<out String>, documentId: String) {
+        when (val document = parse(documentId)) {
             DriveDocument.Root -> addRow(
                 cursor,
                 columns,
@@ -481,19 +477,24 @@ class ReiDocumentsProvider : DocumentsProvider() {
                     Document.COLUMN_FLAGS to Document.FLAG_DIR_SUPPORTS_CREATE,
                 ),
             )
-            is DriveDocument.Folder -> store.libraryFolder(document.id)?.let { addFolder(cursor, columns, it) }
+            is DriveDocument.Folder -> store.libraryFolder(document.id)?.let { addFolder(cursor, columns, it, documentId) }
                 ?: throw FileNotFoundException(document.id)
-            is DriveDocument.File -> store.libraryFile(document.id)?.let { addFile(cursor, columns, it) }
+            is DriveDocument.File -> store.libraryFile(document.id)?.let { addFile(cursor, columns, it, documentId) }
                 ?: throw FileNotFoundException(document.id)
         }
     }
 
-    private fun addFolder(cursor: MatrixCursor, columns: Array<out String>, folder: CachedLibraryFolder) {
+    private fun addFolder(
+        cursor: MatrixCursor,
+        columns: Array<out String>,
+        folder: CachedLibraryFolder,
+        documentId: String = "folder:${folder.id}",
+    ) {
         addRow(
             cursor,
             columns,
             mapOf(
-                Document.COLUMN_DOCUMENT_ID to "folder:${folder.id}",
+                Document.COLUMN_DOCUMENT_ID to documentId,
                 Document.COLUMN_DISPLAY_NAME to folder.name,
                 Document.COLUMN_MIME_TYPE to Document.MIME_TYPE_DIR,
                 Document.COLUMN_FLAGS to (
@@ -504,7 +505,12 @@ class ReiDocumentsProvider : DocumentsProvider() {
         )
     }
 
-    private fun addFile(cursor: MatrixCursor, columns: Array<out String>, file: CachedLibraryFile) {
+    private fun addFile(
+        cursor: MatrixCursor,
+        columns: Array<out String>,
+        file: CachedLibraryFile,
+        documentId: String = "file:${file.id}",
+    ) {
         var flags = Document.FLAG_SUPPORTS_WRITE or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
         if (MediaPreprocessor.isRaster(file.mimeType) && (file.localThumbPath != null || file.latestVersionId.isNotBlank())) {
             flags = flags or Document.FLAG_SUPPORTS_THUMBNAIL
@@ -513,7 +519,7 @@ class ReiDocumentsProvider : DocumentsProvider() {
             cursor,
             columns,
             mapOf(
-                Document.COLUMN_DOCUMENT_ID to "file:${file.id}",
+                Document.COLUMN_DOCUMENT_ID to documentId,
                 Document.COLUMN_DISPLAY_NAME to file.name,
                 Document.COLUMN_MIME_TYPE to file.mimeType,
                 Document.COLUMN_FLAGS to flags,
@@ -528,12 +534,9 @@ class ReiDocumentsProvider : DocumentsProvider() {
         for (column in columns) row.add(values[column])
     }
 
-    private fun maybeRefresh(folderId: String?, cursor: MatrixCursor? = null) {
-        if (catalog.isStale(folderId)) {
-            if (cursor != null) {
-                cursor.extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) }
-            }
-            catalog.refreshInBackground(folderId)
+    private fun maybeRefresh(folderId: String?, cursor: MatrixCursor) {
+        if (catalog.refreshIfStale(folderId)) {
+            cursor.extras = Bundle().apply { putBoolean(DocumentsContract.EXTRA_LOADING, true) }
         }
     }
 
@@ -541,20 +544,24 @@ class ReiDocumentsProvider : DocumentsProvider() {
         if (!signedIn) throw FileNotFoundException("not_signed_in")
     }
 
+    private fun childrenUri(folderId: String?): Uri =
+        DocumentsContract.buildChildDocumentsUri(OfflineCleanup.Authority, folderId?.let { "folder:$it" } ?: "root")
+
+    private fun MatrixCursor.notifyAt(uri: Uri) {
+        context?.contentResolver?.let { setNotificationUri(it, uri) }
+    }
+
     private fun notifyChildren(folderId: String?) {
-        val parent = folderId?.let { "folder:$it" } ?: "root"
-        runCatching {
-            context?.contentResolver?.notifyChange(
-                DocumentsContract.buildChildDocumentsUri(OfflineCleanup.Authority, parent),
-                null,
-            )
-        }
+        runCatching { context?.contentResolver?.notifyChange(childrenUri(folderId), null) }
     }
 
     private fun okhttp3.Response.apiFailure(): ReiApiException =
         ReiApiException(code, "http_error", "HTTP $code")
 
     private companion object {
+        const val RestoreWaitMs = 3_000L
+        const val DetachedCheckMs = 3_000L
+        const val DetachedChecks = 200
         val RootsProjection = arrayOf(
             Root.COLUMN_ROOT_ID,
             Root.COLUMN_DOCUMENT_ID,

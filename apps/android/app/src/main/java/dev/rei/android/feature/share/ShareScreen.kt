@@ -175,6 +175,8 @@ private fun KnowledgeDestination(
         minLines = 3,
         maxLines = 8,
     )
+    // Everything lands in the Inbox, so tags on that page would say nothing about this clip.
+    if (state.target == KnowledgeTarget.Inbox) return
     Text(stringResource(R.string.share_knowledge_tags), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (state.tags.isNotEmpty()) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -565,6 +565,138 @@ class SyncEngineTest {
         assertNull(store.libraryFiles["local-1"])
     }
 
+    /** Holds the first upload back until [meanwhile] has run, as another app saving during it would. */
+    private fun drainWhile(meanwhile: () -> Unit): List<Pair<String, String>> = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.path}" to request.body.readUtf8()
+                val count = requests.size
+                if (count == 1) {
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+                return json("""{"file":${fileJson("f1", "a.txt", "text/plain", version = "made$count")}}""")
+            }
+        }
+        val drain = async(Dispatchers.IO) { engine().drain() }
+        assertTrue(started.await(3, TimeUnit.SECONDS))
+        meanwhile()
+        release.countDown()
+        assertFalse(drain.await().retry)
+        assertTrue(store.outbox.values.all { it.state == OutboxState.Done })
+        requests
+    }
+
+    private fun staged(text: String) = File.createTempFile("rei-upload", ".txt").apply {
+        writeText(text)
+        deleteOnExit()
+    }
+
+    private fun uploadPayload(name: String = "a.txt") =
+        OfflinePayloads.upload(LibraryUploadPayload(localId = "local-1", fileName = name, mimeType = "text/plain"))
+
+    @Test
+    fun aFileSavedAgainWhileItsFirstUploadRunsBecomesItsNextVersion() {
+        val second = staged("second")
+        val id = store.enqueue(OutboxOp.LibraryUploadNew, "local-1", null, uploadPayload(), staged("first").path)
+        val requests = drainWhile {
+            store.outbox[id] = store.outbox.getValue(id).copy(stagedFilePath = second.path, state = OutboxState.Pending)
+        }
+        assertEquals(listOf("POST /api/files", "POST /api/files/f1/versions?baseVersionId=made1"), requests.map { it.first })
+        assertTrue(requests[1].second.contains("second"))
+        assertEquals("made2", store.libraryFiles.getValue("f1").latestVersionId)
+        assertNull(store.libraryFiles.getValue("f1").localCachePath)
+    }
+
+    @Test
+    fun anEditSavedWhileTheLastOneUploadsDoesNotConflictWithIt() {
+        val id = store.enqueue(OutboxOp.LibraryUploadVersion, "f1", "v0", uploadPayload(), staged("first").path)
+        val requests = drainWhile {
+            store.outbox[id] = store.outbox.getValue(id).copy(stagedFilePath = staged("second").path, state = OutboxState.Pending)
+        }
+        assertEquals(
+            listOf("POST /api/files/f1/versions?baseVersionId=v0", "POST /api/files/f1/versions?baseVersionId=made1"),
+            requests.map { it.first },
+        )
+    }
+
+    @Test
+    fun aSecondUploadQueuedForTheSameNewFileMakesNoSecondFile() {
+        store.enqueue(OutboxOp.LibraryUploadNew, "local-1", null, uploadPayload(), staged("first").path)
+        store.enqueue(OutboxOp.LibraryUploadNew, "local-1", null, uploadPayload(), staged("second").path)
+        val requests = drainWhile {}
+        assertEquals(listOf("POST /api/files", "POST /api/files/f1/versions?baseVersionId=made1"), requests.map { it.first })
+    }
+
+    @Test
+    fun aNameGivenDuringTheUploadIsSentAfterIt() {
+        val id = store.enqueue(OutboxOp.LibraryUploadNew, "local-1", null, uploadPayload(), staged("first").path)
+        val requests = drainWhile { store.outbox[id] = store.outbox.getValue(id).copy(payloadJson = uploadPayload("b.txt")) }
+        assertEquals(listOf("POST /api/files", "PATCH /api/files/f1"), requests.map { it.first })
+        assertTrue(requests[1].second.contains("b.txt"))
+    }
+
+    @Test
+    fun aPageWhoseAnswerWasLostIsNotMadeAgain() = runBlocking {
+        val sent = KnowledgeWritePayload(title = "Trip  plan", body = "Day 1")
+        val made = """{"id":"p1","parentId":null,"title":"Trip plan","description":"","updatedAt":1,"updatedBy":{"kind":"user","id":"u1","name":"Me"},"locked":false,"pinned":false,"inbox":false,"childCount":0,"trashedAt":null}"""
+        val requests = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += "${request.method} ${request.path}"
+                return when {
+                    request.path == "/api/knowledge/tree" -> json("""{"nodes":[$made],"pages":[$made]}""")
+                    request.method == "PUT" -> json(page("p1", "Day 1 and 2", revision = 2, title = "Trip plan"))
+                    else -> json(page("p1", "Day 1", revision = 1, title = "Trip plan"))
+                }
+            }
+        }
+        val same = store.enqueue(OutboxOp.KnowledgeCreate, null, null, OfflinePayloads.knowledge(sent.copy(unconfirmed = sent.asUnconfirmed())))
+        engine().drain()
+        assertEquals(listOf("GET /api/knowledge/tree", "GET /api/knowledge/pages/p1"), requests)
+        assertEquals("p1", store.outbox.getValue(same).targetId)
+
+        // The person wrote on in the meantime: the page that exists takes the new text.
+        requests.clear()
+        val changed = sent.copy(body = "Day 1 and 2", unconfirmed = sent.asUnconfirmed())
+        store.enqueue(OutboxOp.KnowledgeCreate, null, null, OfflinePayloads.knowledge(changed))
+        engine().drain()
+        assertEquals("PUT /api/knowledge/pages/p1", requests.last())
+        assertEquals("Day 1 and 2", store.knowledgeBodies.getValue("p1").body)
+        assertFalse(requests.any { it.startsWith("POST") })
+    }
+
+    @Test
+    fun aSaveThatWentThroughWithoutAnAnswerIsNoConflict() = runBlocking {
+        store.knowledgeNodes["p1"] = node("p1", "Inbox", inbox = false)
+        store.knowledgeBodies["p1"] = CachedKnowledgeBody("p1", "Mine", emptyList(), 3, true, null, null, 0)
+        val id = store.enqueue(
+            OutboxOp.KnowledgeSave, "p1", "3", OfflinePayloads.knowledge(KnowledgeWritePayload(title = "Inbox", body = "Mine")),
+        )
+        server.enqueue(json("""{"error":{"code":"conflict","message":"Changed"}}""", responseCode = 409))
+        server.enqueue(json(page("p1", "Mine", revision = 4)))
+        engine().drain()
+        assertEquals(OutboxState.Done, store.outbox.getValue(id).state)
+        assertEquals(4, store.knowledgeBodies.getValue("p1").baseRevision)
+        assertFalse(store.knowledgeBodies.getValue("p1").localDirty)
+    }
+
+    @Test
+    fun tagsSharedToAPageJoinTheOnesItHas() = runBlocking {
+        store.enqueue(
+            OutboxOp.KnowledgeAppend, "p1", null,
+            OfflinePayloads.knowledge(KnowledgeWritePayload(appendText = "Clip", tags = listOf("travel", "Food"))),
+        )
+        server.enqueue(json(page("p1", "Old", revision = 3, tags = listOf("Travel"))))
+        server.enqueue(json(page("p1", "Old\n\nClip", revision = 4, tags = listOf("Travel", "Food"))))
+        engine().drain()
+        server.takeRequest()
+        assertTrue(server.takeRequest().body.readUtf8().contains(""""tags":["Travel","Food"]"""))
+    }
+
     @Test
     fun unmeteredOnlyWorkStaysQueuedOnAMeteredConnection() = runBlocking {
         store.enqueue(
@@ -639,11 +771,17 @@ class SyncEngineTest {
         syncedAt = 0,
     )
 
-    private fun page(id: String, body: String, revision: Int): String = """
+    private fun page(
+        id: String,
+        body: String,
+        revision: Int,
+        title: String = "Inbox",
+        tags: List<String> = emptyList(),
+    ): String = """
         {
           "page": {
-            "id": "$id", "parentId": null, "title": "Inbox", "description": "",
-            "metadata": {"tags": []}, "revision": $revision, "locked": false, "pinned": false,
+            "id": "$id", "parentId": null, "title": "$title", "description": "",
+            "metadata": {"tags": ${tags.map { JsonPrimitive(it) }}}, "revision": $revision, "locked": false, "pinned": false,
             "inbox": true, "external": false,
             "createdBy": {"kind":"user","id":"u1","name":"Me"},
             "createdAt": 1, "updatedBy": {"kind":"user","id":"u1","name":"Me"}, "updatedAt": 1,
@@ -654,12 +792,12 @@ class SyncEngineTest {
         }
     """.trimIndent()
 
-    private fun fileJson(id: String, name: String, mime: String): String = """
+    private fun fileJson(id: String, name: String, mime: String, version: String = "v1"): String = """
         {
           "id": "$id", "name": "$name", "origin": "upload", "creator": "Me",
           "createdAt": 1, "updatedAt": 1, "folderId": null, "favorite": false, "trashedAt": null,
           "current": {
-            "fileId": "$id", "versionId": "v1", "attachmentId": "a1", "number": 1,
+            "fileId": "$id", "versionId": "$version", "attachmentId": "a1", "number": 1,
             "name": "$name", "mediaType": "$mime", "size": 13, "createdAt": 1, "creator": "Me"
           }
         }

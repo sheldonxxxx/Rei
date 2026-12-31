@@ -67,7 +67,6 @@ class ChatCatalogRepository(
     private var pendingInitialJob: Job? = null
     private var hasOpenedInitialChat = false
     private var receivedSnapshot = false
-    private var hadApi = false
 
     init {
         scope.launch(dispatchers.main) {
@@ -77,18 +76,8 @@ class ChatCatalogRepository(
                 pendingInitialJob?.cancel()
                 hasOpenedInitialChat = false
                 receivedSnapshot = false
-                if (api == null) {
-                    if (hadApi) {
-                        // Drafts, attachments and last-chat pointers belong to the signed-in account, so they go with it.
-                        preferences.edit { clear() }
-                    }
-                    hadApi = false
-                    mutableState.value = ChatCatalogState()
-                } else {
-                    hadApi = true
-                    mutableState.value = ChatCatalogState()
-                    hydrateFromCache(api)
-                }
+                mutableState.value = ChatCatalogState()
+                if (api != null) hydrateFromCache(api)
             }
         }
         scope.launch(dispatchers.main) {

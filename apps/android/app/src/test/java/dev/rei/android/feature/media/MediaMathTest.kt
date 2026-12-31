@@ -1,6 +1,8 @@
 package dev.rei.android.feature.media
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaMathTest {
@@ -25,5 +27,16 @@ class MediaMathTest {
         assertEquals(true, MediaPreprocessor.isRaster("IMAGE/WEBP"))
         assertEquals(false, MediaPreprocessor.isRaster("image/gif"))
         assertEquals(false, MediaPreprocessor.isRaster("application/pdf"))
+    }
+
+    @Test
+    fun animatedWebpIsToldFromAStillOne() {
+        fun webp(chunk: String, flags: Int) = "RIFF".toByteArray() + ByteArray(4) + "WEBP$chunk".toByteArray() + ByteArray(4) + flags.toByte()
+        assertTrue(isAnimatedWebp(webp("VP8X", 0x02)))
+        assertTrue(isAnimatedWebp(webp("VP8X", 0x12)))
+        assertFalse(isAnimatedWebp(webp("VP8X", 0x10)))
+        assertFalse(isAnimatedWebp(webp("VP8 ", 0x02)))
+        assertFalse(isAnimatedWebp(ByteArray(0)))
+        assertFalse(isAnimatedWebp(ByteArray(WebpHeaderBytes)))
     }
 }

@@ -3,27 +3,30 @@ package dev.rei.android.feature.share
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rei.android.MainActivity
 import dev.rei.android.ReiApplication
-import dev.rei.android.ui.UiText
 import dev.rei.android.ui.theme.ReiTheme
 import dev.rei.android.ui.theme.ThemePreference
 
-/** The translucent share destination. It stages, queues, confirms and closes; it never uploads in the foreground. */
+/**
+ * The translucent share destination. It stages, queues, confirms and closes; it never uploads in the foreground. Staging
+ * goes on when the person leaves the sheet, so the result is told by toast wherever they are.
+ */
 class ShareActivity : ComponentActivity() {
     private val container get() = (application as ReiApplication).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val payload = parseIntent(intent)
+        val payload = parseShare(shareInput(intent))
         if (payload == null) {
             finish()
             return
@@ -36,6 +39,16 @@ class ShareActivity : ComponentActivity() {
         setContent {
             val state by model.state.collectAsStateWithLifecycle()
             val theme by preference.collectAsStateWithLifecycle(ThemePreference.System)
+            LaunchedEffect(state.finished) {
+                val finished = state.finished ?: return@LaunchedEffect
+                if (finished == ShareResult.OpenChat) {
+                    startActivity(
+                        Intent(this@ShareActivity, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    )
+                }
+                finish()
+            }
             ReiTheme(theme) {
                 ShareScreen(
                     state = state,
@@ -59,73 +72,10 @@ class ShareActivity : ComponentActivity() {
                         startActivity(Intent(this@ShareActivity, MainActivity::class.java))
                         finish()
                     },
-                    onSave = {
-                        model.save(
-                            onSaved = { message ->
-                                toast(message)
-                                finish()
-                            },
-                            onError = { message -> toast(message) },
-                            onOpenChat = {
-                                startActivity(
-                                    Intent(this@ShareActivity, MainActivity::class.java)
-                                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                                )
-                                finish()
-                            },
-                        )
-                    },
+                    onSave = model::save,
                 )
             }
         }
-    }
-
-    private fun toast(message: UiText) {
-        Toast.makeText(this, message.asString(this), Toast.LENGTH_SHORT).show()
-    }
-
-    private fun parseIntent(intent: Intent?): SharePayload? {
-        intent ?: return null
-        val action = intent.action
-        val mime = intent.type
-        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getStringExtra(EXTRA_PREFILL_TEXT)
-        val streams = mutableListOf<String>()
-        if (action == Intent.ACTION_SEND) {
-            streamExtra(intent)?.let { streams += it }
-        } else if (action == Intent.ACTION_SEND_MULTIPLE) {
-            streamExtras(intent).forEach { streams += it }
-        }
-        return parseShare(
-            ShareInput(
-                action = action,
-                mimeType = mime,
-                subject = subject,
-                text = text,
-                streams = streams,
-                shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID) ?: intent.getStringExtra(EXTRA_SHORTCUT_ID),
-            ),
-        )
-    }
-
-    private fun streamExtra(intent: Intent): String? {
-        val parcelable = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
-        }
-        return parcelable?.toString()
-    }
-
-    private fun streamExtras(intent: Intent): List<String> {
-        val parcelables = if (android.os.Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-        }
-        return parcelables.orEmpty().map { it.toString() }
     }
 
     companion object {
@@ -133,3 +83,18 @@ class ShareActivity : ComponentActivity() {
         const val EXTRA_PREFILL_TEXT = "dev.rei.android.extra.PREFILL_TEXT"
     }
 }
+
+/** Reads what another app put into [intent]. Text may be styled, which getStringExtra answers with null. */
+internal fun shareInput(intent: Intent): ShareInput = ShareInput(
+    action = intent.action,
+    mimeType = intent.type,
+    subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
+    text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: intent.getStringExtra(ShareActivity.EXTRA_PREFILL_TEXT),
+    streams = when (intent.action) {
+        Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        Intent.ACTION_SEND_MULTIPLE ->
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        else -> emptyList()
+    }.map(Uri::toString),
+    shortcutId = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID) ?: intent.getStringExtra(ShareActivity.EXTRA_SHORTCUT_ID),
+)

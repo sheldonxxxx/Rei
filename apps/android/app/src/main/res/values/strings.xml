@@ -2301,7 +2301,7 @@
     <string name="settings_offline_cache_clear_body">Removes cached chats, Knowledge pages, Spaces, thumbnails, and downloaded files. Unsynced edits and uploads stay safe.</string>
     <string name="settings_offline_cache_clear_action">Clear cache</string>
     <string name="settings_cache_cleared">Offline cache cleared</string>
-    <string name="sync_conflict_copy_suffix"> (Conflict copy)</string>
+    <string name="sync_conflict_copy_suffix">" (Conflict copy)"</string>
     <string name="sync_item_knowledge">Knowledge page</string>
     <string name="sync_item_folder">Library folder</string>
     <string name="sync_item_change">Rei change</string>

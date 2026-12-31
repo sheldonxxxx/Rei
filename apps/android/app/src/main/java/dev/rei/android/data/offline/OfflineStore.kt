@@ -3,6 +3,7 @@ package dev.rei.android.data.offline
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.content.Context
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.HistoryHit
@@ -387,13 +388,119 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         notifyChanged()
     }
 
+    /** The id the server gave a file or folder made on this phone, or [id] itself. */
     @Synchronized
-    override fun replaceLocalFile(localId: String, file: LibraryFile) {
-        transaction {
-            execSQL("DELETE FROM cached_library_files WHERE id = ?", arrayOf(localId))
-            insertWithOnConflict("cached_library_files", null, file.toCacheValues(), SQLiteDatabase.CONFLICT_REPLACE)
+    fun resolveLibraryId(id: String): String =
+        if (id.startsWith(LocalIdPrefix)) lookup("library_ids", "local_id", "server_id", id) ?: id else id
+
+    /**
+     * Queues what another app saved into [path] after opening [opened]. Rei may have uploaded earlier edits, or cleared
+     * its cache, since then: the edit still goes, against the version those uploads made. False when nothing is left to
+     * edit, because the person deleted a document that was never uploaded.
+     */
+    @Synchronized
+    fun queueLibraryEdit(opened: CachedLibraryFile, path: String): Boolean {
+        val size = java.io.File(path).length()
+        val queued = transaction {
+            val id = resolveLibraryId(opened.id)
+            val start = opened.latestVersionId.ifBlank { opened.id }
+            val latest = latestOwnVersion(start)
+            val base = latest.takeUnless { it.startsWith(LocalIdPrefix) }
+            val row = libraryFile(id)
+            if (row == null && base == null) return@transaction false
+            val file = row ?: opened.copy(id = id, latestVersionId = latest)
+            insertWithOnConflict(
+                "cached_library_files",
+                null,
+                file.copy(sizeBytes = size, localCachePath = path, localCacheVersionId = base.orEmpty()).toValues(null),
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            val op = if (base == null) OutboxOp.LibraryUploadNew else OutboxOp.LibraryUploadVersion
+            val payload = OfflinePayloads.upload(
+                LibraryUploadPayload(
+                    localId = if (base == null) id else "",
+                    fileName = file.name,
+                    mimeType = file.mimeType,
+                    folderId = file.folderId,
+                ),
+            )
+            val large = size > LargeUploadBytes
+            val waiting = uploadReplacedBy(outboxForTarget(id), base)
+            if (waiting == null) {
+                enqueue(op, id, base, payload, path, requiresUnmetered = large)
+            } else {
+                storeOutbox(
+                    waiting.copy(
+                        op = op,
+                        payloadJson = payload,
+                        stagedFilePath = path,
+                        requiresUnmetered = large,
+                        state = OutboxState.Pending,
+                        attemptCount = 0,
+                        lastError = null,
+                    ),
+                )
+            }
+            true
         }
         notifyChanged()
+        return queued
+    }
+
+    @Synchronized
+    override fun completeLibraryUpload(sent: OutboxItem, file: LibraryFile): Boolean {
+        val localId = sent.targetId?.takeIf { it.startsWith(LocalIdPrefix) }
+        var sentIsNewest = false
+        transaction {
+            val queue = outboxForTarget(sent.targetId ?: file.id).ifEmpty { listOfNotNull(outboxItem(sent.id)) }
+            val followUp = followUpUpload(queue, sent, file)
+            val thumb = libraryFile(localId ?: file.id)?.localThumbPath
+            if (localId != null) {
+                remember("library_ids", "local_id", "server_id", localId, file.id)
+                delete("cached_library_files", "id = ?", arrayOf(localId))
+            }
+            (sent.baseRevision ?: localId)?.takeIf { it != file.current.versionId }?.let { start ->
+                remember("library_versions", "base", "version_id", start, file.current.versionId)
+            }
+            cacheLibraryFile(file)
+            setLocalPaths(file.id, followUp.newerCopy, followUp.newerCopy?.let { file.current.versionId }, thumb)
+            followUp.rows.forEach { storeOutbox(it) }
+            if (followUp.newName != null) {
+                renameFile(file.id, followUp.newName)
+                enqueue(
+                    OutboxOp.LibraryRenameFile,
+                    targetId = file.id,
+                    baseRevision = null,
+                    payloadJson = OfflinePayloads.rename(RenamePayload(followUp.newName)),
+                    stagedFilePath = null,
+                    requiresUnmetered = false,
+                )
+            }
+            sentIsNewest = followUp.newName == null && outboxItem(sent.id)?.state == OutboxState.Done
+        }
+        notifyChanged()
+        return sentIsNewest
+    }
+
+    /** Follows this phone's own uploads from the version an edit started from to the newest one they made. */
+    private fun latestOwnVersion(start: String): String {
+        var version = start
+        val seen = HashSet<String>()
+        while (seen.add(version)) version = lookup("library_versions", "base", "version_id", version) ?: break
+        return version
+    }
+
+    private fun lookup(table: String, key: String, value: String, id: String): String? =
+        readable().query(table, arrayOf(value), "$key = ?", arrayOf(id), null, null, null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+
+    private fun SQLiteDatabase.remember(table: String, key: String, value: String, id: String, target: String) {
+        val values = ContentValues().apply {
+            put(key, id)
+            put(value, target)
+        }
+        insertWithOnConflict(table, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     @Synchronized
@@ -590,6 +697,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
     override fun replaceFolderId(localId: String, serverId: String) {
         if (localId == serverId) return
         transaction {
+            remember("library_ids", "local_id", "server_id", localId, serverId)
             val folder = libraryFolder(localId)
             if (folder != null) {
                 execSQL("DELETE FROM cached_library_folders WHERE id = ?", arrayOf(localId))
@@ -1043,18 +1151,24 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
         notifyChanged()
     }
 
-    @Synchronized
-    fun updateStagedFilePath(id: String, path: String) {
-        writable().update(
+    private fun SQLiteDatabase.storeOutbox(item: OutboxItem) {
+        update(
             "sync_outbox",
             ContentValues().apply {
-                put("staged_file_path", path)
+                put("op_type", item.op.wire)
+                put("target_id", item.targetId)
+                put("base_revision", item.baseRevision)
+                put("payload_json", item.payloadJson)
+                put("staged_file_path", item.stagedFilePath)
+                put("requires_unmetered", if (item.requiresUnmetered) 1 else 0)
+                put("state", item.state.wire)
+                put("attempt_count", item.attemptCount)
+                put("last_error", item.lastError)
                 put("updated_at", now())
             },
             "id = ?",
-            arrayOf(id),
+            arrayOf(item.id),
         )
-        notifyChanged()
     }
 
     @Synchronized
@@ -1246,7 +1360,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
     @Synchronized
     override fun cacheChatTranscript(sessionId: String, beforeCursor: String?, messages: List<Message>) {
         val capped = messages.filterNot(Message::internal).takeLast(MaxMessagesPerTranscript)
-        val encoded = OfflineCacheCodecs.encodeMessages(capped)
+        val encoded = OfflineCacheCodecs.encodeNewestMessages(capped, MaxTranscriptBytes) ?: return forgetChatTranscript(sessionId)
         val at = now()
         transaction {
             insertWithOnConflict(
@@ -1286,7 +1400,19 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
     }
 
     @Synchronized
-    override fun cachedChatTranscript(sessionId: String): CachedChatTranscript? =
+    override fun cachedChatTranscript(sessionId: String): CachedChatTranscript? = try {
+        readTranscript(sessionId)
+    } catch (_: SQLiteException) {
+        // Android refuses a row over 2 MB, which earlier versions could store. The server still has the chat.
+        forgetChatTranscript(sessionId)
+        null
+    }
+
+    private fun forgetChatTranscript(sessionId: String) {
+        writable().delete("cached_chat_transcripts", "session_id = ?", arrayOf(sessionId))
+    }
+
+    private fun readTranscript(sessionId: String): CachedChatTranscript? =
         readable().query(
             "cached_chat_transcripts",
             arrayOf("session_id", "before_cursor", "messages_json", "fetched_at"),
@@ -1327,32 +1453,23 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             .filter { agentId == null || it.agentId == agentId }
             .associateBy { it.id }
         val results = mutableListOf<HistoryHit>()
-        readable().query(
-            "cached_chat_transcripts",
-            arrayOf("session_id", "messages_json"),
-            null,
-            null,
-            null,
-            null,
-            "fetched_at DESC",
-        ).use { cursor ->
-            while (cursor.moveToNext() && results.size < limit) {
-                val sessionId = cursor.getString(0)
-                val session = sessions[sessionId] ?: continue
-                val messages = OfflineCacheCodecs.decodeMessages(cursor.getString(1).orEmpty())
-                for (message in messages.asReversed()) {
-                    if (results.size >= limit) break
-                    if (message.internal) continue
-                    val idx = message.text.lowercase().indexOf(needle)
-                    if (idx >= 0) {
-                        results += HistoryHit(
-                            id = "local:$sessionId:${message.id}",
-                            sessionId = sessionId,
-                            title = session.title,
-                            messageId = message.id,
-                            snippet = excerpt(message.text, idx, needle.length),
-                        )
-                    }
+        val cached = readable().query("cached_chat_transcripts", arrayOf("session_id"), null, null, null, null, "fetched_at DESC")
+            .use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        for (sessionId in cached) {
+            if (results.size >= limit) break
+            val session = sessions[sessionId] ?: continue
+            for (message in cachedChatTranscript(sessionId)?.messages.orEmpty().asReversed()) {
+                if (results.size >= limit) break
+                if (message.internal) continue
+                val idx = message.text.lowercase().indexOf(needle)
+                if (idx >= 0) {
+                    results += HistoryHit(
+                        id = "local:$sessionId:${message.id}",
+                        sessionId = sessionId,
+                        title = session.title,
+                        messageId = message.id,
+                        snippet = excerpt(message.text, idx, needle.length),
+                    )
                 }
             }
         }
@@ -1826,6 +1943,8 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
 
     companion object {
         const val MaxMessagesPerTranscript = 100
+        /** Half of the 2 MB that Android reads as one row. */
+        const val MaxTranscriptBytes = 1024 * 1024
         const val MaxCachedTranscripts = 50
         const val MaxCachedSpaceDetails = 40
         private const val OwnerServerUrlKey = "owner_server_url"
@@ -1850,6 +1969,8 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 execSQL("DELETE FROM cached_space_canvas_frames")
                 execSQL("DELETE FROM sync_outbox")
                 execSQL("DELETE FROM offline_meta")
+                execSQL("DELETE FROM library_ids")
+                execSQL("DELETE FROM library_versions")
             }
             helper.wipe()
         }
