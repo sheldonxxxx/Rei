@@ -117,6 +117,8 @@ fun buildTranscript(
             }
             message.role == "trigger" -> {
                 val startsReply = message.runId != null
+                // The reply that follows answers the trigger, so Retry on it must not run your older message.
+                if (startsReply) lastUser = null
                 if (message.trigger != null && (!startsReply || showDetails)) {
                     items += TranscriptItem.Trigger(message.id, message.trigger, startsReply)
                 }

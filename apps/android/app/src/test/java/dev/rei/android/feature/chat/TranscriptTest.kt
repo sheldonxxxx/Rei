@@ -282,4 +282,17 @@ class TranscriptTest {
         assertEquals(listOf("u1", "a1"), keys(before))
         assertEquals(keys(before), keys(after))
     }
+
+    @Test
+    fun aTriggersReplyDoesNotRetryTheMessageBeforeIt() {
+        val messages = listOf(
+            user("ask"),
+            reply("a1", "r1"),
+            Message("t1", "trigger", "Every morning", "complete", runId = "r2", trigger = TriggerMessage(TriggerMessage.Kind.Report, "t1", "Morning", null, "Every morning")),
+            reply("a2", "r2"),
+        )
+        val replies = buildTranscript(messages, listOf(run("r1", "ask"), run("r2", null)), null, false, showDetails = true)
+            .filterIsInstance<TranscriptItem.Reply>()
+        assertEquals(listOf("ask", null), replies.map { it.retryOf?.id })
+    }
 }

@@ -59,6 +59,7 @@ import dev.rei.android.data.switchVersion
 import dev.rei.android.data.trace
 import dev.rei.android.data.updateAgentSettings
 import dev.rei.android.data.updateSessionProfile
+import dev.rei.android.ui.components.chat.SurfaceDrafts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -138,6 +139,24 @@ internal fun mergeLiveWindowIntoOlder(
     return older to olderLoaded
 }
 
+/**
+ * What stays above the window when the stream starts from a fresh one (a reconnect, or an edit or another version that
+ * replaced the conversation), once older pages are loaded: the messages up to where they join it, those the window slid
+ * past included, so nothing a rewind replaced is left above it. A window that begins at the chat's start keeps none.
+ */
+internal fun trimOlderToWindow(older: List<Message>, previousLive: List<Message>, window: List<Message>, before: String?): List<Message> {
+    if (older.isEmpty() || before == null) return emptyList()
+    val above = (older + previousLive).distinctBy(Message::id)
+    val joins = above.indexOfFirst { it.id == before }
+    if (joins >= 0) return above.take(joins + 1)
+    val inWindow = window.mapTo(HashSet()) { it.id }
+    val overlap = above.indexOfFirst { it.id in inWindow }
+    return if (overlap >= 0) above.take(overlap) else emptyList()
+}
+
+/** An edited message on its way. [error] is why Rei did not take it; the sheet still holds the text. */
+data class EditSend(val messageId: String, val sending: Boolean, val error: UiText? = null)
+
 /** A message that has been sent, or is being sent, and that the transcript does not show yet. */
 data class PendingSend(
     val requestId: String,
@@ -174,6 +193,10 @@ data class ChatUiState(
     val mentions: List<MessageMention> = emptyList(),
     val replyTo: MessageReference? = null,
     val attachedLocation: LocationFix? = null,
+    /** The phone is looking for its location, to attach it. */
+    val locating: Boolean = false,
+    /** The open edit sheet's send. */
+    val editSend: EditSend? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val steeringRequests: Set<String> = emptySet(),
     val steeringMessageIds: Set<String> = emptySet(),
@@ -261,6 +284,8 @@ class ChatViewModel(
     private var resolving = false
     /** The newest trace request wins: a slower earlier page must not overwrite fresher steps. */
     private var traceGeneration = 0
+    /** Counts the fresh windows the stream started from. */
+    private var windowBase = 0
     private var lastTranscriptPersistMs = 0L
     private var lastLiveDetailAt = 0L
     private var lastLiveTraceAt = 0L
@@ -274,6 +299,9 @@ class ChatViewModel(
      * Send and for the saved draft, and [ChatUiState.draft] only changes when the draft is replaced from outside.
      */
     private var typed = ""
+
+    /** Answers in the forms this chat shows, for as long as the chat's screen state lives. */
+    internal val surfaceDrafts = SurfaceDrafts()
 
     private data class Subject(val api: ReiApi?, val id: String?)
 
@@ -490,6 +518,7 @@ class ChatViewModel(
                     mentions = readList<MessageMention>("$key:request:mentions"),
                     whenBusy = BusySendMode.entries.firstOrNull { mode -> mode.wire == local.getString("$key:request:mode", null) },
                     replyTo = readValue<MessageReference>("$key:request:replyTo"),
+                    location = readValue<LocationFix>("$key:request:location"),
                 )
             },
         )
@@ -585,9 +614,13 @@ class ChatViewModel(
                         lastLiveDetailAt = liveAt
                         prefetcher?.invalidateOlderThan(id, liveAt)
                         val detail = event.detail
+                        if (event.fresh) windowBase++
                         val agent = catalog.state.value.agents.firstOrNull { it.id == detail.session.agentId }
                         mutableState.update {
-                            val (nextOlder, nextOlderLoaded) = mergeLiveWindowIntoOlder(
+                            val (nextOlder, nextOlderLoaded) = if (event.fresh) {
+                                trimOlderToWindow(it.older, it.detail?.messages.orEmpty(), detail.messages, detail.before)
+                                    .let { kept -> kept to kept.isNotEmpty() }
+                            } else mergeLiveWindowIntoOlder(
                                 older = it.older,
                                 olderLoaded = it.olderLoaded,
                                 previousLive = it.detail?.messages.orEmpty(),
@@ -809,11 +842,13 @@ class ChatViewModel(
         if (current.loadingOlder) return
         val cursor = current.olderPageCursor ?: return
         mutableState.update { it.copy(loadingOlder = true) }
+        val base = windowBase
         viewModelScope.launch {
             try {
                 val page = api.transcript(id, cursor)
                 mutableState.update {
-                    if (it.sessionId != id) it
+                    // A rewind while the page was on its way moved the start of the chat: this page belongs to the old one.
+                    if (it.sessionId != id || (base != windowBase && it.olderPageCursor != cursor)) it
                     else it.copy(older = (page.items + it.older).distinctBy(Message::id), olderCursor = page.before, olderLoaded = true)
                 }
                 persistTranscript(id, busy = false, force = true)
@@ -913,6 +948,31 @@ class ChatViewModel(
     fun setAttachedLocation(location: LocationFix?) {
         mutableState.update { it.copy(attachedLocation = location) }
     }
+
+    /** Looks for the phone's location with [find] and attaches it, or says why it could not. */
+    fun attachLocation(find: suspend () -> LocationFix) {
+        val id = current.sessionId ?: return
+        if (current.locating) return
+        mutableState.update { it.copy(locating = true) }
+        viewModelScope.launch {
+            val fix = try {
+                find()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (_: Exception) {
+                null
+            }
+            mutableState.update {
+                when {
+                    it.sessionId != id -> it
+                    fix == null -> it.copy(locating = false, notice = UiText.Resource(R.string.location_err_unavailable))
+                    else -> it.copy(locating = false, attachedLocation = fix)
+                }
+            }
+        }
+    }
+
+    fun locationRefused() = mutableState.update { it.copy(notice = UiText.Resource(R.string.location_err_permission_denied)) }
 
     suspend fun resolveLocationRequest(sessionId: String, requestId: String, decision: String, location: LocationFix?) {
         val api = session.currentApi ?: return
@@ -1021,16 +1081,18 @@ class ChatViewModel(
             mutableState.update { it.copy(notice = UiText.Resource(R.string.chat_err_compact_busy)) }
             return
         }
+        // The command leaves the composer at once, as a message does: the answer waits for the chat's queue, and by then
+        // another chat may be open or something else typed.
+        val command = typed
+        replaceComposerText("")
         viewModelScope.launch {
             try {
                 api.compactSession(id, UUID.randomUUID().toString(), instructions)
-                val key = chatDraftKey(api.serverUrl, id)
-                local.edit().remove(key).apply()
-                typed = ""
-                mutableState.update { it.copy(draft = "", draftEpoch = it.draftEpoch + 1, notice = UiText.Resource(R.string.chat_notice_compacting)) }
+                mutableState.update { if (it.sessionId == id) it.copy(notice = UiText.Resource(R.string.chat_notice_compacting)) else it }
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
+                giveBackText(api, id, command)
                 fail(failure)
             }
         }
@@ -1068,6 +1130,7 @@ class ChatViewModel(
             .putString("$key:request:mentions", Json.encodeToString(mentions))
             .putString("$key:request:mode", mode?.wire)
             .apply { if (replyTo != null) putString("$key:request:replyTo", Json.encodeToString(replyTo)) else remove("$key:request:replyTo") }
+            .apply { if (location != null) putString("$key:request:location", Json.encodeToString(location)) else remove("$key:request:location") }
             .remove(key).remove("$key:attachments").remove("$key:skills").remove("$key:mentions").remove("$key:replyTo").apply()
         typed = ""
         mutableState.update {
@@ -1163,9 +1226,27 @@ class ChatViewModel(
         if (replyTo != null) updateReplyTo(replyTo)
     }
 
+    /** Text Rei did not take goes back to its chat's draft, before anything typed since, also when another chat is open. */
+    private fun giveBackText(api: ReiApi, id: String, text: String) {
+        if (current.sessionId == id) {
+            prependDraft(text, emptyList(), emptyList(), emptyList())
+            return
+        }
+        val key = chatDraftKey(api.serverUrl, id)
+        val since = local.getString(key, "").orEmpty()
+        val prefix = if (since.isBlank()) text else "$text\n"
+        val mentions = readList<MessageMention>("$key:mentions").map { it.at(prefix.length) }
+        local.edit {
+            putString(key, if (since.isBlank()) text else prefix + since)
+            putString("$key:mentions", Json.encodeToString(if (since.isBlank()) emptyList() else mentions))
+        }
+    }
+
     private fun restoreSend(send: PendingSend) {
         prependDraft(send.text, send.mentions, send.attachments, send.skills, send.replyTo)
-        mutableState.update { it.copy(steeringRequests = it.steeringRequests - send.requestId) }
+        mutableState.update {
+            it.copy(steeringRequests = it.steeringRequests - send.requestId, attachedLocation = it.attachedLocation ?: send.location)
+        }
     }
 
     private fun reconcile(api: ReiApi, id: String, detail: SessionDetail) {
@@ -1179,6 +1260,7 @@ class ChatViewModel(
         local.edit {
             remove("$key:request").remove("$key:request:text").remove("$key:request:attachments")
             remove("$key:request:skills").remove("$key:request:mentions").remove("$key:request:mode").remove("$key:request:replyTo")
+            remove("$key:request:location")
         }
     }
 
@@ -1209,13 +1291,41 @@ class ChatViewModel(
     // ---- message actions ---------------------------------------------------------------------------------------
 
     /** Edit a message you wrote: the chat rewinds to just before it and the new text runs there, as a new version. */
-    fun edit(message: Message, text: String, clearReplyTo: Boolean = false) = act { api, id ->
+    fun edit(message: Message, text: String, clearReplyTo: Boolean = false, onAccepted: () -> Unit = {}) {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        if (current.editSend?.sending == true) return
+        mutableState.update { it.copy(editSend = EditSend(message.id, sending = true)) }
+        viewModelScope.launch {
+            try {
+                rerun(api, id, message, text, clearReplyTo)
+                mutableState.update { if (it.sessionId == id) it.copy(editSend = null) else it }
+                onAccepted()
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                if (failure is ReiApiException && failure.status in setOf(401, 426)) session.reportFailure(failure)
+                if (current.sessionId == id && current.editSend?.messageId == message.id) {
+                    mutableState.update { it.copy(editSend = EditSend(message.id, sending = false, error = reason(failure))) }
+                } else {
+                    // The sheet that held the text is gone, so the chat's composer keeps it.
+                    giveBackText(api, id, text)
+                    mutableState.update { if (it.sessionId == id) it.copy(notice = reason(failure)) else it }
+                }
+            }
+        }
+    }
+
+    /** The edit sheet closed. An edit still on its way comes back to the composer if Rei does not take it. */
+    fun closeEdit() = mutableState.update { it.copy(editSend = null) }
+
+    /** Run your message again from the same point. */
+    fun retry(message: Message) = act { api, id -> rerun(api, id, message, message.text) }
+
+    private suspend fun rerun(api: ReiApi, id: String, message: Message, text: String, clearReplyTo: Boolean = false) {
         val session = api.editMessage(id, message.id, text, clearReplyTo = clearReplyTo)
         if (session.id != id) openChat(session.id)
     }
-
-    /** Run your message again from the same point. */
-    fun retry(message: Message) = edit(message, message.text)
 
     fun fork(message: Message) = act { api, id -> openChat(api.forkSession(id, message.id).id) }
 
@@ -1323,7 +1433,8 @@ class ChatViewModel(
         }
         if (text.isNotBlank()) {
             val merged = if (typed.isBlank()) text else "$typed\n\n$text"
-            replaceComposerText(merged)
+            // The shared text follows the draft, so every reference in the draft keeps its place.
+            replaceComposerText(merged, current.mentions)
         }
         if (files.isEmpty()) return true
         uploadJob = viewModelScope.launch {

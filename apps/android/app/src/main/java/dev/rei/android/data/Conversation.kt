@@ -76,6 +76,6 @@ internal class ConversationStream {
         epoch = receivedEpoch
         revision = receivedRevision
         conversation = next
-        return SessionEvent.Updated(next.detail())
+        return SessionEvent.Updated(next.detail(), fresh = type == "snapshot")
     }
 }

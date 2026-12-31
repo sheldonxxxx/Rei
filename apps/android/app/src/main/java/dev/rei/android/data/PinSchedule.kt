@@ -25,6 +25,7 @@ data class SpacePinSchedule(
     /** Days of week, 0 = Sunday .. 6 = Saturday. Empty means every day. */
     val days: List<Int> = emptyList(),
     val startTime: String? = null,
+    /** When it is not later than [startTime], the window runs into the next day and belongs to the day it starts on. */
     val endTime: String? = null,
     val startDate: String? = null,
     val endDate: String? = null,
@@ -185,25 +186,25 @@ fun isPinScheduleActive(scheduleJson: String?, nowMs: Long, fallbackTimeZone: St
         DayOfWeek.FRIDAY -> 5
         DayOfWeek.SATURDAY -> 6
     }
-    val ymd = zoned.toLocalDate().toString()
     val minuteNow = zoned.hour * 60 + zoned.minute
+    val start = schedule.startTime?.let(::pinToMinutes)
+    val end = schedule.endTime?.let(::pinToMinutes)
+    var day = weekday
+    var date = zoned.toLocalDate()
+    if (start != null && end != null && end <= start) {
+        // An overnight window (22:00 to 06:00). The hours after midnight are still the night that began the day before, so
+        // the days and dates are tested against that day.
+        if (minuteNow < end) {
+            day = (weekday + 6) % 7
+            date = date.minusDays(1)
+        } else if (minuteNow < start) return false
+    } else {
+        if (start != null && minuteNow < start) return false
+        if (end != null && minuteNow >= end) return false
+    }
 
+    val ymd = date.toString()
     if (schedule.startDate != null && ymd < schedule.startDate) return false
     if (schedule.endDate != null && ymd > schedule.endDate) return false
-    if (schedule.days.isNotEmpty() && weekday !in schedule.days) return false
-
-    if (schedule.startTime != null && schedule.endTime != null) {
-        val start = pinToMinutes(schedule.startTime)
-        val end = pinToMinutes(schedule.endTime)
-        if (start <= end) {
-            if (minuteNow < start || minuteNow >= end) return false
-        } else {
-            if (minuteNow < start && minuteNow >= end) return false
-        }
-    } else if (schedule.startTime != null) {
-        if (minuteNow < pinToMinutes(schedule.startTime)) return false
-    } else if (schedule.endTime != null) {
-        if (minuteNow >= pinToMinutes(schedule.endTime)) return false
-    }
-    return true
+    return schedule.days.isEmpty() || day in schedule.days
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
+import dev.rei.android.data.LinearRegex
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -66,7 +67,7 @@ internal fun surfaceCheckCall(name: String, args: JsonObject?, resolve: (JsonEle
             val input = textValue(value)
             val pattern = literal("pattern")?.takeIf { it.isString }?.content.orEmpty()
             pattern.length <= 256 && input.length <= 4096 &&
-                runCatching { Regex(pattern).containsMatchIn(input) }.getOrDefault(false)
+                LinearRegex.test(pattern, input)
         }
         "length" -> matchesBounds(textValue(value).length.toDouble())
         "numeric" -> {

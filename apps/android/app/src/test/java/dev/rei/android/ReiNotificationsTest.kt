@@ -77,4 +77,19 @@ class ReiNotificationsTest {
         assertEquals("", fallback.sessionId)
         assertTrue(fallback.isTest)
     }
+
+    @Test
+    fun aRingEndsAfterTwoMinutes() {
+        assertEquals(120_000L, RingLimitMs)
+        assertFalse(ringRanOut(startedAt = 5_000L, now = 65_000L))
+        assertTrue(ringRanOut(startedAt = 5_000L, now = 125_000L))
+        assertFalse("not ringing", ringRanOut(startedAt = 0L, now = 500_000L))
+    }
+
+    @Test
+    fun aLockedPhoneShowsTheAlertsTextOnlyWhenItsSettingsAllowIt() {
+        assertTrue(hidesRingText(deviceLocked = true, showsPrivateText = false))
+        assertFalse(hidesRingText(deviceLocked = true, showsPrivateText = true))
+        assertFalse(hidesRingText(deviceLocked = false, showsPrivateText = false))
+    }
 }

@@ -111,18 +111,21 @@ private class SurfaceEngine(
     val revision: Int,
     val sessionId: String?,
     val interactive: Boolean,
-    initial: JsonObject,
+    private val draft: SurfaceDraft,
     private val hostState: State<SurfaceHost>,
+    /** The draft outlives this composition, so the step belongs with it and not in the saved UI state. */
+    val keptStep: Boolean = false,
 ) {
     val host: SurfaceHost get() = hostState.value
-    var data by mutableStateOf(initial)
+    var data by draft::data
+    var step by draft::step
     var failure by mutableStateOf<String?>(null)
     var sending by mutableStateOf(false)
-    var sent by mutableStateOf(emptySet<String>())
+    var sent by draft::sent
     var revealed by mutableStateOf(emptySet<String>())
     var firstInvalid by mutableStateOf<String?>(null)
     var validationAttempt by mutableIntStateOf(0)
-    private var request: Pair<JsonObject, JsonObject>? = null
+    private var request by draft::request
 
     fun reveal(fields: List<String>) {
         revealed = revealed + fields
@@ -205,11 +208,16 @@ fun InlineSurface(api: ReiApi, currentSessionId: String, value: JsonObject, deta
     val hostState = rememberUpdatedState(SurfaceHost())
     val interactive = !readOnly && id != null && owner == currentSessionId && state in setOf("live", "idle")
     val initial = create?.get("dataModel")
-    val engine = remember(api, id, revision, owner, interactive, initial) {
+    val drafts = LocalSurfaceDrafts.current
+    val engine = remember(api, id, revision, owner, interactive, initial, drafts) {
+        val start = (initial as? JsonObject) ?: JsonObject(emptyMap())
+        // One that takes no input shows what the agent sent, not what was never sent back.
+        val kept = if (interactive && id != null) drafts?.get(id, revision, start) else null
         SurfaceEngine(
             api, id.orEmpty(), revision, owner, interactive,
-            (initial as? JsonObject) ?: JsonObject(emptyMap()),
+            kept ?: SurfaceDraft(revision, start),
             hostState,
+            keptStep = kept != null,
         )
     }
     val drawable = supported && state != "removed"
@@ -260,7 +268,7 @@ fun SpaceSurfaceView(
     val hostState = rememberUpdatedState(host)
     val interactive = host.interactive && state in setOf("live", "idle")
     val engine = remember(api, surfaceId, revision, components, dataModel, interactive) {
-        SurfaceEngine(api, surfaceId, revision, null, interactive, dataModel, hostState)
+        SurfaceEngine(api, surfaceId, revision, null, interactive, SurfaceDraft(revision, dataModel), hostState)
     }
     val drawable = state != "removed"
     val spec = remember(drawable, components, engine.data) {
@@ -867,7 +875,9 @@ private fun SurfaceForm(engine: SurfaceEngine, spec: SurfaceSpec.Form) {
         Text(stringResource(R.string.surface_sent), style = MaterialTheme.typography.labelLarge)
         return
     }
-    var index by rememberSaveable(engine.id) { mutableIntStateOf(0) }
+    var saved by rememberSaveable(engine.id) { mutableIntStateOf(0) }
+    val index = if (engine.keptStep) engine.step else saved
+    fun goTo(step: Int) = if (engine.keptStep) engine.step = step else saved = step
     val current = index.coerceAtMost(spec.steps.lastIndex)
     val (title, child) = spec.steps.getOrNull(current) ?: return
     if (spec.steps.size > 1) Text(stringResource(R.string.surface_step_title, current + 1, spec.steps.size, title),
@@ -875,18 +885,18 @@ private fun SurfaceForm(engine: SurfaceEngine, spec: SurfaceSpec.Form) {
     else if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.labelLarge)
     key(current) { SurfaceView(engine, child) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (current > 0) TextButton(enabled = !engine.sending, onClick = { index = current - 1 }) { Text(stringResource(R.string.common_back)) }
+        if (current > 0) TextButton(enabled = !engine.sending, onClick = { goTo(current - 1) }) { Text(stringResource(R.string.common_back)) }
         if (current < spec.steps.lastIndex) {
             TextButton(enabled = !engine.sending, onClick = {
                 val bad = if (engine.interactive) badSurfaceFields(child) else emptyList()
-                if (bad.isEmpty()) index = current + 1 else engine.reveal(bad)
+                if (bad.isEmpty()) goTo(current + 1) else engine.reveal(bad)
             }) { Text(stringResource(R.string.common_next)) }
         } else {
             SurfaceButton(engine, spec.submit, beforeSend = {
                 val invalid = spec.steps.withIndex().map { (i, step) -> i to badSurfaceFields(step.second) }
                     .firstOrNull { it.second.isNotEmpty() }
                 if (invalid != null) {
-                    index = invalid.first
+                    goTo(invalid.first)
                     engine.reveal(invalid.second)
                 }
                 invalid == null

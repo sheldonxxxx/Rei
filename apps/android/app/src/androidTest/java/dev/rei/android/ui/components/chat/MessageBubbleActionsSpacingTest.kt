@@ -3,12 +3,17 @@ package dev.rei.android.ui.components.chat
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import dev.rei.android.R
@@ -180,5 +185,33 @@ class MessageBubbleActionsSpacingTest {
         compose.onNodeWithText(context.getString(R.string.chat_msg_steering)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.chat_msg_steer)).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, steerClicks) }
+    }
+
+    @Test
+    fun aSwipeToReplyOutlivesTheRedrawsOfAStreamingReply() {
+        var words by mutableIntStateOf(1)
+        val replies = mutableListOf<Int>()
+        compose.setContent {
+            ReiTheme {
+                val now = words
+                Column(Modifier.width(360.dp)) {
+                    AssistantBubble(
+                        message = Message("a1", "assistant", "Word", "streaming"),
+                        text = "Word",
+                        api = null,
+                        sessionId = "ses1",
+                        agentName = "Rei",
+                        onLongPress = {},
+                        actions = ReplyActions(onCopy = {}, onReply = { replies += now }),
+                    )
+                }
+            }
+        }
+        val bubble = compose.onNodeWithText("Word")
+        bubble.performTouchInput { down(center); moveBy(Offset(60.dp.toPx(), 0f)); moveBy(Offset(60.dp.toPx(), 0f)) }
+        compose.runOnIdle { words = 2 }
+        compose.waitForIdle()
+        bubble.performTouchInput { moveBy(Offset(1f, 0f)); up() }
+        compose.runOnIdle { assertEquals("the newest callback, once", listOf(2), replies) }
     }
 }

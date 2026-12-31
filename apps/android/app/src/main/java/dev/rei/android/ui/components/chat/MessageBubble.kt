@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -92,6 +93,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.rei.android.R
 import dev.rei.android.data.AttachmentRef
+import dev.rei.android.data.LocationFix
 import dev.rei.android.data.Message
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessagePart
@@ -101,6 +103,7 @@ import dev.rei.android.data.ReplyError
 import dev.rei.android.data.SkillOption
 import kotlinx.coroutines.launch
 import dev.rei.android.ui.components.LocalWorkspaceOpener
+import dev.rei.android.ui.components.webAddresses
 import dev.rei.android.ui.components.ReiIconButton
 import dev.rei.android.ui.components.ReiPreviewSurface
 import dev.rei.android.ui.components.ReiPreviews
@@ -160,45 +163,53 @@ private fun SwipeToReplyContainer(
     val thresholdPx = with(density) { 56.dp.toPx() }
     val maxPullPx = with(density) { 72.dp.toPx() }
     var triggered by remember { mutableStateOf(false) }
+    // The callback is new for every word of a streaming reply; a gesture under way must outlive that.
+    val latestOnReply by rememberUpdatedState(onReply)
 
     Box(
         Modifier
             .fillMaxWidth()
-            .pointerInput(enabled, direction, onReply) {
-                detectHorizontalDragGestures(
-                    onDragStart = { triggered = false },
-                    onDragEnd = {
-                        val fire = triggered
-                        triggered = false
-                        if (fire) onReply()
-                        scope.launch {
-                            if (motionScale <= 0f) offset.snapTo(0f)
-                            else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
-                        }
-                    },
-                    onDragCancel = {
-                        triggered = false
-                        scope.launch {
-                            if (motionScale <= 0f) offset.snapTo(0f)
-                            else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
-                        }
-                    },
-                    onHorizontalDrag = { change, dragAmount ->
-                        val nextRaw = offset.value + dragAmount * direction
-                        if (nextRaw <= 0f && offset.value <= 0f) return@detectHorizontalDragGestures
-                        change.consume()
-                        val clamped = if (nextRaw <= thresholdPx) {
-                            nextRaw.coerceAtLeast(0f)
-                        } else {
-                            (thresholdPx + (nextRaw - thresholdPx) * 0.35f).coerceAtMost(maxPullPx)
-                        }
-                        scope.launch { offset.snapTo(clamped) }
-                        if (!triggered && clamped >= thresholdPx) {
-                            triggered = true
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                    },
-                )
+            .pointerInput(direction) {
+                try {
+                    detectHorizontalDragGestures(
+                        onDragStart = { triggered = false },
+                        onDragEnd = {
+                            val fire = triggered
+                            triggered = false
+                            if (fire) latestOnReply()
+                            scope.launch {
+                                if (motionScale <= 0f) offset.snapTo(0f)
+                                else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
+                            }
+                        },
+                        onDragCancel = {
+                            triggered = false
+                            scope.launch {
+                                if (motionScale <= 0f) offset.snapTo(0f)
+                                else offset.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 450f))
+                            }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            val nextRaw = offset.value + dragAmount * direction
+                            if (nextRaw <= 0f && offset.value <= 0f) return@detectHorizontalDragGestures
+                            change.consume()
+                            val clamped = if (nextRaw <= thresholdPx) {
+                                nextRaw.coerceAtLeast(0f)
+                            } else {
+                                (thresholdPx + (nextRaw - thresholdPx) * 0.35f).coerceAtMost(maxPullPx)
+                            }
+                            scope.launch { offset.snapTo(clamped) }
+                            if (!triggered && clamped >= thresholdPx) {
+                                triggered = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                        },
+                    )
+                } finally {
+                    // A gesture that is cut off gets neither an end nor a cancel; the bubble must not stay aside.
+                    triggered = false
+                    scope.launch { offset.snapTo(0f) }
+                }
             },
     ) {
         val progress = (offset.value / thresholdPx).coerceIn(0f, 1f)
@@ -352,6 +363,7 @@ fun UserBubble(
     onClickReplyTo: ((String) -> Unit)? = null,
     onCard: Boolean = false,
 ) {
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
     val haptics = LocalHapticFeedback.current
     val flash = rememberFlash(highlighted)
     val colors = MaterialTheme.colorScheme
@@ -427,10 +439,10 @@ fun UserBubble(
                         addAll(mentionActions)
                     }
                 }
-                .pointerInput(onLongPress) {
+                .pointerInput(Unit) {
                     detectTapGestures(onLongPress = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPress()
+                        latestOnLongPress()
                     })
                 },
         ) {
@@ -458,8 +470,7 @@ fun UserBubble(
                         extraMentions.forEach { mention -> MentionPill(mention) { openMention(mention) } }
                     }
                 }
-                message.attachments.forEach { label ->
-                    val file = message.fileReferences.firstOrNull { it.name == label }
+                pairAttachments(message.attachments, message.fileReferences).forEach { (label, file) ->
                     AttachmentLabel(label, if (file != null) ({ onOpenAttachment(file) }) else null)
                 }
             }
@@ -569,10 +580,8 @@ private fun UserActionRow(message: Message, actions: UserActions) {
     }
 }
 
-private val WebLink = Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE)
-
 /** Web addresses in what you typed, without the punctuation that ends the sentence around them. */
-internal fun webLinkSpans(text: String): List<IntRange> = WebLink.findAll(text).mapNotNull { match ->
+internal fun webLinkSpans(text: String): List<IntRange> = webAddresses(text).mapNotNull { match ->
     var end = match.range.last
     while (end > match.range.first) {
         val last = text[end]
@@ -644,6 +653,7 @@ fun PendingBubble(
     replyTo: MessageReference? = null,
     agentName: String = "",
     onCard: Boolean = false,
+    location: LocationFix? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val bubbleColor = if (onCard) ReiTheme.colors.userBubbleOnCard else ReiTheme.colors.userBubble
@@ -660,6 +670,7 @@ fun PendingBubble(
                         skills.forEach { skill -> AttachmentLabel("/${skill.name}", null, ReiIcons.Sparkle) }
                     }
                 }
+                location?.let { AttachmentLabel(it.formatSummary(), null, ReiIcons.MapPin) }
                 if (text.isNotBlank()) ClampedText(AnnotatedString(text), "pending")
                 attachments.forEach { AttachmentLabel(it.name, null) }
             }
@@ -700,6 +711,15 @@ data class ReplyActions(
     val onFork: (() -> Unit)? = null,
 )
 
+/** Each attachment's name with its file, in order: two files may have the same name. */
+internal fun pairAttachments(names: List<String>, files: List<AttachmentRef>): List<Pair<String, AttachmentRef?>> {
+    val remaining = files.toMutableList()
+    return names.map { name ->
+        val at = remaining.indexOfFirst { it.name == name }
+        name to if (at >= 0) remaining.removeAt(at) else null
+    }
+}
+
 internal data class AssistantAttachmentItem(
     val name: String,
     val reference: AttachmentRef?,
@@ -725,16 +745,9 @@ internal fun visibleAssistantAttachments(
             match.groupValues[1] to match.groupValues[2].ifEmpty { null }
         }.toList()
     } else emptyList()
-    val remaining = fileReferences.toMutableList()
-    val paired = buildList {
-        for (name in attachments) {
-            val matchIndex = remaining.indexOfFirst { it.name == name }
-            val ref = if (matchIndex >= 0) remaining.removeAt(matchIndex) else null
-            add(AssistantAttachmentItem(name = name, reference = ref, isImage = ref?.mediaType?.startsWith("image/", ignoreCase = true) == true))
-        }
-        for (ref in remaining) {
-            add(AssistantAttachmentItem(name = ref.name, reference = ref, isImage = ref.mediaType?.startsWith("image/", ignoreCase = true) == true))
-        }
+    val named = pairAttachments(attachments, fileReferences)
+    val paired = (named + (fileReferences - named.mapNotNull { it.second }.toSet()).map { it.name to it }).map { (name, ref) ->
+        AssistantAttachmentItem(name = name, reference = ref, isImage = ref?.mediaType?.startsWith("image/", ignoreCase = true) == true)
     }
     return paired.filterNot { item ->
         val ref = item.reference
@@ -842,6 +855,7 @@ private fun ReplyBubble(
     actions: ReplyActions?,
     onLongPress: () -> Unit,
 ) {
+    val latestOnLongPress by rememberUpdatedState(onLongPress)
     val haptics = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
     val optionsLabel = stringResource(R.string.chat_msg_options)
@@ -868,10 +882,10 @@ private fun ReplyBubble(
                     }
                 }
             }
-            .pointerInput(onLongPress) {
+            .pointerInput(Unit) {
                 detectTapGestures(onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongPress()
+                    latestOnLongPress()
                 })
             },
     ) {

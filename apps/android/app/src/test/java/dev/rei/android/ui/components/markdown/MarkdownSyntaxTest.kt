@@ -195,4 +195,27 @@ class MarkdownSyntaxTest {
         val link = all(linked).filterIsInstance<Link>().single()
         assertEquals(listOf("重要："), all(link).filterIsInstance<StrongEmphasis>().map(::plain))
     }
+
+    private fun links(text: String) = all(parseMarkdown(text)).filterIsInstance<Link>().map { it.destination }
+
+    @Test
+    fun aBareAddressEndsWhereChineseJapaneseOrKoreanTextGoesOn() {
+        val text = "請看https://example.com/page，謝謝。另見（https://b.com/y）和「https://c.com/z」。"
+        assertEquals(listOf("https://example.com/page", "https://b.com/y", "https://c.com/z"), links(text))
+        assertEquals("nothing of the sentence is lost", text, plain(parseMarkdown(text)))
+        assertEquals(listOf("https://example.com/page"), links("https://example.com/pageをご覧ください"))
+        assertEquals(listOf("https://example.com/page"), links("- **看** https://example.com/page謝謝"))
+        assertEquals(1, links("到 www.example.com，謝謝").size)
+        assertFalse(links("到 www.example.com，謝謝").single().contains("謝"))
+    }
+
+    @Test
+    fun addressesOtherwiseLinkAsBefore() {
+        assertEquals(listOf("https://zh.wikipedia.org/wiki/台灣"), links("看 https://zh.wikipedia.org/wiki/台灣，謝謝"))
+        assertEquals(listOf("https://example.com/a?b=1"), links("See https://example.com/a?b=1, then."))
+        assertEquals(listOf("https://example.com/caf\u00e9/x"), links("https://example.com/caf\u00e9/x"))
+        assertEquals(listOf("https://example.com/完，整"), links("[page](https://example.com/完，整)"))
+        assertEquals(listOf("https://example.com/完，整"), links("<https://example.com/完，整>"))
+        assertEquals(emptyList<String>(), links("`https://example.com/page，謝謝`"))
+    }
 }

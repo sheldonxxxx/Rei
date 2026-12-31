@@ -56,7 +56,11 @@ class ReiApiException(
     override val uiText: UiText = UiText.Literal(message),
 ) : IOException(message), HasUiText
 
-class ReiApi(serverUrl: String, private val token: String? = null) {
+class ReiApi(
+    serverUrl: String,
+    private val token: String? = null,
+    private val streams: EventSource.Factory = eventSources,
+) {
     private val base = serverUrl.trim().toHttpUrlOrNull()?.also { url ->
         if (!(url.username.isEmpty() && url.password.isEmpty() &&
                 url.query == null && url.fragment == null && url.encodedPath == "/")
@@ -370,7 +374,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         path: List<String>,
         listener: WebSocketListener,
         query: Map<String, String> = emptyMap(),
-    ): WebSocket = http.newWebSocket(authenticatedRequest(path, query).build(), listener)
+    ): WebSocket = socketHttp.newWebSocket(authenticatedRequest(path, query).build(), listener)
 
     suspend fun request(
         method: String,
@@ -452,7 +456,7 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             .header("Accept", "text/event-stream")
             .apply { if (cursor != null) header("Last-Event-ID", cursor) }
             .build()
-        val source = eventSources.newEventSource(request, object : EventSourceListener() {
+        val source = streams.newEventSource(request, object : EventSourceListener() {
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
                 if (type == null || type == "ping") return
                 if (trySend(StreamFrame(type, id, data)).isFailure) {
@@ -498,6 +502,11 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
         val bodyMethods = setOf("POST", "PUT", "PATCH")
         val retryable = setOf(0, 502, 503, 504)
         val fatalAuthStatuses = setOf(401, 426)
+        /** The server pings a stream this often. */
+        const val StreamPingMs = 15_000L
+
+        /** Three missed pings: the connection is dead even though nothing closed it, as happens on mobile networks. */
+        const val StreamSilenceMs = 3 * StreamPingMs
         val sessionEventTypes = setOf("snapshot", "patch", "resync_required", "session.removed")
 
         val http = OkHttpClient.Builder()
@@ -510,7 +519,10 @@ class ReiApi(serverUrl: String, private val token: String? = null) {
             .callTimeout(6, TimeUnit.SECONDS)
             .build()
         val sseHttp = http.newBuilder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(StreamSilenceMs, TimeUnit.MILLISECONDS)
+            .build()
+        val socketHttp = http.newBuilder()
+            .pingInterval(StreamPingMs, TimeUnit.MILLISECONDS)
             .build()
         val eventSources = EventSources.createFactory(sseHttp)
 

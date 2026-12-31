@@ -122,6 +122,7 @@ import dev.rei.android.ui.components.chat.EditMessageSheet
 import dev.rei.android.ui.components.chat.ImageViewer
 import dev.rei.android.ui.components.chat.LibraryAttachmentSheet
 import dev.rei.android.ui.components.chat.LocalSubmittedSurfaceActions
+import dev.rei.android.ui.components.chat.LocalSurfaceDrafts
 import dev.rei.android.ui.components.chat.LocationRequestCard
 import dev.rei.android.ui.components.chat.MessageSheet
 import dev.rei.android.ui.components.chat.MessageSheetActions
@@ -222,17 +223,15 @@ private fun Conversation(
     val motionScale = LocalMotionScale.current
     val agentName = state.agent?.name ?: stringResource(R.string.app_name)
     val pickers = rememberAttachmentPickers(sessionId, chat)
-    val locationScope = rememberCoroutineScope()
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         ) {
-            locationScope.launch {
-                runCatching { fetchDeviceLocation(context, "fine") }
-                    .onSuccess { chat.setAttachedLocation(it) }
-            }
+            chat.attachLocation { fetchDeviceLocation(context.applicationContext, "fine") }
+        } else {
+            chat.locationRefused()
         }
     }
 
@@ -426,6 +425,7 @@ private fun Conversation(
                     MotionRegion(key = sessionId, ready = state.ready) {
                         CompositionLocalProvider(
                             LocalPictureOpener provides { image = it },
+                            LocalSurfaceDrafts provides chat.surfaceDrafts,
                             LocalSubmittedSurfaceActions provides submittedSurfaces,
                         ) {
                             LazyColumn(
@@ -569,6 +569,7 @@ private fun Conversation(
                         mentions = state.mentions,
                         replyTo = state.replyTo,
                         attachedLocation = state.attachedLocation,
+                        locating = state.locating,
                         draftCursor = state.draftCursor,
                         busySendMode = state.busySendMode,
                         referenceError = state.referenceError,
@@ -715,8 +716,10 @@ private fun Conversation(
             initial = message.text,
             replyTo = message.replyTo,
             agentName = agentName,
-            onDismiss = { editing = null },
-            onSend = { text, clearReplyTo -> chat.edit(message, text, clearReplyTo = clearReplyTo); editing = null },
+            sending = state.editSend?.sending == true,
+            error = state.editSend?.error?.asString(),
+            onDismiss = { editing = null; chat.closeEdit() },
+            onSend = { text, clearReplyTo -> chat.edit(message, text, clearReplyTo) { if (editing?.id == message.id) editing = null } },
         )
     }
     if (!expanded) {
@@ -745,10 +748,7 @@ private fun Conversation(
             onLocation = {
                 attach = false
                 if (hasLocationPermission(context, "fine")) {
-                    locationScope.launch {
-                        runCatching { fetchDeviceLocation(context, "fine") }
-                            .onSuccess { chat.setAttachedLocation(it) }
-                    }
+                    chat.attachLocation { fetchDeviceLocation(context.applicationContext, "fine") }
                 } else {
                     locationPermissionLauncher.launch(
                         arrayOf(
@@ -969,6 +969,7 @@ private fun TranscriptRow(
             onRetry = chat::retrySend,
             onDiscard = chat::discardPending,
             whenBusy = item.send.whenBusy,
+            location = item.send.location,
         )
         is TranscriptItem.Continue -> ContinueRun(item.error, onContinue = chat::continueRun)
         TranscriptItem.Thinking -> ThinkingBubble(agentName)
