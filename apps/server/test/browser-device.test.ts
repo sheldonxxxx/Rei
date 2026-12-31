@@ -568,7 +568,7 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     expect(gone.last!.text).toContain("The owner took the tab back.");
   });
 
-  it("never asks in YOLO, refuses a trigger's run, and lists the online devices for an unknown name", async () => {
+  it("never asks in YOLO (including trigger runs), and lists the online devices for an unknown name", async () => {
     const { s, label } = await boot();
     const yolo = await chat(s);
     await setProfile(s, yolo, "yolo");
@@ -583,10 +583,10 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
     const run = await chat(s);
     await setProfile(s, run, "yolo");
     s.host.plane.store.db.run("UPDATE sessions SET origin = 'trigger' WHERE id = ?", run);
-    const refused = await callTool(s, run, "browser_open", { url: "http://mail.example/", on: label });
-    expect(refused.last!.isError).toBe(true);
-    expect(refused.last!.text).toContain("trigger's run cannot use the owner's browser");
-    expect(s.host.plane.browser!.service.deviceOf(run)).toBeUndefined();
+    const triggerResult = await callTool(s, run, "browser_open", { url: "http://mail.example/", on: label });
+    expect(triggerResult.last!.isError).toBe(false);
+    expect(await pending(s)).toEqual([]);
+    expect(s.host.plane.browser!.service.deviceOf(run)).toBeDefined();
   });
 
   it("saves a download as a Library file and tells the agent; a larger one stays on the device", async () => {

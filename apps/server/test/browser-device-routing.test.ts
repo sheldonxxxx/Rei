@@ -3,6 +3,7 @@
 // device run in every test run. test/browser-device.test.ts runs the same path over a real Chromium (opt in).
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
+import type { ProfileName, Trigger } from "@rei/protocol";
 import { DEVICE_LINK_PATH, type DeviceOffers } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
@@ -11,6 +12,7 @@ import type { DeviceDownload, DeviceDownloadStart } from "../src/browser/device-
 import { deviceLinkUpgrade } from "../src/node/device-link.ts";
 import { attachUpgrades } from "../src/node/upgrades.ts";
 import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
+import type { TriggerFields } from "../src/triggers/spec.ts";
 import { approve, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, FakeBrowser, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
@@ -157,7 +159,7 @@ describe("a device's browser in a chat", () => {
     expect((await detail(s, a)).session.browser?.device).toBeUndefined();
   });
 
-  it("never asks in YOLO, refuses a trigger's run and an unknown device, and shows the browsers in the index", async () => {
+  it("never asks in YOLO (including trigger runs), refuses an unknown device, and shows the browsers in the index", async () => {
     const { s, device, label } = await boot();
     const id = await chat(s);
     await setProfile(s, id, "yolo");
@@ -175,10 +177,104 @@ describe("a device's browser in a chat", () => {
     const run = await chat(s);
     await setProfile(s, run, "yolo");
     s.host.plane.store.db.run("UPDATE sessions SET origin = 'trigger' WHERE id = ?", run);
-    const refused = await callTool(s, run, "browser_open", { url: MAIL, on: label });
-    expect(refused.last!.isError).toBe(true);
-    expect(refused.last!.text).toContain("trigger's run cannot use the owner's browser");
-    expect(device.hasWindow(run)).toBe(false);
+    const triggerResult = await callTool(s, run, "browser_open", { url: MAIL, on: label });
+    expect(triggerResult.last!.isError).toBe(false);
+    expect(await pending(s)).toEqual([]);
+    expect(device.hasWindow(run)).toBe(true);
+    expect(taintOf(s, run)).toContain("private");
+  });
+
+  it("lets a trigger allow a device browser, keeps destinationless allows from bypassing it, and keeps Strict site checks", async () => {
+    const { s, device, deviceId, label } = await boot();
+    const agentId = s.host.plane.store.agents.defaultAgentId()!;
+    const triggers = s.host.plane.triggers.store;
+    const makeTrigger = (over: Partial<TriggerFields> = {}): Trigger =>
+      triggers.create({
+        agentId,
+        createdBySessionId: null,
+        fields: {
+          name: "Browser check",
+          start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } },
+          action: { kind: "prompt", prompt: tool("browser_open", { url: MAIL, on: label }) },
+          landing: "new",
+          report: "on_change",
+          hideInList: true,
+          latenessMinutes: 120,
+          catchUp: "once",
+          overlap: "skip",
+          profile: "standard",
+          allow: [],
+          ...over,
+        },
+      });
+    const runNow = async (t: Trigger) => {
+      const before = triggers.runsOfTrigger(t.id).length;
+      expect((await s.client.post(`/api/triggers/${t.id}/run`, {})).status).toBe(200);
+      return until(
+        () => {
+          const runs = triggers.runsOfTrigger(t.id);
+          return runs.length > before ? (runs.at(-1)?.session_id ?? undefined) : undefined;
+        },
+        20_000,
+        "the trigger run's session",
+      );
+    };
+    const finished = (t: Trigger) =>
+      until(
+        () => {
+          const run = triggers.get(t.id)!.lastRun;
+          return run && run.status !== "running" && run.status !== "waiting" ? run : undefined;
+        },
+        20_000,
+        "the trigger run to finish",
+      );
+    const makeRunSession = async (t: Trigger, profile: ProfileName) =>
+      (
+        await s.host.plane.store.createTriggerSession({
+          agentId,
+          triggerId: t.id,
+          title: t.name,
+          profile,
+        })
+      ).session.id;
+
+    // Standard trigger: first run asks with "trigger" offered; approving saves the deviceId and finishes the run.
+    const std = makeTrigger();
+    const firstRun = await runNow(std);
+    const [deviceCard] = await waitPending(s, firstRun);
+    expect(deviceCard).toMatchObject({ connector: "browser", operation: "device", destination: deviceId });
+    expect(deviceCard!.lengths).toEqual(["once", "session", "trigger"]);
+    expect(device.hasWindow(firstRun)).toBe(false);
+    await approve(s, firstRun, { length: "trigger" });
+    expect((await finished(std)).status).toBe("succeeded");
+    expect(device.hasWindow(firstRun)).toBe(true);
+    expect(taintOf(s, firstRun)).toContain("private");
+    expect(triggers.allow(triggers.row(std.id)!)).toEqual([{ tool: "browser_open", destination: deviceId }]);
+
+    // Second run (fresh session) opens on that device automatically without asking, including after private taint.
+    const secondRun = await makeRunSession(std, "standard");
+    s.host.plane.store.sessions.addTaint(secondRun, ["private"]);
+    const secondOpen = await callTool(s, secondRun, "browser_open", { url: MAIL, on: label });
+    expect(secondOpen.last!.isError).toBe(false);
+    expect(await pending(s)).toEqual([]);
+    expect(device.hasWindow(secondRun)).toBe(true);
+
+    // Destinationless browser_open allow entry must NOT authorize a device browser.
+    const wildcard = makeTrigger({ allow: [{ tool: "browser_open" }] });
+    const wildcardRun = await makeRunSession(wildcard, "standard");
+    await say(s, wildcardRun, tool("browser_open", { url: MAIL, on: label }));
+    const [wildcardCard] = await waitPending(s, wildcardRun);
+    expect(wildcardCard).toMatchObject({ connector: "browser", operation: "device", destination: deviceId });
+    expect(wildcardCard!.lengths).toEqual(["once", "session", "trigger"]);
+    expect(device.hasWindow(wildcardRun)).toBe(false);
+
+    // Strict trigger with device allow skips the device card and still asks for the site.
+    const strict = makeTrigger({ profile: "strict", allow: [{ tool: "browser_open", destination: deviceId }] });
+    const strictRun = await makeRunSession(strict, "strict");
+    await say(s, strictRun, tool("browser_open", { url: MAIL, on: label }));
+    const [siteCard] = await waitPending(s, strictRun);
+    expect(siteCard).toMatchObject({ connector: "browser", operation: "open", destination: "mail.example" });
+    expect(device.hasWindow(strictRun)).toBe(false);
   });
 
   it("keeps device windows apart from the container's limit, at most three per device", async () => {

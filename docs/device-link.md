@@ -129,7 +129,7 @@ Events on a link are delivered in the order they were sent, files included.
 
 ## Your browser (Rei for Mac)
 
-Rei's agents can use your own Chrome, signed in as you: they open their own tabs in it, and you can lend them a tab you have open. Each chat asks you once before it first uses your browser (see [chat permissions](chat-permissions.md)); a trigger's run never can.
+Rei's agents can use your own Chrome, signed in as you: they open their own tabs in it, and you can lend them a tab you have open. Each chat asks you once before it first uses your browser (see [chat permissions](chat-permissions.md)); trigger runs follow the same rules (automatic in YOLO, or approved **For this trigger**).
 
 ### Install the extension
 
